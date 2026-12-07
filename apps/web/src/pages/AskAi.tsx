@@ -30,7 +30,7 @@ import { useAuthStore } from "../store/auth";
 import { saveAnswerStyle, useAnswerStyle } from "../lib/ai-answer-style";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { cn } from "../lib/utils";
-import { AiMarkdown } from "../components/ui/ai-markdown";
+import { OpenUiAnswer } from "../components/ai/openui/OpenUiAnswer";
 import { AiLoader } from "../components/ui/strands-gl";
 import { ToolEvidence } from "../components/ai/tool-evidence";
 import { BorderGlow } from "../components/ui/border-glow";
@@ -340,6 +340,12 @@ function AssistantRow({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Generated buttons only name an action. Nothing is wired to the API yet (OpenUI step 4), so say
+ *  so rather than appear to do something. */
+function onOpenUiAction(event: { action: string }) {
+  toast.info("That action is not available from a generated layout yet", { description: event.action });
+}
+
 function Exchange({ row }: { row: AiAskExchangeRow }) {
   return (
     <div className="grid gap-3">
@@ -352,7 +358,7 @@ function Exchange({ row }: { row: AiAskExchangeRow }) {
               {row.error}
             </p>
           ) : (
-            <AiMarkdown content={row.answer ?? ""} />
+            <OpenUiAnswer content={row.answer ?? ""} onAction={onOpenUiAction} />
           )}
 
           <ToolEvidence calls={row.toolCalls} />
