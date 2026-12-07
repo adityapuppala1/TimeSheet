@@ -1378,7 +1378,21 @@ export async function getInboxRequest(actor: { id: string; role: string }, id: s
   const mayDecide = await decisionRightsFor(actor, [row], fallback);
   if (!mayDecide(row)) throw new AppError(404, "Leave request not found");
   const after = await balanceAfterFor([row]);
-  return { ...publicRequest(row), balanceAfter: after.get(row.id) ?? null };
+  // Only what a confirm dialog shows: never the reason (may be medical), the decider's note, the
+  // document, or integration ids. Those stay on the inbox list and the request's own page.
+  const r = publicRequest(row);
+  return {
+    id: r.id,
+    user: r.user ? { id: r.user.id, name: r.user.name, email: r.user.email } : undefined,
+    leaveType: r.leaveType,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    startHalf: r.startHalf,
+    endHalf: r.endHalf,
+    days: r.days,
+    status: r.status,
+    balanceAfter: after.get(row.id) ?? null
+  };
 }
 
 /** A person's own request by id (404 for anyone else's — it is theirs, not an approver view). */
