@@ -119,6 +119,13 @@ test("agent run trace draws an openui finish step as cards", async ({ page }) =>
     const res = await r.fetch();
     await r.fulfill({ response: res, json: { ...(await res.json()), openUiEnabled: true } });
   });
+  // The Agent runs card renders only while AI is on. CI's fresh workspace has AI off, so the test
+  // states that itself instead of leaning on whatever a local database happens to hold.
+  await page.route("**/api/settings/ai", async (r) => {
+    if (r.request().method() !== "GET") return r.continue();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), aiEnabled: true, openUiEnabled: true } });
+  });
   await page.route(/\/api\/agent-runs(\?.*)?$/, (r) => (r.request().method() === "GET" ? r.fulfill({ json: [run] }) : r.continue()));
   await page.route(`**/api/agent-runs/${RUN_ID}`, (r) => r.fulfill({ json: run }));
   if (process.env.OPENUI_W) await page.setViewportSize({ width: Number(process.env.OPENUI_W), height: 844 });
@@ -129,6 +136,8 @@ test("agent run trace draws an openui finish step as cards", async ({ page }) =>
     if (await toggle.count()) { await toggle.click(); await page.waitForTimeout(1200); }
   }
   const row = page.getByText("missing timesheets").first();
+  // isHidden() answers at once, so wait for the card itself before deciding it needs unfolding.
+  await expect(page.getByText("Agent runs", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   if (await row.isHidden()) await page.getByRole("button", { name: /agent runs/i }).first().click();
   await row.click();
   const dialog = page.getByRole("dialog");
