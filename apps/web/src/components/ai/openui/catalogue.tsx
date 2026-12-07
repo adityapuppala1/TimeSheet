@@ -5,7 +5,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { createLibrary, defineComponent } from "@openuidev/react-lang";
-import { Bar, BarChart as RBarChart, CartesianGrid, Line, LineChart as RLineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart as RBarChart, CartesianGrid, LabelList, Line, LineChart as RLineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
 import { buildOpenUiLibrary, type OpenUiComponentName } from "@timesheet/shared";
 import { WIRED_OPENUI_ACTIONS } from "../../../lib/openui-actions";
@@ -28,22 +28,23 @@ function gridCols(n: number): string {
 function Chart({ title, labels, values, kind }: { title: string; labels: string[]; values: number[]; kind: "bar" | "line" }) {
   // The model sometimes sends mismatched arrays; draw the pairs that exist rather than NaN bars.
   const data = labels.slice(0, values.length).map((label, i) => ({ label, value: values[i] }));
-  const common = { data, margin: { top: 4, right: 8, bottom: 0, left: -18 } };
-  const axes = (
-    <>
-      <CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} />
-      <XAxis dataKey="label" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} interval={kind === "bar" ? 0 : "preserveStartEnd"} />
-      <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} width={34} />
-      <Tooltip contentStyle={{ borderRadius: 8, border: "1px solid hsl(var(--border))", background: "hsl(var(--popover))", color: "hsl(var(--popover-foreground))", fontSize: 12 }} />
-    </>
-  );
+  const common = { data, margin: { top: 16, right: 12, bottom: 0, left: 0 } };
+  // Recharts 2 finds axes by walking its direct children: a Fragment hides them all (the chart then
+  // draws bars with no axes, grid or tooltip), so these are plain elements spread into each chart.
+  const tick = { fontSize: 11, fill: "hsl(var(--muted-foreground))" };
+  const axes = [
+    <CartesianGrid key="g" strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />,
+    <XAxis key="x" dataKey="label" tick={tick} axisLine={false} tickLine={false} interval={kind === "bar" ? 0 : "preserveStartEnd"} />,
+    <YAxis key="y" tick={tick} axisLine={false} tickLine={false} width={34} />,
+    <Tooltip key="t" cursor={{ fill: "hsl(var(--muted) / 0.4)" }} contentStyle={{ borderRadius: 8, border: "1px solid hsl(var(--border))", background: "hsl(var(--popover))", color: "hsl(var(--popover-foreground))", fontSize: 12 }} />
+  ];
   return (
     <figure className="rounded-lg border border-border p-3">
       <figcaption className="mb-2 text-xs font-semibold text-foreground">{title}</figcaption>
       <div className="h-56 w-full min-w-0">
         <ResponsiveContainer width="100%" height="100%">
           {kind === "bar" ? (
-            <RBarChart {...common}>{axes}<Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} /></RBarChart>
+            <RBarChart {...common}>{axes}<Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]}><LabelList dataKey="value" position="top" style={{ fontSize: 11, fill: "hsl(var(--foreground))" }} /></Bar></RBarChart>
           ) : (
             <RLineChart {...common}>{axes}<Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 2.5 }} /></RLineChart>
           )}
