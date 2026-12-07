@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOpenUiEvent, openUiAtAnswer, openUiEventSchema, summariseOpenUi } from "../../src/services/ai-openui-metrics.service.js";
+import { OPENUI_CLICK_CAP, applyOpenUiEvent, openUiAtAnswer, openUiEventSchema, summariseOpenUi } from "../../src/services/ai-openui-metrics.service.js";
 
 describe("openUiAtAnswer", () => {
   it("records nothing while the flag is off", () => expect(openUiAtAnswer(false, "```openui\nroot = X()\n```")).toBeNull());
@@ -23,6 +23,13 @@ describe("applyOpenUiEvent", () => {
     m = applyOpenUiEvent(m, { kind: "click", action: "approve" });
     m = applyOpenUiEvent(m, { kind: "click", action: "drop_database" });
     expect(m?.clicks).toEqual({ approve: 2, other: 1 });
+  });
+  it("stops counting a key at the per-exchange cap and returns the same object (no write)", () => {
+    let m = applyOpenUiEvent({ program: true }, { kind: "click", action: "approve" });
+    for (let i = 0; i < OPENUI_CLICK_CAP + 20; i++) m = applyOpenUiEvent(m, { kind: "click", action: "approve" });
+    expect(m?.clicks?.approve).toBe(OPENUI_CLICK_CAP);
+    expect(applyOpenUiEvent(m, { kind: "click", action: "approve" })).toBe(m);
+    expect(applyOpenUiEvent(m, { kind: "click", action: "reject" })?.clicks?.reject).toBe(1);
   });
   it("ignores events for answers recorded with the flag off", () => {
     expect(applyOpenUiEvent(null, { kind: "click", action: "approve" })).toBeNull();

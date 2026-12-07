@@ -39,6 +39,9 @@ const ALLOWED = new Set<string>(OPENUI_ACTIONS);
 /** Model-written names outside the allowlist collapse to "other" so the keys stay bounded. */
 export const clickBucket = (action: string): string => (ALLOWED.has(action) ? action : "other");
 
+/** Most clicks counted per action key on one answer. */
+export const OPENUI_CLICK_CAP = 50;
+
 export function applyOpenUiEvent(current: OpenUiMetrics | null, event: OpenUiEvent): OpenUiMetrics | null {
   if (!current) return null;
   if (event.kind === "render") {
@@ -48,7 +51,10 @@ export function applyOpenUiEvent(current: OpenUiMetrics | null, event: OpenUiEve
     return next;
   }
   const key = clickBucket(event.action);
-  return { ...current, clicks: { ...current.clicks, [key]: (current.clicks?.[key] ?? 0) + 1 } };
+  const count = current.clicks?.[key] ?? 0;
+  // Capped per key per exchange: a replayed or scripted event cannot inflate the stats past it.
+  if (count >= OPENUI_CLICK_CAP) return current;
+  return { ...current, clicks: { ...current.clicks, [key]: count + 1 } };
 }
 
 export interface OpenUiStats {

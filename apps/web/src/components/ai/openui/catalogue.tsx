@@ -7,7 +7,7 @@ import { useState, type ReactNode } from "react";
 import { createLibrary, defineComponent } from "@openuidev/react-lang";
 import { Bar, BarChart as RBarChart, CartesianGrid, LabelList, Line, LineChart as RLineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
-import { buildOpenUiLibrary, type OpenUiComponentName } from "@timesheet/shared";
+import { buildOpenUiLibrary, clampOpenUiFieldKind, type OpenUiComponentName } from "@timesheet/shared";
 import { WIRED_OPENUI_ACTIONS } from "../../../lib/openui-actions";
 import { Button as UiButton } from "../../ui/button";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
@@ -67,14 +67,14 @@ function ActionButton({ label, action, variant = "primary", target }: { label: s
   );
 }
 
-function Field({ label, name, kind = "text", placeholder }: { label: string; name: string; kind?: string; placeholder?: string }) {
+function Field({ label, name, kind, placeholder }: { label: string; name: string; kind?: unknown; placeholder?: string }) {
   const { setValue } = useOpenUiActions();
   const [value, set] = useState("");
   const id = `openui-field-${name}`;
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} type={kind} value={value} placeholder={placeholder} onChange={(e) => { set(e.target.value); setValue(name, e.target.value); }} />
+      <Input id={id} type={clampOpenUiFieldKind(kind)} value={value} placeholder={placeholder} onChange={(e) => { set(e.target.value); setValue(name, e.target.value); }} />
     </div>
   );
 }

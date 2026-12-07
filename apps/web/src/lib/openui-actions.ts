@@ -41,6 +41,9 @@ export type OpenUiPlan =
       destructive: boolean;
       /** When set, the confirm dialog asks for a note and the request is built from it. */
       noteLabel?: string;
+      /** The record the request will hit. The confirm dialog loads it from the server and shows
+       *  those facts (never the model's card text), and stays disabled until it has. */
+      subject: OpenUiTarget & { kind: "timesheet" | "leave" };
       build: (note: string) => OpenUiRequest;
     };
 
@@ -71,14 +74,14 @@ const RESOLVERS: Partial<Record<OpenUiAction, (target: OpenUiTarget | null) => O
     if (t?.kind === "timesheet") {
       return {
         kind: "mutate", title: "Approve this timesheet entry?", description: "The entry is approved as you, exactly as from the Approvals page.",
-        confirmLabel: "Approve", destructive: false,
+        confirmLabel: "Approve", destructive: false, subject: { kind: t.kind, id: t.id },
         build: () => ({ method: "patch", url: `/timesheets/${enc(t.id)}/approve`, body: {} })
       };
     }
     if (t?.kind === "leave") {
       return {
         kind: "mutate", title: "Approve this leave request?", description: "The request is approved as you, exactly as from the leave inbox.",
-        confirmLabel: "Approve", destructive: false,
+        confirmLabel: "Approve", destructive: false, subject: { kind: t.kind, id: t.id },
         build: () => ({ method: "post", url: `/leave/inbox/${enc(t.id)}/decision`, body: { decision: "APPROVE" } })
       };
     }
@@ -88,14 +91,14 @@ const RESOLVERS: Partial<Record<OpenUiAction, (target: OpenUiTarget | null) => O
     if (t?.kind === "timesheet") {
       return {
         kind: "mutate", title: "Reject this timesheet entry?", description: "The submitter sees your reason.",
-        confirmLabel: "Reject", destructive: true, noteLabel: "Reason",
+        confirmLabel: "Reject", destructive: true, subject: { kind: t.kind, id: t.id }, noteLabel: "Reason",
         build: (note) => ({ method: "patch", url: `/timesheets/${enc(t.id)}/reject`, body: { reason: note } })
       };
     }
     if (t?.kind === "leave") {
       return {
         kind: "mutate", title: "Reject this leave request?", description: "The requester sees your note.",
-        confirmLabel: "Reject", destructive: true, noteLabel: "Note",
+        confirmLabel: "Reject", destructive: true, subject: { kind: t.kind, id: t.id }, noteLabel: "Note",
         build: (note) => ({ method: "post", url: `/leave/inbox/${enc(t.id)}/decision`, body: { decision: "REJECT", note } })
       };
     }
@@ -105,7 +108,7 @@ const RESOLVERS: Partial<Record<OpenUiAction, (target: OpenUiTarget | null) => O
     t?.kind === "timesheet"
       ? {
           kind: "mutate", title: "Submit this timesheet entry for approval?", description: "It goes to your approver, exactly as from the timesheet page.",
-          confirmLabel: "Submit", destructive: false,
+          confirmLabel: "Submit", destructive: false, subject: { kind: "timesheet", id: t.id },
           build: () => ({ method: "post", url: `/timesheets/${enc(t.id)}/submit`, body: {} })
         }
       : null

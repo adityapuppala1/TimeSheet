@@ -23,6 +23,13 @@ export type OpenUiComponentName = (typeof OPENUI_COMPONENT_NAMES)[number];
 /** The fence the model wraps a program in inside its markdown answer. */
 export const OPENUI_FENCE = "openui";
 
+/** The only input types a FormField may draw. Anything else (file, password, hidden...) is "text". */
+export const OPENUI_FIELD_KINDS = ["text", "number", "date"] as const;
+export type OpenUiFieldKind = (typeof OPENUI_FIELD_KINDS)[number];
+export function clampOpenUiFieldKind(kind: unknown): OpenUiFieldKind {
+  return typeof kind === "string" && (OPENUI_FIELD_KINDS as readonly string[]).includes(kind) ? (kind as OpenUiFieldKind) : "text";
+}
+
 /** Action names the model may attach to buttons. A name outside this list is rendered disabled.
  *  What each one DOES lives in ONE place, the web allowlist (apps/web/src/lib/openui-actions.ts);
  *  a name listed here but not mapped there (submit_form) renders disabled and is ignored. Adding a
@@ -69,7 +76,7 @@ export function buildOpenUiLibrary(deps: { defineComponent: Define; createLibrar
     title: z.string(), summary: z.string(), target: z.string().describe(OPENUI_TARGET_HINT)
   }));
   const FormField = def("FormField", "A labelled input whose value is sent with the next button action.", z.object({
-    label: z.string(), name: z.string(), kind: z.enum(["text", "number", "date"]).optional(), placeholder: z.string().optional()
+    label: z.string(), name: z.string(), kind: z.enum(OPENUI_FIELD_KINDS).optional(), placeholder: z.string().optional()
   }));
   const Stack = def("Stack", "Vertical or horizontal layout of other components. Always the root.", z.object({
     children: z.array(z.union([Kpi.ref, KpiRow.ref, BarChart.ref, LineChart.ref, DataTable.ref, Callout.ref, ActionBar.ref, ApprovalCard.ref, FormField.ref, Button.ref])),

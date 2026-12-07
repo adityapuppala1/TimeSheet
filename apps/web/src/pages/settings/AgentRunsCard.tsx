@@ -41,6 +41,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Skeleton } from "../../components/ui/skeleton";
 import { AiStrands } from "../../components/ui/ai-strands";
 import { toast } from "../../components/ui/toaster";
+import { OPENUI_FENCE } from "@timesheet/shared";
 import type { OpenUiActionEvent } from "../../components/ai/openui/action-context";
 import { cn } from "../../lib/utils";
 import { agentRunApi, projectApi, type AgentRunRow, type AgentRunStepRow } from "../../services/api";
@@ -639,10 +640,10 @@ function TraceStep({ step, rich, onAction }: { step: AgentRunStepRow; rich?: boo
       )}
 
       {/* Flag on: a finishing summary that carries a valid OpenUI program draws as cards; anything else is the same text. */}
-      {rich && step.kind === "finish" && !step.error && step.resultText?.includes("```openui") && (
+      {rich && step.kind === "finish" && !step.error && step.resultText?.includes("```" + OPENUI_FENCE) && (
         <div className="rounded bg-muted/40 p-2 text-sm"><OpenUiAnswer content={step.resultText} onAction={onAction} /></div>
       )}
-      {body && !(rich && step.kind === "finish" && !step.error && step.resultText?.includes("```openui")) && (
+      {body && !(rich && step.kind === "finish" && !step.error && step.resultText?.includes("```" + OPENUI_FENCE)) && (
         <>
           <div className={cn("overflow-x-auto rounded bg-muted/40 p-2 font-mono text-[11px] leading-relaxed", !open && "max-h-24 overflow-hidden")}>
             <pre className="whitespace-pre-wrap wrap-break-word">{body}</pre>

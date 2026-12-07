@@ -70,3 +70,15 @@ export const mcpRateLimit = rateLimit({
     return credentialId ? `mcp:${credentialId}` : ipBucket(req);
   }
 });
+
+/**
+ * OpenUI telemetry (POST /ai-chat/:id/openui-event): no model call, just a counter write, so the
+ * budget is generous, but a script looping on it must not turn into a write storm. Per user.
+ */
+export const OPENUI_EVENTS_PER_MINUTE = 120;
+export const openUiEventRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: OPENUI_EVENTS_PER_MINUTE,
+  standardHeaders: true,
+  keyGenerator: (req: Request) => (req.user ? `openui:${req.user.id}` : `openui:${ipBucket(req)}`)
+});

@@ -6,10 +6,12 @@
  * what will happen -> the ONE mapped endpoint, whose own guards (auth, permission, data scope,
  * tenant) decide. Anything that fails a check is ignored and logged, never "best-effort" run.
  */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { askAiApi } from "../../../services/api";
+import { askAiApi, timesheetApi } from "../../../services/api";
+import { leaveApi } from "../../../services/leave-api";
+import { SubjectFacts, canConfirm, loadSubject, type SubjectState } from "./confirm-subject";
 import { runInBackground } from "../../../lib/run-in-background";
 import { resolveOpenUiAction, type OpenUiPlan } from "../../../lib/openui-actions";
 import { toast } from "../../ui/toaster";
@@ -40,6 +42,9 @@ export function useOpenUiActionRunner(enabled: boolean): { onAction: (event: Ope
   const [pending, setPending] = useState<MutatePlan | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [subject, setSubject] = useState<SubjectState | null>(null);
+  // Guards against a slow load for an earlier dialog landing in a later one.
+  const loadSeq = useRef(0);
 
   const onAction = (event: OpenUiActionEvent) => {
     if (!enabled) {
@@ -64,10 +69,17 @@ export function useOpenUiActionRunner(enabled: boolean): { onAction: (event: Ope
     }
     setNote("");
     setPending(plan);
+    setSubject({ status: "loading" });
+    const seq = ++loadSeq.current;
+    runInBackground(
+      loadSubject(plan.subject, { timesheet: timesheetApi.get, leave: leaveApi.inboxItem }).then((state) => {
+        if (seq === loadSeq.current) setSubject(state);
+      })
+    );
   };
 
   const confirm = async () => {
-    if (!pending) return;
+    if (!pending || !canConfirm(subject, busy)) return;
     if (pending.noteLabel && !note.trim()) {
       toast.error(`${pending.noteLabel} is required`);
       return;
@@ -92,7 +104,8 @@ export function useOpenUiActionRunner(enabled: boolean): { onAction: (event: Ope
           <AlertDialogTitle>{pending?.title}</AlertDialogTitle>
           <AlertDialogDescription>{pending?.description}</AlertDialogDescription>
         </AlertDialogHeader>
-        {pending?.noteLabel ? (
+        {subject ? <SubjectFacts state={subject} /> : null}
+        {pending?.noteLabel && subject?.status !== "error" ? (
           <div className="grid gap-1.5">
             <Label htmlFor="openui-action-note">{pending.noteLabel}</Label>
             <Textarea id="openui-action-note" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
@@ -101,7 +114,7 @@ export function useOpenUiActionRunner(enabled: boolean): { onAction: (event: Ope
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            disabled={busy}
+            disabled={!canConfirm(subject, busy)}
             className={pending?.destructive ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
             onClick={(e) => {
               e.preventDefault();

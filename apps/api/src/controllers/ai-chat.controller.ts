@@ -25,7 +25,7 @@ import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
-import { aiRateLimit } from "../middleware/ai-rate-limit.js";
+import { aiRateLimit, openUiEventRateLimit } from "../middleware/ai-rate-limit.js";
 import { askWorkspaceChat, getGlobalAISettings, isUsableAskAnswer } from "../services/ai.service.js";
 import { setInteractionFeedback } from "../services/ai-quality.service.js";
 import { openUiAtAnswer, openUiEventSchema, recordOpenUiEvent } from "../services/ai-openui-metrics.service.js";
@@ -177,7 +177,7 @@ aiChatRouter.get("/history", async (req, res) => {
 const openUiEventRoute = z.object({ params: z.object({ id: z.string().uuid() }), body: openUiEventSchema });
 
 /** The browser reports how an answer's OpenUI program rendered, and which button (by name) was pressed. */
-aiChatRouter.post("/:id/openui-event", validate(openUiEventRoute), async (req, res) => {
+aiChatRouter.post("/:id/openui-event", openUiEventRateLimit, validate(openUiEventRoute), async (req, res) => {
   const ok = await recordOpenUiEvent({ exchangeId: String(req.params.id), userId: req.user!.id, event: req.body });
   res.json({ ok });
 });

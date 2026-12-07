@@ -53,6 +53,20 @@ test("a valid program renders as components, and approve asks first", async ({ p
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog.getByText("Approve this timesheet entry?")).toBeVisible();
+  // The target is not a real entry: the dialog loads it from the server, fails closed, and the
+  // card's own text ("Priya's timesheet") is never offered as the thing being approved.
+  await expect(dialog.getByTestId("openui-confirm-error")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+
+  // With a record the server does return, its facts are shown and Confirm unlocks.
+  await page.route(`**/api/timesheets/${TS_ID}`, (r) => r.fulfill({ json: {
+    id: TS_ID, status: "SUBMITTED", workDate: "2026-12-01", totalHours: 7.5, user: { id: "u", name: "Server Person", email: "s@x" }, attachments: []
+  } }));
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(dialog.getByTestId("openui-confirm-facts")).toContainText("Server Person");
+  await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect(approved).toBe(false);
