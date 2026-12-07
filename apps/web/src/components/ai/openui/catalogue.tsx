@@ -7,7 +7,8 @@ import { useState, type ReactNode } from "react";
 import { createLibrary, defineComponent } from "@openuidev/react-lang";
 import { Bar, BarChart as RBarChart, CartesianGrid, Line, LineChart as RLineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
-import { OPENUI_ACTIONS, buildOpenUiLibrary, type OpenUiComponentName } from "@timesheet/shared";
+import { buildOpenUiLibrary, type OpenUiComponentName } from "@timesheet/shared";
+import { WIRED_OPENUI_ACTIONS } from "../../../lib/openui-actions";
 import { Button as UiButton } from "../../ui/button";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
 import { Input } from "../../ui/input";
@@ -53,7 +54,7 @@ function Chart({ title, labels, values, kind }: { title: string; labels: string[
 }
 
 const CALLOUT_ICON = { info: Info, success: CheckCircle2, warning: AlertTriangle, danger: XCircle } as const;
-const KNOWN_ACTIONS: ReadonlySet<string> = new Set(OPENUI_ACTIONS);
+const KNOWN_ACTIONS = WIRED_OPENUI_ACTIONS;
 const BUTTON_VARIANT = { primary: "default", secondary: "outline", danger: "destructive" } as const;
 
 function ActionButton({ label, action, variant = "primary", target }: { label: string; action: string; variant?: keyof typeof BUTTON_VARIANT; target?: string }) {

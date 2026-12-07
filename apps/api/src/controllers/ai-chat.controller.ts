@@ -26,7 +26,7 @@ import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
-import { askWorkspaceChat, isUsableAskAnswer } from "../services/ai.service.js";
+import { askWorkspaceChat, getGlobalAISettings, isUsableAskAnswer } from "../services/ai.service.js";
 import { setInteractionFeedback } from "../services/ai-quality.service.js";
 import { AI_CHAT_TOOLS } from "../services/ai-chat-tools.js";
 import { AI_CHAT_ACTIONS } from "../services/ai-chat-actions.js";
@@ -130,7 +130,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
  * Static above the route: this must precede nothing dynamic here, but keeping it beside /history
  * keeps the read routes together.
  */
-aiChatRouter.get("/capabilities", (req, res) => {
+aiChatRouter.get("/capabilities", async (req, res) => {
   const actor: ChatActor = { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions ?? [] };
   const describe = (tool: (typeof AI_CHAT_TOOLS)[number] | (typeof AI_CHAT_ACTIONS)[number]) => ({
     name: tool.name,
@@ -150,7 +150,10 @@ aiChatRouter.get("/capabilities", (req, res) => {
     role: req.user!.role,
     allowedCount: tools.filter((t) => t.allowed).length,
     totalCount: tools.length,
-    groups
+    groups,
+    // OpenUI step 4: generated buttons act only while the workspace flag is on. Read per request so
+    // switching it off stops buttons in answers already on screen after the next refetch.
+    openUiEnabled: (await getGlobalAISettings()).openUiEnabled === true
   });
 });
 

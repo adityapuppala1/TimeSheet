@@ -31,6 +31,8 @@ import { saveAnswerStyle, useAnswerStyle } from "../lib/ai-answer-style";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { cn } from "../lib/utils";
 import { OpenUiAnswer } from "../components/ai/openui/OpenUiAnswer";
+import type { OpenUiActionEvent } from "../components/ai/openui/action-context";
+import { useOpenUiActionRunner } from "../components/ai/openui/use-openui-action-runner";
 import { AiLoader } from "../components/ui/strands-gl";
 import { ToolEvidence } from "../components/ai/tool-evidence";
 import { BorderGlow } from "../components/ui/border-glow";
@@ -96,6 +98,8 @@ export function AskAi() {
      the prompt from — so the menu can never offer something the assistant would refuse. Cached by
      react-query, so opening the menu costs no request. */
   const capabilities = useQuery({ queryKey: ["ask-ai", "capabilities"], queryFn: () => askAiApi.capabilities() });
+  // Generated buttons act only while the workspace flag is on (OpenUI step 4); off or unknown = inert.
+  const openUi = useOpenUiActionRunner(capabilities.data?.openUiEnabled === true);
   const slash = useSlashMenu({
     value: prompt,
     capabilities: capabilities.data,
@@ -169,7 +173,7 @@ export function AskAi() {
       {rows.map((row, i) => (
         <Fragment key={row.id}>
           <DaySeparator current={row.createdAt} previous={rows[i - 1]?.createdAt} />
-          <Exchange row={row} />
+          <Exchange row={row} onAction={openUi.onAction} />
         </Fragment>
       ))}
       {ask.isPending && (
@@ -187,6 +191,7 @@ export function AskAi() {
 
   return (
     <div className="flex h-[calc(100vh-7.5rem)] flex-col">
+      {openUi.dialog}
       <header className="flex flex-wrap items-center justify-between gap-3 pb-3">
         <div className="flex items-center gap-3">
           <div className="grid h-10 w-10 place-items-center rounded-xl bg-linear-to-br from-primary/15 to-info/15 text-primary">
@@ -340,13 +345,7 @@ function AssistantRow({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Generated buttons only name an action. Nothing is wired to the API yet (OpenUI step 4), so say
- *  so rather than appear to do something. */
-function onOpenUiAction(event: { action: string }) {
-  toast.info("That action is not available from a generated layout yet", { description: event.action });
-}
-
-function Exchange({ row }: { row: AiAskExchangeRow }) {
+function Exchange({ row, onAction }: { row: AiAskExchangeRow; onAction: (event: OpenUiActionEvent) => void }) {
   return (
     <div className="grid gap-3">
       <UserBubble text={row.prompt} />
@@ -358,7 +357,7 @@ function Exchange({ row }: { row: AiAskExchangeRow }) {
               {row.error}
             </p>
           ) : (
-            <OpenUiAnswer content={row.answer ?? ""} onAction={onOpenUiAction} />
+            <OpenUiAnswer content={row.answer ?? ""} onAction={onAction} />
           )}
 
           <ToolEvidence calls={row.toolCalls} />

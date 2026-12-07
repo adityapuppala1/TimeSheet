@@ -6179,6 +6179,8 @@ export interface AiChatCapabilities {
   allowedCount: number;
   totalCount: number;
   groups: Array<{ group: string; tools: AiChatCapability[] }>;
+  /** The workspace OpenUI flag: generated buttons act only while it is on. */
+  openUiEnabled?: boolean;
 }
 
 export const askAiApi = {
@@ -6188,7 +6190,9 @@ export const askAiApi = {
   history: async (limit = 50) => (await api.get<AiAskExchangeRow[]>("/ai-chat/history", { params: { limit } })).data,
   /** 0 clears — pressing the same thumb twice un-rates. */
   feedback: async (id: string, feedback: 1 | -1 | 0) => api.post(`/ai-chat/${id}/feedback`, { feedback }),
-  clear: async () => (await api.delete<{ deleted: number }>("/ai-chat/history")).data
+  clear: async () => (await api.delete<{ deleted: number }>("/ai-chat/history")).data,
+  /** Runs a confirmed OpenUI action: only ever a request built by lib/openui-actions.ts's allowlist. */
+  runOpenUiAction: async (req: import("../lib/openui-actions").OpenUiRequest) => (await api.request({ method: req.method, url: req.url, data: req.body })).data
 };
 
 export const dashboardApi = {

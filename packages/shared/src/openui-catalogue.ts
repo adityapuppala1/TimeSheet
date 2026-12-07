@@ -23,10 +23,16 @@ export type OpenUiComponentName = (typeof OPENUI_COMPONENT_NAMES)[number];
 /** The fence the model wraps a program in inside its markdown answer. */
 export const OPENUI_FENCE = "openui";
 
-/** Action names the model may attach to buttons. A name outside this list is rendered disabled. */
+/** Action names the model may attach to buttons. A name outside this list is rendered disabled.
+ *  What each one DOES lives in ONE place, the web allowlist (apps/web/src/lib/openui-actions.ts);
+ *  a name listed here but not mapped there (submit_form) renders disabled and is ignored. Adding a
+ *  value is safe (enums are not positional); removing one breaks stored answers. */
 export const OPENUI_ACTIONS = [
-  "open_timesheet", "open_approvals", "open_ticket", "open_leave", "approve", "reject", "submit_form", "refresh"
+  "open_timesheet", "open_approvals", "open_ticket", "open_leave", "approve", "reject", "submit_form", "refresh", "submit_timesheet"
 ] as const;
+
+/** Targets are typed keys, never URLs: "timesheet:<uuid>", "leave:<uuid>", "ticket:<uuid>". */
+export const OPENUI_TARGET_HINT = 'Typed id from a tool result: "timesheet:<id>", "leave:<id>" or "ticket:<id>"';
 export type OpenUiAction = (typeof OPENUI_ACTIONS)[number];
 
 type Define = (config: { name: string; props: any; description: string; component: any }) => any;
@@ -56,11 +62,11 @@ export function buildOpenUiLibrary(deps: { defineComponent: Define; createLibrar
   }));
   const Button = def("Button", "A button that fires a named action. Never a link.", z.object({
     label: z.string(), action: z.enum(OPENUI_ACTIONS), variant: z.enum(["primary", "secondary", "danger"]).optional(),
-    target: z.string().optional().describe("Id or key the action applies to, if any")
+    target: z.string().optional().describe(OPENUI_TARGET_HINT)
   }));
   const ActionBar = def("ActionBar", "A row of Buttons.", z.object({ buttons: z.array(Button.ref) }));
   const ApprovalCard = def("ApprovalCard", "A pending item with approve and reject buttons.", z.object({
-    title: z.string(), summary: z.string(), target: z.string().describe("Id or key of the item")
+    title: z.string(), summary: z.string(), target: z.string().describe(OPENUI_TARGET_HINT)
   }));
   const FormField = def("FormField", "A labelled input whose value is sent with the next button action.", z.object({
     label: z.string(), name: z.string(), kind: z.enum(["text", "number", "date"]).optional(), placeholder: z.string().optional()
@@ -87,5 +93,6 @@ export const OPENUI_PROMPT_RULES = [
   "Every number, label and row comes from a tool result in THIS conversation. Never estimate, round up, or invent a figure; if a tool returned nothing, say so in markdown instead of drawing it.",
   "Put the program in a fenced block opened with ```openui and closed with ```. Write markdown prose outside the fence.",
   "Use at most one program per answer. If plain markdown reads better, use plain markdown and no fence.",
-  "Buttons only use the listed action names. Never put URLs or code in a Button."
+  "Buttons only use the listed action names. Never put URLs or code in a Button.",
+  "approve, reject and submit_timesheet need a typed target copied from a tool result (timesheet:<id> or leave:<id>); open_ticket needs ticket:<id>. Nothing runs until the person confirms."
 ];
