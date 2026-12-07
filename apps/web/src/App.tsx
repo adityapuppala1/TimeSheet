@@ -27,6 +27,7 @@ import { CloseReasonPrompt } from "./components/CloseReasonPrompt";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { BackendHealthGate } from "./components/BackendHealthGate";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { RouteError } from "./components/RouteError";
 
 const Landing = lazy(() => import("./pages/Landing").then((m) => ({ default: m.Landing })));
 const PitchDeck = lazy(() => import("./pages/PitchDeck").then((m) => ({ default: m.PitchDeck })));
@@ -130,6 +131,9 @@ const queryClient = new QueryClient({
 });
 
 const router = createBrowserRouter([
+  // Pathless parent: its errorElement catches every route error (incl. a page chunk that failed to
+  // load) so users never see React Router's raw developer screen. See components/RouteError.tsx.
+  { errorElement: <RouteError />, children: [
   { path: "/", element: <PageShell><Landing /></PageShell> },
   // The pitch — a public, standalone explanation of the product for prospects and reviewers.
   // Separate from `/` on purpose: the landing page sells the features, this one sells the thesis.
@@ -327,6 +331,7 @@ const router = createBrowserRouter([
      Public, token-addressed, cross-tenant — mounted at the root, outside every layout. */
   { path: "/feedback/:token", element: <PageShell><TrialFeedbackPage /></PageShell> },
   { path: "/reactivate/:token", element: <PageShell><ReactivatePage /></PageShell> }
+  ] }
 ]);
 
 export function App() {
