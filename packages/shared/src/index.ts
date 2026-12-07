@@ -928,6 +928,8 @@ export interface GlobalAISettings {
   /** Gates ai.service.ts#draftPostImplementationReview — drafts the PIR from what was recorded while
    *  the change ran. A proposal, never a write. */
   changePirAssistEnabled: boolean;
+  /** Appends the OpenUI component catalogue to the Ask AI prompt. Default off. */
+  openUiEnabled: boolean;
   /** Gates ai.service.ts#generateBugPatternDigest — monthly "what keeps breaking" recap over
    *  recurring CI failures and security-finding hotspots. See workers/bug-pattern-digest.worker.ts. */
   bugPatternDigestEnabled: boolean;
@@ -1937,3 +1939,4 @@ export function foldIcsLine(line: string): string {
   parts.push(current);
   return parts.join("\r\n ");
 }
+export * from "./openui-catalogue.js";

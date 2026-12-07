@@ -1449,6 +1449,9 @@ model GlobalAISettings {
   /// Studio or doesn't. Never writes a Project/Ticket/Goal itself — see requirements-doc.service.ts
   /// for the three separate, human-reviewed materialization paths.
   requirementsStudioEnabled   Boolean @default(false)
+  /// Appends the OpenUI component catalogue to the Ask AI prompt (generated KPI/chart/table/button
+  /// layouts rendered by apps/web components/ai/openui). Default OFF per workspace.
+  openUiEnabled               Boolean @default(false)
 
   /// Separate from aiPrReviewSummaryEnabled on purpose — deeper, per-line review comments on a
   /// PR's actual diff carry real false-positive risk (an AI comment that's wrong or noisy erodes

@@ -62,6 +62,7 @@ import { AppError } from "../middleware/error.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { assertPublicEgressTarget } from "../utils/egress.js";
 import { resolvePrompt } from "./ai-prompt.service.js";
+import { openUiPromptBlock } from "./ai-openui.service.js";
 import { getEffectiveAiBudgetCeiling } from "./plan-limits.service.js";
 import { htmlToPlainText, htmlToText, plainTextToRichText } from "../utils/sanitize.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
@@ -913,7 +914,8 @@ export type AIFeatureToggle =
   | "changePirAssistEnabled"
   | "planBreakdownEnabled"
   | "emailFailureTriageEnabled"
-  | "requirementsStudioEnabled";
+  | "requirementsStudioEnabled"
+  | "openUiEnabled";
 
 /** Throws a 403 unless AI is enabled workspace-wide AND the specific feature's toggle is on. */
 export async function assertAIFeatureEnabled(feature: AIFeatureToggle): Promise<Awaited<ReturnType<typeof getGlobalAISettings>>> {
@@ -4861,6 +4863,8 @@ export async function askWorkspaceChat(input: {
       "              with the body on the following `>` lines.",
       "  ## and ### headings, lists and **bold** give a longer answer structure.",
       "Prefer plain sentences for a short answer — structure earns its place, it is not decoration.",
+      // Off by default per workspace (GlobalAISettings.openUiEnabled): "" leaves the prompt unchanged.
+      openUiPromptBlock(settings),
       "SCOPE. Start from the assumption that the question IS in scope, because nearly every question",
       "you receive is. In scope means: the person's tickets, hours, timesheets, changes, projects,",
       "goals, colleagues and settings — AND how to do anything in this product, where a screen is,",
