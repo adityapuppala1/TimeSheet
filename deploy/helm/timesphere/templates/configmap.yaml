@@ -103,6 +103,7 @@ data:
   API_TELEMETRY_RETENTION_DAYS: {{ .retentionDays | quote }}
   CLUSTER_NAME: {{ .clusterName | quote }}
   {{- end }}
+  OPENUI_TELEMETRY_DISABLED: {{ (.Values.openUi).telemetryDisabled | default "1" | quote }}
   {{- with .Values.nativeAi }}
   {{- if .enabled }}
   # Native AI. `embedded` lets the api pod supervise its own llama-server; `external` points at one

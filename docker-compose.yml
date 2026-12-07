@@ -186,6 +186,8 @@ services:
       # own filesystem it is re-downloaded on every `up --build` and it inflates the writable
       # layer by the size of the weights — see `api-models` below.
       NATIVE_AI_MODEL_DIR: ${NATIVE_AI_MODEL_DIR:-/app/models}
+      # OpenUI (Rich Ask AI layouts) reports anonymous usage unless this is 1; set it in production.
+      OPENUI_TELEMETRY_DISABLED: ${OPENUI_TELEMETRY_DISABLED:-}
       UPDATE_CHECK: ${UPDATE_CHECK:-on}
       UPDATE_CHECK_REPO: ${UPDATE_CHECK_REPO:-}
       UPDATE_CHECK_TOKEN: ${UPDATE_CHECK_TOKEN:-}

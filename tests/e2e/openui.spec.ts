@@ -90,3 +90,79 @@ test("flag off: the same program stays plain markdown", async ({ page }) => {
   await expect(page.getByText("Answer.")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
 });
+
+test("agent run trace draws an openui finish step as cards", async ({ page }) => {
+  if (process.env.OPENUI_W) await page.setViewportSize({ width: Number(process.env.OPENUI_W), height: Number(process.env.OPENUI_H ?? 800) });
+  if (process.env.OPENUI_THEME) await page.addInitScript((t) => localStorage.setItem("timesheet:theme", t), process.env.OPENUI_THEME);
+  await signIn(page);
+  if (process.env.OPENUI_THEME) await page.addInitScript((t) => localStorage.setItem("timesheet:theme", t), process.env.OPENUI_THEME);
+  const RUN_ID = "33333333-3333-4333-8333-333333333333";
+  const now = new Date().toISOString();
+  const finish = [
+    "Done.", "", "```openui",
+    "root = Stack([k, c, ab])",
+    'k = KpiRow([Kpi("Missing days", "2"), Kpi("Hours logged", "31.5")])',
+    'c = Callout("warning", "Two gaps", "Tue and Wed have no entries.")',
+    'ab = ActionBar([Button("Approvals", "open_approvals", "secondary")])',
+    "```", ""
+  ].join("\n");
+  const run = {
+    id: RUN_ID, capability: "missing_timesheets", trigger: "manual", status: "COMPLETED", level: "READ_ONLY", goal: "Find gaps",
+    taintedAt: null, stepCount: 2, maxSteps: 8, costUsd: "0.01", maxCostUsd: "1", proposalId: null, error: null,
+    startedAt: now, finishedAt: now, createdAt: now, onBehalfOf: null,
+    steps: [
+      { id: "s1", index: 1, kind: "tool", toolName: "list_timesheets", argsJson: { week: "2026-W49" }, resultText: "2 rows", error: null, createdAt: now },
+      { id: "s2", index: 2, kind: "finish", toolName: null, argsJson: null, resultText: finish, error: null, createdAt: now }
+    ]
+  };
+  await page.route("**/api/ai-chat/capabilities", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), openUiEnabled: true } });
+  });
+  await page.route(/\/api\/agent-runs(\?.*)?$/, (r) => (r.request().method() === "GET" ? r.fulfill({ json: [run] }) : r.continue()));
+  await page.route(`**/api/agent-runs/${RUN_ID}`, (r) => r.fulfill({ json: run }));
+  if (process.env.OPENUI_W) await page.setViewportSize({ width: Number(process.env.OPENUI_W), height: 844 });
+  await page.goto("/app/settings?tab=ai");
+  const want = process.env.OPENUI_THEME;
+  if (want) {
+    const toggle = page.getByRole("button", { name: want === "dark" ? "Switch to dark mode" : "Switch to light mode" });
+    if (await toggle.count()) { await toggle.click(); await page.waitForTimeout(1200); }
+  }
+  const row = page.getByText("missing timesheets").first();
+  if (await row.isHidden()) await page.getByRole("button", { name: /agent runs/i }).first().click();
+  await row.click();
+  const dialog = page.getByRole("dialog");
+  // The Approvals button exists only once the program has rendered as components (the markdown
+  // fallback shows the same words as code, so text alone proves nothing).
+  await expect(dialog.getByRole("button", { name: "Approvals", exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByText("Two gaps")).toBeVisible();
+  await expect(dialog.getByText("root = Stack")).toHaveCount(0);
+  const shots = process.env.OPENUI_SHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/agent-trace-${page.viewportSize()?.width}-${process.env.OPENUI_THEME ?? "light"}.png` });
+  await dialog.getByRole("button", { name: "Approvals", exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/approvals/);
+});
+
+test("phone: the floating AI button does not cover Ask AI's composer", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stub(page, "ok");
+  await page.goto("/app/ask-ai");
+  await expect(page.getByRole("button", { name: "Ask", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Ask AI about/ })).toHaveCount(0);
+  const shots = process.env.OPENUI_SHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/mobile-ask-ai-fab-fixed.png` });
+  // Elsewhere the button stays, and the page's last content clears it.
+  await page.goto("/app/history");
+  const fab = page.getByRole("button", { name: /^Ask AI about/ });
+  await expect(fab).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const gap = await page.evaluate(() => {
+    const fabBox = document.querySelector('[aria-label^="Ask AI about"]')!.getBoundingClientRect();
+    const last = document.querySelector("main > div > :last-child")!.getBoundingClientRect();
+    return fabBox.top - last.bottom;
+  });
+  expect(gap).toBeGreaterThanOrEqual(-1);
+  if (shots) await page.screenshot({ path: `${shots}/mobile-history-bottom.png` });
+});

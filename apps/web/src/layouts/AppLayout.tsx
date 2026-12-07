@@ -90,10 +90,10 @@ export function AppLayout() {
           <MaintenanceBanner />
           <PasswordChangeBanner />
           <PunchInBanner />
-          {/* pb-20 reserves clearance for MobileNav below (fixed, ~56-60px tall, <lg only) —
+          {/* pb-32 reserves clearance for MobileNav (fixed, ~56-60px) plus the floating AI button above it (<lg only) —
               without it the last ~56px of every page's content renders underneath the fixed
               bar on phone/tablet (e.g. a page-bottom submit button becomes unreachable). */}
-          <div className="mx-auto w-full max-w-7xl p-4 pb-20 lg:p-6 lg:pb-6">
+          <div className="mx-auto w-full max-w-7xl p-4 pb-32 lg:p-6 lg:pb-6">
             <Outlet />
           </div>
           <MobileNav />

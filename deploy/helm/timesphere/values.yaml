@@ -296,6 +296,10 @@ telemetry:
 #
 # The port is deliberately NOT exposed through the ingress: llama.cpp's server has no
 # authentication of its own, so anything that can reach it can spend the machine.
+# Rich Ask AI layouts: the OpenUI library reports anonymous usage unless this is "1". Default on.
+openUi:
+  telemetryDisabled: "1"
+
 nativeAi:
   enabled: false
   mode: external # external | embedded

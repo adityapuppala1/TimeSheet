@@ -979,6 +979,24 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart"]
   },
   {
+    id: "rich-ask-ai",
+    category: "AI",
+    title: "Rich Ask AI layouts (beta)",
+    roles: ["SUPER_ADMIN"],
+    where: "Workspace settings → AI → Features → Rich Ask AI layouts (beta)",
+    when: "You want Ask AI answers as KPI tiles, charts, tables and buttons instead of plain markdown.",
+    steps: [
+      "Open Workspace settings → AI and make sure the AI master switch is on.",
+      "Under Features, switch on Rich Ask AI layouts (beta). It is off by default and applies to the whole workspace.",
+      "Ask a question that suits it, such as “show my week with a chart”. Ask AI, the page copilot, the report builder preview and the agent run trace now draw cards where the model supplies a layout.",
+      "Buttons in an answer can open a page, or approve, reject or submit a timesheet or leave request. Every action that changes something opens a confirm dialog first, showing the record's details as the server reports them; rejecting also asks for a note. If the record cannot be loaded, the dialog will not let you confirm.",
+      "Role and scope checks are the same as when you do it by hand: a button can never do more than you can.",
+      "To go back, switch the setting off. Answers return to plain markdown straight away."
+    ],
+    notes: "It adds roughly 2,000 tokens to each Ask AI call. If a layout cannot be read, the answer shows as ordinary markdown. The layout library sends anonymous usage telemetry from the server unless you set OPENUI_TELEMETRY_DISABLED=1 in the API environment; we recommend setting it in production (it is already forwarded by docker-compose and the Helm chart).",
+    keywords: ["openui", "rich", "layout", "cards", "charts", "buttons", "confirm", "beta", "ask ai", "telemetry"]
+  },
+  {
     id: "intelligence-center",
     category: "AI",
     title: "Your intelligence center",

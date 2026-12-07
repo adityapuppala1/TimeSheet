@@ -141,6 +141,7 @@ services:
       # shape to prefer once more than one API replica exists: a model loaded per replica multiplies
       # the RAM bill by the replica count, and every replica downloads its own copy of the weights.
       NATIVE_AI_RUNTIME_MODE: ${NATIVE_AI_RUNTIME_MODE:-auto}
+      OPENUI_TELEMETRY_DISABLED: ${OPENUI_TELEMETRY_DISABLED:-}
       NATIVE_AI_SERVER_BIN: ${NATIVE_AI_SERVER_BIN:-}
       NATIVE_AI_ENGINE_RELEASE: ${NATIVE_AI_ENGINE_RELEASE:-}
       # Loopback by default. A sidecar means naming its service here — and that address is

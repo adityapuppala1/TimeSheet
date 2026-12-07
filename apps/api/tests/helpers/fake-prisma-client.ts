@@ -140,6 +140,7 @@ export function createFakeTenantClient(): PrismaClient {
     },
     blueprint: { findFirst: vi.fn() },
     aiProposalChange: { update: vi.fn(), findMany: vi.fn(), groupBy: vi.fn() },
+    aiAskExchange: { findMany: vi.fn() },
     ticketLink: { deleteMany: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
     // V12 9.4: a ticket created from a requirements document is related back to it on apply.
     ticketDocumentLink: { createMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn(), deleteMany: vi.fn() },

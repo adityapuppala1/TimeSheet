@@ -66,6 +66,10 @@ export function ContextualAiPanel() {
     ask.mutate(value);
   }
 
+  // Ask AI is itself the assistant: its composer sits at the bottom, and the floating button
+  // would cover the Send button there (and a second entry point to the same thing is noise).
+  if (location.pathname.startsWith("/app/ask-ai")) return null;
+
   return (
     <>
       <div className="fixed bottom-19 right-4 z-40 lg:bottom-6 lg:right-6">
