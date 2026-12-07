@@ -38,15 +38,36 @@ export function splitOpenUi(answer: string): AnswerSegment[] {
 
 type Parser = { parse: (text: string) => { root: unknown; meta: { errors: unknown[] } } };
 
-/** True when the program is safe to hand to the renderer. Never throws. */
-export function isRenderable(parser: Parser, program: string): boolean {
-  if (!program) return false;
+export type ProgramStatus = "ok" | "parse_error" | "no_root";
+
+/** Why a program is or is not fit to draw. Never throws. */
+export function programStatus(parser: Parser, program: string): ProgramStatus {
+  if (!program) return "no_root";
   try {
     const result = parser.parse(program);
-    return result.root != null && result.meta.errors.length === 0;
+    if (result.meta.errors.length > 0) return "parse_error";
+    return result.root == null ? "no_root" : "ok";
   } catch {
-    return false;
+    return "parse_error";
   }
+}
+
+/** True when the program is safe to hand to the renderer. Never throws. */
+export function isRenderable(parser: Parser, program: string): boolean {
+  return programStatus(parser, program) === "ok";
+}
+
+export type RenderReport = { outcome: "rendered" } | { outcome: "fallback"; reason: "parse_error" | "no_root" };
+
+/** What happened to an answer's programs, for the quality metrics. Null when it has none. */
+export function renderReport(answer: string, parser: Parser): RenderReport | null {
+  const programs = splitOpenUi(answer).filter((seg) => seg.kind === "openui");
+  if (programs.length === 0) return null;
+  for (const seg of programs) {
+    const status = programStatus(parser, seg.program);
+    if (status !== "ok") return { outcome: "fallback", reason: status };
+  }
+  return { outcome: "rendered" };
 }
 
 export function makeParser(library: { toJSONSchema(): unknown; root: string | undefined }): Parser {

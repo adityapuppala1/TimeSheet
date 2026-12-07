@@ -28,6 +28,7 @@ import { validate } from "../middleware/validate.js";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
 import { askWorkspaceChat, getGlobalAISettings, isUsableAskAnswer } from "../services/ai.service.js";
 import { setInteractionFeedback } from "../services/ai-quality.service.js";
+import { openUiAtAnswer, openUiEventSchema, recordOpenUiEvent } from "../services/ai-openui-metrics.service.js";
 import { AI_CHAT_TOOLS } from "../services/ai-chat-tools.js";
 import { AI_CHAT_ACTIONS } from "../services/ai-chat-actions.js";
 import { accessLabel, canUseTool, type ChatActor } from "../services/ai-chat-guardrails.js";
@@ -78,6 +79,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
     .map((row) => ({ prompt: row.prompt, answer: row.answer }));
 
   const startedAt = Date.now();
+  const openUiOn = (await getGlobalAISettings()).openUiEnabled === true;
   try {
     const result = await askWorkspaceChat({
       prompt,
@@ -101,9 +103,13 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
         outputTokens: result.outputTokens,
         costUsd: result.costUsd,
         durationMs: Date.now() - startedAt,
-        interactionId: result.interactionId
+        interactionId: result.interactionId,
+        openUi: (openUiAtAnswer(openUiOn, result.answer ?? "") ?? undefined) as never
       }
     });
+    if (row.openUi && result.interactionId) {
+      await prisma.aIInteraction.update({ where: { id: result.interactionId }, data: { openUi: row.openUi as never } }).catch(() => undefined);
+    }
     res.status(201).json(row);
   } catch (error) {
     // Kept, not swallowed — the failure is part of the history, and the person sees WHY in place
@@ -166,6 +172,14 @@ aiChatRouter.get("/history", async (req, res) => {
   });
   // Oldest first — the page reads top-down like a conversation.
   res.json(rows.reverse());
+});
+
+const openUiEventRoute = z.object({ params: z.object({ id: z.string().uuid() }), body: openUiEventSchema });
+
+/** The browser reports how an answer's OpenUI program rendered, and which button (by name) was pressed. */
+aiChatRouter.post("/:id/openui-event", validate(openUiEventRoute), async (req, res) => {
+  const ok = await recordOpenUiEvent({ exchangeId: String(req.params.id), userId: req.user!.id, event: req.body });
+  res.json({ ok });
 });
 
 const feedbackSchema = z.object({

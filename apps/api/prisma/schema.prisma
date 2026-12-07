@@ -2071,6 +2071,9 @@ model AIInteraction {
   feedbackAt   DateTime?
   feedbackNote String?   @db.VarChar(500)
 
+  /// Mirror of AiAskExchange.openUi when this interaction is an Ask AI answer. Null otherwise.
+  openUi Json?
+
   ticketId String?
   ticket   Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
   userId   String?
@@ -4651,6 +4654,10 @@ model AiAskExchange {
   /// 1 = up, -1 = down, null = unrated. An Int rather than a Boolean so "rated down" and "not
   /// rated" cannot be confused.
   feedback Int?
+
+  /// OpenUI metrics for this answer (see ai-openui-metrics.service.ts). Null = the workspace flag was
+  /// off. Action NAMES only, never ids or targets. Additive, nullable.
+  openUi Json?
 
   /// The captured AIInteraction this answer became, when capture is on. Deliberately NOT a foreign
   /// key — interactions are pruned on a retention schedule and the exchange must outlive its

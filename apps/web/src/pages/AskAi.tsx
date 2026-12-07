@@ -357,7 +357,7 @@ function Exchange({ row, onAction }: { row: AiAskExchangeRow; onAction: (event: 
               {row.error}
             </p>
           ) : (
-            <OpenUiAnswer content={row.answer ?? ""} onAction={onAction} />
+            <OpenUiAnswer content={row.answer ?? ""} onAction={onAction} exchangeId={row.id} />
           )}
 
           <ToolEvidence calls={row.toolCalls} />

@@ -6191,6 +6191,9 @@ export const askAiApi = {
   /** 0 clears — pressing the same thumb twice un-rates. */
   feedback: async (id: string, feedback: 1 | -1 | 0) => api.post(`/ai-chat/${id}/feedback`, { feedback }),
   clear: async () => (await api.delete<{ deleted: number }>("/ai-chat/history")).data,
+  /** Quality metrics for an OpenUI answer: render outcome, fallback reason, or a button pressed (name only). */
+  reportOpenUi: async (id: string, event: { kind: "render"; outcome: "rendered" | "fallback"; reason?: "parse_error" | "no_root" } | { kind: "click"; action: string }) =>
+    api.post(`/ai-chat/${id}/openui-event`, event),
   /** Runs a confirmed OpenUI action: only ever a request built by lib/openui-actions.ts's allowlist. */
   runOpenUiAction: async (req: import("../lib/openui-actions").OpenUiRequest) => (await api.request({ method: req.method, url: req.url, data: req.body })).data
 };
