@@ -1449,6 +1449,9 @@ model GlobalAISettings {
   /// Studio or doesn't. Never writes a Project/Ticket/Goal itself — see requirements-doc.service.ts
   /// for the three separate, human-reviewed materialization paths.
   requirementsStudioEnabled   Boolean @default(false)
+  /// Appends the OpenUI component catalogue to the Ask AI prompt (generated KPI/chart/table/button
+  /// layouts rendered by apps/web components/ai/openui). Default OFF per workspace.
+  openUiEnabled               Boolean @default(false)
 
   /// Separate from aiPrReviewSummaryEnabled on purpose — deeper, per-line review comments on a
   /// PR's actual diff carry real false-positive risk (an AI comment that's wrong or noisy erodes
@@ -2067,6 +2070,9 @@ model AIInteraction {
   feedbackBy   User?     @relation("AIInteractionFeedbackBy", fields: [feedbackById], references: [id], onDelete: SetNull)
   feedbackAt   DateTime?
   feedbackNote String?   @db.VarChar(500)
+
+  /// Mirror of AiAskExchange.openUi when this interaction is an Ask AI answer. Null otherwise.
+  openUi Json?
 
   ticketId String?
   ticket   Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
@@ -4648,6 +4654,10 @@ model AiAskExchange {
   /// 1 = up, -1 = down, null = unrated. An Int rather than a Boolean so "rated down" and "not
   /// rated" cannot be confused.
   feedback Int?
+
+  /// OpenUI metrics for this answer (see ai-openui-metrics.service.ts). Null = the workspace flag was
+  /// off. Action NAMES only, never ids or targets. Additive, nullable.
+  openUi Json?
 
   /// The captured AIInteraction this answer became, when capture is on. Deliberately NOT a foreign
   /// key — interactions are pruned on a retention schedule and the exchange must outlive its

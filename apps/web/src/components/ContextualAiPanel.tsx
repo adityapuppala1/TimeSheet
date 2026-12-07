@@ -10,6 +10,9 @@ import { Textarea } from "./ui/textarea";
 import { toast } from "./ui/toaster";
 import { AiStrands } from "./ui/ai-strands";
 import { runInBackground } from "../lib/run-in-background";
+import { useOpenUiEnabled } from "../lib/use-openui-enabled";
+import { OpenUiAnswer } from "./ai/openui/OpenUiAnswer";
+import { useOpenUiActionRunner } from "./ai/openui/use-openui-action-runner";
 
 type PageContext = { label: string; prompts: string[] };
 
@@ -37,6 +40,9 @@ export function ContextualAiPanel() {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<AiAskExchangeRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
+  // Flag off: the panel is exactly what it was. On: answers may draw cards (e.g. missing days with open/submit buttons).
+  const openUiOn = useOpenUiEnabled();
+  const openUi = useOpenUiActionRunner(openUiOn);
   const context = useMemo(() => pageContext(location.pathname), [location.pathname]);
 
   useEffect(() => {
@@ -59,6 +65,10 @@ export function ContextualAiPanel() {
     setQuestion(value);
     ask.mutate(value);
   }
+
+  // Ask AI is itself the assistant: its composer sits at the bottom, and the floating button
+  // would cover the Send button there (and a second entry point to the same thing is noise).
+  if (location.pathname.startsWith("/app/ask-ai")) return null;
 
   return (
     <>
@@ -107,7 +117,11 @@ export function ContextualAiPanel() {
                 <div key={turn.id} className="grid gap-2">
                   <div className="ml-8 rounded-md bg-primary px-3 py-2.5 text-sm text-primary-foreground">{turn.prompt}</div>
                   <div className="rounded-md border border-border bg-muted/40 px-3 py-3 text-sm leading-6">
-                    <p className="whitespace-pre-wrap">{turn.answer ?? turn.error ?? "No answer was returned."}</p>
+                    {openUiOn && turn.answer ? (
+                      <OpenUiAnswer content={turn.answer} onAction={openUi.onAction} exchangeId={turn.id} />
+                    ) : (
+                      <p className="whitespace-pre-wrap">{turn.answer ?? turn.error ?? "No answer was returned."}</p>
+                    )}
                     <p className="mt-2 text-[11px] text-muted-foreground">{turn.model ? `${turn.model} · ` : ""}{turn.durationMs ? `${turn.durationMs} ms` : "Workspace AI"}</p>
                   </div>
                 </div>
@@ -145,6 +159,7 @@ export function ContextualAiPanel() {
           </div>
         </SheetContent>
       </Sheet>
+      {openUi.dialog}
     </>
   );
 }

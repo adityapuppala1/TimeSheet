@@ -487,6 +487,7 @@ export const aiSettingsSchema = z.object({
       changePirAssistEnabled: z.boolean().optional(),
       planBreakdownEnabled: z.boolean().optional(),
       requirementsStudioEnabled: z.boolean().optional(),
+      openUiEnabled: z.boolean().optional(),
       aiAutoFailoverEnabled: z.boolean().optional(),
       duplicateDetectionEnabled: z.boolean().optional(),
       writingAssistantEnabled: z.boolean().optional(),

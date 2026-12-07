@@ -1364,6 +1364,37 @@ async function balanceAfterFor(rows: ReadonlyArray<RequestRow>): Promise<Map<str
   return out;
 }
 
+/**
+ * One request from the actor's own decision inbox, by id: the SAME filter as the inbox (inboxWhere
+ * "mine") plus the per-row decisionRight check. Anything the actor could not decide is a 404, so a
+ * confirm dialog showing these facts can never describe a request the decision would not reach.
+ */
+export async function getInboxRequest(actor: { id: string; role: string }, id: string) {
+  const settings = await getAttendanceSettings();
+  const fallback = settings.leaveApprovalFallback ?? "ADMINS";
+  const where = await inboxWhere(actor, "mine", fallback);
+  const row = await prisma.leaveRequest.findFirst({ where: { AND: [where, { id }] }, include: REQUEST_INCLUDE });
+  if (!row) throw new AppError(404, "Leave request not found");
+  const mayDecide = await decisionRightsFor(actor, [row], fallback);
+  if (!mayDecide(row)) throw new AppError(404, "Leave request not found");
+  const after = await balanceAfterFor([row]);
+  // Only what a confirm dialog shows: never the reason (may be medical), the decider's note, the
+  // document, or integration ids. Those stay on the inbox list and the request's own page.
+  const r = publicRequest(row);
+  return {
+    id: r.id,
+    user: r.user ? { id: r.user.id, name: r.user.name, email: r.user.email } : undefined,
+    leaveType: r.leaveType,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    startHalf: r.startHalf,
+    endHalf: r.endHalf,
+    days: r.days,
+    status: r.status,
+    balanceAfter: after.get(row.id) ?? null
+  };
+}
+
 /** A person's own request by id (404 for anyone else's — it is theirs, not an approver view). */
 export async function getMyRequest(userId: string, id: string) {
   const row = await prisma.leaveRequest.findFirst({ where: { id, userId }, include: REQUEST_INCLUDE });

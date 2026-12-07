@@ -10,6 +10,9 @@ import { Textarea } from "./ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { AiMarkdown } from "./ui/ai-markdown";
 import { ToolEvidence } from "./ai/tool-evidence";
+import { useOpenUiEnabled } from "../lib/use-openui-enabled";
+import { OpenUiAnswer } from "./ai/openui/OpenUiAnswer";
+import { useOpenUiActionRunner } from "./ai/openui/use-openui-action-runner";
 
 export function AiReportBuilder() {
   const [open, setOpen] = useState(false);
@@ -18,6 +21,8 @@ export function AiReportBuilder() {
   const [to, setTo] = useState("");
   const [group, setGroup] = useState("project");
   const queryClient = useQueryClient();
+  const openUiOn = useOpenUiEnabled();
+  const openUi = useOpenUiActionRunner(openUiOn);
   const report = useMutation({
     mutationFn: (prompt: string) => askAiApi.ask(prompt, { readOnly: true }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ask-ai", "history"] })
@@ -70,11 +75,12 @@ export function AiReportBuilder() {
             <div className="min-w-0"><dt className="text-xs text-muted-foreground">Requested period</dt><dd className="wrap-break-word">{from || "Start of this month"} to {to || "Today"}</dd></div>
             <div className="min-w-0"><dt className="text-xs text-muted-foreground">Grouped by</dt><dd className="capitalize">{group}</dd></div>
           </dl>
-          <AiMarkdown content={report.data.answer} />
+          {openUiOn ? <OpenUiAnswer content={report.data.answer} onAction={openUi.onAction} exchangeId={report.data.id} /> : <AiMarkdown content={report.data.answer} />}
           <div className="mt-4"><ToolEvidence calls={report.data.toolCalls} /></div>
           <p className="mt-1 text-xs text-muted-foreground">Source-data freshness is not verified by the report timestamp.</p>
         </section>}
       </DialogContent>
     </Dialog>
+    {openUi.dialog}
   </>;
 }

@@ -41,10 +41,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Skeleton } from "../../components/ui/skeleton";
 import { AiStrands } from "../../components/ui/ai-strands";
 import { toast } from "../../components/ui/toaster";
+import { OPENUI_FENCE } from "@timesheet/shared";
+import type { OpenUiActionEvent } from "../../components/ai/openui/action-context";
 import { cn } from "../../lib/utils";
 import { agentRunApi, projectApi, type AgentRunRow, type AgentRunStepRow } from "../../services/api";
 import { groupRunsByDay, RUN_PERIODS, RUN_STATUS_LABELS } from "../../lib/agent-runs";
 import { runInBackground } from "../../lib/run-in-background";
+import { useOpenUiEnabled } from "../../lib/use-openui-enabled";
+import { OpenUiAnswer } from "../../components/ai/openui/OpenUiAnswer";
+import { useOpenUiActionRunner } from "../../components/ai/openui/use-openui-action-runner";
 
 const IN_FLIGHT = new Set(["QUEUED", "RUNNING"]);
 
@@ -472,7 +477,11 @@ function RunTraceDialog({ runId, onClose }: { runId: string | null; onClose: () 
     refetchInterval: (query) => (query.state.data && IN_FLIGHT.has(query.state.data.status) ? 3000 : false)
   });
 
+  const openUiOn = useOpenUiEnabled();
+  const openUi = useOpenUiActionRunner(openUiOn);
+
   return (
+    <>
     <Dialog open={Boolean(runId)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto wrap-break-word">
         <DialogHeader>
@@ -581,7 +590,7 @@ function RunTraceDialog({ runId, onClose }: { runId: string | null; onClose: () 
               ) : (
                 <ul className="divide-y divide-border">
                   {(run.data.steps ?? []).map((step) => (
-                    <TraceStep key={step.id} step={step} />
+                    <TraceStep key={step.id} step={step} rich={openUiOn} onAction={openUi.onAction} />
                   ))}
                 </ul>
               )}
@@ -603,10 +612,12 @@ function RunTraceDialog({ runId, onClose }: { runId: string | null; onClose: () 
         )}
       </DialogContent>
     </Dialog>
+    {openUi.dialog}
+    </>
   );
 }
 
-function TraceStep({ step }: { step: AgentRunStepRow }) {
+function TraceStep({ step, rich, onAction }: { step: AgentRunStepRow; rich?: boolean; onAction?: (event: OpenUiActionEvent) => void }) {
   const [open, setOpen] = useState(false);
   const body = step.error ?? step.resultText;
 
@@ -628,7 +639,11 @@ function TraceStep({ step }: { step: AgentRunStepRow }) {
         </pre>
       )}
 
-      {body && (
+      {/* Flag on: a finishing summary that carries a valid OpenUI program draws as cards; anything else is the same text. */}
+      {rich && step.kind === "finish" && !step.error && step.resultText?.includes("```" + OPENUI_FENCE) && (
+        <div className="rounded bg-muted/40 p-2 text-sm"><OpenUiAnswer content={step.resultText} onAction={onAction} /></div>
+      )}
+      {body && !(rich && step.kind === "finish" && !step.error && step.resultText?.includes("```" + OPENUI_FENCE)) && (
         <>
           <div className={cn("overflow-x-auto rounded bg-muted/40 p-2 font-mono text-[11px] leading-relaxed", !open && "max-h-24 overflow-hidden")}>
             <pre className="whitespace-pre-wrap wrap-break-word">{body}</pre>

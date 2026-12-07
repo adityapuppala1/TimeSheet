@@ -25,9 +25,10 @@ import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
-import { aiRateLimit } from "../middleware/ai-rate-limit.js";
-import { askWorkspaceChat, isUsableAskAnswer } from "../services/ai.service.js";
+import { aiRateLimit, openUiEventRateLimit } from "../middleware/ai-rate-limit.js";
+import { askWorkspaceChat, getGlobalAISettings, isUsableAskAnswer } from "../services/ai.service.js";
 import { setInteractionFeedback } from "../services/ai-quality.service.js";
+import { openUiAtAnswer, openUiEventSchema, recordOpenUiEvent } from "../services/ai-openui-metrics.service.js";
 import { AI_CHAT_TOOLS } from "../services/ai-chat-tools.js";
 import { AI_CHAT_ACTIONS } from "../services/ai-chat-actions.js";
 import { accessLabel, canUseTool, type ChatActor } from "../services/ai-chat-guardrails.js";
@@ -78,6 +79,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
     .map((row) => ({ prompt: row.prompt, answer: row.answer }));
 
   const startedAt = Date.now();
+  const openUiOn = (await getGlobalAISettings()).openUiEnabled === true;
   try {
     const result = await askWorkspaceChat({
       prompt,
@@ -101,9 +103,13 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
         outputTokens: result.outputTokens,
         costUsd: result.costUsd,
         durationMs: Date.now() - startedAt,
-        interactionId: result.interactionId
+        interactionId: result.interactionId,
+        openUi: (openUiAtAnswer(openUiOn, result.answer ?? "") ?? undefined) as never
       }
     });
+    if (row.openUi && result.interactionId) {
+      await prisma.aIInteraction.update({ where: { id: result.interactionId }, data: { openUi: row.openUi as never } }).catch(() => undefined);
+    }
     res.status(201).json(row);
   } catch (error) {
     // Kept, not swallowed — the failure is part of the history, and the person sees WHY in place
@@ -130,7 +136,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
  * Static above the route: this must precede nothing dynamic here, but keeping it beside /history
  * keeps the read routes together.
  */
-aiChatRouter.get("/capabilities", (req, res) => {
+aiChatRouter.get("/capabilities", async (req, res) => {
   const actor: ChatActor = { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions ?? [] };
   const describe = (tool: (typeof AI_CHAT_TOOLS)[number] | (typeof AI_CHAT_ACTIONS)[number]) => ({
     name: tool.name,
@@ -150,7 +156,10 @@ aiChatRouter.get("/capabilities", (req, res) => {
     role: req.user!.role,
     allowedCount: tools.filter((t) => t.allowed).length,
     totalCount: tools.length,
-    groups
+    groups,
+    // OpenUI step 4: generated buttons act only while the workspace flag is on. Read per request so
+    // switching it off stops buttons in answers already on screen after the next refetch.
+    openUiEnabled: (await getGlobalAISettings()).openUiEnabled === true
   });
 });
 
@@ -163,6 +172,14 @@ aiChatRouter.get("/history", async (req, res) => {
   });
   // Oldest first — the page reads top-down like a conversation.
   res.json(rows.reverse());
+});
+
+const openUiEventRoute = z.object({ params: z.object({ id: z.string().uuid() }), body: openUiEventSchema });
+
+/** The browser reports how an answer's OpenUI program rendered, and which button (by name) was pressed. */
+aiChatRouter.post("/:id/openui-event", openUiEventRateLimit, validate(openUiEventRoute), async (req, res) => {
+  const ok = await recordOpenUiEvent({ exchangeId: String(req.params.id), userId: req.user!.id, event: req.body });
+  res.json({ ok });
 });
 
 const feedbackSchema = z.object({

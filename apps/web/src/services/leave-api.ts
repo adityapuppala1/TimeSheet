@@ -264,6 +264,8 @@ export const leaveApi = {
   approvedAll: async () =>
     (await api.get<{ total: number; items: LeaveRequestRow[] }>("/leave/inbox", { params: { scope: "all", status: "APPROVED", pageSize: 200 } })).data,
   expectedHours: async (from: string, to: string) => (await api.get<ExpectedHours>("/leave/me/expected-hours", { params: { from, to } })).data,
+  /** One request from my decision inbox by id; 404 when I could not decide it. */
+  inboxItem: async (id: string) => (await api.get<LeaveRequestRow>(`/leave/inbox/${encodeURIComponent(id)}`)).data,
   inbox: async (status: LeaveStatus | "ALL" = "PENDING") =>
     (await api.get<{ total: number; items: LeaveRequestRow[]; compOffPending?: number }>("/leave/inbox", { params: { status, pageSize: 100 } })).data,
   decide: async (id: string, decision: "APPROVE" | "REJECT", note?: string) =>

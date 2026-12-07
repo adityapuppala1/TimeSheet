@@ -36,6 +36,8 @@ beforeEach(() => {
   // here so these tests stay about the per-call numbers they were written for — the decision
   // counting has its own file.
   vi.mocked(client.aiProposalChange.findMany).mockResolvedValue([] as never);
+  // OpenUI stats read Ask AI exchanges too; none here.
+  vi.mocked(client.aiAskExchange.findMany).mockResolvedValue([] as never);
 });
 
 describe("getAIQualitySummary", () => {

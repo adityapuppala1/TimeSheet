@@ -19,6 +19,7 @@
  * confidently reporting a number that doesn't mean what it appears to.
  */
 import { prisma } from "../config/prisma.js";
+import { getOpenUiStats, type OpenUiStats } from "./ai-openui-metrics.service.js";
 
 export interface FeatureQuality {
   feature: string;
@@ -64,6 +65,8 @@ export interface AIQualitySummary {
    * is a worse outcome and worth being able to see on its own.
    */
   proposalDecisions: ProposalDecisionStats[];
+  /** OpenUI render / fallback / click-through for Ask AI answers (own bucket: counts exchanges, not calls). */
+  openUi: OpenUiStats;
 }
 
 export interface ProposalDecisionStats {
@@ -148,7 +151,8 @@ export async function getAIQualitySummary(windowDays = 30): Promise<AIQualitySum
     overallParseFailureRate,
     features,
     legacyTicketFeedback: { up: legacyUp, down: legacyDown },
-    proposalDecisions: await getProposalDecisionStats(since)
+    proposalDecisions: await getProposalDecisionStats(since),
+    openUi: await getOpenUiStats(since)
   };
 }
 

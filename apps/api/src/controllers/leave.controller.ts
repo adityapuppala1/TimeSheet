@@ -42,6 +42,7 @@ import {
   getBalances,
   getLedger,
   getMyRequest,
+  getInboxRequest,
   isLeaveOn,
   leaveSettingsBody,
   leaveTypeBody,
@@ -231,6 +232,14 @@ leaveRouter.get("/inbox", requireAuth, async (req, res) => {
   const pendingView = (q.status ?? "PENDING") === "PENDING" && (q.scope ?? "mine") === "mine";
   const compOffPending = pendingView && (await isCompOffOn()) ? (await listCompOffInbox(actorOf(req))).total : undefined;
   res.json(compOffPending === undefined ? inbox : { ...inbox, compOffPending });
+});
+
+/** One request I could decide, by id (404 otherwise): what a confirm dialog shows before a decision. */
+leaveRouter.get("/inbox/:id", requireAuth, async (req, res) => {
+  await assertLeaveOn();
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) throw new AppError(404, "Leave request not found");
+  res.json(await getInboxRequest(actorOf(req), id.data));
 });
 
 leaveRouter.post("/inbox/bulk-decision", requireAuth, validate(z.object({ body: bulkDecisionBody })), async (req, res) => {

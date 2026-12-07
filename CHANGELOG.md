@@ -10,6 +10,39 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 7.1.0 — Rich Ask AI layouts (beta) — 2026-12-07
+
+### ✨ Rich Ask AI layouts (beta)
+
+- **Ask AI can answer with cards, not just markdown.** Switch on Rich Ask AI layouts under
+  Workspace settings → AI → Features (off by default, per workspace). Answers can include KPI
+  tiles, bar and line charts, tables, callouts, forms and buttons built from a fixed component
+  set. Ask AI, the page copilot, the report builder preview and the agent run trace all render them.
+- **Buttons act only through the normal rules.** They can open pages, or approve, reject and
+  submit timesheets and leave, always after a confirm dialog that shows the record's details as the
+  server reports them (and fails closed if it cannot load). Role and scope checks are unchanged.
+- **Safe by fallback.** A layout that cannot be read shows as the original markdown.
+- **Quality metrics.** Render, fallback and click counts join the AI quality summary.
+
+### 🐛 Fixes
+
+- On phones the floating AI button no longer covers the Send button on the Ask AI page, and pages
+  leave room for it at the bottom.
+- A page that fails to download (for example after an update replaces the app's files) now reloads
+  once by itself, and otherwise shows the app's own error card with a Reload button, instead of a
+  raw "Unexpected Application Error" developer screen.
+- AI chart answers now draw their axes, grid lines and value labels.
+
+### 🔒 Security
+
+- Dependency updates for published advisories in cross-spawn, DOMPurify and React Router.
+
+### ⬆ Upgrade notes
+
+- Two additive migrations (feature flag, metrics). Adds about 2,000 tokens per Ask AI call when on.
+- Set `OPENUI_TELEMETRY_DISABLED=1` in production: the layout library reports anonymous usage
+  otherwise. Docker Compose and the Helm chart forward it (Helm defaults to `1`).
+
 ## 7.0.1 — Security: Vite upgraded, and never expose the dev server — 2026-11-25
 
 ### 🔒 Security: Vite 8.3.8, and the dev server is not a deployment
