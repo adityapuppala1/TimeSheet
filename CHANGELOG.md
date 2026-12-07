@@ -28,6 +28,14 @@ number, on purpose — an installation must never render history for a version t
 
 - On phones the floating AI button no longer covers the Send button on the Ask AI page, and pages
   leave room for it at the bottom.
+- A page that fails to download (for example after an update replaces the app's files) now reloads
+  once by itself, and otherwise shows the app's own error card with a Reload button, instead of a
+  raw "Unexpected Application Error" developer screen.
+- AI chart answers now draw their axes, grid lines and value labels.
+
+### 🔒 Security
+
+- Dependency updates for published advisories in cross-spawn, DOMPurify and React Router.
 
 ### ⬆ Upgrade notes
 
