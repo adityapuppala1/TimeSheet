@@ -5015,7 +5015,9 @@ export async function askWorkspaceChat(input: {
     if (
       !parsed &&
       !looksLikeToolAttempt(raw) &&
-      looksDataBearing(input.prompt) &&
+      // A follow-up ("and last week?") carries no data words of its own; earlier lookups plus figures
+      // in the reply are the same signal.
+      (looksDataBearing(input.prompt) || (priorLookups.length > 0 && answerHasFigures(raw))) &&
       shouldPushBackForNoTools({ toolCallCount: toolCalls.length, alreadyNudged: nudgedForNoTools, step, maxSteps: ASK_MAX_STEPS })
     ) {
       nudgedForNoTools = true;

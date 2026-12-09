@@ -206,7 +206,7 @@ describe("the per-request context line", () => {
 
 /* ---------- the real loop, with a model scripted turn by turn ---------- */
 
-type Reply = (prompt: string, system: string) => object;
+type Reply = (prompt: string, system: string) => object | string;
 function scriptedDeps(replies: Reply[]) {
   const prompts: string[] = [];
   const systems: string[] = [];
@@ -220,7 +220,8 @@ function scriptedDeps(replies: Reply[]) {
         systems.push(params.system ?? "");
         const next = replies.shift();
         if (!next) throw new Error("script exhausted");
-        return { text: JSON.stringify(next(params.prompt, params.system ?? "")), usage: { inputTokens: 10, outputTokens: 5 }, model: "test-model", provider: "ANTHROPIC" };
+        const out = next(params.prompt, params.system ?? "");
+        return { text: typeof out === "string" ? out : JSON.stringify(out), usage: { inputTokens: 10, outputTokens: 5 }, model: "test-model", provider: "ANTHROPIC" };
       },
       logAIUsage: async () => ({ interactionId: null })
     }
@@ -325,6 +326,20 @@ describe("a follow-up answered from memory is sent back once to re-run the looku
     const res = await ask("and what about last week?", [], run.deps);
     expect(run.prompts.some((p) => p.includes("Previous turn looked up"))).toBe(false);
     expect(res.answer).toBe("General answer.");
+  });
+
+  it("also nudges a PLAIN-TEXT reply with figures, though the follow-up itself has no data words", async () => {
+    const run = scriptedDeps([
+      () => "Last week you logged 38 hours.",
+      (prompt) => {
+        expect(prompt).toContain("Previous turn looked up: timesheet_breakdown");
+        return { action: "tool", tool: "find_entity", args: { name: "Ravi Kumar", kind: "person" } };
+      },
+      () => ({ action: "answer", markdown: "Last week, re-fetched: 38 hours." })
+    ]);
+    const res = await ask("and what about last week?", history, run.deps);
+    expect(res.answer).toBe("Last week, re-fetched: 38 hours.");
+    expect(run.prompts).toHaveLength(3);
   });
 
   it("re-prompts only once, then accepts the second reply", async () => {
