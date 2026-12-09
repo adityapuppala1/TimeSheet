@@ -18,7 +18,9 @@ export function buildOpenUiCataloguePrompt(): string {
   const stubs = Object.fromEntries(OPENUI_COMPONENT_NAMES.map((name) => [name, null])) as Record<OpenUiComponentName, unknown>;
   const library = buildOpenUiLibrary({ defineComponent: defineComponent as never, createLibrary: createLibrary as never }, stubs);
   const prompt: string = library.prompt({
-    preamble: "OPTIONAL RICH LAYOUT. Besides markdown, you may draw a layout with OpenUI Lang inside the \"markdown\" answer.",
+    // Not "optional": phrased that way, and placed after the markdown-table and ```chart guidance,
+    // the model never chose it (every recorded exchange came back {program:false}).
+    preamble: "RICH LAYOUTS ARE ON. For numbers, breakdowns and lists of records, draw the answer with OpenUI Lang inside the \"markdown\" answer; this replaces markdown tables and ```chart for those answers.",
     additionalRules: OPENUI_PROMPT_RULES,
     examples: [
       'root = Stack([kpis, chart, act])\nkpis = KpiRow([Kpi("Hours this week", "31.5"), Kpi("Pending approvals", "3")])\nchart = BarChart("Hours by project", ["Apollo", "Borealis"], [12, 7])\nact = ActionBar([Button("Open timesheet", "open_timesheet")])'

@@ -98,8 +98,10 @@ export function buildOpenUiLibrary(deps: { defineComponent: Define; createLibrar
 /** Rules appended to the generated prompt. Kept here so the web test can pin them too. */
 export const OPENUI_PROMPT_RULES = [
   "Every number, label and row comes from a tool result in THIS conversation. Never estimate, round up, or invent a figure; if a tool returned nothing, say so in markdown instead of drawing it.",
-  "Put the program in a fenced block opened with ```openui and closed with ```. Write markdown prose outside the fence.",
-  "Use at most one program per answer. If plain markdown reads better, use plain markdown and no fence.",
+  "WHEN TO DRAW: this workspace has rich layouts switched on, so they are the DEFAULT for any answer that carries counts, totals, hours, percentages, a breakdown, a status list or rows of records. For those, draw a program INSTEAD of a markdown table, a ```chart fence or a > [!WARNING] callout (use Kpi/KpiRow for headline numbers, BarChart/LineChart for series, DataTable for rows, Callout for caveats). Use plain markdown only for how-to steps, definitions and short one-line answers.",
+  "Put the program in a fenced block opened with ```openui and closed with ```. Write a one- or two-sentence markdown lead-in outside the fence.",
+  "Inside the JSON answer string the fence is escaped like everything else: \"markdown\": \"1 change is in flight.\\n\\n```openui\\nroot = Stack([k])\\nk = KpiRow([Kpi(\\\"In flight\\\", \\\"1\\\")])\\n```\\n\"",
+  "Use at most one program per answer.",
   "Buttons only use the listed action names. Never put URLs or code in a Button.",
   "approve, reject and submit_timesheet need a typed target copied from a tool result (timesheet:<id> or leave:<id>); open_ticket needs ticket:<id>. Nothing runs until the person confirms."
 ];
