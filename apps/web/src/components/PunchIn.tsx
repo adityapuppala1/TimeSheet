@@ -32,6 +32,7 @@ import {
   writeDismissal
 } from "../lib/punch-in-gate";
 import { localDateKey } from "../lib/local-day";
+import { readNudgeDismissed, shouldNudgeMissedPunch, writeNudgeDismissed } from "../lib/missed-punch-nudge";
 import { useMediaQuery } from "../lib/use-media-query";
 import { signOut, SIGN_OUT_UNCONFIRMED } from "../lib/sign-out";
 import { runInBackground } from "../lib/run-in-background";
@@ -622,6 +623,52 @@ export function PunchInBanner() {
           }}
         >
           <X className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Missed punch nudge — a late, in-app-only reminder (no email, no server notification).
+ * Decision: lib/missed-punch-nudge.ts. Hidden while the dialog/gate or the generic banner is up.
+ * ------------------------------------------------------------------ */
+
+export function MissedPunchNudge() {
+  const user = useAuthStore((s) => s.user);
+  const today = useMyToday();
+  const { holdsOthers, dismissal, reopenRequested, requestReopen } = usePunchInGate();
+  const [now, setNow] = useState(() => new Date());
+  const [dismissedDay, setDismissedDay] = useState<string | null>(null);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const day = localDateKey(now);
+  if (!user || holdsOthers || reopenRequested || dismissal === "dialog") return null;
+  const dismissed = dismissedDay === day || readNudgeDismissed(user.id, day);
+  const show = shouldNudgeMissedPunch({ today: today.isError ? null : today.data, nowMinute: now.getHours() * 60 + now.getMinutes(), dismissed });
+  if (!show) return null;
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-500/10 dark:text-amber-100">
+      <p className="flex min-w-0 items-center gap-2">
+        <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0">You haven't punched in yet today.</span>
+      </p>
+      <div className="flex items-center gap-1">
+        <Button size="sm" variant="outline" onClick={() => requestReopen(true)}>
+          Punch in
+        </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="Dismiss for today"
+          onClick={() => {
+            setDismissedDay(day);
+            writeNudgeDismissed(user.id, day);
+          }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
         </Button>
       </div>
     </div>

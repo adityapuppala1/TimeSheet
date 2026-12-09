@@ -17,7 +17,7 @@ import { ForcedPasswordChange } from "../components/ForcedPasswordChange";
 import { ForcedMfaSetup } from "../components/ForcedMfaSetup";
 import { isMfaSetupRequired, isPasswordChangeRequired } from "../lib/password-change-gate";
 import { FaceModelUpgradePrompt } from "../components/FaceModelUpgradePrompt";
-import { PunchInBanner, PunchInController } from "../components/PunchIn";
+import { MissedPunchNudge, PunchInBanner, PunchInController } from "../components/PunchIn";
 import { usePunchInGate } from "../lib/punch-in-gate";
 import { SessionEndedDialog } from "../components/SessionEndedDialog";
 import { MobileNav, Sidebar } from "../components/Sidebar";
@@ -90,6 +90,7 @@ export function AppLayout() {
           <MaintenanceBanner />
           <PasswordChangeBanner />
           <PunchInBanner />
+          <MissedPunchNudge />
           {/* pb-32 reserves clearance for MobileNav (fixed, ~56-60px) plus the floating AI button above it (<lg only) —
               without it the last ~56px of every page's content renders underneath the fixed
               bar on phone/tablet (e.g. a page-bottom submit button becomes unreachable). */}
