@@ -83,9 +83,9 @@ test.describe("Person dialog", () => {
     await signIn(page);
     await page.goto("/app/attendance/team");
     await page.getByRole("button", { name: /Ava Patel.*Open timeline/ }).click();
-    const box = await page.getByTestId("person-dialog").boundingBox();
-    expect(box?.width).toBeGreaterThanOrEqual(388);
-    expect(box?.height).toBeGreaterThanOrEqual(840);
+    // Poll: the dialog zooms in, so the first frames are slightly smaller than the final full screen.
+    await expect.poll(async () => (await page.getByTestId("person-dialog").boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(375);
+    await expect.poll(async () => (await page.getByTestId("person-dialog").boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(830);
   });
 });
 

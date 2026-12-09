@@ -130,7 +130,7 @@ export function WhosInBoard({ leaveOn, lateness }: Readonly<{ leaveOn: boolean; 
   const visible = rows.filter((r) => matchesStatus(r, status, lateness));
 
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 content-start gap-4">
       <div role="group" aria-label="Filter by status" className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
         {tiles.map((t) => {
           const active = status === t.filter;
