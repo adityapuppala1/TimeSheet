@@ -12,6 +12,8 @@ import { AiStrands } from "./ui/ai-strands";
 import { runInBackground } from "../lib/run-in-background";
 import { useOpenUiEnabled } from "../lib/use-openui-enabled";
 import { OpenUiAnswer } from "./ai/openui/OpenUiAnswer";
+import { FollowUpChips, PageContextChip } from "./ai/answer-extras";
+import { contextParam, pageContextFrom } from "../lib/ask-ai-page-context";
 import { useOpenUiActionRunner } from "./ai/openui/use-openui-action-runner";
 
 type PageContext = { label: string; prompts: string[] };
@@ -44,13 +46,18 @@ export function ContextualAiPanel() {
   const openUiOn = useOpenUiEnabled();
   const openUi = useOpenUiActionRunner(openUiOn);
   const context = useMemo(() => pageContext(location.pathname), [location.pathname]);
+  // The record on screen, offered as context until the person removes it; a new page offers anew.
+  const onScreen = useMemo(() => pageContextFrom(location.pathname, location.search), [location.pathname, location.search]);
+  const [contextRemoved, setContextRemoved] = useState(false);
+  useEffect(() => setContextRemoved(false), [onScreen?.kind, onScreen?.id]);
+  const pageCtx = contextRemoved ? null : onScreen;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" });
   }, [turns.length]);
 
   const ask = useMutation({
-    mutationFn: (prompt: string) => askAiApi.ask(prompt),
+    mutationFn: (prompt: string) => askAiApi.ask(prompt, { pageContext: pageCtx }),
     onSuccess: (row, submitted) => {
       setTurns((current) => [...current, row]);
       setQuestion((current) => current === submitted ? "" : current);
@@ -122,6 +129,9 @@ export function ContextualAiPanel() {
                     ) : (
                       <p className="whitespace-pre-wrap">{turn.answer ?? turn.error ?? "No answer was returned."}</p>
                     )}
+                    {turn === turns[turns.length - 1] && !ask.isPending && (
+                      <div className="mt-2"><FollowUpChips calls={turn.toolCalls} allowed={new Set()} onPick={(q) => submit(q)} clarifyOnly /></div>
+                    )}
                     <p className="mt-2 text-[11px] text-muted-foreground">{turn.model ? `${turn.model} · ` : ""}{turn.durationMs ? `${turn.durationMs} ms` : "Workspace AI"}</p>
                   </div>
                 </div>
@@ -132,6 +142,7 @@ export function ContextualAiPanel() {
           </ScrollArea>
 
           <div className="border-t border-border bg-background p-4">
+            {pageCtx && <div className="mb-2"><PageContextChip context={pageCtx} onRemove={() => setContextRemoved(true)} /></div>}
             <div className="relative">
               <Textarea
                 aria-label="Question for AI"
@@ -153,7 +164,7 @@ export function ContextualAiPanel() {
               </Button>
               </div>
             </div>
-            <Link to="/app/ask-ai" onClick={() => setOpen(false)} className="mt-3 flex items-center justify-center gap-1.5 text-xs font-medium text-primary hover:underline">
+            <Link to={pageCtx ? `/app/ask-ai?context=${encodeURIComponent(contextParam(pageCtx))}` : "/app/ask-ai"} onClick={() => setOpen(false)} className="mt-3 flex items-center justify-center gap-1.5 text-xs font-medium text-primary hover:underline">
               Open full Ask AI history <ExternalLink className="h-3.5 w-3.5" />
             </Link>
           </div>

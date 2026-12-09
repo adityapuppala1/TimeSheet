@@ -64,6 +64,7 @@ import { assertPublicEgressTarget } from "../utils/egress.js";
 import { resolvePrompt } from "./ai-prompt.service.js";
 import { openUiPromptBlock } from "./ai-openui.service.js";
 import { buildAskSystemPrompt, buildAskUserTurn } from "./ai-ask-prompt.js";
+import { buildConversationMemory, CLARIFY_CALL, type PriorExchange } from "./ai-ask-context.js";
 import { getEffectiveAiBudgetCeiling } from "./plan-limits.service.js";
 import { htmlToPlainText, htmlToText, plainTextToRichText } from "../utils/sanitize.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
@@ -4558,6 +4559,9 @@ export async function draftPostImplementationReview(input: {
 const AskActionSchema = z.union([
   z.object({ action: z.literal("tool"), tool: z.string().min(1), args: z.record(z.string(), z.unknown()).optional() }),
   z.object({ action: z.literal("answer"), markdown: z.string().min(1) }),
+  // A short question with choice chips, for an ambiguous name (two "Ravi"s). Recorded as a
+  // pseudo tool call so the choices survive in history and render through the follow-up chips.
+  z.object({ action: z.literal("clarify"), question: z.string().min(1).max(400), choices: z.array(z.string().trim().min(1).max(80)).min(2).max(5) }),
   // No payload on purpose — see ASK_OUT_OF_SCOPE below. The model decides THAT a question is out of
   // scope; it never gets to decide what the refusal says.
   z.object({ action: z.literal("refuse") })
@@ -4774,10 +4778,21 @@ export function shouldPushBackForNoTools(opts: {
 const NO_TOOLS_NUDGE =
   "You answered without consulting a single tool, so nothing in that reply came from this workspace — earlier answers in the conversation are context, not a data source. Telling somebody which page to open is not an answer — the tools above are how you read their actual tickets, hours, attendance, approvals, changes and projects, and reads never need permission. Call the tool that fits the question and answer from what it returns.";
 
-/** Recent exchanges carried into the prompt, so follow-ups work. Trimmed hard — history is context,
- *  not the question. */
-const ASK_HISTORY_TURNS = 6;
-const ASK_HISTORY_CLIP = 500;
+/**
+ * The provider-facing edges of the Ask loop, injectable so a test can script a model turn by turn
+ * (multi-turn follow-up resolution is only provable end to end). Production always uses the
+ * defaults; nothing outside tests passes this.
+ */
+export interface AskChatDeps {
+  preflight: (feature: "workspaceSearchEnabled") => Promise<{ settings: AISettingsRow }>;
+  callChat: (settings: AISettingsRow, params: CallChatParams) => Promise<CallChatOutcome>;
+  logAIUsage: (params: Parameters<typeof logAIUsage>[0]) => Promise<{ interactionId?: string | null }>;
+}
+const DEFAULT_ASK_DEPS: AskChatDeps = {
+  preflight: (feature) => preflight(feature) as never,
+  callChat: (settings, params) => callChat(settings, params),
+  logAIUsage: (params) => logAIUsage(params) as never
+};
 
 export interface AskChatResult {
   answer: string;
@@ -4824,12 +4839,18 @@ export async function askWorkspaceChat(input: {
   prompt: string;
   answerStyle?: import("@timesheet/shared").AiAnswerStyle;
   readOnly?: boolean;
-  history: Array<{ prompt: string; answer: string | null }>;
+  /** Earlier turns, newest LAST, with the tool calls they made — see buildConversationMemory. */
+  history: PriorExchange[];
   toolCtx: AiChatToolContext;
   userId: string;
   /** Who is asking, for "log time for me" and "my tickets" to resolve without a tool call. */
   asker: { name: string; role: string };
-}): Promise<AskChatResult> {
+  /** Per-request context line (date in their zone, work week, team) — user turn only. */
+  userContext?: string;
+  /** The re-validated page context line, or "" — user turn only. */
+  pageContext?: string;
+}, deps: AskChatDeps = DEFAULT_ASK_DEPS): Promise<AskChatResult> {
+  const { preflight, callChat, logAIUsage } = deps;
   const { settings } = await preflight("workspaceSearchEnabled");
 
   const NL = String.fromCharCode(10);
@@ -4846,10 +4867,8 @@ export async function askWorkspaceChat(input: {
   const allowedTools = visibleTools(AI_CHAT_TOOLS, actor);
   const allowedActions = visibleTools(AI_CHAT_ACTIONS, actor);
 
-  const historyLines = input.history
-    .slice(-ASK_HISTORY_TURNS)
-    .map((h) => `Q: ${h.prompt.slice(0, ASK_HISTORY_CLIP)}\nA: ${(h.answer ?? "(no answer)").slice(0, ASK_HISTORY_CLIP)}`)
-    .join("\n---\n");
+  // Each earlier turn's LOOKUPS (tool + arguments) and a figure-free gist — never its numbers.
+  const historyLines = buildConversationMemory(input.history);
 
   const transcript: string[] = [];
   const toolCalls: AskChatResult["toolCalls"] = [];
@@ -4881,6 +4900,8 @@ export async function askWorkspaceChat(input: {
     const prompt = buildAskUserTurn({
       today,
       asker: input.asker,
+      userContext: input.userContext,
+      pageContext: input.pageContext,
       historyLines,
       answerStyleGuidance: AI_ANSWER_STYLE_GUIDANCE[input.answerStyle ?? "default"],
       question: input.prompt,
@@ -5008,6 +5029,28 @@ export async function askWorkspaceChat(input: {
       nudgedForRefusal = true;
       extra = `${extra}${NL}${NL}You refused, but the question mentions this workspace's own data — that is in scope by definition. Answer it: call the tool that fits and reply from what it returns. Only refuse questions with no connection to this product at all.`;
       continue;
+    }
+
+    /* An ambiguous name: a short question and its choices, no guess. The choices ride along as a
+       pseudo tool call — that is what keeps them in history (so "the second one" resolves) and what
+       the web turns into chips. A clarify is a question, not an answer, so no nudge applies. */
+    if (parsed.action === "clarify") {
+      const question = cleanAskAnswer(parsed.question, parsed.question) || parsed.question;
+      const choices = parsed.choices.map((c) => sanitiseToolResult(c).slice(0, 80));
+      toolCalls.push({ tool: CLARIFY_CALL, detail: JSON.stringify(choices) });
+      const { interactionId } = await logAIUsage({
+        feature: "ask_ai",
+        params: { steps: step + 1, tools: toolCalls.map((t) => t.tool), clarify: true, cacheReadInputTokens, cacheCreationInputTokens },
+        model: lastModel,
+        provider: lastProvider,
+        inputTokens,
+        outputTokens,
+        costUsd,
+        userId: input.userId,
+        prompt: input.prompt,
+        output: question
+      });
+      return { answer: question, toolCalls, model: lastModel, provider: lastProvider, inputTokens, outputTokens, costUsd, cacheReadInputTokens, cacheCreationInputTokens, interactionId: interactionId ?? null };
     }
 
     if (parsed.action === "refuse") {
