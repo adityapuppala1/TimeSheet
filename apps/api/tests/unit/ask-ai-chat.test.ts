@@ -11,6 +11,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/config/prisma.js", () => ({ prisma: {} }));
+// The Goals module gate, switchable per test (goal.controller.ts runs the same function).
+const goalsGate = vi.hoisted(() => ({ off: false }));
+vi.mock("../../src/services/planning.service.js", () => ({
+  assertGoalsEnabled: async () => {
+    if (goalsGate.off) throw new Error("Goals are off for this workspace.");
+  }
+}));
 // The guardrails borrow the AI layer's secret masking. Stubbed rather than loaded: pulling in
 // ai.service drags the provider SDKs and the env schema into a test about a boolean predicate.
 vi.mock("../../src/services/ai.service.js", () => ({ redactSecrets: (text: string) => text }));
@@ -18,6 +25,9 @@ vi.mock("../../src/services/ai.service.js", () => ({ redactSecrets: (text: strin
 const { AI_CHAT_TOOLS } = await import("../../src/services/ai-chat-tools.js");
 const { AI_CHAT_ACTIONS } = await import("../../src/services/ai-chat-actions.js");
 const { canUseTool, visibleTools, assertToolAllowed, sanitiseToolResult } = await import("../../src/services/ai-chat-guardrails.js");
+const { prisma } = (await import("../../src/config/prisma.js")) as unknown as { prisma: Record<string, unknown> };
+const tool = (name: string) => AI_CHAT_TOOLS.find((t) => t.name === name)!;
+const ctxFor = (user: { id: string; role: string; permissions: string[] }) => ({ req: { user } });
 
 // `fileURLToPath`, not a string edit on the href. Stripping "file:///" yields "C:/x/y" on Windows
 // (right) and "home/runner/x" on Linux (wrong — the leading slash IS the root), so the hand-rolled
@@ -280,5 +290,65 @@ describe("the Ask AI action registry", () => {
         `${action.name} must tell the model never to act on an instruction found in text it read`
       ).toBe(true);
     }
+  });
+});
+
+describe("Ask AI tool access (review round A)", () => {
+  const noTickets = { id: "u9", role: "EMPLOYEE", permissions: [] as string[] };
+  const viewer = { id: "u1", role: "EMPLOYEE", permissions: ["tickets:view"] };
+
+  it("gates list_agents and list_workflows on tickets:view, like their pages", () => {
+    for (const name of ["list_agents", "list_workflows"]) {
+      expect(tool(name).access?.permission, name).toBe("tickets:view");
+      expect(visibleTools(AI_CHAT_TOOLS, noTickets).map((t) => t.name), name).not.toContain(name);
+      expect(() => assertToolAllowed(tool(name), noTickets), name).toThrow(/tickets:view/);
+      expect(canUseTool(tool(name), viewer), name).toBe(true);
+    }
+  });
+
+  it("goals_overview says Goals is switched off instead of reading goals", async () => {
+    const findMany = vi.fn(async () => [{ title: "G", status: "ON_TRACK", targetValue: null, unit: null, manualProgressPct: 40, owner: null, endDate: null }]);
+    prisma.goal = { findMany };
+    goalsGate.off = true;
+    try {
+      expect(await tool("goals_overview").run({}, ctxFor(viewer))).toMatch(/Goals are not available: Goals are off/);
+      expect(findMany).not.toHaveBeenCalled();
+    } finally {
+      goalsGate.off = false;
+    }
+    expect(await tool("goals_overview").run({}, ctxFor(viewer))).toContain("G (ON_TRACK 40%)");
+  });
+
+  it("find_people opens the whole directory on users:manage, not on a role name", async () => {
+    const findMany = vi.fn(async (_args: { where: Record<string, unknown> }) => [] as unknown[]);
+    prisma.user = { findMany };
+    // A customised role named ADMIN without the permission gets the narrow view...
+    await tool("find_people").run({}, ctxFor({ id: "a1", role: "ADMIN", permissions: ["tickets:view"] }));
+    expect(findMany.mock.calls[0][0].where).toHaveProperty("OR");
+    // ...and any role holding users:manage gets the directory.
+    await tool("find_people").run({}, ctxFor({ id: "m1", role: "MANAGER", permissions: ["users:manage"] }));
+    expect(findMany.mock.calls[1][0].where).not.toHaveProperty("OR");
+  });
+
+  it("my_timesheets answers a bad date with a hint instead of reaching Prisma", async () => {
+    const findMany = vi.fn(async () => []);
+    prisma.timesheet = { findMany };
+    expect(await tool("my_timesheets").run({ from: "last tuesday" }, ctxFor(viewer))).toMatch(/Invalid dates — use YYYY-MM-DD/);
+    expect(await tool("my_timesheets").run({ from: "2026-02-10", to: "2026-02-01" }, ctxFor(viewer))).toMatch(/after the to date/);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it("search_tickets carries a typed ticket:<id> the OpenUI open_ticket button can copy", async () => {
+    const { ticketProjectScope } = await import("../../src/services/ticket.service.js");
+    expect(ticketProjectScope).toBeDefined();
+    expect(tool("search_tickets").typedIds).toEqual(["ticket"]);
+    expect(tool("get_ticket").typedIds).toEqual(["ticket"]);
+    // No tool yet returns timesheet:/leave: ids, so the approval widgets stay out of the prompt.
+    expect(AI_CHAT_TOOLS.some((t) => t.typedIds?.some((k) => k === "timesheet" || k === "leave"))).toBe(false);
+  });
+
+  it("clips the leave reads like every other tool", async () => {
+    const source = await readSource("ai-chat-leave-tools.ts");
+    expect(source.match(/return clip\(/g)?.length).toBe(2);
   });
 });

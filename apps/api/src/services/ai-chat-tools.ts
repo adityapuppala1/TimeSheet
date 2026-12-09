@@ -26,6 +26,8 @@
 import { permissions, searchHelpArticles, type RoleName } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { ticketProjectScope } from "./ticket.service.js";
+import { assertGoalsEnabled } from "./planning.service.js";
+import { clip } from "./ai-chat-clip.js";
 import { AI_CHAT_ADMIN_TOOLS } from "./ai-chat-admin-tools.js";
 import { AI_CHAT_LEAVE_TOOLS } from "./ai-chat-leave-tools.js";
 import type { ToolAccess } from "./ai-chat-guardrails.js";
@@ -48,6 +50,8 @@ export interface AiChatToolSpec {
    *  exist is worse than no label. False/absent means the action stops at a draft the person
    *  submits themselves. */
   readonly publishes?: boolean;
+  /** See AccessibleTool.typedIds. */
+  readonly typedIds?: ReadonlyArray<"ticket" | "timesheet" | "leave">;
 }
 
 export interface AiChatSourceReference {
@@ -67,11 +71,6 @@ export interface AiChatToolContext {
   req: { user: { id: string; role: string; permissions: string[] } };
 }
 
-/** One result cap for every tool. A tool that returns 40KB of tickets drowns the question. */
-const RESULT_CHAR_CAP = 2400;
-
-const clip = (text: string): string => (text.length > RESULT_CHAR_CAP ? `${text.slice(0, RESULT_CHAR_CAP)}\n…(truncated)` : text);
-
 const CLOSED_TICKET = new Set(["RESOLVED", "CLOSED"]);
 
 async function scopeWhere(ctx: AiChatToolContext) {
@@ -85,8 +84,9 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "search_tickets",
     group: "Tickets",
-    description: "Find tickets by text, status or priority. Use before answering anything about specific tickets.",
+    description: "Find tickets by text, status or priority. Use before answering anything about specific tickets. Each row ends with its typed id (ticket:<id>) for an open_ticket button.",
     args: '{ "query"?: string, "status"?: string, "priority"?: string, "limit"?: number }',
+    typedIds: ["ticket"],
     run: async (args, ctx) => {
       const where = {
         deletedAt: null,
@@ -105,7 +105,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
       });
       if (rows.length === 0) return "No tickets matched.";
       return {
-        content: clip(rows.map((t) => `[${t.key}] (${t.status}, ${t.priority}, ${t.project.code}) ${t.title}${t.assignee ? ` — ${t.assignee.name}` : ""}`).join("\n")),
+        content: clip(rows.map((t) => `[${t.key}] (${t.status}, ${t.priority}, ${t.project.code}) ${t.title}${t.assignee ? ` — ${t.assignee.name}` : ""} · ticket:${t.id}`).join("\n")),
         references: rows.map(({ id, key, title }) => ({ kind: "ticket", id, key, title }))
       };
     }
@@ -113,8 +113,9 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "get_ticket",
     group: "Tickets",
-    description: "One ticket in detail, by its key.",
+    description: "One ticket in detail, by its key. Includes its typed id (ticket:<id>) for an open_ticket button.",
     args: '{ "key": string }',
+    typedIds: ["ticket"],
     run: async (args, ctx) => {
       const ticket = await prisma.ticket.findFirst({
         where: { key: String(args.key ?? ""), deletedAt: null, ...(await scopeWhere(ctx)) },
@@ -128,7 +129,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
       const text = (ticket.description ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
       return {
         content: clip(
-          `[${ticket.key}] ${ticket.title}\nProject: ${ticket.project.name} · ${ticket.type} · ${ticket.status} · ${ticket.priority}` +
+          `[${ticket.key}] ${ticket.title} · ticket:${ticket.id}\nProject: ${ticket.project.name} · ${ticket.type} · ${ticket.status} · ${ticket.priority}` +
           `\nReporter: ${ticket.reporter.name} · Assignee: ${ticket.assignee?.name ?? "unassigned"} · Due: ${ticket.dueAt?.toISOString().slice(0, 10) ?? "none"}` +
           `\nComments: ${ticket._count.comments} · Attachments: ${ticket._count.attachments}` +
           (text ? `\nDescription: ${text}` : "")
@@ -140,7 +141,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "ticket_metrics",
     group: "Tickets",
-    description: "Ticket counts by status and priority across the person's accessible projects.",
+    description: "Ticket counts by status and priority right now, across the person's accessible projects. The tool for 'how many tickets', 'how many are unresolved', 'tickets by priority'.",
     args: "{}",
     run: async (_args, ctx) => {
       const where = { deletedAt: null, ...(await scopeWhere(ctx)) };
@@ -198,7 +199,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "list_changes",
     group: "Change management",
-    description: "Change requests, optionally by state or risk level. Use for anything about change management.",
+    description: "Change requests, optionally by state or risk level. The tool for specific changes — 'which changes are scheduled', 'show high-risk changes'.",
     args: '{ "state"?: string, "riskLevel"?: string, "limit"?: number }',
     run: async (args, ctx) => {
       const scope = await ticketProjectScope(ctx.req);
@@ -231,7 +232,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "change_metrics",
     group: "Change management",
-    description: "Change counts by state and risk, plus how many are in flight.",
+    description: "Change counts by state and risk, plus how many are in flight. The tool for 'how many changes', 'risk spread', 'what is in flight'.",
     args: "{}",
     run: async (_args, ctx) => {
       const scope = await ticketProjectScope(ctx.req);
@@ -252,11 +253,16 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "my_timesheets",
     group: "Timesheets",
-    description: "The asking person's OWN recent timesheet entries. Dates are YYYY-MM-DD.",
+    description: "The asking person's OWN recent timesheet entries (default: the last 14 days). The tool for 'my hours this week', 'where did my time go'. Dates are YYYY-MM-DD.",
     args: '{ "from"?: string, "to"?: string }',
     run: async (args, ctx) => {
       const from = typeof args.from === "string" && args.from ? new Date(args.from) : new Date(Date.now() - 14 * 86_400_000);
       const to = typeof args.to === "string" && args.to ? new Date(args.to) : new Date();
+      // A bad date would otherwise reach Prisma as Invalid Date and come back as a stack trace.
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+        return "Invalid dates — use YYYY-MM-DD, for example { \"from\": \"2026-01-01\", \"to\": \"2026-01-14\" }.";
+      }
+      if (from > to) return "The from date is after the to date — swap them and ask again.";
       const rows = await prisma.timesheet.findMany({
         where: { userId: ctx.req.user.id, deletedAt: null, workDate: { gte: from, lte: to } },
         select: { workDate: true, totalHours: true, status: true, activityType: true, project: { select: { code: true } } },
@@ -308,7 +314,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
     name: "timesheet_report",
     group: "Timesheets",
     access: { permission: permissions.REPORTS_VIEW },
-    description: "Workspace-wide approved-hours totals by project over a range. Needs the reports permission.",
+    description: "Workspace-wide approved-hours totals by project over a range. The tool for 'hours by project', 'where is the team's time going'. Needs the reports permission.",
     args: '{ "from": string, "to": string }',
     run: async (args, ctx) => {
       // Answered as data, not thrown: "you cannot see this" is the correct ANSWER for somebody
@@ -370,13 +376,14 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
     name: "find_people",
     group: "People",
     description:
-      "The people the asking person can already see: admins get the whole directory; everyone else gets themselves, their manager, and their direct reports. Names, roles, designations.",
+      "The people the asking person can already see: those who can manage users get the whole directory; everyone else gets themselves, their manager, and their direct reports. The tool for 'who is X', 'who reports to whom'. Names, roles, designations.",
     args: '{ "query"?: string }',
     run: async (args, ctx) => {
       const query = typeof args.query === "string" ? args.query.trim() : "";
-      // The same line the app draws elsewhere: /api/users needs the manage permission, and the org
-      // chart shows non-privileged people their own subtree. A chat tool must not out-see the pages.
-      const privileged = ["SUPER_ADMIN", "ADMIN"].includes(ctx.req.user.role);
+      // The same line the app draws elsewhere: /api/users needs the manage permission (checked as a
+      // PERMISSION, like user.controller.ts — a role name says nothing about a customised role), and
+      // the org chart shows everyone else their own subtree. A chat tool must not out-see the pages.
+      const privileged = ctx.req.user.permissions.includes(permissions.USERS_MANAGE);
       const where = privileged
         ? { deletedAt: null, isAgent: false, ...(query ? { name: { contains: query } } : {}) }
         : {
@@ -394,7 +401,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
       if (rows.length === 0) {
         return privileged
           ? "Nobody matched."
-          : "Nobody matched within the people visible to the asking person (themselves, their manager, their reports). The full directory needs an admin role.";
+          : "Nobody matched within the people visible to the asking person (themselves, their manager, their reports). The full directory needs the manage-users permission.";
       }
       return clip(
         rows
@@ -409,6 +416,13 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
     args: "{}",
     group: "Goals",
     run: async () => {
+      // The same gate as the Goals pages (goal.controller.ts): switched off or not in the plan means
+      // no goals data, answered as DATA so the model relays it rather than the step failing.
+      try {
+        await assertGoalsEnabled();
+      } catch (error) {
+        return `Goals are not available: ${(error as Error).message}`;
+      }
       const rows = await prisma.goal.findMany({
         where: { deletedAt: null },
         select: { title: true, status: true, targetValue: true, unit: true, manualProgressPct: true, owner: { select: { name: true } }, endDate: true },
@@ -436,6 +450,8 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "list_agents",
     group: "Automation",
+    // The Agents page needs tickets:view (agent.controller.ts); the chat must not out-see it.
+    access: { permission: permissions.TICKETS_VIEW },
     description: "The AI teammate roster — each agent's name and what it owns.",
     args: "{}",
     run: async () => {
@@ -454,6 +470,8 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "list_workflows",
     group: "Automation",
+    // Workflow Studio's list needs tickets:view (automation-flow.controller.ts).
+    access: { permission: permissions.TICKETS_VIEW },
     description: "Workflow Studio flows — name, trigger, and whether each is switched on.",
     args: "{}",
     run: async () => {

@@ -11,6 +11,7 @@
  */
 import { getBalances, isLeaveOn, listMyRequests } from "./leave.service.js";
 import { weekOf, whoIsOff } from "./leave-who-is-off.service.js";
+import { clip } from "./ai-chat-clip.js";
 import type { AiChatTool } from "./ai-chat-tools.js";
 
 const OFF = "Leave is off for this workspace, so there is no leave data. A super admin can switch it on in Workspace Settings → Attendance & Leave.";
@@ -52,7 +53,7 @@ export const AI_CHAT_LEAVE_TOOLS: ReadonlyArray<AiChatTool> = [
       const who = SCOPE_WORDS[result.scope];
       const when = from === to ? "on " + from : "from " + from + " to " + to;
       if (result.people.length === 0) return `Nobody among ${who} is on approved leave ${when}.`;
-      return (
+      return clip(
         `Approved leave among ${who}, ${from} to ${to}:\n` +
         result.people.map((p) => `${p.name}: ${p.type} ${span(p.startDate, p.endDate)}${half(p.startHalf, p.endHalf)}, ${p.days} day(s)`).join("\n")
       );
@@ -61,7 +62,7 @@ export const AI_CHAT_LEAVE_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "my_leave_balance",
     group: "Leave",
-    description: "The asking person's OWN leave balance per leave type: available now, pending, and what expires at year end.",
+    description: "The asking person's OWN leave balance per leave type: available now, pending, and what expires at year end. The tool for 'how much leave do I have'.",
     args: "{}",
     run: async (_args, ctx) => {
       if (!(await isLeaveOn())) return OFF;
@@ -76,7 +77,7 @@ export const AI_CHAT_LEAVE_TOOLS: ReadonlyArray<AiChatTool> = [
   {
     name: "my_leave_requests",
     group: "Leave",
-    description: "The asking person's OWN leave requests and their status (optionally filtered by PENDING, APPROVED, REJECTED or CANCELLED).",
+    description: "The asking person's OWN leave requests and their status (optionally filtered by PENDING, APPROVED, REJECTED or CANCELLED). The tool for 'is my leave approved', 'my leave requests'.",
     args: '{ "status"?: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" }',
     run: async (args, ctx) => {
       if (!(await isLeaveOn())) return OFF;
@@ -84,10 +85,12 @@ export const AI_CHAT_LEAVE_TOOLS: ReadonlyArray<AiChatTool> = [
       const rows = await listMyRequests(ctx.req.user.id, { status });
       if (rows.length === 0) return status ? `You have no ${status.toLowerCase()} leave requests.` : "You have no leave requests.";
       const day = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
-      return rows
-        .slice(0, 40)
-        .map((r) => `${r.leaveType.code} ${span(day(r.startDate), day(r.endDate))}, ${Number(r.days)} day(s): ${r.status}`)
-        .join("\n");
+      return clip(
+        rows
+          .slice(0, 40)
+          .map((r) => `${r.leaveType.code} ${span(day(r.startDate), day(r.endDate))}, ${Number(r.days)} day(s): ${r.status}`)
+          .join("\n")
+      );
     }
   }
 ];
