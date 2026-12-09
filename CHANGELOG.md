@@ -26,6 +26,28 @@ number, on purpose — an installation must never render history for a version t
   pictures with the same meaning.
 - `GET /attendance/day-grid` accepts `punches=1` to add each day's punch-in and punch-out times
   (same people and scope as before, never a location).
+- **Export the calendar.** Export CSV on the Team calendar downloads the visible week or month:
+  attendance %, present, late, absent, leave days, hours and each day's status per person.
+- **A reminder when you forgot to punch in.** Half an hour after your shift (or the workspace's
+  expected start) begins, an in-app banner offers Punch in. Dismiss hides it for the day. No email.
+
+### ✨ Ask AI answers more, and shows its work
+
+- **Many more questions answered from your own data**, always through the same permissions as
+  the screens: your attendance and your team's, timesheet breakdowns and your hours trend, approvals
+  waiting on you, your team, ticket and change trends by month, sprint status with burndown,
+  portfolio budget and burn, team workload, holidays, notifications and goal progress.
+- **"Based on" under each answer** names and links the screens the figures came from.
+- **One-tap follow-ups** under the latest answer, only for questions you are allowed to ask.
+- **No more made-up charts.** A data question answered without looking anything up is sent back
+  once; a chart with no lookup behind it is removed and the text kept.
+- Repeated questions cost about two thirds less, because the fixed part of the prompt is cached.
+
+### 🔧 Setup
+
+- `lvh.me` and `localtest.me` count as local addresses, so local multi-workspace testing no longer
+  warns about a public dev server. In production, a warning now fires when `WEB_ORIGIN` does not
+  list `APP_BASE_URL`. DEPLOYMENT.md explains hosting many workspaces on one domain.
 
 ## 7.1.0 — Rich Ask AI layouts (beta) — 2026-12-07
 
