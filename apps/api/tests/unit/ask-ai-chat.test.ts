@@ -38,7 +38,7 @@ const readSource = async (file: string) => {
 };
 
 /** The two files that make up the read surface — both must stay provably read-only. */
-const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts", "ai-chat-plan-tools.ts", "ai-chat-self-tools.ts"];
+const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts", "ai-chat-plan-tools.ts", "ai-chat-self-tools.ts", "ai-chat-entity-tools.ts"];
 
 describe("the Ask AI tool registry", () => {
   it("is exactly the pinned set of read tools", () => {
@@ -49,6 +49,8 @@ describe("the Ask AI tool registry", () => {
         // Everyday, project-scoped.
         "change_metrics",
         "find_people",
+        // Name -> id resolver, scoped like the list screens (ask-ai-context.test.ts).
+        "find_entity",
         "get_ticket",
         // The in-app manual — shared data, no Prisma, role-filtered inside its run.
         "help_articles",

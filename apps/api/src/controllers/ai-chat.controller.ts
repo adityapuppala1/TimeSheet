@@ -32,6 +32,9 @@ import { openUiAtAnswer, openUiEventSchema, recordOpenUiEvent } from "../service
 import { AI_CHAT_TOOLS } from "../services/ai-chat-tools.js";
 import { AI_CHAT_ACTIONS } from "../services/ai-chat-actions.js";
 import { accessLabel, canUseTool, type ChatActor } from "../services/ai-chat-guardrails.js";
+import { pageContextLine, pageContextSchema, resolvePageContext, userContextLine } from "../services/ai-ask-context.js";
+import { zonedTodayUtc } from "../utils/recipient-time.js";
+import { serverTimezone } from "../config/env.js";
 
 export const aiChatRouter = Router();
 aiChatRouter.use(requireAuth);
@@ -40,8 +43,41 @@ aiChatRouter.use(requireAuth);
 const HISTORY_MAX = 100;
 
 const askSchema = z.object({
-  body: z.object({ prompt: z.string().trim().min(3).max(2000), readOnly: z.boolean().optional(), answerStyle: z.enum(AI_ANSWER_STYLES).optional() }).strict()
+  body: z
+    .object({
+      prompt: z.string().trim().min(3).max(2000),
+      readOnly: z.boolean().optional(),
+      answerStyle: z.enum(AI_ANSWER_STYLES).optional(),
+      // The record on the person's screen. A claim, not a fact: re-checked against the list
+      // screens' access rules in resolvePageContext before the model hears of it.
+      pageContext: pageContextSchema.nullable().optional()
+    })
+    .strict()
 });
+
+/**
+ * Who is asking, in the terms a follow-up needs: today's date in THEIR time zone, the work week,
+ * their manager and reports. Best-effort — a failed lookup degrades to the plain date line rather
+ * than failing the question.
+ */
+async function askerContext(user: { id: string; name: string; role: string }): Promise<string> {
+  try {
+    const [me, planning] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: user.id },
+        select: { timezone: true, manager: { select: { name: true } }, _count: { select: { reports: { where: { deletedAt: null, isAgent: false } } } } }
+      }),
+      prisma.globalPlanningSettings.findFirst({ select: { workingDays: true } }).catch(() => null)
+    ]);
+    const timezone = me?.timezone || serverTimezone || "UTC";
+    const today = zonedTodayUtc(new Date(), me?.timezone ?? null, serverTimezone).toISOString().slice(0, 10);
+    const workingDays = Array.isArray(planning?.workingDays) ? (planning!.workingDays as unknown[]).filter((d): d is number => typeof d === "number") : [1, 2, 3, 4, 5];
+    const team = [me?.manager ? `reports to ${me.manager.name}` : "", me?._count.reports ? `manages ${me._count.reports} direct report(s)` : ""].filter(Boolean).join("; ");
+    return userContextLine({ today, name: user.name, role: user.role, timezone, workingDays, team });
+  } catch {
+    return "";
+  }
+}
 
 // The per-user AI limiter, the same one every other model-spending route carries. A chat box is the
 // easiest place in the product to spend a budget by holding down Enter, and the ceiling below it
@@ -76,7 +112,13 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
   )
     .filter((row) => isUsableAskAnswer(row.answer) && Array.isArray(row.toolCalls) && row.toolCalls.length > 0)
     .slice(0, 6)
-    .map((row) => ({ prompt: row.prompt, answer: row.answer }));
+    .map((row) => ({ prompt: row.prompt, answer: row.answer, toolCalls: row.toolCalls }));
+
+  const toolCtx = { req: req as never } as { req: { user: { id: string; role: string; permissions: string[] } } };
+  const [userContext, page] = await Promise.all([
+    askerContext({ id: req.user!.id, name: req.user!.name, role: req.user!.role }),
+    resolvePageContext(req.body.pageContext, toolCtx)
+  ]);
 
   const startedAt = Date.now();
   const openUiOn = (await getGlobalAISettings()).openUiEnabled === true;
@@ -86,7 +128,9 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
       readOnly,
       answerStyle: req.body.answerStyle,
       history: recent.reverse(),
-      toolCtx: { req: req as never },
+      toolCtx,
+      userContext,
+      pageContext: pageContextLine(page),
       userId: req.user!.id,
       asker: { name: req.user!.name, role: req.user!.role }
     });

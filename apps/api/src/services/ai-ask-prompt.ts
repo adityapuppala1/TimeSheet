@@ -78,6 +78,15 @@ export function buildAskSystemPrompt(input: AskSystemPromptInput): string {
     "Compute sums and percentages yourself from the tool numbers — never estimate a figure a tool can give.",
     "EARLIER ANSWERS ARE CONTEXT, NEVER A DATA SOURCE: every number, chart or table in this answer must come from a tool",
     "called for THIS question. Do not copy figures from the recent conversation — call the tool again.",
+    "FOLLOW-UPS: the recent conversation lists what each earlier turn LOOKED UP, with its arguments. A follow-up such as",
+    "'what about last week?', 'and for Ravi?' or 'show his tickets' reuses those arguments and changes only what the new",
+    "question changes — the same tool and person with a new date range, the same range with a new person, and so on.",
+    "Resolve 'he', 'she', 'that project', 'those' from the most recent turn that names one, then call the tool again.",
+    "NAMES: when the person names a colleague, project, ticket or sprint and you need its exact record, call find_entity",
+    "first. If it reports AMBIGUOUS and the conversation does not already say which one, do not guess — reply:",
+    '  { "action": "clarify", "question": "Which Ravi do you mean?", "choices": ["Ravi Kumar (Engineer)", "Ravi Shah (Sales)"] }',
+    "with two to five short choices taken from the tool result. The person's next message is their pick.",
+    "PAGE CONTEXT, when given with the question, is the record on the person's screen; 'this', 'here' and 'it' mean that one.",
     "A multi-part question is answered part by part: consult a tool for EACH part before answering,",
     "and never decline a part the tools above can plainly cover.",
     "",
@@ -101,6 +110,7 @@ export function buildAskSystemPrompt(input: AskSystemPromptInput): string {
     "syntax, function-call tags or special tokens — this loop reads plain JSON only:",
     '  { "action": "tool", "tool": "<name>", "args": { ... } }   — to consult a tool',
     '  { "action": "answer", "markdown": "..." }                 — when you can answer',
+    '  { "action": "clarify", "question": "...", "choices": [..] } — only when a name is ambiguous (see NAMES)',
     '  { "action": "refuse" }                                    — the question is not about this product',
     "",
     "The answer is markdown, carried inside that JSON string — so every newline in it is written",
@@ -162,6 +172,11 @@ export interface AskUserTurnInput {
   /** YYYY-MM-DD. */
   today: string;
   asker: { name: string; role: string };
+  /** The full per-request context line (date, time zone, work week, team) from ai-ask-context.ts.
+   *  When given it replaces the plain date/asker line. Lives HERE, never in the system part. */
+  userContext?: string;
+  /** The re-validated page the person is on, or "". */
+  pageContext?: string;
   historyLines: string;
   answerStyleGuidance: string;
   question: string;
@@ -174,10 +189,11 @@ export function buildAskUserTurn(input: AskUserTurnInput): string {
   return [
     // The two facts a model cannot look up and reliably invents instead: measured — asked to log
     // time "today", it wrote a date from its training data.
-    `Today's date is ${input.today}. The person asking is ${input.asker.name} (${input.asker.role}).`,
+    input.userContext || `Today's date is ${input.today}. The person asking is ${input.asker.name} (${input.asker.role}).`,
+    input.pageContext ?? "",
     "",
     input.historyLines
-      ? `RECENT CONVERSATION (context only — the TOOLS list is the current truth; decide from it, never from what a past answer claimed you could or could not do — capabilities change between conversations):${NL}${input.historyLines}${NL}`
+      ? `RECENT CONVERSATION (what each earlier turn looked up, oldest first; resolve follow-ups from it, but re-fetch every figure — the TOOLS list is the current truth; decide from it, never from what a past answer claimed you could or could not do — capabilities change between conversations):${NL}${input.historyLines}${NL}`
       : "",
     `ANSWER STYLE: ${input.answerStyleGuidance}`,
     `QUESTION: ${input.question}`,
