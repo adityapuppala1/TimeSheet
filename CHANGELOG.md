@@ -10,6 +10,8 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 7.3.0 — Ask AI follows the conversation and searches your workspace; super admins can undo approvals — 2026-12-09
+
 ### ✨ Super admins can undo an approval, with a reason
 
 - **Cancel approved leave or revoke attendance.** A super admin can cancel someone's approved leave,
