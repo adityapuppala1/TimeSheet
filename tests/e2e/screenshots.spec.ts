@@ -14,16 +14,70 @@
  * It also fails on console errors while it walks the app, so a refresh doubles as a smoke test of
  * every major screen.
  */
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
+import { signIn } from "./helpers/sign-in";
+import { stubAttendance, TODAY } from "./helpers/attendance-stubs";
 
 const ENABLED = Boolean(process.env.CAPTURE_SCREENSHOTS);
 const OUT_DIR = path.join("apps", "web", "public", "product");
 /** Matches how the images are actually laid out: full-bleed hero, ~2/3 column in the tour, and a
  *  phone. Anything finer just multiplies files for bytes nobody notices. */
 const VARIANT_WIDTHS = [1280, 800, 480];
+
+/** Applies the gitignored anonymise map to the live page just before a photograph. See the notes inside. */
+async function anonymise(page: Page) {
+  const anonPath = path.join("tests", "e2e", ".screenshot-anonymise.json");
+  if (fs.existsSync(anonPath)) {
+    const map: Record<string, string> = JSON.parse(fs.readFileSync(anonPath, "utf8"));
+    await page.evaluate((entries) => {
+      const swap = (text: string) => {
+        let out = text;
+        for (const [find, replace] of entries) out = out.split(find).join(replace);
+        return out;
+      };
+
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = swap(node.nodeValue ?? "");
+        if (text !== node.nodeValue) node.nodeValue = text;
+      }
+
+      // FORM VALUES TOO. A TreeWalker sees the text nodes inside a <textarea>, which are its
+      // DEFAULT value — React sets the live one as a property, so everything a user (or a
+      // model) typed was invisible to the pass above. That is not a theoretical gap: the first
+      // capture of the practice update anonymised a real company name in the table above the
+      // editor and published it verbatim in the AI-drafted paragraph below it.
+      //
+      // Writing `.value` directly is safe HERE and nowhere else: this is the last step before a
+      // photograph, and React only overwrites it on a re-render this page will not do.
+      for (const field of Array.from(document.querySelectorAll("input, textarea"))) {
+        const el = field as HTMLInputElement | HTMLTextAreaElement;
+        const next = swap(el.value);
+        if (next !== el.value) el.value = next;
+        const placeholder = swap(el.placeholder ?? "");
+        if (placeholder !== el.placeholder) el.placeholder = placeholder;
+      }
+  
+    // AVATAR INITIALS. A project avatar shows two letters derived from the real name ("HO"), which the
+    // text swap above leaves beside the fictional name ("Acme Operations Platform"). Recompute them from
+    // the swapped sibling label, but only where that label contains one of the replacement values, so
+    // unrelated two-letter marks (leave codes, status letters) are never touched.
+    const replacements = entries.map(([, to]) => to).filter(Boolean);
+    for (const el of Array.from(document.querySelectorAll("span, div"))) {
+      if (el.childElementCount !== 0 || !/^[A-Z&]{2}$/.test((el.textContent ?? "").trim())) continue;
+      const label = [el.nextElementSibling, el.previousElementSibling, el.parentElement?.nextElementSibling]
+        .map((n) => (n?.textContent ?? "").trim())
+        .find((t) => t.length > 2 && replacements.some((r) => t.includes(r)));
+      if (!label) continue;
+      const words = label.split(/\s+/);
+      el.textContent = (words[0][0] + (words[1]?.[0] ?? words[0][1] ?? "")).toUpperCase();
+    }
+  }, Object.entries(map));
+  }
+}
 
 test.use({ storageState: "tests/e2e/.auth/superadmin-settings.json" });
 test.describe.configure({ mode: "serial" });
@@ -174,39 +228,7 @@ test.describe("product screenshots", () => {
       // replacements. The file stays out of the repo on purpose — committing a list of real
       // employee names to anonymise would itself publish the thing it exists to hide. When the
       // file is absent this is a no-op, so CI and fresh checkouts capture unmodified.
-      const anonPath = path.join("tests", "e2e", ".screenshot-anonymise.json");
-      if (fs.existsSync(anonPath)) {
-        const map: Record<string, string> = JSON.parse(fs.readFileSync(anonPath, "utf8"));
-        await page.evaluate((entries) => {
-          const swap = (text: string) => {
-            let out = text;
-            for (const [find, replace] of entries) out = out.split(find).join(replace);
-            return out;
-          };
-
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            const text = swap(node.nodeValue ?? "");
-            if (text !== node.nodeValue) node.nodeValue = text;
-          }
-
-          // FORM VALUES TOO. A TreeWalker sees the text nodes inside a <textarea>, which are its
-          // DEFAULT value — React sets the live one as a property, so everything a user (or a
-          // model) typed was invisible to the pass above. That is not a theoretical gap: the first
-          // capture of the practice update anonymised a real company name in the table above the
-          // editor and published it verbatim in the AI-drafted paragraph below it.
-          //
-          // Writing `.value` directly is safe HERE and nowhere else: this is the last step before a
-          // photograph, and React only overwrites it on a re-render this page will not do.
-          for (const field of Array.from(document.querySelectorAll("input, textarea"))) {
-            const el = field as HTMLInputElement | HTMLTextAreaElement;
-            const next = swap(el.value);
-            if (next !== el.value) el.value = next;
-            const placeholder = swap(el.placeholder ?? "");
-            if (placeholder !== el.placeholder) el.placeholder = placeholder;
-          }
-        }, Object.entries(map));
-      }
+      await anonymise(page);
 
       const png = path.join(OUT_DIR, `${shot.slug}.png`);
       await page.screenshot({ path: png, fullPage: false });
@@ -222,6 +244,88 @@ test.describe("product screenshots", () => {
       expect(unexpected, `failed requests on ${shot.url}`).toEqual([]);
     });
   }
+
+  /**
+   * The 7.2.0-7.4.0 screens. Unlike SHOTS these are STUBBED at the network edge, for three reasons:
+   * attendance would otherwise photograph real people's punches, Ask AI would need a live model call
+   * (slow, nondeterministic, billable), and the Approved corrections card needs a row the demo
+   * database does not hold. The names are the fictional ones from helpers/attendance-stubs.ts, so no
+   * anonymise pass is needed. Nothing is written and no mail is sent: every route is fulfilled here.
+   */
+  test.describe("stubbed product screenshots", () => {
+    test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1920, height: 1080 } });
+
+    async function snap(page: Page, slug: string) {
+      // The "Punched in 09:05 via Web" notice is a once-per-session toast the stubbed punch triggers.
+      await page.addStyleTag({ content: "[data-sonner-toaster]{display:none !important}" });
+      await page.waitForTimeout(800); // NOSONAR — S2925: entry animations expose no completion signal.
+      const png = path.join(OUT_DIR, `${slug}.png`);
+      await anonymise(page);
+      await page.screenshot({ path: png, fullPage: false });
+      await emitWebpVariants(png, slug);
+    }
+
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript(() => window.localStorage.setItem("timesheet:theme", "light"));
+    });
+
+    test("capture attendance-team", async ({ page }) => {
+      await stubAttendance(page);
+      await signIn(page);
+      await page.goto("/app/attendance/team");
+      await page.getByRole("button", { name: /Team calendar|Calendar/ }).or(page.getByRole("radio", { name: /Team calendar|Calendar/ })).first().click();
+      await expect(page.getByTestId("team-calendar-table")).toBeVisible();
+      await expect(page.getByTestId("team-calendar-summary")).toBeVisible();
+      await page.getByTestId("team-calendar-table").scrollIntoViewIfNeeded();
+      await snap(page, "attendance-team");
+    });
+
+    // The person dialog, opened from Who's in: KPIs, the 7-day strip, the filterable timeline and, for a
+    // super admin, the Revoke attendance control (which asks for a reason, 7.3.0-7.4.0).
+    test("capture attendance-person", async ({ page }) => {
+      await stubAttendance(page);
+      await signIn(page);
+      // The stub's events sit at fixed clock times; at 3am they read "6h from now". Pin the clock to the afternoon.
+      await page.clock.setFixedTime(new Date(`${TODAY}T14:00:00`));
+      await page.goto("/app/attendance/team");
+      await page.getByRole("button", { name: /Ava Patel.*Open timeline/ }).click();
+      const dialog = page.getByTestId("person-dialog");
+      await expect(dialog).toBeVisible();
+      await expect(page.getByTestId("person-kpis")).toContainText("Attendance");
+      await expect(page.getByTestId("person-revoke")).toBeVisible();
+      await snap(page, "attendance-person");
+    });
+
+    test("capture ask-ai", async ({ page }) => {
+      const program = `root = Stack([k, t, c])
+k = KpiRow([Kpi("Attendance this month", "92%", "4 of 5 present today"), Kpi("Late arrivals", "2"), Kpi("Leave days", "3")])
+t = DataTable(["Day","Status","In"], [["Mon 07","Present","09:00"],["Tue 08","Late","10:40"],["Wed 09","Present","09:05"]])
+c = Callout("info", "Worth a look", "One late start this week, and no unexplained absences.")`;
+      const rowOf = {
+        id: "22222222-2222-4222-8222-000000000001", prompt: "How has Ava been this month?",
+        answer: ["Here is Ava Patel's attendance so far this month.", "", "```openui", program, "```", ""].join(String.fromCharCode(10)),
+        error: null, toolCalls: [{ tool: "team_attendance", detail: "{}" }],
+        model: "claude-sonnet-4-5", provider: "anthropic", inputTokens: 1840, outputTokens: 412, costUsd: 0.0117, durationMs: 2400, feedback: null, createdAt: `${TODAY}T14:02:00`
+      };
+      await stubAttendance(page);
+      await page.route("**/api/ai-chat/capabilities", async (r) => {
+        const real = await r.fetch();
+        const body = await real.json();
+        // Same trick as ask-ai-context.spec.ts: one allowed tool so the second team_attendance follow-up chip appears.
+        const groups = [{ group: "Stub", tools: [{ name: "who_is_off", description: "x", group: "Stub", acts: false, publishes: false, allowed: true, requires: "Everyone" }] }];
+        await r.fulfill({ response: real, json: { ...body, groups, openUiEnabled: true } });
+      });
+      await page.route("**/api/ai-chat/history*", (r) => r.fulfill({ json: [rowOf] }));
+      await page.route("**/api/ai-chat/*/openui-event", (r) => r.fulfill({ json: { ok: true } }));
+      await signIn(page);
+      await page.clock.setFixedTime(new Date(`${TODAY}T14:02:00`));
+      await page.goto("/app/ask-ai?context=person:u-ava");
+      await expect(page.getByText("Attendance this month", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText("Based on:", { exact: true })).toBeVisible();
+      await expect(page.getByRole("group", { name: "Suggested follow-up questions" })).toBeVisible();
+      await snap(page, "ask-ai");
+    });
+  });
 
   // A dark-mode capture used to live here "for the hero", but nothing ever referenced the file —
   // 152KB of generated asset shipped to every visitor's origin and ~5s added to each refresh, for

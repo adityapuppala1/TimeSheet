@@ -231,6 +231,30 @@ const TOUR = [
     title: "Changes reviewed before they ship",
     body: "Request, assess, approve and review. Risk is derived from impact × likelihood rather than typed by whoever raised it, the approval chain is the workspace's own, and the register reports its own change-failure rate, emergency rate and approval turnaround.",
     image: "/product/changes.png"
+  },
+  {
+    id: "attendance-team",
+    label: "Attendance",
+    icon: CalendarCheck,
+    title: "Who was in, who was off, day by day",
+    body: "The Team calendar draws every person's day as present with hours, late, half day, absent, on leave, holiday or weekend, with a legend and a summary of attendance, late arrivals, leave days and absent days. A weekend, a holiday or approved leave is never counted as an absence. Off until an admin switches attendance on.",
+    image: "/product/attendance-team.png"
+  },
+  {
+    id: "attendance-person",
+    label: "Person view",
+    icon: UsersRound,
+    title: "One person's week, and a way to undo a mistake",
+    body: "Open anyone you can see for their attendance, average in-time, hours and late days, a seven-day strip and their activity by day. A super admin can revoke a punched day or an approved correction made in error; the reason is required, the person sees it, and it is kept in the audit log.",
+    image: "/product/attendance-person.png"
+  },
+  {
+    id: "ask-ai",
+    label: "Ask AI",
+    icon: MessagesSquare,
+    title: "Answers as layouts, not walls of text",
+    body: "Ask a question and the answer can come back as figures, a table or a chart, with a Based on line naming the screens it read and follow-up questions you can tap. Open it from a ticket, sprint or person and an Asking about chip says what it has in mind, and you can remove it. It reads as you, and only what you may open.",
+    image: "/product/ask-ai.png"
   }
 ];
 

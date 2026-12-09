@@ -27,7 +27,10 @@ const PRODUCT_IMAGES = [
   "/product/studio.png",
   "/product/practice-update.png",
   "/product/requirements.png",
-  "/product/changes.png"
+  "/product/changes.png",
+  "/product/attendance-team.png",
+  "/product/attendance-person.png",
+  "/product/ask-ai.png"
 ];
 
 test.describe("marketing pages", () => {

@@ -293,6 +293,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     notes:
       "Managers see their direct reports; admins and super admins see everyone. Insights for groups smaller than the workspace minimum are suppressed so no individual can be inferred.",
+    screenshot: "attendance-team.png",
     keywords: ["team", "attendance", "who punched in", "absent", "timeline", "manager", "reminders", "insights"]
   },
   {
@@ -1019,6 +1020,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Opened from the sparkle button on a ticket, the question carries an \"Asking about: This ticket\" chip, so \"is this blocked?\" means that ticket. A selected sprint, an open project or an opened person works the same way. Remove the chip with its × to ask without it. The page is checked against your access first; if you could not open it, it is ignored."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
+    screenshot: "ask-ai.png",
     keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal", "follow-up", "context", "which one"]
   },
   {
