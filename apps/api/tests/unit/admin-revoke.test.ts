@@ -238,6 +238,29 @@ describe("revoke an approved correction", () => {
     expect(world.attendanceRegularizationRequest[0]).toMatchObject({ status: "CANCELLED", cancelledById: "super", cancelReason: REASON });
   });
 
+  it("the approved list is super-admin only, holds approved corrections only, and drops one once revoked", async () => {
+    const filed = await reg.requestRegularization({ userId: "emp", workDate: FRI, punchInAt: `${FRI}T09:00:00Z`, punchOutAt: null, reason: "Badge reader was down", now: NOW });
+    for (const who of ["admin", "mgr", "emp"]) {
+      await expect(svc.listApprovedRegularizations(actor(who), NOW)).rejects.toMatchObject({ statusCode: 403 });
+    }
+    // Pending is not in it.
+    expect((await svc.listApprovedRegularizations(actor("super"), NOW)).items).toEqual([]);
+    await reg.decideRegularization({ actor: actor("mgr"), requestId: filed.id, decision: "APPROVE", now: NOW });
+    const listed = await svc.listApprovedRegularizations(actor("super"), NOW);
+    expect(listed.items).toEqual([expect.objectContaining({ id: filed.id, status: "APPROVED", workDate: FRI, user: expect.objectContaining({ id: "emp" }) })]);
+    await svc.revokeRegularization(actor("super"), filed.id, REASON, NOW);
+    expect((await svc.listApprovedRegularizations(actor("super"), NOW)).items).toEqual([]);
+  });
+
+  it("a pending or rejected correction cannot be revoked (409), and a bad reason changes nothing (422)", async () => {
+    const filed = await reg.requestRegularization({ userId: "emp", workDate: FRI, punchInAt: `${FRI}T09:00:00Z`, punchOutAt: null, reason: "Badge reader was down", now: NOW });
+    await expect(svc.revokeRegularization(actor("super"), filed.id, REASON, NOW)).rejects.toMatchObject({ statusCode: 409 });
+    await reg.decideRegularization({ actor: actor("mgr"), requestId: filed.id, decision: "APPROVE", now: NOW });
+    await expect(svc.revokeRegularization(actor("super"), filed.id, "abc", NOW)).rejects.toMatchObject({ statusCode: 422 });
+    expect(world.attendanceRegularizationRequest[0].status).toBe("APPROVED");
+    expect(records[0].voidedAt).toBeNull();
+  });
+
   it("a missing (or other tenant's) correction is a 404", async () => {
     await expect(svc.revokeRegularization(actor("super"), "nope", REASON, NOW)).rejects.toMatchObject({ statusCode: 404 });
   });

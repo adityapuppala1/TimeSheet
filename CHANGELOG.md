@@ -16,6 +16,11 @@ number, on purpose — an installation must never render history for a version t
   (`POST /api/leave/me/requests/:id/cancel`) must now give a reason of 5 to 500 characters, the same
   rule as the super-admin flow; a blank or too-short reason is a 422 `LEAVE_CANCEL_COMMENT_REQUIRED`.
   The reason is audit-logged and sent to the person, and the confirm button stays off until it is valid.
+- **Revoke correction button.** Super admins now see an **Approved corrections** card under
+  Attendance → Team → Approvals, listing corrections approved for the last 90 days
+  (`GET /api/attendance/regularizations/approved`). **Revoke correction…** asks for a 5 to 500
+  character reason, then cancels the correction and voids its punch in one transaction. The revoke is
+  audit-logged and the person is told; they can ask for a new correction for that day.
 
 ## 7.3.0 — Ask AI follows the conversation and searches your workspace; super admins can undo approvals — 2026-12-09
 

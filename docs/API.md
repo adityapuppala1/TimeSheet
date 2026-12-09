@@ -3434,6 +3434,7 @@ Off until `regularizationEnabled` is on (and attendance is on). Any signed-in pe
   for anyone who may not decide, including for an unknown id; `409 REGULARIZATION_ALREADY_DECIDED` for the loser of
   a race. Approval writes through ingest with source `REGULARIZATION` and `externalRef` `REG:<id>`; the replaced
   punch is kept on the new event's `input.previous` and the old events become `SUPERSEDED`.
+- `GET /regularizations/approved` — SUPER_ADMIN only (403 otherwise). APPROVED corrections whose day is in the last 90 days, newest first (max 200), with the requester's reason: `{ total, items }`. Feeds Attendance → Team → Approvals → Approved corrections.
 - `POST /regularizations/:id/revoke` — SUPER_ADMIN only (403 otherwise). `{ reason }` (5–500, `422
   REVOKE_REASON_REQUIRED`). APPROVED only (`409 REGULARIZATION_NOT_APPROVED`), `404` for an unknown id. The request
   becomes `CANCELLED` with `cancelledById` / `cancelReason` (it no longer counts against the monthly cap) and the

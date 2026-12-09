@@ -125,7 +125,7 @@ export function publicRegularization(r: Row, opts: { withReason: boolean }) {
   };
 }
 
-const USER_SELECT = { select: { id: true, name: true, email: true, avatarUrl: true } } as const;
+export const USER_SELECT = { select: { id: true, name: true, email: true, avatarUrl: true } } as const;
 
 /* ------------------------------------------------------------------ *
  * Pure checks (exported for tests)

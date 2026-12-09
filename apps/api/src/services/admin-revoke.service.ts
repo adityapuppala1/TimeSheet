@@ -20,6 +20,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { assertAttendanceOn } from "./attendance-punch.service.js";
+import { publicRegularization, USER_SELECT } from "./attendance-regularization.service.js";
 import { isoDate } from "./attendance-settings.service.js";
 import { audit } from "./audit.service.js";
 import { cancelLeave, type PublicLeaveRequest } from "./leave.service.js";
@@ -135,6 +136,27 @@ export async function revokeAttendanceDay(actor: Actor, userId: string, workDate
   });
   await tellPerson(userId, `Your attendance for ${workDate} was revoked by a super admin`, reason, { attendanceRecordId: record.id });
   return { id: record.id, userId, workDate, voidedAt: now.toISOString(), voidedById: actor.id, voidReason: reason, correctionsCancelled: outcome.correctionsCancelled };
+}
+
+/** How far back the "Approved corrections" list reaches (a revoke is for recent mistakes). */
+export const APPROVED_CORRECTIONS_DAYS = 90;
+
+/**
+ * SUPER_ADMIN only: approved corrections of the last APPROVED_CORRECTIONS_DAYS days, newest day first,
+ * so one can be revoked (Attendance → Approvals → Approved corrections). The reason is included: a
+ * super admin may decide any correction, so it is theirs to read, exactly as in the inbox.
+ */
+export async function listApprovedRegularizations(actor: Actor, now: Date = new Date()) {
+  assertSuperAdmin(actor);
+  await assertAttendanceOn();
+  const since = new Date(`${dayKey(new Date(now.getTime() - APPROVED_CORRECTIONS_DAYS * 86_400_000))}T00:00:00Z`);
+  const rows = await prisma.attendanceRegularizationRequest.findMany({
+    where: { status: "APPROVED", workDate: { gte: since } },
+    orderBy: { workDate: "desc" },
+    take: 200,
+    include: { user: USER_SELECT }
+  });
+  return { total: rows.length, items: rows.map((r) => publicRegularization(r, { withReason: true })) };
 }
 
 /** Revoke an APPROVED attendance correction: the request is CANCELLED and the punch it wrote is voided. */

@@ -422,6 +422,23 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["revoke attendance", "void punch", "cancel attendance", "revoke correction", "regularization", "super admin", "reason", "punch again"]
   },
   {
+    id: "attendance-revoke-correction-super-admin",
+    category: "Timesheets",
+    title: "Revoke an approved attendance correction (super admins)",
+    roles: ["SUPER_ADMIN"],
+    where: "Sidebar → Attendance → Team → Approvals → Approved corrections",
+    when: "When an attendance correction was approved by mistake and should not stand.",
+    steps: [
+      "Open Sidebar → Attendance → Team. On a wide screen the Approvals rail is beside Who's in; on a phone choose the Approvals tab.",
+      "Under Approved corrections, find the person and day and press Revoke correction….",
+      "Write a reason of 5 to 500 characters. The Revoke correction button stays off until it is long enough.",
+      "Press Revoke correction."
+    ],
+    notes:
+      "The correction is cancelled and the punch it wrote is voided but kept on record. It stops counting against the monthly correction limit, the person is told in-app with your reason, and they can ask for a new correction for that day. The list covers corrections approved for the last 90 days. Each revoke is kept in the audit log. Only super admins see this card.",
+    keywords: ["revoke correction", "undo correction", "regularization", "approved correction", "super admin", "reason"]
+  },
+  {
     id: "comp-off",
     category: "Timesheets",
     title: "Request comp-off for working a weekend or holiday",
