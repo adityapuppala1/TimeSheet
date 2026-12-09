@@ -230,6 +230,14 @@ describe("revoke an approved correction", () => {
     await expect(svc.revokeRegularization(actor("super"), filed.id, REASON, NOW)).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it("revoking the day a correction wrote cancels that correction too", async () => {
+    const filed = await reg.requestRegularization({ userId: "emp", workDate: FRI, punchInAt: `${FRI}T09:00:00Z`, punchOutAt: null, reason: "Badge reader was down", now: NOW });
+    await reg.decideRegularization({ actor: actor("mgr"), requestId: filed.id, decision: "APPROVE", now: NOW });
+    const out = await svc.revokeAttendanceDay(actor("super"), "emp", FRI, REASON, NOW);
+    expect(out.correctionsCancelled).toBe(1);
+    expect(world.attendanceRegularizationRequest[0]).toMatchObject({ status: "CANCELLED", cancelledById: "super", cancelReason: REASON });
+  });
+
   it("a missing (or other tenant's) correction is a 404", async () => {
     await expect(svc.revokeRegularization(actor("super"), "nope", REASON, NOW)).rejects.toMatchObject({ statusCode: 404 });
   });

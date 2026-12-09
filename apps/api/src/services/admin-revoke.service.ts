@@ -7,7 +7,7 @@
  *                                   person may log time for them again.
  *   - revoke an approved correction → the request becomes CANCELLED (no longer counts against the
  *                                   monthly cap) and the punch it wrote is voided.
- *   - revoke a day's punch        → the AttendanceRecord is voided: kept, never deleted, but every
+ *   - revoke a day's punch        → (and any approved correction behind it) the AttendanceRecord is voided: kept, never deleted, but every
  *                                   read treats it as "not punched", so punch-in (today) and a new
  *                                   correction (a past day) work again. The next accepted punch
  *                                   takes the row over (attendance-ingest.service.ts#settle).
@@ -120,18 +120,26 @@ export async function revokeAttendanceDay(actor: Actor, userId: string, workDate
   if (!record) throw new AppError(404, "No attendance for that person on that day.");
   if (record.voidedAt) throw new AppError(409, "That day's attendance is already revoked.", { code: "ATTENDANCE_ALREADY_REVOKED" });
 
-  const voided = await prisma.$transaction((tx) => voidRecord(tx, record, actor, reason, now));
-  if (!voided) throw new AppError(409, "That day's attendance is already revoked.", { code: "ATTENDANCE_ALREADY_REVOKED" });
+  const outcome = await prisma.$transaction(async (tx) => {
+    if (!(await voidRecord(tx, record, actor, reason, now))) return null;
+    // An approved correction that wrote this day goes with it, so it stops counting against the cap.
+    const corrections = await tx.attendanceRegularizationRequest.updateMany({
+      where: { userId, workDate: record.workDate, status: "APPROVED" },
+      data: { status: "CANCELLED", cancelledAt: now, cancelledById: actor.id, cancelReason: reason }
+    });
+    return { correctionsCancelled: corrections.count };
+  });
+  if (!outcome) throw new AppError(409, "That day's attendance is already revoked.", { code: "ATTENDANCE_ALREADY_REVOKED" });
 
   await audit(actor.id, "attendance.revoked", "AttendanceRecord", record.id, {
     targetUserId: userId,
     workDate,
     reason,
     before: { status: "PUNCHED", ...punchSnapshot(record) },
-    after: { status: "REVOKED" }
+    after: { status: "REVOKED", correctionsCancelled: outcome.correctionsCancelled }
   });
   await tellPerson(userId, `Your attendance for ${workDate} was revoked by a super admin`, reason, { attendanceRecordId: record.id });
-  return { id: record.id, userId, workDate, voidedAt: now.toISOString(), voidedById: actor.id, voidReason: reason };
+  return { id: record.id, userId, workDate, voidedAt: now.toISOString(), voidedById: actor.id, voidReason: reason, correctionsCancelled: outcome.correctionsCancelled };
 }
 
 /** Revoke an APPROVED attendance correction: the request is CANCELLED and the punch it wrote is voided. */
