@@ -150,9 +150,48 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
       ]);
       const open = byStatus.filter((r) => !CLOSED_TICKET.has(String(r.status))).reduce((sum, r) => sum + r._count, 0);
       return (
-        `Open (not resolved/closed): ${open}\n` +
+        // "Unresolved", not "Open": it includes IN_PROGRESS and IN_REVIEW, and labelled "Open" it
+        // was drawn next to the OPEN status bar with a different number.
+        `Unresolved (every status except RESOLVED and CLOSED): ${open}\n` +
         `By status: ${byStatus.map((r) => `${r.status}=${r._count}`).join(", ")}\n` +
         `By priority: ${byPriority.map((r) => `${r.priority}=${r._count}`).join(", ")}`
+      );
+    }
+  },
+  {
+    name: "ticket_trend",
+    group: "Tickets",
+    description:
+      "Tickets created and resolved per calendar month (UTC) over the last N months, across the person's accessible projects. Use for any trend, month-by-month or over-time question about tickets.",
+    args: '{ "months"?: number }',
+    run: async (args, ctx) => {
+      const months = Math.min(Math.max(Math.trunc(Number(args.months)) || 6, 1), 24);
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+      const rows = await prisma.ticket.findMany({
+        where: {
+          deletedAt: null,
+          ...(await scopeWhere(ctx)),
+          OR: [{ createdAt: { gte: start } }, { resolvedAt: { gte: start } }, { closedAt: { gte: start } }]
+        },
+        select: { createdAt: true, resolvedAt: true, closedAt: true }
+      });
+      const key = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      const buckets = new Map<string, { created: number; resolved: number }>();
+      for (let i = 0; i < months; i++) {
+        buckets.set(key(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1))), { created: 0, resolved: 0 });
+      }
+      for (const r of rows) {
+        const created = buckets.get(key(r.createdAt));
+        if (created && r.createdAt >= start) created.created++;
+        // A ticket counts as resolved once, in the month it first reached RESOLVED or CLOSED.
+        const doneAt = r.resolvedAt ?? r.closedAt;
+        const done = doneAt && doneAt >= start ? buckets.get(key(doneAt)) : undefined;
+        if (done) done.resolved++;
+      }
+      return (
+        `Tickets per month (UTC), last ${months} months, oldest first:\n` +
+        [...buckets].map(([m, b]) => `${m}: created=${b.created} resolved=${b.resolved}`).join("\n")
       );
     }
   },

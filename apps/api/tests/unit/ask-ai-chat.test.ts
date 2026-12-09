@@ -49,6 +49,7 @@ describe("the Ask AI tool registry", () => {
         "my_timesheets",
         "search_tickets",
         "ticket_metrics",
+        "ticket_trend",
         "timesheet_report",
         "timesheet_stats",
         // 7.0.0 leave reads, self/team-scoped inside their run, never a reason.

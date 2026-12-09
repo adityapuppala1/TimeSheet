@@ -4792,6 +4792,7 @@ export async function askWorkspaceChat(input: {
       "- 'how many entries are approved / pending hours / my rejected entries' -> timesheet_stats",
       "- 'my hours this week / where did my time go' -> my_timesheets",
       "- workspace hours by project -> timesheet_report; ticket counts by status or priority -> ticket_metrics",
+      "- tickets over time, a monthly trend, created vs resolved per month -> ticket_trend",
       "- change counts, risk spread, in flight -> change_metrics; specific changes -> list_changes",
       "- who someone is, who reports to whom -> find_people; projects, modules, SUBMODULES -> list_projects",
       "- OKRs, targets, how goals are tracking -> goals_overview",

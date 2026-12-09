@@ -37,6 +37,7 @@ import { EmptyState } from "../ui/empty-state";
 const QUESTION_FOR: Record<string, string> = {
   search_tickets: "Summarize the open critical bugs.",
   ticket_metrics: "Break my tickets down by status and priority.",
+  ticket_trend: "Chart tickets created vs resolved, month by month.",
   list_changes: "Which changes are in flight, and at what risk?",
   change_metrics: "How do our change requests split by state and risk?",
   my_timesheets: "Where did my hours go over the last two weeks?",
