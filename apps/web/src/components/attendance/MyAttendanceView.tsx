@@ -274,6 +274,7 @@ function DaySheet({ data, onClose, today }: Readonly<{ data: CellData | null; on
                 {day.holidayName && <Row label="Holiday" value={day.holidayName} />}
                 {day.leave && <Row label="Leave" value={day.leave.type + halfNote(day.leave.half)} />}
                 {day.reasonCode && <Row label="Reason you gave" value={humanCode(day.reasonCode)} />}
+                {day.revoked && <Row label="Attendance revoked" value={revokedText(day.revoked)} />}
               </dl>
               {day.isWorkingDay && day.date <= today && day.hours == null && (
                 <Button asChild variant="outline" className="min-h-[44px]">
@@ -438,6 +439,12 @@ function NextHolidays({ today }: Readonly<{ today: string }>) {
 }
 
 /* ---------------------------------- the view ---------------------------------- */
+
+/** "By Mira on 20 Nov: badge was shared" — who revoked the day's punch, when and why. */
+export function revokedText(r: { at: string; byName: string; reason: string }): string {
+  const when = new Date(r.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return "By " + r.byName + " on " + when + ": " + r.reason;
+}
 
 export function MyAttendanceView() {
   const today = todayKey();

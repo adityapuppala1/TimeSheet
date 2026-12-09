@@ -389,6 +389,13 @@ export function ApplyLeave() {
 
 /* ---------------------------------- My requests ---------------------------------- */
 
+/** "Cancelled by Mira on 3 Dec" for leave an administrator cancelled. Pure; exported for the unit test. */
+export function cancelledByLine(r: { cancelledByName?: string | null; cancelledAt: string | null }): string {
+  const who = r.cancelledByName ?? "an administrator";
+  const when = r.cancelledAt ? " on " + new Date(r.cancelledAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+  return "Cancelled by " + who + when;
+}
+
 export function MyLeaveRequests() {
   const queryClient = useQueryClient();
   const today = todayKey();
@@ -454,6 +461,12 @@ export function MyLeaveRequests() {
                   <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs">
                     <span className="font-medium">Your approver wrote: </span>
                     {r.decisionNote}
+                  </p>
+                )}
+                {r.status === "CANCELLED" && r.cancelReason && (
+                  <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs" data-testid="leave-cancel-reason">
+                    <span className="font-medium">{cancelledByLine(r)}: </span>
+                    {r.cancelReason}
                   </p>
                 )}
                 {canCancel(r, today) && (

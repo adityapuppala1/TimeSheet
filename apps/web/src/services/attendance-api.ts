@@ -205,6 +205,9 @@ export interface RegularizationRow {
   status: RegularizationStatus;
   decisionNote: string | null;
   decidedAt: string | null;
+  /** Set when a super admin revoked the approved correction. */
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   createdAt: string;
   onBehalfOf?: string | null;
 }
@@ -216,7 +219,10 @@ export const regularizationApi = {
   cancel: async (id: string) => (await api.post<RegularizationRow>(`/attendance/regularizations/${id}/cancel`)).data,
   inbox: async () => (await api.get<{ total: number; items: RegularizationRow[] }>("/attendance/regularizations/inbox")).data,
   decide: async (id: string, decision: "APPROVE" | "REJECT", note?: string) =>
-    (await api.post<RegularizationRow>(`/attendance/regularizations/${id}/decision`, note ? { decision, note } : { decision })).data
+    (await api.post<RegularizationRow>(`/attendance/regularizations/${id}/decision`, note ? { decision, note } : { decision })).data,
+  /** SUPER_ADMIN only: revoke an APPROVED correction (its punch is voided too), with a reason. */
+  revoke: async (id: string, reason: string) =>
+    (await api.post<RegularizationRow>(`/attendance/regularizations/${encodeURIComponent(id)}/revoke`, { reason })).data
 };
 
 export interface OvertimeClaimRow {
@@ -478,6 +484,8 @@ export interface MyHistoryDay {
   /** Timesheet hours logged that day, null when none. */
   hours: number | null;
   reasonCode: string | null;
+  /** A super admin revoked this day's punch: who, when and why. The day counts as not punched. */
+  revoked?: { at: string; byName: string; reason: string } | null;
 }
 
 export interface TeamDayParams {
@@ -498,6 +506,9 @@ export const attendanceTeamApi = {
         { params: { from, to } }
       )
     ).data,
+  /** SUPER_ADMIN only: revoke a person's punch for one day (kept, voided), with a reason. */
+  revokeDay: async (userId: string, workDate: string, reason: string) =>
+    (await api.post<{ id: string; workDate: string; correctionsCancelled: number }>(`/attendance/team/${encodeURIComponent(userId)}/revoke`, { workDate, reason })).data,
   myHistory: async (from: string, to: string) =>
     (await api.get<{ from: string; to: string; days: MyHistoryDay[] }>("/attendance/me/history", { params: { from, to } })).data
 };
