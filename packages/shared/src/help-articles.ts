@@ -1005,6 +1005,21 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal", "follow-up", "context", "which one"]
   },
   {
+    id: "ask-ai-document-search",
+    category: "AI",
+    title: "Ask AI document search",
+    where: "Sidebar → Ask AI (switched on in Workspace settings → AI → Features → Ask AI document search)",
+    when: "You want to know what was written about something: an earlier fix, a decision in a comment thread, or where the manual explains a screen.",
+    steps: [
+      "A super admin opens Workspace settings → AI, makes sure the AI master switch is on, and switches on Ask AI document search under Features. It is off by default.",
+      "Ask in plain language, such as “has anyone hit the SSO redirect loop before?” or “what did we decide about the export format?”.",
+      "The answer quotes short passages from ticket descriptions, ticket comments and this manual. The “Based on” line under the answer links to each ticket or article it used.",
+      "You only get passages from tickets in projects you can already open. Help articles are available to everyone."
+    ],
+    notes: "Tickets and comments are indexed in the background, so a brand-new comment can take a few seconds (at most about 15 minutes) to become searchable. With an OpenAI-compatible AI provider configured, passages are also matched by meaning; otherwise they are matched by words.",
+    keywords: ["ask ai", "document search", "search comments", "search tickets", "knowledge", "rag", "passages", "quote", "past discussion"]
+  },
+  {
     id: "rich-ask-ai",
     category: "AI",
     title: "Rich Ask AI layouts (beta)",

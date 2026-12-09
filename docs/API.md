@@ -1562,6 +1562,29 @@ decoration: without the seed the model invented a "Draft Change Request" button.
 here is courtesy, not security (the pages those articles describe enforce their own access); it
 exists so the assistant never prescribes screens the asker's sidebar does not have.
 
+**The `search_documents` tool (V21, document search).** Args: `{ "query": string, "sourceTypes"?:
+["TICKET" | "TICKET_COMMENT" | "HELP_ARTICLE"], "limit"?: number (max 8) }`. Returns up to eight short
+quoted passages from ticket descriptions, ticket comments and the help manual, each with its source
+(`ticket:<id>` or `/app/help#<id>`), plus `references` (`kind: "ticket" | "help"`) that the web's
+"Based on" line links to. Off unless Workspace Settings → AI → "Ask AI document search"
+(`GlobalAISettings.documentSearchEnabled`) and the AI master switch are on; while off it is hidden
+from the prompt and the capabilities panel, and refuses if named.
+- **Index:** `AiDocChunk` (migration `20261209100000_ai_doc_chunks`), ~800-character slices with
+  overlap, a SHA-256 content hash (unchanged slices are skipped), optional Float32 `embedding`.
+  Kept current by a Prisma write hook on `Ticket`/`TicketComment` (debounced, background) and a
+  15-minute sweep (`workers/ai-doc-index.worker.ts`) that also backfills unindexed tickets,
+  removes chunks of deleted tickets/comments and re-indexes the help manual.
+- **Access:** the filter is in the candidate query, before ranking: ticket and comment chunks only
+  from projects in `ticketProjectScope` (unrestricted roles: all); help chunks for everyone.
+  Comments have no internal/private flag in this schema, so ticket access covers them. Tenant
+  isolation is the per-tenant database.
+- **Ranking:** candidates from MySQL FULLTEXT (LIKE fallback), BM25 computed in the app. When the
+  enabled provider list includes an OpenAI-compatible endpoint serving `text-embedding-3-small`,
+  cosine similarity is blended in; otherwise (Anthropic-only) ranking is lexical. An embeddings
+  failure never fails the question.
+- Passages are untrusted text: results pass through `sanitiseToolResult` and are framed as quoted
+  data.
+
 **Answers are stripped of this loop's own protocol before they are returned or persisted.** A small
 model will sometimes narrate the envelope it is speaking in — publishing fenced blocks containing
 `{"action": "tool" …}` or `{"action": "refuse"}` as if they were content, above an otherwise

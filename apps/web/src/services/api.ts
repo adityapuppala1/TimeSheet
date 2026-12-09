@@ -6154,7 +6154,7 @@ export interface AiAskExchangeRow {
   toolCalls: Array<{
     tool: string;
     detail: string;
-    references?: Array<{ kind: "ticket"; id: string; key: string; title: string }>;
+    references?: Array<{ kind: "ticket" | "help"; id: string; key: string; title: string }>;
   }>;
   model: string | null;
   provider: string | null;

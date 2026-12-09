@@ -50,6 +50,7 @@ import { startBilledRevenueReconcileWorker } from "./workers/billed-revenue-reco
 import { startPlatformAlertDigestWorker } from "./workers/platform-alert-digest.worker.js";
 import { startSignupDigestWorker } from "./workers/signup-digest.worker.js";
 import { startAIRetentionWorker } from "./workers/ai-retention.worker.js";
+import { startAiDocIndexWorker } from "./workers/ai-doc-index.worker.js";
 import { runForEveryOrg } from "./workers/run-for-every-org.js";
 import { registerFlowDispatch } from "./services/automation-dispatch.service.js";
 import { reportTenantSchemaDrift } from "./services/tenant-schema-check.service.js";
@@ -254,6 +255,7 @@ server.on("listening", async () => {
   startWebhookRetryWorker();
   startBugPatternDigestWorker();
   startAIRetentionWorker();
+  startAiDocIndexWorker();
   startAIEvalWorker();
   startAgentRunWorker();
   startFlowScheduleWorker();

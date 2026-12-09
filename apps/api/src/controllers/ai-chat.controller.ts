@@ -191,7 +191,9 @@ aiChatRouter.get("/capabilities", async (req, res) => {
     allowed: canUseTool(tool, actor),
     requires: accessLabel(tool)
   });
-  const tools = [...AI_CHAT_TOOLS, ...AI_CHAT_ACTIONS].map(describe);
+  const settings = await getGlobalAISettings();
+  // search_documents is a workspace opt-in; while it is off the panel does not offer it.
+  const tools = [...AI_CHAT_TOOLS, ...AI_CHAT_ACTIONS].filter((t) => t.name !== "search_documents" || settings.documentSearchEnabled === true).map(describe);
   const groups = [...new Set(tools.map((t) => t.group))].map((group) => ({
     group,
     tools: tools.filter((t) => t.group === group)
@@ -203,7 +205,7 @@ aiChatRouter.get("/capabilities", async (req, res) => {
     groups,
     // OpenUI step 4: generated buttons act only while the workspace flag is on. Read per request so
     // switching it off stops buttons in answers already on screen after the next refetch.
-    openUiEnabled: (await getGlobalAISettings()).openUiEnabled === true
+    openUiEnabled: settings.openUiEnabled === true
   });
 });
 

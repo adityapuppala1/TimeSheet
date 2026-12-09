@@ -946,7 +946,8 @@ export type AIFeatureToggle =
   | "planBreakdownEnabled"
   | "emailFailureTriageEnabled"
   | "requirementsStudioEnabled"
-  | "openUiEnabled";
+  | "openUiEnabled"
+  | "documentSearchEnabled";
 
 /** Throws a 403 unless AI is enabled workspace-wide AND the specific feature's toggle is on. */
 export async function assertAIFeatureEnabled(feature: AIFeatureToggle): Promise<Awaited<ReturnType<typeof getGlobalAISettings>>> {
@@ -4864,7 +4865,9 @@ export async function askWorkspaceChat(input: {
     permissions: input.toolCtx.req.user.permissions,
     readOnly: input.readOnly === true
   };
-  const allowedTools = visibleTools(AI_CHAT_TOOLS, actor);
+  // search_documents is a per-workspace opt-in: hidden from the prompt when off, and refused by its
+  // own run() if named anyway.
+  const allowedTools = visibleTools(AI_CHAT_TOOLS, actor).filter((t) => t.name !== "search_documents" || settings.documentSearchEnabled === true);
   const allowedActions = visibleTools(AI_CHAT_ACTIONS, actor);
 
   // Each earlier turn's LOOKUPS (tool + arguments) and a figure-free gist — never its numbers.

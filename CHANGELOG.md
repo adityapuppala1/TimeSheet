@@ -35,6 +35,16 @@ number, on purpose — an installation must never render history for a version t
 - **Knows your day.** Each question carries today's date in your time zone, your work week and
   your team, outside the cached part of the prompt, so prompt caching still works.
 
+### 🤖 Ask AI searches what people wrote
+
+- **Document search.** Ask AI can now find passages in ticket descriptions, ticket comments and
+  the help manual ("has anyone hit the SSO redirect loop before?") and quote them, with the ticket
+  or article linked in the "Based on" line. You only get passages from tickets in projects you can
+  already open. Off by default: Workspace Settings → AI → "Ask AI document search".
+- **Works with any provider.** Matching is by words everywhere; with an OpenAI-compatible
+  provider configured, passages are also embedded for meaning-based matching. Text is indexed in
+  the background and kept up to date as tickets and comments change.
+
 ## 7.2.0 — Attendance UX and an Ask AI that shows its work — 2026-12-09
 
 ### ✨ Attendance, easier to read

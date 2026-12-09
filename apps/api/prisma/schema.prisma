@@ -1452,6 +1452,9 @@ model GlobalAISettings {
   /// Appends the OpenUI component catalogue to the Ask AI prompt (generated KPI/chart/table/button
   /// layouts rendered by apps/web components/ai/openui). Default OFF per workspace.
   openUiEnabled               Boolean @default(false)
+  /// V21: lets Ask AI search ticket, comment and help-manual TEXT (AiDocChunk) through the
+  /// search_documents tool. Default OFF per workspace; the AI master switch still applies.
+  documentSearchEnabled       Boolean @default(false)
 
   /// Separate from aiPrReviewSummaryEnabled on purpose — deeper, per-line review comments on a
   /// PR's actual diff carry real false-positive risk (an AI comment that's wrong or noisy erodes
@@ -6977,4 +6980,42 @@ model AttendanceShiftAssignment {
   @@index([userId, effectiveFrom])
   @@index([managerId, effectiveFrom])
   @@index([shiftId])
+}
+
+/// V21 Ask AI retrieval: what a source document was cut into for `search_documents`. Lives in each
+/// tenant's own database like every other table here, so tenant isolation is the connection, not a
+/// column. Help-manual rows are the same in every tenant (they come from packages/shared).
+enum AiDocSourceType {
+  TICKET
+  TICKET_COMMENT
+  HELP_ARTICLE
+  REQUIREMENT_DOC
+  ATTACHMENT
+}
+
+/// One ~800-character slice of a source, with overlap. `projectId` is copied from the source so the
+/// access filter runs IN the query (ticketProjectScope), before anything is ranked. `contentHash`
+/// lets a re-index skip unchanged slices; `embedding` (Float32 little-endian) is optional and only
+/// filled when the workspace has an OpenAI-compatible provider that serves embeddings.
+model AiDocChunk {
+  id             String          @id @default(uuid())
+  sourceType     AiDocSourceType
+  sourceId       String          @db.VarChar(191)
+  /// The ticket a TICKET_COMMENT belongs to (its link target); the article id for HELP_ARTICLE.
+  parentId       String?         @db.VarChar(191)
+  projectId      String?         @db.VarChar(191)
+  chunkIndex     Int
+  /// What a result shows as its reference: "[KEY] title" or the article title.
+  title          String          @db.VarChar(300)
+  text           String          @db.Text
+  contentHash    String          @db.Char(64)
+  embedding      Bytes?
+  embeddingModel String?         @db.VarChar(120)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@unique([sourceType, sourceId, chunkIndex])
+  @@index([sourceType, sourceId])
+  @@index([projectId])
+  @@fulltext([text])
 }

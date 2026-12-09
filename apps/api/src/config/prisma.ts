@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { dbTimingStore } from "./db-timing.js";
 import { requireTenantContext } from "./tenant-context.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
+import { notifyDocSourceWrite } from "./doc-index-hook.js";
 
 /**
  * `prisma` is a Proxy, not a real client — every property access forwards to whichever
@@ -55,6 +56,35 @@ function withDbTiming(client: PrismaClient): PrismaClient {
           // failing query is precisely what somebody debugging "why was it slow" is hunting.
           bucket.ms += performance.now() - startedAt;
           bucket.queries += 1;
+        }
+      }
+    }
+  }) as unknown as PrismaClient;
+}
+
+const WRITE_OPS = new Set(["create", "update", "upsert", "delete"]);
+
+/**
+ * Tells Ask AI's document index that a ticket's text may have changed (services/ai-doc-index).
+ * One hook here instead of one per call site: tickets and comments are written from ~20 files.
+ * Only single-row writes carry the id back; bulk writes are left to the periodic sweep. The
+ * listener is registered at boot (server.ts) so this file imports nothing from services.
+ */
+function withDocIndexHook(client: PrismaClient): PrismaClient {
+  return client.$extends({
+    query: {
+      ticket: {
+        async $allOperations({ operation, args, query }) {
+          const result = await query(args);
+          if (WRITE_OPS.has(operation)) notifyDocSourceWrite((result as { id?: unknown } | null)?.id);
+          return result;
+        }
+      },
+      ticketComment: {
+        async $allOperations({ operation, args, query }) {
+          const result = await query(args);
+          if (WRITE_OPS.has(operation)) notifyDocSourceWrite((result as { ticketId?: unknown } | null)?.ticketId);
+          return result;
         }
       }
     }
@@ -127,7 +157,7 @@ export async function getTenantClient(orgId: string, dsn: string): Promise<Prism
 
   if (clientCache.size >= MAX_CACHED_CLIENTS) await evictLeastRecentlyUsed();
 
-  const client = withDbTiming(
+  const client = withDocIndexHook(withDbTiming(
     new PrismaClient({
       // Prisma 7 connects through a driver adapter; the pool size rides in the URL as before.
       adapter: mysqlAdapter(withConnectionLimit(dsn)),
@@ -137,7 +167,7 @@ export async function getTenantClient(orgId: string, dsn: string): Promise<Prism
       // include or update response can leak it by accident.
       omit: { user: { dateOfBirth: true } }
     }) as unknown as PrismaClient
-  );
+  ));
   clientCache.set(orgId, { client, lastUsedAt: Date.now() });
   await applyDatabaseTimezone(client).catch((error) => {
     console.warn(`[tenant:${orgId}] timezone alignment failed:`, (error as Error).message);
