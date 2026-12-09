@@ -276,6 +276,9 @@ export interface DayGridDay {
   leaveTypeCode?: string;
   leaveTypeName?: string;
   halfDay?: "FIRST_HALF" | "SECOND_HALF";
+  /** Only when asked for with `punches` (the team calendar). Instants, never a location. */
+  punchInAt?: string;
+  punchOutAt?: string | null;
 }
 
 export interface DayGridSummary {
@@ -301,7 +304,8 @@ export type DayGridResponse =
 
 export const attendanceApi = {
   /** 7.0.0: never 403s for "module off" — answers { enabled: false }. */
-  dayGrid: async (from: string, to: string) => (await api.get<DayGridResponse>("/attendance/day-grid", { params: { from, to } })).data,
+  dayGrid: async (from: string, to: string, punches = false) =>
+    (await api.get<DayGridResponse>("/attendance/day-grid", { params: { from, to, ...(punches ? { punches: 1 } : {}) } })).data,
   myToday: async () => (await api.get<MyToday>("/attendance/me/today")).data,
   /** V17 A4: does logging the first entry on `date` need a "why was this day missed?" reason? */
   missedDayCheck: async (date: string) =>

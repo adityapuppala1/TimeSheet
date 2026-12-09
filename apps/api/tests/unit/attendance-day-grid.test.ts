@@ -90,7 +90,7 @@ vi.mock("../../src/config/prisma.js", () => ({
       findMany: async (args: { select: Record<string, unknown> }) => {
         count("attendanceRecord.findMany");
         selects.push(args.select);
-        return [{ userId: "r2", workDate: new Date("2026-11-20T00:00:00Z"), lat: 12.97, lng: 77.59 }];
+        return [{ userId: "r2", workDate: new Date("2026-11-20T00:00:00Z"), punchInAt: new Date("2026-11-20T09:05:00Z"), punchOutAt: null, lat: 12.97, lng: 77.59 }];
       }
     },
     timesheet: {
@@ -198,6 +198,18 @@ describe("statuses and privacy", () => {
       expect(Object.keys(s)).not.toEqual(expect.arrayContaining(["lat"]));
       expect(Object.keys(s)).not.toContain("reason");
     }
+  });
+
+  it("sends punch instants only when asked (punches=1), for the same scoped people, never a coordinate", async () => {
+    const plain = await request(app()).get(URL);
+    expect(JSON.stringify(plain.body)).not.toContain("punchInAt");
+    const res = await request(app()).get(`${URL}&punches=1`);
+    const ids = res.body.people.map((x: { userId: string }) => x.userId).sort();
+    expect(ids).toEqual(["mgr", "r1", "r2"]);
+    const r2 = res.body.people.find((x: { userId: string }) => x.userId === "r2");
+    expect(r2.days["2026-11-20"].punchInAt).toBe("2026-11-20T09:05:00.000Z");
+    expect(r2.days["2026-11-20"].punchOutAt).toBeNull();
+    expect(JSON.stringify(res.body)).not.toMatch(/"(lat|lng)"/);
   });
 
   it("with leave on and attendance off, a working day is never ABSENT or PRESENT", async () => {

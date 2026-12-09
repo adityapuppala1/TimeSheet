@@ -43,6 +43,9 @@ export interface GridDay {
   leaveTypeName?: string;
   /** Set only for a half day of approved leave on a working day. */
   halfDay?: "FIRST_HALF" | "SECOND_HALF";
+  /** Only with `punches: true` (the team calendar): the punch instants of that day, never a location. */
+  punchInAt?: string;
+  punchOutAt?: string | null;
 }
 
 export interface GridSummary {
@@ -104,6 +107,20 @@ function gridDayOf(
   return day;
 }
 
+/** Adds the punch instants (only present when the caller asked for them) to a resolved day. */
+function withPunch(day: GridDay, times: { in: Date; out: Date | null } | undefined): GridDay {
+  if (!times) return day;
+  return { ...day, punchInAt: times.in.toISOString(), punchOutAt: times.out ? times.out.toISOString() : null };
+}
+
+function punchTimesOf(records: ReadonlyArray<{ userId: string; workDate: Date; punchInAt?: Date; punchOutAt?: Date | null }>) {
+  const out = new Map<string, { in: Date; out: Date | null }>();
+  for (const r of records) {
+    if (r.punchInAt) out.set(`${r.userId}|${r.workDate.toISOString().slice(0, 10)}`, { in: r.punchInAt, out: r.punchOutAt ?? null });
+  }
+  return out;
+}
+
 function dateKeys(from: string, to: string): string[] {
   const out: string[] = [];
   for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += DAY_MS) out.push(new Date(t).toISOString().slice(0, 10));
@@ -126,7 +143,8 @@ export function parseGridRange(query: Record<string, unknown>): { from: string; 
 export async function getDayGrid(
   actor: { id: string; permissions: string[] },
   range: { from: string; to: string },
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: { punches?: boolean } = {}
 ): Promise<DayGridResponse> {
   const [attendanceEnabled, leaveEnabled] = await Promise.all([isAttendanceOn(), isLeaveOn()]);
   if (!attendanceEnabled && !leaveEnabled) return { enabled: false };
@@ -149,8 +167,8 @@ export async function getDayGrid(
     // loadApprovedLeave gates on the toggle only; the plan half is isLeaveOn above.
     leaveEnabled ? loadApprovedLeave(ids, from, to) : Promise.resolve(() => null),
     attendanceEnabled && ids.length
-      ? prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: { gte: fromDate, lte: toDate } }, select: { userId: true, workDate: true } })
-      : Promise.resolve([] as Array<{ userId: string; workDate: Date }>),
+      ? prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: { gte: fromDate, lte: toDate } }, select: { userId: true, workDate: true, punchInAt: true, punchOutAt: true } })
+      : Promise.resolve([] as Array<{ userId: string; workDate: Date; punchInAt?: Date; punchOutAt?: Date | null }>),
     ids.length
       ? prisma.timesheet.findMany({
           where: { userId: { in: ids }, deletedAt: null, workDate: { gte: fromDate, lte: toDate } },
@@ -160,6 +178,7 @@ export async function getDayGrid(
   ]);
 
   const punched = new Set(records.map((r) => `${r.userId}|${r.workDate.toISOString().slice(0, 10)}`));
+  const punchTimes = options.punches ? punchTimesOf(records) : new Map<string, { in: Date; out: Date | null }>();
   const hoursBy = new Map<string, number>();
   for (const s of sheets) hoursBy.set(s.userId, (hoursBy.get(s.userId) ?? 0) + Number(s.totalHours ?? 0));
 
@@ -181,7 +200,7 @@ export async function getDayGrid(
         timeZone: p.timezone,
         fallbackZone: serverTimezone
       });
-      days[key] = gridDayOf(r, leave, attendanceEnabled, summary, usedCodes);
+      days[key] = withPunch(gridDayOf(r, leave, attendanceEnabled, summary, usedCodes), punchTimes.get(`${p.id}|${key}`));
     }
     summary.loggedHours = Math.round((hoursBy.get(p.id) ?? 0) * 100) / 100;
     return { userId: p.id, name: p.name, days, summary };

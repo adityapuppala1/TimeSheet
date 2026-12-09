@@ -11,28 +11,22 @@
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarRange, ChevronLeft, ChevronRight, Clock, FileEdit, FilePlus2, Fingerprint, LogIn, Mail, MessageSquareText, Plane, Search, Send, ShieldCheck, Users2 } from "lucide-react";
+import { Mail, Search, ShieldCheck, Users2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { addDayKeys, monthBounds, monthLabel, monthOf, shiftMonth, weekDays } from "../../lib/attendance-calendar";
-import { groupTimelineByDay, relativeTime, type TimelineDay } from "../../lib/attendance-team";
 import { clockText, minutesLate, STATUS_META, type StatusKey } from "../../lib/attendance-status";
-import { dayLoads, leaveCellTitle, portionOn, teamMatrix } from "../../lib/leave-ui";
 import { cn } from "../../lib/utils";
-import { attendanceTeamApi, type PunchSourceKind, type TeamDayRow, type TeamDayStatus, type TimelineEvent, type TimelineKind } from "../../services/attendance-api";
-import { leaveApi, type TeamLeaveItem } from "../../services/leave-api";
+import { attendanceTeamApi, type PunchSourceKind, type TeamDayRow, type TeamDayStatus } from "../../services/attendance-api";
 import { useAuthStore } from "../../store/auth";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
 import { DatePicker } from "../ui/date-picker";
 import { EmptyState } from "../ui/empty-state";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { AttendanceStatusBadge } from "./AttendanceStatusBadge";
-import { CardError, PersonAvatar, Segmented, SectionCard, todayKey } from "./attendance-ui";
-import { CelebrationsStrip } from "./Celebrations";
+import { CardError, PersonAvatar, Segmented, todayKey } from "./attendance-ui";
+import { PersonDialog } from "./PersonDialog";
 
 const ALL = "ALL";
 const PAGE_SIZE = 100;
@@ -203,7 +197,7 @@ export function WhosInBoard({ leaveOn, lateness }: Readonly<{ leaveOn: boolean; 
       {team.data && visible.length > 0 && (view === "cards" ? <AvatarBoard rows={visible} lateness={lateness} onOpen={setSelected} /> : <TeamTable rows={visible} lateness={lateness} onOpen={setSelected} />)}
       {team.data && team.data.total > PAGE_SIZE && <p className="text-xs text-muted-foreground">Showing the first {PAGE_SIZE} of {team.data.total}. Narrow the search to find someone else.</p>}
 
-      <TimelineSheet row={selected} date={date} onClose={() => setSelected(null)} />
+      <PersonDialog row={selected} date={date} lateness={lateness} statusKey={selected ? rowKey(selected, lateness) : null} onClose={() => setSelected(null)} />
     </div>
   );
 }
@@ -325,216 +319,5 @@ function TeamTable({ rows, lateness, onOpen }: Readonly<{ rows: TeamDayRow[]; la
         ))}
       </ul>
     </>
-  );
-}
-
-/* ----------------------------------- Timeline ----------------------------------- */
-
-const KIND_ICONS: Record<TimelineKind, typeof LogIn> = {
-  LOGIN: LogIn,
-  PUNCH_IN: Fingerprint,
-  TIMESHEET_CREATED: FilePlus2,
-  TIMESHEET_SUBMITTED: Send,
-  TIMESHEET_UPDATED: FileEdit,
-  MISSED_REASON: MessageSquareText,
-  REMINDER_EMAIL: Mail,
-  LEAVE: Plane
-};
-
-function TimelineSheet({ row, date, onClose }: Readonly<{ row: TeamDayRow | null; date: string; onClose: () => void }>) {
-  const from = addDayKeys(date, -6);
-  const timeline = useQuery({
-    queryKey: ["attendance", "timeline", row?.user.id, from, date],
-    queryFn: () => attendanceTeamApi.timeline(row!.user.id, from, date),
-    enabled: Boolean(row)
-  });
-  const days = useMemo(() => groupTimelineByDay(timeline.data?.events ?? []), [timeline.data]);
-  return (
-    <Sheet open={Boolean(row)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="flex w-full max-w-md flex-col overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle className="flex min-w-0 items-center gap-2">
-            {row && <PersonAvatar name={row.user.name} avatarUrl={row.user.avatarUrl} className="h-8 w-8" />}
-            <span className="min-w-0 truncate">{row?.user.name ?? "Timeline"}</span>
-          </SheetTitle>
-          <SheetDescription>Activity for the 7 days up to {date}, in your timezone.</SheetDescription>
-        </SheetHeader>
-        {timeline.isLoading && <Skeleton className="mt-4 h-48 w-full" />}
-        {timeline.isError && <div className="mt-4"><CardError message="This timeline could not be loaded." onRetry={() => runInBackground(timeline.refetch())} /></div>}
-        {timeline.data && days.length === 0 && <EmptyState compact icon={Clock} title="No activity in this window" />}
-        {timeline.data && days.length > 0 && <TimelineDays days={days} />}
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-function TimelineDays({ days }: Readonly<{ days: Array<TimelineDay<TimelineEvent>> }>) {
-  return (
-    <div className="mt-4 grid gap-5">
-      {days.map((day) => (
-        <section key={day.dateKey} aria-label={day.dateKey} className="grid gap-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {new Date(`${day.dateKey}T12:00:00Z`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" })}
-          </h3>
-          <ol className="relative grid gap-3 border-l border-border pl-5">
-            {day.events.map((event, i) => {
-              const Icon = KIND_ICONS[event.kind];
-              return (
-                <li key={`${event.at}-${i}`} className="relative motion-safe:animate-in motion-safe:fade-in">
-                  <span className="absolute -left-[1.85rem] grid h-6 w-6 place-items-center rounded-full border border-border bg-card">
-                    <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                  </span>
-                  <p className="text-sm font-medium">{event.label}</p>
-                  <p className="text-xs text-muted-foreground">
-                    <time dateTime={event.at} title={new Date(event.at).toLocaleString()}>
-                      {clockText(event.at)} · {relativeTime(event.at)}
-                    </time>
-                    {event.detail ? ` · ${event.detail}` : ""}
-                  </p>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-/* ------------------------------- Team leave calendar ------------------------------- */
-
-type CalendarSpan = "week" | "month";
-
-export function TeamLeaveCalendar() {
-  const today = todayKey();
-  const [span, setSpan] = useState<CalendarSpan>("week");
-  const [anchor, setAnchor] = useState(today);
-  const days = useMemo(() => {
-    if (span === "week") return weekDays(anchor);
-    const { from, to } = monthBounds(monthOf(anchor));
-    const out: string[] = [];
-    for (let d = from; d <= to; d = addDayKeys(d, 1)) out.push(d);
-    return out;
-  }, [span, anchor]);
-  const from = days[0];
-  const to = days[days.length - 1];
-
-  const leave = useQuery({ queryKey: ["leave", "team", from, to], queryFn: () => leaveApi.team(from, to) });
-  const people = useQuery({ queryKey: ["attendance", "team", "people", today], queryFn: () => attendanceTeamApi.teamDay({ date: today, pageSize: 100, page: 1 }), staleTime: 60_000 });
-  const peopleRows = useMemo(() => (people.data?.rows ?? []).map((r) => ({ id: r.user.id, name: r.user.name, avatarUrl: r.user.avatarUrl })), [people.data]);
-  const items = useMemo(() => leave.data ?? [], [leave.data]);
-  const matrix = useMemo(() => teamMatrix(peopleRows, items), [peopleRows, items]);
-  const loads = useMemo(() => dayLoads(days, items, Math.max(matrix.rows.length, people.data?.total ?? 0), 0.25), [days, items, matrix.rows.length, people.data]);
-
-  const step = (dir: -1 | 1) => setAnchor(span === "week" ? addDayKeys(anchor, dir * 7) : `${shiftMonth(monthOf(anchor), dir)}-01`);
-  const title = span === "week" ? `${shortLabel(days[0])} – ${shortLabel(days[6])}` : monthLabel(monthOf(anchor));
-  const compact = days.length > 10;
-
-  return (
-    <>
-    <CelebrationsStrip />
-    <SectionCard
-      title="Leave calendar"
-      description="Who is off, by day. Pending requests are dashed. Busy days are hatched."
-      headingId="team-leave-calendar"
-      action={
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            label="Calendar range"
-            value={span}
-            onChange={(v) => {
-              setSpan(v);
-              setAnchor(today);
-            }}
-            options={[
-              { value: "week", label: "Week" },
-              { value: "month", label: "Month" }
-            ]}
-          />
-          <div className="flex items-center gap-1">
-            <Button variant="outline" size="icon" aria-label={`Previous ${span}`} onClick={() => step(-1)}>
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            </Button>
-            <span className="min-w-[8rem] text-center text-sm font-semibold" aria-live="polite">{title}</span>
-            <Button variant="outline" size="icon" aria-label={`Next ${span}`} onClick={() => step(1)}>
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
-      }
-    >
-      {(leave.isLoading || people.isLoading) && <Skeleton className="h-56 w-full" aria-busy="true" />}
-      {leave.isError && <CardError message="The leave calendar could not be loaded." onRetry={() => runInBackground(leave.refetch())} />}
-      {leave.data && matrix.rows.length === 0 && <EmptyState compact icon={CalendarRange} title="No one to show" description="People who report to you appear here." />}
-      {leave.data && matrix.rows.length > 0 && (
-        <div className="min-w-0 overflow-x-auto rounded-md border border-border">
-          <table className="w-full border-collapse text-xs" aria-label={`Team leave, ${title}`}>
-            <thead>
-              <tr>
-                <th scope="col" className="sticky left-0 z-10 min-w-[8.5rem] bg-card px-2 py-2 text-left font-medium text-muted-foreground">Person</th>
-                {days.map((d, i) => {
-                  const load = loads[i];
-                  const weekend = isWeekend(d);
-                  return (
-                    <th
-                      key={d}
-                      scope="col"
-                      aria-label={shortLabel(d) + (load.busy ? ", busy: " + load.off + " people off" : "")}
-                      className={cn("px-0.5 py-1 text-center font-medium", compact ? "min-w-[1.75rem]" : "min-w-[3.25rem]", weekend && "bg-muted/50 text-muted-foreground", load.busy && "busy-hatch")}
-                    >
-                      <span className="block">{compact ? d.slice(8) : new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}</span>
-                      {!compact && <span className="block text-[11px] font-normal">{d.slice(8)}</span>}
-                      {load.busy && <span className="block text-[10px] font-bold text-warning-ink">{compact ? "!" : "Busy"}</span>}
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {matrix.rows.map((p) => (
-                <tr key={p.id} className="border-t border-border">
-                  <th scope="row" className="sticky left-0 z-10 bg-card px-2 py-1.5 text-left font-medium">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} className="h-6 w-6" />
-                      <span className="min-w-0 truncate">{p.name}</span>
-                    </span>
-                  </th>
-                  {days.map((d, i) => (
-                    <LeaveCell key={d} item={matrix.cell(p.id, d)} date={d} busy={loads[i].busy} weekend={isWeekend(d)} />
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label="Calendar legend">
-        <li className="flex items-center gap-1.5"><AttendanceStatusBadge statusKey="LEAVE" label="Approved" /></li>
-        <li className="flex items-center gap-1.5"><span className="status-cell status-leave inline-flex h-5 w-8 items-center justify-center rounded border-dashed text-[10px] font-bold">PL</span>Pending</li>
-        <li className="flex items-center gap-1.5"><span className="busy-hatch inline-block h-5 w-8 rounded border border-border" aria-hidden="true" />Busy day, a quarter or more of the team off</li>
-      </ul>
-    </SectionCard>
-    </>
-  );
-}
-
-const isWeekend = (key: string) => [0, 6].includes(new Date(`${key}T12:00:00Z`).getUTCDay());
-const shortLabel = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-
-function LeaveCell({ item, date, busy, weekend }: Readonly<{ item: TeamLeaveItem | null; date: string; busy: boolean; weekend: boolean }>) {
-  if (!item) return <td className={cn("h-9 border-l border-border/40", weekend && "bg-muted/50", busy && "busy-hatch")} />;
-  const pending = item.status === "PENDING";
-  const half = portionOn(item, date);
-  return (
-    <td className={cn("h-9 border-l border-border/40 p-0.5", weekend && "bg-muted/50", busy && "busy-hatch")}>
-      <span
-        className={cn("status-cell status-leave flex h-7 items-center justify-center rounded text-[10px] font-bold", pending && "border-dashed")}
-        title={leaveCellTitle(item.leaveType.name, half, pending)}
-        aria-label={`${item.user.name}, ${item.leaveType.name}${pending ? ", pending approval" : ""}, ${shortLabel(date)}`}
-      >
-        {item.leaveType.code}
-        {half !== "FULL" && <span aria-hidden="true">½</span>}
-      </span>
-    </td>
   );
 }

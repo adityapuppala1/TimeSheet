@@ -238,7 +238,8 @@ function rangeQuery(query: unknown, maxDays: number) {
  */
 attendanceRouter.get("/day-grid", requireAuth, async (req, res) => {
   const range = parseGridRange(req.query as Record<string, unknown>);
-  res.json(await getDayGrid({ id: req.user!.id, permissions: req.user!.permissions }, range));
+  // `punches=1` adds each day's punch-in/out instants (the team calendar); same people, same scope.
+  res.json(await getDayGrid({ id: req.user!.id, permissions: req.user!.permissions }, range, new Date(), { punches: req.query.punches === "1" }));
 });
 
 attendanceRouter.get("/team/today", requireAuth, async (req, res) => {
