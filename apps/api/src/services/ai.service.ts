@@ -4635,6 +4635,47 @@ export function looksLikeHowTo(prompt: string): boolean {
   return /\bhow (do|can|to|should)\b|where (is|do|can)\b|\bset ?up\b|\bconfigure\b|\bguide\b|\bsteps? (to|for)\b|\btutorial\b|\bfaq\b|\bsop\b/i.test(p);
 }
 
+/**
+ * Whether a question needs WORKSPACE DATA to answer — the gate for pushing a plain-text, tool-less
+ * reply back once. Conservative on purpose: how-to questions, greetings and thanks are out; a
+ * question must name something this product holds (the refusal list) or ask for a figure, a chart
+ * or a trend. A false positive costs one extra call; a false negative is today's behaviour.
+ */
+const DATA_HINT = /\b(attendance|leave|overtime|absent|present|late|punch|punched|chart|graph|trend|breakdown)\b/i;
+const FIGURE_HINT = /\b(how many|how much|count|totals?|waiting|pending|approve|approvals?|my team|direct reports?)\b/i;
+const SMALL_TALK = /^\s*(hi|hello|hey|thanks|thank you|ok|okay|cool|great|good (morning|afternoon|evening))\b[\s!.?]*$/i;
+
+export function looksDataBearing(prompt: string): boolean {
+  if (SMALL_TALK.test(prompt) || looksLikeHowTo(prompt)) return false;
+  return IN_SCOPE_HINT.test(prompt) || DATA_HINT.test(prompt) || FIGURE_HINT.test(prompt);
+}
+
+/** The components whose whole job is to show numbers. A Callout or a Button carries none. */
+const NUMERIC_OPENUI = /\b(Kpi|KpiRow|BarChart|LineChart|DataTable)\s*\(/;
+const OPENUI_FENCE_RE = /```openui[^\n]*\n[\s\S]*?(```|$)/g;
+
+/**
+ * An answer that consulted NO tool in this question has no source for a figure — so a numeric
+ * OpenUI program in it (a chart of zeros, numbers copied from an earlier answer) is removed before
+ * anyone sees it drawn as fact. The prose stays; the caller records the strip in the openUi metrics.
+ * Pure and exported for tests.
+ */
+export function stripUngroundedOpenUi(answer: string, toolCallCount: number): { answer: string; stripped: boolean } {
+  if (toolCallCount > 0) return { answer, stripped: false };
+  let stripped = false;
+  const kept = answer.replace(OPENUI_FENCE_RE, (fence) => {
+    if (NUMERIC_OPENUI.test(fence) && /\d/.test(fence)) {
+      stripped = true;
+      return "";
+    }
+    return fence;
+  });
+  if (!stripped) return { answer, stripped: false };
+  const prose = kept.replace(/\n{3,}/g, "\n\n").trim();
+  const note = "_The chart was withheld: its figures were not looked up from your workspace for this question. Ask again and I will fetch them._";
+  return { answer: prose ? `${prose}\n\n${note}` : note, stripped: true };
+}
+
 function looksLikeToolAttempt(raw: string): boolean {
   const text = raw.trim();
   // Any bare JSON object: either a mangled action, or — measured — a hand-built blob of invented
@@ -4724,6 +4765,9 @@ export function shouldPushBackForNoTools(opts: {
   return opts.toolCallCount === 0 && !opts.alreadyNudged && opts.step < opts.maxSteps - 1;
 }
 
+const NO_TOOLS_NUDGE =
+  "You answered without consulting a single tool, so nothing in that reply came from this workspace — earlier answers in the conversation are context, not a data source. Telling somebody which page to open is not an answer — the tools above are how you read their actual tickets, hours, attendance, approvals, changes and projects, and reads never need permission. Call the tool that fits the question and answer from what it returns.";
+
 /** Recent exchanges carried into the prompt, so follow-ups work. Trimmed hard — history is context,
  *  not the question. */
 const ASK_HISTORY_TURNS = 6;
@@ -4741,6 +4785,9 @@ export interface AskChatResult {
    *  elsewhere). Already priced into costUsd — informational, never added again. */
   cacheReadInputTokens: number;
   cacheCreationInputTokens: number;
+  /** True when a numeric OpenUI program was removed because no tool was consulted (see
+   *  stripUngroundedOpenUi) — recorded as the openUi fallback reason "ungrounded". */
+  ungroundedOpenUiStripped?: boolean;
   /** The captured AIInteraction, when capture is on — what lets a thumb on the page feed the same
    *  quality loop and golden datasets every other capability's ratings feed. */
   interactionId: string | null;
@@ -4910,10 +4957,27 @@ export async function askWorkspaceChat(input: {
       continue;
     }
 
+    /* A PLAIN-TEXT reply (not the protocol) that consulted nothing, to a question that needs
+       workspace data: the same one-shot push back the protocol path gets below. Live, this path was
+       how a chart of zeros reached the page with no tool call — the freeform fallback skipped the
+       guard entirely. Shares the no-tools flag, so the two can never fire twice between them. */
+    if (
+      !parsed &&
+      !looksLikeToolAttempt(raw) &&
+      looksDataBearing(input.prompt) &&
+      shouldPushBackForNoTools({ toolCallCount: toolCalls.length, alreadyNudged: nudgedForNoTools, step, maxSteps: ASK_MAX_STEPS })
+    ) {
+      nudgedForNoTools = true;
+      extra = `${extra}${NL}${NL}${NO_TOOLS_NUDGE} Reply with exactly one JSON object: a tool request, or an answer.`;
+      continue;
+    }
+
     if (!parsed) {
-      const answer = looksLikeToolAttempt(raw)
-        ? ASK_FAILURE_ANSWERS[0]
-        : cleanAskAnswer(raw) || ASK_FAILURE_ANSWERS[1];
+      const grounded = stripUngroundedOpenUi(
+        looksLikeToolAttempt(raw) ? ASK_FAILURE_ANSWERS[0] : cleanAskAnswer(raw) || ASK_FAILURE_ANSWERS[1],
+        toolCalls.length
+      );
+      const answer = grounded.answer;
       const { interactionId } = await logAIUsage({
         feature: "ask_ai",
         params: { steps: step + 1, freeform: true , cacheReadInputTokens, cacheCreationInputTokens },
@@ -4926,7 +4990,7 @@ export async function askWorkspaceChat(input: {
         prompt: input.prompt,
         output: answer
       });
-      return { answer, toolCalls, model: lastModel, provider: lastProvider, inputTokens, outputTokens, costUsd, cacheReadInputTokens, cacheCreationInputTokens, interactionId: interactionId ?? null };
+      return { answer, toolCalls, model: lastModel, provider: lastProvider, inputTokens, outputTokens, costUsd, cacheReadInputTokens, cacheCreationInputTokens, ungroundedOpenUiStripped: grounded.stripped, interactionId: interactionId ?? null };
     }
 
     /* Out of scope: one call, one fixed sentence, no nudge. Placing this ABOVE the no-tools guard
@@ -4989,7 +5053,7 @@ export async function askWorkspaceChat(input: {
      */
     if (parsed.action === "answer" && shouldPushBackForNoTools({ toolCallCount: toolCalls.length, alreadyNudged: nudgedForNoTools, step, maxSteps: ASK_MAX_STEPS })) {
       nudgedForNoTools = true;
-      extra = `${extra}${NL}${NL}You answered without consulting a single tool, so nothing in that reply came from this workspace. Telling somebody which page to open is not an answer — the tools above are how you read their actual tickets, hours, changes and projects, and reads never need permission. Call the tool that fits the question and answer from what it returns. If, and only if, this is genuinely a general-knowledge question that no tool here can touch, reply exactly as you just did.`;
+      extra = `${extra}${NL}${NL}${NO_TOOLS_NUDGE} If, and only if, this is genuinely a general-knowledge question that no tool here can touch, reply exactly as you just did.`;
       continue;
     }
 
@@ -5010,7 +5074,8 @@ export async function askWorkspaceChat(input: {
 
     if (parsed.action === "answer") {
       // Its own protocol, removed before anybody reads it — see ai-answer-format.ts.
-      const answerMarkdown = cleanAskAnswer(parsed.markdown, parsed.markdown);
+      const grounded = stripUngroundedOpenUi(cleanAskAnswer(parsed.markdown, parsed.markdown), toolCalls.length);
+      const answerMarkdown = grounded.answer;
       const { interactionId } = await logAIUsage({
         feature: "ask_ai",
         params: { steps: step + 1, tools: toolCalls.map((t) => t.tool), nudged: nudgedForNoTools || nudgedForStall , cacheReadInputTokens, cacheCreationInputTokens },
@@ -5023,7 +5088,7 @@ export async function askWorkspaceChat(input: {
         prompt: input.prompt,
         output: answerMarkdown
       });
-      return { answer: answerMarkdown, toolCalls, model: lastModel, provider: lastProvider, inputTokens, outputTokens, costUsd, cacheReadInputTokens, cacheCreationInputTokens, interactionId: interactionId ?? null };
+      return { answer: answerMarkdown, toolCalls, model: lastModel, provider: lastProvider, inputTokens, outputTokens, costUsd, cacheReadInputTokens, cacheCreationInputTokens, ungroundedOpenUiStripped: grounded.stripped, interactionId: interactionId ?? null };
     }
 
     const signature = `${parsed.tool}:${JSON.stringify(parsed.args ?? {})}`;
@@ -5091,12 +5156,15 @@ export async function askWorkspaceChat(input: {
   // five tool calls deep.
   const finalRaw = await ask(`${extra}${NL}${NL}You have no tool calls left. Answer now with { "action": "answer", ... } from what you have.`);
   const final = parseJsonResponse(finalRaw, AskActionSchema);
-  const answer =
+  const finalGrounded = stripUngroundedOpenUi(
     final?.action === "answer"
       ? cleanAskAnswer(final.markdown, final.markdown)
       : looksLikeToolAttempt(finalRaw)
         ? ASK_FAILURE_ANSWERS[2]
-        : finalRaw.trim() || ASK_FAILURE_ANSWERS[3];
+        : finalRaw.trim() || ASK_FAILURE_ANSWERS[3],
+    toolCalls.length
+  );
+  const answer = finalGrounded.answer;
   const { interactionId } = await logAIUsage({
     feature: "ask_ai",
     params: { steps: ASK_MAX_STEPS + 1, exhausted: true , cacheReadInputTokens, cacheCreationInputTokens },
@@ -5119,6 +5187,7 @@ export async function askWorkspaceChat(input: {
     costUsd,
     cacheReadInputTokens,
     cacheCreationInputTokens,
+    ungroundedOpenUiStripped: finalGrounded.stripped,
     interactionId: interactionId ?? null
   };
 }
