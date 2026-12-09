@@ -76,6 +76,11 @@ export async function stubAttendance(page: Page, opts: StubOptions = {}): Promis
   const punchedIn = opts.punchedIn ?? true;
   const record = { id: "r1", workDate: TODAY, punchInAt: at(TODAY, 9, 5), punchOutAt: null, source: "WEB", sourceLabel: "Web", flagged: false, faceVerified: false, hasLocation: true, siteLabel: "At Bengaluru HQ" };
 
+  // The Team calendar tab exists only when Leave is on; the CI seed leaves it off, so stub it on.
+  await page.route("**/api/leave/status", (route) =>
+    route.fulfill({ json: { enabled: true, leaveYearStartMonth: 1, compOffEnabled: false } }),
+  );
+
   await page.route("**/api/attendance/me/today", (route) =>
     route.fulfill({
       json: {
