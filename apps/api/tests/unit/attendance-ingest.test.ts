@@ -105,7 +105,12 @@ const fake: Row = {
       db.records.push(row);
       return row;
     },
-    update: async ({ where, data }: Row) => Object.assign(db.records.find((r) => r.id === where.id)!, data)
+    update: async ({ where, data }: Row) => Object.assign(db.records.find((r) => r.id === where.id)!, data),
+    updateMany: async ({ where, data }: Row) => {
+      const hit = db.records.filter((r) => matches(r, where));
+      hit.forEach((r) => Object.assign(r, data));
+      return { count: hit.length };
+    }
   },
   holiday: { findMany: async ({ where }: Row) => db.holidays.filter((h) => matches(h, { date: where.date, ...(where.calendarId ? { calendarId: where.calendarId } : {}) })) },
   holidayCalendar: {
@@ -263,6 +268,32 @@ describe("ingestPunch", () => {
     expect(db.records).toHaveLength(1);
     expect(db.records[0]).toMatchObject({ source: "WEB", voidedAt: null, voidedById: null, voidReason: null });
     expect(+db.records[0].punchInAt).toBe(+new Date("2026-11-23T04:30:00Z"));
+  });
+
+  it("a punch-out racing a revoke never writes onto the voided row: it re-reads and takes the row over", async () => {
+    await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", externalRef: "in", now: NOW });
+    // The revoke lands after settle() read the row but before its guarded write.
+    const realFind = fake.attendanceRecord.findUnique;
+    let reads = 0;
+    fake.attendanceRecord.findUnique = async (args: Row) => {
+      const row = await realFind(args);
+      if (args.where?.userId_workDate && ++reads === 1) {
+        const snapshot = { ...row };
+        Object.assign(db.records[0], { voidedAt: NOW, voidedById: "boss", voidReason: "Badge was shared" });
+        return snapshot;
+      }
+      return row;
+    };
+    try {
+      const out = await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", punchOutAt: "2026-11-23T09:00:00Z", externalRef: "out", now: NOW });
+      expect(out).toMatchObject({ status: "ACCEPTED", created: true });
+      expect(reads).toBe(2);
+      expect(db.records).toHaveLength(1);
+      expect(db.records[0]).toMatchObject({ voidedAt: null, voidedById: null, voidReason: null });
+      expect(+db.records[0].punchOutAt).toBe(+new Date("2026-11-23T09:00:00Z"));
+    } finally {
+      fake.attendanceRecord.findUnique = realFind;
+    }
   });
 
   it("7.0.0: an approved correction (REGULARIZATION) replaces even a device punch, keeps the old one, and needs no integrations plan", async () => {

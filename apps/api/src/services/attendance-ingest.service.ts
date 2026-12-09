@@ -294,7 +294,7 @@ interface SettleContext {
 const MERGED = "Merged into the record this source already owns.";
 
 /** Step 7, inside the transaction: create, merge, lose, or take over. */
-async function settle(tx: Prisma.TransactionClient, c: SettleContext): Promise<IngestResult> {
+async function settleOnce(tx: Prisma.TransactionClient, c: SettleContext): Promise<IngestResult> {
   const existing = await tx.attendanceRecord.findUnique({
     where: { userId_workDate: { userId: c.personId, workDate: c.workDate } },
     include: { sourceRef: { select: { priority: true } } }
@@ -330,10 +330,7 @@ async function settle(tx: Prisma.TransactionClient, c: SettleContext): Promise<I
   if (!correction && existing.source === c.input.kind && (existing.sourceId ?? null) === (c.source?.id ?? null)) {
     const earliestIn = c.punchInAt < existing.punchInAt ? c.punchInAt : existing.punchInAt;
     const laterOut = c.punchOutAt && (!existing.punchOutAt || c.punchOutAt > existing.punchOutAt);
-    await tx.attendanceRecord.update({
-      where: { id: existing.id },
-      data: { punchInAt: earliestIn, punchOutAt: laterOut ? c.punchOutAt : existing.punchOutAt }
-    });
+    await writeUnlessRevoked(tx, existing.id, { punchInAt: earliestIn, punchOutAt: laterOut ? c.punchOutAt : existing.punchOutAt });
     return { eventId: await logEvent("ACCEPTED", MERGED, existing.id), status: "ACCEPTED", reason: MERGED, recordId: existing.id, created: false };
   }
 
@@ -356,7 +353,7 @@ async function settle(tx: Prisma.TransactionClient, c: SettleContext): Promise<I
     faceAttemptId: existing.faceAttemptId,
     siteLabel: existing.siteLabel
   };
-  await tx.attendanceRecord.update({ where: { id: existing.id }, data: { ...fields, rawPayload: c.raw ?? Prisma.DbNull } });
+  await writeUnlessRevoked(tx, existing.id, { ...fields, rawPayload: c.raw ?? Prisma.DbNull });
   await tx.attendanceEvent.updateMany({
     where: { recordId: existing.id, status: "ACCEPTED" },
     data: { status: "SUPERSEDED", reason: `Overtaken by a higher-priority ${c.input.kind} punch (priority ${incoming} > ${current}).` }
@@ -364,6 +361,31 @@ async function settle(tx: Prisma.TransactionClient, c: SettleContext): Promise<I
   const reason = `Replaced the ${existing.source} punch (priority ${current} < ${incoming}).`;
   const eventId = await logEvent("ACCEPTED", reason, existing.id, { input: { ...c.normalized, previous } as Prisma.InputJsonValue });
   return { eventId, status: "ACCEPTED", reason, recordId: existing.id, created: false };
+}
+
+class RevokedMeanwhile extends Error {}
+
+/** Writes onto a live record only (`voidedAt: null`): a super admin may revoke the row between
+ *  settle's read and this write, and a punch must never land on a voided row. */
+async function writeUnlessRevoked(tx: Prisma.TransactionClient, id: string, data: Prisma.AttendanceRecordUncheckedUpdateManyInput): Promise<void> {
+  const { count } = await tx.attendanceRecord.updateMany({ where: { id, voidedAt: null }, data });
+  if (count === 0) throw new RevokedMeanwhile();
+}
+
+/** settleOnce, and when the row was revoked under it, once more: the re-read sees it voided, so the
+ *  punch takes it over like any punch after a revocation. A second miss is a genuine conflict. */
+async function settle(tx: Prisma.TransactionClient, c: SettleContext): Promise<IngestResult> {
+  try {
+    return await settleOnce(tx, c);
+  } catch (err) {
+    if (!(err instanceof RevokedMeanwhile)) throw err;
+  }
+  try {
+    return await settleOnce(tx, c);
+  } catch (err) {
+    if (err instanceof RevokedMeanwhile) throw new AppError(409, "The attendance record changed while this punch was being saved. Try again.");
+    throw err;
+  }
 }
 
 async function loadSource(input: IngestInput): Promise<{ source: SourceRow | null; invalid: boolean }> {
