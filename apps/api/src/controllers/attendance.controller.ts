@@ -29,6 +29,7 @@ import {
   spanDays
 } from "../services/attendance-team.service.js";
 import { AppError } from "../middleware/error.js";
+import { revokeAttendanceDay, revokeRegularization } from "../services/admin-revoke.service.js";
 import {
   cancelRegularization,
   decideRegularization,
@@ -93,6 +94,11 @@ attendanceRouter.post("/regularizations", requireAuth, validate(z.object({ body:
 
 attendanceRouter.post("/regularizations/:id/cancel", requireAuth, async (req, res) => {
   res.json(await cancelRegularization(req.user!.id, regIdParam(req)));
+});
+
+/** SUPER_ADMIN only: revoke an APPROVED correction (request CANCELLED, its punch voided), with a reason. */
+attendanceRouter.post("/regularizations/:id/revoke", requireAuth, async (req, res) => {
+  res.json(await revokeRegularization(actorOf(req), regIdParam(req), req.body?.reason));
 });
 
 attendanceRouter.get("/regularizations/inbox", requireAuth, async (req, res) => {
@@ -254,6 +260,12 @@ attendanceRouter.get("/team/:userId/timeline", requireAuth, async (req, res) => 
   await assertAttendanceOn();
   const { from, to } = rangeQuery(req.query, MAX_TIMELINE_DAYS);
   res.json(await getPersonTimeline({ id: req.user!.id, role: req.user!.role }, String(req.params.userId), from, to));
+});
+
+/** SUPER_ADMIN only: revoke a person's punch for one day (kept, voided), with a reason. */
+attendanceRouter.post("/team/:userId/revoke", requireAuth, async (req, res) => {
+  const workDate = typeof req.body?.workDate === "string" ? req.body.workDate : "";
+  res.json(await revokeAttendanceDay(actorOf(req), String(req.params.userId), workDate, req.body?.reason));
 });
 
 attendanceRouter.get("/me/history", requireAuth, async (req, res) => {

@@ -298,6 +298,9 @@ export function publicRequest(r: RequestRow) {
     decisionNote: r.decisionNote,
     overriddenBySuperAdmin: r.overriddenBySuperAdmin,
     cancelledAt: r.cancelledAt?.toISOString() ?? null,
+    /** Set when an administrator cancelled it (not the requester); the reason is private like `reason`. */
+    cancelledById: r.cancelledById ?? null,
+    cancelReason: r.cancelReason ?? null,
     source: r.source,
     externalRef: r.externalRef,
     createdAt: r.createdAt.toISOString()
@@ -307,12 +310,13 @@ export function publicRequest(r: RequestRow) {
 export type PublicLeaveRequest = ReturnType<typeof publicRequest>;
 
 /** A request as someone OTHER than the requester and approver may see it: no reason, note or file. */
-export function withoutPrivateText(r: PublicLeaveRequest): Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment"> {
+export function withoutPrivateText(r: PublicLeaveRequest): Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment" | "cancelReason"> {
   const copy: Partial<PublicLeaveRequest> = { ...r };
   delete copy.reason;
   delete copy.decisionNote;
   delete copy.attachment;
-  return copy as Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment">;
+  delete copy.cancelReason;
+  return copy as Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment" | "cancelReason">;
 }
 
 function autoNote(autoApprove: boolean, trusted: boolean): string | null {
@@ -1181,7 +1185,7 @@ export async function cancelLeave(input: CancelInput): Promise<PublicLeaveReques
     await lockPerson(tx, request.userId);
     const claimed = await tx.leaveRequest.updateMany({
       where: { id: request.id, status: request.status },
-      data: { status: "CANCELLED", cancelledAt: now }
+      data: { status: "CANCELLED", cancelledAt: now, ...(byAdmin ? { cancelledById: input.actor?.id ?? null, cancelReason: comment.slice(0, 500) } : {}) }
     });
     if (claimed.count !== 1) throw new AppError(409, "This request changed while you were cancelling it. Refresh and try again.");
     if (wasApproved) {
@@ -1209,6 +1213,9 @@ export async function cancelLeave(input: CancelInput): Promise<PublicLeaveReques
     return tx.leaveRequest.findUniqueOrThrow({ where: { id: request.id }, include: REQUEST_INCLUDE });
   });
   await audit(input.actor?.id, "leave.cancelled", "LeaveRequest", request.id, {
+    targetUserId: request.userId,
+    before: request.status,
+    after: "CANCELLED",
     wasApproved,
     reversedDays: wasApproved ? num(request.days) : 0,
     byAdmin,
@@ -1245,7 +1252,15 @@ export async function listMyRequests(userId: string, opts: { status?: LeaveReque
     take: 500,
     include: REQUEST_INCLUDE
   });
-  return rows.map(publicRequest);
+  return withCancellerNames(rows.map(publicRequest));
+}
+
+/** Adds `cancelledByName` (the administrator who cancelled) for the person's own history. */
+async function withCancellerNames<T extends { cancelledById: string | null }>(rows: T[]): Promise<Array<T & { cancelledByName: string | null }>> {
+  const ids = [...new Set(rows.map((r) => r.cancelledById).filter((id): id is string => Boolean(id)))];
+  const people = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  const names = new Map(people.map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ ...r, cancelledByName: r.cancelledById ? (names.get(r.cancelledById) ?? "An administrator") : null }));
 }
 
 /**
@@ -1399,7 +1414,7 @@ export async function getInboxRequest(actor: { id: string; role: string }, id: s
 export async function getMyRequest(userId: string, id: string) {
   const row = await prisma.leaveRequest.findFirst({ where: { id, userId }, include: REQUEST_INCLUDE });
   if (!row) throw new AppError(404, "Leave request not found");
-  return publicRequest(row);
+  return (await withCancellerNames([publicRequest(row)]))[0];
 }
 
 /* ------------------------------------------------------------------ *

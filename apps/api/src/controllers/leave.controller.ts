@@ -54,6 +54,7 @@ import {
   previewQuery,
   publicLeaveType
 } from "../services/leave.service.js";
+import { adminCancelLeave } from "../services/admin-revoke.service.js";
 import { runLeaveAccrual } from "../workers/leave-accrual.worker.js";
 import { buildPayrollReport, payrollCsv } from "../services/payroll-export.service.js";
 import { createDelegation, delegateCandidates, delegationBody, listDelegations, revokeDelegation } from "../services/approval-delegation.service.js";
@@ -247,6 +248,12 @@ leaveRouter.post("/inbox/bulk-decision", requireAuth, validate(z.object({ body: 
   const body = bulkDecisionBody.parse(req.body);
   const results = await decideMany(actorOf(req), body.ids, body.decision, body.note);
   res.status(207).json({ results });
+});
+
+/** SUPER_ADMIN only: cancel someone's APPROVED leave with a reason (5–500 chars). Balance restored by cancelLeave. */
+leaveRouter.post("/requests/:id/admin-cancel", requireAuth, async (req, res) => {
+  await assertLeaveOn();
+  res.json(await adminCancelLeave(actorOf(req), String(req.params.id), req.body?.reason));
 });
 
 leaveRouter.post("/inbox/:id/decision", requireAuth, validate(z.object({ body: decisionBody })), async (req, res) => {

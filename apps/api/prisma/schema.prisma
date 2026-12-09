@@ -6500,6 +6500,13 @@ model AttendanceRecord {
   externalRef String?              @db.VarChar(191)
   rawPayload  Json?
 
+  /// Admin revoke: a SUPER_ADMIN revoked this day's punch, with a reason. The row is kept (evidence), but
+  /// every read treats it as "not punched": the person may punch in or file a correction again, and
+  /// the next accepted punch takes the row over and clears these three fields.
+  voidedAt    DateTime?
+  voidedById  String?   @db.VarChar(64)
+  voidReason  String?   @db.VarChar(500)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -6803,6 +6810,9 @@ model AttendanceRegularizationRequest {
   /// The AttendanceEvent the approval produced.
   eventId                String?            @db.VarChar(64)
   cancelledAt            DateTime?
+  /// Admin revoke: set when a SUPER_ADMIN revoked the approved correction (status CANCELLED), with why.
+  cancelledById          String?            @db.VarChar(64)
+  cancelReason           String?            @db.VarChar(500)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -6914,6 +6924,10 @@ model LeaveRequest {
   /// A SUPER_ADMIN decided a request that was not theirs to decide. Audited as well.
   overriddenBySuperAdmin Boolean   @default(false)
   cancelledAt            DateTime?
+  /// Admin revoke: who cancelled it when that was not the requester (an administrator), and why. Shown to
+  /// the person in their leave history.
+  cancelledById          String?   @db.VarChar(64)
+  cancelReason           String?   @db.VarChar(500)
 
   source      AttendanceSourceKind @default(WEB)
   /// Set for HRMS / API requests.

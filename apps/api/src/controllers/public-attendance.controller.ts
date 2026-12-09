@@ -91,6 +91,7 @@ publicAttendanceRouter.get("/attendance", requireApiGrant("attendance:read"), as
   const records = await prisma.attendanceRecord.findMany({
     where: {
       workDate: { gte: from, lte: to },
+      voidedAt: null,
       ...(employee ? { user: { OR: [{ email: employee.toLowerCase() }, { employeeCode: employee }] } } : {})
     },
     orderBy: [{ workDate: "asc" }, { punchInAt: "asc" }],

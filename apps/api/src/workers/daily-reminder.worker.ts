@@ -317,7 +317,7 @@ export async function runPunchInReminders(now: Date = new Date()): Promise<{ sen
     loadHolidays(due.map((d) => d.user.holidayCalendarId ?? null), dateKeys[0], dateKeys.at(-1)!),
     findLeaveInRange(ids, dateKeys[0], dateKeys.at(-1)!),
     prisma.attendanceRecord.findMany({
-      where: { userId: { in: ids }, workDate: { in: dateKeys.map(dateKeyToUtc) } },
+      where: { userId: { in: ids }, workDate: { in: dateKeys.map(dateKeyToUtc) }, voidedAt: null },
       select: { userId: true, workDate: true }
     }),
     prisma.notification.findMany({

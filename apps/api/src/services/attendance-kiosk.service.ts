@@ -227,7 +227,7 @@ export async function kioskPunch(input: KioskPunchInput) {
   if (!user) throw new AppError(404, "User not found");
   const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone);
   const workDate = new Date(`${dateKey}T00:00:00Z`);
-  const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate } }, select: { id: true, punchInAt: true, source: true } });
+  const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate }, voidedAt: null }, select: { id: true, punchInAt: true, source: true } });
   // Already in today: nothing to do, and no face verification is burnt.
   if (existing) return { created: false, workDate: dateKey, punchInAt: existing.punchInAt, kioskName: kiosk.name, siteName: kiosk.site?.name ?? null };
 

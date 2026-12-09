@@ -255,6 +255,16 @@ describe("ingestPunch", () => {
     expect(+db.records[0].punchOutAt).toBe(+new Date("2026-11-23T09:00:00Z"));
   });
 
+  it("a punch revoked by a super admin counts as not punched: the next punch (even lower priority) takes the row over", async () => {
+    const device = await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", externalRef: "v1", now: NOW });
+    Object.assign(db.records[0], { voidedAt: NOW, voidedById: "boss", voidReason: "Badge was shared" });
+    const web = await ingest.ingestPunch({ kind: "WEB", userId: "u-ana", punchInAt: "2026-11-23T04:30:00Z", now: NOW });
+    expect(web).toMatchObject({ status: "ACCEPTED", created: true, recordId: device.recordId });
+    expect(db.records).toHaveLength(1);
+    expect(db.records[0]).toMatchObject({ source: "WEB", voidedAt: null, voidedById: null, voidReason: null });
+    expect(+db.records[0].punchInAt).toBe(+new Date("2026-11-23T04:30:00Z"));
+  });
+
   it("7.0.0: an approved correction (REGULARIZATION) replaces even a device punch, keeps the old one, and needs no integrations plan", async () => {
     const device = await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", externalRef: "d1", now: NOW });
     entitlements.attendanceIntegrationsEnabled = false;

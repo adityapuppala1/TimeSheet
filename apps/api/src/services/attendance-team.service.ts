@@ -271,7 +271,7 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
         loadHolidays(people.map((p) => p.holidayCalendarId), query.date, query.date),
         findLeaveInRange(ids, query.date, query.date),
         prisma.attendanceRecord.findMany({
-          where: { userId: { in: ids }, workDate },
+          where: { userId: { in: ids }, workDate, voidedAt: null },
           select: { userId: true, punchInAt: true, source: true, lat: true, lng: true, ip: true, faceAttemptId: true, flagged: true, siteLabel: true, sourceRef: { select: { name: true } } }
         }),
         prisma.timesheet.findMany({ where: { userId: { in: ids }, workDate }, select: { userId: true, status: true, totalHours: true } }),
@@ -420,7 +420,7 @@ export async function getPersonTimeline(actor: { id: string; role: string }, use
       take: 500
     }),
     prisma.attendanceRecord.findMany({
-      where: { userId, workDate: { gte: dayStart(from), lte: dayStart(to) } },
+      where: { userId, workDate: { gte: dayStart(from), lte: dayStart(to) }, voidedAt: null },
       select: { punchInAt: true, source: true, sourceRef: { select: { name: true } } }
     }),
     prisma.auditLog.findMany({
@@ -499,7 +499,19 @@ export async function getMyHistory(userId: string, from: string, to: string, now
     findLeaveInRange([userId], from, to),
     prisma.attendanceRecord.findMany({
       where: { userId, workDate: { gte: dayStart(from), lte: dayStart(to) } },
-      select: { workDate: true, punchInAt: true, punchOutAt: true, source: true, flagged: true, faceAttemptId: true, siteLabel: true, sourceRef: { select: { name: true } } }
+      select: {
+        workDate: true,
+        punchInAt: true,
+        punchOutAt: true,
+        source: true,
+        flagged: true,
+        faceAttemptId: true,
+        siteLabel: true,
+        voidedAt: true,
+        voidedById: true,
+        voidReason: true,
+        sourceRef: { select: { name: true } }
+      }
     }),
     prisma.timesheet.findMany({ where: { userId, workDate: { gte: dayStart(from), lte: dayStart(to) } }, select: { workDate: true, totalHours: true } }),
     // The reason CODE only, and only the person's own: notes stay with the person and their approver.
@@ -508,7 +520,18 @@ export async function getMyHistory(userId: string, from: string, to: string, now
   const hoursBy = new Map<string, number>();
   for (const t of sheets) hoursBy.set(t.workDate.toISOString().slice(0, 10), (hoursBy.get(t.workDate.toISOString().slice(0, 10)) ?? 0) + Number(t.totalHours));
   const reasonBy = new Map(reasons.map((r) => [r.workDate.toISOString().slice(0, 10), r.reasonCode]));
-  const recordBy = new Map(records.map((r) => [r.workDate.toISOString().slice(0, 10), r]));
+  // A revoked punch counts as "not punched"; the person sees who revoked it, when and why.
+  const recordBy = new Map(records.filter((r) => !r.voidedAt).map((r) => [r.workDate.toISOString().slice(0, 10), r]));
+  const voided = records.filter((r) => r.voidedAt);
+  const voiderIds = [...new Set(voided.map((r) => r.voidedById).filter((id): id is string => Boolean(id)))];
+  const voiders = voiderIds.length ? await prisma.user.findMany({ where: { id: { in: voiderIds } }, select: { id: true, name: true } }) : [];
+  const voiderName = new Map(voiders.map((u) => [u.id, u.name]));
+  const revokedBy = new Map(
+    voided.map((r) => [
+      r.workDate.toISOString().slice(0, 10),
+      { at: r.voidedAt!.toISOString(), byName: (r.voidedById && voiderName.get(r.voidedById)) ?? "An administrator", reason: r.voidReason ?? "" }
+    ])
+  );
   const days = [];
   for (let key = from; key <= to; key = addDays(key, 1)) {
     const record = recordBy.get(key);
@@ -535,7 +558,8 @@ export async function getMyHistory(userId: string, from: string, to: string, now
       isWorkingDay: day.isWorkingDay,
       leave: leaveOf(userId, key),
       hours: hoursBy.get(key) ?? null,
-      reasonCode: reasonBy.get(key) ?? null
+      reasonCode: reasonBy.get(key) ?? null,
+      revoked: revokedBy.get(key) ?? null
     });
   }
   return { from, to, days };

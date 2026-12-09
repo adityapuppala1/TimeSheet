@@ -313,6 +313,17 @@ async function settle(tx: Prisma.TransactionClient, c: SettleContext): Promise<I
     return { eventId: await logEvent("ACCEPTED", null, created.id), status: "ACCEPTED", reason: null, recordId: created.id, created: true };
   }
 
+  // A punch a SUPER_ADMIN revoked counts as "not punched": the next punch takes the row over as if
+  // it were new (the revocation stays on the superseded events and in the audit log).
+  if (existing.voidedAt) {
+    if (c.input.beforeCreate) await c.input.beforeCreate(tx);
+    await tx.attendanceRecord.update({
+      where: { id: existing.id },
+      data: { ...fields, rawPayload: c.raw ?? Prisma.DbNull, voidedAt: null, voidedById: null, voidReason: null }
+    });
+    return { eventId: await logEvent("ACCEPTED", null, existing.id), status: "ACCEPTED", reason: null, recordId: existing.id, created: true };
+  }
+
   // Same source again (a device sending the punch-out later): merge into the record it owns.
   // Not for a correction: it REPLACES the times (it may move a punch-in later), so it takes over below.
   const correction = c.input.kind === "REGULARIZATION";
