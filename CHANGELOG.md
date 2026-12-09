@@ -10,6 +10,23 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### ✨ Attendance, easier to read
+
+- **Team calendar shows attendance, not only leave.** Week and Month now show each person's day as
+  present (with hours), late, half day, absent, on leave (pending is dashed), holiday or weekend,
+  with a legend, an attendance % per person, a team presence bar under every day and a summary of
+  attendance %, late arrivals, leave days and absent days. On a phone each person is a card with a
+  mini calendar instead of a sideways grid.
+- **A person's profile instead of a side sheet.** Clicking someone on the Team board opens a
+  profile with today's status, a 7-day punch-in to punch-out strip, weekly KPIs and an activity
+  timeline you can filter. Full screen on a phone.
+- **Punch-in pop-up with a scan animation.** A ring scans while your location is found, shows the
+  accuracy, closes into a tick (and names the work site when there is one), and says plainly why
+  when location is blocked, times out or you are outside every site. Reduced motion gets still
+  pictures with the same meaning.
+- `GET /attendance/day-grid` accepts `punches=1` to add each day's punch-in and punch-out times
+  (same people and scope as before, never a location).
+
 ## 7.1.0 — Rich Ask AI layouts (beta) — 2026-12-07
 
 ### ✨ Rich Ask AI layouts (beta)
