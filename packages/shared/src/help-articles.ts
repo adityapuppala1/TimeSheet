@@ -973,10 +973,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Expand Tool evidence to inspect the recorded calls. Scoped ticket searches include links to the ticket rows they returned; other arguments are audit context and may be truncated.",
       "Choose an answer style in the header: Default, Concise, Detailed or Checklist. It is saved to your profile, so it follows you to your phone and to any other browser you sign in from; choosing Default deletes it rather than storing it, on the server as well as here. It affects ordinary Ask AI answers, not report or workflow generation, and never changes permissions.",
       "The one thing it writes is a DRAFT timesheet entry, which you review and submit yourself.",
-      "With leave on, ask \"who's off this week?\", \"who is on leave on Friday?\", \"what's my leave balance?\" or \"is my leave approved?\". Who's off is scoped like the Team view (your reports if you manage people, everyone for an admin, otherwise just you), and no answer ever contains a leave reason."
+      "With leave on, ask \"who's off this week?\", \"who is on leave on Friday?\", \"what's my leave balance?\" or \"is my leave approved?\". Who's off is scoped like the Team view (your reports if you manage people, everyone for an admin, otherwise just you), and no answer ever contains a leave reason.",
+      "With attendance on, ask \"how was my attendance this week?\" (your days, first in, last out, hours and attendance %) or, if you manage people, \"who is absent today?\". Locations show only as a coarse label such as \"Location shared\" — never coordinates or an IP.",
+      "Ask \"what is waiting for me to approve?\" for your timesheet queue, leave inbox, attendance corrections and overtime claims; \"how is my team doing?\" for your direct reports' status today, pending entries and hours this week.",
+      "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
-    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart"]
+    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend"]
   },
   {
     id: "rich-ask-ai",

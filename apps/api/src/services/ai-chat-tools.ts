@@ -30,6 +30,9 @@ import { assertGoalsEnabled } from "./planning.service.js";
 import { clip } from "./ai-chat-clip.js";
 import { AI_CHAT_ADMIN_TOOLS } from "./ai-chat-admin-tools.js";
 import { AI_CHAT_LEAVE_TOOLS } from "./ai-chat-leave-tools.js";
+import { AI_CHAT_PEOPLE_TOOLS } from "./ai-chat-people-tools.js";
+import { buildTimesheetReport, type GroupByKey } from "./timesheet-report.service.js";
+import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 import type { ToolAccess } from "./ai-chat-guardrails.js";
 
 /** What the model sees per tool: the name it must use, and when to use it. */
@@ -72,6 +75,22 @@ export interface AiChatToolContext {
 }
 
 const CLOSED_TICKET = new Set(["RESOLVED", "CLOSED"]);
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+/** Monday of the ISO week containing a UTC calendar day, as YYYY-MM-DD. */
+const weekKey = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7))).toISOString().slice(0, 10);
+/** Chart-ready arrays: what an OpenUI BarChart/LineChart copies verbatim. */
+const chartArrays = (labels: string[], values: number[]) => `labels=${JSON.stringify(labels)} values=${JSON.stringify(values)}`;
+/** timesheet_breakdown's required from/to; a message string when unusable. */
+function breakdownRange(args: Record<string, unknown>): { from: string; to: string } | string {
+  const from = typeof args.from === "string" ? args.from : "";
+  const to = typeof args.to === "string" ? args.to : "";
+  if (!ISO_DATE.test(from) || !ISO_DATE.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return "Invalid dates — use YYYY-MM-DD for both from and to.";
+  if (from > to) return "The from date is after the to date — swap them and ask again.";
+  return { from, to };
+}
+const BREAKDOWN_GROUPS: ReadonlyArray<GroupByKey> = ["user", "project", "activity", "month", "week"];
 
 async function scopeWhere(ctx: AiChatToolContext) {
   const scope = await ticketProjectScope(ctx.req);
@@ -251,6 +270,41 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
     }
   },
   {
+    name: "change_trend",
+    group: "Change management",
+    description:
+      "Change requests raised and closed per calendar month (UTC) over the last N months, across the person's accessible projects. Use for any trend, month-by-month or over-time question about changes.",
+    args: '{ "months"?: number }',
+    run: async (args, ctx) => {
+      const months = Math.min(Math.max(Math.trunc(Number(args.months)) || 6, 1), 24);
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+      const scope = await ticketProjectScope(ctx.req);
+      const rows = await prisma.changeRequest.findMany({
+        where: {
+          ...(scope.unrestricted ? {} : { ticket: { projectId: { in: scope.projectIds } } }),
+          OR: [{ createdAt: { gte: start } }, { closedAt: { gte: start } }]
+        },
+        select: { createdAt: true, closedAt: true }
+      });
+      const buckets = new Map<string, { raised: number; closed: number }>();
+      for (let i = 0; i < months; i++) buckets.set(monthKey(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1))), { raised: 0, closed: 0 });
+      for (const r of rows) {
+        const raised = r.createdAt >= start ? buckets.get(monthKey(r.createdAt)) : undefined;
+        if (raised) raised.raised++;
+        const closed = r.closedAt && r.closedAt >= start ? buckets.get(monthKey(r.closedAt)) : undefined;
+        if (closed) closed.closed++;
+      }
+      const labels = [...buckets.keys()];
+      return (
+        `Changes per month (UTC), last ${months} months, oldest first:\n` +
+        [...buckets].map(([m, b]) => `${m}: raised=${b.raised} closed=${b.closed}`).join("\n") +
+        `\nRaised — ${chartArrays(labels, [...buckets.values()].map((b) => b.raised))}` +
+        `\nClosed — ${chartArrays(labels, [...buckets.values()].map((b) => b.closed))}`
+      );
+    }
+  },
+  {
     name: "my_timesheets",
     group: "Timesheets",
     description: "The asking person's OWN recent timesheet entries (default: the last 14 days). The tool for 'my hours this week', 'where did my time go'. Dates are YYYY-MM-DD.",
@@ -341,6 +395,77 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
           .sort((a, b) => Number(b._sum.totalHours ?? 0) - Number(a._sum.totalHours ?? 0))
           .map((r) => `${nameOf.get(r.projectId ?? "") ?? "Unknown"}: ${Number(r._sum.totalHours ?? 0).toFixed(1)}h approved`)
           .join("\n")
+      );
+    }
+  },
+  {
+    name: "timesheet_breakdown",
+    group: "Timesheets",
+    access: { permission: permissions.REPORTS_VIEW },
+    description:
+      "Workspace hours over a date range grouped by user, project, activity, month or week — the Reports page's grouped report, all statuses, optionally one project by code. Returns chart-ready labels=[…] values=[…]. The tool for 'hours by project this month as a chart', 'hours per person', 'hours by activity', 'monthly hours'. Needs the reports permission.",
+    args: '{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "groupBy"?: "user" | "project" | "activity" | "month" | "week", "projectCode"?: string }',
+    run: async (args, ctx) => {
+      // Same gate as GET /reports/timesheets, answered as data.
+      if (!ctx.req.user.permissions.includes(permissions.REPORTS_VIEW)) {
+        return "Not permitted: the asking person does not hold the reports permission, so workspace-wide hours are not visible to them. my_hours_trend covers their own hours.";
+      }
+      const range = breakdownRange(args);
+      if (typeof range === "string") return range;
+      const { from, to } = range;
+      const groupBy = BREAKDOWN_GROUPS.includes(args.groupBy as GroupByKey) ? (args.groupBy as GroupByKey) : "project";
+      let projectId: string | undefined;
+      const code = typeof args.projectCode === "string" ? args.projectCode.trim() : "";
+      if (code) {
+        const project = await prisma.project.findFirst({ where: { code, deletedAt: null }, select: { id: true } });
+        if (!project) return `No project with code ${code}.`;
+        projectId = project.id;
+      }
+      const report = await buildTimesheetReport({ from, to, projectId }, groupBy);
+      const onProject = code ? ", project " + code : "";
+      if (report.totals.entries === 0) return `No timesheet entries from ${from} to ${to}${onProject}.`;
+      const top = report.groups.slice(0, 20);
+      return clip(
+        `Hours by ${groupBy}, ${from} to ${to}${onProject}, all statuses: ${report.totals.hours}h over ${report.totals.entries} entries, ${report.totals.people} people` +
+          (report.truncated ? " (row cap reached — totals cover the newest rows only)" : "") +
+          "\n" +
+          top.map((g) => `${g.label}: ${g.hours}h (${g.entries} entries)`).join("\n") +
+          (report.groups.length > top.length ? `\n…and ${report.groups.length - top.length} more groups` : "") +
+          `\n${chartArrays(top.map((g) => g.label), top.map((g) => g.hours))}`
+      );
+    }
+  },
+  {
+    name: "my_hours_trend",
+    group: "Timesheets",
+    description:
+      "The asking person's OWN logged hours (submitted + approved) per week or per month over the last N months, zero-filled. Returns chart-ready labels=[…] values=[…]. The tool for 'my hours trend', 'my hours per month/week as a chart'.",
+    args: '{ "months"?: number, "by"?: "week" | "month" }',
+    run: async (args, ctx) => {
+      const months = Math.min(Math.max(Math.trunc(Number(args.months)) || 6, 1), 12);
+      const by = args.by === "week" ? "week" : "month";
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+      const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      const rows = await prisma.timesheet.findMany({
+        where: { userId: ctx.req.user.id, deletedAt: null, ...LOGGED_HOURS_WHERE, workDate: { gte: start, lte: end } },
+        select: { workDate: true, totalHours: true }
+      });
+      const key = by === "week" ? weekKey : monthKey;
+      const buckets = new Map<string, number>();
+      // Zero-filled, oldest first, so a chart has no gaps that read as missing data.
+      if (by === "month") for (let i = 0; i < months; i++) buckets.set(monthKey(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1))), 0);
+      else for (let t = Date.parse(weekKey(start)); t <= end.getTime(); t += 7 * 86_400_000) buckets.set(new Date(t).toISOString().slice(0, 10), 0);
+      for (const r of rows) {
+        const k = key(r.workDate);
+        if (buckets.has(k)) buckets.set(k, (buckets.get(k) ?? 0) + Number(r.totalHours ?? 0));
+      }
+      const labels = [...buckets.keys()];
+      const values = [...buckets.values()].map((h) => Math.round(h * 10) / 10);
+      return clip(
+        `Your logged hours (submitted + approved) per ${by}${by === "week" ? " (week starting Monday)" : ""}, ${start.toISOString().slice(0, 10)} to ${end.toISOString().slice(0, 10)}, total ${Math.round(values.reduce((s, v) => s + v, 0) * 10) / 10}h:\n` +
+          labels.map((l, i) => `${l}: ${values[i]}h`).join("\n") +
+          `\n${chartArrays(labels, values)}`
       );
     }
   },
@@ -543,7 +668,8 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
  * in, not by reading every entry.
  */
 // 7.0.0: the leave reads are self- or team-scoped inside their own run (ai-chat-leave-tools.ts).
-export const AI_CHAT_TOOLS: ReadonlyArray<AiChatTool> = [...EVERYDAY_TOOLS, ...AI_CHAT_LEAVE_TOOLS, ...AI_CHAT_ADMIN_TOOLS];
+// Round B: attendance, approvals and team reads, each through its page's own service.
+export const AI_CHAT_TOOLS: ReadonlyArray<AiChatTool> = [...EVERYDAY_TOOLS, ...AI_CHAT_LEAVE_TOOLS, ...AI_CHAT_PEOPLE_TOOLS, ...AI_CHAT_ADMIN_TOOLS];
 
 export function findAiChatTool(name: string) {
   return AI_CHAT_TOOLS.find((t) => t.name === name);

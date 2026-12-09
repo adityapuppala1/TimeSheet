@@ -38,7 +38,7 @@ const readSource = async (file: string) => {
 };
 
 /** The two files that make up the read surface — both must stay provably read-only. */
-const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts"];
+const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts"];
 
 describe("the Ask AI tool registry", () => {
   it("is exactly the pinned set of read tools", () => {
@@ -66,6 +66,14 @@ describe("the Ask AI tool registry", () => {
         "my_leave_balance",
         "my_leave_requests",
         "who_is_off",
+        // Round B: attendance, approvals, team (ai-chat-people-tools.ts) and chart-ready trends.
+        "my_attendance",
+        "team_attendance",
+        "my_approvals",
+        "my_team",
+        "timesheet_breakdown",
+        "my_hours_trend",
+        "change_trend",
         // Operational — every one of these carries an access gate, asserted below.
         "ai_quality",
         "ai_spend",
@@ -343,8 +351,8 @@ describe("Ask AI tool access (review round A)", () => {
     expect(ticketProjectScope).toBeDefined();
     expect(tool("search_tickets").typedIds).toEqual(["ticket"]);
     expect(tool("get_ticket").typedIds).toEqual(["ticket"]);
-    // No tool yet returns timesheet:/leave: ids, so the approval widgets stay out of the prompt.
-    expect(AI_CHAT_TOOLS.some((t) => t.typedIds?.some((k) => k === "timesheet" || k === "leave"))).toBe(false);
+    // Only my_approvals returns timesheet:/leave: ids — the one tool that brings the approval widgets back.
+    expect(AI_CHAT_TOOLS.filter((t) => t.typedIds?.some((k) => k === "timesheet" || k === "leave")).map((t) => t.name)).toEqual(["my_approvals"]);
   });
 
   it("clips the leave reads like every other tool", async () => {
