@@ -404,6 +404,23 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["cancel leave", "withdraw leave", "revoke leave", "admin", "super admin", "comment", "credit reversal"]
   },
   {
+    id: "attendance-revoke-super-admin",
+    category: "Timesheets",
+    title: "Revoke someone's attendance (super admins)",
+    roles: ["SUPER_ADMIN"],
+    where: "Sidebar → Attendance → Team → Who's in → a person",
+    when: "When a punch or an approved attendance correction should not stand, for example a shared badge or a correction approved by mistake.",
+    steps: [
+      "Open Sidebar → Attendance → Team and click the person on Who's in.",
+      "Under Revoke attendance (super admin), press the day you want to revoke.",
+      "Write a reason of at least 5 characters. It is required: the person sees it and it is kept in the audit log.",
+      "Press Revoke attendance."
+    ],
+    notes:
+      "The punch is kept on record but no longer counts: the day shows as not punched, the person is told in-app with your reason, and they can punch in again (today) or ask for a correction (a past day). An approved correction for that day is revoked with it and stops counting against the monthly limit. The person's day history shows who revoked it, when and why. Only super admins see this; admins and managers do not. Super admins cancelling approved leave also give a reason of 5 to 500 characters, which the person sees in My requests.",
+    keywords: ["revoke attendance", "void punch", "cancel attendance", "revoke correction", "regularization", "super admin", "reason", "punch again"]
+  },
+  {
     id: "comp-off",
     category: "Timesheets",
     title: "Request comp-off for working a weekend or holiday",

@@ -3313,6 +3313,7 @@ or two approvers at once produce exactly one debit and one `409 LEAVE_ALREADY_DE
 | `GET /me/requests/:id` | self | `LeaveRequest` (404 for anyone else's) |
 | `POST /me/requests` | self | JSON or multipart (`document` = supporting file): `{ leaveTypeId \| leaveTypeCode, startDate, endDate, startHalf?, endHalf?, reason? }` → `201 { request: LeaveRequest, autoApproved }` |
 | `POST /me/requests/:id/cancel` | self; SUPER_ADMIN any | `{ comment? }` → `LeaveRequest`. Pending: cancelled. Approved and not started: cancelled with a `CREDIT_REVERSAL`. Started: SUPER_ADMIN only. 7.0.0: cancelling SOMEONE ELSE's request needs a `comment` (`422 LEAVE_CANCEL_COMMENT_REQUIRED` without one); the person is told it and it is audited. Your own needs none. In the app: Attendance → Team → Team calendar → Cancel someone's approved leave. |
+| `POST /requests/:id/admin-cancel` | SUPER_ADMIN only (403 for anyone else) | `{ reason }` (5–500 chars, trimmed; `422 REVOKE_REASON_REQUIRED`) → `LeaveRequest`. APPROVED requests only (`409 LEAVE_NOT_APPROVED`), started or not; `404` for an unknown id. Goes through the same cancel path: status `CANCELLED`, a `CREDIT_REVERSAL` restores the balance, the days free up for timesheets again. Records `cancelledById` + `cancelReason`, audits `leave.cancelled` with `{ targetUserId, before, after, comment }`, and tells the person in-app. |
 | `GET /me/expected-hours?from=&to=` | self | `{ from, to, workingDays, holidays, leaveDays, expectedDays, dailyHours, expectedHours }`. 403 unless attendance or leave is on (toggle + plan). |
 | `GET /me/preview?typeId=&start=&end=&startHalf=&endHalf=` | self | Read-only mirror of apply: `{ ok, problems: [{ code, message }], days, excluded: [{ date, reason: WEEKEND|HOLIDAY, label }], balanceBefore, balanceAfter, allowNegative, overlap, documentRequired, requiresApproval, approver }`. Writes nothing. |
 | `GET /inbox?scope=mine\|all&status=PENDING\|APPROVED\|REJECTED\|CANCELLED\|ALL&page=&pageSize=` | approvers (`all`: SUPER_ADMIN) | `{ total, page, pageSize, items: LeaveRequest[] }` |
@@ -3322,8 +3323,9 @@ or two approvers at once produce exactly one debit and one `409 LEAVE_ALREADY_DE
 
 `LeaveRequest` = `{ id, user?, leaveType: { id, code, name, colour, isPaid }, startDate, endDate,
 startHalf, endHalf, days, leaveYear, reason, status, attachment: { name, mimeType, size, url } | null,
-approverId, decidedById, decidedAt, decisionNote, overriddenBySuperAdmin, cancelledAt, source,
-externalRef, createdAt }`. Halves: a one-day request is `FULL`, `FIRST_HALF` or `SECOND_HALF`; a
+approverId, decidedById, decidedAt, decisionNote, overriddenBySuperAdmin, cancelledAt, cancelledById,
+cancelReason, source, externalRef, createdAt }` (`cancelReason` is private like `reason`; the person's own
+rows also carry `cancelledByName`). Halves: a one-day request is `FULL`, `FIRST_HALF` or `SECOND_HALF`; a
 longer one may start `SECOND_HALF` and end `FIRST_HALF`.
 
 Errors carry a `code`: `LEAVE_TYPE_UNAVAILABLE`, `LEAVE_INVALID_SPAN`, `LEAVE_OUT_OF_RANGE`
@@ -3409,6 +3411,17 @@ Off until `regularizationEnabled` is on (and attendance is on). Any signed-in pe
   for anyone who may not decide, including for an unknown id; `409 REGULARIZATION_ALREADY_DECIDED` for the loser of
   a race. Approval writes through ingest with source `REGULARIZATION` and `externalRef` `REG:<id>`; the replaced
   punch is kept on the new event's `input.previous` and the old events become `SUPERSEDED`.
+- `POST /regularizations/:id/revoke` — SUPER_ADMIN only (403 otherwise). `{ reason }` (5–500, `422
+  REVOKE_REASON_REQUIRED`). APPROVED only (`409 REGULARIZATION_NOT_APPROVED`), `404` for an unknown id. The request
+  becomes `CANCELLED` with `cancelledById` / `cancelReason` (it no longer counts against the monthly cap) and the
+  day's punch is voided. Audited `attendance.regularization_revoked`; the person is notified in-app.
+- `POST /team/:userId/revoke` — SUPER_ADMIN only. `{ workDate: YYYY-MM-DD, reason }`. Voids that day's
+  `AttendanceRecord` (kept, never deleted: `voidedAt`, `voidedById`, `voidReason`); its `ACCEPTED` events become
+  `SUPERSEDED`; an APPROVED correction for the day is cancelled too. `404` when there is no punch, `409
+  ATTENDANCE_ALREADY_REVOKED` twice. Every read treats a voided record as "not punched", so the person can punch in
+  (today) or file a correction (a past day); the next accepted punch takes the row over and clears the void.
+  Audited `attendance.revoked` with `{ targetUserId, workDate, reason, before, after }`. `GET /me/history` days
+  carry `revoked: { at, byName, reason } | null`.
 
 Rows carry `originalPunchInAt` / `originalPunchOutAt` (the punch when the request was made). `reason` and
 `decisionNote` reach only the requester and the deciders. Settings: `regularizationEnabled` (false),
