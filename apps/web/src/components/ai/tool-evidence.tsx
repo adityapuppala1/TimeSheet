@@ -18,7 +18,7 @@ export function ToolEvidence({ calls }: { calls: AiAskExchangeRow["toolCalls"] }
             {call.references?.length ? <ul className="mt-2 grid gap-1">
               {call.references.map((reference) => (
                 <li key={`${reference.kind}:${reference.id}`}>
-                  <Link title={`${reference.key}: ${reference.title}`} className="focus-ring inline-flex min-h-[44px] max-w-full flex-wrap items-center rounded-md text-primary underline underline-offset-2" to={`/app/tickets?open=${encodeURIComponent(reference.id)}`}>
+                  <Link title={`${reference.key}: ${reference.title}`} className="focus-ring inline-flex min-h-[44px] max-w-full flex-wrap items-center rounded-md text-primary underline underline-offset-2" to={reference.kind === "help" ? `/app/help#${encodeURIComponent(reference.id)}` : `/app/tickets?open=${encodeURIComponent(reference.id)}`}>
                     Open {reference.key}: <span className="ml-1 wrap-break-word">{reference.title}</span>
                   </Link>
                 </li>
