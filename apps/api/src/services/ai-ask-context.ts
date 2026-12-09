@@ -91,6 +91,50 @@ export function buildConversationMemory(rows: ReadonlyArray<PriorExchange>, opts
   return turns.join(NL + "---" + NL);
 }
 
+/**
+ * The lookups of the most recent earlier turn that made any (clarify excluded), newest LAST in
+ * `rows`. These are what a follow-up such as "and what about last week?" must re-run with changed
+ * arguments — measured live: with nothing forcing it, the model drew last week's chart from memory
+ * and the grounding guard withheld it.
+ */
+export function latestPriorLookups(rows: ReadonlyArray<PriorExchange>): Array<{ tool: string; detail: string }> {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const calls = Array.isArray(rows[i].toolCalls) ? (rows[i].toolCalls as unknown[]) : [];
+    const lookups = calls
+      .map((call) => {
+        const c = (call ?? {}) as { tool?: unknown; detail?: unknown };
+        return {
+          tool: typeof c.tool === "string" ? c.tool : "",
+          detail: (typeof c.detail === "string" ? c.detail : "{}").slice(0, ARGS_CLIP)
+        };
+      })
+      .filter((c) => c.tool && c.tool !== CLARIFY_CALL)
+      .slice(0, MAX_CALLS_PER_TURN);
+    if (lookups.length > 0) return lookups;
+  }
+  return [];
+}
+
+/** The one-shot push back for a follow-up answered from memory: names the calls to re-run. */
+export function memoryRefetchNudge(lookups: ReadonlyArray<{ tool: string; detail: string }>): string {
+  const calls = lookups.map((c) => `${c.tool} ${c.detail}`).join("; ");
+  return [
+    "That reply gave figures without calling a tool in THIS question, so none of them came from the workspace.",
+    "This is a follow-up: call the same tool(s) the previous turn used, with the arguments the new question changes",
+    "(dates, filters, person) and everything else kept, then answer from what they return.",
+    `Previous turn looked up: ${calls}.`
+  ].join(" ");
+}
+
+/** Whether an answer carries figures, a table or a chart — the things that need a source. */
+export function answerHasFigures(markdown: string): boolean {
+  if (/\d/.test(markdown)) return true;
+  return markdown.split(NL).some((line) => {
+    const t = line.trim();
+    return t.length > 1 && t.startsWith("|") && t.endsWith("|");
+  });
+}
+
 export const pageContextSchema = z
   .object({
     kind: z.enum(ENTITY_KINDS),

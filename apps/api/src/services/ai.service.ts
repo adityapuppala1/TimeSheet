@@ -64,7 +64,7 @@ import { assertPublicEgressTarget } from "../utils/egress.js";
 import { resolvePrompt } from "./ai-prompt.service.js";
 import { openUiPromptBlock } from "./ai-openui.service.js";
 import { buildAskSystemPrompt, buildAskUserTurn } from "./ai-ask-prompt.js";
-import { buildConversationMemory, CLARIFY_CALL, type PriorExchange } from "./ai-ask-context.js";
+import { answerHasFigures, buildConversationMemory, CLARIFY_CALL, latestPriorLookups, memoryRefetchNudge, type PriorExchange } from "./ai-ask-context.js";
 import { getEffectiveAiBudgetCeiling } from "./plan-limits.service.js";
 import { htmlToPlainText, htmlToText, plainTextToRichText } from "../utils/sanitize.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
@@ -4776,6 +4776,23 @@ export function shouldPushBackForNoTools(opts: {
   return opts.toolCallCount === 0 && !opts.alreadyNudged && opts.step < opts.maxSteps - 1;
 }
 
+/**
+ * Whether a follow-up answered from MEMORY gets its one push back to re-run the previous turn's
+ * lookups. Fires only with prior lookups in the conversation, an answer carrying figures, and no
+ * tool called this question; once per question, and never on the last step. Pure, for tests.
+ */
+export function shouldNudgeForMemory(opts: {
+  priorLookupCount: number;
+  toolCallCount: number;
+  answer: string;
+  alreadyNudged: boolean;
+  step: number;
+  maxSteps: number;
+}): boolean {
+  if (opts.priorLookupCount === 0 || opts.toolCallCount > 0 || opts.alreadyNudged) return false;
+  return opts.step < opts.maxSteps - 1 && answerHasFigures(opts.answer);
+}
+
 const NO_TOOLS_NUDGE =
   "You answered without consulting a single tool, so nothing in that reply came from this workspace — earlier answers in the conversation are context, not a data source. Telling somebody which page to open is not an answer — the tools above are how you read their actual tickets, hours, attendance, approvals, changes and projects, and reads never need permission. Call the tool that fits the question and answer from what it returns.";
 
@@ -4872,6 +4889,8 @@ export async function askWorkspaceChat(input: {
 
   // Each earlier turn's LOOKUPS (tool + arguments) and a figure-free gist — never its numbers.
   const historyLines = buildConversationMemory(input.history);
+  // What a follow-up must re-run when it answers figures from memory — see shouldNudgeForMemory.
+  const priorLookups = latestPriorLookups(input.history);
 
   const transcript: string[] = [];
   const toolCalls: AskChatResult["toolCalls"] = [];
@@ -4938,6 +4957,8 @@ export async function askWorkspaceChat(input: {
   let nudgedForStall = false;
   /** And one for a refusal of a question that plainly names workspace data. */
   let nudgedForRefusal = false;
+  /** And one for a follow-up that answered figures from memory instead of re-running the lookups. */
+  let nudgedForMemory = false;
 
   /*
    * HOW-TO QUESTIONS GET THE MANUAL PRE-SEEDED, deterministically, before the model says a word.
@@ -4994,11 +5015,15 @@ export async function askWorkspaceChat(input: {
     if (
       !parsed &&
       !looksLikeToolAttempt(raw) &&
-      looksDataBearing(input.prompt) &&
+      // A follow-up ("and last week?") carries no data words of its own; earlier lookups plus figures
+      // in the reply are the same signal.
+      (looksDataBearing(input.prompt) || (priorLookups.length > 0 && answerHasFigures(raw))) &&
       shouldPushBackForNoTools({ toolCallCount: toolCalls.length, alreadyNudged: nudgedForNoTools, step, maxSteps: ASK_MAX_STEPS })
     ) {
       nudgedForNoTools = true;
-      extra = `${extra}${NL}${NL}${NO_TOOLS_NUDGE} Reply with exactly one JSON object: a tool request, or an answer.`;
+      nudgedForMemory = priorLookups.length > 0;
+      const nudge = nudgedForMemory ? memoryRefetchNudge(priorLookups) : NO_TOOLS_NUDGE;
+      extra = `${extra}${NL}${NL}${nudge} Reply with exactly one JSON object: a tool request, or an answer.`;
       continue;
     }
 
@@ -5103,6 +5128,20 @@ export async function askWorkspaceChat(input: {
      * answer identically if that is what this is. Whatever comes back second is accepted either
      * way: one correction, never a loop.
      */
+    /* A FOLLOW-UP ANSWERED FROM MEMORY: "and what about last week?" came back with figures and no
+       lookup, so the grounding guard below would withhold it. One push back that names the previous
+       turn's calls to re-run with the changed arguments; it also spends the no-tools nudge, so the
+       two never stack on the same reply. Counted in the same step budget. */
+    if (
+      parsed.action === "answer" &&
+      shouldNudgeForMemory({ priorLookupCount: priorLookups.length, toolCallCount: toolCalls.length, answer: parsed.markdown, alreadyNudged: nudgedForMemory, step, maxSteps: ASK_MAX_STEPS })
+    ) {
+      nudgedForMemory = true;
+      nudgedForNoTools = true;
+      extra = `${extra}${NL}${NL}${memoryRefetchNudge(priorLookups)}`;
+      continue;
+    }
+
     if (parsed.action === "answer" && shouldPushBackForNoTools({ toolCallCount: toolCalls.length, alreadyNudged: nudgedForNoTools, step, maxSteps: ASK_MAX_STEPS })) {
       nudgedForNoTools = true;
       extra = `${extra}${NL}${NL}${NO_TOOLS_NUDGE} If, and only if, this is genuinely a general-knowledge question that no tool here can touch, reply exactly as you just did.`;
@@ -5130,7 +5169,7 @@ export async function askWorkspaceChat(input: {
       const answerMarkdown = grounded.answer;
       const { interactionId } = await logAIUsage({
         feature: "ask_ai",
-        params: { steps: step + 1, tools: toolCalls.map((t) => t.tool), nudged: nudgedForNoTools || nudgedForStall , cacheReadInputTokens, cacheCreationInputTokens },
+        params: { steps: step + 1, tools: toolCalls.map((t) => t.tool), nudged: nudgedForNoTools || nudgedForStall || nudgedForMemory, cacheReadInputTokens, cacheCreationInputTokens },
         model: lastModel,
         provider: lastProvider,
         inputTokens,

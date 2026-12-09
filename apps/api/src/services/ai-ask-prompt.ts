@@ -85,6 +85,8 @@ export function buildAskSystemPrompt(input: AskSystemPromptInput): string {
     "'what about last week?', 'and for Ravi?' or 'show his tickets' reuses those arguments and changes only what the new",
     "question changes — the same tool and person with a new date range, the same range with a new person, and so on.",
     "Resolve 'he', 'she', 'that project', 'those' from the most recent turn that names one, then call the tool again.",
+    "A follow-up that changes the dates, filters or person MUST call the same tool(s) as the previous turn with the new",
+    "arguments before answering. Never answer its figures, table or chart from memory.",
     "NAMES: when the person names a colleague, project, ticket or sprint and you need its exact record, call find_entity",
     "first. If it reports AMBIGUOUS and the conversation does not already say which one, do not guess — reply:",
     '  { "action": "clarify", "question": "Which Ravi do you mean?", "choices": ["Ravi Kumar (Engineer)", "Ravi Shah (Sales)"] }',
@@ -196,7 +198,7 @@ export function buildAskUserTurn(input: AskUserTurnInput): string {
     input.pageContext ?? "",
     "",
     input.historyLines
-      ? `RECENT CONVERSATION (what each earlier turn looked up, oldest first; resolve follow-ups from it, but re-fetch every figure — the TOOLS list is the current truth; decide from it, never from what a past answer claimed you could or could not do — capabilities change between conversations):${NL}${input.historyLines}${NL}`
+      ? `RECENT CONVERSATION (what each earlier turn looked up, oldest first; resolve follow-ups from it, but re-fetch every figure — the TOOLS list is the current truth; decide from it, never from what a past answer claimed you could or could not do — capabilities change between conversations). A follow-up that changes dates, filters or person MUST re-call the previous turn's tool(s) with the new arguments; never answer figures from memory:${NL}${input.historyLines}${NL}`
       : "",
     `ANSWER STYLE: ${input.answerStyleGuidance}`,
     `QUESTION: ${input.question}`,
