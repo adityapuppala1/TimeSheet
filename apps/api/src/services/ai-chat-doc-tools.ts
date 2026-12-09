@@ -22,8 +22,9 @@ const isType = (v: unknown): v is DocSourceType => typeof v === "string" && (DOC
 
 /** "[KEY] title" back into its parts; the indexer writes ticket titles in exactly that shape. */
 function splitTicketTitle(title: string): { key: string; title: string } {
-  const m = /^\[([^\]]{1,40})\]\s*(.*)$/.exec(title);
-  return m ? { key: m[1], title: m[2] } : { key: "ticket", title };
+  const close = title.indexOf("]");
+  if (!title.startsWith("[") || close < 2 || close > 41) return { key: "ticket", title };
+  return { key: title.slice(1, close), title: title.slice(close + 1).trim() };
 }
 
 export function referenceFor(hit: DocHit): AiChatSourceReference | null {
