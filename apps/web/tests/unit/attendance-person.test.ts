@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { averageMinute, barSpan, filterTimeline, groupCounts, groupOfKind, minuteText } from "../../src/lib/attendance-person";
+import { averageMinute, barSpan, collapseSignIns, filterTimeline, groupCounts, groupOfKind, minuteText } from "../../src/lib/attendance-person";
 
 const at = (h: number, m = 0, day = 16) => new Date(2026, 10, day, h, m).toISOString();
 const NOW = new Date(2026, 10, 20, 12, 0);
@@ -51,4 +51,22 @@ describe("timeline filters", () => {
     expect(filterTimeline(events, "ALL")).toHaveLength(7);
     expect(groupCounts(events)).toEqual({ ALL: 7, PUNCHES: 1, SIGNINS: 1, TIMESHEETS: 2, REMINDERS: 1, OTHER: 2 });
   });
+});
+
+describe("collapseSignIns", () => {
+  const ev = (kind: string, h: number, m = 0, detail: string | null = "Password") => ({ at: at(h, m), kind, label: kind, detail });
+  it("folds a burst of consecutive sign-ins into one row", () => {
+    const rows = collapseSignIns([ev("LOGIN", 10, 38), ev("LOGIN", 10, 40), ev("LOGIN", 10, 47)]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].events).toHaveLength(3);
+  });
+  it("a punch between sign-ins splits them", () => {
+    const rows = collapseSignIns([ev("LOGIN", 9), ev("PUNCH_IN", 10), ev("LOGIN", 11), ev("LOGIN", 12)]);
+    expect(rows.map((r) => r.events.length)).toEqual([1, 1, 2]);
+  });
+  it("keeps different sign-in methods apart and never folds other kinds", () => {
+    const rows = collapseSignIns([ev("LOGIN", 9, 0, "Password"), ev("LOGIN", 9, 5, "SSO"), ev("PUNCH_IN", 9, 6), ev("PUNCH_IN", 9, 7)]);
+    expect(rows.map((r) => r.events.length)).toEqual([1, 1, 1, 1]);
+  });
+  it("is empty for no events", () => expect(collapseSignIns([])).toEqual([]));
 });

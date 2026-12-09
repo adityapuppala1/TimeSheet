@@ -81,3 +81,26 @@ export function groupCounts(events: ReadonlyArray<{ kind: string }>): Record<Tim
   for (const e of events) out[groupOfKind(e.kind)] += 1;
   return out;
 }
+
+export interface TimelineRow<T extends { at: string; kind: string; detail: string | null }> {
+  /** The first event of the run (the only one for a single event). */
+  event: T;
+  /** Every event in the run, oldest first; length 1 for an ungrouped row. */
+  events: T[];
+}
+
+/**
+ * Collapses consecutive sign-in events into one row ("Signed in x12"), so a burst of logins cannot bury
+ * the one punch. Only LOGIN runs of two or more fold; only neighbours fold (a punch between two sign-ins
+ * splits them) and a run keeps its own detail (the method) so "Password" and "SSO" stay apart.
+ * Expects one day's events, oldest first.
+ */
+export function collapseSignIns<T extends { at: string; kind: string; detail: string | null }>(events: readonly T[]): Array<TimelineRow<T>> {
+  const rows: Array<TimelineRow<T>> = [];
+  for (const event of events) {
+    const last = rows.at(-1);
+    if (last && event.kind === "LOGIN" && last.event.kind === "LOGIN" && last.event.detail === event.detail) last.events.push(event);
+    else rows.push({ event, events: [event] });
+  }
+  return rows;
+}

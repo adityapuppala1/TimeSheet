@@ -127,7 +127,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
   const options = [
     { value: "board" as const, label: "Who's in" },
     ...(rail && !wide ? [{ value: "approvals" as const, label: "Approvals" }] : []),
-    ...(leaveOn ? [{ value: "calendar" as const, label: wide ? "Leave calendar" : "Calendar" }] : []),
+    ...(leaveOn ? [{ value: "calendar" as const, label: wide ? "Team calendar" : "Calendar" }] : []),
     { value: "insights" as const, label: "Insights" }
   ];
 

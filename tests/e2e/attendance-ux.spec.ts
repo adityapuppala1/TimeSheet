@@ -11,7 +11,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 async function openCalendar(page: Page) {
   await page.goto("/app/attendance/team");
-  await page.getByRole("button", { name: /Leave calendar|Calendar/ }).or(page.getByRole("radio", { name: /Leave calendar|Calendar/ })).first().click();
+  await page.getByRole("button", { name: /Team calendar|Calendar/ }).or(page.getByRole("radio", { name: /Team calendar|Calendar/ })).first().click();
   await expect(page.getByRole("heading", { name: "Team calendar" })).toBeVisible();
 }
 

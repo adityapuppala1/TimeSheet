@@ -190,7 +190,7 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                       );
                     })}
                     <th scope="col" className="sticky right-0 z-10 min-w-[3.5rem] bg-card px-2 py-2 text-center font-medium text-muted-foreground">
-                      <abbr title="Attendance: present working days over working days elapsed" className="no-underline">Att.</abbr>
+                      <abbr title={`Attendance for ${title}: present working days over working days elapsed`} className="no-underline">Att.</abbr>
                     </th>
                   </tr>
                 </thead>
@@ -245,7 +245,7 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                       </span>
                       <span className="shrink-0 text-right">
                         <span className="block text-base font-black leading-none tabular-nums">{r.pct == null ? "–" : `${r.pct}%`}</span>
-                        <span className="block text-[10px] text-muted-foreground">attendance</span>
+                        <span className="block text-[10px] text-muted-foreground">{span === "week" ? "week" : "month"}</span>
                       </span>
                     </div>
                     <MiniCalendar days={days} span={span} cells={row} today={today} name={p.name} />
@@ -258,7 +258,7 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
             </ul>
 
             <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Summary for this period" data-testid="team-calendar-summary">
-              <Kpi label="Team attendance" value={team.pct == null ? "–" : `${team.pct}%`} hint={`${team.people} ${team.people === 1 ? "person" : "people"}`} />
+              <Kpi label="Team attendance" value={team.pct == null ? "–" : `${team.pct}%`} hint={`${title} · ${team.people} ${team.people === 1 ? "person" : "people"}`} />
               <Kpi label="Late arrivals" value={lateness?.enabled ? String(team.late) : "Off"} hint={lateness?.enabled ? "after the expected start" : "lateness is not switched on"} />
               <Kpi label="Leave days" value={String(team.leaveDays)} hint="approved, half days count 0.5" />
               <Kpi label="Absent days" value={String(team.absent)} hint="working days with no punch" />

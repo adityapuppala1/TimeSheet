@@ -11,10 +11,10 @@
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
-import { Clock, FileEdit, FilePlus2, Fingerprint, LogIn, Mail, MessageSquareText, Plane, Send } from "lucide-react";
+import { ChevronRight, Clock, FileEdit, FilePlus2, Fingerprint, LogIn, Mail, MessageSquareText, Plane, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { addDayKeys } from "../../lib/attendance-calendar";
-import { AXIS_END_MINUTE, AXIS_START_MINUTE, averageMinute, barSpan, filterTimeline, groupCounts, minuteText, TIMELINE_GROUPS, type TimelineGroup } from "../../lib/attendance-person";
+import { AXIS_END_MINUTE, AXIS_START_MINUTE, averageMinute, barSpan, collapseSignIns, filterTimeline, groupCounts, minuteText, TIMELINE_GROUPS, type TimelineGroup } from "../../lib/attendance-person";
 import { cellFor, rollupPerson, type Cell, type Lateness } from "../../lib/attendance-rollup";
 import { clockText, localMinuteOf, STATUS_META, shortDay, type StatusKey } from "../../lib/attendance-status";
 import { groupTimelineByDay, relativeTime } from "../../lib/attendance-team";
@@ -81,10 +81,10 @@ export function PersonDialog({ row, date, lateness, statusKey, onClose }: Readon
           </div>
         </DialogHeader>
 
-        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="This week" data-testid="person-kpis">
-          <Kpi label="Attendance" value={rollup.pct == null ? "–" : `${rollup.pct}%`} hint={rollup.elapsed ? `${rollup.present} of ${rollup.elapsed} working days` : "no working day yet"} />
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Last 7 days" data-testid="person-kpis">
+          <Kpi label="Attendance · last 7 days" value={rollup.pct == null ? "–" : `${rollup.pct}%`} hint={rollup.elapsed ? `${rollup.present} of ${rollup.elapsed} working days` : "no working day yet"} />
           <Kpi label="Avg. in-time" value={minuteText(avgIn)} hint="average punch-in" />
-          <Kpi label="Hours" value={rollup.hours ? `${rollup.hours}h` : "–"} hint="punched, last 7 days" />
+          <Kpi label="Hours" value={rollup.hours ? `${rollup.hours}h` : "–"} hint="punched in the last 7 days" />
           <Kpi label="Late days" value={lateness?.enabled ? String(rollup.late) : "Off"} hint={lateness?.enabled ? "after the expected start" : "lateness is not switched on"} />
         </dl>
 
@@ -211,26 +211,73 @@ function TimelineDays({ days }: Readonly<{ days: ReturnType<typeof groupTimeline
             {new Date(`${day.dateKey}T12:00:00Z`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" })}
           </h4>
           <ol className="relative grid gap-3 border-l border-border pl-5">
-            {day.events.map((event, i) => {
-              const Icon = KIND_ICONS[event.kind] ?? Clock;
-              return (
-                <li key={`${event.at}-${i}`} className="relative motion-safe:animate-in motion-safe:fade-in">
-                  <span className="absolute -left-[1.85rem] grid h-6 w-6 place-items-center rounded-full border border-border bg-card">
-                    <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                  </span>
-                  <p className="text-sm font-medium">{event.label}</p>
-                  <p className="text-xs text-muted-foreground">
-                    <time dateTime={event.at} title={new Date(event.at).toLocaleString()}>
-                      {clockText(event.at)} · {relativeTime(event.at)}
-                    </time>
-                    {event.detail ? ` · ${event.detail}` : ""}
-                  </p>
-                </li>
-              );
-            })}
+            {collapseSignIns(day.events).map((row, i) => (
+              <TimelineItem key={`${row.event.at}-${i}`} row={row} />
+            ))}
           </ol>
         </section>
       ))}
     </div>
+  );
+}
+
+type Ev = { at: string; kind: TimelineKind; label: string; detail: string | null };
+
+function EventBody({ event }: Readonly<{ event: Ev }>) {
+  return (
+    <>
+      <p className="text-sm font-medium">{event.label}</p>
+      <p className="text-xs text-muted-foreground">
+        <time dateTime={event.at} title={new Date(event.at).toLocaleString()}>
+          {clockText(event.at)} · {relativeTime(event.at)}
+        </time>
+        {event.detail ? ` · ${event.detail}` : ""}
+      </p>
+    </>
+  );
+}
+
+function TimelineItem({ row }: Readonly<{ row: { event: Ev; events: Ev[] } }>) {
+  const [open, setOpen] = useState(false);
+  const Icon = KIND_ICONS[row.event.kind] ?? Clock;
+  const count = row.events.length;
+  const last = row.events[count - 1];
+  return (
+    <li className="relative motion-safe:animate-in motion-safe:fade-in">
+      <span className="absolute -left-[1.85rem] grid h-6 w-6 place-items-center rounded-full border border-border bg-card">
+        <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+      </span>
+      {count === 1 ? (
+        <EventBody event={row.event} />
+      ) : (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="group flex w-full min-w-0 items-start gap-1 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <ChevronRight className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">{row.event.label} ×{count}</span>
+              <span className="block text-xs text-muted-foreground">
+                {clockText(row.event.at)}–{clockText(last.at)}
+                {row.event.detail ? ` · ${row.event.detail}` : ""}
+              </span>
+            </span>
+          </button>
+          {open && (
+            <ul className="mt-2 grid gap-1.5 border-l border-border pl-3">
+              {row.events.map((e, i) => (
+                <li key={`${e.at}-${i}`} className="text-xs text-muted-foreground">
+                  <time dateTime={e.at}>{clockText(e.at)}</time>
+                  {e.detail ? ` · ${e.detail}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </li>
   );
 }
