@@ -26,8 +26,11 @@ import { isOriginAllowed } from "./origins.js";
 /** Loopback, link-local, and the three RFC 1918 ranges — everything unreachable from the internet.
  *  Broader than `origins.ts`'s pattern on purpose: that one matches whole ORIGINS for the allow-list,
  *  this one matches bare HOSTNAMES to decide whether emailed links can leave the building. */
+// lvh.me and localtest.me are public DNS names that always resolve to 127.0.0.1 (wildcards
+// included) — the standard way to test per-workspace subdomains on one machine — so they are as
+// unreachable from elsewhere as localhost itself, and calling them "public" was a false alarm.
 const PRIVATE_HOST_RE =
-  /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1|0\.0\.0\.0|169\.254\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/i;
+  /^((.+\.)?(localhost|lvh\.me|localtest\.me)|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1|0\.0\.0\.0|169\.254\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/i;
 
 const IP_LITERAL_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 
@@ -292,7 +295,29 @@ function inspectTenantRouting(input: DeploymentInputs, url: URL): ConfigFinding[
     });
   }
 
+  findings.push(...inspectWebOriginListsBase(input, url));
+
   return findings;
+}
+
+/** Production multi-workspace: the apex origin should be in WEB_ORIGIN explicitly. CORS does accept
+ *  every subdomain of ROOT_DOMAIN, but that is the wildcard rule talking; spelling the apex out keeps
+ *  sign-in working if ROOT_DOMAIN is later edited. */
+function inspectWebOriginListsBase(input: DeploymentInputs, url: URL): ConfigFinding[] {
+  if (input.nodeEnv !== "production") return [];
+  const allowedOrigins = input.webOrigin
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => originOf(value) ?? value);
+  if (allowedOrigins.includes(url.origin)) return [];
+  return [
+    {
+      severity: "warning",
+      problem: `ROOT_DOMAIN is set but WEB_ORIGIN does not list APP_BASE_URL's origin (${url.origin}); it is only accepted through the ROOT_DOMAIN wildcard rule.`,
+      fix: `Add ${url.origin} to WEB_ORIGIN (comma-separated) so the apex stays allowed if ROOT_DOMAIN changes.`
+    }
+  ];
 }
 
 /** Boot-time report. Silent when everything is consistent, so it stays worth reading. */

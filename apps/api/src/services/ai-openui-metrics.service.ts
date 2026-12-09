@@ -15,12 +15,15 @@ import { prisma } from "../config/prisma.js";
 
 export const OPENUI_FALLBACK_REASONS = ["parse_error", "no_root"] as const;
 export type OpenUiFallbackReason = (typeof OPENUI_FALLBACK_REASONS)[number];
+/** Server-side only (never accepted from the browser): a numeric program in an answer that consulted
+ *  no tool was stripped before it reached the page — its figures could only have been invented. */
+export type OpenUiServerReason = "ungrounded";
 
 export interface OpenUiMetrics {
   /** The answer carried a fenced program at all. */
   program: boolean;
   outcome?: "rendered" | "fallback";
-  reason?: OpenUiFallbackReason;
+  reason?: OpenUiFallbackReason | OpenUiServerReason;
   clicks?: Record<string, number>;
 }
 
@@ -31,8 +34,11 @@ export const openUiEventSchema = z.discriminatedUnion("kind", [
 export type OpenUiEvent = z.infer<typeof openUiEventSchema>;
 
 /** Null while the workspace flag is off, so nothing is recorded for answers that could not use it. */
-export function openUiAtAnswer(flagOn: boolean, answer: string): OpenUiMetrics | null {
-  return flagOn ? { program: answer.includes("```" + OPENUI_FENCE) } : null;
+export function openUiAtAnswer(flagOn: boolean, answer: string, opts: { ungroundedStripped?: boolean } = {}): OpenUiMetrics | null {
+  if (!flagOn) return null;
+  // Decided here, once: the outcome is set, so a later browser render report cannot overwrite it.
+  if (opts.ungroundedStripped) return { program: true, outcome: "fallback", reason: "ungrounded" };
+  return { program: answer.includes("```" + OPENUI_FENCE) };
 }
 
 const ALLOWED = new Set<string>(OPENUI_ACTIONS);

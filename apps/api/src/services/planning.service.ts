@@ -162,3 +162,7 @@ export async function assertPlanningCapability(
     throw new AppError(403, `${featureLabel} is not included in this plan.`);
   }
 }
+
+/** Resource management has its own toggle AND its own tier gate, both required. Shared by
+ *  resource.controller.ts and Ask AI's workload tool, so the chat is gated exactly like the board. */
+export const assertResourcesEnabled = () => assertPlanningCapability("enableResourceManagement", "resourceMgmtEnabled", "Resource management");

@@ -17,7 +17,7 @@
  * history. A page that silently forgets failures reads as one that never fails, which is how trust
  * in the meta figures dies.
  */
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Copy, Eraser, Loader2, MessagesSquare, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
@@ -35,6 +35,7 @@ import type { OpenUiActionEvent } from "../components/ai/openui/action-context";
 import { useOpenUiActionRunner } from "../components/ai/openui/use-openui-action-runner";
 import { AiLoader } from "../components/ui/strands-gl";
 import { ToolEvidence } from "../components/ai/tool-evidence";
+import { AnswerSources, FollowUpChips } from "../components/ai/answer-extras";
 import { BorderGlow } from "../components/ui/border-glow";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
@@ -152,6 +153,10 @@ export function AskAi() {
   }, [count, ask.isPending]);
 
   const rows = history.data ?? [];
+  const allowedTools = useMemo(
+    () => new Set((capabilities.data?.groups ?? []).flatMap((g) => g.tools.filter((t) => t.allowed).map((t) => t.name))),
+    [capabilities.data]
+  );
   // Chips stay visible while the conversation is young — the moment somebody has a rhythm going
   // they are noise, so they retire after a few exchanges rather than living in the layout forever.
   const showChips = rows.length <= 2 && !ask.isPending;
@@ -173,7 +178,7 @@ export function AskAi() {
       {rows.map((row, i) => (
         <Fragment key={row.id}>
           <DaySeparator current={row.createdAt} previous={rows[i - 1]?.createdAt} />
-          <Exchange row={row} onAction={openUi.onAction} />
+          <Exchange row={row} onAction={openUi.onAction} followUps={i === rows.length - 1 && !ask.isPending ? { allowed: allowedTools, onPick: (q) => ask.mutate(q) } : undefined} />
         </Fragment>
       ))}
       {ask.isPending && (
@@ -345,7 +350,7 @@ function AssistantRow({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Exchange({ row, onAction }: { row: AiAskExchangeRow; onAction: (event: OpenUiActionEvent) => void }) {
+function Exchange({ row, onAction, followUps }: { row: AiAskExchangeRow; onAction: (event: OpenUiActionEvent) => void; followUps?: { allowed: ReadonlySet<string>; onPick: (q: string) => void } }) {
   return (
     <div className="grid gap-3">
       <UserBubble text={row.prompt} />
@@ -360,7 +365,9 @@ function Exchange({ row, onAction }: { row: AiAskExchangeRow; onAction: (event: 
             <OpenUiAnswer content={row.answer ?? ""} onAction={onAction} exchangeId={row.id} />
           )}
 
+          {!row.error && <AnswerSources calls={row.toolCalls} />}
           <ToolEvidence calls={row.toolCalls} />
+          {followUps && !row.error && <FollowUpChips calls={row.toolCalls} allowed={followUps.allowed} onPick={followUps.onPick} />}
 
           <MetaStrip row={row} />
         </div>

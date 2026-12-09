@@ -54,6 +54,10 @@ export interface AccessibleTool {
   readonly access?: ToolAccess;
   /** True for the registry that writes. Surfaced in the UI so the distinction is visible. */
   readonly acts?: boolean;
+  /** The typed ids ("ticket:<uuid>", "timesheet:<uuid>", "leave:<uuid>") this tool's results carry,
+   *  for OpenUI buttons to copy. The Ask AI prompt only teaches approve/reject widgets when an
+   *  allowed tool returns timesheet or leave ids — see askWorkspaceChat. */
+  readonly typedIds?: ReadonlyArray<"ticket" | "timesheet" | "leave">;
 }
 
 const PRIVILEGED_ROLES = new Set(["SUPER_ADMIN"]);

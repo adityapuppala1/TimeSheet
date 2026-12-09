@@ -169,7 +169,7 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
   },
   {
     name: "email_templates",
-    description: "The editable outbound email templates: key, subject, and whether each is switched on.",
+    description: "The editable outbound email templates: key, subject, and whether each is switched on. The tool for 'which email templates exist'.",
     args: "{}",
     group: "Email",
     access: SUPER,

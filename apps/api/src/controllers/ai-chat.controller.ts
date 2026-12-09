@@ -104,7 +104,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
         costUsd: result.costUsd,
         durationMs: Date.now() - startedAt,
         interactionId: result.interactionId,
-        openUi: (openUiAtAnswer(openUiOn, result.answer ?? "") ?? undefined) as never
+        openUi: (openUiAtAnswer(openUiOn, result.answer ?? "", { ungroundedStripped: result.ungroundedOpenUiStripped }) ?? undefined) as never
       }
     });
     if (row.openUi && result.interactionId) {

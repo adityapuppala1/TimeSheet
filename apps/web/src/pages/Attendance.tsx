@@ -25,7 +25,8 @@ import { ApplyLeave, HolidayCalendarView, LeaveNav, MyLeaveRequests } from "../c
 import { MyAttendanceView } from "../components/attendance/MyAttendanceView";
 import { OrgAnalyticsView } from "../components/attendance/OrgView";
 import { Segmented } from "../components/attendance/attendance-ui";
-import { TeamLeaveCalendar, WhosInBoard } from "../components/attendance/TeamViews";
+import { TeamAttendanceCalendar } from "../components/attendance/TeamAttendanceCalendar";
+import { WhosInBoard } from "../components/attendance/TeamViews";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
 import { useMyToday } from "../components/PunchIn";
 import { EmptyState } from "../components/ui/empty-state";
@@ -126,7 +127,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
   const options = [
     { value: "board" as const, label: "Who's in" },
     ...(rail && !wide ? [{ value: "approvals" as const, label: "Approvals" }] : []),
-    ...(leaveOn ? [{ value: "calendar" as const, label: wide ? "Leave calendar" : "Calendar" }] : []),
+    ...(leaveOn ? [{ value: "calendar" as const, label: wide ? "Team calendar" : "Calendar" }] : []),
     { value: "insights" as const, label: "Insights" }
   ];
 
@@ -152,7 +153,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
       {tab === "approvals" && <RegularizationInbox />}
       {tab === "approvals" && <OvertimeInbox />}
       {tab === "approvals" && leaveOn && <ApprovalDelegations />}
-      {tab === "calendar" && leaveOn && <TeamLeaveCalendar />}
+      {tab === "calendar" && leaveOn && <TeamAttendanceCalendar lateness={lateness} />}
       {tab === "calendar" && leaveOn && admin && <AdminCancelLeave />}
       {tab === "insights" && <TeamInsightsView />}
     </div>

@@ -10,6 +10,47 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 7.2.0 — Attendance UX and an Ask AI that shows its work — 2026-12-09
+
+### ✨ Attendance, easier to read
+
+- **Team calendar shows attendance, not only leave.** Week and Month now show each person's day as
+  present (with hours), late, half day, absent, on leave (pending is dashed), holiday or weekend,
+  with a legend, an attendance % per person, a team presence bar under every day and a summary of
+  attendance %, late arrivals, leave days and absent days. On a phone each person is a card with a
+  mini calendar instead of a sideways grid.
+- **A person's profile instead of a side sheet.** Clicking someone on the Team board opens a
+  profile with today's status, a 7-day punch-in to punch-out strip, weekly KPIs and an activity
+  timeline you can filter. Full screen on a phone.
+- **Punch-in pop-up with a scan animation.** A ring scans while your location is found, shows the
+  accuracy, closes into a tick (and names the work site when there is one), and says plainly why
+  when location is blocked, times out or you are outside every site. Reduced motion gets still
+  pictures with the same meaning.
+- `GET /attendance/day-grid` accepts `punches=1` to add each day's punch-in and punch-out times
+  (same people and scope as before, never a location).
+- **Export the calendar.** Export CSV on the Team calendar downloads the visible week or month:
+  attendance %, present, late, absent, leave days, hours and each day's status per person.
+- **A reminder when you forgot to punch in.** Half an hour after your shift (or the workspace's
+  expected start) begins, an in-app banner offers Punch in. Dismiss hides it for the day. No email.
+
+### ✨ Ask AI answers more, and shows its work
+
+- **Many more questions answered from your own data**, always through the same permissions as
+  the screens: your attendance and your team's, timesheet breakdowns and your hours trend, approvals
+  waiting on you, your team, ticket and change trends by month, sprint status with burndown,
+  portfolio budget and burn, team workload, holidays, notifications and goal progress.
+- **"Based on" under each answer** names and links the screens the figures came from.
+- **One-tap follow-ups** under the latest answer, only for questions you are allowed to ask.
+- **No more made-up charts.** A data question answered without looking anything up is sent back
+  once; a chart with no lookup behind it is removed and the text kept.
+- Repeated questions cost about two thirds less, because the fixed part of the prompt is cached.
+
+### 🔧 Setup
+
+- `lvh.me` and `localtest.me` count as local addresses, so local multi-workspace testing no longer
+  warns about a public dev server. In production, a warning now fires when `WEB_ORIGIN` does not
+  list `APP_BASE_URL`. DEPLOYMENT.md explains hosting many workspaces on one domain.
+
 ## 7.1.0 — Rich Ask AI layouts (beta) — 2026-12-07
 
 ### ✨ Rich Ask AI layouts (beta)

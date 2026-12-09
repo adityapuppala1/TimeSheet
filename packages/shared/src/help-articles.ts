@@ -237,7 +237,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open the app on a working day. If you have not punched in, a prompt appears (a bottom sheet on a phone).",
       "If your workspace asks for location, accept the one-time consent and allow the browser to share it. If the browser cannot, your network address is used instead where the workspace allows it.",
       "If your workspace asks for face verification, follow the on-screen check. A weak enrolment links you to the pose wizard to improve it.",
-      "Press Punch in. A short confirmation shows and the prompt does not return that day.",
+      "Press Punch in. A ring scans while your location is found (with the accuracy it found), then closes into a tick; if your workspace has work sites it also says which site you were at. If something goes wrong the prompt says why (location blocked, took too long, or outside every work site) and Try again is one press away. The prompt does not return that day once you are in.",
       "Optional mode: you can dismiss the prompt, then the banner, and either stays away for the rest of the day. Mandatory mode: the app is locked to Profile and sign-out until you punch in."
     ],
     notes:
@@ -285,8 +285,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Open Sidebar → Attendance → Team. Today lists everyone you can see with their day status.",
       "Filter by status or by source (web, API, webhook, MCP, CSV), or search by name.",
-      "Open a row to see punch time, source, location and face result where collected, timesheet status, missed-day reasons and reminder emails.",
-      "Use the date range in the sheet to walk back through the person's days, up to 31 at a time.",
+      "Open a person to see a profile with today's status, four weekly figures (attendance %, average in-time, hours and late days), a 7-day strip of punch-in to punch-out, and their activity grouped by day. Filter the activity by punches, sign-ins, timesheets, reminders or leave and reasons. On a phone it opens full screen.",
+      "Open Leave calendar (Calendar on a phone) for the week or month: every person's day shows as present with hours, late, half day, absent, on leave (pending is dashed), holiday or weekend, with a legend and a team summary of attendance %, late arrivals, leave days and absent days. Attendance % is present working days over working days that are over, so weekends, holidays and approved leave never count against anyone.",
       "Switch to Insights for team aggregates and suggestions.",
       "On the Team board, the Late tile counts everyone in your scope who punched in after the expected start (only when an admin switched lateness on), not just the people on the current page. A suggestion you dismiss under Insights stays dismissed for that view and date range, on every device."
     ],
@@ -973,10 +973,15 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Expand Tool evidence to inspect the recorded calls. Scoped ticket searches include links to the ticket rows they returned; other arguments are audit context and may be truncated.",
       "Choose an answer style in the header: Default, Concise, Detailed or Checklist. It is saved to your profile, so it follows you to your phone and to any other browser you sign in from; choosing Default deletes it rather than storing it, on the server as well as here. It affects ordinary Ask AI answers, not report or workflow generation, and never changes permissions.",
       "The one thing it writes is a DRAFT timesheet entry, which you review and submit yourself.",
-      "With leave on, ask \"who's off this week?\", \"who is on leave on Friday?\", \"what's my leave balance?\" or \"is my leave approved?\". Who's off is scoped like the Team view (your reports if you manage people, everyone for an admin, otherwise just you), and no answer ever contains a leave reason."
+      "With leave on, ask \"who's off this week?\", \"who is on leave on Friday?\", \"what's my leave balance?\" or \"is my leave approved?\". Who's off is scoped like the Team view (your reports if you manage people, everyone for an admin, otherwise just you), and no answer ever contains a leave reason.",
+      "With attendance on, ask \"how was my attendance this week?\" (this week means Monday to today; say \"last 7 days\" for a rolling week — the answer states the dates it used) — your days, first in, last out, hours and attendance % — or, if you manage people, \"who is absent today?\". Locations show only as a coarse label such as \"Location shared\" — never coordinates or an IP.",
+      "Ask \"what is waiting for me to approve?\" for your timesheet queue, leave inbox, attendance corrections and overtime claims; \"how is my team doing?\" for your direct reports' status today, pending entries and hours this week.",
+      "Ask \"when is the next holiday?\" for your own holiday calendar, and \"any unread notifications?\" for your bell (titles and dates only, never the message body).",
+      "Planning questions follow the screens' own access: \"how is the current sprint going?\" (anyone who can see tickets, sprints on — goal, committed vs done, carry-over and the burndown), \"which projects are over budget?\" (the reports permission — the Portfolio page's budget, burn and forecast, never a rate or salary), \"who is overloaded next week?\" (resource managers — the Workload board) and \"how has this goal progressed?\" (goals on — its recorded check-ins).",
+      "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
-    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart"]
+    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal"]
   },
   {
     id: "rich-ask-ai",

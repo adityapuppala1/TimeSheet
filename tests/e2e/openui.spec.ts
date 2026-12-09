@@ -138,7 +138,10 @@ test("agent run trace draws an openui finish step as cards", async ({ page }) =>
   const row = page.getByText("missing timesheets").first();
   // isHidden() answers at once, so wait for the card itself before deciding it needs unfolding.
   await expect(page.getByText("Agent runs", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
-  if (await row.isHidden()) await page.getByRole("button", { name: /agent runs/i }).first().click();
+  // A folded section can still report its rows as "visible" (zero-height body), so ask the toggle.
+  const runsToggle = page.locator('button[aria-controls="ai-body-runs"]');
+  if ((await runsToggle.getAttribute("aria-expanded")) === "false") await runsToggle.click();
+  await expect(runsToggle).toHaveAttribute("aria-expanded", "true");
   await row.click();
   const dialog = page.getByRole("dialog");
   // The Approvals button exists only once the program has rendered as components (the markdown
