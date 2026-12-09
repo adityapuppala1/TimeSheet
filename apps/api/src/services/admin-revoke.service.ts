@@ -17,7 +17,6 @@
  * A missing id and another tenant's id are the same 404 (each tenant is its own database).
  */
 import type { Prisma } from "@prisma/client";
-import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { assertAttendanceOn } from "./attendance-punch.service.js";
@@ -25,13 +24,9 @@ import { isoDate } from "./attendance-settings.service.js";
 import { audit } from "./audit.service.js";
 import { cancelLeave, type PublicLeaveRequest } from "./leave.service.js";
 import { dispatchNotification } from "./notify.service.js";
+import { parseReason, REVOKE_REASON_MAX, REVOKE_REASON_MIN, revokeReasonBody } from "./revoke-reason.js";
 
-export const REVOKE_REASON_MIN = 5;
-export const REVOKE_REASON_MAX = 500;
-
-export const revokeReasonBody = z.object({
-  reason: z.string().trim().min(REVOKE_REASON_MIN, `Give a reason of at least ${REVOKE_REASON_MIN} characters.`).max(REVOKE_REASON_MAX)
-});
+export { REVOKE_REASON_MAX, REVOKE_REASON_MIN, revokeReasonBody };
 
 export const revokeDayBody = revokeReasonBody.extend({ workDate: isoDate });
 
@@ -44,11 +39,11 @@ export function assertSuperAdmin(actor: Actor): void {
 
 /** The reason, trimmed and checked here too: the validate() middleware does not hand its parse on. */
 export function cleanReason(raw: unknown): string {
-  const parsed = revokeReasonBody.safeParse({ reason: typeof raw === "string" ? raw : "" });
-  if (!parsed.success) {
+  const reason = parseReason(raw);
+  if (reason === null) {
     throw new AppError(422, `Give a reason between ${REVOKE_REASON_MIN} and ${REVOKE_REASON_MAX} characters; the person sees it.`, { code: "REVOKE_REASON_REQUIRED" });
   }
-  return parsed.data.reason;
+  return reason;
 }
 
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);

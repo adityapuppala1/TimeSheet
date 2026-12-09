@@ -50,6 +50,7 @@ import { carryChange, isYearSettled, settleLateMovement, settlementFacts } from 
 import { leaveLedgerLabel } from "./leave-ledger-label.js";
 import { runInBackground } from "../utils/run-in-background.js";
 import { delegatesOf, delegatorsFor } from "./approval-delegation.service.js";
+import { parseReason, REVOKE_REASON_MAX, REVOKE_REASON_MIN } from "./revoke-reason.js";
 import {
   accrualDueThrough,
   addDaysKey,
@@ -1168,10 +1169,15 @@ export async function cancelLeave(input: CancelInput): Promise<PublicLeaveReques
   const superAdmin = input.actor?.role === "SUPER_ADMIN" || input.actor?.role === "ADMIN";
   if (!request || (!input.external && !own && !superAdmin)) throw new AppError(404, "Leave request not found");
   const byAdmin = !own && !input.external;
-  const comment = input.comment?.trim() ?? "";
-  if (byAdmin && request.status !== "CANCELLED" && comment.length === 0) {
-    throw new AppError(422, "Add a comment saying why you are cancelling this leave; the person is told.", { code: "LEAVE_CANCEL_COMMENT_REQUIRED" });
+  // An administrator (ADMIN or SUPER_ADMIN) cancelling someone else's leave gives a reason under the
+  // same rule as the super-admin revoke flow: trimmed, 5 to 500 characters. The person is told it.
+  const reason = byAdmin ? parseReason(input.comment) : null;
+  if (byAdmin && request.status !== "CANCELLED" && reason === null) {
+    throw new AppError(422, `Give a reason between ${REVOKE_REASON_MIN} and ${REVOKE_REASON_MAX} characters saying why you are cancelling this leave; the person is told.`, {
+      code: "LEAVE_CANCEL_COMMENT_REQUIRED"
+    });
   }
+  const comment = reason ?? "";
   if (request.status === "CANCELLED") return publicRequest({ ...request });
   if (request.status === "REJECTED") throw new AppError(409, "A rejected request cannot be cancelled.", { code: "LEAVE_NOT_CANCELLABLE" });
 
@@ -1219,7 +1225,7 @@ export async function cancelLeave(input: CancelInput): Promise<PublicLeaveReques
     wasApproved,
     reversedDays: wasApproved ? num(request.days) : 0,
     byAdmin,
-    ...(byAdmin ? { comment: comment.slice(0, 500) } : {})
+    ...(byAdmin ? { comment, reason: comment } : {})
   });
   emitDomainEvent("leave.cancelled", webhookPayload(updated, request.user));
   if (byAdmin) await notifyCancelledByAdmin(request, comment.slice(0, 500));

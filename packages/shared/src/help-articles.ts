@@ -397,11 +397,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Open Sidebar → Attendance → Team and choose the Leave calendar tab.",
       "Under Cancel someone's approved leave, find the person and press Cancel leave….",
-      "Write a comment saying why. It is required: the person is told it and it is kept in the audit log.",
+      "Write a reason saying why (5 to 500 characters). It is required: the person is told it and it is kept in the audit log. The confirm button stays off until the reason is long enough.",
       "Press Cancel leave. The days go back to the person's balance."
     ],
     notes:
-      "Changed in 7.0.0: admins and super admins both see this card, and both need a comment to cancel someone else's leave (the API answers 422 LEAVE_CANCEL_COMMENT_REQUIRED without one). Cancelling your own leave needs no comment.",
+      "Changed in 7.0.0: admins and super admins both see this card, and both need a comment to cancel someone else's leave (the API answers 422 LEAVE_CANCEL_COMMENT_REQUIRED without one). Since the next release the admin's reason follows the same 5 to 500 character rule as the super admin's. Cancelling your own leave needs no comment.",
     keywords: ["cancel leave", "withdraw leave", "revoke leave", "admin", "super admin", "comment", "credit reversal"]
   },
   {

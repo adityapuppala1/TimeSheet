@@ -10,6 +10,13 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### 🔒 Undoing an approval always needs a reason
+
+- **Admins give a reason too.** An admin cancelling someone else's leave
+  (`POST /api/leave/me/requests/:id/cancel`) must now give a reason of 5 to 500 characters, the same
+  rule as the super-admin flow; a blank or too-short reason is a 422 `LEAVE_CANCEL_COMMENT_REQUIRED`.
+  The reason is audit-logged and sent to the person, and the confirm button stays off until it is valid.
+
 ## 7.3.0 — Ask AI follows the conversation and searches your workspace; super admins can undo approvals — 2026-12-09
 
 ### ✨ Super admins can undo an approval, with a reason

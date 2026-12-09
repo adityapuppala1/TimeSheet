@@ -407,6 +407,28 @@ describe("cancel", () => {
     await expect(svc.cancelLeave({ actor: actor("admin"), requestId: request.id, comment: "  ", now: NOW })).rejects.toMatchObject({ code: "LEAVE_CANCEL_COMMENT_REQUIRED" });
   });
 
+  it("an admin's reason follows the super-admin rule: trimmed, 5 to 500 characters, audited and told to the person", async () => {
+    const { request } = await apply();
+    await svc.decideLeave({ actor: actor("mgr"), requestId: request.id, decision: "APPROVE", now: NOW });
+    for (const bad of [undefined, null, "", "abcd", "  ab  ", "x".repeat(501)]) {
+      await expect(svc.cancelLeave({ actor: actor("admin"), requestId: request.id, comment: bad, now: NOW })).rejects.toMatchObject({ statusCode: 422, code: "LEAVE_CANCEL_COMMENT_REQUIRED" });
+    }
+    expect(world.leaveRequest[0].status).toBe("APPROVED");
+    notifications.length = 0;
+    const out = await svc.cancelLeave({ actor: actor("admin"), requestId: request.id, comment: "  Booked on the wrong week  ", now: NOW });
+    expect(out).toMatchObject({ status: "CANCELLED", cancelledById: "admin", cancelReason: "Booked on the wrong week" });
+    expect(audits.find((a) => a.action === "leave.cancelled")?.meta).toMatchObject({ byAdmin: true, targetUserId: "emp", reason: "Booked on the wrong week" });
+    expect(notifications).toHaveLength(1);
+    // The days are free again: the person can apply for them once more.
+    const again = await apply();
+    expect(again.request.status).toBe("PENDING");
+  });
+
+  it("an employee cancelling their own leave still needs no reason", async () => {
+    const { request } = await apply();
+    expect((await svc.cancelLeave({ actor: actor("emp"), requestId: request.id, now: NOW })).status).toBe("CANCELLED");
+  });
+
   it("someone else's request is a 404 (it is not theirs to know about)", async () => {
     const { request } = await apply();
     await expect(svc.cancelLeave({ actor: actor("mgr"), requestId: request.id, now: NOW })).rejects.toMatchObject({ statusCode: 404 });
