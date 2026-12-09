@@ -21,7 +21,7 @@ import { prisma } from "../config/prisma.js";
 import { tenantContext } from "../config/tenant-context.js";
 import { runInBackground } from "../utils/run-in-background.js";
 import { chunkText, contentHash, encodeEmbedding } from "./ai-doc-rank.js";
-import { embedTexts } from "./ai-doc-embeddings.js";
+import { currentEmbeddingModel, embedTexts } from "./ai-doc-embeddings.js";
 import { getGlobalAISettings } from "./ai.service.js";
 
 type SourceType = "TICKET" | "TICKET_COMMENT" | "HELP_ARTICLE";
@@ -138,11 +138,20 @@ export async function indexHelpArticles(): Promise<IndexStats> {
 
 const EMBED_BATCH = 64;
 
-/** Embeds up to one batch of chunks that have none. No-op (and no error) without an embeddings provider. */
+/**
+ * Embeds up to one batch of chunks that have no vector, or a vector from a model other than the
+ * workspace's current one (the model was changed in Settings → AI). No-op (and no error) without an
+ * embeddings provider.
+ */
 export async function embedPendingChunks(): Promise<number> {
-  const rows = await prisma.aiDocChunk.findMany({ where: { embedding: null }, select: { id: true, text: true }, take: EMBED_BATCH });
+  const model = await currentEmbeddingModel();
+  const rows = await prisma.aiDocChunk.findMany({
+    where: { OR: [{ embedding: null }, { embeddingModel: null }, { embeddingModel: { not: model } }] },
+    select: { id: true, text: true },
+    take: EMBED_BATCH
+  });
   if (rows.length === 0) return 0;
-  const result = await embedTexts(rows.map((r) => r.text));
+  const result = await embedTexts(rows.map((r) => r.text), model);
   if (!result) return 0;
   for (let i = 0; i < rows.length; i++) {
     await prisma.aiDocChunk.update({ where: { id: rows[i].id }, data: { embedding: encodeEmbedding(result.vectors[i]), embeddingModel: result.model } });
@@ -152,6 +161,38 @@ export async function embedPendingChunks(): Promise<number> {
 
 const RECENT_MS = 30 * 60_000;
 const BACKFILL_BATCH = 200;
+
+/**
+ * The embeddings model changed: every stored vector is marked stale (cleared, with its model) so no
+ * ranking can ever compare vectors of two models, and the sweep re-embeds them with the new one.
+ * The chunk text stays, so word matching keeps working while the vectors are rebuilt.
+ */
+export async function markEmbeddingsStale(): Promise<number> {
+  return (await prisma.aiDocChunk.updateMany({ where: { NOT: { embeddingModel: null } }, data: { embedding: null, embeddingModel: null } })).count;
+}
+
+/** Runs one sweep for the active tenant now, in the background (the cron continues a long re-embed). */
+export function triggerDocReindex(): void {
+  const ctx = tenantContext.getStore();
+  if (!ctx) return;
+  runInBackground(
+    tenantContext.run(ctx, async () => {
+      await sweepDocIndex();
+    }),
+    "ai-doc-index"
+  );
+}
+
+/**
+ * After a Settings → AI save: when the embeddings model actually changed, mark every vector stale and
+ * start the re-index. Returns whether it did. Saving the same model again costs nothing.
+ */
+export async function onEmbeddingModelSaved(previous: string, next: string | undefined): Promise<boolean> {
+  if (next === undefined || next === previous) return false;
+  await markEmbeddingsStale();
+  if (await documentSearchOn()) triggerDocReindex();
+  return true;
+}
 
 /** Deletes every chunk in the active tenant. Called when document search or AI is switched off. */
 export async function purgeDocIndex(): Promise<number> {

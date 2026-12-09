@@ -10,6 +10,33 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### 🔒 Undoing an approval always needs a reason
+
+- **Admins give a reason too.** An admin cancelling someone else's leave
+  (`POST /api/leave/me/requests/:id/cancel`) must now give a reason of 5 to 500 characters, the same
+  rule as the super-admin flow; a blank or too-short reason is a 422 `LEAVE_CANCEL_COMMENT_REQUIRED`.
+  The reason is audit-logged and sent to the person, and the confirm button stays off until it is valid.
+- **Revoke correction button.** Super admins now see an **Approved corrections** card under
+  Attendance → Team → Approvals, listing corrections approved for the last 90 days
+  (`GET /api/attendance/regularizations/approved`). **Revoke correction…** asks for a 5 to 500
+  character reason, then cancels the correction and voids its punch in one transaction. The revoke is
+  audit-logged and the person is told; they can ask for a new correction for that day.
+
+### 🤖 Ask AI document search: choose the embeddings model
+
+- **Embeddings model per workspace.** Settings → AI → Features now has a **Document search embeddings
+  model** next to the Ask AI document search switch. The choices are `text-embedding-3-small`
+  (default), `text-embedding-3-large` and `text-embedding-ada-002`, and the server refuses any other
+  name. Changing the model clears the stored vectors and re-embeds the index in the background.
+  Chunks keep the model they were embedded with, and ranking only compares vectors of the current
+  model. Migration `20261210100000_ai_doc_embedding_model`.
+- **Page context for projects, sprints and people.** Ask AI's "Asking about" chip now also appears
+  for the sprint selected on Sprints, a project whose dialog is open on Projects, and a person
+  opened on Users, Team or Attendance → Team. Before, only tickets had it. As with tickets, the
+  server checks the record against the same rules as its list screen (project assignments, the
+  Sprints module, the person's org view or `users:manage`). A record the person cannot see is
+  dropped without saying so, and the chip can be removed.
+
 ## 7.3.0 — Ask AI follows the conversation and searches your workspace; super admins can undo approvals — 2026-12-09
 
 ### ✨ Super admins can undo an approval, with a reason

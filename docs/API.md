@@ -1574,6 +1574,13 @@ from the prompt and the capabilities panel, and refuses if named.
   Kept current by a Prisma write hook on `Ticket`/`TicketComment` (debounced, background) and a
   15-minute sweep (`workers/ai-doc-index.worker.ts`) that also backfills unindexed tickets,
   removes chunks of deleted tickets/comments and re-indexes the help manual.
+- **Embeddings model:** `GlobalAISettings.documentSearchEmbeddingModel` (migration
+  `20261210100000_ai_doc_embedding_model`), set through `PATCH /settings/ai`. The value must be on
+  the allow-list `DOCUMENT_SEARCH_EMBEDDING_MODELS` in `packages/shared` (`text-embedding-3-small`
+  (default), `text-embedding-3-large`, `text-embedding-ada-002`); anything else is a 400. Changing it
+  clears every chunk's `embedding` and `embeddingModel` and starts a sweep, which re-embeds 64 chunks
+  per tick. The semantic candidate query only reads chunks whose `embeddingModel` equals the query's
+  model, so vectors of two models are never ranked together.
 - **Access:** the filter is in the candidate query, before ranking: ticket and comment chunks only
   from projects in `ticketProjectScope` (unrestricted roles: all); help chunks for everyone.
   Comments have no internal/private flag in this schema, so ticket access covers them. Tenant
@@ -3335,7 +3342,7 @@ or two approvers at once produce exactly one debit and one `409 LEAVE_ALREADY_DE
 | `GET /me/requests?status=&year=` | self | `{ items: LeaveRequest[] }` |
 | `GET /me/requests/:id` | self | `LeaveRequest` (404 for anyone else's) |
 | `POST /me/requests` | self | JSON or multipart (`document` = supporting file): `{ leaveTypeId \| leaveTypeCode, startDate, endDate, startHalf?, endHalf?, reason? }` → `201 { request: LeaveRequest, autoApproved }` |
-| `POST /me/requests/:id/cancel` | self; SUPER_ADMIN any | `{ comment? }` → `LeaveRequest`. Pending: cancelled. Approved and not started: cancelled with a `CREDIT_REVERSAL`. Started: SUPER_ADMIN only. 7.0.0: cancelling SOMEONE ELSE's request needs a `comment` (`422 LEAVE_CANCEL_COMMENT_REQUIRED` without one); the person is told it and it is audited. Your own needs none. In the app: Attendance → Team → Team calendar → Cancel someone's approved leave. |
+| `POST /me/requests/:id/cancel` | self; SUPER_ADMIN any | `{ comment? }` → `LeaveRequest`. Pending: cancelled. Approved and not started: cancelled with a `CREDIT_REVERSAL`. Started: SUPER_ADMIN only. 7.0.0: cancelling SOMEONE ELSE's request needs a `comment` of 5–500 characters after trimming (`422 LEAVE_CANCEL_COMMENT_REQUIRED` otherwise, same limits as `admin-cancel`); the person is told it and it is audited. Your own needs none. In the app: Attendance → Team → Team calendar → Cancel someone's approved leave. |
 | `POST /requests/:id/admin-cancel` | SUPER_ADMIN only (403 for anyone else) | `{ reason }` (5–500 chars, trimmed; `422 REVOKE_REASON_REQUIRED`) → `LeaveRequest`. APPROVED requests only (`409 LEAVE_NOT_APPROVED`), started or not; `404` for an unknown id. Goes through the same cancel path: status `CANCELLED`, a `CREDIT_REVERSAL` restores the balance, the days free up for timesheets again. Records `cancelledById` + `cancelReason`, audits `leave.cancelled` with `{ targetUserId, before, after, comment }`, and tells the person in-app. |
 | `GET /me/expected-hours?from=&to=` | self | `{ from, to, workingDays, holidays, leaveDays, expectedDays, dailyHours, expectedHours }`. 403 unless attendance or leave is on (toggle + plan). |
 | `GET /me/preview?typeId=&start=&end=&startHalf=&endHalf=` | self | Read-only mirror of apply: `{ ok, problems: [{ code, message }], days, excluded: [{ date, reason: WEEKEND|HOLIDAY, label }], balanceBefore, balanceAfter, allowNegative, overlap, documentRequired, requiresApproval, approver }`. Writes nothing. |
@@ -3434,6 +3441,7 @@ Off until `regularizationEnabled` is on (and attendance is on). Any signed-in pe
   for anyone who may not decide, including for an unknown id; `409 REGULARIZATION_ALREADY_DECIDED` for the loser of
   a race. Approval writes through ingest with source `REGULARIZATION` and `externalRef` `REG:<id>`; the replaced
   punch is kept on the new event's `input.previous` and the old events become `SUPERSEDED`.
+- `GET /regularizations/approved` — SUPER_ADMIN only (403 otherwise). APPROVED corrections whose day is in the last 90 days, newest first (max 200), with the requester's reason: `{ total, items }`. Feeds Attendance → Team → Approvals → Approved corrections.
 - `POST /regularizations/:id/revoke` — SUPER_ADMIN only (403 otherwise). `{ reason }` (5–500, `422
   REVOKE_REASON_REQUIRED`). APPROVED only (`409 REGULARIZATION_NOT_APPROVED`), `404` for an unknown id. The request
   becomes `CANCELLED` with `cancelledById` / `cancelReason` (it no longer counts against the monthly cap) and the

@@ -17,21 +17,17 @@
  * A missing id and another tenant's id are the same 404 (each tenant is its own database).
  */
 import type { Prisma } from "@prisma/client";
-import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { assertAttendanceOn } from "./attendance-punch.service.js";
+import { publicRegularization, USER_SELECT } from "./attendance-regularization.service.js";
 import { isoDate } from "./attendance-settings.service.js";
 import { audit } from "./audit.service.js";
 import { cancelLeave, type PublicLeaveRequest } from "./leave.service.js";
 import { dispatchNotification } from "./notify.service.js";
+import { parseReason, REVOKE_REASON_MAX, REVOKE_REASON_MIN, revokeReasonBody } from "./revoke-reason.js";
 
-export const REVOKE_REASON_MIN = 5;
-export const REVOKE_REASON_MAX = 500;
-
-export const revokeReasonBody = z.object({
-  reason: z.string().trim().min(REVOKE_REASON_MIN, `Give a reason of at least ${REVOKE_REASON_MIN} characters.`).max(REVOKE_REASON_MAX)
-});
+export { REVOKE_REASON_MAX, REVOKE_REASON_MIN, revokeReasonBody };
 
 export const revokeDayBody = revokeReasonBody.extend({ workDate: isoDate });
 
@@ -44,11 +40,11 @@ export function assertSuperAdmin(actor: Actor): void {
 
 /** The reason, trimmed and checked here too: the validate() middleware does not hand its parse on. */
 export function cleanReason(raw: unknown): string {
-  const parsed = revokeReasonBody.safeParse({ reason: typeof raw === "string" ? raw : "" });
-  if (!parsed.success) {
+  const reason = parseReason(raw);
+  if (reason === null) {
     throw new AppError(422, `Give a reason between ${REVOKE_REASON_MIN} and ${REVOKE_REASON_MAX} characters; the person sees it.`, { code: "REVOKE_REASON_REQUIRED" });
   }
-  return parsed.data.reason;
+  return reason;
 }
 
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -140,6 +136,31 @@ export async function revokeAttendanceDay(actor: Actor, userId: string, workDate
   });
   await tellPerson(userId, `Your attendance for ${workDate} was revoked by a super admin`, reason, { attendanceRecordId: record.id });
   return { id: record.id, userId, workDate, voidedAt: now.toISOString(), voidedById: actor.id, voidReason: reason, correctionsCancelled: outcome.correctionsCancelled };
+}
+
+/** How far back the "Approved corrections" list reaches (a revoke is for recent mistakes). */
+export const APPROVED_CORRECTIONS_DAYS = 90;
+
+/**
+ * SUPER_ADMIN only: approved corrections of the last APPROVED_CORRECTIONS_DAYS days, newest day first,
+ * so one can be revoked (Attendance → Approvals → Approved corrections). The reason is included: a
+ * super admin may decide any correction, so it is theirs to read, exactly as in the inbox.
+ */
+export async function listApprovedRegularizations(actor: Actor, now: Date = new Date()) {
+  assertSuperAdmin(actor);
+  await assertAttendanceOn();
+  const since = new Date(`${dayKey(new Date(now.getTime() - APPROVED_CORRECTIONS_DAYS * 86_400_000))}T00:00:00Z`);
+  const where = { status: "APPROVED" as const, workDate: { gte: since } };
+  const [rows, total] = await Promise.all([
+    prisma.attendanceRegularizationRequest.findMany({
+      where,
+      orderBy: [{ workDate: "desc" }, { id: "desc" }],
+      take: 200,
+      include: { user: USER_SELECT }
+    }),
+    prisma.attendanceRegularizationRequest.count({ where })
+  ]);
+  return { total, items: rows.map((r) => publicRegularization(r, { withReason: true })) };
 }
 
 /** Revoke an APPROVED attendance correction: the request is CANCELLED and the punch it wrote is voided. */

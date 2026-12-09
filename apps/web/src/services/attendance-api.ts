@@ -220,6 +220,8 @@ export const regularizationApi = {
   inbox: async () => (await api.get<{ total: number; items: RegularizationRow[] }>("/attendance/regularizations/inbox")).data,
   decide: async (id: string, decision: "APPROVE" | "REJECT", note?: string) =>
     (await api.post<RegularizationRow>(`/attendance/regularizations/${id}/decision`, note ? { decision, note } : { decision })).data,
+  /** SUPER_ADMIN only: approved corrections of the last 90 days, newest day first. */
+  approved: async () => (await api.get<{ total: number; items: RegularizationRow[] }>("/attendance/regularizations/approved")).data,
   /** SUPER_ADMIN only: revoke an APPROVED correction (its punch is voided too), with a reason. */
   revoke: async (id: string, reason: string) =>
     (await api.post<RegularizationRow>(`/attendance/regularizations/${encodeURIComponent(id)}/revoke`, { reason })).data

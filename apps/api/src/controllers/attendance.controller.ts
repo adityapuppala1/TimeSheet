@@ -29,7 +29,7 @@ import {
   spanDays
 } from "../services/attendance-team.service.js";
 import { AppError } from "../middleware/error.js";
-import { revokeAttendanceDay, revokeRegularization } from "../services/admin-revoke.service.js";
+import { listApprovedRegularizations, revokeAttendanceDay, revokeRegularization } from "../services/admin-revoke.service.js";
 import {
   cancelRegularization,
   decideRegularization,
@@ -99,6 +99,11 @@ attendanceRouter.post("/regularizations/:id/cancel", requireAuth, async (req, re
 /** SUPER_ADMIN only: revoke an APPROVED correction (request CANCELLED, its punch voided), with a reason. */
 attendanceRouter.post("/regularizations/:id/revoke", requireAuth, async (req, res) => {
   res.json(await revokeRegularization(actorOf(req), regIdParam(req), req.body?.reason));
+});
+
+/** SUPER_ADMIN only: recent APPROVED corrections, each revocable through POST /regularizations/:id/revoke. */
+attendanceRouter.get("/regularizations/approved", requireAuth, async (req, res) => {
+  res.json(await listApprovedRegularizations(actorOf(req)));
 });
 
 attendanceRouter.get("/regularizations/inbox", requireAuth, async (req, res) => {

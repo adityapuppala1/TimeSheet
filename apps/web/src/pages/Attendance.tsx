@@ -19,6 +19,7 @@ import { AdminCancelLeave } from "../components/attendance/AdminCancelLeave";
 import { CompOffInbox } from "../components/attendance/CompOff";
 import { OvertimeInbox, useOvertime } from "../components/attendance/Overtime";
 import { RegularizationInbox, useRegularization } from "../components/attendance/Regularization";
+import { ApprovedCorrections } from "../components/attendance/ApprovedCorrections";
 import { ApprovalDelegations } from "../components/attendance/ApprovalDelegations";
 import { ApprovalsInbox } from "../components/attendance/ApprovalsInbox";
 import { ApplyLeave, HolidayCalendarView, LeaveNav, MyLeaveRequests } from "../components/attendance/LeaveScreens";
@@ -142,6 +143,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
               {leaveOn && <ApprovalsInbox />}
               {leaveOn && <CompOffInbox />}
               <RegularizationInbox />
+              <ApprovedCorrections />
               <OvertimeInbox />
               {leaveOn && <ApprovalDelegations />}
             </div>
@@ -151,6 +153,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
       {tab === "approvals" && leaveOn && <ApprovalsInbox />}
       {tab === "approvals" && leaveOn && <CompOffInbox />}
       {tab === "approvals" && <RegularizationInbox />}
+      {tab === "approvals" && <ApprovedCorrections />}
       {tab === "approvals" && <OvertimeInbox />}
       {tab === "approvals" && leaveOn && <ApprovalDelegations />}
       {tab === "calendar" && leaveOn && <TeamAttendanceCalendar lateness={lateness} />}

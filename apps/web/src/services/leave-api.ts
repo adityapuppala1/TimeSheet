@@ -264,7 +264,7 @@ export const leaveApi = {
     return (await api.post<{ request: LeaveRequestRow; autoApproved: boolean }>("/leave/me/requests", fields)).data;
   },
   cancel: async (id: string) => (await api.post<LeaveRequestRow>(`/leave/me/requests/${id}/cancel`)).data,
-  /** An administrator cancelling someone else's leave: the comment is required (422 LEAVE_CANCEL_COMMENT_REQUIRED) and the person is told. */
+  /** An administrator cancelling someone else's leave: a reason of 5–500 characters is required (422 LEAVE_CANCEL_COMMENT_REQUIRED otherwise), audited, and the person is told. */
   cancelAsAdmin: async (id: string, comment: string) => (await api.post<LeaveRequestRow>(`/leave/me/requests/${id}/cancel`, { comment })).data,
   /** SUPER_ADMIN only: cancel APPROVED leave with a reason (5–500); the balance is restored and the person told. */
   superAdminCancel: async (id: string, reason: string) =>

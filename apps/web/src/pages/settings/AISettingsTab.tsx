@@ -23,7 +23,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import type { GlobalAISettings } from "@timesheet/shared";
+import { DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, DOCUMENT_SEARCH_EMBEDDING_MODELS, isDocumentSearchEmbeddingModel, type GlobalAISettings } from "@timesheet/shared";
 import { Activity, Bot, CircleDollarSign, Cpu, Database, Download, FileText, FlaskConical, Gauge, KeyRound, Loader2, Save, ShieldAlert, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
@@ -404,6 +404,33 @@ export function AISettingsTab({ readOnly }: { readOnly: boolean }) {
                     />
                   </div>
                 ))}
+                <div className="flex flex-wrap items-start gap-4 p-4">
+                  <div className="min-w-0 flex-1">
+                    <Label htmlFor="ai-doc-embedding-model">Document search embeddings model</Label>
+                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                      The model Ask AI document search asks your OpenAI-compatible provider for. Changing it re-embeds the whole index in the background; until that finishes, matching falls back to words for passages not yet re-embedded. Vectors from different models are never compared.
+                    </p>
+                  </div>
+                  <Select
+                    value={settings.data?.documentSearchEmbeddingModel ?? DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL}
+                    disabled={readOnly || !settings.data?.aiEnabled || !settings.data?.documentSearchEnabled}
+                    onValueChange={(v) => {
+                      if (isDocumentSearchEmbeddingModel(v)) update.mutate({ documentSearchEmbeddingModel: v });
+                    }}
+                  >
+                    <SelectTrigger id="ai-doc-embedding-model" className="w-full sm:w-[240px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DOCUMENT_SEARCH_EMBEDDING_MODELS.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {m}
+                          {m === DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL ? " (default)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               <div className="grid content-start gap-4 rounded-lg border border-border p-4">

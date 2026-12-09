@@ -127,7 +127,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Press the sparkle button. The suggested questions adapt to the page you are viewing.",
       "Choose a suggestion or ask in plain language; press Enter to send, or Shift Enter for a new line.",
       "Read the answer in the side panel while the current page remains in place.",
-      "With a ticket open, an \"Asking about: This ticket\" chip sits above the box, so \"this\" and \"here\" mean that ticket. Remove it with its × to ask without it.",
+      "With a ticket open, an \"Asking about: This ticket\" chip sits above the box, so \"this\" and \"here\" mean that ticket. The same works for the sprint selected on Sprints, a project whose dialog is open on Projects, and a person you opened on Users, Team or Attendance → Team (\"This sprint\", \"This project\", \"This person\"). Remove it with its × to ask without it.",
       "Choose Open full Ask AI history when you need previous answers, charts, feedback or the complete capability list."
     ],
     notes: "The copilot uses the same permission-filtered tools as Ask AI. It can only read data your role may already see.",
@@ -397,11 +397,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Open Sidebar → Attendance → Team and choose the Leave calendar tab.",
       "Under Cancel someone's approved leave, find the person and press Cancel leave….",
-      "Write a comment saying why. It is required: the person is told it and it is kept in the audit log.",
+      "Write a reason saying why (5 to 500 characters). It is required: the person is told it and it is kept in the audit log. The confirm button stays off until the reason is long enough.",
       "Press Cancel leave. The days go back to the person's balance."
     ],
     notes:
-      "Changed in 7.0.0: admins and super admins both see this card, and both need a comment to cancel someone else's leave (the API answers 422 LEAVE_CANCEL_COMMENT_REQUIRED without one). Cancelling your own leave needs no comment.",
+      "Changed in 7.0.0: admins and super admins both see this card, and both need a comment to cancel someone else's leave (the API answers 422 LEAVE_CANCEL_COMMENT_REQUIRED without one). Since the next release the admin's reason follows the same 5 to 500 character rule as the super admin's. Cancelling your own leave needs no comment.",
     keywords: ["cancel leave", "withdraw leave", "revoke leave", "admin", "super admin", "comment", "credit reversal"]
   },
   {
@@ -420,6 +420,23 @@ export const HELP_ARTICLES: HelpArticle[] = [
     notes:
       "The punch is kept on record but no longer counts: the day shows as not punched, the person is told in-app with your reason, and they can punch in again (today) or ask for a correction (a past day). An approved correction for that day is revoked with it and stops counting against the monthly limit. The person's day history shows who revoked it, when and why. Only super admins see this; admins and managers do not. Super admins cancelling approved leave also give a reason of 5 to 500 characters, which the person sees in My requests.",
     keywords: ["revoke attendance", "void punch", "cancel attendance", "revoke correction", "regularization", "super admin", "reason", "punch again"]
+  },
+  {
+    id: "attendance-revoke-correction-super-admin",
+    category: "Timesheets",
+    title: "Revoke an approved attendance correction (super admins)",
+    roles: ["SUPER_ADMIN"],
+    where: "Sidebar → Attendance → Team → Approvals → Approved corrections",
+    when: "When an attendance correction was approved by mistake and should not stand.",
+    steps: [
+      "Open Sidebar → Attendance → Team. On a wide screen the Approvals rail is beside Who's in; on a phone choose the Approvals tab.",
+      "Under Approved corrections, find the person and day and press Revoke correction….",
+      "Write a reason of 5 to 500 characters. The Revoke correction button stays off until it is long enough.",
+      "Press Revoke correction."
+    ],
+    notes:
+      "The correction is cancelled and the punch it wrote is voided but kept on record. It stops counting against the monthly correction limit, the person is told in-app with your reason, and they can ask for a new correction for that day. The list covers corrections approved for the last 90 days. Each revoke is kept in the audit log. Only super admins see this card.",
+    keywords: ["revoke correction", "undo correction", "regularization", "approved correction", "super admin", "reason"]
   },
   {
     id: "comp-off",
@@ -999,7 +1016,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer.",
       "Follow-ups work: after \"how many hours did Ravi log this week?\" you can ask \"what about last week?\", \"and for Asha?\" or \"show his tickets\". It remembers what your last few questions looked up (who, which project, which dates), never their numbers, so every figure is fetched again.",
       "If a name matches more than one person, project, ticket or sprint you can see, it asks which one and offers the choices as buttons. It only finds what your own list screens show you.",
-      "Opened from the sparkle button on a ticket, the question carries an \"Asking about: This ticket\" chip, so \"is this blocked?\" means that ticket. Remove the chip with its × to ask without it. The page is checked against your access first; if you could not open it, it is ignored."
+      "Opened from the sparkle button on a ticket, the question carries an \"Asking about: This ticket\" chip, so \"is this blocked?\" means that ticket. A selected sprint, an open project or an opened person works the same way. Remove the chip with its × to ask without it. The page is checked against your access first; if you could not open it, it is ignored."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
     keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal", "follow-up", "context", "which one"]
@@ -1016,8 +1033,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "The answer quotes short passages from ticket descriptions, ticket comments and this manual. The “Based on” line under the answer links to each ticket or article it used.",
       "You only get passages from tickets in projects you can already open. Help articles are available to everyone."
     ],
-    notes: "Tickets and comments are indexed in the background, so a brand-new comment can take a few seconds (at most about 15 minutes) to become searchable. With an OpenAI-compatible AI provider configured, passages are also matched by meaning; otherwise they are matched by words.",
-    keywords: ["ask ai", "document search", "search comments", "search tickets", "knowledge", "rag", "passages", "quote", "past discussion"]
+    notes: "Tickets and comments are indexed in the background, so a brand-new comment can take a few seconds (at most about 15 minutes) to become searchable. With an OpenAI-compatible AI provider configured, passages are also matched by meaning; otherwise they are matched by words. A super admin picks the embeddings model under Workspace settings → AI → Features → Document search embeddings model (text-embedding-3-small by default, or text-embedding-3-large or text-embedding-ada-002). Changing it re-embeds the index in the background; until that finishes, passages not yet re-embedded are matched by words.",
+    keywords: ["ask ai", "document search", "embeddings model", "search comments", "search tickets", "knowledge", "rag", "passages", "quote", "past discussion"]
   },
   {
     id: "rich-ask-ai",

@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
   tenants: {} as Record<string, { chunks: Record<string, unknown>[]; tickets: Record<string, unknown>[] }>,
   upserts: 0,
   settings: { aiEnabled: true, documentSearchEnabled: true } as Record<string, unknown>,
-  embed: null as null | ((texts: string[]) => Promise<{ model: string; vectors: number[][] } | null>),
+  embed: null as null | ((texts: string[], model?: string) => Promise<{ model: string; vectors: number[][] } | null>),
   searchThrows: false
 }));
 
@@ -27,6 +27,10 @@ function matches(row: Row, where: Row | undefined): boolean {
       if (!(cond as Row[]).every((c) => matches(row, c))) return false;
       continue;
     }
+    if (key === "NOT") {
+      if (matches(row, cond as Row)) return false;
+      continue;
+    }
     if (key === "OR") {
       if (!(cond as Row[]).some((c) => matches(row, c))) return false;
       continue;
@@ -35,6 +39,7 @@ function matches(row: Row, where: Row | undefined): boolean {
       const c = cond as Row;
       if ("in" in c && !(c.in as unknown[]).includes(row[key])) return false;
       if ("notIn" in c && (c.notIn as unknown[]).includes(row[key])) return false;
+      if ("not" in c && row[key] === c.not) return false;
       if ("contains" in c && !String(row[key] ?? "").toLowerCase().includes(String(c.contains).toLowerCase())) return false;
       if ("search" in c) {
         if (state.searchThrows) throw new Error("FULLTEXT index missing");
@@ -61,6 +66,11 @@ const chunkModel = {
     return {};
   },
   update: async (args: { where: { id: string }; data: Row }) => Object.assign(db().chunks.find((r) => r.id === args.where.id)!, args.data),
+  updateMany: async (args: { where: Row; data: Row }) => {
+    const hit = db().chunks.filter((r) => matches(r, args.where));
+    hit.forEach((r) => Object.assign(r, args.data));
+    return { count: hit.length };
+  },
   deleteMany: async (args: { where: Row }) => {
     const before = db().chunks.length;
     db().chunks = db().chunks.filter((r) => !matches(r, args.where));
@@ -91,11 +101,12 @@ vi.mock("../../src/services/ai.service.js", () => ({
   resolveApiKey: () => ""
 }));
 vi.mock("../../src/services/ai-doc-embeddings.js", () => ({
-  embedTexts: async (texts: string[]) => (state.embed ? state.embed(texts) : null)
+  embedTexts: async (texts: string[], model?: string) => (state.embed ? state.embed(texts, model) : null),
+  currentEmbeddingModel: async () => (state.settings.documentSearchEmbeddingModel as string | undefined) ?? "text-embedding-3-small"
 }));
 
 const rank = await import("../../src/services/ai-doc-rank.js");
-const { indexSource, reindexTicket, sweepDocIndex } = await import("../../src/services/ai-doc-index.service.js");
+const { indexSource, reindexTicket, sweepDocIndex, embedPendingChunks, onEmbeddingModelSaved } = await import("../../src/services/ai-doc-index.service.js");
 const { searchDocuments, docAccessWhere } = await import("../../src/services/ai-doc-retrieval.service.js");
 const { AI_CHAT_TOOLS } = await import("../../src/services/ai-chat-tools.js");
 
@@ -289,6 +300,72 @@ describe("embeddings are optional", () => {
     const hits = await searchDocuments(employee, { query: "certificate", limit: 8 });
     for (const h of hits) expect(h.parentId).toBe("t-mine");
     expect(hits.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the embeddings model is a workspace setting", () => {
+  const embedAs = (model: string) => async (texts: string[], asked?: string) => ({ model: asked ?? model, vectors: texts.map(() => [1, 0]) });
+
+  it("embeds with the chosen model, and a model change marks every vector stale and re-embeds", async () => {
+    state.settings = { aiEnabled: true, documentSearchEnabled: true, documentSearchEmbeddingModel: "text-embedding-3-small" };
+    const asked: Array<string | undefined> = [];
+    state.embed = async (texts, model) => {
+      asked.push(model);
+      return embedAs("text-embedding-3-small")(texts, model);
+    };
+    while ((await embedPendingChunks()) > 0);
+    expect(db().chunks.every((c) => c.embeddingModel === "text-embedding-3-small")).toBe(true);
+    expect(new Set(asked)).toEqual(new Set(["text-embedding-3-small"]));
+
+    // Saving the same model again changes nothing.
+    expect(await onEmbeddingModelSaved("text-embedding-3-small", "text-embedding-3-small")).toBe(false);
+    expect(await onEmbeddingModelSaved("text-embedding-3-small", undefined)).toBe(false);
+    expect(db().chunks.every((c) => c.embedding != null)).toBe(true);
+
+    state.settings = { ...state.settings, documentSearchEmbeddingModel: "text-embedding-3-large" };
+    expect(await onEmbeddingModelSaved("text-embedding-3-small", "text-embedding-3-large")).toBe(true);
+    expect(db().chunks.every((c) => c.embedding === null && c.embeddingModel === null)).toBe(true);
+    asked.length = 0;
+    while ((await embedPendingChunks()) > 0);
+    expect(db().chunks.every((c) => c.embeddingModel === "text-embedding-3-large")).toBe(true);
+    expect(new Set(asked)).toEqual(new Set(["text-embedding-3-large"]));
+  });
+
+  it("re-embeds a chunk left with another model's vector, even without the save hook", async () => {
+    state.settings = { aiEnabled: true, documentSearchEnabled: true, documentSearchEmbeddingModel: "text-embedding-3-large" };
+    for (const c of db().chunks) {
+      c.embedding = rank.encodeEmbedding([1, 0]);
+      c.embeddingModel = "text-embedding-3-small";
+    }
+    state.embed = embedAs("text-embedding-3-large");
+    while ((await embedPendingChunks()) > 0);
+    expect(db().chunks.every((c) => c.embeddingModel === "text-embedding-3-large")).toBe(true);
+  });
+
+  it("never ranks vectors of two models together: only the query model's chunks get a semantic score", async () => {
+    const first = db().chunks.find((c) => c.parentId === "t-mine")!;
+    for (const c of db().chunks) {
+      c.embedding = rank.encodeEmbedding([0, 1]);
+      c.embeddingModel = "text-embedding-3-small";
+    }
+    first.embedding = rank.encodeEmbedding([1, 0]);
+    first.embeddingModel = "text-embedding-3-large";
+    state.embed = async () => ({ model: "text-embedding-3-large", vectors: [[1, 0]] });
+    const fetched: Row[] = [];
+    const original = chunkModel.findMany;
+    chunkModel.findMany = async (args) => {
+      const out = await original(args);
+      fetched.push(...out);
+      return out;
+    };
+    try {
+      await searchDocuments(employee, { query: "zzzz-no-word-match", limit: 8 });
+    } finally {
+      chunkModel.findMany = original;
+    }
+    // The semantic candidate fetch is filtered to the query's model, so a small-model vector is never compared.
+    expect(fetched.every((r) => r.embeddingModel === "text-embedding-3-large")).toBe(true);
+    expect(fetched.length).toBeGreaterThan(0);
   });
 });
 

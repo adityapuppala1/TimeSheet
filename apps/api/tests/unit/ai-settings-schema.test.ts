@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 import { aiSettingsSchema } from "../../src/controllers/settings.controller.js";
 import { AI_CAPABILITIES } from "../../src/services/ai-capability.registry.js";
+import { DOCUMENT_SEARCH_EMBEDDING_MODELS } from "@timesheet/shared";
 
 describe("aiSettingsSchema accepts every registry featureToggle", () => {
   const toggles = [...new Set(AI_CAPABILITIES.map((c) => c.featureToggle).filter((t): t is string => t !== null))];
@@ -24,5 +25,17 @@ describe("aiSettingsSchema accepts every registry featureToggle", () => {
 
   it("is still strict about keys nobody declared", () => {
     expect(aiSettingsSchema.safeParse({ body: { totallyMadeUpToggle: true } }).success).toBe(false);
+  });
+});
+
+describe("documentSearchEmbeddingModel is an allow-list (the security boundary)", () => {
+  it("accepts every allowed model, the default included", () => {
+    expect(DOCUMENT_SEARCH_EMBEDDING_MODELS).toContain("text-embedding-3-small");
+    for (const m of DOCUMENT_SEARCH_EMBEDDING_MODELS) expect(aiSettingsSchema.safeParse({ body: { documentSearchEmbeddingModel: m } }).success).toBe(true);
+  });
+  it("refuses anything else: other names, case changes, padding, empty, non-strings", () => {
+    for (const bad of ["gpt-4o", "TEXT-EMBEDDING-3-SMALL", " text-embedding-3-small", "", "text-embedding-3-small; drop", 3, null]) {
+      expect(aiSettingsSchema.safeParse({ body: { documentSearchEmbeddingModel: bad } }).success).toBe(false);
+    }
   });
 });

@@ -9,7 +9,7 @@
  */
 import { Router } from "express";
 import { z } from "zod";
-import { apiKeyGrants, nativeKvCacheTypes, notificationPreferenceKeys, permissions, roles, TIMESHEET_BACKDATE_MAX_DAYS, type NativeKvCacheType } from "@timesheet/shared";
+import { apiKeyGrants, DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, DOCUMENT_SEARCH_EMBEDDING_MODELS, nativeKvCacheTypes, notificationPreferenceKeys, permissions, roles, TIMESHEET_BACKDATE_MAX_DAYS, type NativeKvCacheType } from "@timesheet/shared";
 import { parseApiKeyGrants } from "../middleware/public-api-auth.js";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
@@ -23,7 +23,7 @@ import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { forgetMfaPolicy } from "../services/mfa.service.js";
 import { audit } from "../services/audit.service.js";
-import { purgeDocIndex } from "../services/ai-doc-index.service.js";
+import { onEmbeddingModelSaved, purgeDocIndex } from "../services/ai-doc-index.service.js";
 import { describeAutonomyCatalogue, setCapabilityLevel } from "../services/ai-autonomy.service.js";
 import {
   assertFaceEntitlement,
@@ -490,6 +490,8 @@ export const aiSettingsSchema = z.object({
       requirementsStudioEnabled: z.boolean().optional(),
       openUiEnabled: z.boolean().optional(),
       documentSearchEnabled: z.boolean().optional(),
+      // The allow-list IS the security boundary: only these model names are ever sent to a provider.
+      documentSearchEmbeddingModel: z.enum(DOCUMENT_SEARCH_EMBEDDING_MODELS).optional(),
       aiAutoFailoverEnabled: z.boolean().optional(),
       duplicateDetectionEnabled: z.boolean().optional(),
       writingAssistantEnabled: z.boolean().optional(),
@@ -546,6 +548,7 @@ settingsRouter.patch("/ai", requireSuperAdmin, validate(aiSettingsSchema), async
   const data: Record<string, unknown> = { ...rest, updatedById: req.user!.id };
   if (typeof apiKey === "string") data.apiKey = apiKey.length > 0 ? encryptSecret(apiKey) : null;
 
+  const previousModel = rest.documentSearchEmbeddingModel === undefined ? undefined : (await prisma.globalAISettings.findUnique({ where: { id: "global" }, select: { documentSearchEmbeddingModel: true } }))?.documentSearchEmbeddingModel;
   const updated = await prisma.globalAISettings.upsert({
     where: { id: "global" },
     update: data,
@@ -553,6 +556,7 @@ settingsRouter.patch("/ai", requireSuperAdmin, validate(aiSettingsSchema), async
   });
   // Switching document search (or AI) off empties the index, so nothing indexed while off-then-on is stale.
   if (rest.documentSearchEnabled === false || rest.aiEnabled === false) await purgeDocIndex();
+  else await onEmbeddingModelSaved(previousModel ?? DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, rest.documentSearchEmbeddingModel as string | undefined);
   await audit(req.user!.id, "settings.ai_updated", "GlobalAISettings", "global", { ...req.body, apiKey: undefined });
   // Deliberately destructured-and-discarded: the idiomatic way to strip one field from an object
   // without hand-listing every other one. sonarjs doesn't recognize the underscore convention this

@@ -24,6 +24,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { EmptyState } from "../ui/empty-state";
 import { Skeleton } from "../ui/skeleton";
 import { useAuthStore } from "../../store/auth";
+import { usePublishAskContext } from "../../store/ask-page-context";
 import { Button } from "../ui/button";
 import { toast } from "../ui/toaster";
 import { AttendanceStatusBadge } from "./AttendanceStatusBadge";
@@ -46,6 +47,7 @@ const AXIS_TICKS = [6, 9, 12, 15, 18, 21];
 export function PersonDialog({ row, date, lateness, statusKey, onClose }: Readonly<{ row: TeamDayRow | null; date: string; lateness: Lateness | null; statusKey: StatusKey | null; onClose: () => void }>) {
   const from = addDayKeys(date, -6);
   const userId = row?.user.id;
+  usePublishAskContext(userId ? { kind: "person", id: userId } : null);
   const timeline = useQuery({ queryKey: ["attendance", "timeline", userId, from, date], queryFn: () => attendanceTeamApi.timeline(userId!, from, date), enabled: Boolean(row) });
   const grid = useQuery({ queryKey: ["attendance", "day-grid", "punches", from, date], queryFn: () => attendanceApi.dayGrid(from, date, true), enabled: Boolean(row) });
 
