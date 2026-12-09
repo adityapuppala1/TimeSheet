@@ -126,7 +126,7 @@ export const AI_CHAT_ENTITY_TOOLS: ReadonlyArray<AiChatTool> = [
       const found: EntityMatch[] = [];
       for (const kind of kinds) found.push(...(await findEntities(kind, ctx, { name })));
       if (found.length === 0) return `Nothing named "${name}" among the people, projects, tickets and sprints visible to the asker.`;
-      const lines = found.map((m) => `${m.kind}: ${m.label}${m.detail ? ` (${m.detail})` : ""} · ${m.kind}:${m.id}`);
+      const lines = found.map((m) => `${m.kind}: ${m.label}${m.detail ? " (" + m.detail + ")" : ""} · ${m.kind}:${m.id}`);
       const sameKind = found.filter((m) => m.kind === found[0].kind).length;
       const ambiguous = found.length > 1 && (sameKind > 1 || !isKind(args.kind));
       return clip(

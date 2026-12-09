@@ -124,7 +124,7 @@ const clean = (t: string): string => sanitiseToolResult(t).slice(0, 200);
 
 export function pageContextLine(match: EntityMatch | null): string {
   if (!match) return "";
-  return `PAGE CONTEXT: the person is looking at ${match.kind} ${clean(match.label)}${match.detail ? ` (${clean(match.detail)})` : ""} · ${match.kind}:${match.id}. "This ${match.kind}", "here" and similar mean that one.`;
+  return `PAGE CONTEXT: the person is looking at ${match.kind} ${clean(match.label)}${match.detail ? " (" + clean(match.detail) + ")" : ""} · ${match.kind}:${match.id}. "This ${match.kind}", "here" and similar mean that one.`;
 }
 
 export interface AskUserContext {
@@ -146,6 +146,6 @@ export function userContextLine(c: AskUserContext): string {
   const weekday = DAY_NAMES[new Date(`${c.today}T12:00:00Z`).getUTCDay()];
   return [
     `Today's date is ${c.today} (${weekday}) in the person's time zone, ${c.timezone}. The person asking is ${c.name} (${c.role}).`,
-    `Work week: ${days.join(", ") || "Mon-Fri"}; weeks start on Monday.${c.team ? ` Team: ${c.team}.` : ""}`
+    `Work week: ${days.join(", ") || "Mon-Fri"}; weeks start on Monday.${c.team ? " Team: " + c.team + "." : ""}`
   ].join(NL);
 }
