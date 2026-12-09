@@ -59,7 +59,7 @@ export async function entityWhere(kind: EntityKind, ctx: AiChatToolContext): Pro
   const scope = await ticketProjectScope(ctx.req);
   if (kind === "project") return { deletedAt: null, ...(scope.unrestricted ? {} : { id: { in: scope.projectIds } }) };
   if (kind === "ticket") return { deletedAt: null, ...(scope.unrestricted ? {} : { projectId: { in: scope.projectIds } }) };
-  return scope.unrestricted ? {} : { projectId: { in: scope.projectIds } };
+  return { project: { deletedAt: null }, ...(scope.unrestricted ? {} : { projectId: { in: scope.projectIds } }) };
 }
 
 /** Rows of one kind matching `name` (or exactly `id`), within what this person may list. */

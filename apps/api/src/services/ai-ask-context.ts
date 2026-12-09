@@ -18,6 +18,7 @@
  */
 import { z } from "zod";
 import type { AiChatToolContext } from "./ai-chat-tools.js";
+import { sanitiseToolResult } from "./ai-chat-guardrails.js";
 import { ENTITY_KINDS, findEntities, type EntityMatch } from "./ai-chat-entity-tools.js";
 
 const NL = "\n";
@@ -118,9 +119,12 @@ export async function resolvePageContext(input: PageContextInput | undefined | n
   }
 }
 
+/** User-written titles reach the prompt here, so they get the same cleaning as tool results. */
+const clean = (t: string): string => sanitiseToolResult(t).slice(0, 200);
+
 export function pageContextLine(match: EntityMatch | null): string {
   if (!match) return "";
-  return `PAGE CONTEXT: the person is looking at ${match.kind} ${match.label}${match.detail ? ` (${match.detail})` : ""} · ${match.kind}:${match.id}. "This ${match.kind}", "here" and similar mean that one.`;
+  return `PAGE CONTEXT: the person is looking at ${match.kind} ${clean(match.label)}${match.detail ? ` (${clean(match.detail)})` : ""} · ${match.kind}:${match.id}. "This ${match.kind}", "here" and similar mean that one.`;
 }
 
 export interface AskUserContext {
