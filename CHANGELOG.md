@@ -10,6 +10,8 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 7.2.0 — Attendance UX and an Ask AI that shows its work — 2026-12-09
+
 ### ✨ Attendance, easier to read
 
 - **Team calendar shows attendance, not only leave.** Week and Month now show each person's day as
