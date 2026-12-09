@@ -53,6 +53,19 @@ describe("a correctly addressed deployment", () => {
       check({ appBaseUrl: "https://192.168.1.20:5173", webOrigin: "https://192.168.1.20:5173", nodeEnv: "development", rootDomain: undefined })
     ).toEqual([]);
   });
+
+  it("says nothing for local multi-workspace testing on lvh.me, which only ever resolves to this machine", () => {
+    // ROOT_DOMAIN=lvh.me gives every workspace a real subdomain (acme.lvh.me) on one PC. It is a
+    // loopback alias, not a public address, so neither the dev-server nor the HTTP warning applies.
+    expect(
+      check({ appBaseUrl: "https://lvh.me:5173", webOrigin: "https://lvh.me:5173", nodeEnv: "development", rootDomain: "lvh.me" })
+    ).toEqual([]);
+  });
+
+  it("still flags lvh.me in production, where links nobody else can open are an outage", () => {
+    const found = check({ appBaseUrl: "https://lvh.me", webOrigin: "https://lvh.me", nodeEnv: "production", rootDomain: "lvh.me" });
+    expect(found.some((f) => f.severity === "error")).toBe(true);
+  });
 });
 
 describe("the mismatch that caused a real outage", () => {

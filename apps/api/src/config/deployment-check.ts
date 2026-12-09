@@ -26,8 +26,11 @@ import { isOriginAllowed } from "./origins.js";
 /** Loopback, link-local, and the three RFC 1918 ranges — everything unreachable from the internet.
  *  Broader than `origins.ts`'s pattern on purpose: that one matches whole ORIGINS for the allow-list,
  *  this one matches bare HOSTNAMES to decide whether emailed links can leave the building. */
+// lvh.me and localtest.me are public DNS names that always resolve to 127.0.0.1 (wildcards
+// included) — the standard way to test per-workspace subdomains on one machine — so they are as
+// unreachable from elsewhere as localhost itself, and calling them "public" was a false alarm.
 const PRIVATE_HOST_RE =
-  /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1|0\.0\.0\.0|169\.254\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/i;
+  /^((.+\.)?(localhost|lvh\.me|localtest\.me)|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1|0\.0\.0\.0|169\.254\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/i;
 
 const IP_LITERAL_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 
