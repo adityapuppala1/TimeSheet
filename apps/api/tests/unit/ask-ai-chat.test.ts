@@ -38,7 +38,7 @@ const readSource = async (file: string) => {
 };
 
 /** The two files that make up the read surface — both must stay provably read-only. */
-const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts"];
+const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts", "ai-chat-plan-tools.ts", "ai-chat-self-tools.ts"];
 
 describe("the Ask AI tool registry", () => {
   it("is exactly the pinned set of read tools", () => {
@@ -74,6 +74,14 @@ describe("the Ask AI tool registry", () => {
         "timesheet_breakdown",
         "my_hours_trend",
         "change_trend",
+        // Round C: the asker's own holidays and bell (ai-chat-self-tools.ts), and the planning reads
+        // (ai-chat-plan-tools.ts) — each gated like its screen, asserted in ask-ai-round-c.test.ts.
+        "my_holidays",
+        "my_notifications",
+        "sprint_status",
+        "portfolio_rollup",
+        "workload",
+        "goal_trend",
         // Operational — every one of these carries an access gate, asserted below.
         "ai_quality",
         "ai_spend",

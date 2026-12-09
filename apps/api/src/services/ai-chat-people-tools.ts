@@ -45,7 +45,7 @@ const addDays = (key: string, days: number) => new Date(Date.parse(`${key}T00:00
 const ageDays = (from: Date, now: Date) => Math.max(0, Math.floor((now.getTime() - from.getTime()) / DAY_MS));
 
 /** A refusal the page itself would give (module off, role without the view), relayed as data. */
-async function gated<T>(fn: () => Promise<T>): Promise<T | { refused: string }> {
+export async function gated<T>(fn: () => Promise<T>): Promise<T | { refused: string }> {
   try {
     return await fn();
   } catch (error) {
@@ -53,7 +53,7 @@ async function gated<T>(fn: () => Promise<T>): Promise<T | { refused: string }> 
     throw error;
   }
 }
-const isRefused = (v: unknown): v is { refused: string } => typeof v === "object" && v !== null && "refused" in v;
+export const isRefused = (v: unknown): v is { refused: string } => typeof v === "object" && v !== null && "refused" in v;
 
 /** Hours between two punch instants, one decimal — the Team calendar's punchHours. */
 function punchHours(inAt?: string, outAt?: string | null): number | null {
@@ -66,10 +66,19 @@ async function todayFor(ctx: AiChatToolContext): Promise<string> {
   return (await userClock(ctx.req.user.id)).today.toISOString().slice(0, 10);
 }
 
-/** from/to for my_attendance: default the last 7 days to today; a message string when invalid. */
-function attendanceRange(args: Record<string, unknown>, today: string): { from: string; to: string } | string {
+/** Monday of the calendar week containing a YYYY-MM-DD day. */
+const mondayOf = (key: string) => addDays(key, -((new Date(`${key}T00:00:00Z`).getUTCDay() + 6) % 7));
+
+/** from/to for my_attendance: default THIS CALENDAR WEEK, Monday to today (the asker's today, in
+ *  their timezone) — what "this week" means to a person, not a rolling 7 days. A rolling window is
+ *  still one explicit from/to away. A message string when invalid. */
+export function attendanceRange(args: Record<string, unknown>, today: string): { from: string; to: string } | string {
   const to = typeof args.to === "string" && args.to ? args.to : today;
-  const from = typeof args.from === "string" && args.from ? args.from : addDays(to, -6);
+  if (typeof args.from === "string" && args.from) return checkedRange(args.from, to);
+  return checkedRange(ISO.test(to) ? mondayOf(to) : to, to);
+}
+
+function checkedRange(from: string, to: string): { from: string; to: string } | string {
   if (!ISO.test(from) || !ISO.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return "Invalid dates — use YYYY-MM-DD.";
   if (from > to) return "The from date is after the to date — swap them and ask again.";
   if ((Date.parse(to) - Date.parse(from)) / DAY_MS + 1 > MAX_GRID_DAYS) return `Ask for at most ${MAX_GRID_DAYS} days at a time.`;
@@ -150,7 +159,7 @@ export const AI_CHAT_PEOPLE_TOOLS: ReadonlyArray<AiChatTool> = [
     name: "my_attendance",
     group: "Attendance",
     description:
-      "The asking person's OWN attendance per day (status, first in, last out, hours) plus totals: present, late, absent, leave and attendance % (present ÷ (present + absent), the module's own definition). The tool for 'how was my attendance this week', 'my punch-in times', 'how many days was I late/absent'. Default: the last 7 days.",
+      "The asking person's OWN attendance per day (status, first in, last out, hours) plus totals: present, late, absent, leave and attendance % (present ÷ (present + absent), the module's own definition). The tool for 'how was my attendance this week', 'my punch-in times', 'how many days was I late/absent'. Default (no dates): this calendar week, Monday to today. 'this month' → from the 1st; 'last week' → the previous Monday to Sunday; 'last 7 days' → from 6 days ago.",
     args: '{ "from"?: "YYYY-MM-DD", "to"?: "YYYY-MM-DD" }',
     run: async (args, ctx) => {
       const range = attendanceRange(args, await todayFor(ctx));

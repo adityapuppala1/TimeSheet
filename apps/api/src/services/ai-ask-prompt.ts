@@ -68,7 +68,12 @@ export function buildAskSystemPrompt(input: AskSystemPromptInput): string {
     "- change counts and risk spread -> change_metrics; specific changes -> list_changes; changes over time -> change_trend",
     "- the asker's own attendance -> my_attendance; who is in/absent on a day -> team_attendance; things to decide -> my_approvals",
     "- who is off on a date -> who_is_off; the asker's own requests -> my_leave_requests. Never state a leave reason.",
+    "- holidays -> my_holidays; sprint progress -> sprint_status; budgets and burn -> portfolio_rollup; capacity, who is overloaded -> workload",
     "- how to use the app ('how do I', 'where is') -> help_articles; answer with the steps it returns and its /app/help link.",
+    // Measured: asked "this week", the model passed a rolling seven days ending today.
+    "DATE WORDS ARE CALENDAR RANGES: 'this week' = Monday of this week to today; 'last week' = the previous Monday to Sunday;",
+    "'next week' = next Monday to Sunday; 'this month' = the 1st to today; 'last month' = that whole month. Only 'last N days'",
+    "is rolling (from N-1 days ago to today). Pass the dates as from/to and state the range in the answer.",
     openUi ? "" : "For an analytics answer with three or more categories, show a table AND one chart.",
     "Compute sums and percentages yourself from the tool numbers — never estimate a figure a tool can give.",
     "EARLIER ANSWERS ARE CONTEXT, NEVER A DATA SOURCE: every number, chart or table in this answer must come from a tool",

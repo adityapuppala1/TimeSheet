@@ -974,12 +974,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Choose an answer style in the header: Default, Concise, Detailed or Checklist. It is saved to your profile, so it follows you to your phone and to any other browser you sign in from; choosing Default deletes it rather than storing it, on the server as well as here. It affects ordinary Ask AI answers, not report or workflow generation, and never changes permissions.",
       "The one thing it writes is a DRAFT timesheet entry, which you review and submit yourself.",
       "With leave on, ask \"who's off this week?\", \"who is on leave on Friday?\", \"what's my leave balance?\" or \"is my leave approved?\". Who's off is scoped like the Team view (your reports if you manage people, everyone for an admin, otherwise just you), and no answer ever contains a leave reason.",
-      "With attendance on, ask \"how was my attendance this week?\" (your days, first in, last out, hours and attendance %) or, if you manage people, \"who is absent today?\". Locations show only as a coarse label such as \"Location shared\" — never coordinates or an IP.",
+      "With attendance on, ask \"how was my attendance this week?\" (this week means Monday to today; say \"last 7 days\" for a rolling week — the answer states the dates it used) — your days, first in, last out, hours and attendance % — or, if you manage people, \"who is absent today?\". Locations show only as a coarse label such as \"Location shared\" — never coordinates or an IP.",
       "Ask \"what is waiting for me to approve?\" for your timesheet queue, leave inbox, attendance corrections and overtime claims; \"how is my team doing?\" for your direct reports' status today, pending entries and hours this week.",
+      "Ask \"when is the next holiday?\" for your own holiday calendar, and \"any unread notifications?\" for your bell (titles and dates only, never the message body).",
+      "Planning questions follow the screens' own access: \"how is the current sprint going?\" (anyone who can see tickets, sprints on — goal, committed vs done, carry-over and the burndown), \"which projects are over budget?\" (the reports permission — the Portfolio page's budget, burn and forecast, never a rate or salary), \"who is overloaded next week?\" (resource managers — the Workload board) and \"how has this goal progressed?\" (goals on — its recorded check-ins).",
       "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
-    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend"]
+    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal"]
   },
   {
     id: "rich-ask-ai",
