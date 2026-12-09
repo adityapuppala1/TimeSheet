@@ -295,7 +295,29 @@ function inspectTenantRouting(input: DeploymentInputs, url: URL): ConfigFinding[
     });
   }
 
+  findings.push(...inspectWebOriginListsBase(input, url));
+
   return findings;
+}
+
+/** Production multi-workspace: the apex origin should be in WEB_ORIGIN explicitly. CORS does accept
+ *  every subdomain of ROOT_DOMAIN, but that is the wildcard rule talking; spelling the apex out keeps
+ *  sign-in working if ROOT_DOMAIN is later edited. */
+function inspectWebOriginListsBase(input: DeploymentInputs, url: URL): ConfigFinding[] {
+  if (input.nodeEnv !== "production") return [];
+  const allowedOrigins = input.webOrigin
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => originOf(value) ?? value);
+  if (allowedOrigins.includes(url.origin)) return [];
+  return [
+    {
+      severity: "warning",
+      problem: `ROOT_DOMAIN is set but WEB_ORIGIN does not list APP_BASE_URL's origin (${url.origin}); it is only accepted through the ROOT_DOMAIN wildcard rule.`,
+      fix: `Add ${url.origin} to WEB_ORIGIN (comma-separated) so the apex stays allowed if ROOT_DOMAIN changes.`
+    }
+  ];
 }
 
 /** Boot-time report. Silent when everything is consistent, so it stays worth reading. */

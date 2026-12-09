@@ -439,6 +439,20 @@ beyond what's documented elsewhere:
 
 ---
 
+### Hosting many workspaces on one domain
+
+The checklist the boot check (`config/deployment-check.ts`) verifies:
+
+- **`ROOT_DOMAIN` and `APP_BASE_URL` at the apex.** `ROOT_DOMAIN=timesphere.example.com` and
+  `APP_BASE_URL=https://timesphere.example.com`. Each workspace is then `<slug>.timesphere.example.com`.
+  Also list the apex in `WEB_ORIGIN`; the boot check warns if it is missing.
+- **Wildcard DNS.** One `*.timesphere.example.com` record (plus the apex) pointing at the proxy.
+- **Wildcard TLS certificate** for `*.timesphere.example.com` and the apex, so every workspace is HTTPS.
+- **The proxy must keep the `Host` header.** The workspace is derived from it; a proxy that rewrites it
+  to the upstream name sends every request to the wrong workspace (or a 404).
+- **One MySQL server, one database per tenant.** The control-plane database holds organization
+  metadata only; each workspace gets its own database on the server.
+
 ## Browser and OS support
 
 **Verified by running the suite, not by inspection.** Three engines cover every browser this

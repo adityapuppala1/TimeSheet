@@ -356,3 +356,28 @@ describe("ROOT_DOMAIN set, but not to the domain being served", () => {
     ).toEqual([]);
   });
 });
+
+describe("production multi-workspace WEB_ORIGIN", () => {
+  const origin = (f: ReturnType<typeof check>) => f.filter((x) => /WEB_ORIGIN does not list/.test(x.problem));
+
+  it("warns when WEB_ORIGIN omits APP_BASE_URL's origin in production", () => {
+    const found = origin(check({ webOrigin: "https://other.example.org" }));
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe("warning");
+    expect(found[0]?.fix).toContain("https://timesphere.example.com");
+  });
+
+  it("is quiet when the origin is listed, even among several", () => {
+    expect(origin(check({ webOrigin: "https://a.example.org, https://timesphere.example.com/" }))).toEqual([]);
+  });
+
+  it("is quiet outside production and without ROOT_DOMAIN", () => {
+    expect(origin(check({ webOrigin: "https://x.example.org", nodeEnv: "development" }))).toEqual([]);
+    expect(origin(check({ webOrigin: "https://timesphere.example.com", rootDomain: undefined }))).toEqual([]);
+  });
+
+  it("still reports an APP_BASE_URL host outside ROOT_DOMAIN as an error", () => {
+    const f = check({ appBaseUrl: "https://app.other.com", webOrigin: "https://app.other.com" });
+    expect(f.some((x) => x.severity === "error" && /neither that domain nor under it/.test(x.problem))).toBe(true);
+  });
+});
