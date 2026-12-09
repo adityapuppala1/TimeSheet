@@ -4641,7 +4641,8 @@ export function looksLikeHowTo(prompt: string): boolean {
  * question must name something this product holds (the refusal list) or ask for a figure, a chart
  * or a trend. A false positive costs one extra call; a false negative is today's behaviour.
  */
-const DATA_HINT = /\b(attendance|leave|overtime|absent|present|late|punch|punched|chart|graph|trend|breakdown)\b/i;
+// Round C: live, "who is overloaded next week?" drew a chart with no tool call; nothing here matched.
+const DATA_HINT = /\b(attendance|leave|overtime|absent|present|late|punch|punched|chart|graph|trend|breakdown|overloaded|workload|budgets?|burndown|holidays?|notifications?)\b/i;
 const FIGURE_HINT = /\b(how many|how much|count|totals?|waiting|pending|approve|approvals?|my team|direct reports?)\b/i;
 const SMALL_TALK = /^\s*(hi|hello|hey|thanks|thank you|ok|okay|cool|great|good (morning|afternoon|evening))\b[\s!.?]*$/i;
 

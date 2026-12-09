@@ -36,7 +36,7 @@ describe("grounding: a numeric chart with no tool behind it never renders", () =
   });
 
   it("pushes back only on data-bearing questions", () => {
-    for (const q of ["Can u show the trend of tickets in monthly chart wise", "What is waiting for me to approve?", "How was my attendance this week?", "Hours by project this month as a chart"]) {
+    for (const q of ["Can u show the trend of tickets in monthly chart wise", "What is waiting for me to approve?", "How was my attendance this week?", "Hours by project this month as a chart", "Who is overloaded next week?", "Which projects are over budget?", "When is the next holiday?", "Any unread notifications?"]) {
       expect(ai.looksDataBearing(q), q).toBe(true);
     }
     for (const q of ["hi", "thanks!", "How do I raise a change request?", "What is the capital of France?"]) {
