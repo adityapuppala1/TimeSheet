@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { AnswerSources, FollowUpChips } from "../../src/components/ai/answer-extras";
-import { FOLLOW_UPS, TOOL_SOURCES, followUpsFor, sourcesFor } from "../../src/lib/ask-ai-sources";
+import { FOLLOW_UPS, TOOL_SOURCES, clarifyChoices, followUpsFor, sourcesFor } from "../../src/lib/ask-ai-sources";
 
 describe("sourcesFor", () => {
   it("maps tools to distinct screens in call order", () => {
@@ -50,5 +50,23 @@ describe("answer extras", () => {
     expect(out).toContain("<button");
     expect(out).toContain("Show only unresolved");
     expect(html(createElement(FollowUpChips, { calls: [], allowed: new Set<string>(), onPick: () => undefined }))).toBe("");
+  });
+});
+
+describe("clarify choices", () => {
+  const clarify = { tool: "clarify", detail: JSON.stringify(["Ravi Kumar (Engineer)", "Ravi Shah (Sales)"]) };
+  it("replace the static follow-ups when the answer asked which one", () => {
+    expect(followUpsFor([{ tool: "find_entity", detail: "{}" }, clarify], new Set(["workload"]))).toEqual(["Ravi Kumar (Engineer)", "Ravi Shah (Sales)"]);
+  });
+  it("are empty for a malformed or absent detail", () => {
+    expect(clarifyChoices([{ tool: "clarify", detail: "not json" }])).toEqual([]);
+    expect(clarifyChoices([{ tool: "search_tickets", detail: "{}" }])).toEqual([]);
+  });
+  it("render as a 'Choose one' group, and clarifyOnly hides static follow-ups", () => {
+    const html = renderToStaticMarkup(createElement(FollowUpChips, { calls: [{ tool: "find_entity", detail: "{}" }, clarify], allowed: new Set<string>(), onPick: () => undefined }));
+    expect(html).toContain('aria-label="Choose one"');
+    expect(html).toContain("Ravi Shah (Sales)");
+    const none = renderToStaticMarkup(createElement(FollowUpChips, { calls: [{ tool: "ticket_trend", detail: "{}" }], allowed: new Set<string>(), onPick: () => undefined, clarifyOnly: true }));
+    expect(none).toBe("");
   });
 });

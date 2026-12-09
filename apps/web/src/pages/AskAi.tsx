@@ -35,7 +35,8 @@ import type { OpenUiActionEvent } from "../components/ai/openui/action-context";
 import { useOpenUiActionRunner } from "../components/ai/openui/use-openui-action-runner";
 import { AiLoader } from "../components/ui/strands-gl";
 import { ToolEvidence } from "../components/ai/tool-evidence";
-import { AnswerSources, FollowUpChips } from "../components/ai/answer-extras";
+import { AnswerSources, FollowUpChips, PageContextChip } from "../components/ai/answer-extras";
+import { parseContextParam } from "../lib/ask-ai-page-context";
 import { BorderGlow } from "../components/ui/border-glow";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
@@ -54,6 +55,8 @@ export function AskAi() {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [prompt, setPrompt] = useState(() => searchParams.get("prompt")?.slice(0, 2000) ?? "");
+  // A record carried in from another page's panel (?context=ticket:<id>), until the person removes it.
+  const [pageCtx, setPageCtx] = useState(() => parseContextParam(searchParams.get("context")));
   const feedRef = useRef<HTMLDivElement>(null);
 
   const history = useQuery({ queryKey: ["ask-ai", "history"], queryFn: () => askAiApi.history() });
@@ -118,7 +121,7 @@ export function AskAi() {
   });
 
   const ask = useMutation({
-    mutationFn: (q: string) => askAiApi.ask(q, { answerStyle }),
+    mutationFn: (q: string) => askAiApi.ask(q, { answerStyle, pageContext: pageCtx }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ask-ai", "history"] }),
     onError: (err: any, q) => {
       toast.error("Could not ask", { description: serverMessage(err, "Try again.") });
@@ -232,6 +235,21 @@ export function AskAi() {
             {suggestions.slice(0, 3).map((s) => (
               <SuggestionChip key={s} text={s} onPick={(q) => ask.mutate(q)} />
             ))}
+          </div>
+        )}
+        {pageCtx && (
+          <div className="mb-2">
+            <PageContextChip
+              context={pageCtx}
+              onRemove={() => {
+                setPageCtx(null);
+                setSearchParams((current) => {
+                  const next = new URLSearchParams(current);
+                  next.delete("context");
+                  return next;
+                }, { replace: true });
+              }}
+            />
           </div>
         )}
         {/* `relative` is what the slash menu anchors to — it opens upward, because the composer is
