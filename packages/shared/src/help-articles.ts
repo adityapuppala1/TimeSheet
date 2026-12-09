@@ -1033,8 +1033,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "The answer quotes short passages from ticket descriptions, ticket comments and this manual. The “Based on” line under the answer links to each ticket or article it used.",
       "You only get passages from tickets in projects you can already open. Help articles are available to everyone."
     ],
-    notes: "Tickets and comments are indexed in the background, so a brand-new comment can take a few seconds (at most about 15 minutes) to become searchable. With an OpenAI-compatible AI provider configured, passages are also matched by meaning; otherwise they are matched by words.",
-    keywords: ["ask ai", "document search", "search comments", "search tickets", "knowledge", "rag", "passages", "quote", "past discussion"]
+    notes: "Tickets and comments are indexed in the background, so a brand-new comment can take a few seconds (at most about 15 minutes) to become searchable. With an OpenAI-compatible AI provider configured, passages are also matched by meaning; otherwise they are matched by words. A super admin picks the embeddings model under Workspace settings → AI → Features → Document search embeddings model (text-embedding-3-small by default, or text-embedding-3-large or text-embedding-ada-002). Changing it re-embeds the index in the background; until that finishes, passages not yet re-embedded are matched by words.",
+    keywords: ["ask ai", "document search", "embeddings model", "search comments", "search tickets", "knowledge", "rag", "passages", "quote", "past discussion"]
   },
   {
     id: "rich-ask-ai",

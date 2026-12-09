@@ -1455,6 +1455,10 @@ model GlobalAISettings {
   /// V21: lets Ask AI search ticket, comment and help-manual TEXT (AiDocChunk) through the
   /// search_documents tool. Default OFF per workspace; the AI master switch still applies.
   documentSearchEnabled       Boolean @default(false)
+  /// V24: the embeddings model document search uses (an allow-list in packages/shared,
+  /// DOCUMENT_SEARCH_EMBEDDING_MODELS). Changing it clears every chunk's vector so the sweep re-embeds;
+  /// chunks carry embeddingModel and ranking only compares vectors of the current model.
+  documentSearchEmbeddingModel String @default("text-embedding-3-small") @db.VarChar(120)
 
   /// Separate from aiPrReviewSummaryEnabled on purpose — deeper, per-line review comments on a
   /// PR's actual diff carry real false-positive risk (an AI comment that's wrong or noisy erodes

@@ -932,6 +932,9 @@ export interface GlobalAISettings {
   openUiEnabled: boolean;
   /** Lets Ask AI search ticket, comment and help-manual text (search_documents). Default off. */
   documentSearchEnabled: boolean;
+  /** The embeddings model document search asks the OpenAI-compatible provider for. One of
+   *  DOCUMENT_SEARCH_EMBEDDING_MODELS; changing it re-embeds the index. */
+  documentSearchEmbeddingModel: DocumentSearchEmbeddingModel;
   /** Gates ai.service.ts#generateBugPatternDigest — monthly "what keeps breaking" recap over
    *  recurring CI failures and security-finding hotspots. See workers/bug-pattern-digest.worker.ts. */
   bugPatternDigestEnabled: boolean;
@@ -1942,3 +1945,16 @@ export function foldIcsLine(line: string): string {
   return parts.join("\r\n ");
 }
 export * from "./openui-catalogue.js";
+
+/**
+ * The embeddings models Ask AI document search may use (Settings → AI). This allow-list is the
+ * security boundary: the API refuses any other value, so a settings write can never make the
+ * server send workspace text to an arbitrary model name. Changing the model re-embeds the index;
+ * vectors of different models are never ranked together.
+ */
+export const DOCUMENT_SEARCH_EMBEDDING_MODELS = ["text-embedding-3-small", "text-embedding-3-large", "text-embedding-ada-002"] as const;
+export type DocumentSearchEmbeddingModel = (typeof DOCUMENT_SEARCH_EMBEDDING_MODELS)[number];
+export const DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL: DocumentSearchEmbeddingModel = "text-embedding-3-small";
+export function isDocumentSearchEmbeddingModel(v: unknown): v is DocumentSearchEmbeddingModel {
+  return typeof v === "string" && (DOCUMENT_SEARCH_EMBEDDING_MODELS as readonly string[]).includes(v);
+}

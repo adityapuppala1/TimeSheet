@@ -1574,6 +1574,13 @@ from the prompt and the capabilities panel, and refuses if named.
   Kept current by a Prisma write hook on `Ticket`/`TicketComment` (debounced, background) and a
   15-minute sweep (`workers/ai-doc-index.worker.ts`) that also backfills unindexed tickets,
   removes chunks of deleted tickets/comments and re-indexes the help manual.
+- **Embeddings model:** `GlobalAISettings.documentSearchEmbeddingModel` (migration
+  `20261210100000_ai_doc_embedding_model`), set through `PATCH /settings/ai`. The value must be on
+  the allow-list `DOCUMENT_SEARCH_EMBEDDING_MODELS` in `packages/shared` (`text-embedding-3-small`
+  (default), `text-embedding-3-large`, `text-embedding-ada-002`); anything else is a 400. Changing it
+  clears every chunk's `embedding` and `embeddingModel` and starts a sweep, which re-embeds 64 chunks
+  per tick. The semantic candidate query only reads chunks whose `embeddingModel` equals the query's
+  model, so vectors of two models are never ranked together.
 - **Access:** the filter is in the candidate query, before ranking: ticket and comment chunks only
   from projects in `ticketProjectScope` (unrestricted roles: all); help chunks for everyone.
   Comments have no internal/private flag in this schema, so ticket access covers them. Tenant

@@ -22,6 +22,15 @@ number, on purpose — an installation must never render history for a version t
   character reason, then cancels the correction and voids its punch in one transaction. The revoke is
   audit-logged and the person is told; they can ask for a new correction for that day.
 
+### 🤖 Ask AI document search: choose the embeddings model
+
+- **Embeddings model per workspace.** Settings → AI → Features now has a **Document search embeddings
+  model** next to the Ask AI document search switch. The choices are `text-embedding-3-small`
+  (default), `text-embedding-3-large` and `text-embedding-ada-002`, and the server refuses any other
+  name. Changing the model clears the stored vectors and re-embeds the index in the background.
+  Chunks keep the model they were embedded with, and ranking only compares vectors of the current
+  model. Migration `20261210100000_ai_doc_embedding_model`.
+
 ## 7.3.0 — Ask AI follows the conversation and searches your workspace; super admins can undo approvals — 2026-12-09
 
 ### ✨ Super admins can undo an approval, with a reason
