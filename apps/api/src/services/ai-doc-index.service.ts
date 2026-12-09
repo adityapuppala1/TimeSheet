@@ -72,11 +72,17 @@ export async function indexSource(input: { sourceType: SourceType; sourceId: str
       continue;
     }
     const textChanged = !row || row.contentHash !== hash;
-    await prisma.aiDocChunk.upsert({
-      where: { sourceType_sourceId_chunkIndex: { sourceType: input.sourceType, sourceId: input.sourceId, chunkIndex: i } },
-      create: { sourceType: input.sourceType, sourceId: input.sourceId, parentId: input.parentId, projectId: input.projectId, chunkIndex: i, title, text: chunks[i], contentHash: hash },
-      update: { parentId: input.parentId, projectId: input.projectId, title, text: chunks[i], contentHash: hash, ...(textChanged ? { embedding: null, embeddingModel: null } : {}) }
-    });
+    try {
+      await prisma.aiDocChunk.upsert({
+        where: { sourceType_sourceId_chunkIndex: { sourceType: input.sourceType, sourceId: input.sourceId, chunkIndex: i } },
+        create: { sourceType: input.sourceType, sourceId: input.sourceId, parentId: input.parentId, projectId: input.projectId, chunkIndex: i, title, text: chunks[i], contentHash: hash },
+        update: { parentId: input.parentId, projectId: input.projectId, title, text: chunks[i], contentHash: hash, ...(textChanged ? { embedding: null, embeddingModel: null } : {}) }
+      });
+    } catch (err) {
+      // A concurrent reindex (write hook + sweep) created the same row first: it wrote the same content.
+      if ((err as { code?: string } | null)?.code === "P2002") continue;
+      throw err;
+    }
     stats.written++;
   }
   const stale = existing.filter((row) => row.chunkIndex >= chunks.length).map((row) => row.id);
@@ -147,9 +153,18 @@ export async function embedPendingChunks(): Promise<number> {
 const RECENT_MS = 30 * 60_000;
 const BACKFILL_BATCH = 200;
 
+/** Deletes every chunk in the active tenant. Called when document search or AI is switched off. */
+export async function purgeDocIndex(): Promise<number> {
+  return (await prisma.aiDocChunk.deleteMany({})).count;
+}
+
 /** One sweep tick for the active tenant. Bounded per tick; the next tick continues a long backfill. */
 export async function sweepDocIndex(now: Date = new Date()): Promise<IndexStats & { tickets: number; embedded: number }> {
-  if (!(await documentSearchOn())) return { ...zero(), tickets: 0, embedded: 0 };
+  if (!(await documentSearchOn())) {
+    // Off means empty: chunks kept while off would go stale (a ticket moved project) and leak on re-enable.
+    const purged = await purgeDocIndex();
+    return { ...zero(), deleted: purged, tickets: 0, embedded: 0 };
+  }
   let stats = await indexHelpArticles();
   const since = new Date(now.getTime() - RECENT_MS);
   const [recentTickets, recentComments, missing, orphaned] = await Promise.all([

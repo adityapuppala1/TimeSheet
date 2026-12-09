@@ -56,7 +56,9 @@ export const AI_CHAT_DOC_TOOLS: ReadonlyArray<AiChatTool> = [
       const hits = await searchDocuments(ctx, { query, sourceTypes, limit });
       if (hits.length === 0) return `No passages matched "${query}" in the tickets, comments and help articles visible to the asker.`;
       const blocks = hits.map((hit, i) => {
-        const snippet = hit.text.length > SNIPPET ? hit.text.slice(0, SNIPPET) + "…" : hit.text;
+        // A passage must not be able to close its own <quoted> wrapper and speak outside it.
+        const clean = hit.text.replaceAll(/<\/?quoted>/gi, "");
+        const snippet = clean.length > SNIPPET ? clean.slice(0, SNIPPET) + "…" : clean;
         return [`${i + 1}. ${sourceLine(hit)} (score ${hit.score})`, `<quoted>${snippet}</quoted>`].join(NL);
       });
       const references: AiChatSourceReference[] = [];

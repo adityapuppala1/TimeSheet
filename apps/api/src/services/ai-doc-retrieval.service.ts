@@ -9,7 +9,8 @@
  *     search_tickets and the Tickets page use. Unrestricted roles see every project. Comments carry
  *     no visibility flag of their own in this schema (no internal/private notes): whoever may open
  *     the ticket may read its comments, so the same project rule covers them.
- *   - HELP_ARTICLE: the manual, visible to every signed-in user.
+ *   - HELP_ARTICLE: only the articles visibleHelpArticles(role) returns — the same rule as the Help
+ *     page and help_articles, so an admin-only article never reaches an employee.
  * Tenant isolation is the database: `prisma` resolves to the active tenant's own client.
  *
  * Candidates come from the FULLTEXT index (Prisma `search`), falling back to LIKE when the full-text
@@ -18,6 +19,7 @@
  * is blended in; otherwise ranking is lexical only.
  */
 import type { Prisma } from "@prisma/client";
+import { visibleHelpArticles, type RoleName } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { ticketProjectScope } from "./ticket.service.js";
 import { decodeEmbedding, rankCandidates, tokenize } from "./ai-doc-rank.js";
@@ -50,7 +52,8 @@ export async function docAccessWhere(ctx: DocSearchContext): Promise<Prisma.AiDo
     sourceType: { in: ["TICKET", "TICKET_COMMENT"] },
     ...(scope.unrestricted ? {} : { projectId: { in: scope.projectIds } })
   };
-  return { OR: [{ sourceType: "HELP_ARTICLE" }, ticketRule] };
+  const helpIds = visibleHelpArticles(ctx.req.user.role as RoleName).map((a) => a.id);
+  return { OR: [{ sourceType: "HELP_ARTICLE", sourceId: { in: helpIds } }, ticketRule] };
 }
 
 const SELECT = { id: true, sourceType: true, sourceId: true, parentId: true, title: true, text: true, embedding: true, embeddingModel: true } as const;
@@ -95,7 +98,8 @@ export async function searchDocuments(ctx: DocSearchContext, input: { query: str
     ...r,
     embedding: queryVector && embedded && r.embeddingModel === embedded.model ? decodeEmbedding(r.embedding) : null
   }));
-  return rankCandidates(input.query, candidates, queryVector, limit).map((r) => ({
+  const ranked = await dropStaleTicketHits(ctx, rankCandidates(input.query, candidates, queryVector, limit));
+  return ranked.map((r) => ({
     id: r.id,
     sourceType: r.sourceType as DocSourceType,
     sourceId: r.sourceId,
@@ -104,4 +108,20 @@ export async function searchDocuments(ctx: DocSearchContext, input: { query: str
     text: r.text,
     score: Math.round(r.score * 1000) / 1000
   }));
+}
+
+/**
+ * Defence in depth: the chunk's own projectId could be stale (a ticket moved while indexing was
+ * paused). Re-check every ticket hit against the live Ticket row and the asker's scope.
+ */
+async function dropStaleTicketHits<T extends { sourceType: string; parentId: string | null }>(ctx: DocSearchContext, hits: T[]): Promise<T[]> {
+  const parentIds = Array.from(new Set(hits.filter((h) => h.sourceType !== "HELP_ARTICLE").map((h) => h.parentId).filter((id): id is string => Boolean(id))));
+  if (parentIds.length === 0) return hits.filter((h) => h.sourceType === "HELP_ARTICLE");
+  const scope = await ticketProjectScope(ctx.req);
+  const live = await prisma.ticket.findMany({
+    where: { id: { in: parentIds }, deletedAt: null, ...(scope.unrestricted ? {} : { projectId: { in: scope.projectIds } }) },
+    select: { id: true }
+  });
+  const ok = new Set(live.map((t) => t.id));
+  return hits.filter((h) => h.sourceType === "HELP_ARTICLE" || (h.parentId !== null && ok.has(h.parentId)));
 }
