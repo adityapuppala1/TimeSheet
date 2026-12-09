@@ -117,6 +117,10 @@ export function publicRegularization(r: Row, opts: { withReason: boolean }) {
     onBehalfOfId: r.onBehalfOfId,
     decidedAt: r.decidedAt?.toISOString() ?? null,
     decisionNote: opts.withReason ? r.decisionNote : null,
+    cancelledAt: r.cancelledAt?.toISOString() ?? null,
+    /** Set when a super admin revoked the approved correction; the reason is private like `reason`. */
+    cancelledById: r.cancelledById ?? null,
+    cancelReason: opts.withReason ? (r.cancelReason ?? null) : null,
     createdAt: r.createdAt.toISOString()
   };
 }
@@ -220,7 +224,7 @@ export async function requestRegularization(input: RegularizationInput) {
     });
     if (used >= cap) throw new AppError(422, `You can ask for up to ${cap} correction(s) a month.`, { code: "REGULARIZATION_CAP" });
     const existing = await tx.attendanceRecord.findUnique({
-      where: { userId_workDate: { userId: person.id, workDate: dayStart(input.workDate) } },
+      where: { userId_workDate: { userId: person.id, workDate: dayStart(input.workDate) }, voidedAt: null },
       select: { punchInAt: true, punchOutAt: true }
     });
     return tx.attendanceRegularizationRequest.create({

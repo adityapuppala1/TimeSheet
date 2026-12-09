@@ -10,6 +10,16 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### ✨ Super admins can undo an approval, with a reason
+
+- **Cancel approved leave or revoke attendance.** A super admin can cancel someone's approved leave,
+  revoke an approved attendance correction, or revoke a day's punch (Attendance → Team → Who's in →
+  the person). A reason of 5 to 500 characters is required. Leave goes back to the balance and the
+  days can be logged in the timesheet again; a revoked punch is kept on record but counts as not
+  punched, so the person can punch in or ask for a correction again. Each one is audit-logged, the
+  person is told in-app, and their leave or day history shows who did it, when and why. Admins,
+  managers and employees get 403.
+
 ### 🤖 Ask AI follows the conversation
 
 - **Follow-ups that work.** "What about last week?", "and for Ravi?" and "show his tickets" now

@@ -10,8 +10,8 @@
  * stay coarse labels and no one is ranked.
  */
 import { runInBackground } from "../../lib/run-in-background";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Clock, FileEdit, FilePlus2, Fingerprint, LogIn, Mail, MessageSquareText, Plane, Send } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ban, ChevronRight, Clock, FileEdit, FilePlus2, Fingerprint, LogIn, Mail, MessageSquareText, Plane, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { addDayKeys } from "../../lib/attendance-calendar";
 import { AXIS_END_MINUTE, AXIS_START_MINUTE, averageMinute, barSpan, collapseSignIns, filterTimeline, groupCounts, minuteText, TIMELINE_GROUPS, type TimelineGroup } from "../../lib/attendance-person";
@@ -23,7 +23,11 @@ import { attendanceApi, attendanceTeamApi, type DayGridDay, type TeamDayRow, typ
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { EmptyState } from "../ui/empty-state";
 import { Skeleton } from "../ui/skeleton";
+import { useAuthStore } from "../../store/auth";
+import { Button } from "../ui/button";
+import { toast } from "../ui/toaster";
 import { AttendanceStatusBadge } from "./AttendanceStatusBadge";
+import { RevokeReasonDialog } from "./RevokeReasonDialog";
 import { CardError, FilterChip, PersonAvatar } from "./attendance-ui";
 
 const KIND_ICONS: Record<TimelineKind, typeof LogIn> = {
@@ -95,6 +99,8 @@ export function PersonDialog({ row, date, lateness, statusKey, onClose }: Readon
           {!grid.isLoading && !grid.isError && <WeekStrip dayKeys={dayKeys} cells={cells} today={date} />}
         </section>
 
+        {row && <RevokeAttendance userId={row.user.id} name={row.user.name} dayKeys={dayKeys} cells={cells} />}
+
         <section aria-labelledby="person-activity" className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id="person-activity" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Activity</h3>
@@ -113,6 +119,51 @@ export function PersonDialog({ row, date, lateness, statusKey, onClose }: Readon
         </section>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
+
+/** Super admin only: revoke a punched day in this window, with a reason (the day then counts as not punched). */
+function RevokeAttendance({ userId, name, dayKeys, cells }: Readonly<{ userId: string; name: string; dayKeys: string[]; cells: Cell[] }>) {
+  const superAdmin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
+  const queryClient = useQueryClient();
+  const [target, setTarget] = useState<string | null>(null);
+  const revoke = useMutation({
+    mutationFn: ({ day, reason }: { day: string; reason: string }) => attendanceTeamApi.revokeDay(userId, day, reason),
+    onSuccess: () => {
+      toast.success("Attendance revoked", { description: "The person is told, with your reason. They can punch in or ask for a correction again." });
+      setTarget(null);
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["attendance"] }));
+    },
+    onError: (err) => toast.error("Could not revoke", { description: serverMessage(err, "Try again.") })
+  });
+  if (!superAdmin) return null;
+  const punched = dayKeys.filter((_, i) => cells[i]?.punchInAt);
+  if (punched.length === 0) return null;
+  return (
+    <section aria-labelledby="person-revoke" className="grid gap-2" data-testid="person-revoke">
+      <h3 id="person-revoke" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Revoke attendance (super admin)</h3>
+      <ul className="flex flex-wrap gap-2">
+        {punched.map((d) => (
+          <li key={d}>
+            <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5 sm:min-h-8" onClick={() => setTarget(d)} aria-label={`Revoke attendance for ${WEEKDAY(d)} ${shortDay(d)}`}>
+              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+              {WEEKDAY(d)} {shortDay(d)}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <RevokeReasonDialog
+        open={Boolean(target)}
+        title={`Revoke ${name}'s attendance?`}
+        description={target ? `${WEEKDAY(target)} ${shortDay(target)}. The punch is kept on record but no longer counts; an approved correction for the day is revoked too. They can punch in or ask for a correction again.` : ""}
+        confirmLabel="Revoke attendance"
+        pending={revoke.isPending}
+        onConfirm={(reason) => target && revoke.mutate({ day: target, reason })}
+        onClose={() => setTarget(null)}
+      />
+    </section>
   );
 }
 

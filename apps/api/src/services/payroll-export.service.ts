@@ -110,7 +110,7 @@ export async function buildPayrollReport(month: string, opts: { now?: Date; empl
 
   const [holidayOf, records, leaves, timesheets, compOffs, types, settled] = await Promise.all([
     loadHolidays(people.map((p) => p.holidayCalendarId), from, to),
-    ids.length ? prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: { gte: fromDate, lte: toDate } }, select: { userId: true, workDate: true } }) : [],
+    ids.length ? prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: { gte: fromDate, lte: toDate }, voidedAt: null }, select: { userId: true, workDate: true } }) : [],
     ids.length && settings.leaveEnabled
       ? prisma.leaveRequest.findMany({
           where: { userId: { in: ids }, status: "APPROVED", startDate: { lte: toDate }, endDate: { gte: fromDate } },

@@ -167,7 +167,7 @@ export async function getDayGrid(
     // loadApprovedLeave gates on the toggle only; the plan half is isLeaveOn above.
     leaveEnabled ? loadApprovedLeave(ids, from, to) : Promise.resolve(() => null),
     attendanceEnabled && ids.length
-      ? prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: { gte: fromDate, lte: toDate } }, select: { userId: true, workDate: true, punchInAt: true, punchOutAt: true } })
+      ? prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: { gte: fromDate, lte: toDate }, voidedAt: null }, select: { userId: true, workDate: true, punchInAt: true, punchOutAt: true } })
       : Promise.resolve([] as Array<{ userId: string; workDate: Date; punchInAt?: Date; punchOutAt?: Date | null }>),
     ids.length
       ? prisma.timesheet.findMany({

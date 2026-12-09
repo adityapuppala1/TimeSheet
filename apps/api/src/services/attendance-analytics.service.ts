@@ -333,7 +333,7 @@ export async function loadPersonFacts(people: LoadedPerson[], from: string, to: 
     loadHolidays(people.map((p) => p.holidayCalendarId), from, to),
     findLeaveInRange(ids, from, to),
     prisma.attendanceRecord.findMany({
-      where: { userId: { in: ids }, workDate: { gte: dayStart(from), lte: dayStart(to) } },
+      where: { userId: { in: ids }, workDate: { gte: dayStart(from), lte: dayStart(to) }, voidedAt: null },
       // Deliberately no lat/lng/ip/userAgent/rawPayload: analytics never needs them, so never loads them.
       select: { userId: true, workDate: true, punchInAt: true, source: true, faceAttemptId: true, flagged: true, siteLabel: true }
     }),

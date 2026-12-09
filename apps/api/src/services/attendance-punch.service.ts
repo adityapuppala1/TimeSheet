@@ -172,7 +172,7 @@ export async function getMyToday(userId: string, now: Date = new Date()): Promis
     findHoliday(user.holidayCalendarId, dateKey, userId),
     findLeaveForDay(userId, dateKey),
     prisma.attendanceRecord.findUnique({
-      where: { userId_workDate: { userId, workDate: new Date(`${dateKey}T00:00:00Z`) } },
+      where: { userId_workDate: { userId, workDate: new Date(`${dateKey}T00:00:00Z`) }, voidedAt: null },
       include: { sourceRef: { select: { name: true } } }
     }),
     isPunchInFaceRequired(settings.punchInFaceRequired)
@@ -299,7 +299,7 @@ export async function punchIn(input: PunchInInput): Promise<{ created: boolean; 
   const include = { sourceRef: { select: { name: true } } } as const;
 
   // Idempotency first: a second punch must not burn a face verification or overwrite evidence.
-  const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate } }, include });
+  const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate }, voidedAt: null }, include });
   if (existing) return { created: false, record: publicRecord(existing)! };
 
   const location = resolveLocation(settings.locationMode, input, Boolean(user.attendanceLocationConsentAt));
@@ -374,7 +374,7 @@ export async function punchOut(input: PunchOutInput): Promise<{ updated: boolean
   const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone);
   const workDate = new Date(`${dateKey}T00:00:00Z`);
   const include = { sourceRef: { select: { name: true } } } as const;
-  const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate } }, include });
+  const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate }, voidedAt: null }, include });
   if (!existing) throw new AppError(409, "You have not punched in today, so there is nothing to punch out of.");
   if (existing.punchOutAt) return { updated: false, record: publicRecord(existing)! };
   if (existing.source !== "WEB") {

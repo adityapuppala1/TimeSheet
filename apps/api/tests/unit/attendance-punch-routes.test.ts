@@ -55,7 +55,8 @@ const tx = {
   attendanceRecord: {
     create: (...a: unknown[]) => recordCreate(...a),
     findUnique: (...a: unknown[]) => recordFindUnique(...a),
-    update: async () => ({})
+    update: async () => ({}),
+    updateMany: async () => ({ count: 1 })
   },
   attendanceEvent: { create: async () => ({ id: "ev-1" }), updateMany: async () => ({ count: 0 }) }
 };

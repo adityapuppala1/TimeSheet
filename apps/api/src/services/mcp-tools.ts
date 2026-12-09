@@ -759,7 +759,7 @@ const TOOLS: readonly McpToolRegistration[] = [
       await assertIngestAllowed("MCP");
       const { from, to } = mcpRange(args.from, args.to);
       const records = await prisma.attendanceRecord.findMany({
-        where: { userId: ctx.user.id, workDate: { gte: from, lte: to } },
+        where: { userId: ctx.user.id, workDate: { gte: from, lte: to }, voidedAt: null },
         orderBy: { workDate: "asc" },
         include: { sourceRef: { select: { name: true } } }
       });
