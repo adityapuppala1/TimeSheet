@@ -33,13 +33,14 @@ import {
 } from "../lib/punch-in-gate";
 import { localDateKey } from "../lib/local-day";
 import { useMediaQuery } from "../lib/use-media-query";
-import { usePrefersReducedMotion } from "../lib/use-motion";
 import { signOut, SIGN_OUT_UNCONFIRMED } from "../lib/sign-out";
 import { runInBackground } from "../lib/run-in-background";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet";
 import { FaceVerificationDialog } from "./FaceVerificationDialog";
+import { PunchScan, type ScanMode } from "./PunchScan";
+import { accuracyText, LOCATION_ISSUE_COPY, locationIssueOf, type LocationIssue } from "../lib/punch-location";
 
 /** Long enough for a phone to get a GPS fix indoors, short enough that nobody waits on a spinner. */
 const GEO_TIMEOUT_MS = 10_000;
@@ -98,6 +99,16 @@ function stepStates(phase: Phase, wantsLocation: boolean, wantsFace: boolean, lo
   return { location, face };
 }
 
+/** Which picture the scan visual shows for a phase (presentation only). */
+function scanModeOf(phase: Phase, hasError: boolean): ScanMode {
+  if (phase === "locating") return "locating";
+  if (phase === "face") return "verifying";
+  if (phase === "submitting") return "saving";
+  if (phase === "done") return "done";
+  if (phase === "location-blocked" || phase === "face-failed" || hasError) return "error";
+  return "idle";
+}
+
 type StepItem = { key: string; icon: typeof MapPin; label: string; state: StepState };
 
 const STEP_COPY: Record<StepState, string> = { idle: "Waiting", active: "In progress", done: "Done", failed: "Needs attention" };
@@ -153,8 +164,7 @@ function LiveClock() {
 /** How long the success state stays before the dialog closes itself. */
 export const SUCCESS_AUTOCLOSE_MS = 2000;
 
-function PunchInDone({ punchedAt, lateMinutes, onDone }: Readonly<{ punchedAt: string | null; lateMinutes: number; onDone?: () => void }>) {
-  const reduced = usePrefersReducedMotion();
+function PunchInDone({ punchedAt, lateMinutes, siteLabel, onDone }: Readonly<{ punchedAt: string | null; lateMinutes: number; siteLabel?: string | null; onDone?: () => void }>) {
   const time = punchedAt ? new Date(punchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   useEffect(() => {
     if (!onDone) return;
@@ -163,10 +173,14 @@ function PunchInDone({ punchedAt, lateMinutes, onDone }: Readonly<{ punchedAt: s
   }, [onDone]);
   return (
     <div className="grid justify-items-center gap-3 py-6 text-center" role="status" aria-live="polite">
-      <span className={`grid h-14 w-14 place-items-center rounded-full bg-success/15 text-success ${reduced ? "" : "punch-in-check"}`}>
-        <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
-      </span>
+      <PunchScan mode="done" />
       <p className="text-lg font-semibold">Punched in{time ? ` ${time}` : ""}</p>
+      {siteLabel && (
+        <p className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs" data-testid="punch-site">
+          <MapPin className="h-3 w-3" aria-hidden="true" />
+          {siteLabel}
+        </p>
+      )}
       <p className="text-sm text-muted-foreground">
         {lateMinutes > 0 ? `${durationText(lateMinutes)} after the expected start. No action needed.` : "Have a good day."}
       </p>
@@ -258,6 +272,9 @@ export function PunchInSteps({
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const [faceOpen, setFaceOpen] = useState(false);
   const [punchedAt, setPunchedAt] = useState<string | null>(null);
+  const [siteLabel, setSiteLabel] = useState<string | null>(null);
+  const [issue, setIssue] = useState<LocationIssue>("denied");
+  const [accuracy, setAccuracy] = useState<number | null>(null);
   const coords = useRef<Pick<PunchInPayload, "lat" | "lng" | "accuracyM">>({});
   const verified = useRef(false);
 
@@ -277,6 +294,7 @@ export function PunchInSteps({
     onMutate: () => setPhase("submitting"),
     onSuccess: (result) => {
       setPunchedAt(result.record.punchInAt);
+      setSiteLabel(result.record.siteLabel ?? null);
       setPhase("done");
       runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
     },
@@ -307,10 +325,13 @@ export function PunchInSteps({
     try {
       const pos = await getPosition();
       coords.current = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyM: pos.coords.accuracy };
+      setAccuracy(pos.coords.accuracy);
       setLocationNote(null);
       afterLocation();
-    } catch {
+    } catch (err) {
       coords.current = {};
+      setIssue(locationIssueOf(err));
+      setAccuracy(null);
       if (required) {
         setPhase("location-blocked");
         return;
@@ -329,11 +350,13 @@ export function PunchInSteps({
   ];
   const allowFlagged = today.faceFailureRule === "ALLOW_FLAGGED";
   const lateMinutes = today.latenessEnabled && punchedAt ? minutesLate(punchedAt, today.expectedStartMinute) : 0;
-  if (phase === "done") return <PunchInDone punchedAt={punchedAt} lateMinutes={lateMinutes} onDone={onDone} />;
+  if (phase === "done") return <PunchInDone punchedAt={punchedAt} lateMinutes={lateMinutes} siteLabel={siteLabel} onDone={onDone} />;
   const busy = phase === "locating" || phase === "submitting" || phase === "face";
+  const scanMode: ScanMode = scanModeOf(phase, Boolean(error));
 
   return (
     <div className="grid gap-4">
+      <PunchScan mode={scanMode} accuracyLabel={phase === "locating" || phase === "face" || phase === "submitting" ? accuracyText(accuracy) : null} />
       <LiveClock />
 
       <Button
@@ -365,10 +388,8 @@ export function PunchInSteps({
       {phase === "location-blocked" && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm" role="alert">
           <p className="font-semibold">Your workspace needs your location to punch in.</p>
-          <p className="mt-1 text-muted-foreground">
-            Allow location for this site — click the location or lock icon in your browser's address bar, choose Allow,
-            then try again. On a phone, also check that location services are on.
-          </p>
+          <p className="mt-1 font-medium">{LOCATION_ISSUE_COPY[issue].title}</p>
+          <p className="mt-1 text-muted-foreground">{LOCATION_ISSUE_COPY[issue].hint}</p>
         </div>
       )}
 
