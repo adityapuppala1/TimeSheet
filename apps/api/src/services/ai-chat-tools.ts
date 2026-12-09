@@ -29,6 +29,7 @@ import { ticketProjectScope } from "./ticket.service.js";
 import { assertGoalsEnabled } from "./planning.service.js";
 import { clip } from "./ai-chat-clip.js";
 import { AI_CHAT_ADMIN_TOOLS } from "./ai-chat-admin-tools.js";
+import { AI_CHAT_ENTITY_TOOLS } from "./ai-chat-entity-tools.js";
 import { AI_CHAT_LEAVE_TOOLS } from "./ai-chat-leave-tools.js";
 import { AI_CHAT_PEOPLE_TOOLS } from "./ai-chat-people-tools.js";
 import { AI_CHAT_PLAN_TOOLS } from "./ai-chat-plan-tools.js";
@@ -671,7 +672,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
  */
 // 7.0.0: the leave reads are self- or team-scoped inside their own run (ai-chat-leave-tools.ts).
 // Round B: attendance, approvals and team reads, each through its page's own service.
-export const AI_CHAT_TOOLS: ReadonlyArray<AiChatTool> = [...EVERYDAY_TOOLS, ...AI_CHAT_LEAVE_TOOLS, ...AI_CHAT_PEOPLE_TOOLS, ...AI_CHAT_SELF_TOOLS, ...AI_CHAT_PLAN_TOOLS, ...AI_CHAT_ADMIN_TOOLS];
+export const AI_CHAT_TOOLS: ReadonlyArray<AiChatTool> = [...EVERYDAY_TOOLS, ...AI_CHAT_ENTITY_TOOLS, ...AI_CHAT_LEAVE_TOOLS, ...AI_CHAT_PEOPLE_TOOLS, ...AI_CHAT_SELF_TOOLS, ...AI_CHAT_PLAN_TOOLS, ...AI_CHAT_ADMIN_TOOLS];
 
 export function findAiChatTool(name: string) {
   return AI_CHAT_TOOLS.find((t) => t.name === name);
