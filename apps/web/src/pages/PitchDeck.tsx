@@ -188,12 +188,14 @@ const NEXT = [
   }
 ];
 
-/** Four screens this deck argues about: the loop closing, the governed AI surface, the evidence. */
+/** Six screens this deck argues about: the loop closing, the governed AI surface, the evidence. */
 const DECK_SHOTS = [
   { src: "/product/dashboard-800.webp", alt: "The dashboard: hours by state and the day's timeline." },
   { src: "/product/settings-ai-800.webp", alt: "The AI control surface: providers, spend against budget, capabilities." },
   { src: "/product/insights-800.webp", alt: "Insights: utilisation and velocity over a chosen range." },
-  { src: "/product/security-800.webp", alt: "Security insights: findings by severity, and the tickets they attach to." }
+  { src: "/product/security-800.webp", alt: "Security insights: findings by severity, and the tickets they attach to." },
+  { src: "/product/attendance-team-800.webp", alt: "The Team calendar: every person's day as present, late, leave or absent, with attendance analytics." },
+  { src: "/product/ask-ai-800.webp", alt: "Ask AI: an answer as figures and a table, with a Based on line and follow-up questions." }
 ];
 
 export function PitchDeck() {

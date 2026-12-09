@@ -238,7 +238,10 @@ export const GALLERY = [
   ["agents-office.png", "Agents Office — the teammates at work, with 24h replay"],
   ["studio.png", "Requirements Studio — an interview that becomes tickets"],
   ["requirements.png", "Requirements — the structured document it produces"],
-  ["practice-update.png", "Weekly practice update — counted, drafted, reviewed"]
+  ["practice-update.png", "Weekly practice update — counted, drafted, reviewed"],
+  ["attendance-team.png", "Attendance — the Team calendar, with who was in and who was off"],
+  ["attendance-person.png", "Attendance — one person's week, and a reasoned undo for super admins"],
+  ["ask-ai.png", "Ask AI — answers as layouts, with sources and follow-ups"]
 ];
 
 /**
