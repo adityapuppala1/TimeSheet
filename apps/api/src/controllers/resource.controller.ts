@@ -30,7 +30,7 @@ import { platformToday } from "../utils/date-window.js";
 // proximity to workload, but they are a TEAM-tier capability while resource management is
 // Enterprise-only. Gating the budget panel on `assertResourcesEnabled` would quietly sell it one
 // tier higher than the pricing page says.
-import { assertPlanningCapability, assertPlanningEnabled, getPlanningSettings } from "../services/planning.service.js";
+import { assertPlanningEnabled, assertResourcesEnabled, getPlanningSettings } from "../services/planning.service.js";
 import { ticketProjectScope } from "../services/ticket.service.js";
 import { findConflicts, loadAgentWorkload, loadWorkload, type BookingSpan } from "../services/workload.service.js";
 
@@ -39,9 +39,6 @@ resourceRouter.use(requireAuth);
 
 const USER_SUMMARY = { id: true, name: true, email: true, avatarUrl: true } as const;
 
-/** Resource management has its own toggle AND its own tier gate, both required. */
-const assertResourcesEnabled = () =>
-  assertPlanningCapability("enableResourceManagement", "resourceMgmtEnabled", "Resource management");
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
 

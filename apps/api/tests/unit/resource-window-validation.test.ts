@@ -23,6 +23,7 @@ vi.mock("../../src/middleware/auth.js", () => ({
 }));
 vi.mock("../../src/services/planning.service.js", () => ({
   assertPlanningCapability: vi.fn(async () => undefined),
+  assertResourcesEnabled: vi.fn(async () => undefined),
   assertPlanningEnabled: vi.fn(async () => undefined),
   getPlanningSettings: vi.fn(async () => ({ workingDays: [1, 2, 3, 4, 5], defaultWeeklyCapacityHours: 40 }))
 }));
