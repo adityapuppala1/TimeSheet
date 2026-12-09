@@ -150,13 +150,17 @@ export async function listApprovedRegularizations(actor: Actor, now: Date = new 
   assertSuperAdmin(actor);
   await assertAttendanceOn();
   const since = new Date(`${dayKey(new Date(now.getTime() - APPROVED_CORRECTIONS_DAYS * 86_400_000))}T00:00:00Z`);
-  const rows = await prisma.attendanceRegularizationRequest.findMany({
-    where: { status: "APPROVED", workDate: { gte: since } },
-    orderBy: { workDate: "desc" },
-    take: 200,
-    include: { user: USER_SELECT }
-  });
-  return { total: rows.length, items: rows.map((r) => publicRegularization(r, { withReason: true })) };
+  const where = { status: "APPROVED" as const, workDate: { gte: since } };
+  const [rows, total] = await Promise.all([
+    prisma.attendanceRegularizationRequest.findMany({
+      where,
+      orderBy: [{ workDate: "desc" }, { id: "desc" }],
+      take: 200,
+      include: { user: USER_SELECT }
+    }),
+    prisma.attendanceRegularizationRequest.count({ where })
+  ]);
+  return { total, items: rows.map((r) => publicRegularization(r, { withReason: true })) };
 }
 
 /** Revoke an APPROVED attendance correction: the request is CANCELLED and the punch it wrote is voided. */
