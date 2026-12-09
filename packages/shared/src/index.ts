@@ -930,6 +930,8 @@ export interface GlobalAISettings {
   changePirAssistEnabled: boolean;
   /** Appends the OpenUI component catalogue to the Ask AI prompt. Default off. */
   openUiEnabled: boolean;
+  /** Lets Ask AI search ticket, comment and help-manual text (search_documents). Default off. */
+  documentSearchEnabled: boolean;
   /** Gates ai.service.ts#generateBugPatternDigest — monthly "what keeps breaking" recap over
    *  recurring CI failures and security-finding hotspots. See workers/bug-pattern-digest.worker.ts. */
   bugPatternDigestEnabled: boolean;

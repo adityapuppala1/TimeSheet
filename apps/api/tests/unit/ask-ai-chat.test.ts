@@ -38,7 +38,7 @@ const readSource = async (file: string) => {
 };
 
 /** The two files that make up the read surface — both must stay provably read-only. */
-const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts", "ai-chat-plan-tools.ts", "ai-chat-self-tools.ts", "ai-chat-entity-tools.ts"];
+const READ_SOURCES = ["ai-chat-tools.ts", "ai-chat-admin-tools.ts", "ai-chat-leave-tools.ts", "ai-chat-people-tools.ts", "ai-chat-plan-tools.ts", "ai-chat-self-tools.ts", "ai-chat-entity-tools.ts", "ai-chat-doc-tools.ts"];
 
 describe("the Ask AI tool registry", () => {
   it("is exactly the pinned set of read tools", () => {
@@ -60,6 +60,8 @@ describe("the Ask AI tool registry", () => {
         "list_workflows",
         "my_timesheets",
         "search_tickets",
+        // V21: passages from ticket/comment/help text, access-filtered in the query (ai-doc-search.test.ts).
+        "search_documents",
         "ticket_metrics",
         "ticket_trend",
         "timesheet_report",

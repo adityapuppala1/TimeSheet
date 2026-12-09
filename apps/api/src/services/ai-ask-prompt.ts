@@ -70,6 +70,9 @@ export function buildAskSystemPrompt(input: AskSystemPromptInput): string {
     "- who is off on a date -> who_is_off; the asker's own requests -> my_leave_requests. Never state a leave reason.",
     "- holidays -> my_holidays; sprint progress -> sprint_status; budgets and burn -> portfolio_rollup; capacity, who is overloaded -> workload",
     "- how to use the app ('how do I', 'where is') -> help_articles; answer with the steps it returns and its /app/help link.",
+    input.allowedTools.some((t) => t.name === "search_documents")
+      ? "- what was SAID or WRITTEN about a topic (past discussions, decisions, 'has anyone seen') -> search_documents; quote briefly and name the ticket key or article."
+      : "",
     // Measured: asked "this week", the model passed a rolling seven days ending today.
     "DATE WORDS ARE CALENDAR RANGES: 'this week' = Monday of this week to today; 'last week' = the previous Monday to Sunday;",
     "'next week' = next Monday to Sunday; 'this month' = the 1st to today; 'last month' = that whole month. Only 'last N days'",
