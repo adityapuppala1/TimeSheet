@@ -36,6 +36,10 @@ number, on purpose — an installation must never render history for a version t
   ignores it if you could not open it.
 - **Knows your day.** Each question carries today's date in your time zone, your work week and
   your team, outside the cached part of the prompt, so prompt caching still works.
+- **Follow-ups fetch fresh figures.** Asking "and what about last week?" after a question about
+  your hours no longer ends with "The chart was withheld". Ask AI is told to re-run the previous
+  lookup with the new dates, filters or person. If it still answers with numbers from memory, it is
+  sent back once, naming that lookup, and answers from what it fetches.
 
 ### 🤖 Ask AI searches what people wrote
 
