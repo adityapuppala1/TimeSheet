@@ -140,6 +140,7 @@ import {
 import { FaceVerificationDialog } from "../components/FaceVerificationDialog";
 import { useFaceStatus } from "../lib/use-face-status";
 import { useAuthStore } from "../store/auth";
+import { usePublishAskContext } from "../store/ask-page-context";
 import { JoinRequestsPanel, PENDING_JOIN_REQUESTS_KEY } from "./JoinRequestsPanel";
 import { PageHeader } from "../components/PageHeader";
 import { ProjectMark } from "../components/ProjectMark";
@@ -417,6 +418,7 @@ function UsersPeopleTab() {
   // always draft.role plus this set, deduped.
   const [createExtraRoles, setCreateExtraRoles] = useState<string[]>([]);
   const [editing, setEditing] = useState<UserRow | null>(null);
+  usePublishAskContext(editing ? { kind: "person", id: editing.id } : null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [pendingReset, setPendingReset] = useState<{ id: string; name: string } | null>(null);
   /** The one-time password the server just generated — shown until dismissed, because it is
@@ -1444,6 +1446,9 @@ export function ProjectsPage() {
     setHierarchyProjectId(p.id);
   };
   const hierarchyProject = (projects.data ?? []).find((p: any) => p.id === hierarchyProjectId) ?? null;
+  // Ask AI page context: the project whose dialog is open (edit, team, billing or modules).
+  const projectOnScreen: string | undefined = editingProject?.id ?? managingTeam?.id ?? billingProject?.id ?? hierarchyProjectId ?? undefined;
+  usePublishAskContext(projectOnScreen ? { kind: "project", id: projectOnScreen } : null);
   /** Filter matches a module by its own name OR any submodule's; a matching module keeps only
    *  its matching submodules unless the module itself matched (then all stay — context intact). */
   const filteredHierarchy = useMemo(() => {

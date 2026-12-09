@@ -14,6 +14,7 @@ import { useOpenUiEnabled } from "../lib/use-openui-enabled";
 import { OpenUiAnswer } from "./ai/openui/OpenUiAnswer";
 import { FollowUpChips, PageContextChip } from "./ai/answer-extras";
 import { contextParam, pageContextFrom } from "../lib/ask-ai-page-context";
+import { useAskPageContextStore } from "../store/ask-page-context";
 import { useOpenUiActionRunner } from "./ai/openui/use-openui-action-runner";
 
 type PageContext = { label: string; prompts: string[] };
@@ -47,7 +48,8 @@ export function ContextualAiPanel() {
   const openUi = useOpenUiActionRunner(openUiOn);
   const context = useMemo(() => pageContext(location.pathname), [location.pathname]);
   // The record on screen, offered as context until the person removes it; a new page offers anew.
-  const onScreen = useMemo(() => pageContextFrom(location.pathname, location.search), [location.pathname, location.search]);
+  const published = useAskPageContextStore((s) => s.published);
+  const onScreen = useMemo(() => pageContextFrom(location.pathname, location.search, published), [location.pathname, location.search, published]);
   const [contextRemoved, setContextRemoved] = useState(false);
   useEffect(() => setContextRemoved(false), [onScreen?.kind, onScreen?.id]);
   const pageCtx = contextRemoved ? null : onScreen;

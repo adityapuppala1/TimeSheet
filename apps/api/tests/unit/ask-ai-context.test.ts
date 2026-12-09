@@ -31,6 +31,7 @@ const tickets: Row[] = [
   { id: "t-other", key: "SEC-1", title: "Login audit", status: "OPEN", projectId: "p-other", deletedAt: null }
 ];
 const sprints: Row[] = [
+  { id: "s-mine", name: "Apollo iteration 2", status: "ACTIVE", projectId: "p-mine", startDate: new Date("2026-12-01"), endDate: new Date("2026-12-14") },
   { id: "s-other", name: "Sprint 14", status: "ACTIVE", projectId: "p-other", startDate: new Date("2026-12-01"), endDate: new Date("2026-12-14") }
 ];
 
@@ -78,11 +79,17 @@ vi.mock("../../src/services/ticket.service.js", () => ({
   ticketProjectScope: async (req: { user: { role: string } }) =>
     req.user.role === "ADMIN" ? { unrestricted: true, projectIds: [] } : { unrestricted: false, projectIds: ["p-mine"] }
 }));
-vi.mock("../../src/services/planning.service.js", () => ({
-  assertSprintsEnabled: async () => undefined,
+const modules = vi.hoisted(() => ({ sprintsOn: true }));
+vi.mock("../../src/services/planning.service.js", async () => {
+  const { AppError } = await import("../../src/middleware/error.js");
+  return {
+  assertSprintsEnabled: async () => {
+    if (!modules.sprintsOn) throw new AppError(403, "Sprints are turned off for this workspace.");
+  },
   assertGoalsEnabled: async () => undefined,
   assertResourcesEnabled: async () => undefined
-}));
+  };
+});
 
 const { buildConversationMemory, resolvePageContext, pageContextLine, userContextLine, MEMORY_MAX_TURNS } = await import("../../src/services/ai-ask-context.js");
 const { AI_CHAT_TOOLS } = await import("../../src/services/ai-chat-tools.js");
@@ -158,6 +165,40 @@ describe("page context", () => {
     expect(await resolvePageContext({ kind: "person", id: "u-ravi2" }, ctxFor(employee))).toBeNull();
     // The same rows ARE visible to someone the screens let see them.
     expect(await resolvePageContext({ kind: "sprint", id: "s-other" }, ctxFor(admin))).not.toBeNull();
+  });
+
+  // V24: project, sprint and person pages send context too. Each kind: allowed in scope, dropped outside it.
+  it("project: resolves an assigned project, drops an unassigned one; the admin sees both", async () => {
+    const page = await resolvePageContext({ kind: "project", id: "p-mine" }, ctxFor(employee));
+    expect(page).toMatchObject({ kind: "project", id: "p-mine", label: "APO — Apollo" });
+    expect(pageContextLine(page)).toContain("project:p-mine");
+    expect(await resolvePageContext({ kind: "project", id: "p-other" }, ctxFor(employee))).toBeNull();
+    expect(await resolvePageContext({ kind: "project", id: "p-other" }, ctxFor(admin))).toMatchObject({ id: "p-other" });
+    expect(await resolvePageContext({ kind: "project", id: "p-missing" }, ctxFor(admin))).toBeNull();
+  });
+
+  it("sprint: resolves one in an assigned project, drops another project's; nothing at all while Sprints is off", async () => {
+    expect(await resolvePageContext({ kind: "sprint", id: "s-mine" }, ctxFor(employee))).toMatchObject({ kind: "sprint", id: "s-mine", label: "Apollo iteration 2" });
+    expect(await resolvePageContext({ kind: "sprint", id: "s-other" }, ctxFor(employee))).toBeNull();
+    modules.sprintsOn = false;
+    try {
+      expect(await resolvePageContext({ kind: "sprint", id: "s-mine" }, ctxFor(employee))).toBeNull();
+      expect(await resolvePageContext({ kind: "sprint", id: "s-other" }, ctxFor(admin))).toBeNull();
+    } finally {
+      modules.sprintsOn = true;
+    }
+  });
+
+  it("person: self, manager and reports for everyone; peers and strangers only with users:manage; agents never", async () => {
+    expect(await resolvePageContext({ kind: "person", id: "u-emp" }, ctxFor(employee))).toMatchObject({ kind: "person", label: "Asha Employee" });
+    expect(await resolvePageContext({ kind: "person", id: "u-lead" }, ctxFor(employee))).toMatchObject({ id: "u-lead" });
+    const lead = { id: "u-lead", role: "MANAGER", permissions: ["tickets:view"] };
+    expect(await resolvePageContext({ kind: "person", id: "u-emp" }, ctxFor(lead))).toMatchObject({ id: "u-emp" });
+    // A peer under the same manager, and a stranger, are not on an employee's org view.
+    expect(await resolvePageContext({ kind: "person", id: "u-ravi1" }, ctxFor(employee))).toBeNull();
+    expect(await resolvePageContext({ kind: "person", id: "u-ravi2" }, ctxFor(lead))).toBeNull();
+    expect(await resolvePageContext({ kind: "person", id: "u-ravi2" }, ctxFor(admin))).toMatchObject({ id: "u-ravi2" });
+    expect(await resolvePageContext({ kind: "person", id: "u-bot" }, ctxFor(admin))).toBeNull();
   });
 
   it("rejects a malformed claim without a lookup", async () => {

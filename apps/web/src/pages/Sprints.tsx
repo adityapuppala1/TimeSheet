@@ -39,6 +39,7 @@ import { cn } from "../lib/utils";
 import { projectApi, sprintApi, type SprintRow } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { runInBackground } from "../lib/run-in-background";
+import { usePublishAskContext } from "../store/ask-page-context";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
 // Same values Insights uses — copied rather than imported because that page keeps them private.
@@ -88,6 +89,7 @@ export function SprintsPage() {
   const [carryTo, setCarryTo] = useState("backlog");
   // The active sprint is the natural selection; otherwise the most recent.
   const selected = useMemo(() => rows.find((s) => s.id === selectedId) ?? rows.find((s) => s.status === "ACTIVE") ?? rows[0] ?? null, [rows, selectedId]);
+  usePublishAskContext(selected ? { kind: "sprint", id: selected.id } : null);
   const burndown = useQuery({
     queryKey: ["sprints", selected?.id, "burndown"],
     queryFn: () => sprintApi.burndown(selected!.id),

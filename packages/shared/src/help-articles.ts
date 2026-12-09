@@ -127,7 +127,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Press the sparkle button. The suggested questions adapt to the page you are viewing.",
       "Choose a suggestion or ask in plain language; press Enter to send, or Shift Enter for a new line.",
       "Read the answer in the side panel while the current page remains in place.",
-      "With a ticket open, an \"Asking about: This ticket\" chip sits above the box, so \"this\" and \"here\" mean that ticket. Remove it with its × to ask without it.",
+      "With a ticket open, an \"Asking about: This ticket\" chip sits above the box, so \"this\" and \"here\" mean that ticket. The same works for the sprint selected on Sprints, a project whose dialog is open on Projects, and a person you opened on Users, Team or Attendance → Team (\"This sprint\", \"This project\", \"This person\"). Remove it with its × to ask without it.",
       "Choose Open full Ask AI history when you need previous answers, charts, feedback or the complete capability list."
     ],
     notes: "The copilot uses the same permission-filtered tools as Ask AI. It can only read data your role may already see.",
@@ -1016,7 +1016,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer.",
       "Follow-ups work: after \"how many hours did Ravi log this week?\" you can ask \"what about last week?\", \"and for Asha?\" or \"show his tickets\". It remembers what your last few questions looked up (who, which project, which dates), never their numbers, so every figure is fetched again.",
       "If a name matches more than one person, project, ticket or sprint you can see, it asks which one and offers the choices as buttons. It only finds what your own list screens show you.",
-      "Opened from the sparkle button on a ticket, the question carries an \"Asking about: This ticket\" chip, so \"is this blocked?\" means that ticket. Remove the chip with its × to ask without it. The page is checked against your access first; if you could not open it, it is ignored."
+      "Opened from the sparkle button on a ticket, the question carries an \"Asking about: This ticket\" chip, so \"is this blocked?\" means that ticket. A selected sprint, an open project or an opened person works the same way. Remove the chip with its × to ask without it. The page is checked against your access first; if you could not open it, it is ignored."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
     keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal", "follow-up", "context", "which one"]

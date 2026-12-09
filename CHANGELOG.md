@@ -30,6 +30,12 @@ number, on purpose — an installation must never render history for a version t
   name. Changing the model clears the stored vectors and re-embeds the index in the background.
   Chunks keep the model they were embedded with, and ranking only compares vectors of the current
   model. Migration `20261210100000_ai_doc_embedding_model`.
+- **Page context for projects, sprints and people.** Ask AI's "Asking about" chip now also appears
+  for the sprint selected on Sprints, a project whose dialog is open on Projects, and a person
+  opened on Users, Team or Attendance → Team. Before, only tickets had it. As with tickets, the
+  server checks the record against the same rules as its list screen (project assignments, the
+  Sprints module, the person's org view or `users:manage`). A record the person cannot see is
+  dropped without saying so, and the chip can be removed.
 
 ## 7.3.0 — Ask AI follows the conversation and searches your workspace; super admins can undo approvals — 2026-12-09
 

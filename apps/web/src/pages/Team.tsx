@@ -36,6 +36,7 @@ import { formatHours, formatNumber, NO_VALUE } from "../lib/format";
 import { fileUrl, teamApi, type TeamReport } from "../services/api";
 import { permissions } from "@timesheet/shared";
 import { useAuthStore } from "../store/auth";
+import { usePublishAskContext } from "../store/ask-page-context";
 import { useCardLayout } from "../lib/use-media-query";
 import { runInBackground } from "../lib/run-in-background";
 import { useTimesheetDecision, type TimesheetDecisionState } from "../components/useTimesheetDecision";
@@ -66,6 +67,7 @@ export function Team() {
   const cardLayout = useCardLayout();
   const queryClient = useQueryClient();
   const [trendFor, setTrendFor] = useState<TeamReport | null>(null);
+  usePublishAskContext(trendFor ? { kind: "person", id: trendFor.id } : null);
   /**
    * WHO SEES WHAT ON THIS PAGE. Everybody may open it, because the org chart at the bottom is for
    * everybody — `GET /team/org-chart` self-scopes to the caller's own reporting subtree. The
