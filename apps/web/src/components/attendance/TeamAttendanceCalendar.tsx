@@ -12,10 +12,12 @@
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarRange, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { useMemo, useState } from "react";
 import { addDayKeys, mondayIndex, monthBounds, monthLabel, monthOf, shiftMonth, WEEKDAY_HEADERS, weekDays } from "../../lib/attendance-calendar";
 import { cellFor, presenceOn, rollupPerson, rollupTeam, type Cell, type CellKind, type Lateness } from "../../lib/attendance-rollup";
+import { teamAttendanceCsv } from "../../lib/attendance-export";
+import { downloadText } from "../../lib/csv-export";
 import { STATUS_META, type StatusKey } from "../../lib/attendance-status";
 import { dayLoads, leaveCellTitle, portionOn, teamMatrix } from "../../lib/leave-ui";
 import { cn } from "../../lib/utils";
@@ -148,6 +150,15 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                 { value: "month", label: "Month" }
               ]}
             />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading || matrix.rows.length === 0}
+              onClick={() => downloadText(`team-attendance-${from}_${to}.csv`, teamAttendanceCsv(days, matrix.rows, cells, rollups))}
+            >
+              <Download className="mr-1 h-4 w-4" aria-hidden="true" />
+              Export CSV
+            </Button>
             <div className="flex items-center gap-1">
               <Button variant="outline" size="icon" aria-label={`Previous ${span}`} onClick={() => step(-1)}>
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
