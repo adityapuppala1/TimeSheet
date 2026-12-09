@@ -53,15 +53,37 @@ export const TOOL_SOURCES: Record<string, Source> = {
   ai_quality: { label: "AI overview", to: "/app/ai" }
 };
 
-/** The distinct screens an answer drew on, in the order the tools ran. Empty when none applies. */
-export function sourcesFor(calls: ReadonlyArray<{ tool: string }>): Source[] {
+interface SourceReference {
+  kind: string;
+  id: string;
+  key: string;
+  title: string;
+}
+
+/** search_documents cites individual records, so its sources are the ticket or article itself. */
+const MAX_DOC_SOURCES = 5;
+function referenceSource(ref: SourceReference): Source | null {
+  if (ref.kind === "ticket") return { label: ref.key, to: `/app/tickets?open=${encodeURIComponent(ref.id)}` };
+  if (ref.kind === "help") return { label: ref.title, to: `/app/help#${encodeURIComponent(ref.id)}` };
+  return null;
+}
+
+/** The distinct screens (or, for search_documents, records) an answer drew on, in the order the
+ *  tools ran. Empty when none applies. */
+export function sourcesFor(calls: ReadonlyArray<{ tool: string; references?: ReadonlyArray<SourceReference> }>): Source[] {
   const seen = new Set<string>();
   const out: Source[] = [];
-  for (const call of calls) {
-    const source = TOOL_SOURCES[call.tool];
-    if (!source || seen.has(source.to)) continue;
+  const push = (source: Source | null | undefined) => {
+    if (!source || seen.has(source.to)) return;
     seen.add(source.to);
     out.push(source);
+  };
+  for (const call of calls) {
+    if (call.tool === "search_documents") {
+      for (const ref of (call.references ?? []).slice(0, MAX_DOC_SOURCES)) push(referenceSource(ref));
+      continue;
+    }
+    push(TOOL_SOURCES[call.tool]);
   }
   return out;
 }

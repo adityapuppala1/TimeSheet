@@ -23,6 +23,7 @@ import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { forgetMfaPolicy } from "../services/mfa.service.js";
 import { audit } from "../services/audit.service.js";
+import { purgeDocIndex } from "../services/ai-doc-index.service.js";
 import { describeAutonomyCatalogue, setCapabilityLevel } from "../services/ai-autonomy.service.js";
 import {
   assertFaceEntitlement,
@@ -488,6 +489,7 @@ export const aiSettingsSchema = z.object({
       planBreakdownEnabled: z.boolean().optional(),
       requirementsStudioEnabled: z.boolean().optional(),
       openUiEnabled: z.boolean().optional(),
+      documentSearchEnabled: z.boolean().optional(),
       aiAutoFailoverEnabled: z.boolean().optional(),
       duplicateDetectionEnabled: z.boolean().optional(),
       writingAssistantEnabled: z.boolean().optional(),
@@ -549,6 +551,8 @@ settingsRouter.patch("/ai", requireSuperAdmin, validate(aiSettingsSchema), async
     update: data,
     create: { id: "global", ...data }
   });
+  // Switching document search (or AI) off empties the index, so nothing indexed while off-then-on is stale.
+  if (rest.documentSearchEnabled === false || rest.aiEnabled === false) await purgeDocIndex();
   await audit(req.user!.id, "settings.ai_updated", "GlobalAISettings", "global", { ...req.body, apiKey: undefined });
   // Deliberately destructured-and-discarded: the idiomatic way to strip one field from an object
   // without hand-listing every other one. sonarjs doesn't recognize the underscore convention this

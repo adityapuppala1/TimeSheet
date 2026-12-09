@@ -14,6 +14,24 @@ describe("sourcesFor", () => {
     expect(sourcesFor([])).toEqual([]);
     expect(sourcesFor([{ tool: "ci_runs" }])).toEqual([]);
   });
+  it("links search_documents sources to the ticket or help article itself", () => {
+    const s = sourcesFor([
+      {
+        tool: "search_documents",
+        references: [
+          { kind: "ticket", id: "t 1", key: "APO-1", title: "SSO loop" },
+          { kind: "help", id: "ask-ai", key: "Help", title: "Ask AI" },
+          { kind: "ticket", id: "t 1", key: "APO-1", title: "SSO loop" }
+        ]
+      },
+      { tool: "search_tickets" }
+    ]);
+    expect(s).toEqual([
+      { label: "APO-1", to: "/app/tickets?open=t%201" },
+      { label: "Ask AI", to: "/app/help#ask-ai" },
+      { label: "Tickets", to: "/app/tickets" }
+    ]);
+  });
   it("only links /app routes", () => {
     for (const s of Object.values(TOOL_SOURCES)) expect(s.to.startsWith("/app/")).toBe(true);
   });
