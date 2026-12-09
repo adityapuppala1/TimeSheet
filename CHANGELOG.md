@@ -20,6 +20,21 @@ number, on purpose — an installation must never render history for a version t
   person is told in-app, and their leave or day history shows who did it, when and why. Admins,
   managers and employees get 403.
 
+### 🤖 Ask AI follows the conversation
+
+- **Follow-ups that work.** "What about last week?", "and for Ravi?" and "show his tickets" now
+  reuse what the previous questions looked up: the person, project, dates and filters. Only the
+  lookups are remembered, never the numbers, so every figure is fetched again. Memory covers the
+  last six questions, with a size limit.
+- **Asks which one instead of guessing.** When a name matches two people (or projects, tickets,
+  sprints), the answer is a short question with the choices as buttons. A new `find_entity` lookup
+  finds people, projects, tickets and sprints by name, and only those your own list screens show.
+- **Knows the page you are on.** The sparkle panel on an open ticket shows an "Asking about: This
+  ticket" chip you can remove. The server checks your access to that ticket before using it and
+  ignores it if you could not open it.
+- **Knows your day.** Each question carries today's date in your time zone, your work week and
+  your team, outside the cached part of the prompt, so prompt caching still works.
+
 ## 7.2.0 — Attendance UX and an Ask AI that shows its work — 2026-12-09
 
 ### ✨ Attendance, easier to read

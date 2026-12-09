@@ -98,8 +98,25 @@ export const FOLLOW_UPS: Record<string, FollowUp[]> = {
   goal_trend: [{ text: "Which goals are behind?" }]
 };
 
-/** Up to three one-tap follow-ups for the tools an answer used, restricted to tools this person can use. */
-export function followUpsFor(calls: ReadonlyArray<{ tool: string }>, allowed: ReadonlySet<string>, max = 3): string[] {
+/** The choices of a clarify reply ("Which Ravi?"), recorded by the server as a pseudo tool call
+ *  named "clarify" whose detail is a JSON array of strings. Empty when the answer asked nothing. */
+export function clarifyChoices(calls: ReadonlyArray<{ tool: string; detail?: string }>): string[] {
+  const call = calls.find((c) => c.tool === "clarify");
+  if (!call?.detail) return [];
+  try {
+    const parsed: unknown = JSON.parse(call.detail);
+    return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === "string" && c.trim().length > 0).slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Up to three one-tap follow-ups for the tools an answer used, restricted to tools this person can use.
+ *  A clarify reply's choices win outright: the answer IS a question, and its choices are the only
+ *  sensible next messages. */
+export function followUpsFor(calls: ReadonlyArray<{ tool: string; detail?: string }>, allowed: ReadonlySet<string>, max = 3): string[] {
+  const choices = clarifyChoices(calls);
+  if (choices.length > 0) return choices;
   const out: string[] = [];
   for (const call of calls) {
     for (const item of FOLLOW_UPS[call.tool] ?? []) {

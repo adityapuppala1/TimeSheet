@@ -6140,6 +6140,12 @@ export interface MyMonthRollup {
 
 /** One question-and-answer on the Ask AI page. Meta figures are stored at answer time, so the
  *  history keeps saying what each answer actually cost even after the workspace's model changes. */
+/** The record a person is looking at, as Ask AI's page context. */
+export interface AskPageContext {
+  kind: "project" | "sprint" | "ticket" | "person";
+  id: string;
+}
+
 export interface AiAskExchangeRow {
   id: string;
   prompt: string;
@@ -6184,7 +6190,9 @@ export interface AiChatCapabilities {
 }
 
 export const askAiApi = {
-  ask: async (prompt: string, options?: { readOnly?: boolean; answerStyle?: import("@timesheet/shared").AiAnswerStyle }) => (await api.post<AiAskExchangeRow>("/ai-chat/ask", { prompt, ...options })).data,
+  /** `pageContext` is the record on screen; the server re-checks access and drops it silently if
+   *  the person could not open it. */
+  ask: async (prompt: string, options?: { readOnly?: boolean; answerStyle?: import("@timesheet/shared").AiAnswerStyle; pageContext?: AskPageContext | null }) => (await api.post<AiAskExchangeRow>("/ai-chat/ask", { prompt, ...options })).data,
   /** What this person's assistant can actually do — the same filter the prompt is built through. */
   capabilities: async () => (await api.get<AiChatCapabilities>("/ai-chat/capabilities")).data,
   history: async (limit = 50) => (await api.get<AiAskExchangeRow[]>("/ai-chat/history", { params: { limit } })).data,

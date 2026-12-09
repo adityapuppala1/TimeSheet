@@ -127,6 +127,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Press the sparkle button. The suggested questions adapt to the page you are viewing.",
       "Choose a suggestion or ask in plain language; press Enter to send, or Shift Enter for a new line.",
       "Read the answer in the side panel while the current page remains in place.",
+      "With a ticket open, an \"Asking about: This ticket\" chip sits above the box, so \"this\" and \"here\" mean that ticket. Remove it with its × to ask without it.",
       "Choose Open full Ask AI history when you need previous answers, charts, feedback or the complete capability list."
     ],
     notes: "The copilot uses the same permission-filtered tools as Ask AI. It can only read data your role may already see.",
@@ -995,10 +996,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Ask \"what is waiting for me to approve?\" for your timesheet queue, leave inbox, attendance corrections and overtime claims; \"how is my team doing?\" for your direct reports' status today, pending entries and hours this week.",
       "Ask \"when is the next holiday?\" for your own holiday calendar, and \"any unread notifications?\" for your bell (titles and dates only, never the message body).",
       "Planning questions follow the screens' own access: \"how is the current sprint going?\" (anyone who can see tickets, sprints on — goal, committed vs done, carry-over and the burndown), \"which projects are over budget?\" (the reports permission — the Portfolio page's budget, burn and forecast, never a rate or salary), \"who is overloaded next week?\" (resource managers — the Workload board) and \"how has this goal progressed?\" (goals on — its recorded check-ins).",
-      "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer."
+      "For charts, ask for a trend: \"tickets per month as a chart\", \"change requests raised vs closed by month\", \"my hours per month\", or (with the reports permission) \"hours by project this month as a chart\". Every figure in a chart comes from a lookup made for that question — a chart is never drawn from an earlier answer.",
+      "Follow-ups work: after \"how many hours did Ravi log this week?\" you can ask \"what about last week?\", \"and for Asha?\" or \"show his tickets\". It remembers what your last few questions looked up (who, which project, which dates), never their numbers, so every figure is fetched again.",
+      "If a name matches more than one person, project, ticket or sprint you can see, it asks which one and offers the choices as buttons. It only finds what your own list screens show you.",
+      "Opened from the sparkle button on a ticket, the question carries an \"Asking about: This ticket\" chip, so \"is this blocked?\" means that ticket. Remove the chip with its × to ask without it. The page is checked against your access first; if you could not open it, it is ignored."
     ],
     notes: "It answers only about this product and workspace — no web search, no outside knowledge. Off-topic questions get a polite fixed refusal.",
-    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal"]
+    keywords: ["ask ai", "assistant", "chat", "question", "slash", "capabilities", "chart", "attendance", "approvals", "my team", "trend", "holidays", "notifications", "sprint", "budget", "workload", "goal", "follow-up", "context", "which one"]
   },
   {
     id: "rich-ask-ai",
