@@ -10,6 +10,8 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 7.4.0 — Undoing an approval always needs a reason; Ask AI knows more pages — 2026-12-10
+
 ### 🔒 Undoing an approval always needs a reason
 
 - **Admins give a reason too.** An admin cancelling someone else's leave
