@@ -4642,7 +4642,12 @@ export function looksLikeHowTo(prompt: string): boolean {
  * or a trend. A false positive costs one extra call; a false negative is today's behaviour.
  */
 // Round C: live, "who is overloaded next week?" drew a chart with no tool call; nothing here matched.
-const DATA_HINT = /\b(attendance|leave|overtime|absent|present|late|punch|punched|chart|graph|trend|breakdown|overloaded|workload|budgets?|burndown|holidays?|notifications?)\b/i;
+const DATA_WORDS = new Set([
+  'attendance', 'leave', 'overtime', 'absent', 'present', 'late', 'punch', 'punched', 'chart', 'graph',
+  'trend', 'breakdown', 'overloaded', 'workload', 'budget', 'budgets', 'burndown', 'holiday', 'holidays',
+  'notification', 'notifications',
+]);
+const DATA_HINT = { test: (s: string) => (s.toLowerCase().match(/[a-z]+/g) ?? []).some((w) => DATA_WORDS.has(w)) };
 const FIGURE_HINT = /\b(how many|how much|count|totals?|waiting|pending|approve|approvals?|my team|direct reports?)\b/i;
 const SMALL_TALK = /^\s*(hi|hello|hey|thanks|thank you|ok|okay|cool|great|good (morning|afternoon|evening))\b[\s!.?]*$/i;
 
