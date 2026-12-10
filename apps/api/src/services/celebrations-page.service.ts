@@ -8,7 +8,7 @@
  *
  * THE NOTE. Written once per person per occasion (userId + kind + the day it falls on) and stored,
  * so everyone sees the same words. Lazily, on a page load: the first request inserts the row with a
- * 90-second lease (`lockedUntil`) and writes it; a concurrent request finds the row and shows
+ * 5-minute lease (`lockedUntil`) and writes it; a concurrent request finds the row and shows
  * "pending" instead of writing a second one; an expired lease (a crashed writer) is taken over with
  * a compare-and-set. With AI on, the model call runs after the response (the page polls); with AI
  * off, over budget or failing, a hand-written template is stored straight away.
@@ -33,7 +33,9 @@ import { dispatchNotification } from "./notify.service.js";
 
 type Actor = { id: string; role: string };
 
-const LEASE_MS = 90_000;
+/** Longer than one model call's timeout times the providers callChat may fall through, so a slow
+ *  but healthy writer is never taken over mid-call. writeNote is first-writer-wins regardless. */
+export const LEASE_MS = 5 * 60_000;
 /** Notes started per request. The rest stay pending and the page's poll starts the next batch. */
 const MAX_WRITES_PER_REQUEST = 6;
 const MODERATOR_ROLES = new Set(["ADMIN", "SUPER_ADMIN"]);
@@ -93,7 +95,9 @@ export async function writeNote(rowId: string, item: CelebrationItem, actorId: s
   }
   copy ??= templateCopy(item.kind, firstName, item.years, random);
   try {
-    await prisma.celebrationMessage.update({ where: { id: rowId }, data: { short: copy.short, special: copy.special, source, model, lockedUntil: null } });
+    // First writer wins: a writer whose lease expired and was taken over cannot overwrite the note
+    // someone else has already stored, so everyone keeps seeing the same words.
+    await prisma.celebrationMessage.updateMany({ where: { id: rowId, short: null }, data: { short: copy.short, special: copy.special, source, model, lockedUntil: null } });
   } catch (error) {
     console.error("[celebrations] could not store a note:", (error as Error).message);
   }
@@ -220,15 +224,13 @@ const kindSchema = z.enum(["BIRTHDAY", "ANNIVERSARY"]);
 export const occasionQuery = z.object({ userId: z.string().min(1).max(64), kind: kindSchema, date: isoDay }).strict();
 export const wishBody = z.object({ userId: z.string().min(1).max(64), kind: kindSchema, date: isoDay, body: z.string().max(2000) }).strict();
 
-/** Control characters, zero-width marks and bidi overrides (which can disguise text), by code point. */
-function invisible(cp: number): boolean {
-  if (cp === 10) return false; // newline is kept
-  return cp < 32 || cp === 127 || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069);
-}
+/** Control (Cc), format (Cf: zero-width marks, bidi overrides that can disguise text) and line or
+ *  paragraph separator (Zl, Zp) characters. */
+const HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
-/** Plain text: control characters dropped (newlines kept, at most two in a row), trimmed. */
+/** Plain text: every HIDDEN_CHAR dropped except the newline (at most two in a row kept), trimmed. */
 export function cleanWish(text: string): string {
-  const kept = [...text.replace(/\r\n?/g, "\n")].filter((ch) => !invisible(ch.codePointAt(0) ?? 0)).join("");
+  const kept = [...text.replace(/\r\n?/g, "\n")].filter((ch) => ch === "\n" || !HIDDEN_CHAR.test(ch)).join("");
   return kept.replace(/\n{3,}/g, "\n\n").trim();
 }
 
@@ -273,7 +275,7 @@ export async function listWishes(actor: Actor, q: z.infer<typeof occasionQuery>,
       createdAt: r.createdAt.toISOString(),
       author: { id: r.author.id, name: r.author.name, avatarUrl: r.author.avatarUrl ?? null },
       mine: r.authorId === actor.id,
-      canDelete: r.authorId === actor.id || moderator
+      canDelete: r.authorId === actor.id || item.userId === actor.id || moderator
     }))
   };
 }
@@ -302,30 +304,37 @@ export async function postWish(actor: Actor, input: z.infer<typeof wishBody>, no
 }
 
 /**
- * Author: their own. ADMIN / SUPER_ADMIN: any (moderation). Works while the feature is switched off,
- * so an admin can still clean up after turning it off. Someone else's wish is 403 if the actor can
- * see the person and 404 otherwise.
+ * Author: their own. The celebrant: any wish on their own wall. ADMIN / SUPER_ADMIN: any
+ * (moderation). Works while the feature is switched off, so an admin can still clean up after
+ * turning it off. Anyone else: 403 if they can see the person, 404 otherwise.
  */
 export async function deleteWish(actor: Actor, wishId: string) {
   const wish = await prisma.celebrationWish.findUnique({ where: { id: wishId }, select: { id: true, authorId: true, celebrantId: true, kind: true, date: true } });
   if (!wish) throw new AppError(404, "Wish not found.");
   const isAuthor = wish.authorId === actor.id;
+  const isCelebrant = wish.celebrantId === actor.id;
   const moderator = MODERATOR_ROLES.has(actor.role);
-  if (!isAuthor && !moderator) {
+  if (!isAuthor && !isCelebrant && !moderator) {
     const visible = await prisma.user.findFirst({ where: { AND: [visibleWhere(actor), { id: wish.celebrantId }] }, select: { id: true } });
-    throw visible ? new AppError(403, "Only the author or an admin can delete a wish.") : new AppError(404, "Wish not found.");
+    throw visible ? new AppError(403, "Only the author, the person celebrating or an admin can delete a wish.") : new AppError(404, "Wish not found.");
   }
   await prisma.celebrationWish.delete({ where: { id: wish.id } });
-  await audit(actor.id, isAuthor ? "celebration.wish_deleted" : "celebration.wish_moderated", "CelebrationWish", wish.id, {
+  await audit(actor.id, deleteAction(isAuthor, isCelebrant), "CelebrationWish", wish.id, {
     celebrantId: wish.celebrantId,
     authorId: wish.authorId,
     kind: wish.kind,
     date: dayKey(wish.date),
-    moderated: !isAuthor
+    moderated: !isAuthor && !isCelebrant
   });
   const date = dayKey(wish.date);
   await notifyCelebrant(wish.celebrantId, wish.kind, date, true).catch(() => undefined);
   return { ok: true };
+}
+
+/** Pure: which audit action a delete is. The author's own delete wins over the other two. */
+export function deleteAction(isAuthor: boolean, isCelebrant: boolean): string {
+  if (isAuthor) return "celebration.wish_deleted";
+  return isCelebrant ? "celebration.wish_removed_by_celebrant" : "celebration.wish_moderated";
 }
 
 /** Pure: the notification's words for `count` wishes. */
@@ -338,17 +347,26 @@ export function wishDigestText(kind: CelebrationKind, count: number): { title: s
 /**
  * ONE in-app row per occasion, keyed by its link: created on the first wish, its count updated after
  * that (and after a delete). In-app only — `celebration.wishes` has no email leg in SETTINGS_FIELD.
+ *
+ * Two first wishes at the same moment can both find no row and both create one, so after a create
+ * the duplicates are removed: every writer keeps the OLDEST row (createdAt, then id), so concurrent
+ * writers agree on which one survives. A new wish marks the row unread and unhandled again, so the
+ * person sees that more arrived; a delete only corrects the count.
  */
 async function notifyCelebrant(celebrantId: string, kind: CelebrationKind, date: string, onlyUpdate = false) {
   const link = `/app/celebrations?occasion=${kind.toLowerCase()}-${date}`;
+  const where = { userId: celebrantId, category: "celebration.wishes", link };
+  const oldestFirst = [{ createdAt: "asc" as const }, { id: "asc" as const }];
   const count = await prisma.celebrationWish.count({ where: { celebrantId, kind, date: dayDate(date) } });
   const text = wishDigestText(kind, count);
-  const existing = await prisma.notification.findFirst({ where: { userId: celebrantId, category: "celebration.wishes", link }, select: { id: true } });
+  const existing = await prisma.notification.findFirst({ where, orderBy: oldestFirst, select: { id: true } });
   if (existing) {
-    if (count === 0) await prisma.notification.delete({ where: { id: existing.id } });
-    else await prisma.notification.update({ where: { id: existing.id }, data: { body: text.body } });
+    if (count === 0) await prisma.notification.deleteMany({ where });
+    else await prisma.notification.update({ where: { id: existing.id }, data: { body: text.body, ...(onlyUpdate ? {} : { readAt: null, handledAt: null }) } });
     return;
   }
   if (onlyUpdate || count === 0) return;
   await dispatchNotification({ userId: celebrantId, category: "celebration.wishes", title: text.title, body: text.body, link });
+  const rows = await prisma.notification.findMany({ where, orderBy: oldestFirst, select: { id: true } });
+  if (rows.length > 1) await prisma.notification.deleteMany({ where: { id: { in: rows.slice(1).map((r) => r.id) } } });
 }

@@ -34,7 +34,10 @@ const base = { status: "ACTIVE", deletedAt: null, isAgent: false, celebrationsOp
 let users: Row[] = [];
 let wishes: Array<{ id: string; celebrantId: string; kind: string; date: Date; authorId: string; body: string; createdAt: Date }> = [];
 let messages: Array<{ id: string; userId: string; kind: string; date: Date; short: string | null; special: string | null; source: string | null; model: string | null; lockedUntil: Date | null }> = [];
-let notifications: Array<{ id: string; userId: string; category: string; link: string; title: string; body: string }> = [];
+let notifications: Array<{ id: string; userId: string; category: string; link: string; title: string; body: string; readAt?: Date | null; handledAt?: Date | null }> = [];
+type NoteWhere = { userId?: string; category?: string; link?: string; id?: { in: string[] } };
+const noteMatches = (n: (typeof notifications)[number], w: NoteWhere) =>
+  w.id ? w.id.in.includes(n.id) : n.userId === w.userId && n.category === w.category && n.link === w.link;
 let seq = 0;
 const uniqueErr = () => Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
 
@@ -54,9 +57,12 @@ const prismaMock = {
       return { id: row.id };
     }),
     update: vi.fn(async (a: { where: { id: string }; data: Row }) => Object.assign(messages.find((m) => m.id === a.where.id)!, a.data)),
-    updateMany: vi.fn(async (a: { where: { id: string }; data: Row }) => {
-      const now = (a.where as unknown as { OR: Array<{ lockedUntil?: { lt: Date } }> }).OR[1].lockedUntil!.lt;
-      const row = messages.find((m) => m.id === a.where.id && m.short === null && (!m.lockedUntil || m.lockedUntil < now));
+    // Two shapes: the lease takeover (short null AND lease expired) and writeNote (short null only).
+    // Honours exactly the filters it is given, so dropping `short: null` from the service shows up.
+    updateMany: vi.fn(async (a: { where: { id: string; short?: null; OR?: Array<{ lockedUntil?: { lt: Date } }> }; data: Row }) => {
+      const now = a.where.OR?.[1].lockedUntil!.lt;
+      const shortOk = (m: { short: string | null }) => !("short" in a.where) || m.short === null;
+      const row = messages.find((m) => m.id === a.where.id && shortOk(m) && (!now || !m.lockedUntil || m.lockedUntil < now));
       if (!row) return { count: 0 };
       Object.assign(row, a.data);
       return { count: 1 };
@@ -91,10 +97,12 @@ const prismaMock = {
     count: vi.fn(async (a: { where: { celebrantId: string; kind: string; date: Date } }) => wishes.filter((w) => w.celebrantId === a.where.celebrantId && w.kind === a.where.kind && w.date.getTime() === a.where.date.getTime()).length)
   },
   notification: {
-    findFirst: vi.fn(async (a: { where: { userId: string; category: string; link: string } }) => notifications.find((n) => n.userId === a.where.userId && n.category === a.where.category && n.link === a.where.link) ?? null),
-    update: vi.fn(async (a: { where: { id: string }; data: { body: string } }) => Object.assign(notifications.find((n) => n.id === a.where.id)!, a.data)),
-    delete: vi.fn(async (a: { where: { id: string } }) => {
-      notifications = notifications.filter((n) => n.id !== a.where.id);
+    // Rows are kept in creation order, so "oldest first" is array order.
+    findFirst: vi.fn(async (a: { where: NoteWhere }) => notifications.find((n) => noteMatches(n, a.where)) ?? null),
+    findMany: vi.fn(async (a: { where: NoteWhere }) => notifications.filter((n) => noteMatches(n, a.where))),
+    update: vi.fn(async (a: { where: { id: string }; data: Row }) => Object.assign(notifications.find((n) => n.id === a.where.id)!, a.data)),
+    deleteMany: vi.fn(async (a: { where: NoteWhere }) => {
+      notifications = notifications.filter((n) => !noteMatches(n, a.where));
     })
   }
 };
@@ -327,15 +335,14 @@ describe("the wishes wall", () => {
     await expect(page.postWish(mgr, { userId: "ben", kind: "ANNIVERSARY", date: "2026-12-11", body: "congrats" }, NOW)).resolves.toHaveProperty("id");
   });
 
-  it("the person reads their own wall; delete is the author's, or an admin's (moderation), audited", async () => {
+  it("the person reads their own wall; delete is the author's, the celebrant's or an admin's (moderation), audited", async () => {
     const { id } = await page.postWish(mgr, { ...occasion, body: "Hi Asha" }, NOW);
     const wall = await page.listWishes(emp, occasion, NOW);
-    expect(wall.wishes).toEqual([expect.objectContaining({ id, body: "Hi Asha", mine: false, canDelete: false })]);
+    expect(wall.wishes).toEqual([expect.objectContaining({ id, body: "Hi Asha", mine: false, canDelete: true })]);
     expect(wall.canWish).toBe(false);
 
-    // The celebrant can see the wish but is not its author: 403. Someone who cannot see the person: 404.
+    // Someone who cannot see the person: 404, whatever their role below admin.
     users.push({ ...base, id: "out", name: "Out Sider", managerId: "zzz" });
-    await expect(page.deleteWish(emp, id)).rejects.toMatchObject({ statusCode: 403 });
     await expect(page.deleteWish({ id: "out", role: "EMPLOYEE" }, id)).rejects.toMatchObject({ statusCode: 404 });
     await expect(page.deleteWish({ id: "out", role: "MANAGER" }, id)).rejects.toMatchObject({ statusCode: 404 });
 
@@ -360,5 +367,56 @@ describe("the wishes wall", () => {
     await expect(page.listWishes(mgr, occasion, NOW)).rejects.toMatchObject({ statusCode: 404 });
     await expect(page.postWish(admin, { ...occasion, body: "Hi" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
     await expect(page.deleteWish(mgr, id)).resolves.toEqual({ ok: true });
+  });
+});
+
+describe("security review follow-ups", () => {
+  const occasion = { userId: "emp", kind: "BIRTHDAY" as const, date: "2026-12-09" };
+
+  it("the lease outlasts a model call that falls through providers, and the first writer wins", async () => {
+    expect(page.LEASE_MS).toBeGreaterThanOrEqual(5 * 60_000);
+    messages.push({ id: "won", userId: "emp", kind: "BIRTHDAY", date: d("2026-12-09"), short: "First words", special: "First words, longer.", source: "AI", model: "m", lockedUntil: null });
+    // A writer whose lease expired and was taken over finishes late: it must not overwrite.
+    await page.writeNote("won", { userId: "emp", name: "Asha Rao", avatarUrl: null, kind: "BIRTHDAY", monthDay: "12-09", date: "2026-12-09" }, "mgr", false);
+    expect(messages[0]).toMatchObject({ short: "First words", source: "AI" });
+  });
+
+  it("two first wishes at once leave ONE notification (the oldest), and a new wish marks it unread again", async () => {
+    // The race: the second writer's lookup happens before the first writer's row exists.
+    prismaMock.notification.findFirst.mockImplementationOnce(async () => null);
+    notifications.push({ id: "n-first", userId: "emp", category: "celebration.wishes", link: "/app/celebrations?occasion=birthday-2026-12-09", title: "t", body: "b" });
+    await page.postWish(mgr, { ...occasion, body: "Hi" }, NOW);
+    expect(notifications.map((n) => n.id)).toEqual(["n-first"]);
+
+    notifications[0].readAt = new Date();
+    notifications[0].handledAt = new Date();
+    await page.postWish(admin, { ...occasion, body: "Hello" }, NOW);
+    expect(notifications[0]).toMatchObject({ readAt: null, handledAt: null, body: "2 colleagues have sent you wishes. Open Celebrations to read them." });
+
+    // A delete only corrects the count; it does not resurface the row.
+    notifications[0].readAt = new Date();
+    await page.deleteWish(admin, wishes[1].id);
+    expect(notifications[0].readAt).toBeInstanceOf(Date);
+    expect(notifications[0].body).toContain("1 colleague has");
+  });
+
+  it("strips every control, format and separator character, keeping newlines", () => {
+    const ch = (...cps: number[]) => String.fromCodePoint(...cps);
+    // BEL, tab, soft hyphen (Cf), zero-width space, word joiner, RTL override, line and paragraph separators.
+    const dirty = `a${ch(0x07)}b${ch(0x09)}c${ch(0xad)}d${ch(0x200b)}e${ch(0x2060)}f${ch(0x202e)}g${ch(0x2028)}h${ch(0x2029)}i${ch(0xfeff)}\nj`;
+    expect(page.cleanWish(dirty)).toBe("abcdefghi\nj");
+    expect(page.cleanWish(`  ${ch(0x200b)}  `)).toBe("");
+  });
+
+  it("the person celebrating may remove any wish on their own wall, audited as such", async () => {
+    const { id } = await page.postWish(mgr, { ...occasion, body: "Hi Asha" }, NOW);
+    const wall = await page.listWishes(emp, occasion, NOW);
+    expect(wall.wishes[0]).toMatchObject({ mine: false, canDelete: true });
+    await page.deleteWish(emp, id);
+    expect(wishes).toHaveLength(0);
+    expect(auditFn).toHaveBeenLastCalledWith("emp", "celebration.wish_removed_by_celebrant", "CelebrationWish", id, expect.objectContaining({ moderated: false, authorId: "mgr" }));
+    // Still nobody else's: a colleague who can see Asha but wrote nothing cannot remove a wish on her wall.
+    const again = await page.postWish(admin, { ...occasion, body: "Hello" }, NOW);
+    await expect(page.deleteWish({ id: "mgr", role: "MANAGER" }, again.id)).rejects.toMatchObject({ statusCode: 403 });
   });
 });

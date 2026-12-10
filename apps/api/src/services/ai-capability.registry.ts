@@ -530,6 +530,10 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     // runs unattended by design (the first page load of the day writes it).
     maxLevel: "AUTONOMOUS",
     ceilingReason: null,
+    // false on the same terms as face_review_summary, which puts a person's full name in its prompt:
+    // a workspace member's display name is not text authored outside the workspace. Here it is also
+    // cut to the first name and to letters only (celebration-messages.ts#safeFirstName) before it is
+    // sent, and the answer is checked in code (no age, no year) before it is stored.
     actsOnUntrustedInput: false,
     tools: []
   },
