@@ -517,6 +517,27 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     tools: []
   },
 
+  // ── Celebrations (V28).
+  {
+    id: "celebration_messages",
+    title: "Celebration messages",
+    description:
+      "Writes the birthday and work-anniversary messages on the Celebrations page, once per occasion. It is given a first name, the occasion and years of service, never a birth date or an age; with AI off, hand-written templates are used.",
+    // Gated by celebrationsEnabled (GlobalAttendanceSettings) plus the AI master switch and budget,
+    // not by a GlobalAISettings column.
+    featureToggle: null,
+    // AUTONOMOUS on the digests' terms: it writes a greeting, changes no record, sends nothing, and
+    // runs unattended by design (the first page load of the day writes it).
+    maxLevel: "AUTONOMOUS",
+    ceilingReason: null,
+    // false on the same terms as face_review_summary, which puts a person's full name in its prompt:
+    // a workspace member's display name is not text authored outside the workspace. Here it is also
+    // cut to the first name and to letters only (celebration-messages.ts#safeFirstName) before it is
+    // sent, and the answer is checked in code (no age, no year) before it is stored.
+    actsOnUntrustedInput: false,
+    tools: []
+  },
+
   // ── Operations diagnostics.
   {
     id: "email_failure_triage",

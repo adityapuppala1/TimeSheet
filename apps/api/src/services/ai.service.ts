@@ -3829,6 +3829,48 @@ export async function generateAttendanceInsights(params: {
   return parseAttendanceInsightLines(result.text ?? "");
 }
 
+/* ------------------------------- Celebration messages ------------------------------------ */
+
+/**
+ * V28 Celebrations page: one short wish and one longer message for one person's birthday or work
+ * anniversary. The ONLY inputs are a first name (already reduced to letters by
+ * celebration-messages.ts#safeFirstName), the occasion and a tone line; for an anniversary the
+ * occasion carries the years of service. Never a date of birth, a birth year or an age — the caller
+ * does not have them in scope (tests/unit/celebrations-page.test.ts proves the prompt).
+ *
+ * Gated by the master switch, the budget and the plan ceiling (preflight). The workspace switch
+ * that matters is celebrationsEnabled, which the caller checks. Callers treat a throw as "use a
+ * hand-written template this time" — never as an error for the user.
+ */
+export async function generateCelebrationMessage(params: {
+  firstName: string;
+  occasion: string;
+  tone: string;
+  kind: "BIRTHDAY" | "ANNIVERSARY";
+  years?: number;
+  userId?: string;
+}): Promise<{ text: string; model: string }> {
+  const { settings } = await preflight(null);
+  const p = await resolvePrompt("celebration_messages", { firstName: params.firstName, occasion: params.occasion, tone: params.tone });
+  const model = economyModelFor(settings);
+  const startedAt = Date.now();
+  const result = await callChat(settings, { feature: "celebration_messages", model, tier: "economy", maxTokens: 300, prompt: p.text });
+  await logAIUsage({
+    feature: "celebration_messages",
+    // No name in the captured params: kind and years are all a replay needs.
+    params: { kind: params.kind, years: params.years ?? null },
+    model: result.model,
+    provider: result.provider,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId,
+    promptVersionId: p.promptVersionId,
+    promptFallbackReason: p.fallbackReason
+  });
+  return { text: result.text ?? "", model: result.model };
+}
+
 /* ------------------------------- Face review summary ------------------------------------- */
 
 const FaceReviewSummarySchema = z.object({

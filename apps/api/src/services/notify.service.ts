@@ -135,7 +135,11 @@ export type NotificationCategory =
   /** In-app ONLY, to the super admins: somebody's first SSO sign-in created their account
    *  ("just-in-time" provisioning — auth.service.ts#provisionSsoUser). It was silent until now, and
    *  the people who can undo it should hear about it; news, not something to wait on, so no email. */
-  | "sso.user_provisioned";
+  | "sso.user_provisioned"
+  /** V28, in-app ONLY: colleagues sent this person wishes on their birthday or work anniversary. ONE
+   *  row per occasion, updated with the count as more arrive (celebrations.service.ts#notifyCelebrant),
+   *  so a popular birthday is one line in the bell, never an inbox flood. */
+  | "celebration.wishes";
 
 interface EmailPayload {
   templateKey: string;
@@ -210,6 +214,7 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "workflow.attention": null,
   "join.requested": null,
   "sso.user_provisioned": null,
+  "celebration.wishes": null,
   "workflow.approval": "emailWorkflowApproval",
   "goal.digest": "emailGoalDigest",
   "change.submitted": "emailChangeSubmitted",

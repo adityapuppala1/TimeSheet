@@ -451,6 +451,32 @@ Write each suggestion on its own line as: - Short title: one-sentence suggestion
 Respond with ONLY those lines.`
 });
 
+SPECS.push({
+  feature: "celebration_messages",
+  label: "Celebration messages",
+  description:
+    "Writes the short wish and the longer message shown on the Celebrations page for one person's birthday or work anniversary. It gets a first name, the occasion and a tone, never a birth date or an age.",
+  placeholders: [
+    { name: "firstName", description: "The person's first name (letters only).", sample: "Asha" },
+    { name: "occasion", description: "The occasion in words; an anniversary includes the years of service.", sample: "work anniversary: 5 years with the company" },
+    { name: "tone", description: "The tone the app picked for this occasion (welcome, milestone, legacy or a birthday).", sample: "a milestone: proud and celebratory" }
+  ],
+  required: ["firstName", "occasion"],
+  // "Never mention age" is enforced again in code (celebration-messages.ts#acceptable): an edited
+  // prompt that drops the rule still cannot put an age on the page.
+  defaultTemplate: `Write a warm workplace message for {{firstName}}'s {{occasion}}.
+Tone: {{tone}}.
+
+Rules:
+- Friendly, sincere and inclusive; suitable for every colleague to read.
+- Never mention age, a birth year, or how old anyone is. Do not invent facts about their work or life.
+- No emoji, no hashtags, no quotation marks.
+
+Reply with exactly two lines:
+SHORT: one sentence of at most 15 words.
+MESSAGE: two or three sentences.`
+});
+
 const SPEC_BY_FEATURE = new Map(SPECS.map((s) => [s.feature, s]));
 
 export function listPromptSpecs(): PromptSpec[] {

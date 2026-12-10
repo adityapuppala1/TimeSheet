@@ -10,6 +10,27 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### 🎉 Celebrations page
+
+- **A page for birthdays and work anniversaries** under Team → Celebrations (or **See all** on the This week
+  strip). **Today** shows a large card for anyone celebrating, with their message; when nobody is, **Next up** says
+  who is next and in how many days. **This week** shows a card per person that turns over to show the full message
+  and the wishes, and **Coming up** lists the next 30 days by week. Tabs filter by birthdays or work anniversaries.
+  Hidden while birthdays and anniversaries are switched off.
+- **One message per celebration, the same for everyone.** Written once and stored: by AI when it is on (from a first
+  name, the occasion and years of service only, never a birth date or an age), otherwise from hand-written templates.
+  The tone follows the years: a welcome at one year, a milestone at five, a legacy from ten. A birthday message that
+  mentions an age is thrown away and a template is used.
+- **Open to the whole workspace.** Everyone now sees everyone's birthdays and work anniversaries, on the page and on
+  the This week strip, whatever their role or team (it used to follow the team view: your reports, or everyone for
+  admins). Day and month only as before; people who opted out, deactivated accounts and AI teammates are never shown.
+- **Wishes wall.** Anyone may send a colleague one wish of up to 280 characters during the week of the celebration
+  (not to themselves). The person gets one notification in the bell, never an email, marked unread again when more
+  wishes arrive. Authors can delete their own wishes, the person celebrating can remove any on their wall, and admins
+  can delete any; every delete is recorded in the audit log.
+- **Motion that respects your settings.** Cards rise in one after another and lift on hover, today's card gets one
+  burst of confetti and a slow gradient ring, and all of it is switched off when your device asks for reduced motion.
+
 ## 7.4.1 — Users page fix and fresher product screenshots — 2026-12-10
 
 ### 🐛 Fixes

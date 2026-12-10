@@ -3573,14 +3573,41 @@ location, and `siteLabel` = the kiosk's site name: a kiosk punch satisfies `requ
 Off by default (`celebrationsEnabled` in `PUT /api/attendance/admin/settings`, and attendance or leave on).
 
 - `GET /api/attendance/celebrations` → `{ enabled, from, to, items: [{ userId, name, avatarUrl, kind: "BIRTHDAY" |
-  "ANNIVERSARY", monthDay: "MM-DD", date, years? }] }` for Monday to Sunday of this week. People: the team view's
-  scope (everyone for unrestricted roles, direct reports for managers) plus yourself; opted-out people are left out.
+  "ANNIVERSARY", monthDay: "MM-DD", date, years? }] }` for Monday to Sunday of this week. People: since V28, the
+  whole workspace for every role: every counted person (active, not deleted, not an AI agent) who has not opted out.
   Never a year of birth; `years` only on anniversaries of at least one year. `{ enabled: false, items: [] }` while off.
 - `GET /api/attendance/celebrations/me` → `{ enabled, dateOfBirth, joinDate, celebrationsOptOut }` (your own full
   date). `PUT` the same path with `{ dateOfBirth?: "YYYY-MM-DD" | null, celebrationsOptOut?: boolean }`.
 - `PATCH /api/users/:id` accepts `joinDate` (USERS_MANAGE) and `dateOfBirth` (SUPER_ADMIN only, `403` otherwise).
   `GET /api/users/:id/celebrations` → `{ joinDate, celebrationsOptOut }`, plus `dateOfBirth` for a super admin.
 - No other response carries `dateOfBirth`: the tenant Prisma client omits it unless a query selects it.
+
+#### Celebrations page and wishes (V28)
+
+Same switch, same people and the same privacy rules as the strip above (everyone counted in the workspace, opted-out
+people left out, day and month only).
+
+- `GET /api/attendance/celebrations?range=upcoming` → `{ enabled, today, weekFrom, weekTo, from, to, items }`, from
+  Monday of this week through today + 30 days. Each item is a strip item plus `section` (`"TODAY" | "THIS_WEEK" |
+  "COMING_UP"`), `isMe`, `message` (`{ short, special, source: "AI" | "TEMPLATE" } | null`), `messagePending`,
+  `wishCount`, `canWish` and `hasWished`. Notes exist for today and this week only. Each is written once per person
+  per occasion and stored (`CelebrationMessage`), so everyone sees the same words: with AI on, by the model after the
+  response (`messagePending: true`; poll), from a first name, the occasion and years of service only, never a birth
+  date or an age; with AI off, over budget or failing, from hand-written templates. A 90-second lease stops two loads
+  writing the same note. Without `range` the response is unchanged (this week, for the strip).
+- `GET /api/attendance/celebrations/wishes?userId=&kind=BIRTHDAY|ANNIVERSARY&date=YYYY-MM-DD` →
+  `{ occasion: { userId, name, kind, date, years? }, canWish, wishes: [{ id, body, createdAt, author: { id, name,
+  avatarUrl }, mine, canDelete }] }`. `404` unless the person is counted in the workspace (active, not deleted, not an
+  agent), has not opted out and the occasion really falls on `date`.
+- `POST /api/attendance/celebrations/wishes` `{ userId, kind, date, body }` → `201 { id }`. Plain text, 1 to 280
+  characters after control, format and separator characters are removed (newlines kept). `403` for yourself, `404` as above, `422` outside the week of the
+  occasion or for a bad length, `409` for a second wish from the same author. 10 per minute per person. Audit-logged
+  (`celebration.wish_posted`, without the text). The person gets one in-app notification per occasion
+  (category `celebration.wishes`, no email), updated with the count and marked unread again when a wish arrives.
+- `DELETE /api/attendance/celebrations/wishes/:id` → `{ ok: true }` for the author (`celebration.wish_deleted`), the
+  person celebrating (`celebration.wish_removed_by_celebrant`), or ADMIN and SUPER_ADMIN (moderation,
+  `celebration.wish_moderated`). Anyone else: `403`, or `404` if the person is no longer shown.
+  Works while the feature is switched off.
 
 #### Comp-off, approval cover, calendar feed and payroll (7.0.0)
 

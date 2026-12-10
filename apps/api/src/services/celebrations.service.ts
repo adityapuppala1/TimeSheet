@@ -5,8 +5,9 @@
  *   - Day and month only. Never the year of birth, never an age. An anniversary shows its years
  *     of service only when they are 1 or more (a joining day this week is not an anniversary).
  *   - People who opted out (User.celebrationsOptOut) are left out.
- *   - Visibility is the team view's: an unrestricted role sees everyone counted, a manager their
- *     direct reports; everyone also sees themselves. Nobody else.
+ *   - Visibility (V28, a product decision): the whole workspace. Every counted person (active, not
+ *     deleted, not an AI agent: COUNTED_PEOPLE) sees every other counted person who has not opted
+ *     out, whatever their role. Deactivated, deleted and agent accounts are never shown.
  *   - The birth year: the tenant client omits User.dateOfBirth unless a query names it. Only
  *     getMyCelebrationProfile (the person) and adminCelebrationFields (super admins) return it.
  *   - A 29 February birthday falls on 28 February in a common year.
@@ -18,7 +19,6 @@ import { AppError } from "../middleware/error.js";
 import { audit } from "./audit.service.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
-import { peopleWhere, teamScopeFor } from "./attendance-team.service.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
@@ -80,19 +80,52 @@ export async function isCelebrationsOn(): Promise<boolean> {
   return Boolean((await getAttendanceSettings())?.celebrationsEnabled);
 }
 
-/** The strip for `actor`: { enabled:false } while off, so the web hides it without an error. */
-export async function listCelebrations(actor: { id: string; role: string }, now = new Date()) {
+/**
+ * Who `actor` may see on the strip and the Celebrations page: everyone counted in the workspace
+ * (V28: celebrations are open to the whole workspace, not scoped like the team view). The actor is
+ * kept in the signature so every caller still states whose view it is, and so a future scope has
+ * one place to land. Opt-outs are filtered by the callers.
+ */
+export function visibleWhere(_actor: { id: string; role: string }) {
+  return { ...COUNTED_PEOPLE };
+}
+
+/** V28: how far "Coming up" reaches past today. */
+export const UPCOMING_DAYS = 30;
+
+export type CelebrationRange = "week" | "upcoming";
+
+/** Pure: the window a range covers. "upcoming" = this week (Monday) through today + 30 days. */
+export function rangeFor(today: string, range: CelebrationRange): { from: string; to: string; weekFrom: string; weekTo: string } {
+  const week = weekOf(today);
+  if (range === "week") return { from: week.from, to: week.to, weekFrom: week.from, weekTo: week.to };
+  const horizon = addDaysKey(today, UPCOMING_DAYS);
+  return { from: week.from, to: horizon > week.to ? horizon : week.to, weekFrom: week.from, weekTo: week.to };
+}
+
+export type CelebrationSection = "TODAY" | "THIS_WEEK" | "COMING_UP";
+
+/** Pure: which part of the page an occasion belongs to. */
+export function sectionFor(date: string, today: string, weekTo: string): CelebrationSection {
+  if (date === today) return "TODAY";
+  return date <= weekTo ? "THIS_WEEK" : "COMING_UP";
+}
+
+/**
+ * The strip (`range` "week", Monday to Sunday) or the Celebrations page's window ("upcoming", this
+ * week through the next 30 days). { enabled:false } while off, so the web hides it without an error.
+ */
+export async function listCelebrations(actor: { id: string; role: string }, now = new Date(), range: CelebrationRange = "week") {
   if (!(await isCelebrationsOn())) return { enabled: false as const, from: null, to: null, items: [] as CelebrationItem[] };
-  const { from, to } = weekOf(todayKeyFor(now, null, serverTimezone));
-  const scope = teamScopeFor(actor.role);
-  const where = scope ? { OR: [peopleWhere(scope, actor.id), { id: actor.id }] } : { ...COUNTED_PEOPLE, id: actor.id };
+  const today = todayKeyFor(now, null, serverTimezone);
+  const { from, to, weekFrom, weekTo } = rangeFor(today, range);
   const people = await prisma.user.findMany({
-    where: { AND: [where, { celebrationsOptOut: false }, { OR: [{ dateOfBirth: { not: null } }, { joinDate: { not: null } }] }] },
+    where: { AND: [visibleWhere(actor), { celebrationsOptOut: false }, { OR: [{ dateOfBirth: { not: null } }, { joinDate: { not: null } }] }] },
     // dateOfBirth is read here to find the day; only "MM-DD" ever leaves this function.
     select: { id: true, name: true, avatarUrl: true, dateOfBirth: true, joinDate: true, celebrationsOptOut: true },
     take: 5000
   });
-  return { enabled: true as const, from, to, items: celebrationsInRange(people, from, to) };
+  return { enabled: true as const, from, to, today, weekFrom, weekTo, items: celebrationsInRange(people, from, to) };
 }
 
 /* ------------------------------------------------------------------ *

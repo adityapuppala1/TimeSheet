@@ -45,7 +45,8 @@ import {
   TrendingUp,
   Users,
   Users2,
-  Workflow
+  Workflow,
+  PartyPopper
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
@@ -67,6 +68,7 @@ import { brandingApi, brandingLogoUrl, fileUrl, projectApi } from "../services/a
 import { useMediaQuery } from "../lib/use-media-query";
 import { attendanceApi, MY_TODAY_QUERY_KEY, regularizationApi } from "../services/attendance-api";
 import { LEAVE_STATUS_KEY, leaveApi } from "../services/leave-api";
+import { CELEBRATIONS_WEEK_KEY, celebrationsApi } from "./attendance/Celebrations";
 
 /**
  * Section headings group the nav so 15 items don't read as one undifferentiated list.
@@ -110,6 +112,8 @@ export interface NavItem {
   attendance?: boolean;
   /** V17 UI v2: shown only while leave is on (toggle AND plan) — GET /api/leave/status. */
   leave?: boolean;
+  /** V28: shown only while birthdays & anniversaries are on — the strip's own GET /attendance/celebrations. */
+  celebrations?: boolean;
 }
 
 /** Exported so the product tour builds its itinerary from the SAME list and the SAME visibility
@@ -175,6 +179,7 @@ export const nav: NavItem[] = [
     icon: Users2,
     section: "Team"
   },
+  { to: "/app/celebrations", label: "Celebrations", icon: PartyPopper, section: "Team", celebrations: true },
 
   { to: "/app/dashboards", label: "Custom Dashboards", icon: LayoutDashboard, section: "Analytics", feature: "planning" },
   { to: "/app/reports", label: "Reports", icon: BarChart3, permission: permissions.REPORTS_VIEW, section: "Analytics" },
@@ -211,9 +216,11 @@ export function isVisible(
   user?: { role: string; permissions: string[] },
   features?: PlanningEffective,
   attendanceOn = false,
-  leaveOn = false
+  leaveOn = false,
+  celebrationsOn = false
 ): boolean {
   if (item.attendance && !attendanceOn) return false;
+  if (item.celebrations && !celebrationsOn) return false;
   if (item.leave && !leaveOn) return false;
   if (item.role && user?.role !== item.role) return false;
   if (item.permission && !user?.permissions.includes(item.permission)) return false;
@@ -235,6 +242,14 @@ function useAttendanceOn(): boolean {
     retry: false
   });
   return Boolean(today.data?.enabled);
+}
+
+/** V28: whether birthdays & anniversaries are on. Shares the Dashboard strip's cache entry, and asks
+ *  only while attendance or leave is on (the feature needs one of them). Never 403s. */
+function useCelebrationsOn(attendanceOn: boolean, leaveOn: boolean): boolean {
+  const user = useAuthStore((s) => s.user);
+  const week = useQuery({ queryKey: CELEBRATIONS_WEEK_KEY, queryFn: celebrationsApi.week, enabled: Boolean(user) && (attendanceOn || leaveOn), staleTime: 10 * 60_000, retry: false });
+  return (attendanceOn || leaveOn) && Boolean(week.data?.enabled);
 }
 
 /** Whether leave is on for this workspace (toggle AND plan). Never 403s, so it is safe on every load. */
@@ -653,7 +668,8 @@ export function Sidebar() {
   const { features } = usePlanningFeatures();
   const attendanceOn = useAttendanceOn();
   const leaveOn = useLeaveOn();
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn));
+  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
+  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn));
   const avatarSrc = fileUrl(user?.avatarUrl);
   // Defaults to expanded — the responsive e2e suite (and first-time users) must find every link
   // visible with no interaction; slim is an opt-in the browser remembers.
@@ -770,7 +786,8 @@ export function MobileDrawerNav({ open, onOpenChange }: { open: boolean; onOpenC
   const { features } = usePlanningFeatures();
   const attendanceOn = useAttendanceOn();
   const leaveOn = useLeaveOn();
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn));
+  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
+  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -792,7 +809,8 @@ export function MobileNav() {
   const { features } = usePlanningFeatures();
   const attendanceOn = useAttendanceOn();
   const leaveOn = useLeaveOn();
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn)).slice(0, 5);
+  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
+  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn)).slice(0, 5);
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-background/95 px-1 py-1.5 shadow-soft backdrop-blur-xl lg:hidden">
       {visible.map((item) => (

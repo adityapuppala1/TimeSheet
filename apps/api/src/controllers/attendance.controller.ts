@@ -12,6 +12,8 @@
 import { optInHoliday, optOutHoliday } from "../services/holiday-opt-in.service.js";
 import { Router } from "express";
 import { getMyCelebrationProfile, listCelebrations, myCelebrationsBody, updateMyCelebrationProfile } from "../services/celebrations.service.js";
+import { deleteWish, getCelebrationsPage, listWishes, occasionQuery, postWish, wishBody } from "../services/celebrations-page.service.js";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -67,12 +69,32 @@ export const attendanceRouter = Router();
 
 const actorOf = (req: { user?: { id: string; role: string } }) => ({ id: req.user!.id, role: req.user!.role });
 const regIdParam = (req: { params: Record<string, unknown> }) => z.string().min(1).max(64).parse(String(req.params.id));
+/** V28: wishes per author. One per occasion is the database's rule; this only stops a burst. */
+const wishRateLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: true, keyGenerator: (req) => `wish:${req.user?.id ?? "anon"}` });
 
 /* ----------------------------- Regularisation (7.0.0) ----------------------------- */
 
 // 7.0.0 birthday / work-anniversary strip (celebrations.service.ts). Reads answer { enabled:false } while off.
+// V28: ?range=upcoming is the Celebrations page (this week + the next 30 days, notes, wish counts).
 attendanceRouter.get("/celebrations", requireAuth, async (req, res) => {
-  res.json(await listCelebrations({ id: req.user!.id, role: req.user!.role }));
+  if (req.query.range === "upcoming") {
+    res.json(await getCelebrationsPage(actorOf(req)));
+    return;
+  }
+  res.json(await listCelebrations(actorOf(req)));
+});
+
+// V28 wishes wall (celebrations-page.service.ts). Every route re-checks the person is in your scope.
+attendanceRouter.get("/celebrations/wishes", requireAuth, validate(z.object({ query: occasionQuery })), async (req, res) => {
+  res.json(await listWishes(actorOf(req), occasionQuery.parse(req.query)));
+});
+
+attendanceRouter.post("/celebrations/wishes", requireAuth, wishRateLimit, validate(z.object({ body: wishBody })), async (req, res) => {
+  res.status(201).json(await postWish(actorOf(req), wishBody.parse(req.body)));
+});
+
+attendanceRouter.delete("/celebrations/wishes/:id", requireAuth, async (req, res) => {
+  res.json(await deleteWish(actorOf(req), regIdParam(req)));
 });
 
 attendanceRouter.get("/celebrations/me", requireAuth, async (req, res) => {
