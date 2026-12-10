@@ -80,19 +80,48 @@ export async function isCelebrationsOn(): Promise<boolean> {
   return Boolean((await getAttendanceSettings())?.celebrationsEnabled);
 }
 
-/** The strip for `actor`: { enabled:false } while off, so the web hides it without an error. */
-export async function listCelebrations(actor: { id: string; role: string }, now = new Date()) {
-  if (!(await isCelebrationsOn())) return { enabled: false as const, from: null, to: null, items: [] as CelebrationItem[] };
-  const { from, to } = weekOf(todayKeyFor(now, null, serverTimezone));
+/** Who `actor` may see on the strip and the Celebrations page: the team view's scope plus themselves. */
+export function visibleWhere(actor: { id: string; role: string }) {
   const scope = teamScopeFor(actor.role);
-  const where = scope ? { OR: [peopleWhere(scope, actor.id), { id: actor.id }] } : { ...COUNTED_PEOPLE, id: actor.id };
+  return scope ? { OR: [peopleWhere(scope, actor.id), { id: actor.id }] } : { ...COUNTED_PEOPLE, id: actor.id };
+}
+
+/** V28: how far "Coming up" reaches past today. */
+export const UPCOMING_DAYS = 30;
+
+export type CelebrationRange = "week" | "upcoming";
+
+/** Pure: the window a range covers. "upcoming" = this week (Monday) through today + 30 days. */
+export function rangeFor(today: string, range: CelebrationRange): { from: string; to: string; weekFrom: string; weekTo: string } {
+  const week = weekOf(today);
+  if (range === "week") return { from: week.from, to: week.to, weekFrom: week.from, weekTo: week.to };
+  const horizon = addDaysKey(today, UPCOMING_DAYS);
+  return { from: week.from, to: horizon > week.to ? horizon : week.to, weekFrom: week.from, weekTo: week.to };
+}
+
+export type CelebrationSection = "TODAY" | "THIS_WEEK" | "COMING_UP";
+
+/** Pure: which part of the page an occasion belongs to. */
+export function sectionFor(date: string, today: string, weekTo: string): CelebrationSection {
+  if (date === today) return "TODAY";
+  return date <= weekTo ? "THIS_WEEK" : "COMING_UP";
+}
+
+/**
+ * The strip (`range` "week", Monday to Sunday) or the Celebrations page's window ("upcoming", this
+ * week through the next 30 days). { enabled:false } while off, so the web hides it without an error.
+ */
+export async function listCelebrations(actor: { id: string; role: string }, now = new Date(), range: CelebrationRange = "week") {
+  if (!(await isCelebrationsOn())) return { enabled: false as const, from: null, to: null, items: [] as CelebrationItem[] };
+  const today = todayKeyFor(now, null, serverTimezone);
+  const { from, to, weekFrom, weekTo } = rangeFor(today, range);
   const people = await prisma.user.findMany({
-    where: { AND: [where, { celebrationsOptOut: false }, { OR: [{ dateOfBirth: { not: null } }, { joinDate: { not: null } }] }] },
+    where: { AND: [visibleWhere(actor), { celebrationsOptOut: false }, { OR: [{ dateOfBirth: { not: null } }, { joinDate: { not: null } }] }] },
     // dateOfBirth is read here to find the day; only "MM-DD" ever leaves this function.
     select: { id: true, name: true, avatarUrl: true, dateOfBirth: true, joinDate: true, celebrationsOptOut: true },
     take: 5000
   });
-  return { enabled: true as const, from, to, items: celebrationsInRange(people, from, to) };
+  return { enabled: true as const, from, to, today, weekFrom, weekTo, items: celebrationsInRange(people, from, to) };
 }
 
 /* ------------------------------------------------------------------ *

@@ -258,6 +258,9 @@ describe("the ceilings themselves", () => {
     expect(autonomous).toEqual(
       [
         "bug_pattern_digest",
+        // celebration_messages JOINED (V28): it writes a birthday or anniversary greeting from a first
+        // name and years of service, changes no record and sends nothing.
+        "celebration_messages",
         // change_conflict_brief JOINED on the same terms: the conflicts are found by comparing dates
         // — arithmetic with one right answer — and it only reads which of them matters. It moves
         // nothing and reschedules nothing, so there is nothing here for autonomy to break.
