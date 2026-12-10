@@ -399,6 +399,10 @@ model User {
   overtimeClaims                   OvertimeClaim[]
   leaveRequests                    LeaveRequest[]
   leaveLedger                      LeaveBalanceLedger[]
+  /// V28 Celebrations page. Cascade with the person, like the rest of their personal data.
+  celebrationMessages              CelebrationMessage[]
+  celebrationWishesReceived        CelebrationWish[]                 @relation("CelebrationWishCelebrant")
+  celebrationWishesWritten         CelebrationWish[]                 @relation("CelebrationWishAuthor")
 
   createdAt            DateTime                    @default(now())
   updatedAt            DateTime                    @updatedAt
@@ -7022,4 +7026,51 @@ model AiDocChunk {
   @@index([sourceType, sourceId])
   @@index([projectId])
   @@fulltext([text])
+}
+
+// V28 Celebrations page (services/celebrations.service.ts, services/celebration-messages.ts).
+
+enum CelebrationKind {
+  BIRTHDAY
+  ANNIVERSARY
+}
+
+/// The note shown on one person's occasion, written ONCE (by the AI, or from a hand-written template
+/// when AI is off or fails) so everyone sees the same words. `date` is the day the occasion falls on
+/// this year — never a birth date. A row with `short` NULL is being written: `lockedUntil` is the
+/// short lease that stops two page loads generating it twice; an expired lease may be taken over.
+model CelebrationMessage {
+  id          String          @id @default(uuid())
+  userId      String
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind        CelebrationKind
+  date        DateTime        @db.Date
+  short       String?         @db.VarChar(200)
+  special     String?         @db.Text
+  /// AI | TEMPLATE
+  source      String?         @db.VarChar(16)
+  model       String?         @db.VarChar(120)
+  lockedUntil DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([userId, kind, date])
+}
+
+/// A colleague's short wish on one occasion (celebrant + kind + the day it falls on). One per author
+/// per occasion; plain text, 1 to 280 characters. The author may delete their own; an admin may
+/// delete any (audit-logged).
+model CelebrationWish {
+  id          String          @id @default(uuid())
+  celebrantId String
+  celebrant   User            @relation("CelebrationWishCelebrant", fields: [celebrantId], references: [id], onDelete: Cascade)
+  kind        CelebrationKind
+  date        DateTime        @db.Date
+  authorId    String
+  author      User            @relation("CelebrationWishAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body        String          @db.VarChar(280)
+  createdAt   DateTime        @default(now())
+
+  @@unique([celebrantId, kind, date, authorId])
+  @@index([authorId])
 }
