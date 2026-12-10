@@ -74,7 +74,7 @@ export function CelebrationsPage() {
 
   return (
     <div className="grid min-w-0 gap-6">
-      <PageHeader title="Celebrations" description="Birthdays and work anniversaries for the people you can see. Day and month only, never a year or an age." icon={PartyPopper} />
+      <PageHeader title="Celebrations" description="Birthdays and work anniversaries across the workspace. Day and month only, never a year or an age." icon={PartyPopper} />
       <QueryState query={query} what="celebrations" loading={<PageSkeleton />}>
         {(data) =>
           data.enabled ? (

@@ -2,7 +2,7 @@
  * V28 Celebrations page (/app/celebrations): today's hero, this week, the next 30 days, one stored
  * note per occasion, and the wishes wall. Built on celebrations.service.ts and held to its rules:
  *
- *   - Same people: the team view's scope plus yourself (visibleWhere), opted-out people left out.
+ *   - Same people: everyone counted in the workspace (visibleWhere), opted-out people left out.
  *   - Same privacy: day and month only, never a birth year or an age. The model is given a first
  *     name, the occasion and the years of service (anniversaries) — see celebration-messages.ts.
  *
@@ -235,9 +235,10 @@ export function cleanWish(text: string): string {
 }
 
 /**
- * The occasion, if `actor` may see the person and it is a real one: the person is in the actor's
- * scope, has not opted out, and their birthday or anniversary falls on `date`. Anything else is
- * the same 404, so the answer says nothing about people outside the actor's scope.
+ * The occasion, if `actor` may see the person and it is a real one: the person is counted in the
+ * workspace (active, not deleted, not an agent), has not opted out, and their birthday or
+ * anniversary falls on `date`. Anything else is the same 404, so the answer says nothing about
+ * opted-out, deactivated or unknown people.
  */
 async function resolveOccasion(actor: Actor, celebrantId: string, kind: CelebrationKind, date: string) {
   if (!(await isCelebrationsOn())) throw new AppError(404, "Celebrations are switched off.");

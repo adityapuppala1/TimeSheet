@@ -618,8 +618,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "A super admin switches it on under Workspace Settings → Attendance & Leave → Birthdays & anniversaries. Admins set each person's join date on People → Edit.",
       "On your Profile, add your birthday under Birthday and work anniversary and press Save birthday.",
-      "To stay out of the strip, switch off Show me in the This week strip.",
-      "The Dashboard and the Team leave calendar show a This week strip for the people you can see in the team view."
+      "To stay out of the strip, switch off Show me in Celebrations and the This week strip.",
+      "The Dashboard and the Team leave calendar show a This week strip with everyone in your workspace who has a day this week."
     ],
     notes:
       "Off by default. Only the day and month are shown, never the year or an age. Anniversaries show years of service from the first year. Only you and super admins can see your birth year.",
@@ -640,7 +640,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Coming up lists the next 30 days, grouped by week. Use the All, Birthdays and Work anniversaries tabs to filter."
     ],
     notes:
-      "You see the same people as the This week strip: your team if you manage one, everyone if you are an admin, and always yourself. Wishes are open during the week of the celebration, you cannot wish yourself, and people who opted out are not shown. Each message is written once (by AI when it is on, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email. Admins can delete any wish, and deletions are recorded in the audit log.",
+      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Each message is written once (by AI when it is on, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
     keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"]
   },
   {

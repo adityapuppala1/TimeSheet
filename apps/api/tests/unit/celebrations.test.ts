@@ -71,16 +71,18 @@ describe("listCelebrations", () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it("uses the team view's scope: a manager sees their reports and themselves; an employee only themselves", async () => {
+  it("V28: is open to the whole workspace — every role gets every counted, non-opted-out person", async () => {
     await svc.listCelebrations({ id: "mgr", role: "MANAGER" }, NOW);
-    const managerWhere = JSON.stringify((findMany.mock.calls[0][0] as { where: unknown }).where);
-    expect(managerWhere).toContain('"managerId":"mgr"');
-    expect(managerWhere).toContain('"id":"mgr"');
-    expect(managerWhere).toContain('"celebrationsOptOut":false');
     await svc.listCelebrations({ id: "emp", role: "EMPLOYEE" }, NOW);
-    const employeeWhere = JSON.stringify((findMany.mock.calls[1][0] as { where: unknown }).where);
-    expect(employeeWhere).toContain('"id":"emp"');
-    expect(employeeWhere).not.toContain("managerId");
+    for (const call of findMany.mock.calls) {
+      const where = JSON.stringify((call[0] as { where: unknown }).where);
+      expect(where).toContain('"celebrationsOptOut":false');
+      expect(where).toContain('"isAgent":false');
+      expect(where).toContain('"deletedAt":null');
+      expect(where).toContain('"status":{"not":"INACTIVE"}');
+      expect(where).not.toContain("managerId");
+      expect(where).not.toMatch(/"id":"(mgr|emp)"/);
+    }
   });
 });
 

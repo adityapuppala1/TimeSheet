@@ -157,7 +157,7 @@ export function CelebrationsProfileCard() {
     <Card>
       <CardHeader>
         <CardTitle>Birthday and work anniversary</CardTitle>
-        <CardDescription>Colleagues who can see your team see the day and month only — never the year or your age.</CardDescription>
+        <CardDescription>Everyone in your workspace sees the day and month only — never the year or your age.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
         <div className="grid gap-1.5 sm:max-w-xs">
@@ -168,7 +168,7 @@ export function CelebrationsProfileCard() {
         <p className="text-sm text-muted-foreground">Joined: {data.joinDate ? new Date(`${data.joinDate}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "not set (an administrator sets this)"}</p>
         <div className="flex items-center gap-3">
           <Switch id="celebrations-optout" checked={!data.celebrationsOptOut} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ celebrationsOptOut: !v })} />
-          <Label htmlFor="celebrations-optout">Show me in the “This week” strip ({data.celebrationsOptOut ? "Off" : "On"})</Label>
+          <Label htmlFor="celebrations-optout">Show me in Celebrations and the “This week” strip ({data.celebrationsOptOut ? "Off" : "On"})</Label>
         </div>
         <div>
           <Button disabled={save.isPending || dob === (data.dateOfBirth ?? "")} onClick={() => save.mutate({ dateOfBirth: dob || null })}>

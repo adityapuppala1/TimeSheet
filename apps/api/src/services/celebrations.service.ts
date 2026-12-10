@@ -5,8 +5,9 @@
  *   - Day and month only. Never the year of birth, never an age. An anniversary shows its years
  *     of service only when they are 1 or more (a joining day this week is not an anniversary).
  *   - People who opted out (User.celebrationsOptOut) are left out.
- *   - Visibility is the team view's: an unrestricted role sees everyone counted, a manager their
- *     direct reports; everyone also sees themselves. Nobody else.
+ *   - Visibility (V28, a product decision): the whole workspace. Every counted person (active, not
+ *     deleted, not an AI agent: COUNTED_PEOPLE) sees every other counted person who has not opted
+ *     out, whatever their role. Deactivated, deleted and agent accounts are never shown.
  *   - The birth year: the tenant client omits User.dateOfBirth unless a query names it. Only
  *     getMyCelebrationProfile (the person) and adminCelebrationFields (super admins) return it.
  *   - A 29 February birthday falls on 28 February in a common year.
@@ -18,7 +19,6 @@ import { AppError } from "../middleware/error.js";
 import { audit } from "./audit.service.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
-import { peopleWhere, teamScopeFor } from "./attendance-team.service.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
@@ -80,10 +80,14 @@ export async function isCelebrationsOn(): Promise<boolean> {
   return Boolean((await getAttendanceSettings())?.celebrationsEnabled);
 }
 
-/** Who `actor` may see on the strip and the Celebrations page: the team view's scope plus themselves. */
-export function visibleWhere(actor: { id: string; role: string }) {
-  const scope = teamScopeFor(actor.role);
-  return scope ? { OR: [peopleWhere(scope, actor.id), { id: actor.id }] } : { ...COUNTED_PEOPLE, id: actor.id };
+/**
+ * Who `actor` may see on the strip and the Celebrations page: everyone counted in the workspace
+ * (V28: celebrations are open to the whole workspace, not scoped like the team view). The actor is
+ * kept in the signature so every caller still states whose view it is, and so a future scope has
+ * one place to land. Opt-outs are filtered by the callers.
+ */
+export function visibleWhere(_actor: { id: string; role: string }) {
+  return { ...COUNTED_PEOPLE };
 }
 
 /** V28: how far "Coming up" reaches past today. */

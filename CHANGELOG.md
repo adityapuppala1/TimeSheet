@@ -21,9 +21,13 @@ number, on purpose — an installation must never render history for a version t
   name, the occasion and years of service only, never a birth date or an age), otherwise from hand-written templates.
   The tone follows the years: a welcome at one year, a milestone at five, a legacy from ten. A birthday message that
   mentions an age is thrown away and a template is used.
-- **Wishes wall.** Colleagues who can see the person may send one wish of up to 280 characters during the week of
-  the celebration. The person gets one notification in the bell, never an email. Authors can delete their own wishes;
-  admins can delete any, and that is recorded in the audit log.
+- **Open to the whole workspace.** Everyone now sees everyone's birthdays and work anniversaries, on the page and on
+  the This week strip, whatever their role or team (it used to follow the team view: your reports, or everyone for
+  admins). Day and month only as before; people who opted out, deactivated accounts and AI teammates are never shown.
+- **Wishes wall.** Anyone may send a colleague one wish of up to 280 characters during the week of the celebration
+  (not to themselves). The person gets one notification in the bell, never an email, marked unread again when more
+  wishes arrive. Authors can delete their own wishes, the person celebrating can remove any on their wall, and admins
+  can delete any; every delete is recorded in the audit log.
 - **Motion that respects your settings.** Cards rise in one after another and lift on hover, today's card gets one
   burst of confetti and a slow gradient ring, and all of it is switched off when your device asks for reduced motion.
 

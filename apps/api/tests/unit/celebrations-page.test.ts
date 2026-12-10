@@ -148,8 +148,10 @@ beforeEach(() => {
     { ...base, id: "emp", name: "Asha Rao", managerId: "mgr", dateOfBirth: d("1990-12-09") }, // birthday today
     { ...base, id: "ben", name: "Ben Lee", managerId: "mgr", joinDate: d("2021-12-11") }, // 5 years on Friday
     { ...base, id: "cal", name: "Cal Out", managerId: "mgr", dateOfBirth: d("1988-12-10"), celebrationsOptOut: true },
-    { ...base, id: "dee", name: "Dee Far", managerId: "other", dateOfBirth: d("1995-12-10") }, // not mgr's report
-    { ...base, id: "eve", name: "Eve Later", managerId: "mgr", dateOfBirth: d("1992-01-05") } // next year, coming up
+    { ...base, id: "dee", name: "Dee Gone", status: "INACTIVE", dateOfBirth: d("1995-12-10") }, // deactivated
+    { ...base, id: "del", name: "Del Deleted", deletedAt: new Date("2026-01-01T00:00:00Z"), dateOfBirth: d("1995-12-10") },
+    { ...base, id: "bot", name: "Bot Agent", isAgent: true, dateOfBirth: d("1995-12-10") }, // an AI teammate
+    { ...base, id: "eve", name: "Eve Later", managerId: "other", dateOfBirth: d("1992-01-05") } // another team, next year
   ];
   vi.clearAllMocks();
 });
@@ -191,22 +193,23 @@ describe("getCelebrationsPage", () => {
     expect(prismaMock.user.findMany).not.toHaveBeenCalled();
   });
 
-  it("a manager sees their reports (not opted-out ones, not other teams) across 30 days, with no year anywhere", async () => {
-    const res = await page.getCelebrationsPage(mgr, NOW);
-    expect(res.enabled).toBe(true);
-    const items = res.items;
-    expect(items.map((i) => `${i.userId}:${i.section}`)).toEqual(["emp:TODAY", "ben:THIS_WEEK", "eve:COMING_UP"]);
-    expect(items.find((i) => i.userId === "ben")).toMatchObject({ kind: "ANNIVERSARY", years: 5 });
-    const json = JSON.stringify(res);
-    expect(json).not.toMatch(/1990|1992|dateOfBirth/);
-    expect(json).not.toContain("Cal Out");
-    expect(json).not.toContain("Dee Far");
+  it("everyone sees all counted, non-opted-out people across 30 days, whatever their role or team, with no year anywhere", async () => {
+    for (const actor of [emp, mgr, admin, { id: "ben", role: "TEAM_LEAD" }]) {
+      const res = await page.getCelebrationsPage(actor, NOW);
+      expect(res.enabled).toBe(true);
+      expect(res.items.map((i) => `${i.userId}:${i.section}`), actor.id).toEqual(["emp:TODAY", "ben:THIS_WEEK", "eve:COMING_UP"]);
+      expect(res.items.find((i) => i.userId === "ben")).toMatchObject({ kind: "ANNIVERSARY", years: 5 });
+      const json = JSON.stringify(res);
+      expect(json).not.toMatch(/1990|1992|dateOfBirth/);
+      // Opted out, deactivated, deleted and agent accounts are never shown.
+      for (const hidden of ["Cal Out", "Dee Gone", "Del Deleted", "Bot Agent"]) expect(json).not.toContain(hidden);
+    }
   });
 
-  it("an employee sees only themselves, and cannot wish themselves", async () => {
+  it("an employee can wish a colleague but not themselves", async () => {
     const res = await page.getCelebrationsPage(emp, NOW);
-    expect(res.items.map((i) => i.userId)).toEqual(["emp"]);
-    expect(res.items[0]).toMatchObject({ isMe: true, canWish: false });
+    expect(res.items.find((i) => i.userId === "emp")).toMatchObject({ isMe: true, canWish: false });
+    expect(res.items.find((i) => i.userId === "ben")).toMatchObject({ isMe: false, canWish: true });
   });
 
   it("with AI off, stores a template once and shows it in the same response; a second load reuses it", async () => {
@@ -318,16 +321,22 @@ describe("the wishes wall", () => {
     expect(page.cleanWish("a‮b\n\n\n\nc")).toBe("ab\n\nc");
   });
 
-  it("refuses yourself, people outside your scope, opted-out people and days that are not the occasion", async () => {
+  it("refuses yourself, opted-out, deactivated, deleted, agent and unknown people, and days that are not the occasion", async () => {
     await expect(page.postWish(emp, { ...occasion, body: "me" }, NOW)).rejects.toMatchObject({ statusCode: 403 });
-    // IDOR: an employee cannot reach a colleague by id, and a manager cannot reach another team.
-    await expect(page.postWish(emp, { userId: "ben", kind: "ANNIVERSARY", date: "2026-12-11", body: "hi" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
-    await expect(page.postWish(mgr, { userId: "dee", kind: "BIRTHDAY", date: "2026-12-10", body: "hi" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
-    await expect(page.listWishes(mgr, { userId: "dee", kind: "BIRTHDAY", date: "2026-12-10" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
-    await expect(page.postWish(mgr, { userId: "cal", kind: "BIRTHDAY", date: "2026-12-10", body: "hi" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
+    // IDOR: an id is not enough. Each of these is the same 404, for every role, admins included.
+    for (const actor of [emp, mgr, admin]) {
+      for (const userId of ["cal", "dee", "del", "bot", "nobody"]) {
+        await expect(page.postWish(actor, { userId, kind: "BIRTHDAY", date: "2026-12-10", body: "hi" }, NOW), `${actor.id}->${userId}`).rejects.toMatchObject({ statusCode: 404 });
+        await expect(page.listWishes(actor, { userId, kind: "BIRTHDAY", date: "2026-12-10" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
+      }
+    }
+    // Wrong day, wrong kind.
     await expect(page.postWish(mgr, { ...occasion, date: "2026-12-08", body: "hi" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
     await expect(page.postWish(mgr, { userId: "ben", kind: "BIRTHDAY", date: "2026-12-11", body: "hi" }, NOW)).rejects.toMatchObject({ statusCode: 404 });
     expect(wishes).toHaveLength(0);
+    // Open to everyone: an employee wishes a colleague, a colleague on another team wishes them.
+    await expect(page.postWish(emp, { userId: "ben", kind: "ANNIVERSARY", date: "2026-12-11", body: "Congrats!" }, NOW)).resolves.toHaveProperty("id");
+    await expect(page.postWish({ id: "eve", role: "EMPLOYEE" }, { ...occasion, body: "Happy birthday" }, NOW)).resolves.toHaveProperty("id");
   });
 
   it("is open only during the week of the occasion", async () => {
@@ -341,10 +350,10 @@ describe("the wishes wall", () => {
     expect(wall.wishes).toEqual([expect.objectContaining({ id, body: "Hi Asha", mine: false, canDelete: true })]);
     expect(wall.canWish).toBe(false);
 
-    // Someone who cannot see the person: 404, whatever their role below admin.
+    // Everyone can see the person now, so someone else's wish is 403 for any non-admin bystander.
     users.push({ ...base, id: "out", name: "Out Sider", managerId: "zzz" });
-    await expect(page.deleteWish({ id: "out", role: "EMPLOYEE" }, id)).rejects.toMatchObject({ statusCode: 404 });
-    await expect(page.deleteWish({ id: "out", role: "MANAGER" }, id)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(page.deleteWish({ id: "out", role: "EMPLOYEE" }, id)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(page.deleteWish({ id: "out", role: "MANAGER" }, id)).rejects.toMatchObject({ statusCode: 403 });
 
     await page.deleteWish(admin, id);
     expect(wishes).toHaveLength(0);
