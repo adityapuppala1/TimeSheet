@@ -10,6 +10,22 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 7.4.1 — Users page fix and fresher product screenshots — 2026-12-10
+
+### 🐛 Fixes
+
+- **Users page no longer crashes after visiting Leave.** The profile leave summary and the leave
+  balances screen shared one query cache key with different data shapes, so whichever loaded second
+  broke ("filter is not a function"). The summary now has its own key.
+- **Settings → AI:** the document search embeddings model sits directly under the Ask AI document
+  search switch it belongs to.
+
+### 📸 Product screenshots
+
+- New landing, deck and export screenshots for the attendance Team calendar, the person dialog and
+  Ask AI; older shots recaptured with consistent anonymised project badges and no punch-in prompt.
+- New e2e coverage for an admin cancelling someone's approved leave with a reason.
+
 ## 7.4.0 — Undoing an approval always needs a reason; Ask AI knows more pages — 2026-12-10
 
 ### 🔒 Undoing an approval always needs a reason
