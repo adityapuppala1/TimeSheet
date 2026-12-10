@@ -1274,3 +1274,64 @@ html.theme-switching *::after {
 .status-cell { background-color: hsl(var(--s-soft) / var(--status-alpha)); color: hsl(var(--s)); border: 1px solid hsl(var(--s) / 0.22); }
 /* "Busy" team-leave day: a hatch (pattern) plus a label, so it never relies on colour alone. */
 .busy-hatch { background-image: repeating-linear-gradient(135deg, hsl(var(--status-late) / 0.28) 0 2px, transparent 2px 7px); }
+
+/* ─────────────────────────────── V28 Celebrations page ───────────────────────────────
+   pages/Celebrations.tsx. The ring is a conic gradient on a pseudo-element of an HTML box, turned
+   with `transform` — a compositor-only property, so a slow infinite turn costs no layout or style
+   recalc (the SVG-transform and background-position traps documented above do not apply). Every
+   piece of motion lives inside the no-preference block: under reduced motion the ring is still
+   there and still, cards do not lift, and the flip is an instant swap. */
+.celebration-ring {
+  position: relative;
+  isolation: isolate;
+  border-radius: 9999px;
+  padding: 4px;
+}
+.celebration-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: conic-gradient(hsl(var(--primary)), hsl(var(--accent)), hsl(var(--info)), hsl(var(--success)), hsl(var(--primary)));
+}
+
+/* The two faces share one grid cell, so the card is as tall as its taller face. */
+.celebration-flip {
+  perspective: 1200px;
+}
+.celebration-flip-inner {
+  display: grid;
+  transform-style: preserve-3d;
+}
+.celebration-flip-inner > .celebration-face {
+  grid-area: 1 / 1;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+.celebration-flip-inner > .celebration-back,
+.celebration-flip-inner[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+
+@keyframes celebration-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .celebration-ring::before {
+    animation: celebration-turn 14s linear infinite;
+  }
+  .celebration-lift {
+    transition: transform 180ms ease, box-shadow 200ms ease;
+  }
+  .celebration-lift:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 34px -18px hsl(var(--primary) / 0.45);
+  }
+  .celebration-flip-inner {
+    transition: transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+}

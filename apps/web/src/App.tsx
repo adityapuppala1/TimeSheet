@@ -77,6 +77,7 @@ const AIActivityLog = lazy(() => import("./pages/AIActivityLog").then((m) => ({ 
 const Insights = lazy(() => import("./pages/Insights").then((m) => ({ default: m.Insights })));
 const SecurityInsightsPage = lazy(() => import("./pages/SecurityInsights").then((m) => ({ default: m.SecurityInsightsPage })));
 const Team = lazy(() => import("./pages/Team").then((m) => ({ default: m.Team })));
+const CelebrationsPage = lazy(() => import("./pages/Celebrations").then((m) => ({ default: m.CelebrationsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
 const WorkspaceSettingsPage = lazy(() =>
   import("./pages/WorkspaceSettings").then((m) => ({ default: m.WorkspaceSettingsPage }))
@@ -247,6 +248,8 @@ const router = createBrowserRouter([
       // metrics and direct-reports roll-up only to an approver (see pages/Team.tsx). One page
       // rather than a second, employee-facing copy of the same chart.
       { path: "team", element: <PageShell><Team /></PageShell> },
+      // V28. Open to everyone; the page explains itself while the setting is off, and the API scopes every person.
+      { path: "celebrations", element: <PageShell><CelebrationsPage /></PageShell> },
       // V17 A5. Open to everyone: "My attendance" is your own days; the Team tab inside is shown to
       // managing roles and the API scopes every row (direct reports, or everyone for an admin).
       { path: "attendance", element: <PageShell><AttendancePage /></PageShell> },

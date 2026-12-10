@@ -123,7 +123,8 @@ const CATEGORY_PREFIXES: Array<[string, string]> = [
   ["goal.", "Goal"],
   ["security.", "Security"],
   ["join.", "Join request"],
-  ["sso.", "Single sign-on"]
+  ["sso.", "Single sign-on"],
+  ["celebration.", "Celebration"]
 ];
 
 const categoryLabel = (category?: string | null) => {

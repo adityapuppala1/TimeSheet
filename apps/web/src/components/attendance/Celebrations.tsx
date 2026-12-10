@@ -10,6 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cake, PartyPopper } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { runInBackground } from "../../lib/run-in-background";
 import { api } from "../../services/api";
 import { Button } from "../ui/button";
@@ -36,8 +37,60 @@ interface MyCelebrations {
   celebrationsOptOut: boolean;
 }
 
+export type CelebrationSection = "TODAY" | "THIS_WEEK" | "COMING_UP";
+
+/** V28 Celebrations page item (GET /attendance/celebrations?range=upcoming). */
+export interface CelebrationPageItem extends CelebrationItem {
+  section: CelebrationSection;
+  isMe: boolean;
+  message: { short: string; special: string; source: "AI" | "TEMPLATE" } | null;
+  messagePending: boolean;
+  wishCount: number;
+  canWish: boolean;
+  hasWished: boolean;
+}
+
+export interface CelebrationsPage {
+  enabled: boolean;
+  today?: string;
+  weekFrom?: string;
+  weekTo?: string;
+  from?: string;
+  to?: string;
+  items: CelebrationPageItem[];
+}
+
+export interface CelebrationWish {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: { id: string; name: string; avatarUrl: string | null };
+  mine: boolean;
+  canDelete: boolean;
+}
+
+export interface CelebrationWishes {
+  occasion: { userId: string; name: string; kind: CelebrationItem["kind"]; date: string; years?: number };
+  canWish: boolean;
+  wishes: CelebrationWish[];
+}
+
+export interface OccasionRef {
+  userId: string;
+  kind: CelebrationItem["kind"];
+  date: string;
+}
+
+export const CELEBRATIONS_WEEK_KEY = ["attendance", "celebrations"] as const;
+export const CELEBRATIONS_PAGE_KEY = ["attendance", "celebrations", "page"] as const;
+export const celebrationWishesKey = (o: OccasionRef) => ["attendance", "celebrations", "wishes", o.userId, o.kind, o.date] as const;
+
 export const celebrationsApi = {
   week: async () => (await api.get<{ enabled: boolean; from: string | null; to: string | null; items: CelebrationItem[] }>("/attendance/celebrations")).data,
+  page: async () => (await api.get<CelebrationsPage>("/attendance/celebrations", { params: { range: "upcoming" } })).data,
+  wishes: async (o: OccasionRef) => (await api.get<CelebrationWishes>("/attendance/celebrations/wishes", { params: o })).data,
+  postWish: async (body: OccasionRef & { body: string }) => (await api.post<{ id: string }>("/attendance/celebrations/wishes", body)).data,
+  deleteWish: async (id: string) => (await api.delete<{ ok: boolean }>(`/attendance/celebrations/wishes/${encodeURIComponent(id)}`)).data,
   mine: async () => (await api.get<MyCelebrations>("/attendance/celebrations/me")).data,
   saveMine: async (body: { dateOfBirth?: string | null; celebrationsOptOut?: boolean }) => (await api.put<MyCelebrations>("/attendance/celebrations/me", body)).data
 };
@@ -60,11 +113,16 @@ export function celebrationText(item: CelebrationItem): string {
 }
 
 export function CelebrationsStrip() {
-  const week = useQuery({ queryKey: ["attendance", "celebrations"], queryFn: celebrationsApi.week, staleTime: 10 * 60_000, retry: false });
+  const week = useQuery({ queryKey: CELEBRATIONS_WEEK_KEY, queryFn: celebrationsApi.week, staleTime: 10 * 60_000, retry: false });
   if (!week.data?.enabled || week.data.items.length === 0) return null;
   return (
     <section aria-label="Birthdays and work anniversaries this week" className="min-w-0 rounded-lg border bg-card p-3">
-      <h2 className="mb-2 text-sm font-medium">This week</h2>
+      <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-medium">This week</h2>
+        <Link to="/app/celebrations" className="focus-ring rounded-sm text-sm font-medium text-primary hover:underline">
+          See all <span aria-hidden="true">→</span>
+        </Link>
+      </div>
       <ul className="flex min-w-0 flex-wrap gap-2">
         {week.data.items.map((item) => (
           <li key={`${item.userId}-${item.kind}`} className="flex min-w-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm">
