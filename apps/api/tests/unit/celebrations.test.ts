@@ -84,6 +84,21 @@ describe("listCelebrations", () => {
       expect(where).not.toMatch(/"id":"(mgr|emp)"/);
     }
   });
+
+  it("carries the job title, department and GitHub login to a plain employee viewer — only the login column", async () => {
+    findMany.mockResolvedValueOnce([{ id: "a", name: "Asha", designation: " QA Lead ", department: " Quality ", githubUsername: "asha", dateOfBirth: d("1990-11-25") }]);
+    const plain = await svc.listCelebrations({ id: "emp", role: "EMPLOYEE" }, NOW);
+    const select = (findMany.mock.calls[0][0] as { select: Record<string, unknown> }).select;
+    expect(select).toMatchObject({ designation: true, department: true, githubUsername: true });
+    // Nothing else of the person's record (tokens, email, phone, integration rows) is ever read.
+    expect(Object.keys(select).sort()).toEqual(["avatarUrl", "celebrationsOptOut", "dateOfBirth", "department", "designation", "githubUsername", "id", "joinDate", "name"]);
+    expect(plain.items[0]).toMatchObject({ designation: "QA Lead", department: "Quality", githubUsername: "asha" });
+    expect(Object.keys(plain.items[0]).sort()).toEqual(["avatarUrl", "date", "department", "designation", "githubUsername", "kind", "monthDay", "name", "userId"]);
+    // Opted-out people are filtered in the query, and again by celebrationsInRange.
+    expect(JSON.stringify((findMany.mock.calls[0][0] as { where: unknown }).where)).toContain('"celebrationsOptOut":false');
+    expect(svc.celebrationsInRange([{ id: "o", name: "Opted", githubUsername: "opted", celebrationsOptOut: true, dateOfBirth: d("1990-11-25") }], "2026-11-23", "2026-11-29")).toEqual([]);
+    expect(svc.celebrationsInRange([{ id: "a", name: "Asha", dateOfBirth: d("1990-11-25") }], "2026-11-23", "2026-11-29")[0]).not.toHaveProperty("githubUsername");
+  });
 });
 
 describe("the birth year", () => {

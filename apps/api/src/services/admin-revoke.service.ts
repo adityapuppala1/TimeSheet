@@ -26,6 +26,7 @@ import { audit } from "./audit.service.js";
 import { cancelLeave, type PublicLeaveRequest } from "./leave.service.js";
 import { dispatchNotification } from "./notify.service.js";
 import { parseReason, REVOKE_REASON_MAX, REVOKE_REASON_MIN, revokeReasonBody } from "./revoke-reason.js";
+import { assertMonthOpen } from "./payroll-month-guard.service.js";
 
 export { REVOKE_REASON_MAX, REVOKE_REASON_MIN, revokeReasonBody };
 
@@ -109,6 +110,8 @@ export async function revokeAttendanceDay(actor: Actor, userId: string, workDate
   await assertAttendanceOn();
   const reason = cleanReason(rawReason);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw new AppError(422, "workDate must be YYYY-MM-DD.");
+  // A locked payroll month is frozen (payroll-month-guard.service.ts).
+  await assertMonthOpen(userId, workDate);
   const record = await prisma.attendanceRecord.findUnique({
     where: { userId_workDate: { userId, workDate: new Date(`${workDate}T00:00:00Z`) } },
     select: { id: true, userId: true, workDate: true, punchInAt: true, punchOutAt: true, source: true, voidedAt: true }
@@ -173,6 +176,7 @@ export async function revokeRegularization(actor: Actor, requestId: string, rawR
   if (request.status !== "APPROVED") {
     throw new AppError(409, `Only an approved correction can be revoked; this one is ${request.status.toLowerCase()}.`, { code: "REGULARIZATION_NOT_APPROVED" });
   }
+  await assertMonthOpen(request.userId, dayKey(request.workDate));
 
   const record = await prisma.$transaction(async (tx) => {
     const claimed = await tx.attendanceRegularizationRequest.updateMany({

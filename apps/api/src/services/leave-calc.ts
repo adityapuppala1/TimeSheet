@@ -253,6 +253,70 @@ export function accrualDueThrough(
   return slots.filter((s) => s.dateKey <= dateKey);
 }
 
+/** What accrual needs to know about a person's start: their joining date and account creation. */
+export interface AccrualJoinFacts {
+  joinDate?: Date | null;
+  createdAt: Date;
+}
+
+/**
+ * The date accrual counts from (2026-12 decision): User.joinDate, falling back to createdAt when it
+ * is not set. NO RETROACTIVE CHANGE: a person/type/year that already has ACCRUAL posted
+ * (`postedAccrual` > 0) keeps the createdAt the worker posted it under. Switching such a year to the
+ * joining date would either credit past months after the fact (monthly) or post a second, differently
+ * keyed upfront slot (yearly, whose key is the joining month) — a double credit. Accrual owed by an
+ * earlier joining date is reported, never auto-credited. The worker, the balance, the apply/approve
+ * checks, the forecast and the liability report all call this, so they agree. Pure.
+ */
+export function accrualJoinKey(person: AccrualJoinFacts | null | undefined, postedAccrual: number): string | null {
+  if (!person) return null;
+  const from = postedAccrual > 0 ? person.createdAt : (person.joinDate ?? person.createdAt);
+  // No date at all (a partial row): no join date, as before, rather than a crash.
+  return from instanceof Date ? from.toISOString().slice(0, 10) : null;
+}
+
+/** The days accrualDueThrough says have landed by `dateKey` (the balance, the forecast and the
+ *  worker all read the same schedule). Pure. */
+export function accruedThrough(
+  rules: Pick<QuotaRules, "annualQuota" | "accrual">,
+  year: number,
+  startMonth: number,
+  dateKey: string,
+  joinedKey?: string | null
+): number {
+  return round2(accrualDueThrough(rules, year, startMonth, dateKey, joinedKey).reduce((s, a) => s + a.amount, 0));
+}
+
+/** One leave type's ledger, split by kind (the balance screen's figures). */
+export interface TypeBalanceFacts {
+  ledgerSum: number;
+  accrued: number;
+  carried: number;
+  used: number;
+  adjusted: number;
+  /** EXPIRY rows (the year-end settlement and its re-settlements), as a positive number. */
+  expired: number;
+}
+
+export const emptyBalanceFacts = (): TypeBalanceFacts => ({ ledgerSum: 0, accrued: 0, carried: 0, used: 0, adjusted: 0, expired: 0 });
+
+/** Ledger sums grouped by (type, kind) → per-type facts. Pure; leave.service.ts and the forecast share it. */
+export function ledgerFactsOf(groups: ReadonlyArray<{ leaveTypeId: string; kind: string; sum: number }>): Map<string, TypeBalanceFacts> {
+  const out = new Map<string, TypeBalanceFacts>();
+  for (const g of groups) {
+    const facts = out.get(g.leaveTypeId) ?? emptyBalanceFacts();
+    const v = g.sum;
+    facts.ledgerSum += v;
+    if (g.kind === "ACCRUAL") facts.accrued += v;
+    else if (g.kind === "CARRY_FORWARD") facts.carried += v;
+    else if (g.kind === "DEBIT" || g.kind === "CREDIT_REVERSAL") facts.used -= v;
+    else if (g.kind === "ADJUSTMENT") facts.adjusted += v;
+    else facts.expired -= v;
+    out.set(g.leaveTypeId, facts);
+  }
+  return out;
+}
+
 /**
  * Year-end for one person and type. Positive unused days: up to carryForwardMax carry, the rest
  * expire. A NEGATIVE balance (allowNegative types) is a debt: it carries in full and nothing

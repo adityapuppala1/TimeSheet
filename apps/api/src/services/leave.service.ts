@@ -30,6 +30,7 @@
  * THE BALANCE is never stored: it is the sum of LeaveBalanceLedger rows (see schema.prisma). Days
  * are computed here from the dates (leave-calc.ts#countLeaveDays) and never accepted from a client.
  */
+import { ownCancelRule, punchDaysForRequests } from "./attendance-leave-guards.service.js";
 import type { AttendanceSourceKind, LeaveRequest, LeaveRequestStatus, LeaveType, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
@@ -51,8 +52,14 @@ import { leaveLedgerLabel } from "./leave-ledger-label.js";
 import { runInBackground } from "../utils/run-in-background.js";
 import { delegatesOf, delegatorsFor } from "./approval-delegation.service.js";
 import { parseReason, REVOKE_REASON_MAX, REVOKE_REASON_MIN } from "./revoke-reason.js";
+import { assertRangeOpen } from "./payroll-month-guard.service.js";
+import { coverageForRequests } from "./leave-coverage.service.js";
 import {
-  accrualDueThrough,
+  accruedThrough,
+  accrualJoinKey,
+  type AccrualJoinFacts,
+  ledgerFactsOf,
+  type TypeBalanceFacts,
   addDaysKey,
   countLeaveDays,
   excludedDays,
@@ -122,7 +129,9 @@ export const leaveTypeBody = z
     scopeEmploymentTypes: z.array(z.enum(EMPLOYMENT_TYPES)).max(4).nullable().optional(),
     scopeSiteIds: z.array(z.string().min(1).max(64)).max(200).nullable().optional(),
     // 7.0.0: count weekends and holidays enclosed by leave days of one request. Off by default.
-    sandwichRule: z.boolean().optional()
+    sandwichRule: z.boolean().optional(),
+    // 7.x absence insights: this type counts toward the absence score and pattern. Off by default.
+    countsTowardAbsenceScore: z.boolean().optional()
   })
   .strict();
 
@@ -131,10 +140,22 @@ export const leaveSettingsBody = z
     leaveEnabled: z.boolean(),
     leaveYearStartMonth: z.number().int().min(1).max(12),
     trustExternalApprovals: z.boolean(),
-    leaveApprovalFallback: z.enum(["ADMINS", "SUPER_ADMINS"])
+    leaveApprovalFallback: z.enum(["ADMINS", "SUPER_ADMINS"]),
+    // 7.x leave liability and lapse forecast (leave-liability.service.ts). Read-only; OFF by default.
+    leaveLiabilityEnabled: z.boolean(),
+    leaveLapseNoticeFirstDays: z.number().int().min(1).max(180),
+    leaveLapseNoticeSecondDays: z.number().int().min(1).max(180).nullable()
   })
   .partial()
   .strict();
+
+/** The lapse notice lead times, as they would be after a save, or why they make no sense together. */
+export function lapseLeadProblem(s: { leaveLapseNoticeFirstDays?: number | null; leaveLapseNoticeSecondDays?: number | null }): string | null {
+  const first = s.leaveLapseNoticeFirstDays ?? 60;
+  const second = s.leaveLapseNoticeSecondDays;
+  if (second != null && second >= first) return "The second lapse notice must come after the first: give it fewer days before the year end.";
+  return null;
+}
 
 /** Strings only, so the same schema reads a JSON body and a multipart form (with a document). */
 export const applyLeaveBody = z
@@ -275,7 +296,8 @@ export function publicLeaveType(t: LeaveType) {
     sortOrder: t.sortOrder,
     scopeEmploymentTypes: scopeList(t.scopeEmploymentTypes),
     scopeSiteIds: scopeList(t.scopeSiteIds),
-    sandwichRule: Boolean(t.sandwichRule)
+    sandwichRule: Boolean(t.sandwichRule),
+    countsTowardAbsenceScore: Boolean(t.countsTowardAbsenceScore)
   };
 }
 
@@ -382,18 +404,10 @@ function assertInScope<P extends { employmentType?: string | null; siteId?: stri
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-/** Serialises every balance-reading write for one person. Released at commit/rollback. */
-async function lockPerson(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+/** Serialises every balance-reading write for one person. Released at commit/rollback. Exported for
+ *  the late-mark confirm/reverse (attendance-late-mark.service.ts), which writes this same ledger. */
+export async function lockPerson(tx: Prisma.TransactionClient, userId: string): Promise<void> {
   await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${userId} FOR UPDATE`;
-}
-
-interface TypeBalanceFacts {
-  ledgerSum: number;
-  accrued: number;
-  carried: number;
-  used: number;
-  adjusted: number;
-  expired: number;
 }
 
 async function ledgerFacts(db: Db, userId: string, leaveYear: number, leaveTypeId?: string): Promise<Map<string, TypeBalanceFacts>> {
@@ -402,19 +416,8 @@ async function ledgerFacts(db: Db, userId: string, leaveYear: number, leaveTypeI
     where: { userId, leaveYear, ...(leaveTypeId ? { leaveTypeId } : {}) },
     _sum: { delta: true }
   });
-  const out = new Map<string, TypeBalanceFacts>();
-  for (const r of rows) {
-    const facts = out.get(r.leaveTypeId) ?? { ledgerSum: 0, accrued: 0, carried: 0, used: 0, adjusted: 0, expired: 0 };
-    const v = Number(r._sum.delta ?? 0);
-    facts.ledgerSum += v;
-    if (r.kind === "ACCRUAL") facts.accrued += v;
-    else if (r.kind === "CARRY_FORWARD") facts.carried += v;
-    else if (r.kind === "DEBIT" || r.kind === "CREDIT_REVERSAL") facts.used -= v;
-    else if (r.kind === "ADJUSTMENT") facts.adjusted += v;
-    else facts.expired -= v;
-    out.set(r.leaveTypeId, facts);
-  }
-  return out;
+  // The kind → figure mapping lives in leave-calc.ts#ledgerFactsOf, shared with the lapse forecast.
+  return ledgerFactsOf(rows.map((r) => ({ leaveTypeId: r.leaveTypeId, kind: r.kind, sum: Number(r._sum.delta ?? 0) })));
 }
 
 async function pendingDays(db: Db, userId: string, leaveYear: number, leaveTypeId?: string, excludeId?: string): Promise<Map<string, number>> {
@@ -428,11 +431,10 @@ async function pendingDays(db: Db, userId: string, leaveYear: number, leaveTypeI
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-function dueAccrual(type: Pick<LeaveType, "annualQuota" | "accrual">, leaveYear: number, startMonth: number, asOf: string, joined: Date | null): number {
-  return accrualDueThrough({ annualQuota: num(type.annualQuota), accrual: type.accrual }, leaveYear, startMonth, asOf, joined ? toKey(joined) : null).reduce(
-    (s, a) => s + a.amount,
-    0
-  );
+/** Accrual due by `asOf`, counted from the joining date (leave-calc.ts#accrualJoinKey: joinDate, else
+ *  createdAt; a year with accrual already posted keeps createdAt). `posted` = that year's ACCRUAL sum. */
+function dueAccrual(type: Pick<LeaveType, "annualQuota" | "accrual">, leaveYear: number, startMonth: number, asOf: string, person: AccrualJoinFacts | null, posted: number): number {
+  return accruedThrough({ annualQuota: num(type.annualQuota), accrual: type.accrual }, leaveYear, startMonth, asOf, accrualJoinKey(person, posted));
 }
 
 /* ------------------------------------------------------------------ *
@@ -461,7 +463,7 @@ export async function getBalances(userId: string, opts: { year?: number; now?: D
   const now = opts.now ?? new Date();
   const [settings, user, allTypes] = await Promise.all([
     getAttendanceSettings(),
-    prisma.user.findUnique({ where: { id: userId }, select: { timezone: true, createdAt: true, ...SCOPE_SELECT } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { timezone: true, createdAt: true, joinDate: true, ...SCOPE_SELECT } }),
     prisma.leaveType.findMany({ where: { enabled: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] })
   ]);
   if (!user) throw new AppError(404, "User not found");
@@ -479,8 +481,8 @@ export async function getBalances(userId: string, opts: { year?: number; now?: D
 
   const rows: BalanceRow[] = types.map((t) => {
     const f = facts.get(t.id) ?? { ledgerSum: 0, accrued: 0, carried: 0, used: 0, adjusted: 0, expired: 0 };
-    const unpostedNow = Math.max(0, r2(dueAccrual(t, leaveYear, startMonth, asOf, user.createdAt) - f.accrued));
-    const unpostedYear = Math.max(0, r2(dueAccrual(t, leaveYear, startMonth, bounds.to, user.createdAt) - f.accrued));
+    const unpostedNow = Math.max(0, r2(dueAccrual(t, leaveYear, startMonth, asOf, user, f.accrued) - f.accrued));
+    const unpostedYear = Math.max(0, r2(dueAccrual(t, leaveYear, startMonth, bounds.to, user, f.accrued) - f.accrued));
     const p = pending.get(t.id) ?? 0;
     const balance = r2(f.ledgerSum + unpostedNow);
     const projectedYearEnd = r2(f.ledgerSum + unpostedYear - p);
@@ -607,10 +609,13 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
   if (span.startDate === span.endDate && !input.endHalf) span.endHalf = span.startHalf;
   const shapeProblems = spanErrors(span, type.allowHalfDay);
   if (shapeProblems.length) throw new AppError(422, shapeProblems[0], { code: "LEAVE_INVALID_SPAN" });
+  // Leave on a day of a locked payroll month could never be approved (or would change it at once):
+  // refused for every source, an HRMS sync included (payroll-month-guard.service.ts).
+  await assertRangeOpen(input.userId, span.startDate, span.endDate);
 
   const person = await prisma.user.findFirst({
     where: { id: input.userId, status: "ACTIVE", deletedAt: null },
-    select: { id: true, name: true, email: true, employeeCode: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, ...SCOPE_SELECT }
+    select: { id: true, name: true, email: true, employeeCode: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, joinDate: true, ...SCOPE_SELECT }
   });
   if (!person) throw new AppError(404, "User not found");
   if (!inPolicyScope(type, person)) throw new AppError(422, OUT_OF_SCOPE_TYPE, { code: "LEAVE_TYPE_OUT_OF_SCOPE" });
@@ -669,7 +674,7 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
       const facts = (await ledgerFacts(tx, person.id, leaveYear, type.id)).get(type.id);
       const pending = (await pendingDays(tx, person.id, leaveYear, type.id)).get(type.id) ?? 0;
       // Accrual due by the START of the leave counts: monthly credits that land before the trip.
-      const due = dueAccrual(type, leaveYear, startMonth, span.startDate < today ? today : span.startDate, person.createdAt);
+      const due = dueAccrual(type, leaveYear, startMonth, span.startDate < today ? today : span.startDate, person, facts?.accrued ?? 0);
       const available = availableAfterAccrual(facts, due, pending);
       if (available < days) {
         throw new AppError(422, `Not enough ${type.name}: ${available} day(s) available, ${days} requested.`, {
@@ -805,6 +810,38 @@ function availableAfterAccrual(facts: { ledgerSum: number; accrued: number; expi
 }
 
 /**
+ * Late marks (attendance-late-mark.service.ts): how many of `days` the person's balance of `type` can
+ * cover in `leaveYear`, as of `asOf`, in half-day steps. Call INSIDE a transaction that already holds
+ * lockPerson, so the answer cannot go stale before the debit lands. The same arithmetic applyLeave
+ * uses (ledger + accrual due − pending). A type that allows a negative balance covers everything; a
+ * closed year whose carried days are already spent covers nothing (the rest is unpaid, never a
+ * silent overdraft of the next year).
+ */
+export async function coverableDays(
+  tx: Prisma.TransactionClient,
+  args: { userId: string; type: LeaveType; leaveYear: number; startMonth: number; asOf: string; joined: AccrualJoinFacts | null; days: number }
+): Promise<number> {
+  const { userId, type, leaveYear, days } = args;
+  if (days <= 0) return 0;
+  let cover = days;
+  if (!type.allowNegative) {
+    const facts = (await ledgerFacts(tx, userId, leaveYear, type.id)).get(type.id);
+    const pending = (await pendingDays(tx, userId, leaveYear, type.id)).get(type.id) ?? 0;
+    const available = availableAfterAccrual(facts, dueAccrual(type, leaveYear, args.startMonth, args.asOf, args.joined, facts?.accrued ?? 0), pending);
+    cover = Math.max(0, Math.min(days, Math.floor(available * 2) / 2));
+  }
+  if (cover > 0) {
+    try {
+      await assertSettledCarryCovers(tx, userId, type, leaveYear, cover, type.name, 422);
+    } catch (error) {
+      if (error instanceof AppError) return 0;
+      throw error;
+    }
+  }
+  return cover;
+}
+
+/**
  * A closed year's days may already have been carried into the next year AND spent there. Taking
  * `days` more from the closed year shrinks that carry (leave-settlement.service.ts); refuse when
  * the next year cannot absorb the shrink (no type that forbids a negative balance goes negative).
@@ -851,7 +888,7 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
 
   const person = await prisma.user.findFirst({
     where: { id: userId, status: "ACTIVE", deletedAt: null },
-    select: { id: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, ...SCOPE_SELECT }
+    select: { id: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, joinDate: true, ...SCOPE_SELECT }
   });
   assertInScope(type, person);
   const settings = await getAttendanceSettings();
@@ -902,7 +939,7 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
   );
   if (clash) problems.push({ code: "LEAVE_OVERLAP", message: `This overlaps your leave from ${clash.startDate} to ${clash.endDate}.` });
 
-  const due = dueAccrual(type, leaveYear, startMonth, span.startDate < today ? today : span.startDate, person.createdAt);
+  const due = dueAccrual(type, leaveYear, startMonth, span.startDate < today ? today : span.startDate, person, facts.get(type.id)?.accrued ?? 0);
   const available = availableAfterAccrual(facts.get(type.id), due, pending.get(type.id));
   const short = shortBalanceProblem(type, available, days);
   if (short) problems.push(short);
@@ -947,8 +984,29 @@ async function approverRecipients(request: { userId: string; approverId: string 
   });
 }
 
+/**
+ * 7.x coverage warning: one extra line for the approver's IN-APP notice when this request would put
+ * more of the group off than the threshold allows. Counts only, never a name. Not in the email: the
+ * leave.requested template is stored per workspace (and may be customised), so an optional line
+ * cannot be added to it cleanly. Advisory: a failure here never stops the notice.
+ */
+async function coverageLineFor(request: RequestRow): Promise<string> {
+  try {
+    const results = await coverageForRequests(
+      [{ id: request.id, userId: request.userId, startDate: toKey(request.startDate), endDate: toKey(request.endDate), startHalf: request.startHalf, endHalf: request.endHalf }],
+      null
+    );
+    const message = results?.get(request.id)?.message;
+    return message ? ` · Coverage: ${message}` : "";
+  } catch (error) {
+    console.error("[leave] coverage line skipped:", (error as Error).message);
+    return "";
+  }
+}
+
 async function notifyApprovers(request: RequestRow, person: { name: string }, fallback: Fallback): Promise<void> {
   const recipients = await approverRecipients(request, fallback);
+  const coverage = recipients.length ? await coverageLineFor(request) : "";
   const vars = {
     employeeName: person.name,
     leaveType: request.leaveType.name,
@@ -962,7 +1020,7 @@ async function notifyApprovers(request: RequestRow, person: { name: string }, fa
       userId: r.id,
       category: "leave.requested",
       title: `${person.name} requested ${vars.leaveType}`,
-      body: `${vars.dates} · ${vars.days} day(s)`,
+      body: `${vars.dates} · ${vars.days} day(s)${coverage}`,
       link: "/app/attendance?tab=leave-inbox",
       email: {
         templateKey: "leave.requested",
@@ -1041,7 +1099,7 @@ async function decideOne(input: DecideInput, notify: "await" | "background"): Pr
   const fallback: Fallback = settings.leaveApprovalFallback ?? "ADMINS";
   const request = await prisma.leaveRequest.findUnique({
     where: { id: input.requestId },
-    include: { leaveType: true, user: { select: { id: true, name: true, email: true, employeeCode: true, avatarUrl: true, createdAt: true } } }
+    include: { leaveType: true, user: { select: { id: true, name: true, email: true, employeeCode: true, avatarUrl: true, createdAt: true, joinDate: true } } }
   });
   // Unknown id and someone else's request: one answer, so ids cannot be probed.
   if (!request) throw new AppError(403, OUT_OF_SCOPE);
@@ -1055,6 +1113,8 @@ async function decideOne(input: DecideInput, notify: "await" | "background"): Pr
   const overridden = right === "OVERRIDE";
   const days = num(request.days);
   const type = request.leaveType;
+  // Approving leave changes its days' figures; a locked payroll month is frozen. Rejecting stays allowed.
+  await assertLeaveMonthsOpen(request, approve);
 
   const decided = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, request.userId);
@@ -1076,7 +1136,7 @@ async function decideOne(input: DecideInput, notify: "await" | "background"): Pr
       if (needsBalanceCheck(type, request.source, Boolean(settings.trustExternalApprovals))) {
         const startMonth = settings.leaveYearStartMonth ?? 1;
         const facts = (await ledgerFacts(tx, request.userId, request.leaveYear, type.id)).get(type.id);
-        const due = dueAccrual(type, request.leaveYear, startMonth, toKey(request.startDate), request.user.createdAt);
+        const due = dueAccrual(type, request.leaveYear, startMonth, toKey(request.startDate), request.user, facts?.accrued ?? 0);
         const balance = availableAfterAccrual(facts, due);
         if (balance < days) {
           throw new AppError(409, `${request.user.name} has ${balance} day(s) of ${type.name} left; this request needs ${days}.`, {
@@ -1154,9 +1214,19 @@ export interface CancelInput {
   requestId: string;
   /** An HRMS cancelling its own leave may cancel leave that has started. */
   external?: boolean;
-  /** Required when an administrator cancels someone else's leave; told to the person and audited. */
+  /** Required when an administrator cancels someone else's leave (told to the person and audited), and
+   *  when the owner cancels approved leave that starts today (audited). */
   comment?: string | null;
   now?: Date;
+}
+
+/**
+ * Approving leave, or cancelling it after approval, changes the days of every month it spans: refused
+ * (409 PAYROLL_MONTH_LOCKED) when one of them is a locked payroll month. Rejecting, or cancelling a
+ * PENDING request, changes nothing a payroll run counted, so `applies` is false for those.
+ */
+async function assertLeaveMonthsOpen(request: { userId: string; startDate: Date; endDate: Date }, applies: boolean): Promise<void> {
+  if (applies) await assertRangeOpen(request.userId, toKey(request.startDate), toKey(request.endDate));
 }
 
 export async function cancelLeave(input: CancelInput): Promise<PublicLeaveRequest> {
@@ -1183,9 +1253,11 @@ export async function cancelLeave(input: CancelInput): Promise<PublicLeaveReques
 
   const today = todayKeyFor(now, request.user.timezone, serverTimezone);
   const wasApproved = request.status === "APPROVED";
-  if (wasApproved && !input.external && toKey(request.startDate) <= today && !superAdmin) {
-    throw new AppError(409, "Leave that has already started can only be cancelled by an administrator.", { code: "LEAVE_NOT_CANCELLABLE" });
-  }
+  // Cancelling APPROVED leave changes its days' figures (an admin's cancel comes through here too); a
+  // locked payroll month is frozen. Withdrawing a PENDING request changes nothing and stays allowed.
+  await assertLeaveMonthsOpen(request, wasApproved);
+  // Reaching here without being the owner means an administrator or an HRMS, whose rules are above.
+  const ownReason = own && !input.external ? assertOwnCancel(request, today, input) : null;
 
   const updated = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, request.userId);
@@ -1225,11 +1297,36 @@ export async function cancelLeave(input: CancelInput): Promise<PublicLeaveReques
     wasApproved,
     reversedDays: wasApproved ? num(request.days) : 0,
     byAdmin,
-    ...(byAdmin ? { comment, reason: comment } : {})
+    ...(byAdmin ? { comment, reason: comment } : {}),
+    ...(ownReason ? { selfCancelStartingToday: true, reason: ownReason } : {})
   });
   emitDomainEvent("leave.cancelled", webhookPayload(updated, request.user));
   if (byAdmin) await notifyCancelledByAdmin(request, comment.slice(0, 500));
   return publicRequest(updated);
+}
+
+/**
+ * The owner's own cancel, under ownCancelRule (attendance-leave-guards.service.ts), the same rule the
+ * punch-in prompt shows. Throws when it is refused; returns the reason when one is required, else null.
+ * Approved leave that starts today: the owner may cancel it (they came in after all) with a reason
+ * under the same 5–500 rule as an administrator's cancel. The reason is audited, not stored on the
+ * row, whose cancelReason is an administrator's note to the person.
+ */
+function assertOwnCancel(request: { status: string; startDate: Date }, today: string, input: CancelInput): string | null {
+  const rule = ownCancelRule(request.status, toKey(request.startDate), today, input.actor?.role);
+  if (rule === "ADMIN_ONLY") {
+    throw new AppError(409, "Leave that started before today can only be cancelled by an administrator. Ask your manager or an administrator.", {
+      code: "LEAVE_NOT_CANCELLABLE"
+    });
+  }
+  if (rule !== "NEEDS_REASON") return null;
+  const reason = parseReason(input.comment);
+  if (reason === null) {
+    throw new AppError(422, `Give a reason between ${REVOKE_REASON_MIN} and ${REVOKE_REASON_MAX} characters saying why you are cancelling leave that starts today.`, {
+      code: "LEAVE_CANCEL_COMMENT_REQUIRED"
+    });
+  }
+  return reason;
 }
 
 async function notifyCancelledByAdmin(
@@ -1326,7 +1423,11 @@ export async function listInbox(
       include: REQUEST_INCLUDE
     })
   ]);
-  const [after, mayDecide] = await Promise.all([balanceAfterFor(rows), decisionRightsFor(actor, rows, settings.leaveApprovalFallback ?? "ADMINS")]);
+  const [after, mayDecide, punchDays] = await Promise.all([
+    balanceAfterFor(rows),
+    decisionRightsFor(actor, rows, settings.leaveApprovalFallback ?? "ADMINS"),
+    punchDaysForRequests(rows)
+  ]);
   return {
     total,
     page,
@@ -1335,7 +1436,8 @@ export async function listInbox(
       const item = publicRequest(r);
       // The reason, the decider's note and the document are for whoever DECIDES this request, and nobody else.
       const visible = mayDecide(r) ? item : { ...item, reason: null, decisionNote: null, attachment: null };
-      return { ...visible, balanceAfter: after.get(r.id) ?? null };
+      // Punch/leave guard: "has a punch on N of these days", for the approver.
+      return { ...visible, balanceAfter: after.get(r.id) ?? null, punchDays: punchDays.get(r.id) ?? 0 };
     })
   };
 }
@@ -1368,8 +1470,8 @@ async function balanceAfterFor(rows: ReadonlyArray<RequestRow>): Promise<Map<str
   if (pending.length === 0) return out;
   const settings = await getAttendanceSettings();
   const startMonth = settings.leaveYearStartMonth ?? 1;
-  const people = await prisma.user.findMany({ where: { id: { in: [...new Set(pending.map((r) => r.userId))] } }, select: { id: true, createdAt: true } });
-  const joined = new Map(people.map((u) => [u.id, u.createdAt]));
+  const people = await prisma.user.findMany({ where: { id: { in: [...new Set(pending.map((r) => r.userId))] } }, select: { id: true, createdAt: true, joinDate: true } });
+  const joined = new Map(people.map((u) => [u.id, u]));
   const types = new Map<string, LeaveType>();
   for (const t of await prisma.leaveType.findMany({ where: { id: { in: [...new Set(pending.map((r) => r.leaveTypeId))] } } })) types.set(t.id, t);
   const facts = new Map<string, Awaited<ReturnType<typeof ledgerFacts>>>();
@@ -1379,7 +1481,7 @@ async function balanceAfterFor(rows: ReadonlyArray<RequestRow>): Promise<Map<str
     const key = r.userId + "|" + r.leaveYear;
     if (!facts.has(key)) facts.set(key, await ledgerFacts(prisma, r.userId, r.leaveYear));
     const f = facts.get(key)!.get(type.id);
-    const due = dueAccrual(type, r.leaveYear, startMonth, toKey(r.startDate), joined.get(r.userId) ?? null);
+    const due = dueAccrual(type, r.leaveYear, startMonth, toKey(r.startDate), joined.get(r.userId) ?? null, f?.accrued ?? 0);
     out.set(r.id, r2(availableAfterAccrual(f, due) - num(r.days)));
   }
   return out;
@@ -1398,7 +1500,7 @@ export async function getInboxRequest(actor: { id: string; role: string }, id: s
   if (!row) throw new AppError(404, "Leave request not found");
   const mayDecide = await decisionRightsFor(actor, [row], fallback);
   if (!mayDecide(row)) throw new AppError(404, "Leave request not found");
-  const after = await balanceAfterFor([row]);
+  const [after, punchDays] = await Promise.all([balanceAfterFor([row]), punchDaysForRequests([row])]);
   // Only what a confirm dialog shows: never the reason (may be medical), the decider's note, the
   // document, or integration ids. Those stay on the inbox list and the request's own page.
   const r = publicRequest(row);
@@ -1412,7 +1514,8 @@ export async function getInboxRequest(actor: { id: string; role: string }, id: s
     endHalf: r.endHalf,
     days: r.days,
     status: r.status,
-    balanceAfter: after.get(row.id) ?? null
+    balanceAfter: after.get(row.id) ?? null,
+    punchDays: punchDays.get(row.id) ?? 0
   };
 }
 

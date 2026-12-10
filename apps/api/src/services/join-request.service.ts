@@ -26,7 +26,7 @@ import { AppError } from "../middleware/error.js";
 import { hashPassword, opaqueToken } from "../utils/security.js";
 import { audit } from "./audit.service.js";
 import { syncSubscriptionSeats } from "./billing-sync.service.js";
-import { emailShell, templates } from "./mail-templates.js";
+import { templates } from "./mail-templates.js";
 import { dispatchInAppToMany, dispatchTransactional } from "./notify.service.js";
 import { getEffectiveSeatLimit } from "./plan-limits.service.js";
 import { countActiveSeats } from "./seat-count.service.js";
@@ -109,16 +109,13 @@ async function tellDeciders(row: { email: string; name: string; message: string 
 
   const reviewUrl = `${tenantBaseUrl()}${REVIEW_PATH}`;
   const raw = { requesterName: row.name, requesterEmail: row.email, message: row.message ?? "", workspaceName, reviewUrl };
-  // The name and message are a STRANGER's free text. The compiled fallback escapes them itself; an
-  // admin-edited override substitutes `vars` verbatim (template-store.service.ts#applyVars), so they
-  // go in escaped too. Cost: an override's SUBJECT shows `&amp;` for a name with an ampersand.
-  const { escape } = emailShell;
-  const vars = { requesterName: escape(row.name), requesterEmail: escape(row.email), message: escape(row.message), workspaceName: escape(workspaceName), reviewUrl };
+  // The name and message are a STRANGER's free text, passed as plain text: the compiled fallback
+  // escapes them itself, and a stored template escapes every var (template-store.service.ts#applyVars).
   for (const admin of deciders) {
     await dispatchTransactional({
       to: admin.email,
       templateKey: "workspace.join_request",
-      vars,
+      vars: raw,
       fallback: { subject: `${row.name} asked to join ${workspaceName}`, html: templates.joinRequest(raw) }
     });
   }
@@ -263,14 +260,12 @@ async function linkExistingMember(row: { id: string; email: string; name: string
 }
 
 async function mailApproved(row: { email: string; name: string }, workspaceName: string, actionUrl: string, actionLabel: string) {
-  // The compiled fallback escapes what it prints; an admin-edited override substitutes `vars`
-  // verbatim (template-store.service.ts#applyVars), so the names go in escaped too — the house
-  // convention (security-report.service.ts does the same). The link and its label are ours.
-  const { escape } = emailShell;
+  // Plain text: the compiled fallback escapes what it prints, and a stored template escapes every
+  // var (template-store.service.ts#applyVars). The link and its label are ours.
   await dispatchTransactional({
     to: row.email,
     templateKey: "workspace.join_approved",
-    vars: { name: escape(row.name), workspaceName: escape(workspaceName), actionUrl, actionLabel },
+    vars: { name: row.name, workspaceName, actionUrl, actionLabel },
     fallback: {
       subject: `You're in: ${workspaceName} approved your request`,
       html: templates.joinApproved({ name: row.name, workspaceName, actionUrl, actionLabel })
@@ -294,12 +289,11 @@ export async function declineJoinRequest(id: string, actorId: string, note?: str
   await audit(actorId, "join_request.declined", "JoinRequest", id, { email: row.email, withNote: Boolean(decisionNote) });
 
   const raw = { name: row.name, workspaceName: org.name, note: decisionNote ?? "" };
-  const { escape } = emailShell;
   await dispatchTransactional({
     to: row.email,
     templateKey: "workspace.join_declined",
-    // Escaped for an edited override, raw for the fallback that escapes itself — as mailApproved.
-    vars: { name: escape(raw.name), workspaceName: escape(raw.workspaceName), note: escape(raw.note) },
+    // Plain text for both: a stored template and the compiled fallback each escape — as mailApproved.
+    vars: raw,
     fallback: { subject: `Your request to join ${org.name}`, html: templates.joinDeclined(raw) }
   });
 }

@@ -17,6 +17,8 @@ import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
 import {
+  ABSENCE_KEYS,
+  absenceSettingsProblem,
   AI_INSIGHT_KEYS,
   assertAttendanceEntitled,
   attendanceSettingsBody,
@@ -24,6 +26,7 @@ import {
   getAttendanceEntitlements,
   getAttendanceSettings,
   holidayBody,
+  punchOutSettingsProblem,
   reasonOptionBody,
   toDateOnly,
   type AttendanceSettingsInput
@@ -37,6 +40,9 @@ export const attendanceSettingsRouter = Router();
 attendanceSettingsRouter.use(requireAuth, requireSuperAdmin);
 
 const idParams = z.object({ id: z.string().min(1).max(64) });
+
+/** The punch-out settings that are checked together (punchOutSettingsProblem). */
+const PUNCH_OUT_KEYS = ["punchOutReminderEnabled", "punchOutReminderAfterMinutes", "autoPunchOutEnabled", "autoPunchOutAfterMinutes"] as const;
 
 function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === "P2002";
@@ -65,6 +71,42 @@ attendanceSettingsRouter.get("/impact", async (_req, res) => {
   res.json({ people: await prisma.user.count({ where: COUNTED_PEOPLE }) });
 });
 
+/**
+ * Late marks: the deduction type must be a real one, and switching the rule on stamps when, so late
+ * days from before the rule existed never count (attendance-late-mark.service.ts).
+ */
+async function lateMarkExtras(body: AttendanceSettingsInput): Promise<{ lateMarkEnabledAt?: Date }> {
+  if (body.lateMarkLeaveTypeId && !(await prisma.leaveType.findUnique({ where: { id: body.lateMarkLeaveTypeId }, select: { id: true } }))) {
+    throw new AppError(422, "That leave type does not exist. Pick another, or none to record late-mark deductions as unpaid days.");
+  }
+  if (body.lateMarkEnabled !== true) return {};
+  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { lateMarkEnabled: true } });
+  return current?.lateMarkEnabled ? {} : { lateMarkEnabledAt: new Date() };
+}
+
+/**
+ * Absence insights: the thresholds must rise and a coverage warning needs a threshold (judged on the
+ * settings as they would be after this save), and switching the score on clears the alert baseline,
+ * so the first sweep afterwards records everyone's band silently instead of alerting on old absence.
+ */
+async function absenceExtras(body: AttendanceSettingsInput): Promise<{ bradfordBaselineAt?: null }> {
+  if (!ABSENCE_KEYS.some((key) => key in body) && body.bradfordEnabled !== true) return {};
+  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" } });
+  const problem = absenceSettingsProblem({ ...current, ...body });
+  if (problem) throw new AppError(422, problem);
+  return body.bradfordEnabled === true && !current?.bradfordEnabled ? { bradfordBaselineAt: null } : {};
+}
+
+/**
+ * Anomaly alerts: switching them on clears the baseline stamp, so the first sweep afterwards claims
+ * what is already true silently instead of alerting managers about the past (attendance-anomaly.service.ts).
+ */
+async function anomalyExtras(body: AttendanceSettingsInput): Promise<{ anomalyBaselineAt?: null }> {
+  if (body.attendanceAnomalyAlertsEnabled !== true) return {};
+  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { attendanceAnomalyAlertsEnabled: true } });
+  return current?.attendanceAnomalyAlertsEnabled ? {} : { anomalyBaselineAt: null };
+}
+
 attendanceSettingsRouter.put("/settings", validate(z.object({ body: attendanceSettingsBody })), async (req, res) => {
   await assertAttendanceEntitled();
   // validate() checks but does not replace req.body, so parse again for the typed, trimmed value.
@@ -81,7 +123,24 @@ attendanceSettingsRouter.put("/settings", validate(z.object({ body: attendanceSe
     throw new AppError(409, "Enable at least one missed-day reason before turning on the missed-day reason rule.");
   }
   await assertSiteRuleUsable(body);
-  const data = { ...body, locationConsentText: body.locationConsentText === "" ? null : body.locationConsentText };
+  // Cross-field: judged on what the settings would be after this save, not on the partial body.
+  if (PUNCH_OUT_KEYS.some((key) => key in body)) {
+    const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" } });
+    const punchOutProblem = punchOutSettingsProblem({ ...current, ...body });
+    if (punchOutProblem) throw new AppError(422, punchOutProblem);
+  }
+  const lateMark = await lateMarkExtras(body);
+  const absence = await absenceExtras(body);
+  const anomaly = await anomalyExtras(body);
+  const data = {
+    ...body,
+    ...lateMark,
+    ...absence,
+    ...anomaly,
+    locationConsentText: body.locationConsentText === "" ? null : body.locationConsentText,
+    ...(body.streetMapTileUrl === "" ? { streetMapTileUrl: null } : {}),
+    ...(body.streetMapAttribution === "" ? { streetMapAttribution: null } : {})
+  };
 
   const updated = await prisma.globalAttendanceSettings.upsert({
     where: { id: "global" },

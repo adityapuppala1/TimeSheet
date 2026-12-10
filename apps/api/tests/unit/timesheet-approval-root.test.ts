@@ -152,6 +152,12 @@ function fakeClient(): PrismaClient {
     user: people.find((p) => p.id === row.userId)
   });
   const c: any = {
+    // The payroll month lock (payroll-month-guard.service.ts) is off here: the guard reads the
+    // settings once and makes no further query.
+    globalAttendanceSettings: {
+      upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: false })),
+      findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: false }))
+    },
     timesheet: {
       findFirst: vi.fn(async ({ where }: any) => {
         const row = rows.get(where.id);

@@ -118,7 +118,7 @@ export async function sendGoalDigests(now: Date = new Date()): Promise<number> {
       link: "/app/goals",
       email: {
         templateKey: "goal.digest",
-        vars: { name, weekLabel, summary, linesText: lines.map((l) => l.text).join("<br />") },
+        vars: { name, weekLabel, summary, linesText: lines.map((l) => l.text).join("\n") },
         fallback: {
           subject: `Your goals — ${weekLabel}`,
           html: templates.goalDigest({ name, weekLabel, summary, lines: lines.map((l) => l.text) })

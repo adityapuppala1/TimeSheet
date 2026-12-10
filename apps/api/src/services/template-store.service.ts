@@ -8,7 +8,7 @@
  * WHO calls this: `controllers/email-templates.controller.ts`.
  */
 import { prisma } from "../config/prisma.js";
-import { templates as compiledTemplates } from "./mail-templates.js";
+import { leaveLapseDigestRows, summaryListHtml, templates as compiledTemplates, unexplainedDigestRows } from "./mail-templates.js";
 
 export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   welcome: ["name", "appUrl"],
@@ -32,6 +32,28 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "reminder.escalation.manager": ["managerName", "employeeName", "missedDate", "employeeEmail", "appUrl"],
   // V17 A4 attendance
   "reminder.punch_in": ["name", "date", "appUrl"],
+  // Attendance alerts that began in-app only. Each key is spelled like its notification category, so
+  // the delivery analytics map their EmailLog rows by identity.
+  "reminder.punch_out": ["name", "date", "endTime", "appUrl"],
+  "attendance.auto_punch_out": ["name", "date", "closedAt", "fixHint", "actionLabel", "appUrl"],
+  "attendance.unexplained_day": ["name", "date", "appUrl"],
+  "attendance.unexplained_digest": ["name", "totalDays", "peopleCount", "windowDays", "rowsHtml", "appUrl"],
+  // Late marks (attendance-late-mark.service.ts), each spelled like its notification category.
+  "attendance.late_mark_near": ["name", "lateCount", "threshold", "month", "appUrl"],
+  "attendance.late_mark_decided": ["name", "month", "decision", "decidedBy", "daysText", "note", "appUrl"],
+  "attendance.late_mark_review": ["name", "pendingCount", "newCount", "needsReviewText", "appUrl"],
+  // Payroll month review and lock (payroll-lock.service.ts), each spelled like its notification category.
+  "attendance.payroll_ready": ["name", "month", "pendingCount", "pendingText", "appUrl"],
+  "attendance.payroll_lock": ["name", "month", "action", "actor", "reason", "appUrl"],
+  // Absence insights (absence-score.service.ts), spelled like its notification category.
+  "attendance.absence_score": ["name", "personName", "bandLabel", "appUrl"],
+  // Leave lapse forecast (leave-liability.service.ts), each spelled like its notification category.
+  "leave.lapse_warning": ["name", "lapseDays", "lapseText", "lapseDate", "lastDateText", "appUrl"],
+  "leave.lapse_digest": ["name", "peopleCount", "lapseDate", "rowsHtml", "appUrl"],
+  "leave.lapse_summary": ["name", "peopleCount", "totalDays", "lapseDate", "byTypeText", "appUrl"],
+  // AI weekly summary and anomaly alerts, each spelled like its notification category.
+  "attendance.ai_weekly_summary": ["name", "weekLabel", "summaryHtml", "sourceText", "appUrl"],
+  "attendance.anomaly": ["name", "personName", "detail", "appUrl"],
   // V17 Phase B leave
   "leave.requested": ["approverName", "employeeName", "leaveType", "dates", "days", "appUrl"],
   "leave.decided": ["name", "leaveType", "decision", "decidedBy", "dates", "days", "note", "appUrl"],
@@ -104,6 +126,36 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "attendance.decided": "Sent to the person who made a comp-off request, attendance correction or overtime claim when it is approved or rejected.",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
+  "reminder.punch_out":
+    "Sent once per day to someone still punched in after their shift end, when the punch-out reminder is on under Attendance & Leave. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.auto_punch_out":
+    "Sent to the person when automatic punch-out closed a day they forgot to punch out of, with a link to request a correction.",
+  "attendance.unexplained_day":
+    "Sent the morning after a working day with no punch, no leave and no reason, to that person only, with a link to explain the day. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.unexplained_digest":
+    "Monday morning, one email per manager listing their direct reports who have unexplained days and how many. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.late_mark_near":
+    "Sent to a person when one more late punch-in this month would propose a leave deduction, while late-mark rules are on. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.late_mark_decided":
+    "Sent to the person when a late-mark deduction on their own leave balance is confirmed or reversed.",
+  "attendance.late_mark_review":
+    "At most once a day, to the administrators who can confirm late-mark deductions, when new proposals are waiting. Counts only. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.payroll_ready":
+    "Once a month, on the first working day, to the administrators who run the payroll export: last month is ready to review, with how many items are still waiting. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.payroll_lock":
+    "To the administrators who run the payroll export, when a payroll month is locked or unlocked, with who did it and the reason.",
+  "attendance.absence_score":
+    "To a person's manager and the administrators when that person's absence score (Bradford factor) newly crosses a band. Never to the person. On by default; sends only while its Attendance & Leave feature is on.",
+  "leave.lapse_warning":
+    "To a person before their leave year ends, when days of their own leave will lapse (60 and 30 days before by default). Only to that person.",
+  "leave.lapse_digest":
+    "Once per leave year, to a manager whose direct reports have leave that will lapse, with names and days. On by default; sends only while its Attendance & Leave feature is on.",
+  "leave.lapse_summary":
+    "To the administrators 14 days before the leave year ends: how many people have leave that will lapse, and how many days. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.ai_weekly_summary":
+    "Monday morning, to a manager: what changed in their direct reports' last week and what needs them, worded by the AI or a fixed template. On by default; sends only while its Attendance & Leave feature is on.",
+  "attendance.anomaly":
+    "To a person's manager and the administrators when an attendance pattern changes sharply (unusual punch location, punch-in time, unexplained days, new punch source). Never to the person. On by default; sends only while its Attendance & Leave feature is on.",
 
   "ticket.assigned": "Sent to the assignee when a ticket is assigned to them.",
   "ticket.status_changed": "Sent to the reporter, assignee, and watchers when a ticket's status changes.",
@@ -151,14 +203,51 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
 
 export const TEMPLATE_KEYS = Object.keys(TEMPLATE_VARIABLES);
 
+/**
+ * The only variables a stored template substitutes as-is: HTML the sender built itself, every value
+ * inside it already escaped (mail-templates.ts#unexplainedDigestRows, #leaveLapseDigestRows,
+ * #summaryListHtml, the weekly/security digest table builders, the practice update's sections).
+ * Every one is named `…Html` on purpose, and a test holds this set to exactly the registry's
+ * `…Html` names, so a new one has to be added here deliberately.
+ */
+export const TRUSTED_HTML_VARIABLES: ReadonlySet<string> = new Set([
+  "rowsHtml",
+  "summaryHtml",
+  "sectionsHtml",
+  "expectedHoursHtml",
+  "tablesHtml"
+]);
+
+const escapeHtml = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+/**
+ * WHAT: fills `{{name}}` placeholders in a stored (administrator-editable or seeded) template.
+ *
+ * WHY IT ESCAPES: the stored row is the path that actually sends whenever one exists and is
+ * enabled, and the values are names, reasons and notes people typed. Senders used to be trusted to
+ * escape for this path, and the newer ones did not, so a name like `<a href=…>` became a live link in
+ * an administrator's inbox. Now every value is escaped here, once, and senders pass plain text.
+ * - `html` (body): HTML-escaped, attribute-safe (quotes included, so `href="{{appUrl}}…"` holds),
+ *   with line breaks kept as `<br />` — what the compiled templates' `quoted()` does with the same
+ *   text. Only `TRUSTED_HTML_VARIABLES` go in as they are.
+ * - `subject`: a mail header, not HTML, so nothing is escaped (no `&amp;` in an inbox list), but
+ *   every line break is flattened so a value can never start a new header.
+ */
 export function applyVars(
   template: string,
-  vars: Record<string, string | number | undefined | null>
+  vars: Record<string, string | number | undefined | null>,
+  context: "html" | "subject" = "html"
 ): string {
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_match, key: string) => {
+  const filled = template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_match, key: string) => {
     const value = vars[key];
-    return value === undefined || value === null ? "" : String(value);
+    if (value === undefined || value === null) return "";
+    const text = String(value);
+    if (context === "subject") return text;
+    if (TRUSTED_HTML_VARIABLES.has(key)) return text;
+    return escapeHtml(text).replace(/\r?\n/g, "<br />");
   });
+  return context === "subject" ? filled.replace(/[\r\n]+/g, " ") : filled;
 }
 
 interface RenderedEmail {
@@ -174,8 +263,8 @@ export async function renderEmailTemplate(
   const override = await prisma.emailTemplate.findUnique({ where: { key } }).catch(() => null);
   if (override && override.enabled) {
     return {
-      subject: applyVars(override.subject, vars),
-      html: applyVars(override.bodyHtml, vars)
+      subject: applyVars(override.subject, vars, "subject"),
+      html: applyVars(override.bodyHtml, vars, "html")
     };
   }
   return defaults;
@@ -240,6 +329,69 @@ export function sampleVariables(key: string): Record<string, string> {
       managerName: "Mira Kapoor", appUrl: "https://timesphere.local"
     },
     "reminder.punch_in": { name: "Aanya Sharma", date: "2026-05-27", appUrl: "https://timesphere.local" },
+    "reminder.punch_out": { name: "Aanya Sharma", date: "2026-05-27", endTime: "18:00", appUrl: "https://timesphere.local" },
+    "attendance.auto_punch_out": {
+      name: "Aanya Sharma",
+      date: "2026-05-27",
+      closedAt: "at your shift end (18:00)",
+      fixHint: "Request a correction if the time is wrong.",
+      actionLabel: "Request a correction",
+      appUrl: "https://timesphere.local"
+    },
+    "attendance.unexplained_day": { name: "Aanya Sharma", date: "2026-05-27", appUrl: "https://timesphere.local" },
+    "attendance.unexplained_digest": {
+      name: "Meera Rao",
+      totalDays: "3",
+      peopleCount: "2",
+      windowDays: "14",
+      rowsHtml: unexplainedDigestRows([
+        { name: "Aanya Sharma", days: 2 },
+        { name: "Ravi Kumar", days: 1 }
+      ]),
+      appUrl: "https://timesphere.local"
+    },
+    "attendance.late_mark_near": { name: "Aanya Sharma", lateCount: "2", threshold: "3", month: "December 2026", appUrl: "https://timesphere.local" },
+    "attendance.late_mark_decided": {
+      name: "Aanya Sharma", month: "December 2026", decision: "confirmed", decidedBy: "Mira Kapoor",
+      daysText: "0.5 day of Casual leave", note: "Per the attendance policy.", appUrl: "https://timesphere.local"
+    },
+    "attendance.late_mark_review": {
+      name: "Mira Kapoor", pendingCount: "4", newCount: "2", needsReviewText: "1 confirmed deduction needs another look.", appUrl: "https://timesphere.local"
+    },
+    "attendance.payroll_ready": {
+      name: "Mira Kapoor", month: "November 2026", pendingCount: "3", pendingText: "3 items are still waiting: 2 leave requests and 1 open punch-out.", appUrl: "https://timesphere.local"
+    },
+    "attendance.payroll_lock": {
+      name: "Mira Kapoor", month: "November 2026", action: "unlocked", actor: "Ravi Kumar", reason: "A late leave approval for the 28th.", appUrl: "https://timesphere.local"
+    },
+    "attendance.absence_score": { name: "Mira Kapoor", personName: "Aanya Sharma", bandLabel: "Review", appUrl: "https://timesphere.local" },
+    "leave.lapse_warning": {
+      name: "Aanya Sharma", lapseDays: "4", lapseText: "4 days of Privilege leave", lapseDate: "31 Dec 2026",
+      lastDateText: "To use them all, start leave by 24 Dec 2026.", appUrl: "https://timesphere.local"
+    },
+    "leave.lapse_digest": {
+      name: "Mira Kapoor", peopleCount: "2", lapseDate: "31 Dec 2026",
+      rowsHtml: leaveLapseDigestRows([
+        { name: "Aanya Sharma", detail: "Privilege leave", days: 4 },
+        { name: "Ravi Kumar", detail: "Casual leave", days: 1.5 }
+      ]),
+      appUrl: "https://timesphere.local"
+    },
+    "leave.lapse_summary": {
+      name: "Mira Kapoor", peopleCount: "12", totalDays: "38.5", lapseDate: "31 Dec 2026",
+      byTypeText: "Privilege leave 30 days, Casual leave 8.5 days.", appUrl: "https://timesphere.local"
+    },
+    "attendance.ai_weekly_summary": {
+      name: "Mira Kapoor", weekLabel: "30 Nov to 6 Dec",
+      summaryHtml: summaryListHtml([
+        "Attendance rose to 94% from 88% the week before.",
+        "Aanya Sharma has 2 working days with nothing recorded: ask her to add a reason."
+      ]),
+      sourceText: "Written by AI from the figures in Team insights. Check them before you act.", appUrl: "https://timesphere.local"
+    },
+    "attendance.anomaly": {
+      name: "Mira Kapoor", personName: "Aanya Sharma", detail: "Punch-in 7.2 km from Aanya Sharma's usual location on 11 Dec.", appUrl: "https://timesphere.local"
+    },
     "leave.requested": {
       approverName: "Mira Kapoor", employeeName: "Aanya Sharma", leaveType: "Privilege leave",
       dates: "2026-06-01 to 2026-06-03", days: "3", appUrl: "https://timesphere.local"
@@ -300,7 +452,7 @@ export function sampleVariables(key: string): Record<string, string> {
     "goal.digest": {
       name: "Priya Raman", weekLabel: "Aug 17 - Aug 23",
       summary: "One of your three goals is off track and one period closes this week.",
-      linesText: "Cut SLA breaches by half — off track, 68% of the way with 20% of the period left<br />Ship the billing rewrite — on track<br />Keep spend under 40k — period ends Friday",
+      linesText: "Cut SLA breaches by half — off track, 68% of the way with 20% of the period left\nShip the billing rewrite — on track\nKeep spend under 40k — period ends Friday",
       appUrl: "https://timesphere.local"
     },
     "workflow.approval": {
@@ -335,7 +487,7 @@ export function sampleVariables(key: string): Record<string, string> {
     "ticket.closed_digest": {
       ticketKey: "HICS-OPS-140", title: "Security ingestion test ticket", closedBy: "Avery Stone",
       riskVerdict: "Needs attention — 1 open CRITICAL finding, 1 open HIGH finding, latest test run FAILED.",
-      findingsText: "Static analysis (SAST):<br />  - [CRITICAL] SQL injection in login handler (semgrep)<br /><br />Secrets scanning (SSAT):<br />  - [HIGH] Hardcoded AWS key (gitleaks)",
+      findingsText: "Static analysis (SAST):\n  - [CRITICAL] SQL injection in login handler (semgrep)\n\nSecrets scanning (SSAT):\n  - [HIGH] Hardcoded AWS key (gitleaks)",
       testStatus: "FAILED", ticketId: "6f1f0b4e-8d2a-4d55-9b1e-0f2c7a5d31aa", appUrl: "https://timesphere.local"
     },
     "ticket.reopened_digest": {
@@ -587,6 +739,72 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "reminder.punch_in": {
     subject: "You haven't punched in yet ({{date}})",
     html: compiledTemplates.punchInReminder({ name: V("name"), date: V("date") })
+  },
+  "reminder.punch_out": {
+    subject: "You are still punched in ({{date}})",
+    html: compiledTemplates.punchOutReminder({ name: V("name"), date: V("date"), endTime: V("endTime") })
+  },
+  "attendance.auto_punch_out": {
+    subject: "Your punch-out for {{date}} was closed automatically",
+    html: compiledTemplates.autoPunchOut({
+      name: V("name"), date: V("date"), closedAt: V("closedAt"), fixHint: V("fixHint"), actionLabel: V("actionLabel")
+    })
+  },
+  "attendance.unexplained_day": {
+    subject: "Nothing recorded for {{date}}",
+    html: compiledTemplates.unexplainedDay({ name: V("name"), date: V("date") })
+  },
+  "attendance.late_mark_near": {
+    subject: "{{lateCount}} late punch-ins in {{month}}",
+    html: compiledTemplates.lateMarkNear({ name: V("name"), lateCount: V("lateCount"), threshold: V("threshold"), month: V("month") })
+  },
+  "attendance.late_mark_decided": {
+    subject: "Late-mark deduction for {{month}} {{decision}}",
+    html: compiledTemplates.lateMarkDecided({
+      name: V("name"), month: V("month"), decision: V("decision"), decidedBy: V("decidedBy"), daysText: V("daysText"), note: V("note")
+    })
+  },
+  "attendance.late_mark_review": {
+    subject: "{{pendingCount}} late-mark proposal(s) waiting for review",
+    html: compiledTemplates.lateMarkReview({ name: V("name"), pendingCount: V("pendingCount"), newCount: V("newCount"), needsReviewText: V("needsReviewText") })
+  },
+  "attendance.payroll_ready": {
+    subject: "{{month}} is ready for payroll review",
+    html: compiledTemplates.payrollReady({ name: V("name"), month: V("month"), pendingText: V("pendingText") })
+  },
+  "attendance.payroll_lock": {
+    subject: "Payroll month {{month}} was {{action}}",
+    html: compiledTemplates.payrollLock({ name: V("name"), month: V("month"), action: V("action"), actor: V("actor"), reason: V("reason") })
+  },
+  "attendance.absence_score": {
+    subject: "{{personName}} reached the {{bandLabel}} absence band",
+    html: compiledTemplates.absenceScoreAlert({ name: V("name"), personName: V("personName"), bandLabel: V("bandLabel") })
+  },
+  "leave.lapse_warning": {
+    subject: "{{lapseDays}} day(s) of your leave will lapse on {{lapseDate}}",
+    html: compiledTemplates.leaveLapseWarning({ name: V("name"), lapseDays: V("lapseDays"), lapseText: V("lapseText"), lapseDate: V("lapseDate"), lastDateText: V("lastDateText") })
+  },
+  "leave.lapse_digest": {
+    subject: "{{peopleCount}} people in your team have leave that will lapse",
+    html: compiledTemplates.leaveLapseDigest({ name: V("name"), peopleCount: V("peopleCount"), lapseDate: V("lapseDate"), rowsHtml: V("rowsHtml") })
+  },
+  "leave.lapse_summary": {
+    subject: "The leave year ends on {{lapseDate}}: {{totalDays}} day(s) will lapse",
+    html: compiledTemplates.leaveLapseSummary({ name: V("name"), peopleCount: V("peopleCount"), totalDays: V("totalDays"), lapseDate: V("lapseDate"), byTypeText: V("byTypeText") })
+  },
+  "attendance.ai_weekly_summary": {
+    subject: "Your team's week: {{weekLabel}}",
+    html: compiledTemplates.aiWeeklySummary({ name: V("name"), weekLabel: V("weekLabel"), summaryHtml: V("summaryHtml"), sourceText: V("sourceText") })
+  },
+  "attendance.anomaly": {
+    subject: "Something looks different for {{personName}}",
+    html: compiledTemplates.attendanceAnomaly({ name: V("name"), personName: V("personName"), detail: V("detail") })
+  },
+  "attendance.unexplained_digest": {
+    subject: "{{totalDays}} unexplained day(s) in your team",
+    html: compiledTemplates.unexplainedDigest({
+      name: V("name"), totalDays: V("totalDays"), peopleCount: V("peopleCount"), windowDays: V("windowDays"), rowsHtml: V("rowsHtml")
+    })
   },
   "reminder.escalation.manager": {
     subject: "{{employeeName}} missed a timesheet on {{missedDate}}",

@@ -265,3 +265,29 @@ describe("revoke an approved correction", () => {
     await expect(svc.revokeRegularization(actor("super"), "nope", REASON, NOW)).rejects.toMatchObject({ statusCode: 404 });
   });
 });
+
+describe("a locked payroll month", () => {
+  const lockNovember = () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1" });
+  };
+
+  it("refuses revoking a day's punch in it; the punch stays", async () => {
+    punch();
+    lockNovember();
+    await expect(svc.revokeAttendanceDay(actor("super"), "emp", FRI, REASON, NOW)).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(records[0].voidedAt).toBeNull();
+  });
+
+  it("refuses revoking an approved correction in it, and an admin cancel of approved leave in it", async () => {
+    const filed = await reg.requestRegularization({ userId: "emp", workDate: FRI, punchInAt: `${FRI}T09:00:00Z`, punchOutAt: `${FRI}T17:00:00Z`, reason: "Badge reader was down", now: NOW });
+    await reg.decideRegularization({ actor: actor("mgr"), requestId: filed.id, decision: "APPROVE", now: NOW });
+    const request = await approvedLeave();
+    lockNovember();
+    await expect(svc.revokeRegularization(actor("super"), filed.id, REASON, NOW)).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.attendanceRegularizationRequest.find((x) => x.id === filed.id)!.status).toBe("APPROVED");
+    await expect(svc.adminCancelLeave(actor("super"), request.id, REASON, NOW)).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.leaveRequest[0].status).toBe("APPROVED");
+    expect(balanceOf(world, "emp", "type-PL", 2026)).toBe(9);
+  });
+});

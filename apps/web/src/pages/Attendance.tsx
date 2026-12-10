@@ -13,11 +13,14 @@
 import { CalendarCheck, Fingerprint, Plane, Users2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
+import { teamViewFromSearch } from "../lib/ai-summary";
 import { PageHeader } from "../components/PageHeader";
-import { MyAnalyticsSection, TeamInsightsView } from "../components/attendance/AttendanceAnalytics";
+import { MyAnalyticsSection } from "../components/attendance/AttendanceAnalytics";
+import { TeamInsightsView } from "../components/attendance/insights/TeamInsightsView";
 import { AdminCancelLeave } from "../components/attendance/AdminCancelLeave";
 import { CompOffInbox } from "../components/attendance/CompOff";
 import { OvertimeInbox, useOvertime } from "../components/attendance/Overtime";
+import { LateMarksInbox, useLateMarksOn } from "../components/attendance/LateMarks";
 import { RegularizationInbox, useRegularization } from "../components/attendance/Regularization";
 import { ApprovedCorrections } from "../components/attendance/ApprovedCorrections";
 import { ApprovalDelegations } from "../components/attendance/ApprovalDelegations";
@@ -34,6 +37,7 @@ import { EmptyState } from "../components/ui/empty-state";
 import { ORG_VIEW_ROLES } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useMediaQuery } from "../lib/use-media-query";
+import { useTeamFilters } from "../lib/team-filters";
 import { cn } from "../lib/utils";
 import { useAuthStore } from "../store/auth";
 
@@ -111,14 +115,26 @@ type TeamTab = "board" | "approvals" | "calendar" | "insights";
 /** Wide screens: the board with Approvals as a 320px rail. Phones: a segmented control between panels. */
 function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
   const wide = useMediaQuery("(min-width: 1024px)");
-  const [tab, setTab] = useState<TeamTab>("board");
+  // ?view=insights|approvals|calendar opens that view directly (the unexplained-days digest and the
+  // weekly summary's actions link here). Followed on every navigation, not just the first render.
+  // Keyed on the view value alone, so a filter change (also in the URL) never undoes a tab the person picked.
+  const { search } = useLocation();
+  const viewParam = new URLSearchParams(search).get("view");
+  const [tab, setTab] = useState<TeamTab>(() => teamViewFromSearch(search, leaveOn));
+  useEffect(() => {
+    if (viewParam) setTab(teamViewFromSearch(`?view=${encodeURIComponent(viewParam)}`, leaveOn));
+  }, [viewParam, leaveOn]);
   const today = useMyToday();
   const admin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN" || s.user?.role === "ADMIN");
   const lateness = today.data?.latenessEnabled ? { enabled: true, expectedStartMinute: today.data.expectedStartMinute ?? 570 } : null;
   // 7.0.0: attendance corrections are decided here too, and need attendance, not leave.
   const regOn = Boolean(useRegularization());
   const otClaims = Boolean(useOvertime()?.requireApproval);
-  const rail = leaveOn || regOn || otClaims;
+  // 7.x late marks: proposals from repeated late punch-ins (a super admin decides; others read).
+  const lateMarksOn = useLateMarksOn();
+  const rail = leaveOn || regOn || otClaims || lateMarksOn;
+  // Department / manager / location filters, sort and group live in the URL and follow every tab.
+  const filters = useTeamFilters();
 
   // The Approvals panel only exists as a tab on a phone; widening the window puts it back in the rail.
   useEffect(() => {
@@ -137,7 +153,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
       <Segmented label="Team view" value={tab} onChange={setTab} options={options} className="w-full sm:w-fit" />
       {tab === "board" && (
         <div className={cn("grid min-w-0 gap-4", rail && "lg:grid-cols-[minmax(0,1fr)_320px]")}>
-          <WhosInBoard leaveOn={leaveOn} lateness={lateness} />
+          <WhosInBoard leaveOn={leaveOn} lateness={lateness} filters={filters} />
           {rail && wide && (
             <div className="grid min-w-0 content-start gap-4">
               {leaveOn && <ApprovalsInbox />}
@@ -145,6 +161,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
               <RegularizationInbox />
               <ApprovedCorrections />
               <OvertimeInbox />
+              <LateMarksInbox />
               {leaveOn && <ApprovalDelegations />}
             </div>
           )}
@@ -155,10 +172,11 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
       {tab === "approvals" && <RegularizationInbox />}
       {tab === "approvals" && <ApprovedCorrections />}
       {tab === "approvals" && <OvertimeInbox />}
+      {tab === "approvals" && <LateMarksInbox />}
       {tab === "approvals" && leaveOn && <ApprovalDelegations />}
-      {tab === "calendar" && leaveOn && <TeamAttendanceCalendar lateness={lateness} />}
+      {tab === "calendar" && leaveOn && <TeamAttendanceCalendar lateness={lateness} filters={filters} />}
       {tab === "calendar" && leaveOn && admin && <AdminCancelLeave />}
-      {tab === "insights" && <TeamInsightsView />}
+      {tab === "insights" && <TeamInsightsView filters={filters} />}
     </div>
   );
 }

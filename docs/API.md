@@ -3881,3 +3881,99 @@ Operating guidance — what an operator is actually turning on, and how to conne
 - `GET /api/attendance/me/history` days now also carry `punchOutAt`, `isWorkingDay`, `leave`, `hours` and `reasonCode` (own data only).
 - `GET /api/attendance/analytics/org` now carries `trend` (daily presence, `null` below the k-anonymity floor) and `hours` (average logged vs expected).
 - `GET /api/leave/inbox` items carry `balanceAfter` for pending requests. `GET /api/attendance/me/today` carries `latenessEnabled`/`expectedStartMinute` only when lateness is on.
+
+### Attendance and leave additions (7.5.0)
+
+Everything below is for signed-in clients (session cookie or bearer token), refused when attendance
+(or leave, for `/leave/...`) is off for the workspace, and gated by a setting that is **off by
+default** unless noted. Dates are `YYYY-MM-DD`, months `YYYY-MM`. "Team scope" means managers see
+their direct reports, ADMIN and SUPER_ADMIN everyone. The Team filters `departments`, `managerIds` and
+`siteIds` (repeatable), plus `sort`, `dir` and `group` where a list is returned (from
+`attendance-team-filters.service.ts`), apply to every route marked *filters*.
+
+**Team and celebrations**
+
+- `GET /attendance/team/filter-options` — the departments, managers and sites the caller may filter by.
+- `GET /attendance/team/map?date=&search=&source=&managerId=&userId=` *(filters; MANAGER, TEAM_LEAD,
+  ADMIN, SUPER_ADMIN)* — one day's punches against the work sites. Everyone in scope gets status,
+  `inside | near | outside` and a coarse distance; **only SUPER_ADMIN** gets coordinates and the
+  street-map setting. Managers get no bearing or coordinate, so two requests cannot be combined into a position.
+  Rows carry `jobTitle`.
+- `GET /attendance/team/unexplained?days=7|14|30|90` *(filters; team scope)* — working days with no punch,
+  leave or reason. Default 14; any other `days` is a `422`.
+- `GET /attendance/celebrations/month?month=YYYY-MM` *(any signed-in user)* — the calendar view: every
+  birthday and work anniversary in the month, whole workspace, day and month only.
+
+**Punch and leave guards**
+
+- `GET /attendance/me/guards` and `POST /attendance/me/guards/dismiss` `{ kind: "short-day" |
+  "unexplained-day", date }` — the caller's own nudges, and hiding one for a day.
+- `GET /leave/me/punch-overlap?start=&end=&startHalf=&endHalf=` — the caller's **own** punches inside a
+  span they are about to request leave for (at most 366 days). There is no user id to pass.
+- `POST /leave/me/requests/:id/cancel` — an employee may now cancel their **own approved** leave when it
+  starts today (their timezone), with a reason of 5 to 500 characters; the days are refunded once and the
+  action is audit-logged. Leave that started earlier is still admin-only (`403`).
+
+**Late marks** *(`/attendance/late-marks`)*
+
+- `GET /attendance/late-marks/me` — the caller's own marks and proposals.
+- `GET /attendance/late-marks?view=open|all&month=` — the list for the review card (team scope; SUPER_ADMIN sees all).
+- `POST /attendance/late-marks/recalculate` *(SUPER_ADMIN)* — recompute for a month.
+- `POST /attendance/late-marks/:id/confirm | waive | reverse | keep` *(SUPER_ADMIN only)* — `confirm`
+  writes ledger row `LATEMARK:<id>` (reversal `LATEMARK-REVERSAL:<id>`); `waive`, `reverse` and `keep`
+  take a `reason`. Statuses are `PROPOSED`, `CONFIRMED`, `WAIVED`, `VOID`, `REVERSED`.
+
+**Absence insights**
+
+- `GET /attendance/absence/me` — the caller's own score and pattern (empty unless the workspace lets people see it).
+- `GET /attendance/absence/team` *(filters; MANAGER, TEAM_LEAD, ADMIN, SUPER_ADMIN)* — Bradford scores
+  and pattern flags for the people in scope. Never returned to peers.
+- `GET /attendance/absence/people/:userId` — one person, for someone who may see them.
+- `GET /leave/team/coverage?from=&to=` *(team scope)* — the days a group is over the coverage threshold
+  (counts only, at most 93 days). A warning; it never blocks a decision.
+
+**AI weekly summary**
+
+- `GET /attendance/ai-summary/me` — the caller's latest weekly team summary and its source label.
+- `POST /attendance/ai-summary/me/regenerate` — rebuild it now (rate-limited, follows the AI budget and
+  the `attendance_weekly_summary` capability). Built from counts only; no names or scores reach the model.
+
+**Payroll** *(ADMIN and SUPER_ADMIN only, `403` otherwise; all audited)*
+
+- `GET /leave/payroll?month=&format=csv|summary` — the CSV, or the payroll-ready summary with totals and Notes.
+- `GET /leave/payroll/register?month=` — the daily register CSV (one row per person per day).
+- `GET /leave/payroll/lock?month=` — lock state: who, when, snapshot hash and version history.
+- `POST /leave/payroll/lock` `{ month, force? }` — freeze a month. `409 PAYROLL_PENDING_ITEMS` lists
+  waiting items unless `force`.
+- `POST /leave/payroll/unlock` `{ month, reason }` — `reason` 5 to 500 characters; the old snapshot is kept.
+- A locked month answers exports from its snapshot, and writes that would change it (leave, corrections,
+  comp-off, overtime claims, timesheet save, patch, delete, approve, reject, reopen, missed-day reasons)
+  are refused with `409 PAYROLL_MONTH_LOCKED`.
+
+**Leave liability and lapse** *(read-only; `{ enabled: false }` while off; nothing writes the ledger)*
+
+- `GET /leave/me/lapse-forecast` — the caller's own "carry forward / lapse by the year end" per type.
+- `GET /leave/liability?asOf=` *(filters; team scope)* — totals by type, department, manager and site;
+  pooled figures respect the minimum group size.
+- `GET /leave/liability/people/:userId` — one person's lines.
+- `GET /leave/liability/export?asOf=` *(ADMIN, SUPER_ADMIN)* — per-person CSV, formula-injection safe, audited with its filters.
+
+**Users: profile and CSV**
+
+- `GET /users/export.csv` and `POST /users/bulk` now carry the same columns: name, email, role, status, job
+  title, department, manager email, employee ID, phone, employment type, work site, join date, date of
+  birth, GitHub username, face verification, and (import only) password. Headers match loosely; unknown
+  columns are ignored; each row is checked alone and a bad row is reported, not fatal. Date of birth is
+  exported and imported by SUPER_ADMIN only; for others it is dropped with a row warning.
+- `PATCH /users/:id` accepts `department`, `employeeCode` and `phoneNumber`.
+- `PUT /attendance/admin/shifts/:id` takes `graceMinutes`, and shift assignments take an `effectiveTo` end date.
+
+**Settings** (`PUT /attendance/admin/settings`, SUPER_ADMIN): `punchOutReminder*`, `autoPunchOut*`,
+`workHours*`, `lateMark*`, `payrollAbsentIsUnpaid`, `payrollLockEnabled`, `bradford*`, `absencePattern*`,
+`coverageWarningEnabled`/`coverage*`, `aiAttendanceSummaryEnabled`, `attendanceAnomalyAlertsEnabled`,
+`anomalyLocationKm`, `anomalyPunchShiftMinutes`, `streetMapEnabled`/`streetMapTileUrl`/`streetMapAttribution`,
+`unexplainedDayNudgeEnabled`, `unexplainedDayNudgeNotifyEnabled` and `unexplainedDayDigestEnabled`; and
+`leaveLiabilityEnabled` with the two lapse-notice day counts on the leave settings. Email categories
+for the new alerts (all default **on**, each sending only once its feature is on): `emailPunchOutReminder`,
+`emailAutoPunchOut`, `emailUnexplainedDayNudge`, `emailUnexplainedDayDigest`, `emailLateMark*` (3),
+`emailPayroll*` (2), `emailAbsenceScoreAlert`, `emailLeaveLapse*` (3), `emailAiAttendanceSummary`, `emailAttendanceAnomaly`.

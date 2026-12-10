@@ -542,6 +542,193 @@ export const templates = {
     ),
 
   /**
+   * The attendance alerts that began in-app only (attendance-punch-out.service.ts,
+   * attendance-leave-guards.service.ts). Each says one fact about the reader's OWN day, or for the
+   * digest their own team, and links to the screen that fixes it. Never a location, never anybody
+   * else's detail.
+   */
+  punchOutReminder: (params: { name: string; date: string; endTime: string }) =>
+    shell(
+      { title: "You are still punched in", preheader: `Your day on ${params.date} was due to end at ${params.endTime}.`, accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, you are still punched in`) +
+        paragraph(`Your day on <strong>${escape(params.date)}</strong> was due to end at <strong>${escape(params.endTime)}</strong>. Punch out when you finish so your hours are right.`) +
+        paragraph(button("Open My attendance", appUrl("/app/attendance"), ACCENT))
+    ),
+
+  autoPunchOut: (params: { name: string; date: string; closedAt: string; fixHint: string; actionLabel: string }) =>
+    shell(
+      { title: "Your punch-out was closed automatically", preheader: `Your punch-out for ${params.date} was closed automatically.`, accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, your punch-out was closed automatically`) +
+        paragraph(`You did not punch out on <strong>${escape(params.date)}</strong>, so it was closed ${escape(params.closedAt)}. ${escape(params.fixHint)}`) +
+        // Opens that day on My attendance, where "Request correction" lives.
+        paragraph(button(params.actionLabel, appUrl(`/app/attendance?day=${params.date}`), ACCENT))
+    ),
+
+  unexplainedDay: (params: { name: string; date: string }) =>
+    shell(
+      { title: "Nothing recorded for a working day", preheader: `No punch and no leave on ${params.date}.`, accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, ${escape(params.date)} has nothing recorded`) +
+        paragraph(`There is no punch, no leave and no reason for <strong>${escape(params.date)}</strong>, a working day for you. Add a reason, request leave or ask for a correction so the day is right.`) +
+        paragraph(button("Explain the day", appUrl(`/app/attendance?day=${params.date}`), ACCENT))
+    ),
+
+  /** `rowsHtml` is pre-rendered and escaped by the caller (unexplainedDigestRows), like digest.weekly's tablesHtml. */
+  unexplainedDigest: (params: { name: string; totalDays: string | number; peopleCount: string | number; windowDays: string | number; rowsHtml: string }) =>
+    shell(
+      { title: "Unexplained days in your team", preheader: `${params.totalDays} unexplained day(s) across ${params.peopleCount} person(s).`, accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, ${escape(params.totalDays)} unexplained day(s) in your team`) +
+        paragraph(`In the last ${escape(params.windowDays)} days, these people have working days with no punch, no leave and no reason.`) +
+        params.rowsHtml +
+        paragraph(button("Open Team insights", appUrl("/app/attendance/team?view=insights"), ACCENT))
+    ),
+
+  /**
+   * Late marks (attendance-late-mark.service.ts). The first two are about the reader's OWN month and
+   * balance; the review summary is counts only, never a name or a date.
+   */
+  lateMarkNear: (params: { name: string; lateCount: string | number; threshold: string | number; month: string }) =>
+    shell(
+      { title: "One late punch-in away from a deduction", preheader: "One more late punch-in this month and a leave deduction is proposed.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, you are one late punch-in away from a deduction`) +
+        paragraph(
+          `You have punched in late <strong>${escape(params.lateCount)}</strong> times in ${escape(params.month)}. At ${escape(params.threshold)} late punch-ins, a leave deduction is proposed for an administrator to review.`
+        ) +
+        paragraph("Nothing has been deducted. If one of these days is wrong, ask for a correction.") +
+        paragraph(button("Open My attendance", appUrl("/app/attendance"), ACCENT))
+    ),
+
+  lateMarkDecided: (params: { name: string; month: string; decision: string; decidedBy: string; daysText: string; note?: string | null }) =>
+    shell(
+      { title: `Late-mark deduction ${params.decision}`, preheader: "A late-mark deduction on your leave balance changed.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, a late-mark deduction was ${escape(params.decision)}`) +
+        paragraph(`For your late punch-ins in <strong>${escape(params.month)}</strong>, ${escape(params.decidedBy)} ${escape(params.decision)} a deduction.`) +
+        infoCard(
+          rows([
+            ["Month", escape(params.month)],
+            ["Deduction", escape(params.daysText)],
+            ["Note", params.note ? escape(params.note) : null]
+          ]),
+          ACCENT
+        ) +
+        paragraph(button("Open My attendance", appUrl("/app/attendance"), ACCENT))
+    ),
+
+  lateMarkReview: (params: { name: string; pendingCount: string | number; newCount: string | number; needsReviewText: string }) =>
+    shell(
+      { title: "Late-mark proposals are waiting", preheader: "Late-mark proposals are waiting for a decision.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, late-mark proposals are waiting`) +
+        paragraph(`<strong>${escape(params.newCount)}</strong> new since your last summary, <strong>${escape(params.pendingCount)}</strong> waiting in all.`) +
+        (params.needsReviewText ? paragraph(escape(params.needsReviewText)) : "") +
+        paragraph("Nothing is deducted until someone confirms a proposal.") +
+        paragraph(button("Review late marks", appUrl("/app/attendance/team"), ACCENT))
+    ),
+
+  /**
+   * Payroll month review and lock (payroll-lock.service.ts), to payroll admins only. Counts and the
+   * actor's own words; never a person's attendance.
+   */
+  payrollReady: (params: { name: string; month: string; pendingText: string }) =>
+    shell(
+      { title: `${params.month} is ready for payroll review`, preheader: "Last month is over: review it, clear what is waiting, then export or lock it.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, ${escape(params.month)} is ready for payroll review`) +
+        paragraph("The month is over. Review the attendance summary, clear what is still waiting, then export it or lock it.") +
+        (params.pendingText ? paragraph(escape(params.pendingText)) : "") +
+        paragraph(button("Open payroll export", appUrl("/app/attendance/org"), ACCENT))
+    ),
+
+  payrollLock: (params: { name: string; month: string; action: string; actor: string; reason: string }) =>
+    shell(
+      { title: `Payroll month ${params.month} was ${params.action}`, preheader: "A payroll month was locked or unlocked.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, ${escape(params.month)} was ${escape(params.action)}`) +
+        paragraph(`${escape(params.actor)} ${escape(params.action)} the payroll month <strong>${escape(params.month)}</strong>.`) +
+        infoCard(
+          rows([
+            ["Month", escape(params.month)],
+            ["Action", escape(params.action)],
+            ["By", escape(params.actor)],
+            ["Reason", params.reason ? escape(params.reason) : null]
+          ]),
+          ACCENT
+        ) +
+        paragraph(button("Open payroll export", appUrl("/app/attendance/org"), ACCENT))
+    ),
+
+  /**
+   * Absence insights (absence-score.service.ts): a person newly crossed a Bradford factor band, to
+   * their manager and the admins. The person's name and the band label only: no score, no dates, no
+   * leave type. The detail (and the caveat that it is a prompt for a conversation) is in the app.
+   */
+  absenceScoreAlert: (params: { name: string; personName: string; bandLabel: string }) =>
+    shell(
+      { title: `${params.personName} reached the ${params.bandLabel} absence band`, preheader: "An absence score crossed a threshold. A prompt for a conversation, not a decision.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, an absence score crossed a threshold`) +
+        paragraph(`<strong>${escape(params.personName)}</strong> reached the <strong>${escape(params.bandLabel)}</strong> band of the absence score (Bradford factor) over the last 52 weeks.`) +
+        paragraph("The score is a prompt for a conversation, not a decision. Check the spells behind it before you act.") +
+        paragraph(button("Open Team insights", appUrl("/app/attendance/team"), ACCENT))
+    ),
+
+  /**
+   * Leave lapse forecast (leave-liability.service.ts), to the person about their OWN balance: which
+   * days will lapse and when, with the last day to start leave. A forecast: nothing was posted.
+   */
+  leaveLapseWarning: (params: { name: string; lapseDays: string | number; lapseText: string; lapseDate: string; lastDateText: string }) =>
+    shell(
+      { title: `${params.lapseDays} day(s) of your leave will lapse on ${params.lapseDate}`, preheader: "Some of your leave will not carry forward into the next leave year." },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, some of your leave will lapse`) +
+        paragraph(`You have <strong>${escape(params.lapseText)}</strong> that will lapse on <strong>${escape(params.lapseDate)}</strong> if you do not use it.`) +
+        (params.lastDateText ? paragraph(escape(params.lastDateText)) : "") +
+        paragraph("Days up to each leave type's carry-forward limit move into the next leave year. Nothing has been taken from your balance.") +
+        paragraph(button("Apply for leave", appUrl("/app/attendance/leave")))
+    ),
+
+  /** `rowsHtml` is pre-rendered and escaped by the caller (leaveLapseDigestRows). Names and days only. */
+  leaveLapseDigest: (params: { name: string; peopleCount: string | number; lapseDate: string; rowsHtml: string }) =>
+    shell(
+      { title: `${params.peopleCount} people in your team have leave that will lapse`, preheader: "Leave in your team will lapse at the end of the leave year if it is not used.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, leave in your team will lapse on ${escape(params.lapseDate)}`) +
+        paragraph("These people have days that will lapse if they are not used before the leave year ends.") +
+        params.rowsHtml +
+        paragraph(button("Open Team insights", appUrl("/app/attendance/team?view=insights"), ACCENT))
+    ),
+
+  leaveLapseSummary: (params: { name: string; peopleCount: string | number; totalDays: string | number; lapseDate: string; byTypeText: string }) =>
+    shell(
+      { title: `The leave year ends on ${params.lapseDate}: ${params.totalDays} day(s) will lapse`, preheader: "Year-end summary of leave that will not carry forward.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, the leave year ends on ${escape(params.lapseDate)}`) +
+        paragraph(`<strong>${escape(params.peopleCount)}</strong> people have <strong>${escape(params.totalDays)}</strong> day(s) of leave that will lapse if not used.`) +
+        (params.byTypeText ? paragraph(escape(params.byTypeText)) : "") +
+        paragraph("A forecast in days only: nothing has been posted to any balance.") +
+        paragraph(button("Open the leave liability report", appUrl("/app/attendance/team?view=insights"), ACCENT))
+    ),
+
+  /**
+   * AI weekly summary (attendance-ai-summary.service.ts), to the manager only. `summaryHtml` is
+   * pre-rendered and escaped by the caller (summaryListHtml): the stored plain-text lines, names put back.
+   */
+  aiWeeklySummary: (params: { name: string; weekLabel: string; summaryHtml: string; sourceText: string }) =>
+    shell(
+      { title: `Your team's week: ${params.weekLabel}`, preheader: "What changed in your team last week, and what needs you." },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, your team's week`) +
+        paragraph(`Last week (${escape(params.weekLabel)}) for your direct reports.`) +
+        params.summaryHtml +
+        (params.sourceText ? paragraph(escape(params.sourceText)) : "") +
+        paragraph(button("Open Team insights", appUrl("/app/attendance/team?view=insights")))
+    ),
+
+  /**
+   * Anomaly alert (attendance-anomaly.service.ts), to the person's manager and the admins; never to the
+   * person. `detail` is one factual sentence; it never carries a coordinate.
+   */
+  attendanceAnomaly: (params: { name: string; personName: string; detail: string }) =>
+    shell(
+      { title: `Something looks different for ${params.personName}`, preheader: "An attendance pattern changed. A prompt to check, not a judgement.", accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}, something looks different for ${escape(params.personName)}`) +
+        paragraph(escape(params.detail)) +
+        paragraph("This is a pattern check, not a judgement: there may be a simple reason. Check before you act.") +
+        paragraph(button("Open Team", appUrl("/app/attendance/team"), ACCENT))
+    ),
+
+  /**
    * The two change-management messages.
    *
    * Both carry the SAME block of facts, in the same order, so an approver reading the decision mail
@@ -1148,6 +1335,47 @@ export const templates = {
 };
 
 export type TemplateName = keyof typeof templates;
+
+/** People listed in one manager's unexplained-days digest before the rest become "and N more". */
+export const UNEXPLAINED_DIGEST_MAX_ROWS = 50;
+
+/**
+ * The unexplained-days digest's table, rendered once and handed to the template as `rowsHtml` (the
+ * shape digest.weekly's `tablesHtml` already uses). Every name is escaped here, because a stored
+ * template's `{{rowsHtml}}` is substituted verbatim. Names and day counts only: the dates and any
+ * reason stay in the app, behind the Team scope check.
+ */
+export function unexplainedDigestRows(people: ReadonlyArray<{ name: string; days: number }>): string {
+  const shown = people.slice(0, UNEXPLAINED_DIGEST_MAX_ROWS);
+  const rest = people.length - shown.length;
+  return (
+    dataTable({ head: ["Person", "Unexplained days"], rows: shown.map((p) => [escape(p.name), escape(p.days)]) }) +
+    (rest > 0 ? paragraph(`<span style="color:${MUTED};">And ${rest} more in Team insights.</span>`) : "")
+  );
+}
+
+/**
+ * The leave-lapse digest's table (rowsHtml), escaped here because a stored template's `{{rowsHtml}}`
+ * is substituted verbatim. Names, leave types and days only.
+ */
+export function leaveLapseDigestRows(people: ReadonlyArray<{ name: string; detail: string; days: number }>): string {
+  const shown = people.slice(0, UNEXPLAINED_DIGEST_MAX_ROWS);
+  const rest = people.length - shown.length;
+  return (
+    dataTable({ head: ["Person", "Will lapse", "Days"], rows: shown.map((p) => [escape(p.name), escape(p.detail), escape(p.days)]) }) +
+    (rest > 0 ? paragraph(`<span style="color:${MUTED};">And ${rest} more in Team insights.</span>`) : "")
+  );
+}
+
+/**
+ * The AI weekly summary's lines (summaryHtml), escaped here because a stored template's
+ * `{{summaryHtml}}` is substituted verbatim. Plain-text lines in, a plain list out: whatever the model
+ * wrote is text, never markup, and a link it might have invented is not a link here either.
+ */
+export function summaryListHtml(lines: readonly string[]): string {
+  const items = lines.map((l) => `<li style="margin:0 0 6px;">${escape(l)}</li>`).join("");
+  return `<ul style="margin:0 0 12px;padding-left:20px;color:${FG};font-size:14px;line-height:22px;">${items}</ul>`;
+}
 
 /** Shared with `weekly-digest-data.service.ts`, which assembles the digest's tables: the layout
  *  primitives live here with the rest of the email design rather than being reinvented beside the

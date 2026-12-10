@@ -257,6 +257,10 @@ describe("the ceilings themselves", () => {
     const autonomous = AI_CAPABILITIES.filter((c) => c.maxLevel === "AUTONOMOUS").map((c) => c.id).sort();
     expect(autonomous).toEqual(
       [
+        // attendance_weekly_summary JOINED (Round 9): prose around figures this server counted for a
+        // manager's own direct reports, pseudonymised, changing no record. Its links are an allowlist
+        // checked server-side, and it is a fourth-digest shape like practice_update.
+        "attendance_weekly_summary",
         "bug_pattern_digest",
         // celebration_messages JOINED (V28): it writes a birthday or anniversary greeting from a first
         // name and years of service, changes no record and sends nothing.

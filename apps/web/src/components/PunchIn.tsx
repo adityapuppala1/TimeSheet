@@ -14,14 +14,16 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Circle, Clock, Loader2, LogOut, MapPin, ScanFace, X } from "lucide-react";
+import { AlertCircle, CalendarX2, CheckCircle2, Circle, Clock, Loader2, LogOut, MapPin, Plane, ScanFace, X } from "lucide-react";
 import { durationText, minutesLate } from "../lib/attendance-status";
 import { cn } from "../lib/utils";
 import { Link, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useAuthStore } from "../store/auth";
 import { authApi } from "../services/api";
-import { attendanceApi, MY_TODAY_QUERY_KEY, type MyToday, type PunchInPayload } from "../services/attendance-api";
+import { attendanceApi, MY_TODAY_QUERY_KEY, type LeaveTodayPrompt, type MyToday, type PunchInPayload } from "../services/attendance-api";
+import { leaveApi } from "../services/leave-api";
+import { applyLeaveLink, leaveTodayLine, shortDayMessage } from "../lib/punch-leave-guards";
 import {
   decidePunchIn,
   PUNCH_IN_ESCAPE_HATCH,
@@ -37,10 +39,13 @@ import { useMediaQuery } from "../lib/use-media-query";
 import { signOut, SIGN_OUT_UNCONFIRMED } from "../lib/sign-out";
 import { runInBackground } from "../lib/run-in-background";
 import { Button } from "./ui/button";
+import { Label } from "./ui/label";
+import { Textarea } from "./ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet";
 import { FaceVerificationDialog } from "./FaceVerificationDialog";
 import { PunchScan, type ScanMode } from "./PunchScan";
+import { AutoClosedBadge } from "./attendance/AutoClosedBadge";
 import { accuracyText, LOCATION_ISSUE_COPY, locationIssueOf, type LocationIssue } from "../lib/punch-location";
 
 /** Long enough for a phone to get a GPS fix indoors, short enough that nobody waits on a spinner. */
@@ -200,6 +205,7 @@ function PunchInDone({ punchedAt, lateMinutes, siteLabel, onDone }: Readonly<{ p
  */
 export function PunchedInPanel({ record, onChanged, className }: Readonly<{ record: NonNullable<MyToday["record"]>; onChanged?: () => void; className?: string }>) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 60_000);
@@ -209,6 +215,18 @@ export function PunchedInPanel({ record, onChanged, className }: Readonly<{ reco
     mutationFn: attendanceApi.punchOut,
     onSuccess: (result) => {
       toast.success(result.updated ? "Punched out" : "You were already punched out");
+      // Punch/leave guard: a day well short of the expected length gets a half-day suggestion. Never applied for them.
+      if (result.updated) {
+        runInBackground(
+          attendanceApi
+            .myGuards()
+            .then((g) => {
+              const short = g.shortDays.find((d) => d.date === result.record.workDate);
+              if (short) toast(shortDayMessage(short), { duration: 12_000, action: { label: "Apply half day", onClick: () => runInBackground(Promise.resolve(navigate(applyLeaveLink(short.date, "SECOND_HALF")))) } });
+            })
+            .catch(() => undefined)
+        );
+      }
       runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
       runInBackground(queryClient.invalidateQueries({ queryKey: ["attendance", "me"] }));
       onChanged?.();
@@ -226,6 +244,7 @@ export function PunchedInPanel({ record, onChanged, className }: Readonly<{ reco
           <>
             <span className="font-semibold">Out at {new Date(record.punchOutAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
             <span className="text-muted-foreground"> · in {since} · {duration}</span>
+            {record.autoClosed && <AutoClosedBadge className="ml-2 align-middle" />}
           </>
         ) : (
           <>
@@ -244,6 +263,117 @@ export function PunchedInPanel({ record, onChanged, className }: Readonly<{ reco
   );
 }
 
+
+/** The reason rule the server applies to a cancel of leave that starts today (revoke-reason.ts): trimmed, 5 to 500. */
+const CANCEL_REASON_MIN = 5;
+const CANCEL_REASON_MAX = 500;
+
+/**
+ * Punch/leave guard: approved leave covers the half being punched into. "Cancel my leave" is the
+ * person's own cancel (its rules, enforced by the server: approved leave that starts today needs a
+ * reason; leave that started earlier only by an administrator; the balance comes back);
+ * "Punch in anyway" carries on and the punch is recorded for the manager. Nothing is automatic.
+ */
+function LeaveDayPrompt({
+  prompt,
+  onPunchAnyway,
+  onCancelled,
+  onSkip
+}: Readonly<{ prompt: LeaveTodayPrompt; onPunchAnyway: () => void; onCancelled: () => void; onSkip?: () => void }>) {
+  const queryClient = useQueryClient();
+  const needsReason = Boolean(prompt.cancelNeedsReason);
+  const [askingReason, setAskingReason] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const reasonOk = reason.trim().length >= CANCEL_REASON_MIN && reason.trim().length <= CANCEL_REASON_MAX;
+  const cancel = useMutation({
+    mutationFn: () => leaveApi.cancel(prompt.requestId, needsReason ? reason.trim() : undefined),
+    onMutate: () => setError(null),
+    onSuccess: () => {
+      toast.success("Leave cancelled", { description: "Your balance has been given back. You can punch in now." });
+      runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["leave"] }));
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["attendance", "me"] }));
+      onCancelled();
+    },
+    onError: (err: unknown) => setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Could not cancel the leave. Try again.")
+  });
+  const onCancelClick = () => {
+    if (needsReason && !askingReason) {
+      setAskingReason(true);
+      return;
+    }
+    if (needsReason && !reasonOk) {
+      setError(`Give a reason of ${CANCEL_REASON_MIN} to ${CANCEL_REASON_MAX} characters.`);
+      return;
+    }
+    cancel.mutate();
+  };
+  let cancelLabel = "Cancel my leave";
+  if (askingReason) cancelLabel = "Confirm cancel";
+  if (cancel.isPending) cancelLabel = "Cancelling…";
+  return (
+    <div className="grid gap-4" data-testid="punch-leave-prompt">
+      <div className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning-ink" role="alert">
+        <Plane className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="grid min-w-0 gap-1">
+          <p className="font-semibold">{leaveTodayLine(prompt)}</p>
+          <p>Cancel the leave, or punch in anyway?</p>
+          {!prompt.canCancel && <p className="text-xs">Leave that started before today can only be cancelled by an administrator. Ask your manager, or punch in anyway.</p>}
+        </div>
+      </div>
+      {askingReason && (
+        <div className="grid gap-1.5">
+          <Label htmlFor="punch-leave-cancel-reason">Why are you cancelling it?</Label>
+          <Textarea
+            id="punch-leave-cancel-reason"
+            rows={2}
+            maxLength={CANCEL_REASON_MAX}
+            value={reason}
+            autoFocus
+            disabled={cancel.isPending}
+            onChange={(e) => setReason(e.target.value)}
+            aria-describedby="punch-leave-cancel-reason-hint"
+            aria-invalid={Boolean(error) || undefined}
+          />
+          <p id="punch-leave-cancel-reason-hint" className="text-xs text-muted-foreground">
+            For example "Came in after all". Kept in the audit log; your days come back to your balance.
+          </p>
+        </div>
+      )}
+      {error && (
+        <p className="flex items-start gap-2 text-sm text-destructive" role="alert" data-testid="punch-leave-cancel-error">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {prompt.canCancel && (
+          <Button
+            variant="outline"
+            className="min-h-[44px]"
+            disabled={cancel.isPending || (askingReason && !reasonOk)}
+            onClick={onCancelClick}
+            data-testid="punch-leave-cancel"
+          >
+            {cancel.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <CalendarX2 className="mr-2 h-4 w-4" aria-hidden="true" />}
+            {cancelLabel}
+          </Button>
+        )}
+        <Button className={cn("min-h-[44px]", !prompt.canCancel && "sm:col-span-2")} disabled={cancel.isPending} onClick={onPunchAnyway}>
+          <Clock className="mr-2 h-4 w-4" aria-hidden="true" />
+          Punch in anyway
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">If you punch in, the day stays as leave and your manager sees that you punched in.</p>
+      {onSkip && (
+        <button type="button" onClick={onSkip} className="focus-ring min-h-[44px] justify-self-center rounded-md px-3 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+          Not now
+        </button>
+      )}
+    </div>
+  );
+}
 
 function FaceFailedNotice({ allowFlagged }: Readonly<{ allowFlagged: boolean }>) {
   return (
@@ -278,6 +408,10 @@ export function PunchInSteps({
   const [accuracy, setAccuracy] = useState<number | null>(null);
   const coords = useRef<Pick<PunchInPayload, "lat" | "lng" | "accuracyM">>({});
   const verified = useRef(false);
+  const [leaveAck, setLeaveAck] = useState(false);
+  // The leave the person just cancelled from the prompt: go straight on to the punch (not an
+  // "anyway" punch: no leave covers the day now) while today's data refetches.
+  const [cancelledLeaveId, setCancelledLeaveId] = useState<string | null>(null);
 
   const setPhase = (next: Phase) => {
     setPhaseState(next);
@@ -291,7 +425,7 @@ export function PunchInSteps({
 
   const punch = useMutation({
     mutationFn: (verificationId: string | null) =>
-      attendanceApi.punchIn({ ...coords.current, consentAccepted: today.consentNeeded ? true : undefined, verificationId }),
+      attendanceApi.punchIn({ ...coords.current, consentAccepted: today.consentNeeded ? true : undefined, verificationId, ...(leaveAck ? { onLeaveAcknowledged: true } : {}) }),
     onMutate: () => setPhase("submitting"),
     onSuccess: (result) => {
       setPunchedAt(result.record.punchInAt);
@@ -350,8 +484,16 @@ export function PunchInSteps({
     ...(wantsFace ? [{ key: "FACE", icon: ScanFace, label: "Confirm it's you", state: states.face }] : [])
   ];
   const allowFlagged = today.faceFailureRule === "ALLOW_FLAGGED";
-  const lateMinutes = today.latenessEnabled && punchedAt ? minutesLate(punchedAt, today.expectedStartMinute) : 0;
+  // Inside the shift's grace a punch is on time, so the confirmation says nothing about being late.
+  const lateBy = today.latenessEnabled && punchedAt ? minutesLate(punchedAt, today.expectedStartMinute) : 0;
+  const lateMinutes = lateBy > (today.latenessGraceMinutes ?? 0) ? lateBy : 0;
   if (phase === "done") return <PunchInDone punchedAt={punchedAt} lateMinutes={lateMinutes} siteLabel={siteLabel} onDone={onDone} />;
+  const leaveToday = today.leaveToday;
+  if (leaveToday?.kind === "BLOCKING" && !leaveAck && cancelledLeaveId !== leaveToday.requestId && phase === "ready") {
+    return (
+      <LeaveDayPrompt prompt={leaveToday} onPunchAnyway={() => setLeaveAck(true)} onCancelled={() => setCancelledLeaveId(leaveToday.requestId)} onSkip={onSkip} />
+    );
+  }
   const busy = phase === "locating" || phase === "submitting" || phase === "face";
   const scanMode: ScanMode = scanModeOf(phase, Boolean(error));
 
@@ -359,6 +501,19 @@ export function PunchInSteps({
     <div className="grid gap-4">
       <PunchScan mode={scanMode} accuracyLabel={phase === "locating" || phase === "face" || phase === "submitting" ? accuracyText(accuracy) : null} />
       <LiveClock />
+
+      {leaveToday?.kind === "SOFT" && (
+        <p className="flex items-start gap-2 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground" role="status" data-testid="punch-leave-soft">
+          <Plane className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            You have {leaveToday.leaveTypeName} waiting for approval today. If you are working after all, you can withdraw it from{" "}
+            <Link to="/app/attendance/leave/requests" className="text-primary underline-offset-2 hover:underline">
+              My requests
+            </Link>
+            .
+          </span>
+        </p>
+      )}
 
       <Button
         autoFocus
@@ -469,7 +624,8 @@ export function PunchInController() {
     onboardingLoading,
     pathname: location.pathname,
     dismissal: reopenRequested ? "none" : dismissal,
-    role: user?.role
+    role: user?.role,
+    reopenRequested
   });
   // Keep the dialog up through its own Done step, even though the refreshed status now says "notice".
   const keepOpen = activePhase === "done" || activePhase === "submitting" || activePhase === "face";

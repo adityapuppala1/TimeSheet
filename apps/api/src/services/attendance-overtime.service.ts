@@ -33,6 +33,7 @@ import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings, isoDate } from "./attendance-settings.service.js";
+import { assertMonthOpen } from "./payroll-month-guard.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
 import { assertAttendanceOn, isAttendanceOn } from "./attendance-punch.service.js";
 import { audit } from "./audit.service.js";
@@ -208,6 +209,8 @@ export async function requestOvertimeClaim(input: { userId: string; weekStart: s
   if (!person) throw new AppError(404, "User not found");
   const problem = claimWeekProblem(input.weekStart, todayKeyFor(now, person.timezone, serverTimezone));
   if (problem) throw new AppError(422, problem, { code: "OVERTIME_OUT_OF_RANGE" });
+  // A week counts in the payroll month its Monday falls in (overtimeHoursForPeriod): a locked one is frozen.
+  await assertMonthOpen(person.id, input.weekStart, settings);
   const week = (await computeOvertime([person.id], input.weekStart, input.weekStart, thresholdsOf(settings))).get(person.id)![0];
   if (week.overtimeHours <= 0) throw new AppError(422, "There is no overtime in that week to claim.", { code: "OVERTIME_NONE" });
 
@@ -294,6 +297,9 @@ export async function decideOvertimeClaim(input: { actor: { id: string; role: st
   if (!right) throw new AppError(403, OUT_OF_SCOPE);
   if (request.status !== "PENDING") throw new AppError(409, `This claim is already ${request.status.toLowerCase()}.`, { code: "OVERTIME_ALREADY_DECIDED" });
   const approve = input.decision === "APPROVE";
+  // Approved claim hours are the payroll register's overtime for the month the week's Monday falls
+  // in: approving into a locked month would change it. Rejecting stays allowed (clears the queue).
+  if (approve) await assertMonthOpen(request.userId, toKey(request.weekStart), settings);
   const claimed = await prisma.overtimeClaim.updateMany({
     where: { id: request.id, status: "PENDING" },
     data: {

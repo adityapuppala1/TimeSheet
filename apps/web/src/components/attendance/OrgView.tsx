@@ -386,8 +386,9 @@ export function OrgAnalyticsView() {
           </div>
 
           <h2 className="text-sm font-semibold text-muted-foreground">More detail</h2>
+          {/* Full width: the payroll preview is a table with a column per figure. */}
+          <PayrollExportCard />
           <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-            <PayrollExportCard />
             <SectionCard title="Sign-in times" description="Successful sign-ins per hour, in each person's timezone.">
               {d.loginHistogram.hours ? (
                 <HistogramChart

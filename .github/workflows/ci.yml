@@ -237,7 +237,7 @@ jobs:
       - name: Validate the web nginx template
         run: |
           docker run --rm \
-            -e API_UPSTREAM=127.0.0.1:4000 -e CSP_CONNECT_SRC="" \
+            -e API_UPSTREAM=127.0.0.1:4000 -e CSP_CONNECT_SRC="" -e CSP_IMG_SRC="" \
             -v "$PWD/apps/web/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro" \
             --entrypoint sh nginx:1.27-alpine -c '
               /docker-entrypoint.d/20-envsubst-on-templates.sh >/dev/null 2>&1

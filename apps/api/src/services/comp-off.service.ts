@@ -28,6 +28,7 @@ import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings, isoDate } from "./attendance-settings.service.js";
+import { assertMonthOpen } from "./payroll-month-guard.service.js";
 import { resolveDayStatus, todayKeyFor } from "./attendance-day-status.js";
 import { loadHolidays } from "./attendance-team.service.js";
 import { audit } from "./audit.service.js";
@@ -216,6 +217,8 @@ export async function requestCompOff(input: { userId: string; workDate: string; 
   const settings = await getAttendanceSettings();
   const person = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, name: true, email: true, employeeCode: true, managerId: true } });
   if (!person) throw new AppError(404, "User not found");
+  // A worked day in a locked payroll month: its comp-off could never be approved (payroll-month-guard).
+  await assertMonthOpen(input.userId, input.workDate, settings);
   const created = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, input.userId);
     const elig = await compOffEligibility(input.userId, input.workDate, now, tx);
@@ -314,6 +317,9 @@ export async function decideCompOff(input: { actor: { id: string; role: string; 
   const approve = input.decision === "APPROVE";
   const days = Number(request.days);
   const workDate = toKey(request.workDate);
+  // The payroll register counts comp-off EARNED by its worked day: approving one for a day in a
+  // locked month would change that month. Rejecting stays allowed, so its queue can be cleared.
+  if (approve) await assertMonthOpen(request.userId, workDate, settings);
   const type = approve ? await compOffType(settings.compOffLeaveTypeCode ?? "CO") : null;
   const today = todayKeyFor(now, null, serverTimezone);
   // The credit is granted TODAY, so it lands in the leave year of the approval date. Posting it to

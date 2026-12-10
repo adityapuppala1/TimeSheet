@@ -82,6 +82,9 @@ const { dispatchNotification } = await import("../../src/services/notify.service
 
 let client: PrismaClient;
 
+/** The payroll month lock (payroll-month-guard.service.ts): off unless a case turns it on. */
+let payroll: { enabled: boolean; locked: string[] } = { enabled: false, locked: [] };
+
 /** An entry owned by AUTHOR, in whatever status the case is about. */
 function entryIn(status: string) {
   return {
@@ -140,6 +143,13 @@ function mockClient(status: string) {
     projectSubmodule: { findFirst: vi.fn().mockResolvedValue(null) },
     ticket: { findFirst: vi.fn().mockResolvedValue(null) },
     user: { findUnique: vi.fn().mockResolvedValue({ managerId: MANAGER.id }), findMany: vi.fn().mockResolvedValue([]) },
+    globalAttendanceSettings: {
+      upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled })),
+      findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled }))
+    },
+    payrollMonthLock: {
+      findMany: vi.fn(async ({ where }: any) => payroll.locked.filter((m) => where.month.in.includes(m)).map((month) => ({ month })))
+    },
     // The route wraps the overlap check + update in a transaction; run the callback inline.
     $transaction: vi.fn().mockImplementation(async (fn: any) => fn(clientRef))
   } as unknown as PrismaClient;
@@ -149,6 +159,7 @@ let clientRef: PrismaClient;
 
 beforeEach(() => {
   actor = AUTHOR;
+  payroll = { enabled: false, locked: [] };
   client = mockClient("DRAFT");
   clientRef = client;
   vi.mocked(dispatchNotification).mockClear();
@@ -406,5 +417,41 @@ describe("a refused entry does not hold its time slot", () => {
     // Scoped to the ENTRY'S author, not the editor — a manager fixing someone else's row must not
     // be allowed to push it on top of another of that person's entries.
     expect(where?.userId).toBe(AUTHOR.id);
+  });
+});
+
+describe("a locked payroll month (payroll-month-guard.service.ts)", () => {
+  const remove = () => request(buildApp()).delete("/api/timesheets/11111111-1111-4111-8111-111111111111");
+  const monthOf = (daysAgo: number) => recentDay(daysAgo).slice(0, 7);
+  const lock = (...months: string[]) => (payroll = { enabled: true, locked: months });
+
+  it("refuses editing an entry whose day is in a locked month (409, nothing written)", async () => {
+    lock(monthOf(2));
+    const response = await patch({ startTime: "10:00", endTime: "11:00" });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("PAYROLL_MONTH_LOCKED");
+    expect(client.timesheet.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses deleting it, even for the approver's tidy-up", async () => {
+    lock(monthOf(2));
+    expect((await remove()).status).toBe(409);
+    actor = MANAGER;
+    client = mockClient("REJECTED");
+    clientRef = client;
+    expect((await remove()).status).toBe(409);
+    expect(client.timesheet.update).not.toHaveBeenCalled();
+  });
+
+  it("an open month is allowed", async () => {
+    lock("2001-01");
+    expect((await patch({ startTime: "10:00", endTime: "11:00" })).status).toBe(200);
+    expect((await remove()).status).toBe(204);
+  });
+
+  it("with the feature off the lock table is never read", async () => {
+    payroll = { enabled: false, locked: [monthOf(2)] };
+    expect((await patch({ startTime: "10:00", endTime: "11:00" })).status).toBe(200);
+    expect(vi.mocked((client as any).payrollMonthLock.findMany)).not.toHaveBeenCalled();
   });
 });

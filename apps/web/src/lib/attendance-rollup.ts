@@ -25,7 +25,7 @@ export interface CellInput {
   date: string;
   today: string;
   /** The server's verdict for this person and day; undefined when the person is not in the grid. */
-  day: (DayGridDay & { punchInAt?: string; punchOutAt?: string | null }) | undefined;
+  day: (DayGridDay & { punchInAt?: string; punchOutAt?: string | null; autoClosed?: boolean }) | undefined;
   /** An unapproved (PENDING) leave request covers this day. */
   pendingLeave: boolean;
   lateness: Lateness | null;
@@ -36,6 +36,8 @@ export interface Cell {
   hours: number | null;
   punchInAt: string | null;
   punchOutAt: string | null;
+  /** 7.x: the punch-out was closed automatically at the shift end, so `hours` is an estimate. */
+  autoClosed: boolean;
   leaveCode: string | null;
   holidayName: string | null;
 }
@@ -55,6 +57,7 @@ export function cellFor(input: CellInput): Cell {
     hours: punchHours(day?.punchInAt, day?.punchOutAt),
     punchInAt: day?.punchInAt ?? null,
     punchOutAt: day?.punchOutAt ?? null,
+    autoClosed: Boolean(day?.autoClosed),
     leaveCode: day?.leaveTypeCode ?? null,
     holidayName: day?.holidayName ?? null
   };
@@ -68,7 +71,9 @@ export function cellFor(input: CellInput): Cell {
       return { ...base, kind: "LEAVE" };
     case "PRESENT": {
       if (day.halfDay) return { ...base, kind: "HALF" };
-      const late = lateness?.enabled && minutesLate(day.punchInAt, lateness.expectedStartMinute) > 0;
+      // The server judges each day against its own window (shift start + grace); the workspace start
+      // is only the fallback for a day it did not judge.
+      const late = lateness?.enabled && (day.late ?? minutesLate(day.punchInAt, lateness.expectedStartMinute) > 0);
       return { ...base, kind: late ? "LATE" : "PRESENT" };
     }
     case "ABSENT":

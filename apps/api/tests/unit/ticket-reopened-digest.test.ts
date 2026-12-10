@@ -100,7 +100,7 @@ vi.mock("../../src/utils/encryption.js", () => ({ decryptSecret: (v: string) => 
 
 const { sendTicketReopenedDigest, sendTicketClosedDigest } = await import("../../src/services/security-report.service.js");
 const { prisma } = await import("../../src/config/prisma.js");
-const { TEMPLATE_VARIABLES, TEMPLATE_DESCRIPTIONS, TEMPLATE_DEFAULTS, sampleVariables } = await import(
+const { TEMPLATE_VARIABLES, TEMPLATE_DESCRIPTIONS, TEMPLATE_DEFAULTS, sampleVariables, applyVars } = await import(
   "../../src/services/template-store.service.js"
 );
 const { notificationPreferenceKeys } = await import("@timesheet/shared");
@@ -287,15 +287,18 @@ describe("what the email says", () => {
     expect(notificationPreferenceKeys).toContain("emailTicketReopenedDigest");
   });
 
-  it("escapes scanner-supplied text before it reaches the DB-override template path", async () => {
+  it("scanner-supplied text is escaped exactly once on the DB-override template path", async () => {
     await send({
       survived: [{ ...SURVIVOR, title: '<img src=x onerror="alert(1)">' }]
     });
-    const survived = String(dispatchTransactional.mock.calls[0][0].vars.survivedText);
-    // `applyVars` substitutes into an administrator-edited template with no escaping of its own, and
-    // a finding title arrives from an ingest webhook. Same split `renderFindingsHtml` documents.
+    const vars = dispatchTransactional.mock.calls[0][0].vars;
+    // A finding title arrives from an ingest webhook. The var is plain text; `applyVars` escapes it
+    // as it fills an administrator-edited template, keeping its lines.
+    expect(String(vars.survivedText)).toContain('<img src=x onerror="alert(1)">');
+    const survived = applyVars("{{survivedText}}", vars);
     expect(survived).not.toContain("<img");
     expect(survived).toContain("&lt;img");
+    expect(survived).not.toContain("&amp;lt;");
   });
 });
 

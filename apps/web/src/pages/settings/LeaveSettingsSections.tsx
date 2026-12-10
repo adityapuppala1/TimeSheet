@@ -23,6 +23,7 @@ import { toast } from "../../components/ui/toaster";
 import { CardError } from "../../components/attendance/attendance-ui";
 import { leaveColour } from "../../components/attendance/use-leave";
 import { runInBackground } from "../../lib/run-in-background";
+import { defaultSecondLead, firstLeadPatch } from "../../lib/attendance-settings-model";
 import { userApi } from "../../services/api";
 import { leaveAdminApi, type LeaveSettings, type LeaveTypeRow } from "../../services/leave-api";
 import { StagedNumber, StagedSegment, StagedSelect, StagedToggle } from "./attendance-fields";
@@ -54,6 +55,8 @@ interface TypeForm {
   scopeEmploymentTypes: string[];
   scopeSiteIds: string[];
   sandwichRule: boolean;
+  /** Counts toward the absence score (Bradford factor) and pattern. Off by default. */
+  countsTowardAbsenceScore: boolean;
 }
 
 const BLANK: TypeForm = {
@@ -71,7 +74,8 @@ const BLANK: TypeForm = {
   enabled: true,
   scopeEmploymentTypes: [],
   scopeSiteIds: [],
-  sandwichRule: false
+  sandwichRule: false,
+  countsTowardAbsenceScore: false
 };
 
 function formFrom(t: LeaveTypeRow): TypeForm {
@@ -90,7 +94,8 @@ function formFrom(t: LeaveTypeRow): TypeForm {
     enabled: t.enabled,
     scopeEmploymentTypes: t.scopeEmploymentTypes ?? [],
     scopeSiteIds: t.scopeSiteIds ?? [],
-    sandwichRule: t.sandwichRule ?? false
+    sandwichRule: t.sandwichRule ?? false,
+    countsTowardAbsenceScore: t.countsTowardAbsenceScore ?? false
   };
 }
 
@@ -229,6 +234,13 @@ function TypeDialog({
                 checked={f.sandwichRule}
                 onChange={(v) => set({ sandwichRule: v })}
               />
+              <FlagRow
+                id="lt-absence-score"
+                label="Counts toward absence score"
+                hint="Approved leave of this type counts in the absence score (Bradford factor) and absence pattern, when those are on under Absence insights. Usually only unplanned sick leave. Leave this off for planned, parental, bereavement, disability- or pregnancy-related leave."
+                checked={f.countsTowardAbsenceScore}
+                onChange={(v) => set({ countsTowardAbsenceScore: v })}
+              />
               <FlagRow id="lt-neg" label="Allow a negative balance" hint="Otherwise a request that would go below zero is declined." checked={f.allowNegative} onChange={(v) => set({ allowNegative: v })} />
               <FlagRow
                 id="lt-doc"
@@ -331,6 +343,41 @@ export function LeaveSettingsFields({
           checked={values.trustExternalApprovals}
           onChange={(v) => !readOnly && onChange({ trustExternalApprovals: v })}
         />
+        <FlagRow
+          id="leave-liability"
+          label="Leave liability and lapse forecast"
+          hint="Read-only. Shows each person what will carry forward and what will lapse at the leave-year end, gives managers and admins the totals and an at-risk list (Team, Insights), and sends lapse reminders. It never changes a balance."
+          checked={values.leaveLiabilityEnabled}
+          onChange={(v) => !readOnly && onChange({ leaveLiabilityEnabled: v })}
+        >
+          <StagedNumber
+            id="leave-lapse-first"
+            label="First reminder (days before the year end)"
+            hint="People with days that would lapse get a reminder; their manager gets one digest."
+            value={values.leaveLapseNoticeFirstDays}
+            min={1}
+            max={180}
+            disabled={readOnly}
+            onChange={(v) => onChange(firstLeadPatch(v, values.leaveLapseNoticeSecondDays))}
+          />
+          <FlagRow
+            id="leave-lapse-second-on"
+            label="Send a second reminder"
+            checked={values.leaveLapseNoticeSecondDays != null}
+            onChange={(v) => !readOnly && onChange({ leaveLapseNoticeSecondDays: v ? defaultSecondLead(values.leaveLapseNoticeFirstDays) : null })}
+          >
+            <StagedNumber
+              id="leave-lapse-second"
+              label="Second reminder (days before the year end)"
+              hint="Must be fewer days than the first reminder."
+              value={values.leaveLapseNoticeSecondDays ?? defaultSecondLead(values.leaveLapseNoticeFirstDays) ?? 1}
+              min={1}
+              max={Math.max(1, values.leaveLapseNoticeFirstDays - 1)}
+              disabled={readOnly}
+              onChange={(v) => onChange({ leaveLapseNoticeSecondDays: v })}
+            />
+          </FlagRow>
+        </FlagRow>
       </StagedToggle>
     </div>
   );

@@ -27,7 +27,7 @@ import { AppError } from "../middleware/error.js";
 import { audit } from "./audit.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
 import { generateCelebrationMessage, getGlobalAISettings } from "./ai.service.js";
-import { celebrationsInRange, isCelebrationsOn, listCelebrations, sectionFor, visibleWhere, weekOf, type CelebrationItem, type CelebrationSection } from "./celebrations.service.js";
+import { celebrationsInRange, isCelebrationsOn, listCelebrations, listCelebrationsMonth, sectionFor, visibleWhere, weekOf, type CelebrationItem, type CelebrationSection } from "./celebrations.service.js";
 import { occasionFor, parseCelebrationCopy, safeFirstName, templateCopy, toneFor } from "./celebration-messages.js";
 import { dispatchNotification } from "./notify.service.js";
 
@@ -214,6 +214,53 @@ export async function getCelebrationsPage(actor: Actor, now = new Date()) {
   return { enabled: true as const, today, weekFrom, weekTo, from, to, items };
 }
 
+/**
+ * The calendar's month: the same items as the page (section, isMe, wish count, canWish), from the
+ * same visibility function and field list. Notes are only READ (this week's, if already stored);
+ * browsing a calendar never starts a note or calls the model.
+ */
+export async function getCelebrationsMonthPage(actor: Actor, month: string, now = new Date()) {
+  const list = await listCelebrationsMonth(actor, month, now);
+  if (!list.enabled) return { enabled: false as const, items: [] as CelebrationPageItem[] };
+  const { today, weekFrom, weekTo, from, to } = list;
+  const near = list.items.filter((i) => i.date >= weekFrom && i.date <= weekTo);
+  const [rows, counts, mine] = near.length
+    ? await Promise.all([
+        prisma.celebrationMessage.findMany({
+          where: { userId: { in: [...new Set(near.map((i) => i.userId))] }, date: { gte: dayDate(weekFrom), lte: dayDate(weekTo) } },
+          select: { userId: true, kind: true, date: true, short: true, special: true, source: true }
+        }),
+        prisma.celebrationWish.groupBy({
+          by: ["celebrantId", "kind", "date"],
+          where: { celebrantId: { in: [...new Set(near.map((i) => i.userId))] }, date: { gte: dayDate(weekFrom), lte: dayDate(weekTo) } },
+          _count: { _all: true }
+        }),
+        prisma.celebrationWish.findMany({ where: { authorId: actor.id, date: { gte: dayDate(weekFrom), lte: dayDate(weekTo) } }, select: { celebrantId: true, kind: true, date: true } })
+      ])
+    : [[], [], []];
+  const noteBy = new Map(rows.map((r) => [occasionKey(r.userId, r.kind, dayKey(r.date)), storedNote(r)]));
+  const countBy = new Map(counts.map((c) => [occasionKey(c.celebrantId, c.kind, dayKey(c.date)), c._count._all]));
+  const wished = new Set(mine.map((w) => occasionKey(w.celebrantId, w.kind, dayKey(w.date))));
+  const items: CelebrationPageItem[] = list.items.map((item) => {
+    const key = occasionKey(item.userId, item.kind, item.date);
+    const section = sectionFor(item.date, today, weekTo);
+    const isMe = item.userId === actor.id;
+    const hasWished = wished.has(key);
+    return {
+      ...item,
+      section,
+      isMe,
+      message: noteBy.get(key) ?? null,
+      messagePending: false,
+      wishCount: countBy.get(key) ?? 0,
+      // Earlier weeks (browsing the calendar back) read as THIS_WEEK by sectionFor, but are closed.
+      canWish: item.date >= weekFrom && section !== "COMING_UP" && !isMe && !hasWished,
+      hasWished
+    };
+  });
+  return { enabled: true as const, today, weekFrom, weekTo, from, to, items };
+}
+
 /* ------------------------------------------------------------------ *
  * The wishes wall
  * ------------------------------------------------------------------ */
@@ -244,7 +291,7 @@ async function resolveOccasion(actor: Actor, celebrantId: string, kind: Celebrat
   if (!(await isCelebrationsOn())) throw new AppError(404, "Celebrations are switched off.");
   const person = await prisma.user.findFirst({
     where: { AND: [visibleWhere(actor), { id: celebrantId }, { celebrationsOptOut: false }] },
-    select: { id: true, name: true, avatarUrl: true, dateOfBirth: true, joinDate: true, celebrationsOptOut: true }
+    select: { id: true, name: true, avatarUrl: true, designation: true, dateOfBirth: true, joinDate: true, celebrationsOptOut: true }
   });
   const item = person ? celebrationsInRange([person], date, date).find((i) => i.kind === kind) : undefined;
   if (!item) throw new AppError(404, "No such celebration.");

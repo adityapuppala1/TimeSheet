@@ -109,6 +109,11 @@ describe("validation", () => {
     expect(shiftAssignmentBody.safeParse({ ...ok, userId: "u", managerId: "m" }).success).toBe(false);
     expect(shiftAssignmentBody.safeParse({ ...ok, userId: "u", effectiveTo: "2026-10-01" }).success).toBe(false);
     expect(shiftAssignmentBody.safeParse({ ...ok, managerId: "m" }).success).toBe(true);
+    // The optional end date: the same day (one day) and a later day are fine; null is open-ended.
+    expect(shiftAssignmentBody.safeParse({ ...ok, userId: "u", effectiveTo: "2026-11-01" }).success).toBe(true);
+    expect(shiftAssignmentBody.safeParse({ ...ok, userId: "u", effectiveTo: "2026-12-31" }).success).toBe(true);
+    expect(shiftAssignmentBody.safeParse({ ...ok, userId: "u", effectiveTo: null }).success).toBe(true);
+    expect(shiftAssignmentBody.safeParse({ ...ok, userId: "u", effectiveTo: "31/12/2026" }).success).toBe(false);
   });
 });
 

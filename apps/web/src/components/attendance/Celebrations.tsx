@@ -5,14 +5,17 @@
  *                             nothing while the setting is off or nobody has a day this week.
  *   CelebrationsProfileCard   Profile: my birthday (the year stays private) and the opt-out.
  *
- * Day and month only — never a year or an age. Years of service only when 1 or more.
+ * Day and month only — never a year or an age. Years of service only when 1 or more. Each person
+ * is a compact ProfileCard (components/ProfileCard.tsx), the same card the page uses.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cake, PartyPopper } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { celebrationAccent, occasionBadge } from "../../lib/celebrations";
 import { runInBackground } from "../../lib/run-in-background";
 import { api } from "../../services/api";
+import { ProfileCard, ProfileCardBadge } from "../ProfileCard";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Input } from "../ui/input";
@@ -24,6 +27,12 @@ export interface CelebrationItem {
   userId: string;
   name: string;
   avatarUrl: string | null;
+  /** Job title, only when the person has one. */
+  designation?: string;
+  /** Department, only when the person has one. */
+  department?: string;
+  /** Public GitHub login, only when set (opted-out people are never listed at all). */
+  githubUsername?: string;
   kind: "BIRTHDAY" | "ANNIVERSARY";
   monthDay: string;
   date: string;
@@ -83,11 +92,14 @@ export interface OccasionRef {
 
 export const CELEBRATIONS_WEEK_KEY = ["attendance", "celebrations"] as const;
 export const CELEBRATIONS_PAGE_KEY = ["attendance", "celebrations", "page"] as const;
+export const celebrationsMonthKey = (month: string) => [...CELEBRATIONS_PAGE_KEY, "month", month] as const;
 export const celebrationWishesKey = (o: OccasionRef) => ["attendance", "celebrations", "wishes", o.userId, o.kind, o.date] as const;
 
 export const celebrationsApi = {
   week: async () => (await api.get<{ enabled: boolean; from: string | null; to: string | null; items: CelebrationItem[] }>("/attendance/celebrations")).data,
   page: async () => (await api.get<CelebrationsPage>("/attendance/celebrations", { params: { range: "upcoming" } })).data,
+  /** One month of the calendar (YYYY-MM): the page's items for that month, no notes written. */
+  month: async (month: string) => (await api.get<CelebrationsPage>("/attendance/celebrations/month", { params: { month } })).data,
   wishes: async (o: OccasionRef) => (await api.get<CelebrationWishes>("/attendance/celebrations/wishes", { params: o })).data,
   postWish: async (body: OccasionRef & { body: string }) => (await api.post<{ id: string }>("/attendance/celebrations/wishes", body)).data,
   deleteWish: async (id: string) => (await api.delete<{ ok: boolean }>(`/attendance/celebrations/wishes/${encodeURIComponent(id)}`)).data,
@@ -123,11 +135,23 @@ export function CelebrationsStrip() {
           See all <span aria-hidden="true">→</span>
         </Link>
       </div>
-      <ul className="flex min-w-0 flex-wrap gap-2">
+      <ul className="celebration-grid-compact min-w-0">
         {week.data.items.map((item) => (
-          <li key={`${item.userId}-${item.kind}`} className="flex min-w-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm">
-            {item.kind === "BIRTHDAY" ? <Cake className="h-4 w-4 shrink-0" aria-hidden /> : <PartyPopper className="h-4 w-4 shrink-0" aria-hidden />}
-            <span className="truncate">{celebrationText(item)}</span>
+          <li key={`${item.userId}-${item.kind}`} className="min-w-0">
+            <ProfileCard
+              variant="compact"
+              name={item.name}
+              avatarUrl={item.avatarUrl}
+              designation={item.designation}
+              department={item.department}
+              githubUsername={item.githubUsername}
+              accent={celebrationAccent(item)}
+              badges={
+                <ProfileCardBadge icon={item.kind === "BIRTHDAY" ? <Cake className="h-3.5 w-3.5" aria-hidden /> : <PartyPopper className="h-3.5 w-3.5" aria-hidden />}>
+                  {occasionBadge(item)} · {dayMonthLabel(item.monthDay)}
+                </ProfileCardBadge>
+              }
+            />
           </li>
         ))}
       </ul>

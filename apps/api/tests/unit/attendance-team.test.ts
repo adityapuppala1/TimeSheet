@@ -54,6 +54,8 @@ let settingsRow: Record<string, unknown> = { attendanceEnabled: true };
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     globalAttendanceSettings: { upsert: async () => ({ ...settingsRow }), findUnique: async () => ({ ...settingsRow }) },
+    // Shift lookup: nobody here is on a shift, so everyone keeps the workspace day.
+    attendanceShiftAssignment: { findMany: async () => [] },
     user: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => {
         count("user.findMany");
@@ -63,7 +65,7 @@ vi.mock("../../src/config/prisma.js", () => ({
         count("user.findFirst");
         return people.find((p) => matches(p, where)) ?? null;
       },
-      findUnique: async () => ({ timezone: "UTC", holidayCalendarId: null })
+      findUnique: async () => ({ id: "mgr", managerId: null, timezone: "UTC", holidayCalendarId: null, weeklyCapacityHours: 40 })
     },
     holidayCalendar: { findMany: async () => [], findFirst: async () => { count("holidayCalendar.findFirst"); return null; } },
     holiday: { findMany: async () => { count("holiday.findMany"); return []; } },
@@ -251,6 +253,37 @@ describe("GET /me/history", () => {
     const res = await request(app()).get("/att/me/history?from=2026-11-21&to=2026-11-23");
     expect(res.status).toBe(200);
     expect(res.body.days.map((d: { status: string }) => d.status)).toEqual(["WEEKEND", "WEEKEND", "PRESENT"]);
+  });
+
+  it("adds nothing new while worked hours and lateness are off", async () => {
+    actor.role = "EMPLOYEE";
+    records = [{ ...records[0], userId: "mgr", punchOutAt: new Date("2026-11-23T14:00:00Z") }];
+    const res = await request(app()).get("/att/me/history?from=2026-11-20&to=2026-11-23");
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty("workHours");
+    for (const d of res.body.days) {
+      expect(d).not.toHaveProperty("work");
+      expect(d).not.toHaveProperty("late");
+    }
+  });
+
+  it("measures each day and rolls weeks up (Monday start); an auto-closed day is flagged and never counted", async () => {
+    actor.role = "EMPLOYEE";
+    settingsRow = { attendanceEnabled: true, workHoursEnabled: true, workHoursOvertimeAfterMinutes: 30, workHoursShortAfterMinutes: 30, latenessEnabled: true, expectedStartMinute: 540 };
+    records = [
+      // Friday 20th: auto-closed after 8h. An estimate: shown, flagged, not counted.
+      { ...records[0], userId: "mgr", workDate: new Date("2026-11-20T00:00:00Z"), punchInAt: new Date("2026-11-20T04:00:00Z"), punchOutAt: new Date("2026-11-20T15:00:00Z"), autoClosedAt: new Date("2026-11-20T19:00:00Z") },
+      // Monday 23rd (the next week): 10h against the 8h workspace day (40h ÷ 5).
+      { ...records[0], userId: "mgr", punchInAt: new Date("2026-11-23T04:00:00Z"), punchOutAt: new Date("2026-11-23T14:00:00Z") }
+    ];
+    const res = await request(app()).get("/att/me/history?from=2026-11-20&to=2026-11-23");
+    expect(res.status).toBe(200);
+    const byDate = new Map(res.body.days.map((d: { date: string }) => [d.date, d]));
+    expect(byDate.get("2026-11-20")).toMatchObject({ work: { state: "ESTIMATE", workedMinutes: 660, overtimeMinutes: 0, shortMinutes: 0 } });
+    expect(byDate.get("2026-11-23")).toMatchObject({ late: false, work: { state: "MEASURED", workedMinutes: 600, expectedMinutes: 480, overtimeMinutes: 120 } });
+    expect(res.body.workHours.weeks.map((w: { weekStart: string }) => w.weekStart)).toEqual(["2026-11-16", "2026-11-23"]);
+    expect(res.body.workHours.weeks[0]).toMatchObject({ estimateDays: 1, measuredDays: 0, overtimeMinutes: 0 });
+    expect(res.body.workHours.totals).toMatchObject({ workedMinutes: 600, overtimeMinutes: 120, overtimeDays: 1, estimateDays: 1 });
   });
 });
 

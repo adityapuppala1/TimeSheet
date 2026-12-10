@@ -67,6 +67,9 @@ api:
 
 web:
   replicaCount: 2
+  # Extra host appended to the web CSP img-src, only for the opt-in street map on Attendance -> Team
+  # -> Map (e.g. "https://tile.openstreetmap.org"). Empty = no external images.
+  cspImgSrc: ""
   resources:
     requests: { cpu: 100m, memory: 64Mi }
     limits: { cpu: 500m, memory: 128Mi }

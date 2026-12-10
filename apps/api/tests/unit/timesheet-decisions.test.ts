@@ -90,6 +90,8 @@ interface Row {
 
 let rows: Map<string, Row>;
 let client: PrismaClient;
+/** The payroll month lock (payroll-month-guard.service.ts): off unless a case turns it on. */
+let payroll: { enabled: boolean; locked: string[] } = { enabled: false, locked: [] };
 
 function entry(id: string, userId: string, status = "SUBMITTED"): Row {
   return {
@@ -133,7 +135,17 @@ const withRelations = (row: Row) => ({
 
 function fakeClient(): PrismaClient {
   const c = {
+    globalAttendanceSettings: {
+      upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled })),
+      findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled }))
+    },
+    payrollMonthLock: {
+      findMany: vi.fn(async ({ where }: any) => payroll.locked.filter((m) => where.month.in.includes(m)).map((month) => ({ month })))
+    },
     timesheet: {
+      findMany: vi.fn(async ({ where }: any) =>
+        [...rows.values()].filter((r) => where.id.in.includes(r.id) && !r.deletedAt).map((r) => ({ workDate: r.workDate }))
+      ),
       findFirst: vi.fn(async ({ where }: any) => {
         const row = rows.get(where.id);
         return row && matches(row, where) ? { ...row } : null;
@@ -174,6 +186,7 @@ function buildApp() {
 
 beforeEach(() => {
   actor = MANAGER;
+  payroll = { enabled: false, locked: [] };
   rows = new Map([[ID_1, entry(ID_1, EMPLOYEE.id)], [ID_2, entry(ID_2, EMPLOYEE.id)]]);
   client = fakeClient();
   vi.mocked(dispatchNotification).mockClear();
@@ -457,5 +470,78 @@ describe("the identity check is spent only on an approval that can land", () => 
     expect(res.status).toBe(428);
     expect(rows.get(ID_1)!.status).toBe("SUBMITTED");
     expect(rows.get(ID_2)!.status).toBe("SUBMITTED");
+  });
+});
+
+/**
+ * A locked payroll month (payroll-month-guard.service.ts): deciding or reopening an entry changes the
+ * month's payroll figures (the register counts every entry that is not REJECTED; approval freezes the
+ * rate, reopening clears it), so all three are refused there, with the same 409 every guard gives.
+ */
+describe("a locked payroll month", () => {
+  /** ID_1 and ID_2 are both dated 2026-09-28 by default. */
+  const lock = (...months: string[]) => (payroll = { enabled: true, locked: months });
+  const decideBulk = (decision: "approve" | "reject") =>
+    request(buildApp()).patch("/api/timesheets/decide-bulk").send({ ids: [ID_1, ID_2], decision, reason: "Wrong project" });
+
+  it("refuses approve, reject and reopen of an entry dated in a locked month (409, nothing written or sent)", async () => {
+    lock("2026-09");
+    const approve = await request(buildApp()).patch(`/api/timesheets/${ID_1}/approve`).send({});
+    const reject = await request(buildApp()).patch(`/api/timesheets/${ID_1}/reject`).send({ reason: "Wrong project" });
+    rows.set(ID_2, entry(ID_2, EMPLOYEE.id, "APPROVED"));
+    const reopen = await request(buildApp()).post(`/api/timesheets/${ID_2}/reopen`).send({ reason: "Approved by mistake" });
+
+    for (const res of [approve, reject, reopen]) {
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.code).toBe("PAYROLL_MONTH_LOCKED");
+      expect(res.body.message).toMatch(/September 2026 is locked for payroll/);
+    }
+    expect(client.timesheet.updateMany).not.toHaveBeenCalled();
+    expect(rows.get(ID_1)!.status).toBe("SUBMITTED");
+    expect(rows.get(ID_2)!.status).toBe("APPROVED");
+    expect(dispatchNotification).not.toHaveBeenCalled();
+  });
+
+  it("does not spend the approver's identity check on a locked-month refusal", async () => {
+    vi.mocked(face.isFaceVerificationRequired).mockResolvedValue(true);
+    lock("2026-09");
+    const res = await request(buildApp()).patch(`/api/timesheets/${ID_1}/approve`).send({ faceVerificationId: "attempt-1" });
+    expect(res.status).toBe(409);
+    expect(face.consumeVerification).not.toHaveBeenCalled();
+  });
+
+  it("allows deciding and reopening when only another month is locked", async () => {
+    lock("2026-08");
+    expect((await request(buildApp()).patch(`/api/timesheets/${ID_1}/approve`).send({})).status).toBe(200);
+    expect((await request(buildApp()).patch(`/api/timesheets/${ID_2}/reject`).send({ reason: "Wrong project" })).status).toBe(200);
+    expect((await request(buildApp()).post(`/api/timesheets/${ID_1}/reopen`).send({ reason: "Approved by mistake" })).status).toBe(200);
+    expect((await decideBulk("approve")).body).toMatchObject({ done: 1 }); // ID_1 is SUBMITTED again; ID_2 is REJECTED
+  });
+
+  it("with the feature off the lock table is never read, single or bulk", async () => {
+    payroll = { enabled: false, locked: ["2026-09"] };
+    expect((await request(buildApp()).patch(`/api/timesheets/${ID_1}/approve`).send({})).status).toBe(200);
+    expect((await request(buildApp()).post(`/api/timesheets/${ID_1}/reopen`).send({ reason: "Approved by mistake" })).status).toBe(200);
+    expect((await decideBulk("reject")).body).toEqual({ done: 2, failed: [] });
+    expect(vi.mocked((client as any).payrollMonthLock.findMany)).not.toHaveBeenCalled();
+    expect(client.timesheet.findMany).not.toHaveBeenCalled();
+  });
+
+  it("bulk: one entry in a locked month refuses the whole batch, naming its date, and writes nothing", async () => {
+    rows.set(ID_2, { ...entry(ID_2, EMPLOYEE.id), workDate: new Date("2026-10-02T00:00:00.000Z") });
+    lock("2026-10");
+    for (const decision of ["approve", "reject"] as const) {
+      const res = await decideBulk(decision);
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.code).toBe("PAYROLL_MONTH_LOCKED");
+      expect(res.body.message).toContain("October 2026 is locked for payroll");
+      expect(res.body.message).toContain("2026-10-02");
+      expect(res.body.message).not.toContain("2026-09-28");
+    }
+    expect(client.timesheet.updateMany).not.toHaveBeenCalled();
+    expect(rows.get(ID_1)!.status).toBe("SUBMITTED");
+    expect(rows.get(ID_2)!.status).toBe("SUBMITTED");
+    expect(dispatchNotification).not.toHaveBeenCalled();
+    expect(audited("timesheet.bulk_approve")).toHaveLength(0);
   });
 });

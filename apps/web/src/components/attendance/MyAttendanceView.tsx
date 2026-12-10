@@ -14,11 +14,15 @@ import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
 import { MyShiftLine } from "./Shifts";
 import { CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, Clock, Plane, Star } from "lucide-react";
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { dayParam, punchOutLine } from "../../lib/auto-punch-out";
+import { AutoClosedBadge } from "./AutoClosedBadge";
+import { Link, useLocation } from "react-router";
 import { buildMonthGrid, addDayKeys, monthBounds, monthLabel, monthOf, shiftMonth, weekDays, WEEKDAY_HEADERS } from "../../lib/attendance-calendar";
 import { humanCode } from "../../lib/attendance-analytics";
-import { clockText, dayAriaLabel, punchLine, durationText, legendFor, shortDay, statusMetaFor, type StatusMeta } from "../../lib/attendance-status";
+import { clockText, dayAriaLabel, minutesLate, punchLine, durationText, legendFor, shortDay, statusMetaFor, type StatusMeta } from "../../lib/attendance-status";
+import { workDayText } from "../../lib/work-hours";
+import { WorkWeekSummary } from "./WorkHours";
 import { halfNote, relativeDay } from "../../lib/leave-ui";
 import { useMediaQuery } from "../../lib/use-media-query";
 import { cn } from "../../lib/utils";
@@ -33,7 +37,11 @@ import { Skeleton } from "../ui/skeleton";
 import { AttendanceStatusBadge } from "./AttendanceStatusBadge";
 import { CompOffDayAction, MyCompOffCard } from "./CompOff";
 import { RegularizationDayAction } from "./Regularization";
+import { GuardsCard } from "./GuardsCard";
 import { MyOvertimeCard } from "./Overtime";
+import { MyLateMarksCard } from "./LateMarks";
+import { MyAbsenceCard } from "./AbsenceInsights";
+import { MyLapseForecastLine } from "./LeaveLiability";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
 import { leaveColour, useLeaveBalances, useLeaveEnabled, useMyHolidays } from "./use-leave";
 
@@ -42,14 +50,18 @@ import { leaveColour, useLeaveBalances, useLeaveEnabled, useMyHolidays } from ".
 function TodayCard({ today, lateness }: Readonly<{ today: MyToday; lateness: { enabled: boolean; expectedStartMinute: number } | null }>) {
   const requestReopen = usePunchInGate((s) => s.requestReopen);
   const status = today.status ?? "PENDING";
+  const start = today.shift?.startMinute ?? lateness?.expectedStartMinute;
   const meta = statusMetaFor({
     status,
     punchInAt: today.record?.punchInAt,
     latenessEnabled: lateness?.enabled,
-    expectedStartMinute: today.shift?.startMinute ?? lateness?.expectedStartMinute
+    expectedStartMinute: start,
+    // The shift's grace: a punch inside it is on time.
+    late: today.record ? minutesLate(today.record.punchInAt, start) > (today.latenessGraceMinutes ?? 0) : undefined
   });
   const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-  const canPunch = !today.record && today.isWorkingDay && today.punchInMode && today.punchInMode !== "OFF" && status !== "LEAVE";
+  // On a leave day the button stays: the dialog asks "cancel the leave, or punch in anyway?" first.
+  const canPunch = !today.record && (today.isWorkingDay || status === "LEAVE") && today.punchInMode && today.punchInMode !== "OFF";
   return (
     <SectionCard title="Today" description={date} action={<AttendanceStatusBadge statusKey={meta.key} />} headingId="att-today">
       <MyShiftLine shift={today.shift} />
@@ -156,7 +168,7 @@ function MonthCalendar({
         const day = days.get(d);
         if (!day) return null;
         const future = d > today;
-        return { day, future, meta: statusMetaFor({ status: day.status, punchInAt: day.punchInAt, latenessEnabled: lateness?.enabled, expectedStartMinute: lateness?.expectedStartMinute }) };
+        return { day, future, meta: statusMetaFor({ status: day.status, punchInAt: day.punchInAt, latenessEnabled: lateness?.enabled, expectedStartMinute: lateness?.expectedStartMinute, late: day.late }) };
       }),
     [month, today, days, lateness]
   );
@@ -258,16 +270,14 @@ function DaySheet({ data, onClose, today }: Readonly<{ data: CellData | null; on
               <AttendanceStatusBadge statusKey={data.meta.key} className="justify-self-start" />
               <dl className="grid gap-3 text-sm">
                 <Row label="Punch-in" value={punchLine(day.punchInAt, day.sourceLabel)} />
-                {day.punchInAt && (
-                  <Row
-                    label="Punch-out"
-                    value={
-                      day.punchOutAt
-                        ? `${clockText(day.punchOutAt)} · ${durationText(Math.round((new Date(day.punchOutAt).getTime() - new Date(day.punchInAt).getTime()) / 60_000))}`
-                        : "Not recorded"
-                    }
-                  />
+                {day.punchInAt && <Row label="Punch-out" value={punchOutLine(day.punchOutAt, false, { clock: clockText, duration: durationText }, day.punchInAt)} />}
+                {day.punchInAt && day.autoClosed && (
+                  <div className="grid gap-1 text-xs text-muted-foreground">
+                    <AutoClosedBadge className="justify-self-start" />
+                    <p>You did not punch out, so the punch-out was set to your shift end. Request a correction below if the time is wrong.</p>
+                  </div>
                 )}
+                {workDayText(day.work) && <Row label="Worked hours" value={workDayText(day.work)!} />}
                 {day.siteLabel && <Row label="Work site" value={day.siteLabel} />}
                 {day.face && day.face !== "NONE" && <Row label="Face check" value={day.face === "PASSED" ? "Verified" : "Flagged for review"} />}
                 <Row label="Timesheet" value={day.hours == null ? "No time logged" : `${round1(day.hours)}h logged`} />
@@ -396,6 +406,7 @@ function BalancesCard() {
           ))}
         </div>
       )}
+      {q.data && q.data.balances.length > 0 && <MyLapseForecastLine className="mt-2" />}
       {q.data && q.data.balances.length > 0 && <BalanceHistory />}
       <Button asChild className="min-h-[44px] w-full">
         <Link to="/app/attendance/leave">
@@ -448,9 +459,14 @@ export function revokedText(r: { at: string; byName: string; reason: string }): 
 
 export function MyAttendanceView() {
   const today = todayKey();
+  // ?correct=YYYY-MM-DD (from the missed-day prompt) puts that day first in the guards card.
+  const search = useLocation().search;
+  const focusDate = new URLSearchParams(search).get("correct");
+  // ?day=YYYY-MM-DD (the auto punch-out notification) opens that day's sheet, where the correction is.
+  const openDay = dayParam(search);
   const leaveOn = useLeaveEnabled();
   const todayQ = useMyToday();
-  const [month, setMonth] = useState(monthOf(today));
+  const [month, setMonth] = useState(monthOf(openDay ?? today));
   const [open, setOpen] = useState<CellData | null>(null);
   const bounds = monthBounds(month);
   // A week either side, so the week bar and the needs-attention list work from the same read.
@@ -462,6 +478,13 @@ export function MyAttendanceView() {
   const expectedQ = useQuery({ queryKey: ["leave", "expected-hours", week[0], week[6]], queryFn: () => leaveApi.expectedHours(week[0], week[6]), enabled: leaveOn });
   const days = useMemo(() => new Map((history.data?.days ?? []).map((d) => [d.date, d])), [history.data]);
   const lateness = weekQ.data?.lateness ?? null;
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    const day = openDay ? days.get(openDay) : undefined;
+    if (!openDay || !day || opened.current === openDay) return;
+    opened.current = openDay;
+    setOpen({ day, future: day.date > today, meta: statusMetaFor({ status: day.status, punchInAt: day.punchInAt, latenessEnabled: lateness?.enabled, expectedStartMinute: lateness?.expectedStartMinute, late: day.late }) });
+  }, [openDay, days, today, lateness]);
 
   if (todayQ.isLoading) return <MySkeleton />;
   if (todayQ.data && !todayQ.data.enabled) {
@@ -475,6 +498,9 @@ export function MyAttendanceView() {
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="order-1 min-w-0 lg:col-start-1">
         {todayQ.isError || !todayQ.data ? <CardError message="Today could not be loaded." onRetry={() => runInBackground(todayQ.refetch())} /> : <TodayCard today={todayQ.data} lateness={lateness} />}
+      </div>
+      <div className="order-2 min-w-0 empty:hidden lg:col-start-1">
+        <GuardsCard leaveOn={leaveOn} focusDate={focusDate} />
       </div>
       <div className="order-2 min-w-0 lg:col-start-1">
         {weekQ.isError && <CardError message="Your week could not be loaded." onRetry={() => runInBackground(weekQ.refetch())} />}
@@ -493,6 +519,12 @@ export function MyAttendanceView() {
             <MyOvertimeCard />
           </div>
         )}
+        <div className="order-3 min-w-0 empty:hidden">
+          <MyLateMarksCard />
+        </div>
+        <div className="order-3 min-w-0 empty:hidden">
+          <MyAbsenceCard />
+        </div>
         <div className="order-6 min-w-0">
           <NextHolidays today={today} />
         </div>
@@ -510,6 +542,10 @@ export function MyAttendanceView() {
           onRetry={() => runInBackground(history.refetch())}
           onOpen={setOpen}
         />
+      </div>
+      <div className="order-4 min-w-0 empty:hidden lg:col-start-1">
+        {/* Whole weeks touching the month: the history read runs a week either side, so none is cut short. */}
+        <WorkWeekSummary weeks={history.data?.workHours?.weeks.filter((w) => addDayKeys(w.weekStart, 6) >= bounds.from && w.weekStart <= bounds.to)} />
       </div>
       <div className="order-5 min-w-0 lg:col-start-1">
         {history.isError ? <CardError message="Your days could not be loaded." onRetry={() => runInBackground(history.refetch())} /> : <NeedsAttention days={history.data?.days ?? []} today={today} />}

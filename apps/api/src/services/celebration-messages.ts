@@ -80,13 +80,26 @@ export function parseCelebrationCopy(text: string, kind: CelebrationKind, years?
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines.length === 0) return null;
+  const isLabel = (l: string, label: string) => new RegExp(`^\\**${label}\\**\\s*:`, "i").test(l);
+  const anyLabel = (l: string) => isLabel(l, "SHORT") || isLabel(l, "MESSAGE");
+  // "SHORT: text" on one line, or the label alone with its text on the lines after it, up to the
+  // next label — a model that answers "SHORT:\nHappy…" must not store the word "SHORT:" as the note.
   const labelled = (label: string) => {
-    const hit = lines.find((l) => new RegExp(`^\\**${label}\\**\\s*:`, "i").test(l));
-    return hit ? tidy(hit.replace(/^[^:]*:/, "")) : null;
+    const at = lines.findIndex((l) => isLabel(l, label));
+    if (at < 0) return null;
+    const rest = tidy(lines[at].replace(/^[^:]*:/, ""));
+    if (rest) return rest;
+    const after: string[] = [];
+    for (const l of lines.slice(at + 1)) {
+      if (anyLabel(l)) break;
+      after.push(l);
+    }
+    return tidy(after.join(" ")) || null;
   };
   let short = labelled("SHORT");
   let special = labelled("MESSAGE");
   if (!short && !special) {
+    if (lines.every(anyLabel)) return null; // labels and nothing else
     short = tidy(lines[0]);
     special = tidy(lines.slice(1).join(" ")) || short;
   }

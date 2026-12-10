@@ -50,6 +50,27 @@ describe("accrual", () => {
     expect(balanceOf(world, "joiner", "type-CL", 2026)).toBe(3); // 6 × 6/12
   });
 
+  it("accrual counts from User.joinDate when it is set (createdAt is only the fallback)", async () => {
+    addUser(world, { id: "dated", createdAt: new Date("2026-09-20T00:00:00Z"), joinDate: new Date("2026-07-15T00:00:00Z") });
+    await runLeaveAccrual(NOV_23);
+    expect(balanceOf(world, "dated", "type-PL", 2026)).toBe(5); // Jul..Nov, from the joining date
+    expect(balanceOf(world, "dated", "type-CL", 2026)).toBe(3); // 6 x 6/12, July lump
+  });
+
+  it("never rewrites a year already accrued under createdAt: no retroactive months, no second upfront slot", async () => {
+    await runLeaveAccrual(NOV_23); // joiner posted from July (createdAt)
+    const before = world.leaveBalanceLedger.filter((l) => l.userId === "joiner").length;
+    // HR later records an earlier joining date (March).
+    world.users.find((u) => u.id === "joiner")!.joinDate = new Date("2026-03-01T00:00:00Z");
+    expect(await runLeaveAccrual(NOV_23)).toEqual({ accrued: 0, rolledOver: 0 });
+    expect(world.leaveBalanceLedger.filter((l) => l.userId === "joiner").length).toBe(before);
+    expect(balanceOf(world, "joiner", "type-PL", 2026)).toBe(5); // still Jul..Nov: Mar..Jun is owed, reported, not credited
+    expect(balanceOf(world, "joiner", "type-CL", 2026)).toBe(3); // still the July lump, no March lump on top
+    // The year carries on as posted: December adds one month.
+    await runLeaveAccrual(new Date("2026-12-01T05:00:00Z"));
+    expect(balanceOf(world, "joiner", "type-PL", 2026)).toBe(6);
+  });
+
   it("is idempotent: a second (and third) run writes nothing", async () => {
     await runLeaveAccrual(NOV_23);
     const after = world.leaveBalanceLedger.length;

@@ -17,7 +17,8 @@ import { requireApiGrant, type PublicApiRequest } from "../middleware/public-api
 import { assertIngestAllowed, ingestPunch, publicStatus } from "../services/attendance-ingest.service.js";
 import { externalPunchItem, identifierOf, MAX_ITEMS_PER_REQUEST, type ItemResult } from "../services/attendance-webhook.service.js";
 import { isoDate } from "../services/attendance-settings.service.js";
-import { buildPayrollReport, payrollCsv } from "../services/payroll-export.service.js";
+import { payrollCsv } from "../services/payroll-export.service.js";
+import { payrollExport } from "../services/payroll-lock.service.js";
 
 export const publicAttendanceRouter = Router();
 
@@ -110,12 +111,15 @@ publicAttendanceRouter.get("/attendance", requireApiGrant("attendance:read"), as
   res.json({ items: records.map((r) => ({ ...r, workDate: r.workDate.toISOString().slice(0, 10) })) });
 });
 
-/** 7.0.0: the monthly payroll report (JSON; `format=csv` for the CSV). Counts only, never reasons. */
+/**
+ * 7.0.0: the monthly payroll report (JSON; `format=csv` for the CSV). Counts only, never reasons.
+ * 7.x: a month locked for payroll answers from its snapshot (payroll-lock.service.ts), like the app.
+ */
 publicAttendanceRouter.get("/attendance/payroll", requireApiGrant("attendance:read"), async (req: PublicApiRequest, res) => {
   await assertIngestAllowed("API");
   const month = typeof req.query.month === "string" ? req.query.month : "";
   const employee = typeof req.query.employee === "string" ? req.query.employee : undefined;
-  const report = await buildPayrollReport(month, { employee });
+  const { report } = await payrollExport(month, { employee });
   if (req.query.format === "csv") {
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="payroll-${month}.csv"`);

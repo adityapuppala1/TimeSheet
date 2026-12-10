@@ -85,7 +85,7 @@ function checkedRange(from: string, to: string): { from: string; to: string } | 
   return { from, to };
 }
 
-type GridDay = { status: string; punchInAt?: string; punchOutAt?: string | null; halfDay?: string; holidayName?: string; leaveTypeCode?: string };
+type GridDay = { status: string; punchInAt?: string; punchOutAt?: string | null; halfDay?: string; holidayName?: string; leaveTypeCode?: string; late?: boolean };
 type Totals = { present: number; late: number; absent: number; holidays: number; hours: number };
 
 function dayNote(d: GridDay): string {
@@ -99,7 +99,10 @@ function attendanceLine(date: string, d: GridDay, rules: { zone: string | null; 
   const h = punchHours(d.punchInAt, d.punchOutAt);
   // Late is PRESENT + punched in after the expected start, only with lateness switched on — the
   // Team calendar's rule (apps/web/src/lib/attendance-rollup.ts).
-  const isLate = d.status === "PRESENT" && !d.halfDay && rules.lateOn && Boolean(d.punchInAt) && localMinuteOf(new Date(d.punchInAt!), rules.zone) > rules.start;
+  // The grid judges each day against its own window (shift start + grace) as `late`; fall back to
+  // the workspace start only for a day it did not judge.
+  const lateByWindow = d.late ?? (Boolean(d.punchInAt) && localMinuteOf(new Date(d.punchInAt!), rules.zone) > rules.start);
+  const isLate = d.status === "PRESENT" && !d.halfDay && rules.lateOn && Boolean(d.punchInAt) && lateByWindow;
   if (d.status === "PRESENT") totals.present++;
   if (isLate) totals.late++;
   if (d.status === "ABSENT") totals.absent++;

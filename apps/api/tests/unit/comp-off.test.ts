@@ -274,3 +274,42 @@ describe("a credit across the leave-year rollover", () => {
     expect(balanceOf(world, "emp", "type-CO", 2026)).toBe(0);
   });
 });
+
+describe("a locked payroll month (payroll-month-guard.service.ts)", () => {
+  const lockNovember = () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1" });
+  };
+
+  it("refuses asking for comp-off for a worked day in it (409, nothing written)", async () => {
+    log("emp", SAT, 8);
+    lockNovember();
+    await expect(svc.requestCompOff({ userId: "emp", workDate: SAT, now: NOW })).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.compOffRequest).toHaveLength(0);
+  });
+
+  it("refuses approving it (no credit), still lets it be rejected", async () => {
+    log("emp", SAT, 8);
+    log("emp", "2026-11-22", 8);
+    const a = await svc.requestCompOff({ userId: "emp", workDate: SAT, now: NOW });
+    const b = await svc.requestCompOff({ userId: "emp", workDate: "2026-11-22", now: NOW });
+    lockNovember();
+    await expect(svc.decideCompOff({ actor: actor("mgr"), requestId: a.id, decision: "APPROVE", now: NOW })).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.compOffRequest.find((r) => r.id === a.id)!.status).toBe("PENDING");
+    expect(world.leaveBalanceLedger).toHaveLength(0);
+    await svc.decideCompOff({ actor: actor("mgr"), requestId: b.id, decision: "REJECT", now: NOW });
+    expect(world.compOffRequest.find((r) => r.id === b.id)!.status).toBe("REJECTED");
+  });
+
+  it("an open month is allowed, and with the feature off the lock table is never read", async () => {
+    log("emp", SAT, 8);
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-oct", month: "2026-10", status: "LOCKED", version: 1, snapshotId: "s" });
+    const r = await svc.requestCompOff({ userId: "emp", workDate: SAT, now: NOW });
+    world.settings.payrollLockEnabled = false;
+    const lockRead = vi.fn(async () => [{ month: "2026-11" }]);
+    client.payrollMonthLock = { findMany: lockRead };
+    expect((await svc.decideCompOff({ actor: actor("mgr"), requestId: r.id, decision: "APPROVE", now: NOW })).status).toBe("APPROVED");
+    expect(lockRead).not.toHaveBeenCalled();
+  });
+});

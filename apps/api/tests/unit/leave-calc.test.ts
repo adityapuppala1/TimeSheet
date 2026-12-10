@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accrualDueThrough,
+  accrualJoinKey,
   accrualSchedule,
   availableBalance,
   countLeaveDays,
@@ -177,6 +178,17 @@ describe("accrual", () => {
     ]);
     expect(accrualDueThrough({ annualQuota: 12, accrual: "YEARLY_UPFRONT" }, 2026, 1, "2026-12-31", "2025-03-01")[0].amount).toBe(12);
     expect(accrualDueThrough({ annualQuota: 12, accrual: "YEARLY_UPFRONT" }, 2026, 1, "2026-12-31", "2027-02-01")).toEqual([]);
+  });
+
+  it("accrual counts from joinDate, else createdAt; a year with accrual posted keeps createdAt", () => {
+    const createdAt = new Date("2026-07-15T08:00:00Z");
+    const joinDate = new Date("2026-03-01T00:00:00Z");
+    expect(accrualJoinKey({ joinDate, createdAt }, 0)).toBe("2026-03-01");
+    expect(accrualJoinKey({ joinDate: null, createdAt }, 0)).toBe("2026-07-15");
+    expect(accrualJoinKey({ createdAt }, 0)).toBe("2026-07-15");
+    // Already posted under createdAt: never re-dated (no retroactive months, no second upfront slot).
+    expect(accrualJoinKey({ joinDate, createdAt }, 5)).toBe("2026-07-15");
+    expect(accrualJoinKey(null, 0)).toBeNull();
   });
 
   it("a zero quota accrues nothing", () => {

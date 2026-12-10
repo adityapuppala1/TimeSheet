@@ -322,13 +322,15 @@ describe("expiry", () => {
 });
 
 describe("what the emails carry", () => {
-  it("escapes the requester's name and the workspace's name for an edited template, and the fallback exactly once", async () => {
+  it("passes the requester's name and the workspace's name as plain text, escaped exactly once by an edited template and by the fallback", async () => {
     const { id } = await createJoinRequest({ email: "sam@acme.com", name: "Sam <b>Hacker</b>", ttlDays: 14, workspaceName: "Acme", now });
     orgFindUnique.mockResolvedValueOnce({ id: "org-1", name: "Acme & Co", status: "ACTIVE" });
     await approveJoinRequest(id!, admin, { orgId: "org-1", now });
     const sent = dispatchTransactional.mock.calls.map(([args]) => args as { templateKey: string; vars: Record<string, string>; fallback: { html: string } });
     const approved = sent.find((m) => m.templateKey === "workspace.join_approved")!;
-    expect(approved.vars).toMatchObject({ name: "Sam &lt;b&gt;Hacker&lt;/b&gt;", workspaceName: "Acme &amp; Co" });
+    expect(approved.vars).toMatchObject({ name: "Sam <b>Hacker</b>", workspaceName: "Acme & Co" });
+    const { applyVars } = await import("../../src/services/template-store.service.js");
+    expect(applyVars("{{name}} / {{workspaceName}}", approved.vars)).toBe("Sam &lt;b&gt;Hacker&lt;/b&gt; / Acme &amp; Co");
     expect(approved.fallback.html).toContain("Acme &amp; Co");
     expect(approved.fallback.html).not.toContain("&amp;amp;");
     expect(approved.fallback.html).not.toContain("<b>Hacker");
@@ -338,7 +340,9 @@ describe("what the emails carry", () => {
     await createJoinRequest({ email: "sam@acme.com", name: "Sam & <b>Co</b>", message: "Hi <i>there</i>", ttlDays: 14, workspaceName: "Acme", now });
     const mail = dispatchTransactional.mock.calls.map(([args]) => args as { templateKey: string; vars: Record<string, string>; fallback: { subject: string; html: string } })
       .find((m) => m.templateKey === "workspace.join_request")!;
-    expect(mail.vars).toMatchObject({ requesterName: "Sam &amp; &lt;b&gt;Co&lt;/b&gt;", message: "Hi &lt;i&gt;there&lt;/i&gt;" });
+    expect(mail.vars).toMatchObject({ requesterName: "Sam & <b>Co</b>", message: "Hi <i>there</i>" });
+    const { applyVars } = await import("../../src/services/template-store.service.js");
+    expect(applyVars("{{requesterName}}: {{message}}", mail.vars)).toBe("Sam &amp; &lt;b&gt;Co&lt;/b&gt;: Hi &lt;i&gt;there&lt;/i&gt;");
     expect(mail.fallback.html).toContain("Sam &amp; &lt;b&gt;Co&lt;/b&gt; asked to join");
     expect(mail.fallback.html).not.toContain("&amp;amp;");
     expect(mail.fallback.html).not.toContain("<i>there");
@@ -371,9 +375,9 @@ describe("declining", () => {
     const { id } = await ask();
     await declineJoinRequest(id!, "sa-1", "Please use your client's workspace instead.", now);
     expect(requests.get(id!)).toMatchObject({ status: "DECLINED", decidedById: "sa-1", decisionNote: "Please use your client's workspace instead." });
-    // Escaped in `vars` for an admin-edited override (which inserts them verbatim); the fallback escapes itself.
+    // Plain text in `vars`: an admin-edited override escapes as it renders; the fallback escapes itself.
     expect(dispatchTransactional).toHaveBeenCalledWith(
-      expect.objectContaining({ to: "sam@acme.com", templateKey: "workspace.join_declined", vars: expect.objectContaining({ note: "Please use your client&#39;s workspace instead." }) })
+      expect.objectContaining({ to: "sam@acme.com", templateKey: "workspace.join_declined", vars: expect.objectContaining({ note: "Please use your client's workspace instead." }) })
     );
     expect(audit).toHaveBeenCalledWith("sa-1", "join_request.declined", "JoinRequest", id, expect.anything());
   });

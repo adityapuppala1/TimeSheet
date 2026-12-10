@@ -71,6 +71,9 @@ export const FIELD_LABELS: Partial<Record<keyof AttendanceSettings, string>> = {
   punchInReminderEnabled: "Reminder",
   punchInReminderHour: "Reminder time",
   missedDayReasonEnabled: "Missed-day reasons",
+  unexplainedDayNudgeEnabled: "Unexplained-day card",
+  unexplainedDayNudgeNotifyEnabled: "Unexplained-day 9 AM notification",
+  unexplainedDayDigestEnabled: "Managers' weekly digest",
   aiInsightsSelf: "AI insights for each person",
   aiInsightsManager: "AI insights for managers",
   aiInsightsOrg: "AI insights for the organisation",
@@ -84,20 +87,163 @@ export const FIELD_LABELS: Partial<Record<keyof AttendanceSettings, string>> = {
   regularizationMaxDaysBack: "Corrections: days back",
   regularizationMonthlyCap: "Corrections per month",
   requireSite: "Work site rule",
+  streetMapEnabled: "Street map",
+  streetMapTileUrl: "Street map tile URL",
+  streetMapAttribution: "Street map attribution",
   kioskEnabled: "Kiosk punch-in",
   celebrationsEnabled: "Birthdays and anniversaries",
   overtimeEnabled: "Overtime",
   overtimeDailyThresholdHours: "Overtime: daily threshold",
   overtimeWeeklyThresholdHours: "Overtime: weekly threshold",
-  overtimeRequireApproval: "Overtime approval"
+  overtimeRequireApproval: "Overtime approval",
+  punchOutReminderEnabled: "Punch-out reminder",
+  punchOutReminderAfterMinutes: "Punch-out reminder: after shift end",
+  autoPunchOutEnabled: "Automatic punch-out",
+  autoPunchOutAfterMinutes: "Automatic punch-out: after shift end",
+  workHoursEnabled: "Worked hours from punches",
+  workHoursOvertimeAfterMinutes: "Worked hours: overtime after",
+  workHoursShortAfterMinutes: "Worked hours: short after",
+  workHoursDayOffAsOvertime: "Worked hours: day-off work counts as overtime",
+  lateMarkEnabled: "Late marks",
+  lateMarkThreshold: "Late marks: late punch-ins per proposal",
+  lateMarkDeductionDays: "Late marks: days proposed",
+  lateMarkRepeat: "Late marks: repeat within the month",
+  lateMarkLeaveTypeId: "Late marks: leave type",
+  payrollAbsentIsUnpaid: "Payroll: absent days are unpaid",
+  payrollLockEnabled: "Payroll month lock",
+  bradfordEnabled: "Absence score (Bradford factor)",
+  bradfordCountUnapproved: "Absence score: count unapproved absences",
+  bradfordVisibleToEmployee: "Absence score: people see their own",
+  bradfordReviewThreshold: "Absence score: first band from",
+  bradfordConcernThreshold: "Absence score: second band from",
+  bradfordSeriousThreshold: "Absence score: third band from",
+  bradfordReviewLabel: "Absence score: first band name",
+  bradfordConcernLabel: "Absence score: second band name",
+  bradfordSeriousLabel: "Absence score: third band name",
+  absencePatternEnabled: "Absence pattern",
+  absencePatternWindowDays: "Absence pattern: look back",
+  absencePatternSharePercent: "Absence pattern: share around weekends/holidays",
+  absencePatternMinDays: "Absence pattern: at least",
+  coverageWarningEnabled: "Coverage warning",
+  coverageThresholdPercent: "Coverage warning: share of the group off",
+  coverageThresholdPeople: "Coverage warning: people off",
+  coverageGroupBy: "Coverage warning: group by",
+  coverageMinGroupSize: "Coverage warning: smallest group",
+  aiAttendanceSummaryEnabled: "Weekly team summary",
+  attendanceAnomalyAlertsEnabled: "Anomaly alerts",
+  anomalyLocationKm: "Anomaly alerts: distance from usual location",
+  anomalyPunchShiftMinutes: "Anomaly alerts: punch-in time change"
 };
+
+/** The server's bounds (api attendance-settings.service.ts), so the form refuses what the API would. */
+export const PUNCH_OUT_REMINDER_MINUTES = { min: 0, max: 720 } as const;
+export const AUTO_PUNCH_OUT_MINUTES = { min: 30, max: 1440 } as const;
+export const WORK_HOURS_THRESHOLD_MINUTES = { min: 0, max: 240 } as const;
+export const LATE_MARK_THRESHOLD = { min: 2, max: 10 } as const;
+export const LATE_MARK_DEDUCTION_DAYS = [0.5, 1] as const;
+export const BRADFORD_THRESHOLD = { min: 1, max: 100000 } as const;
+export const ABSENCE_PATTERN_WINDOW_DAYS = { min: 14, max: 365 } as const;
+export const ABSENCE_PATTERN_SHARE = { min: 1, max: 100 } as const;
+export const ABSENCE_PATTERN_MIN_DAYS = { min: 2, max: 30 } as const;
+export const COVERAGE_PERCENT = { min: 1, max: 99 } as const;
+export const COVERAGE_PEOPLE = { min: 1, max: 1000 } as const;
+export const ANOMALY_LOCATION_KM = { min: 1, max: 500 } as const;
+export const ANOMALY_PUNCH_SHIFT_MINUTES = { min: 15, max: 480 } as const;
+export const COVERAGE_MIN_GROUP = { min: 2, max: 100 } as const;
+export const COVERAGE_GROUP_LABEL: Record<string, string> = { DEPARTMENT: "department", MANAGER: "manager's team" };
+
+/**
+ * The same cross-field rules the server applies on save (absenceSettingsProblem): the band thresholds
+ * must rise, and a coverage warning needs at least one threshold.
+ */
+export function absenceSettingsProblem(
+  s: Pick<
+    AttendanceSettings,
+    | "bradfordReviewThreshold"
+    | "bradfordConcernThreshold"
+    | "bradfordSeriousThreshold"
+    | "bradfordReviewLabel"
+    | "bradfordConcernLabel"
+    | "bradfordSeriousLabel"
+    | "coverageWarningEnabled"
+    | "coverageThresholdPercent"
+    | "coverageThresholdPeople"
+  >
+): string | null {
+  const r = Number(s.bradfordReviewThreshold);
+  const c = Number(s.bradfordConcernThreshold);
+  const x = Number(s.bradfordSeriousThreshold);
+  if (!(r < c && c < x)) return "The three absence-score thresholds must rise: the first below the second, the second below the third.";
+  const labels = [s.bradfordReviewLabel, s.bradfordConcernLabel, s.bradfordSeriousLabel].map((l) => String(l ?? "").trim());
+  if (labels.some((l) => l === "")) return "Each absence-score band needs a name.";
+  if (labels.some((l) => /[<>]/.test(l))) return "Band names are plain text: no < or >.";
+  if (s.coverageWarningEnabled && s.coverageThresholdPercent == null && s.coverageThresholdPeople == null) {
+    return "The coverage warning needs a share of the group, a number of people, or both.";
+  }
+  return null;
+}
+
+const MINUTE_KEYS: ReadonlySet<keyof AttendanceSettings> = new Set([
+  "punchOutReminderAfterMinutes",
+  "autoPunchOutAfterMinutes",
+  "workHoursOvertimeAfterMinutes",
+  "workHoursShortAfterMinutes"
+]);
+
+/** "30 min", "4 h", "4 h 30 min". */
+export function minutesText(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`;
+}
+
+/**
+ * The same cross-field rule the server applies on save (punchOutSettingsProblem): with both on, the
+ * automatic punch-out must come after the reminder, or the reminder would never be sent.
+ */
+export function punchOutSettingsProblem(s: Pick<AttendanceSettings, "punchOutReminderEnabled" | "punchOutReminderAfterMinutes" | "autoPunchOutEnabled" | "autoPunchOutAfterMinutes">): string | null {
+  if (!s.punchOutReminderEnabled || !s.autoPunchOutEnabled) return null;
+  if (Number(s.autoPunchOutAfterMinutes) <= Number(s.punchOutReminderAfterMinutes)) {
+    return "The automatic punch-out must come after the punch-out reminder, or the reminder would never be sent.";
+  }
+  return null;
+}
 
 const ENUM_WORDS: Partial<Record<keyof AttendanceSettings, Record<string, string>>> = { punchInMode: PUNCH_LABEL, locationMode: LOCATION_LABEL, requireSite: SITE_RULE_LABEL };
 
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+/** Nullable text settings whose empty value means a built-in default, named here. */
+const DEFAULT_WORDS: Partial<Record<keyof AttendanceSettings, string>> = { streetMapTileUrl: "OpenStreetMap", streetMapAttribution: "OpenStreetMap credit" };
+
+/** Late-mark values in words (the decimal arrives as text, "0.5"). */
+const LATE_MARK_WORDS: Partial<Record<keyof AttendanceSettings, (value: unknown) => string>> = {
+  lateMarkThreshold: (v) => `${Number(v)} late punch-ins`,
+  lateMarkDeductionDays: (v) => `${Number(v)} day`,
+  lateMarkLeaveTypeId: (v) => (v ? "a leave type" : "none (unpaid, for payroll)"),
+  absencePatternWindowDays: (v) => `${Number(v)} days`,
+  absencePatternSharePercent: (v) => `${Number(v)}%`,
+  absencePatternMinDays: (v) => `${Number(v)} days`,
+  coverageThresholdPercent: (v) => (v == null ? "not used" : `${Number(v)}%`),
+  coverageThresholdPeople: (v) => (v == null ? "not used" : `${Number(v)} people`),
+  coverageGroupBy: (v) => COVERAGE_GROUP_LABEL[String(v)] ?? String(v),
+  coverageMinGroupSize: (v) => `${Number(v)} people`,
+  anomalyLocationKm: (v) => `${Number(v)} km`,
+  anomalyPunchShiftMinutes: (v) => `${Number(v)} min`
+};
+
 /** A value as the person would say it ("mandatory", "11:00", "on"). */
 export function valueText(key: keyof AttendanceSettings, value: unknown): string {
+  const fallback = DEFAULT_WORDS[key];
+  if (fallback !== undefined) return value ? String(value) : fallback;
+  if (MINUTE_KEYS.has(key)) return minutesText(Number(value));
+  const lateMark = LATE_MARK_WORDS[key];
+  if (lateMark) return lateMark(value);
+  return baseValueText(key, value);
+}
+
+function baseValueText(key: keyof AttendanceSettings, value: unknown): string {
   if (typeof value === "boolean") return value ? "on" : "off";
   const words = ENUM_WORDS[key];
   if (words) return words[String(value)] ?? String(value);
@@ -172,6 +318,12 @@ export function settingsSummary(s: AttendanceSettings): string {
   parts.push(s.punchInReminderEnabled ? `Reminder at ${clock(s.punchInReminderHour * 60)}.` : "No reminder email.");
   if (s.latenessEnabled) parts.push(`Punch-ins after ${clock(s.expectedStartMinute)} count as late.`);
   if (s.missedDayReasonEnabled) parts.push("Past days with no time ask for a reason.");
+  if (s.autoPunchOutEnabled) parts.push(`A forgotten punch-out closes at the shift end after ${minutesText(s.autoPunchOutAfterMinutes)}.`);
+  if (s.workHoursEnabled) {
+    parts.push(
+      `Worked hours from punches: more than ${minutesText(s.workHoursOvertimeAfterMinutes)} over the expected day is overtime, more than ${minutesText(s.workHoursShortAfterMinutes)} under it is a short day (informational only).`
+    );
+  }
   return parts.join(" ");
 }
 
@@ -187,6 +339,7 @@ export function settingsSections(leaveEntitled: boolean): NavSection[] {
     { id: "overview", label: "Overview", group: "Attendance" },
     { id: "punch-in", label: "Punch-in", group: "Attendance" },
     { id: "reminders", label: "Reminders", group: "Attendance" },
+    { id: "punch-out", label: "Punch-out", group: "Attendance" },
     { id: "holidays", label: "Working days & holidays", group: "Attendance" },
     { id: "shifts", label: "Shifts", group: "Attendance" },
     { id: "reasons", label: "Missed-day reasons", group: "Attendance" },
@@ -194,7 +347,10 @@ export function settingsSections(leaveEntitled: boolean): NavSection[] {
     { id: "sites", label: "Work sites", group: "Attendance" },
     { id: "kiosk", label: "Kiosk / QR punch", group: "Attendance" },
     { id: "celebrations", label: "Birthdays & anniversaries", group: "Attendance" },
-    { id: "overtime", label: "Overtime", group: "Attendance" }
+    { id: "overtime", label: "Overtime", group: "Attendance" },
+    { id: "late-marks", label: "Late marks", group: "Attendance" },
+    { id: "absence", label: "Absence insights", group: "Attendance" },
+    { id: "payroll", label: "Payroll", group: "Attendance" }
   ];
   const leave: NavSection[] = [
     { id: "leave-types", label: "Leave types", group: "Leave" },
@@ -214,6 +370,20 @@ export interface LeaveSettingsShape {
   leaveYearStartMonth: number;
   trustExternalApprovals: boolean;
   leaveApprovalFallback: "ADMINS" | "SUPER_ADMINS";
+  leaveLiabilityEnabled: boolean;
+  leaveLapseNoticeFirstDays: number;
+  leaveLapseNoticeSecondDays: number | null;
+}
+
+/** The second lapse reminder offered when it is switched on: 30 days, or one day before the first. Null when the first is 1. */
+export function defaultSecondLead(first: number): number | null {
+  return first > 1 ? Math.min(30, first - 1) : null;
+}
+
+/** Changing the first reminder keeps the second strictly earlier (the API refuses otherwise). */
+export function firstLeadPatch(first: number, second: number | null): { leaveLapseNoticeFirstDays: number; leaveLapseNoticeSecondDays?: number | null } {
+  if (second == null || second < first) return { leaveLapseNoticeFirstDays: first };
+  return { leaveLapseNoticeFirstDays: first, leaveLapseNoticeSecondDays: first > 1 ? first - 1 : null };
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -231,11 +401,15 @@ export function diffLeaveSettings(saved: LeaveSettingsShape, draft: Partial<Leav
     leaveEnabled: "Leave",
     leaveYearStartMonth: "Leave year starts",
     trustExternalApprovals: "Trust external approvals",
-    leaveApprovalFallback: "When there is no manager"
+    leaveApprovalFallback: "When there is no manager",
+    leaveLiabilityEnabled: "Leave liability and lapse forecast",
+    leaveLapseNoticeFirstDays: "First lapse reminder",
+    leaveLapseNoticeSecondDays: "Second lapse reminder"
   };
   const text = (k: keyof LeaveSettingsShape, v: unknown) => {
     if (typeof v === "boolean") return v ? "on" : "off";
     if (k === "leaveYearStartMonth") return MONTHS[Number(v) - 1] ?? String(v);
+    if (k === "leaveLapseNoticeFirstDays" || k === "leaveLapseNoticeSecondDays") return v == null ? "none" : `${String(v)} days before the year end`;
     return v === "ADMINS" ? "any admin decides" : "super admins decide";
   };
   const out: LeaveSettingChange[] = [];

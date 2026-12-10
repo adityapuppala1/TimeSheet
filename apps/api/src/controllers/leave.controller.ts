@@ -23,6 +23,7 @@ import { AppError } from "../middleware/error.js";
 import { preserveTenantContext, upload } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
+import { getLeavePunchOverlap } from "../services/attendance-leave-guards.service.js";
 import { processUpload } from "../services/attachment-storage.service.js";
 import { deleteStoredLeaveUpload } from "../services/leave-upload-cleanup.service.js";
 import { getAttendanceEntitlements, getAttendanceSettings, isoDate } from "../services/attendance-settings.service.js";
@@ -44,6 +45,7 @@ import {
   getMyRequest,
   getInboxRequest,
   isLeaveOn,
+  lapseLeadProblem,
   leaveSettingsBody,
   leaveTypeBody,
   listInbox,
@@ -56,8 +58,12 @@ import {
 } from "../services/leave.service.js";
 import { adminCancelLeave } from "../services/admin-revoke.service.js";
 import { runLeaveAccrual } from "../workers/leave-accrual.worker.js";
-import { buildPayrollReport, payrollCsv } from "../services/payroll-export.service.js";
+import { payrollCsv } from "../services/payroll-export.service.js";
+import { assertPayrollRole, getLockState, lockMonth, payrollExport, unlockMonth } from "../services/payroll-lock.service.js";
+import { parseTeamFilters } from "../services/attendance-team-filters.service.js";
+import { coverageForApplicant, coverageForRequests, teamCalendarCoverage } from "../services/leave-coverage.service.js";
 import { createDelegation, delegateCandidates, delegationBody, listDelegations, revokeDelegation } from "../services/approval-delegation.service.js";
+import { assertLiabilityExportRole, getLiabilityReport, getMyLapseForecast, getPersonForecast, liabilityCsv, parseAsOf } from "../services/leave-liability.service.js";
 import {
   cancelCompOff,
   compOffDecisionBody,
@@ -130,7 +136,31 @@ leaveRouter.get("/me/requests", requireAuth, async (req, res) => {
 /** The Apply screen live summary: days, excluded days, balance before/after, overlap, approver. Writes nothing. */
 leaveRouter.get("/me/preview", requireAuth, async (req, res) => {
   await assertLeaveOn();
-  res.json(await previewLeave(req.user!.id, previewQuery.parse(req.query)));
+  const q = previewQuery.parse(req.query);
+  const preview = await previewLeave(req.user!.id, q);
+  // 7.x coverage warning (advisory, counts only, never a name): only for a span the form could send.
+  if (q.end < q.start || spanDays(q.start, q.end) > 93) return res.json(preview);
+  const startHalf = q.startHalf ?? "FULL";
+  const endHalf = q.start === q.end ? startHalf : (q.endHalf ?? "FULL");
+  const coverage = await coverageForApplicant(req.user!.id, { startDate: q.start, endDate: q.end, startHalf, endHalf });
+  res.json(coverage ? { ...preview, coverage } : preview);
+});
+
+const halfEnum = z.enum(["FULL", "FIRST_HALF", "SECOND_HALF"]);
+
+/**
+ * Punch/leave guard: the caller's OWN punches (and approved corrections) inside a span they are
+ * about to ask leave for, so the form can say "you punched in at 9:02 on Thu 10 Dec". Self only:
+ * there is no user id to pass, so nobody can read another person's punches through it.
+ */
+leaveRouter.get("/me/punch-overlap", requireAuth, async (req, res) => {
+  await assertLeaveOn();
+  const q = z.object({ start: isoDate, end: isoDate, startHalf: halfEnum.optional(), endHalf: halfEnum.optional() }).passthrough().parse(req.query);
+  if (q.end < q.start) throw new AppError(422, "`end` must be on or after `start`.");
+  if (spanDays(q.start, q.end) > 366) throw new AppError(422, "Ask for at most 366 days at a time.");
+  const startHalf = q.startHalf ?? "FULL";
+  const endHalf = q.start === q.end ? startHalf : (q.endHalf ?? "FULL");
+  res.json(await getLeavePunchOverlap(req.user!.id, { startDate: q.start, endDate: q.end, startHalf, endHalf }));
 });
 
 leaveRouter.get("/me/requests/:id", requireAuth, async (req, res) => {
@@ -232,7 +262,17 @@ leaveRouter.get("/inbox", requireAuth, async (req, res) => {
   // 7.0.0: comp-off requests waiting on me, for the nav badge (only when comp-off is on).
   const pendingView = (q.status ?? "PENDING") === "PENDING" && (q.scope ?? "mine") === "mine";
   const compOffPending = pendingView && (await isCompOffOn()) ? (await listCompOffInbox(actorOf(req))).total : undefined;
-  res.json(compOffPending === undefined ? inbox : { ...inbox, compOffPending });
+  // 7.x coverage warning on each pending request (advisory): names only of people in MY Team scope.
+  const pending = inbox.items.filter((r) => r.status === "PENDING" && r.user);
+  const coverage = pending.length
+    ? await coverageForRequests(
+        pending.map((r) => ({ id: r.id, userId: r.user!.id, startDate: r.startDate, endDate: r.endDate, startHalf: r.startHalf, endHalf: r.endHalf })),
+        actorOf(req)
+      )
+    : null;
+  const items = coverage ? inbox.items.map((r) => (coverage.has(r.id) ? { ...r, coverage: coverage.get(r.id) } : r)) : inbox.items;
+  const body = { ...inbox, items };
+  res.json(compOffPending === undefined ? body : { ...body, compOffPending });
 });
 
 /** One request I could decide, by id (404 otherwise): what a confirm dialog shows before a decision. */
@@ -262,11 +302,54 @@ leaveRouter.post("/inbox/:id/decision", requireAuth, validate(z.object({ body: d
   res.json(await decideLeave({ actor: actorOf(req), requestId: String(req.params.id), decision: body.decision, note: body.note }));
 });
 
+/** 7.x coverage warning on the Team calendar: the days a group in my scope is over the threshold. Counts only. */
+leaveRouter.get("/team/coverage", requireAuth, async (req, res) => {
+  await assertLeaveOn();
+  const { from, to } = rangeQuery(req.query, 93);
+  res.json(await teamCalendarCoverage(actorOf(req), from, to));
+});
+
 leaveRouter.get("/team", requireAuth, async (req, res) => {
   await assertLeaveOn();
   const { from, to } = rangeQuery(req.query, 93);
   const managerId = typeof req.query.managerId === "string" && req.query.managerId ? req.query.managerId.slice(0, 64) : null;
   res.json(await listTeamLeave(actorOf(req), from, to, managerId));
+});
+
+/* ----------------------------- leave liability and lapse forecast (7.x) ----------------------------- */
+// Read-only. `{ enabled: false }` while leave or the report is off. Nothing here writes the ledger.
+
+/** The caller's OWN "by the year end: X carry forward, Y lapse" per type. Never anyone else's. */
+leaveRouter.get("/me/lapse-forecast", requireAuth, async (req, res) => {
+  res.json(await getMyLapseForecast(req.user!.id));
+});
+
+/** Managers: their direct reports; admins: everyone. Team filters narrow it; pooled figures respect minGroupSize. */
+leaveRouter.get("/liability", requireAuth, async (req, res) => {
+  const asOf = parseAsOf(req.query.asOf);
+  res.json(await getLiabilityReport(actorOf(req), parseTeamFilters(req.query as Record<string, unknown>), { asOf }));
+});
+
+/** ADMIN and SUPER_ADMIN: the per-person report as CSV (formula-injection safe), audited with its filters. */
+leaveRouter.get("/liability/export", requireAuth, async (req, res) => {
+  assertLiabilityExportRole(req.user!);
+  const asOf = parseAsOf(req.query.asOf);
+  const filters = parseTeamFilters(req.query as Record<string, unknown>);
+  const report = await getLiabilityReport(actorOf(req), filters, { asOf });
+  if (!report.enabled) throw new AppError(409, "The leave liability report is switched off.", { code: "LEAVE_LIABILITY_OFF" });
+  await audit(req.user!.id, "leave.liability_exported", "LeaveLiabilityReport", asOf ?? "today", {
+    asOf: asOf ?? null,
+    people: report.people.length,
+    filters,
+    payrollMonthLocked: report.payrollMonthLocked
+  });
+  sendCsv(res, `leave-liability-${asOf ?? "today"}.csv`, liabilityCsv(report));
+});
+
+/** One person's forecast with the month-by-month table: themselves, a direct report, or (admins) anyone. */
+leaveRouter.get("/liability/people/:userId", requireAuth, async (req, res) => {
+  const asOf = parseAsOf(req.query.asOf);
+  res.json(await getPersonForecast(actorOf(req), String(req.params.userId), { asOf }));
 });
 
 /* ----------------------------- admin (SUPER_ADMIN) ----------------------------- */
@@ -285,12 +368,7 @@ async function assertLeaveEntitled(): Promise<void> {
 admin.get("/settings", async (_req, res) => {
   const [settings, entitlements, locked] = await Promise.all([getAttendanceSettings(), getAttendanceEntitlements(), leaveYearLocked()]);
   res.json({
-    settings: {
-      leaveEnabled: settings.leaveEnabled,
-      leaveYearStartMonth: settings.leaveYearStartMonth,
-      trustExternalApprovals: settings.trustExternalApprovals,
-      leaveApprovalFallback: settings.leaveApprovalFallback
-    },
+    settings: publicLeaveSettings(settings),
     entitled: entitlements.leaveManagementEnabled,
     effective: settings.leaveEnabled && entitlements.leaveManagementEnabled,
     // The settings UI disables the start-month picker and says why (the PUT refuses with the same text).
@@ -306,19 +384,29 @@ admin.put("/settings", validate(z.object({ body: leaveSettingsBody })), async (r
     throw new AppError(409, "Enable at least one leave type before switching leave on.");
   }
   await assertLeaveYearChangeAllowed(body.leaveYearStartMonth);
+  const leadProblem = lapseLeadProblem({ ...publicLeaveSettings(await getAttendanceSettings()), ...body });
+  if (leadProblem) throw new AppError(422, leadProblem);
   const updated = await prisma.globalAttendanceSettings.upsert({
     where: { id: "global" },
     update: { ...body, updatedById: req.user!.id },
     create: { id: "global", ...body, updatedById: req.user!.id }
   });
   await audit(req.user!.id, "leave.settings_updated", "GlobalAttendanceSettings", "global", body);
-  res.json({
-    leaveEnabled: updated.leaveEnabled,
-    leaveYearStartMonth: updated.leaveYearStartMonth,
-    trustExternalApprovals: updated.trustExternalApprovals,
-    leaveApprovalFallback: updated.leaveApprovalFallback
-  });
+  res.json(publicLeaveSettings(updated));
 });
+
+/** The leave settings the admin screen edits (7.x adds the liability report and its notice lead times). */
+function publicLeaveSettings(s: Awaited<ReturnType<typeof getAttendanceSettings>>) {
+  return {
+    leaveEnabled: s.leaveEnabled,
+    leaveYearStartMonth: s.leaveYearStartMonth,
+    trustExternalApprovals: s.trustExternalApprovals,
+    leaveApprovalFallback: s.leaveApprovalFallback,
+    leaveLiabilityEnabled: Boolean(s.leaveLiabilityEnabled),
+    leaveLapseNoticeFirstDays: s.leaveLapseNoticeFirstDays ?? 60,
+    leaveLapseNoticeSecondDays: s.leaveLapseNoticeSecondDays === undefined ? 30 : s.leaveLapseNoticeSecondDays
+  };
+}
 
 export const LEAVE_YEAR_LOCKED_MESSAGE =
   "The leave year start month can't be changed once leave has been requested or balances posted: every balance and request is filed under its leave year, and moving the boundary would re-file them. Keep the current start month.";
@@ -454,19 +542,83 @@ leaveRouter.post("/delegations/:id/revoke", requireAuth, async (req, res) => {
   res.json(await revokeDelegation(actorOf(req), String(req.params.id)));
 });
 
-/* ----------------------------- payroll export (7.0.0) ----------------------------- */
+/* ----------------------------- payroll export (7.0.0, payroll-ready 7.x) ----------------------------- */
 
-/** ADMIN and SUPER_ADMIN: the monthly per-person report, as JSON or (format=csv) a CSV download. */
-leaveRouter.get("/payroll", requireAuth, async (req, res) => {
-  if (req.user!.role !== "ADMIN" && req.user!.role !== "SUPER_ADMIN") throw new AppError(403, "Only an administrator can export payroll.");
+const PAYROLL_FORMATS = new Set(["json", "csv", "summary"]);
+
+/** The month (validated by the service), the format and the Department / Manager / Location filters. */
+function payrollQuery(req: { query: Record<string, unknown> }) {
   const month = typeof req.query.month === "string" ? req.query.month : "";
-  const report = await buildPayrollReport(month);
-  await audit(req.user!.id, "attendance.payroll_exported", "PayrollReport", month, { month, rows: report.rows.length, format: req.query.format === "csv" ? "csv" : "json" });
-  if (req.query.format === "csv") {
-    res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="payroll-${month}.csv"`);
-    res.send(payrollCsv(report));
-    return;
-  }
-  res.json(report);
+  const raw = typeof req.query.format === "string" ? req.query.format : "json";
+  if (!PAYROLL_FORMATS.has(raw)) throw new AppError(422, "format must be json, csv or summary.");
+  return { month, format: raw as "json" | "csv" | "summary", filters: parseTeamFilters(req.query) };
+}
+
+function sendCsv(res: { setHeader: (k: string, v: string) => void; send: (b: string) => void }, filename: string, body: string) {
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(body);
+}
+
+/**
+ * ADMIN and SUPER_ADMIN: the monthly per-person report. JSON (the preview, with the lock state),
+ * `format=csv` (the original 7.0.0 columns, unchanged for anyone parsing them) or `format=summary`
+ * (the payroll-ready summary with totals and Notes). A LOCKED month answers from its snapshot.
+ * Every export is audited with its filters.
+ */
+leaveRouter.get("/payroll", requireAuth, async (req, res) => {
+  assertPayrollRole(req.user!);
+  const { month, format, filters } = payrollQuery(req);
+  const out = await payrollExport(month, { filters });
+  await audit(req.user!.id, "attendance.payroll_exported", "PayrollReport", month, {
+    month,
+    rows: out.report.rows.length,
+    format,
+    filters,
+    locked: Boolean(out.lock),
+    ...(out.lock ? { version: out.lock.version, contentHash: out.lock.contentHash } : {})
+  });
+  if (format === "csv") return sendCsv(res, `payroll-${month}.csv`, payrollCsv(out.report));
+  if (format === "summary") return sendCsv(res, `payroll-summary-${month}.csv`, out.summaryCsv);
+  res.json({ ...out.report, lock: await getLockState(month), lockedSnapshot: out.lock });
+});
+
+/** ADMIN and SUPER_ADMIN: the daily attendance register (muster roll) as CSV, one column per day. */
+leaveRouter.get("/payroll/register", requireAuth, async (req, res) => {
+  assertPayrollRole(req.user!);
+  const { month, filters } = payrollQuery(req);
+  const out = await payrollExport(month, { filters });
+  await audit(req.user!.id, "attendance.payroll_register_exported", "PayrollReport", month, {
+    month,
+    rows: out.register.rows.length,
+    format: "csv",
+    filters,
+    locked: Boolean(out.lock),
+    ...(out.lock ? { version: out.lock.version, contentHash: out.lock.contentHash } : {})
+  });
+  sendCsv(res, `attendance-register-${month}.csv`, out.registerCsv);
+});
+
+/** The lock state of a month (who, when, the snapshot hash and the version history). */
+leaveRouter.get("/payroll/lock", requireAuth, async (req, res) => {
+  assertPayrollRole(req.user!);
+  const month = typeof req.query.month === "string" ? req.query.month : "";
+  res.json(await getLockState(month));
+});
+
+const payrollLockBody = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM"), force: z.boolean().optional() }).strict();
+const payrollUnlockBody = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM"), reason: z.string().max(2000) }).strict();
+
+/** Lock a reviewed month. 409 PAYROLL_PENDING_ITEMS lists what is waiting unless `force` ("lock anyway"). */
+leaveRouter.post("/payroll/lock", requireAuth, validate(z.object({ body: payrollLockBody })), async (req, res) => {
+  assertPayrollRole(req.user!);
+  const body = payrollLockBody.parse(req.body);
+  res.json(await lockMonth(actorOf(req), body.month, { force: body.force }));
+});
+
+/** Unlock a month: a reason (5-500 characters) is required and audited; the old snapshot is kept. */
+leaveRouter.post("/payroll/unlock", requireAuth, validate(z.object({ body: payrollUnlockBody })), async (req, res) => {
+  assertPayrollRole(req.user!);
+  const body = payrollUnlockBody.parse(req.body);
+  res.json(await unlockMonth(actorOf(req), body.month, body.reason));
 });

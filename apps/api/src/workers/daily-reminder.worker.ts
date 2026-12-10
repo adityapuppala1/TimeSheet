@@ -1,3 +1,4 @@
+import { runUnexplainedDigest, runUnexplainedNudge } from "../services/attendance-leave-guards.service.js";
 import cron from "node-cron";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
@@ -20,6 +21,7 @@ import { loadHolidays } from "../services/attendance-team.service.js";
 import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
 import { resolveDayStatus } from "../services/attendance-day-status.js";
 import { getPlanningSettings } from "../services/planning.service.js";
+import { runPunchOutSweep } from "../services/attendance-punch-out.service.js";
 
 /**
  * Daily reminder + next-day escalation worker.
@@ -390,6 +392,21 @@ async function tick(now: Date = new Date()) {
   }
 
   try {
+    const result = await runUnexplainedDigest(now);
+    if (result.sent > 0) console.info(`[attendance.unexplained_digest] sent ${result.sent}`);
+  } catch (error) {
+    console.error("[attendance.unexplained_digest] failed:", (error as Error).message);
+  }
+
+  // Next-morning "nothing recorded yesterday" to the person. A no-op unless its email copy is on.
+  try {
+    const result = await runUnexplainedNudge(now);
+    if (result.sent > 0) console.info(`[attendance.unexplained_day] sent ${result.sent}`);
+  } catch (error) {
+    console.error("[attendance.unexplained_day] failed:", (error as Error).message);
+  }
+
+  try {
     const result = await runPunchInReminders(now);
     if (result.sent > 0) console.info(`[reminder.punch_in] sent ${result.sent}`);
   } catch (error) {
@@ -403,6 +420,103 @@ async function tick(now: Date = new Date()) {
     }
   } catch (error) {
     console.error("[reminder.escalation] failed:", (error as Error).message);
+  }
+}
+
+let punchOutRunning = false;
+
+async function punchOutTick(now: Date = new Date()) {
+  try {
+    const result = await runPunchOutSweep(now);
+    if (result.reminded > 0 || result.closed > 0) console.info(`[attendance.punch_out] reminded ${result.reminded}, closed ${result.closed}`);
+  } catch (error) {
+    console.error("[attendance.punch_out] failed:", (error as Error).message);
+  }
+}
+
+let lateMarkRunning = false;
+
+/** Late marks (attendance-late-mark.service.ts): proposals only, never a deduction. A no-op while off. */
+async function lateMarkTick(now: Date = new Date()) {
+  try {
+    // Loaded on first use: the late-mark service pulls in the leave ledger, which this worker's other
+    // jobs (and the tests that mock their dependencies narrowly) never need.
+    const { runLateMarkEvaluation } = await import("../services/attendance-late-mark.service.js");
+    const r = await runLateMarkEvaluation(now);
+    if (r.created + r.voided + r.flagged + r.revived + r.nearNotices + r.reviewNotices > 0) {
+      console.info(`[attendance.late_mark] proposed ${r.created}, revived ${r.revived}, voided ${r.voided}, flagged ${r.flagged}, near ${r.nearNotices}, review ${r.reviewNotices}`);
+    }
+  } catch (error) {
+    console.error("[attendance.late_mark] failed:", (error as Error).message);
+  }
+}
+
+let payrollReadyRunning = false;
+
+/** "Last month is ready for payroll review" (payroll-lock.service.ts). A no-op unless the month lock is on. */
+async function payrollReadyTick(now: Date = new Date()) {
+  try {
+    // Loaded on first use, like the late marks: the payroll report pulls in the leave and late-mark code.
+    const { runPayrollReadyNotice } = await import("../services/payroll-lock.service.js");
+    const sent = await runPayrollReadyNotice(now);
+    if (sent > 0) console.info(`[attendance.payroll_ready] notified ${sent}`);
+  } catch (error) {
+    console.error("[attendance.payroll_ready] failed:", (error as Error).message);
+  }
+}
+
+let absenceAlertRunning = false;
+
+/** Absence score alerts (absence-score.service.ts): a band newly crossed upward. A no-op while the score is off. */
+async function absenceAlertTick(now: Date = new Date()) {
+  try {
+    // Loaded on first use, like the late marks: the score reads a year of leave and punches.
+    const { runAbsenceScoreAlerts } = await import("../services/absence-score.service.js");
+    const r = await runAbsenceScoreAlerts(now);
+    if (r.notified > 0 || r.baseline) console.info(`[attendance.absence_score] notified ${r.notified}, claimed ${r.claimed}${r.baseline ? " (baseline, silent)" : ""}`);
+  } catch (error) {
+    console.error("[attendance.absence_score] failed:", (error as Error).message);
+  }
+}
+
+let leaveLapseRunning = false;
+
+/** Leave lapse notices (leave-liability.service.ts): read-only forecast, claimed per recipient. A no-op while off. */
+async function leaveLapseTick(now: Date = new Date()) {
+  try {
+    // Loaded on first use, like the late marks: the forecast reads the leave ledger and policies.
+    const { runLeaveLapseNotices } = await import("../services/leave-liability.service.js");
+    const r = await runLeaveLapseNotices(now);
+    if (r.employees + r.managers + r.admins > 0) console.info(`[leave.lapse] employees ${r.employees}, managers ${r.managers}, admins ${r.admins}`);
+  } catch (error) {
+    console.error("[leave.lapse] failed:", (error as Error).message);
+  }
+}
+
+let weeklySummaryRunning = false;
+
+/** The weekly team summary (attendance-ai-summary.service.ts): Monday 08:00 in each manager's zone, claimed per manager and week. */
+async function weeklySummaryTick(now: Date = new Date()) {
+  try {
+    // Loaded on first use: it reads two weeks of day facts per team and may call the model.
+    const { runWeeklySummaries } = await import("../services/attendance-ai-summary.service.js");
+    const r = await runWeeklySummaries(now);
+    if (r.written > 0) console.info(`[attendance.ai_weekly_summary] wrote ${r.written} (${r.ai} by AI)`);
+  } catch (error) {
+    console.error("[attendance.ai_weekly_summary] failed:", (error as Error).message);
+  }
+}
+
+let anomalyRunning = false;
+
+/** Attendance anomaly alerts (attendance-anomaly.service.ts): claimed per person and rule for 14 days. A no-op while off. */
+async function anomalyTick(now: Date = new Date()) {
+  try {
+    const { runAnomalySweep } = await import("../services/attendance-anomaly.service.js");
+    const r = await runAnomalySweep(now);
+    if (r.notified > 0 || r.baseline) console.info(`[attendance.anomaly] notified ${r.notified}, claimed ${r.claimed}${r.baseline ? " (baseline, silent)" : ""}`);
+  } catch (error) {
+    console.error("[attendance.anomaly] failed:", (error as Error).message);
   }
 }
 
@@ -425,6 +539,92 @@ export function startDailyReminderWorker() {
     console.info("[reminder] worker disabled via SLA_ENABLED=false");
     return;
   }
+
+  // Punch-out reminder + auto-close (attendance-punch-out.service.ts): every 10 minutes, because both
+  // are "N minutes after the shift end" and a half-hour tick would add up to 30 minutes to N. Its own
+  // job name and guard, so a slow sweep never delays the hourly reminders. A no-op unless a workspace
+  // switched one of the two on.
+  cron.schedule("*/10 * * * *", () => {
+    if (punchOutRunning) return;
+    punchOutRunning = true;
+    runOncePerTick("punch-out", "minute", () => runForEveryOrg("punch-out", () => punchOutTick()))
+      .catch((error) => console.error("[attendance.punch_out] tick failed:", (error as Error).message))
+      .finally(() => {
+        punchOutRunning = false;
+      });
+  });
+
+  // Late marks: hourly at :20, its own job name and guard, so a slow evaluation never delays the
+  // reminders. Hourly is enough: a proposal waits for a person anyway, and the review summary is daily.
+  cron.schedule("20 * * * *", () => {
+    if (lateMarkRunning) return;
+    lateMarkRunning = true;
+    runOncePerTick("late-mark", "minute", () => runForEveryOrg("late-mark", () => lateMarkTick()))
+      .catch((error) => console.error("[attendance.late_mark] tick failed:", (error as Error).message))
+      .finally(() => {
+        lateMarkRunning = false;
+      });
+  });
+
+  // Payroll "last month is ready": hourly at :40 (each admin's 9 AM lands in some hour), once per
+  // admin and month (claimed), only while the payroll month lock is on.
+  cron.schedule("40 * * * *", () => {
+    if (payrollReadyRunning) return;
+    payrollReadyRunning = true;
+    runOncePerTick("payroll-ready", "minute", () => runForEveryOrg("payroll-ready", () => payrollReadyTick()))
+      .catch((error) => console.error("[attendance.payroll_ready] tick failed:", (error as Error).message))
+      .finally(() => {
+        payrollReadyRunning = false;
+      });
+  });
+
+  // Absence score alerts: once a day at 06:50 server time (a year of facts per person, so not hourly).
+  // Claimed per (person, band), so a re-run or a second instance never alerts twice.
+  cron.schedule("50 6 * * *", () => {
+    if (absenceAlertRunning) return;
+    absenceAlertRunning = true;
+    runOncePerTick("absence-score", "minute", () => runForEveryOrg("absence-score", () => absenceAlertTick()))
+      .catch((error) => console.error("[attendance.absence_score] tick failed:", (error as Error).message))
+      .finally(() => {
+        absenceAlertRunning = false;
+      });
+  });
+
+  // Leave lapse notices: hourly at :45, each recipient only in their own 9 AM hour (so once a day per
+  // person), claimed per person / lead time / leave year. Its own job name and guard. Never writes the
+  // leave ledger; a no-op unless the leave liability report is on.
+  cron.schedule("45 * * * *", () => {
+    if (leaveLapseRunning) return;
+    leaveLapseRunning = true;
+    runOncePerTick("leave-lapse", "minute", () => runForEveryOrg("leave-lapse", () => leaveLapseTick()))
+      .catch((error) => console.error("[leave.lapse] tick failed:", (error as Error).message))
+      .finally(() => {
+        leaveLapseRunning = false;
+      });
+  });
+
+  // Weekly team summary: hourly at :05, each manager only from 08:00 on their own Monday, once per
+  // manager and week (the AttendanceAiSummary row is the claim). A no-op while the setting is off.
+  cron.schedule("5 * * * *", () => {
+    if (weeklySummaryRunning) return;
+    weeklySummaryRunning = true;
+    runOncePerTick("ai-weekly-summary", "minute", () => runForEveryOrg("ai-weekly-summary", () => weeklySummaryTick()))
+      .catch((error) => console.error("[attendance.ai_weekly_summary] tick failed:", (error as Error).message))
+      .finally(() => {
+        weeklySummaryRunning = false;
+      });
+  });
+
+  // Anomaly alerts: every two hours at :25, claimed per (person, rule) for 14 days. A no-op while off.
+  cron.schedule("25 */2 * * *", () => {
+    if (anomalyRunning) return;
+    anomalyRunning = true;
+    runOncePerTick("attendance-anomaly", "minute", () => runForEveryOrg("attendance-anomaly", () => anomalyTick()))
+      .catch((error) => console.error("[attendance.anomaly] tick failed:", (error as Error).message))
+      .finally(() => {
+        anomalyRunning = false;
+      });
+  });
 
   // Every hour at :00, plus :30 as a safety net.
   cron.schedule("0,30 * * * *", () => {

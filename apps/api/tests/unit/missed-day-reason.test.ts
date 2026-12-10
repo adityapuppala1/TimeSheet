@@ -135,7 +135,8 @@ const { MCP_TOOLS } = await import("../../src/services/mcp-tools.js");
 const { AI_CHAT_ACTIONS } = await import("../../src/services/ai-chat-actions.js");
 
 type State = {
-  settings: { attendanceEnabled: boolean; missedDayReasonEnabled: boolean };
+  settings: { attendanceEnabled: boolean; missedDayReasonEnabled: boolean; payrollLockEnabled?: boolean };
+  locked?: string[];
   entriesOnDay: number;
   reasonExists: boolean;
   holidays: string[];
@@ -156,6 +157,9 @@ function fakeClient(): PrismaClient {
       findFirst: vi.fn(async ({ where }: any) => (state.holidays.includes(where.date.toISOString().slice(0, 10)) ? { name: "Founders day" } : null))
     },
     missedReasonOption: { findMany: vi.fn(async () => enabledOptions) },
+    payrollMonthLock: {
+      findMany: vi.fn(async ({ where }: any) => (state.locked ?? []).filter((m) => where.month.in.includes(m)).map((month) => ({ month })))
+    },
     missedDayReason: {
       findUnique: vi.fn(async () => (state.reasonExists ? { id: "r-1" } : null)),
       upsert: vi.fn(async (args: any) => {
@@ -362,5 +366,41 @@ describe("with no enabled reason options, the rule fails open", () => {
     expect(savedReasons).toEqual([]);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+describe("a locked payroll month (payroll-month-guard.service.ts)", () => {
+  const post = (body: Record<string, unknown>) => request(buildApp()).post("/api/timesheets/draft").send(body);
+
+  it("refuses logging hours, and so the missed-day reason, on a day in a locked month (409, nothing saved)", async () => {
+    state.settings.payrollLockEnabled = true;
+    state.locked = ["2026-11"];
+    const res = await post(entry("2026-11-17", { missedReasonCode: "SICK" }));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("PAYROLL_MONTH_LOCKED");
+    expect(vi.mocked(client.timesheet.create)).not.toHaveBeenCalled();
+    expect(savedReasons).toEqual([]);
+  });
+
+  it("an open month is allowed", async () => {
+    state.settings.payrollLockEnabled = true;
+    state.locked = ["2026-10"];
+    expect((await post(entry("2026-11-17", { missedReasonCode: "SICK" }))).status).toBe(201);
+    expect(savedReasons).toHaveLength(1);
+  });
+
+  it("with the feature off the lock table is never read", async () => {
+    state.locked = ["2026-11"];
+    expect((await post(entry("2026-11-17", { missedReasonCode: "SICK" }))).status).toBe(201);
+    expect(vi.mocked((client as any).payrollMonthLock.findMany)).not.toHaveBeenCalled();
+  });
+
+  it("saveMissedDayReason itself fails closed on a locked month (no quieter door)", async () => {
+    state.settings.payrollLockEnabled = true;
+    state.locked = ["2026-11"];
+    const { saveMissedDayReason } = await import("../../src/services/missed-day-reason.service.js");
+    await expect(
+      runInTenant(client, () => saveMissedDayReason(client as never, { userId: AUTHOR.id, workDate: new Date("2026-11-17T00:00:00Z"), code: "SICK", note: null, timesheetId: "ts-1" }), "org-1")
+    ).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(savedReasons).toEqual([]);
   });
 });

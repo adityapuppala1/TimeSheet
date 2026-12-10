@@ -18,7 +18,7 @@ import { env } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { audit, type AuditProvenance } from "./audit.service.js";
 import { dispatchInAppToMany, dispatchTransactional } from "./notify.service.js";
-import { emailShell, templates } from "./mail-templates.js";
+import { templates } from "./mail-templates.js";
 import { getEffectiveSeatLimit } from "./plan-limits.service.js";
 import { countActiveSeats } from "./seat-count.service.js";
 import { rememberWorkspaceMembership, tenantBaseUrl } from "./workspace-directory.service.js";
@@ -165,9 +165,9 @@ function auditAuthEvent(
 /**
  * "Your password was changed" (security audit #16) — how an owner learns that somebody ELSE changed
  * it. Not awaited: a slow mail server must not hold up the change it reports, and a failed send is
- * logged rather than turned into a failed password change. The name goes into `vars` escaped,
- * because an admin-edited override substitutes vars verbatim (template-store.service.ts#applyVars);
- * the compiled fallback escapes for itself.
+ * logged rather than turned into a failed password change. The name goes into `vars` as plain text:
+ * a stored template escapes every var (template-store.service.ts#applyVars), and the compiled
+ * fallback escapes for itself.
  */
 function mailPasswordChanged(user: { name: string; email: string }, how: string): void {
   // Built inside the promise, so even a malformed row cannot throw out of the password change.
@@ -178,7 +178,7 @@ function mailPasswordChanged(user: { name: string; email: string }, how: string)
     await dispatchTransactional({
       to: user.email,
       templateKey: "account.password_changed",
-      vars: { name: emailShell.escape(name), changedAt, how, forgotUrl },
+      vars: { name, changedAt, how, forgotUrl },
       fallback: { subject: "Your TimeSphere password was changed", html: templates.passwordChanged({ name, changedAt, how, forgotUrl }) }
     });
   };

@@ -417,6 +417,266 @@ export const SEED_TEMPLATES: Record<string, SeedTemplate> = {
     })
   },
 
+  // The four attendance alerts that began in-app only. Inserted for existing workspaces by migration
+  // 20261210240000_attendance_alert_emails, verbatim (tests/unit/attendance-alert-emails.test.ts).
+  "reminder.punch_out": {
+    subject: "You are still punched in ({{date}})",
+    bodyHtml: shell({
+      preheader: "Punch out when you finish so your hours are right.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, you are still punched in"),
+        lead("Your day on <strong>{{date}}</strong> was due to end at <strong>{{endTime}}</strong>."),
+        para("Punch out when you finish so your hours are right."),
+        button("Open My attendance", "{{appUrl}}/app/attendance", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent once a day when you are still punched in after your shift ends, while the punch-out reminder is on in Workspace Settings - Attendance & Leave."
+    })
+  },
+
+  "attendance.auto_punch_out": {
+    subject: "Your punch-out for {{date}} was closed automatically",
+    bodyHtml: shell({
+      preheader: "Check the time and request a correction if it is wrong.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, your punch-out was closed automatically"),
+        lead("You did not punch out on <strong>{{date}}</strong>, so it was closed {{closedAt}}."),
+        para("{{fixHint}}"),
+        button("{{actionLabel}}", "{{appUrl}}/app/attendance?day={{date}}", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent once for each day that automatic punch-out closes for you."
+    })
+  },
+
+  "attendance.unexplained_day": {
+    subject: "Nothing recorded for {{date}}",
+    bodyHtml: shell({
+      preheader: "No punch, no leave and no reason for a working day.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, {{date}} has nothing recorded"),
+        lead("There is no punch, no leave and no reason for <strong>{{date}}</strong>, a working day for you."),
+        para("Add a reason, request leave or ask for a correction so the day is right."),
+        button("Explain the day", "{{appUrl}}/app/attendance?day={{date}}", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent the morning after a working day with nothing recorded, once for that day."
+    })
+  },
+
+  "attendance.unexplained_digest": {
+    subject: "{{totalDays}} unexplained day(s) in your team",
+    bodyHtml: shell({
+      preheader: "Your team's working days with no punch, no leave and no reason.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, {{totalDays}} unexplained day(s) in your team"),
+        lead("In the last {{windowDays}} days, these people have working days with no punch, no leave and no reason."),
+        // Pre-rendered and escaped by the sender (mail-templates.ts#unexplainedDigestRows): names and counts only.
+        "{{rowsHtml}}",
+        button("Open Team insights", "{{appUrl}}/app/attendance/team?view=insights", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent on Monday mornings to managers whose direct reports have unexplained days."
+    })
+  },
+
+  // Late marks (attendance-late-mark.service.ts). Inserted for existing workspaces by migration
+  // 20261210250000_attendance_late_marks, verbatim (tests/unit/attendance-late-mark-emails.test.ts).
+  "attendance.late_mark_near": {
+    subject: "{{lateCount}} late punch-ins in {{month}}",
+    bodyHtml: shell({
+      preheader: "One more late punch-in this month and a leave deduction is proposed.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, you are one late punch-in away from a deduction"),
+        lead("You have punched in late <strong>{{lateCount}}</strong> times in {{month}}. At {{threshold}} late punch-ins, a leave deduction is proposed for an administrator to review."),
+        para("Nothing has been deducted. If one of these days is wrong, ask for a correction."),
+        button("Open My attendance", "{{appUrl}}/app/attendance", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent at most once each time you reach this point in a month, while late-mark rules are on in Workspace Settings - Attendance & Leave."
+    })
+  },
+
+  "attendance.late_mark_decided": {
+    subject: "Late-mark deduction for {{month}} {{decision}}",
+    bodyHtml: shell({
+      preheader: "A late-mark deduction on your leave balance changed.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, a late-mark deduction was {{decision}}"),
+        lead("For your late punch-ins in <strong>{{month}}</strong>, {{decidedBy}} {{decision}} a deduction."),
+        infoCard(
+          [
+            { label: "Month", value: "{{month}}" },
+            { label: "Deduction", value: "{{daysText}}", emphasize: true },
+            { label: "Note", value: "{{note}}" }
+          ],
+          COLORS.accent
+        ),
+        button("Open My attendance", "{{appUrl}}/app/attendance", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent when a late-mark deduction on your own leave balance is confirmed or reversed."
+    })
+  },
+
+  "attendance.late_mark_review": {
+    subject: "{{pendingCount}} late-mark proposal(s) waiting for review",
+    bodyHtml: shell({
+      preheader: "Late-mark proposals are waiting for a decision.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, late-mark proposals are waiting"),
+        lead("<strong>{{newCount}}</strong> new since your last summary, <strong>{{pendingCount}}</strong> waiting in all."),
+        para("{{needsReviewText}}"),
+        para("Nothing is deducted until someone confirms a proposal."),
+        button("Review late marks", "{{appUrl}}/app/attendance/team", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent at most once a day to administrators who can confirm late-mark deductions."
+    })
+  },
+
+  // Payroll month review and lock (payroll-lock.service.ts). Inserted for existing workspaces by
+  // migration 20261211100000_payroll_month_lock, verbatim (tests/unit/payroll-lock-emails.test.ts).
+  "attendance.payroll_ready": {
+    subject: "{{month}} is ready for payroll review",
+    bodyHtml: shell({
+      preheader: "Last month is over: review it, clear what is waiting, then export or lock it.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, {{month}} is ready for payroll review"),
+        lead("The month is over. Review the attendance summary, clear what is still waiting, then export it or lock it."),
+        para("{{pendingText}}"),
+        button("Open payroll export", "{{appUrl}}/app/attendance/org", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent once a month, on the first working day, to the administrators who run the payroll export."
+    })
+  },
+
+  "attendance.payroll_lock": {
+    subject: "Payroll month {{month}} was {{action}}",
+    bodyHtml: shell({
+      preheader: "A payroll month was locked or unlocked.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, {{month}} was {{action}}"),
+        lead("{{actor}} {{action}} the payroll month <strong>{{month}}</strong>."),
+        infoCard(
+          [
+            { label: "Month", value: "{{month}}" },
+            { label: "Action", value: "{{action}}", emphasize: true },
+            { label: "By", value: "{{actor}}" },
+            { label: "Reason", value: "{{reason}}" }
+          ],
+          COLORS.accent
+        ),
+        button("Open payroll export", "{{appUrl}}/app/attendance/org", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent to the administrators who run the payroll export whenever a month is locked or unlocked."
+    })
+  },
+
+  // Absence insights (absence-score.service.ts). Inserted for existing workspaces by migration
+  // 20261211110000_absence_insights, verbatim (tests/unit/absence-insights-emails.test.ts).
+  "attendance.absence_score": {
+    subject: "{{personName}} reached the {{bandLabel}} absence band",
+    bodyHtml: shell({
+      preheader: "An absence score crossed a threshold. A prompt for a conversation, not a decision.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, an absence score crossed a threshold"),
+        lead("<strong>{{personName}}</strong> reached the <strong>{{bandLabel}}</strong> band of the absence score (Bradford factor) over the last 52 weeks."),
+        para("The score is a prompt for a conversation, not a decision. Check the spells behind it before you act."),
+        button("Open Team insights", "{{appUrl}}/app/attendance/team", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent to a person's manager and the administrators when their absence score newly crosses a band. Never sent to the person."
+    })
+  },
+
+  // Leave lapse forecast (leave-liability.service.ts). Inserted for existing workspaces by migration
+  // 20261211120000_leave_liability, verbatim (tests/unit/leave-liability-emails.test.ts).
+  "leave.lapse_warning": {
+    subject: "{{lapseDays}} day(s) of your leave will lapse on {{lapseDate}}",
+    bodyHtml: shell({
+      preheader: "Some of your leave will not carry forward into the next leave year.",
+      accent: COLORS.primary,
+      body: [
+        heading("Hi {{name}}, some of your leave will lapse"),
+        lead("You have <strong>{{lapseText}}</strong> that will lapse on <strong>{{lapseDate}}</strong> if you do not use it."),
+        para("{{lastDateText}}"),
+        para("Days up to each leave type's carry-forward limit move into the next leave year. Nothing has been taken from your balance."),
+        button("Apply for leave", "{{appUrl}}/app/attendance/leave", COLORS.primary)
+      ].join("\n"),
+      footerNote: "Sent to you before your leave year ends when days of your own leave will not carry forward. Only you receive it."
+    })
+  },
+
+  "leave.lapse_digest": {
+    subject: "{{peopleCount}} people in your team have leave that will lapse",
+    bodyHtml: shell({
+      preheader: "Leave in your team will lapse at the end of the leave year if it is not used.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, leave in your team will lapse on {{lapseDate}}"),
+        lead("These people have days that will lapse if they are not used before the leave year ends."),
+        // Pre-rendered and escaped by the sender (mail-templates.ts#leaveLapseDigestRows): names and days only.
+        "{{rowsHtml}}",
+        button("Open Team insights", "{{appUrl}}/app/attendance/team?view=insights", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent once per leave year to managers whose direct reports have leave that will lapse."
+    })
+  },
+
+  "leave.lapse_summary": {
+    subject: "The leave year ends on {{lapseDate}}: {{totalDays}} day(s) will lapse",
+    bodyHtml: shell({
+      preheader: "Year-end summary of leave that will not carry forward.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, the leave year ends on {{lapseDate}}"),
+        lead("<strong>{{peopleCount}}</strong> people have <strong>{{totalDays}}</strong> day(s) of leave that will lapse if not used."),
+        para("{{byTypeText}}"),
+        para("A forecast in days only: nothing has been posted to any balance."),
+        button("Open the leave liability report", "{{appUrl}}/app/attendance/team?view=insights", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent to the administrators 14 days before the leave year ends, while the leave liability report is on."
+    })
+  },
+
+  // AI weekly summary and anomaly alerts (attendance-ai-summary.service.ts, attendance-anomaly.service.ts).
+  // Inserted for existing workspaces by migration 20261211130000_ai_attendance_summary, verbatim
+  // (tests/unit/attendance-ai-summary-emails.test.ts).
+  "attendance.ai_weekly_summary": {
+    subject: "Your team's week: {{weekLabel}}",
+    bodyHtml: shell({
+      preheader: "What changed in your team last week, and what needs you.",
+      accent: COLORS.primary,
+      body: [
+        heading("Hi {{name}}, your team's week"),
+        lead("Last week ({{weekLabel}}) for your direct reports."),
+        // Pre-rendered and escaped by the sender (mail-templates.ts#summaryListHtml): plain-text lines only.
+        "{{summaryHtml}}",
+        para("{{sourceText}}"),
+        button("Open Team insights", "{{appUrl}}/app/attendance/team?view=insights", COLORS.primary)
+      ].join("\n"),
+      footerNote: "Sent on Monday morning to managers while the weekly summary is on. Only you receive it."
+    })
+  },
+
+  "attendance.anomaly": {
+    subject: "Something looks different for {{personName}}",
+    bodyHtml: shell({
+      preheader: "An attendance pattern changed. A prompt to check, not a judgement.",
+      accent: COLORS.accent,
+      body: [
+        heading("Hi {{name}}, something looks different for {{personName}}"),
+        lead("{{detail}}"),
+        para("This is a pattern check, not a judgement: there may be a simple reason. Check before you act."),
+        button("Open Team", "{{appUrl}}/app/attendance/team", COLORS.accent)
+      ].join("\n"),
+      footerNote: "Sent to a person's manager and the administrators, at most once per person and kind of change every 14 days. Never sent to the person."
+    })
+  },
+
   "leave.requested": {
     subject: "{{employeeName}} requested {{days}} day(s) of {{leaveType}}",
     bodyHtml: shell({

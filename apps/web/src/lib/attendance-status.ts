@@ -52,11 +52,14 @@ export interface StatusInput {
   /** Pass only when the admin enabled lateness; otherwise LATE can never appear. */
   latenessEnabled?: boolean;
   expectedStartMinute?: number | null;
+  /** The server's verdict against that day's own window (shift start + grace). Wins when present. */
+  late?: boolean;
 }
 
 /** The display status of a day. PRESENT becomes LATE only with lateness on and a late punch. */
 export function statusKeyFor(input: StatusInput): StatusKey {
-  if (input.status === "PRESENT" && input.latenessEnabled && minutesLate(input.punchInAt, input.expectedStartMinute) > 0) return "LATE";
+  const late = input.late ?? minutesLate(input.punchInAt, input.expectedStartMinute) > 0;
+  if (input.status === "PRESENT" && input.latenessEnabled && late) return "LATE";
   return input.status;
 }
 

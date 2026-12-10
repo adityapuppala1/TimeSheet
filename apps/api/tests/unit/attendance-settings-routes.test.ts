@@ -191,6 +191,20 @@ describe("/api/attendance/admin permissions and entitlement", () => {
     expect((await request(app()).put("/a/settings").send({ aiInsightsOrg: true })).status).toBe(200);
   });
 
+  it("7.x punch-out: bounded, super admin only, and an auto-close before the reminder is refused", async () => {
+    await request(app()).put("/a/settings").send({ autoPunchOutAfterMinutes: 10 }).expect(422);
+    await request(app()).put("/a/settings").send({ punchOutReminderAfterMinutes: 721 }).expect(422);
+    const clash = await request(app())
+      .put("/a/settings")
+      .send({ punchOutReminderEnabled: true, punchOutReminderAfterMinutes: 60, autoPunchOutEnabled: true, autoPunchOutAfterMinutes: 45 })
+      .expect(422);
+    expect(clash.body.error ?? clash.body.message).toMatch(/after the punch-out reminder/);
+    expect(upsert).not.toHaveBeenCalled();
+    await request(app()).put("/a/settings").send({ punchOutReminderEnabled: true, punchOutReminderAfterMinutes: 30, autoPunchOutEnabled: true, autoPunchOutAfterMinutes: 240 }).expect(200);
+    currentRole = "ADMIN";
+    await request(app()).put("/a/settings").send({ autoPunchOutEnabled: true }).expect(403);
+  });
+
   it("422s a malformed settings body before touching the database", async () => {
     await request(app()).put("/a/settings").send({ punchInReminderHour: "11" }).expect(422);
     expect(upsert).not.toHaveBeenCalled();

@@ -1390,6 +1390,8 @@ export interface UserRow {
   avatarUrl: string | null;
   bio: string | null;
   designation: string | null;
+  /** Department name (display-only, like designation). */
+  department?: string | null;
   /// GitHub login (no leading @) — lets security-ingestion's CODEOWNERS/last-committer
   /// auto-assignment resolve a finding back to this user. Set from the Users page.
   githubUsername: string | null;
@@ -1399,6 +1401,9 @@ export interface UserRow {
   /** 7.0.0 leave policies: scopes leave types and holiday calendars. */
   employmentType?: "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERN" | null;
   siteId?: string | null;
+  /** Editable in the profile dialog and the CSV upload (same validation rules). */
+  employeeCode?: string | null;
+  phoneNumber?: string | null;
   managerId: string | null;
   manager?: { id: string; name: string; email: string } | null;
   role: { name: string };
@@ -1714,17 +1719,10 @@ export const userApi = {
   forceLogout: async (id: string) => (await api.post<{ revokedSessions: number }>(`/users/${id}/force-logout`)).data,
   resendWelcome: async (id: string) =>
     (await api.post<{ sent: boolean; to: string; emailLogId: string | null }>(`/users/${id}/resend-welcome`)).data,
-  bulkCreate: async (
-    rows: Array<{
-      name: string;
-      email: string;
-      role: string;
-      password?: string;
-      managerEmail?: string;
-      designation?: string;
-      githubUsername?: string;
-    }>
-  ) => (await api.post<{ results: BulkUploadResult[] }>("/users/bulk", { rows })).data
+  /** Rows keyed by column (lib/user-csv.ts); the server checks each one and reports per row.
+   *  `updateExisting` fills in the details of people whose email already has an account. */
+  bulkCreate: async (rows: Array<Record<string, string>>, opts: { updateExisting?: boolean } = {}) =>
+    (await api.post<{ results: BulkUploadResult[] }>("/users/bulk", { rows, ...(opts.updateExisting ? { updateExisting: true } : {}) })).data
 };
 
 export interface TeamReport {

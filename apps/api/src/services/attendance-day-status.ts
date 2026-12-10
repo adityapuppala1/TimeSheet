@@ -114,6 +114,16 @@ export function todayKeyFor(now: Date, timeZone: string | null | undefined, fall
   return zonedParts(now, timeZone, fallbackZone).dateKey;
 }
 
+/**
+ * THE rule for an "unexplained" day, shared by the guards (nudge, digest, team list) and by analytics
+ * so the two can never disagree: the day is ABSENT and nothing explains it (no punch, no missed-day
+ * reason, no correction pending or approved, no pending leave request). Every unexplained day is
+ * therefore an absent day; "absent, reason given" is the absent days that are not unexplained. Pure.
+ */
+export function isUnexplainedDay(status: AttendanceDayStatus, explained: { punched: boolean; reason: boolean; correction: boolean; pendingLeave: boolean }): boolean {
+  return status === "ABSENT" && !explained.punched && !explained.reason && !explained.correction && !explained.pendingLeave;
+}
+
 export function resolveDayStatus(input: DayStatusInput): DayStatusResult {
   const workingDays = input.shift ? input.shift.workingDays : input.workingDays;
   if (!workingDays.includes(weekdayOfDateKey(input.dateKey))) {

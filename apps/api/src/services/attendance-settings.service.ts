@@ -12,8 +12,33 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
 import { getPlanningEntitlements, isPlanningCapabilityAllowed } from "./plan-limits.service.js";
+import { tileUrlProblem } from "../utils/tile-url.js";
 
 const SETTINGS_ID = "global";
+
+/** Minutes after the shift end before the punch-out reminder: 0 (at the end) to 12 hours. */
+export const PUNCH_OUT_REMINDER_MINUTES = { min: 0, max: 720 } as const;
+/** Minutes after the shift end before an open day is closed automatically: 30 minutes to 24 hours. */
+export const AUTO_PUNCH_OUT_MINUTES = { min: 30, max: 1440 } as const;
+/** Worked hours: minutes over / under the expected day before it counts (0 = any difference, up to 4h). */
+export const WORK_HOURS_THRESHOLD_MINUTES = { min: 0, max: 240 } as const;
+/** Late marks: lates per month before a deduction is proposed. 1 would make every late a deduction. */
+export const LATE_MARK_THRESHOLD = { min: 2, max: 10 } as const;
+/** Late marks: days one proposal deducts. */
+export const LATE_MARK_DEDUCTION_DAYS = [0.5, 1] as const;
+
+/** Bradford thresholds: whole numbers, 1 to 100,000 (a year of daily one-day spells scores ~16 million). */
+export const BRADFORD_THRESHOLD = { min: 1, max: 100_000 } as const;
+/** Absence pattern window in days: two weeks to a year. */
+export const ABSENCE_PATTERN_WINDOW_DAYS = { min: 14, max: 365 } as const;
+
+/** Anomaly alerts: distance from the person's usual punch point before a punch is unusual (km). */
+export const ANOMALY_LOCATION_KM = { min: 1, max: 500 } as const;
+/** Anomaly alerts: average punch-in shift against the 4-week baseline before it is sudden (minutes). */
+export const ANOMALY_PUNCH_SHIFT_MINUTES = { min: 15, max: 480 } as const;
+
+/** A band label: short plain text (it is shown in badges and emails). */
+const bandLabel = z.string().trim().min(1).max(40).regex(/^[^<>]*$/, "The label is plain text: no < or >.");
 
 /** Upserted on read, like every other Global*Settings singleton. Every field defaults OFF. */
 export async function getAttendanceSettings() {
@@ -60,6 +85,11 @@ export const attendanceSettingsBody = z
     punchInReminderHour: z.number().int().min(0).max(23),
     punchInReminderEnabled: z.boolean(),
     missedDayReasonEnabled: z.boolean(),
+    // Punch/leave guards: the next-day nudge (person) and the weekly in-app digest (managers). ON by default.
+    unexplainedDayNudgeEnabled: z.boolean(),
+    // The 9 AM notification copy of that nudge (bell + email). OFF by default.
+    unexplainedDayNudgeNotifyEnabled: z.boolean(),
+    unexplainedDayDigestEnabled: z.boolean(),
     aiInsightsSelf: z.boolean(),
     aiInsightsManager: z.boolean(),
     aiInsightsOrg: z.boolean(),
@@ -83,6 +113,19 @@ export const attendanceSettingsBody = z
     regularizationMonthlyCap: z.number().int().min(1).max(31),
     // 7.0.0 work sites (attendance-site.service.ts). OFF by default.
     requireSite: z.enum(["OFF", "BLOCK", "ALLOW_FLAGGED"]),
+    // Punch map: the opt-in street map (attendance-map.service.ts). OFF by default; null = OSM.
+    streetMapEnabled: z.boolean(),
+    streetMapTileUrl: z
+      .string()
+      .trim()
+      .max(300)
+      .nullable()
+      .superRefine((v, ctx) => {
+        const problem = v ? tileUrlProblem(v) : null;
+        if (problem) ctx.addIssue({ code: "custom", message: problem });
+      }),
+    // Shown as plain text on the map; markup is refused rather than escaped into something odd.
+    streetMapAttribution: z.string().trim().max(200).regex(/^[^<>]*$/, "The attribution is plain text: no < or >.").nullable(),
     // 7.0.0 kiosk / QR punch (attendance-kiosk.service.ts). OFF by default.
     kioskEnabled: z.boolean(),
     // 7.0.0 birthday / work-anniversary strip (celebrations.service.ts). OFF by default.
@@ -91,12 +134,105 @@ export const attendanceSettingsBody = z
     overtimeEnabled: z.boolean(),
     overtimeDailyThresholdHours: z.number().min(0).max(24),
     overtimeWeeklyThresholdHours: z.number().min(0).max(168),
-    overtimeRequireApproval: z.boolean()
+    overtimeRequireApproval: z.boolean(),
+    // 7.x punch-out reminder and auto-close (attendance-punch-out.service.ts). OFF by default.
+    punchOutReminderEnabled: z.boolean(),
+    punchOutReminderAfterMinutes: z.number().int().min(PUNCH_OUT_REMINDER_MINUTES.min).max(PUNCH_OUT_REMINDER_MINUTES.max),
+    autoPunchOutEnabled: z.boolean(),
+    autoPunchOutAfterMinutes: z.number().int().min(AUTO_PUNCH_OUT_MINUTES.min).max(AUTO_PUNCH_OUT_MINUTES.max),
+    // 7.x worked hours from punches (attendance-work-hours.ts). Informational only; OFF by default.
+    workHoursEnabled: z.boolean(),
+    workHoursOvertimeAfterMinutes: z.number().int().min(WORK_HOURS_THRESHOLD_MINUTES.min).max(WORK_HOURS_THRESHOLD_MINUTES.max),
+    workHoursShortAfterMinutes: z.number().int().min(WORK_HOURS_THRESHOLD_MINUTES.min).max(WORK_HOURS_THRESHOLD_MINUTES.max),
+    workHoursDayOffAsOvertime: z.boolean(),
+    // 7.x late marks (attendance-late-mark.service.ts). Proposals only, never an automatic deduction. OFF by default.
+    lateMarkEnabled: z.boolean(),
+    lateMarkThreshold: z.number().int().min(LATE_MARK_THRESHOLD.min).max(LATE_MARK_THRESHOLD.max),
+    lateMarkDeductionDays: z.union([z.literal(0.5), z.literal(1)]),
+    lateMarkRepeat: z.boolean(),
+    // Checked against the leave types on save (the controller): an unknown id is refused, not stored.
+    lateMarkLeaveTypeId: z.string().trim().min(1).max(64).nullable(),
+    // 7.x payroll (payroll-export.service.ts / payroll-lock.service.ts). Both OFF by default.
+    payrollAbsentIsUnpaid: z.boolean(),
+    payrollLockEnabled: z.boolean(),
+    // 7.x absence insights (absence-score.service.ts, leave-coverage.service.ts). All OFF by default.
+    bradfordEnabled: z.boolean(),
+    bradfordCountUnapproved: z.boolean(),
+    bradfordVisibleToEmployee: z.boolean(),
+    bradfordReviewThreshold: z.number().int().min(BRADFORD_THRESHOLD.min).max(BRADFORD_THRESHOLD.max),
+    bradfordConcernThreshold: z.number().int().min(BRADFORD_THRESHOLD.min).max(BRADFORD_THRESHOLD.max),
+    bradfordSeriousThreshold: z.number().int().min(BRADFORD_THRESHOLD.min).max(BRADFORD_THRESHOLD.max),
+    bradfordReviewLabel: bandLabel,
+    bradfordConcernLabel: bandLabel,
+    bradfordSeriousLabel: bandLabel,
+    absencePatternEnabled: z.boolean(),
+    absencePatternWindowDays: z.number().int().min(ABSENCE_PATTERN_WINDOW_DAYS.min).max(ABSENCE_PATTERN_WINDOW_DAYS.max),
+    absencePatternSharePercent: z.number().int().min(1).max(100),
+    absencePatternMinDays: z.number().int().min(2).max(30),
+    coverageWarningEnabled: z.boolean(),
+    coverageThresholdPercent: z.number().int().min(1).max(99).nullable(),
+    coverageThresholdPeople: z.number().int().min(1).max(1000).nullable(),
+    coverageGroupBy: z.enum(["DEPARTMENT", "MANAGER"]),
+    coverageMinGroupSize: z.number().int().min(2).max(100),
+    // 7.x AI weekly summary (attendance-ai-summary.service.ts) and anomaly alerts
+    // (attendance-anomaly.service.ts). Both OFF by default.
+    aiAttendanceSummaryEnabled: z.boolean(),
+    attendanceAnomalyAlertsEnabled: z.boolean(),
+    anomalyLocationKm: z.number().int().min(ANOMALY_LOCATION_KM.min).max(ANOMALY_LOCATION_KM.max),
+    anomalyPunchShiftMinutes: z.number().int().min(ANOMALY_PUNCH_SHIFT_MINUTES.min).max(ANOMALY_PUNCH_SHIFT_MINUTES.max)
   })
   .partial()
   .strict();
 
 export type AttendanceSettingsInput = z.infer<typeof attendanceSettingsBody>;
+
+/**
+ * Why the punch-out settings, as they would be after a save, do not make sense together, or null.
+ * Cross-field, so it runs on saved + staged values, not on the partial body alone: a reminder that
+ * would arrive after the day was already closed automatically is never sent, so it is refused.
+ */
+export function punchOutSettingsProblem(s: {
+  punchOutReminderEnabled?: boolean | null;
+  punchOutReminderAfterMinutes?: number | null;
+  autoPunchOutEnabled?: boolean | null;
+  autoPunchOutAfterMinutes?: number | null;
+}): string | null {
+  if (!s.punchOutReminderEnabled || !s.autoPunchOutEnabled) return null;
+  if (Number(s.autoPunchOutAfterMinutes) <= Number(s.punchOutReminderAfterMinutes)) {
+    return "The automatic punch-out must come after the punch-out reminder, or the reminder would never be sent.";
+  }
+  return null;
+}
+
+/** The absence-insight keys that are checked together on save (absenceSettingsProblem). */
+export const ABSENCE_KEYS = [
+  "bradfordReviewThreshold",
+  "bradfordConcernThreshold",
+  "bradfordSeriousThreshold",
+  "coverageWarningEnabled",
+  "coverageThresholdPercent",
+  "coverageThresholdPeople"
+] as const;
+
+/**
+ * Why the absence-insight settings, as they would be after a save, do not make sense together, or
+ * null: the three Bradford thresholds must rise, and a coverage warning needs a percent or a number.
+ */
+export function absenceSettingsProblem(s: {
+  bradfordReviewThreshold?: number | null;
+  bradfordConcernThreshold?: number | null;
+  bradfordSeriousThreshold?: number | null;
+  coverageWarningEnabled?: boolean | null;
+  coverageThresholdPercent?: number | null;
+  coverageThresholdPeople?: number | null;
+}): string | null {
+  const t = [Number(s.bradfordReviewThreshold ?? 50), Number(s.bradfordConcernThreshold ?? 125), Number(s.bradfordSeriousThreshold ?? 400)];
+  if (!(t[0] < t[1] && t[1] < t[2])) return "The three absence-score thresholds must rise: the first below the second, the second below the third.";
+  if (s.coverageWarningEnabled && s.coverageThresholdPercent == null && s.coverageThresholdPeople == null) {
+    return "The coverage warning needs a share of the group, a number of people, or both.";
+  }
+  return null;
+}
 
 /** AI insight toggles need their own entitlement; the rest only need attendance itself. */
 export const AI_INSIGHT_KEYS = ["aiInsightsSelf", "aiInsightsManager", "aiInsightsOrg"] as const;

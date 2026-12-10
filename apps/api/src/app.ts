@@ -68,6 +68,7 @@ import { automationFlowRouter } from "./controllers/automation-flow.controller.j
 import { changeRouter } from "./controllers/change.controller.js";
 import { attendanceSettingsRouter } from "./controllers/attendance-settings.controller.js";
 import { attendanceRouter } from "./controllers/attendance.controller.js";
+import { lateMarkRouter } from "./controllers/attendance-late-mark.controller.js";
 import { kioskAdminRouter, kioskRouter } from "./controllers/attendance-kiosk.controller.js";
 import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
@@ -609,6 +610,8 @@ app.use("/api/integrations/attendance", attendanceWebhookRouter);
 app.use("/api/attendance/punch-in", rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true }));
 // 7.0.0 kiosk / QR punch: the device route is public (device token), rate-limited in the router.
 app.use("/api/attendance/kiosk", kioskRouter);
+// 7.x late marks: before the attendance router, whose prefix is shorter.
+app.use("/api/attendance/late-marks", lateMarkRouter);
 app.use("/api/attendance", attendanceRouter);
 // V17 Phase B leave: employee, approver and super-admin routes, all behind the leave gate.
 app.use("/api/leave", leaveRouter);

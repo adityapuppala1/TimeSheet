@@ -637,11 +637,230 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Today shows anyone celebrating today with their message. If nobody is, Next up says who is next and in how many days.",
       "This week shows a card per person. Press Message & send a wish to turn the card over and read the full message and the wishes.",
       "Type a wish of up to 280 characters and press Send wish. You can send one wish per celebration and delete your own with the bin button.",
-      "Coming up lists the next 30 days, grouped by week. Use the All, Birthdays and Work anniversaries tabs to filter."
+      "Coming up lists the next 30 days, grouped by week. Use the All, Birthdays and Work anniversaries tabs to filter. Switch between Cards, Table and Calendar; on a busy calendar day a stack of avatars opens the full list of people, and a person there shows their job title and a Send wishes button."
     ],
     notes:
-      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Each message is written once (by AI when it is on, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
+      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when it is on, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
     keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"]
+  },
+  {
+    id: "profile-cards-and-people-csv",
+    category: "People & roles",
+    title: "Edit a person's profile, and import or export people as CSV",
+    roles: ADMIN,
+    where: "Sidebar → People (User Management) → a person's name; Export CSV and Import CSV above the table",
+    when: "When you need to fill in or correct a person's details, or load or download many people at once.",
+    steps: [
+      "Open People and press a person's name. The profile dialog has sections for identity, work (job title, department, employee ID, manager, work site), contact (phone, GitHub username) and dates (join date; date of birth for super admins).",
+      "Change what you need and press Save. Inviting someone uses the same dialog.",
+      "To download everyone, press Export CSV. The file carries every field above, so you can edit it and upload it again.",
+      "To load people, press Import CSV and choose a file. Headers are matched loosely (Designation or Job title, Employee ID, DOB); a column the import does not know is ignored. Every row is checked on its own: one bad date does not block the other rows, and the result lists what was skipped and why."
+    ],
+    notes:
+      "Department is a new field; the Team page can filter and group by it. Only a super admin can export or import a date of birth: for anyone else the column is left out and a value in an uploaded file is dropped with a warning on that row. A workspace-wide profile card (photo, name, job title, department) now appears on Celebrations and the Team map.",
+    keywords: ["profile", "user management", "import users", "export users", "csv", "department", "employee id", "phone", "github", "bulk users", "job title", "profile card"]
+  },
+  {
+    id: "attendance-team-filters",
+    category: "People & roles",
+    title: "Filter, sort and group the Team page",
+    roles: APPROVERS,
+    where: "Sidebar → Attendance → Team",
+    when: "When the team is large and you want one department, manager or site, or want to find someone fast.",
+    steps: [
+      "Open Sidebar → Attendance → Team. Above the views is the filter bar: search by name, and pick one or more Departments, Managers and Locations (work sites).",
+      "Sort by name, department, manager or site, and choose Group by to get a headed section for each.",
+      "Large teams are paged; use the page controls under the list.",
+      "The same filters apply to Who's in (cards, table and map), the Team calendar and Insights, so the figures always describe the people you are looking at.",
+      "Export CSV honours the filters too."
+    ],
+    notes:
+      "You only ever see the people you could already see: managers their direct reports, admins everyone. Insights for a filtered group smaller than the workspace minimum are hidden, so a filter cannot be used to single someone out.",
+    keywords: ["filter", "team filter", "department", "group by", "sort", "location", "site", "manager filter", "paging", "large team"]
+  },
+  {
+    id: "attendance-punch-map",
+    category: "People & roles",
+    title: "See where people punched in on the map",
+    roles: APPROVERS,
+    where: "Sidebar → Attendance → Team → Who's in → Map",
+    when: "When you want to see whether punches came from the office or somewhere else.",
+    steps: [
+      "Open Sidebar → Attendance → Team and switch Who's in from Cards or Table to Map.",
+      "Each work site is drawn as a circle of its allowed radius. Each person is a pin coloured inside, near or outside the site.",
+      "Press a name in the side list to fly to its pin; press a pin for the person, job title, status and distance.",
+      "Super admins can switch on a real street map under Workspace Settings → Attendance & Leave → Work sites → Show punch locations on a street map. It loads map images from OpenStreetMap (or the Tile URL you set)."
+    ],
+    notes:
+      "By default the map is an offline drawing and the browser makes no outside request. Managers, leads and admins see status and one coarse distance from the site, never a coordinate. Only a super admin sees the real coordinates and the street map. Self-hosting: if your web server sets a Content-Security-Policy, add the tile host with the CSP_IMG_SRC setting (docs/DEPLOYMENT.md).",
+    keywords: ["map", "punch location", "street map", "openstreetmap", "geofence", "radius", "where did they punch", "csp_img_src", "tiles"]
+  },
+  {
+    id: "attendance-guards",
+    category: "Timesheets",
+    title: "Punch and leave warnings, and cancelling leave that starts today",
+    where: "Punch-in prompt; Attendance → Leave → Apply; Attendance → Team → Insights",
+    when: "When the app warns you about a punch on a leave day, a leave request over days you worked, or an unexplained day.",
+    steps: [
+      "Applying for leave over a day you already punched in shows a warning with the time you punched, so you can fix the dates before sending. Your approver sees a note too.",
+      "Punching in on a day of approved leave asks what you want to do. If the leave starts today you can Cancel my leave there: give a reason of 5 to 500 characters and the days go back to your balance.",
+      "The next working day after a day with no punch, no leave and no reason, you get a nudge to explain it. Managers see the list under Team → Insights, with a period of 7, 14, 30 or 90 days.",
+      "Leaving early on a short day offers to make it a half day."
+    ],
+    notes:
+      "You can cancel your own leave only when it starts today. Leave that started earlier can still only be cancelled by an admin, with a reason. Each guard is a setting under Workspace Settings → Attendance & Leave → Reminders; the unexplained-day nudge and the weekly unexplained-days digest for managers are on by default, the rest follow the module. Every cancel is audit-logged.",
+    keywords: ["guard", "warning", "leave today", "cancel my leave", "punch on leave", "unexplained day", "nudge", "half day", "short day", "self cancel"]
+  },
+  {
+    id: "attendance-team-insights",
+    category: "Dashboards & reports",
+    title: "Read Team Insights and the weekly summary",
+    roles: APPROVERS,
+    where: "Sidebar → Attendance → Team → Insights",
+    when: "When you want a quick read on how the team is doing and who needs a conversation.",
+    steps: [
+      "Open Sidebar → Attendance → Team → Insights and choose the period.",
+      "The top row shows the key figures. Needs attention lists people to look at; press Details to open the person.",
+      "Read the trend chart, the breakdown by department, manager or site, and the patterns card. More detail holds the full tables.",
+      "When Weekly team summary for managers is on, a summary of last week sits at the top, labelled as AI-written. Press Regenerate to refresh it."
+    ],
+    notes:
+      "Absent figures for people on a shift now follow their shift and approved corrections, so they can differ from older reports. Groups smaller than the workspace minimum are hidden. The summary uses counts only and never sends names or absence scores to the AI model; it follows your AI budget and capability settings.",
+    keywords: ["insights", "needs attention", "weekly summary", "ai summary", "trend", "unexplained", "absent", "team analytics", "regenerate"]
+  },
+  {
+    id: "attendance-punch-out",
+    category: "Timesheets",
+    title: "Punch-out reminders and automatic punch-out",
+    roles: SA,
+    where: "Workspace Settings → Attendance & Leave → Punch-out",
+    when: "When people forget to punch out and their hours come out wrong.",
+    steps: [
+      "Open Workspace Settings → Attendance & Leave → Punch-out.",
+      "Switch on Remind people who are still punched in after their shift and set Minutes after the shift end. They get a bell notice, and an email if Punch-out reminder is on under Email channels.",
+      "Switch on Close forgotten punch-outs automatically and set its Minutes after the shift end. The punch is closed at the shift end and flagged Auto-closed.",
+      "A person can ask for a correction from the flagged day the next day, through the normal Corrections flow."
+    ],
+    notes:
+      "Both switches are off by default. Auto-closed days show a badge in My attendance, Who's in and the person dialog so nobody mistakes them for a real punch-out. The sweep runs every ten minutes.",
+    keywords: ["punch out", "forgot to punch out", "auto close", "auto punch out", "reminder", "auto-closed", "still punched in"]
+  },
+  {
+    id: "attendance-work-hours",
+    category: "Timesheets",
+    title: "Worked hours, overtime and short days",
+    roles: SA,
+    where: "Workspace Settings → Attendance & Leave → Overtime and Shifts",
+    when: "When you want hours worked from punches, with overtime and short days called out.",
+    steps: [
+      "Open Workspace Settings → Attendance & Leave → Overtime and switch on Show worked hours from punches.",
+      "Set Overtime after (minutes over the expected day) and Short day after (minutes under the expected day). Tick Count work on a day off as overtime if you want it.",
+      "Under Shifts, each shift has a Grace (min) before it counts as late. Edit a shift with its row, and give an assignment an Until date to end it.",
+      "People see the figures in My attendance; managers see them in Who's in, the person dialog, Insights and the CSV."
+    ],
+    notes:
+      "Off by default. One working-window rule now serves lateness, overtime and short days alike, so a person on a shift is judged against their shift everywhere. Weeks start on Monday.",
+    keywords: ["worked hours", "overtime", "short day", "shift", "grace", "late", "working window", "hours from punches"]
+  },
+  {
+    id: "attendance-late-marks",
+    category: "Timesheets",
+    title: "Late marks: propose and confirm a leave deduction",
+    roles: SA,
+    where: "Workspace Settings → Attendance & Leave → Late marks; Attendance → Team → Approvals",
+    when: "When repeated late punch-ins should cost a part of a leave day, decided by a person and not automatically.",
+    steps: [
+      "Open Workspace Settings → Attendance & Leave → Late marks and switch on Propose a leave deduction for repeated late punch-ins.",
+      "Set Late punch-ins per proposal (in one calendar month), Days proposed each time, Repeat within the month and Deduct from (a leave type).",
+      "When someone reaches the number, a proposal appears in the Late marks card under Team → Approvals. A super admin presses Confirm, Waive or Keep as is, and can Reverse a confirmed one.",
+      "A confirmed deduction is written to the leave ledger and the person is told."
+    ],
+    notes:
+      "Off by default and never automatic: nothing touches a balance until a super admin confirms. Only super admins decide. People get an email when one more late punch-in would trigger a proposal (Email channels → One late punch-in from a deduction).",
+    keywords: ["late mark", "late marks", "deduction", "half day", "late punch", "confirm", "waive", "reverse", "propose"]
+  },
+  {
+    id: "payroll-ready-export",
+    category: "Dashboards & reports",
+    title: "Payroll-ready summary, daily register and month lock",
+    roles: ADMIN,
+    where: "Sidebar → Attendance → Organisation → Payroll export; Workspace Settings → Attendance & Leave → Payroll",
+    when: "At month end, when you want the figures payroll needs and want the month to stay as exported.",
+    steps: [
+      "Open Sidebar → Attendance → Organisation → Payroll export and pick the month.",
+      "Download the Summary (one row per person with totals and notes) or the Daily register (one row per person per day). The card shows whether the totals reconcile.",
+      "Tick Count absent days as unpaid in the payroll export under Workspace Settings → Attendance & Leave → Payroll if you want absence treated as loss of pay.",
+      "To freeze a finished month, switch on Lock payroll months, then press Lock on the card. Unlock needs a reason of 5 to 500 characters and the old snapshot is kept."
+    ],
+    notes:
+      "While a month is locked, its export answers from the saved snapshot and changes to that month (leave, corrections, comp-off, overtime claims, timesheet edits, approvals and rejections, missed-day reasons) are refused with Payroll month locked. A half day of leave with a punch now counts 0.5 present. Lock and unlock are audit-logged and emailed to the admins who run payroll.",
+    keywords: ["payroll", "register", "month lock", "lock month", "unlock", "summary", "daily register", "loss of pay", "snapshot", "locked month"]
+  },
+  {
+    id: "attendance-absence-score",
+    category: "Dashboards & reports",
+    title: "Absence score (Bradford factor) and absence patterns",
+    roles: APPROVERS,
+    where: "Sidebar → Attendance → Team → Insights; settings under Attendance & Leave → Absence insights",
+    when: "When you want to spot repeated short absences or a habit of absences next to weekends and holidays.",
+    steps: [
+      "A super admin switches on Absence score (Bradford factor) under Workspace Settings → Attendance & Leave → Absence insights, and sets the three band names and thresholds (review, concern, serious).",
+      "Choose whether Count unapproved absences and Let people see their own score.",
+      "Switch on Absence pattern around weekends and holidays and set Look back (days), the share of absences (%) and the minimum number of such days.",
+      "Managers and admins read scores and pattern flags under Team → Insights; both also feed Needs attention. Mark a leave type Counts toward absence score under Leave types."
+    ],
+    notes:
+      "Off by default. The score is over a rolling 52 weeks. Managers see their direct reports, admins everyone; peers never see it, and a person sees their own only when you allow it. It is never sent to AI. The manager and admins get an email when someone newly crosses a band (once per band per 52 weeks).",
+    keywords: ["bradford", "bradford factor", "absence score", "absence pattern", "monday friday", "short absences", "absenteeism"]
+  },
+  {
+    id: "leave-coverage-warning",
+    category: "Timesheets",
+    title: "Coverage warning when too many people are off",
+    roles: APPROVERS,
+    where: "Attendance → Leave (when you open a request); Attendance → Team → Leave calendar",
+    when: "When approving leave and you want to know whether the team will be short that day.",
+    steps: [
+      "A super admin switches on Coverage warning for leave requests under Workspace Settings → Attendance & Leave → Absence insights.",
+      "Choose Group people by, then Warn above a share of the group and/or Warn above a number of people, and the Smallest group to warn about.",
+      "When you decide a request, a line says how many in the group are already off on those days. The Team calendar marks days over the threshold."
+    ],
+    notes:
+      "A warning only: it never blocks an approval. It shows counts, not who else is off. Off by default.",
+    keywords: ["coverage", "too many off", "team short", "leave overlap", "capacity", "warning", "approve leave"]
+  },
+  {
+    id: "leave-liability",
+    category: "Dashboards & reports",
+    title: "Leave liability, carry-forward and lapse forecast",
+    roles: APPROVERS,
+    where: "Sidebar → Attendance → Team → Insights (managers and admins); My attendance (your own forecast)",
+    when: "When you need the value of unused leave, or want to avoid people losing days at the year end.",
+    steps: [
+      "A super admin switches on Leave liability and lapse forecast under Workspace Settings → Attendance & Leave → Leave settings, and sets the First reminder (and optionally a second) in days before the year end.",
+      "Everyone sees their own forecast on their leave balance: by the year end, how many days carry forward and how many lapse.",
+      "Managers see the leave liability section on Team → Insights for their direct reports; admins see everyone and can export CSV. Pick an As of date to look back or ahead.",
+      "People get an email at each reminder when days would lapse; managers get one digest for their team and admins one summary of totals."
+    ],
+    notes:
+      "Read-only: nothing here changes a balance. Leave accrual now counts from a person's join date (or account creation date when there is none), for leave years with nothing posted yet; existing balances are not changed. Off by default.",
+    keywords: ["liability", "lapse", "carry forward", "forecast", "year end", "unused leave", "expire", "accrual", "join date"]
+  },
+  {
+    id: "attendance-alerts-anomaly",
+    category: "Workspace settings",
+    title: "Attendance alert emails and anomaly alerts",
+    roles: SA,
+    where: "Workspace Settings → Email channels; Attendance & Leave → Absence insights",
+    when: "When you want attendance alerts by email as well as in the bell, or want to be told about sudden changes.",
+    steps: [
+      "Open Workspace Settings → Email channels and find the attendance rows: Punch-out reminder, Punch-out closed automatically, Unexplained-day nudge, Weekly unexplained-days digest, the three late-mark rows, the two payroll rows, Absence score crossed a band, the three leave-lapse rows, Weekly team attendance summary and Attendance anomaly.",
+      "Each row has its own role gating, as for other emails. Switch a row off to stop that email; the in-app notification stays.",
+      "Switch on Anomaly alerts under Absence insights and set Distance from the usual place (km) and Punch-in time change (minutes). The person's manager and the admins are told when a punch is far from the usual place or the usual time changes sharply."
+    ],
+    notes:
+      "The email toggles are on by default, but each only sends once its own feature is switched on, which stay off. The weekly unexplained-days digest was already on and now also goes to managers by email on Monday. These emails do not copy the super admin.",
+    keywords: ["email", "alert", "notification", "anomaly", "digest", "attendance email", "weekly digest", "toggle"]
   },
   {
     id: "approval-cover",
@@ -691,7 +910,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Press Download CSV. Each row is one person: working days, holidays, present, absent, leave days by type, paid leave, unpaid leave (LOP), comp-off taken and earned, and logged hours."
     ],
     notes:
-      "A month whose leave year has ended or been closed by the year-end rollover is marked closed: treat that export as final. Integrations can fetch the same report from the public API (GET /attendance/payroll, with the attendance:read grant). Reference: docs/API.md.",
+      "A month whose leave year has ended or been closed by the year-end rollover is marked closed: treat that export as final. Integrations can fetch the same report from the public API (GET /attendance/payroll, with the attendance:read grant). Reference: docs/API.md. For the summary, the daily register and locking a month, see Payroll-ready summary, daily register and month lock.",
     keywords: ["payroll", "export", "csv", "lop", "loss of pay", "unpaid leave", "month end", "working days", "present", "absent"]
   },
   {

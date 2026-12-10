@@ -315,6 +315,9 @@ interface SendArgs {
   to: string;
   subject: string;
   html: string;
+  /** Optional text/plain alternative. Kept beside the HTML on the row's payload so a retried send
+   *  carries it too, and cleared with it once the message is delivered. */
+  text?: string;
   template: string;
   metadata?: Record<string, unknown>;
   /**
@@ -518,7 +521,7 @@ export async function attemptEmailDelivery(row: {
   retryable?: boolean;
 }): Promise<SendResult> {
   const meta = (row.metadata ?? {}) as { bcc?: string[]; cc?: string[]; headers?: Record<string, string>; requestedMessageId?: string };
-  const body = (row.payload ?? {}) as { html?: string };
+  const body = (row.payload ?? {}) as { html?: string; text?: string };
   const attempt = row.attempts + 1;
   const now = new Date();
 
@@ -554,6 +557,8 @@ export async function attemptEmailDelivery(row: {
       bcc: meta.bcc?.length ? meta.bcc : undefined,
       subject: row.subject,
       html: body.html ?? "",
+      // Absent for every message that did not ask for a plain-text part; nodemailer ignores undefined.
+      text: body.text,
       ...requestedHeaders(meta)
     });
     const messageId = info.messageId;
@@ -705,7 +710,7 @@ export async function sendMail(
         ...(args.messageId ? { requestedMessageId: args.messageId } : {})
       } as any,
       status: "QUEUED",
-      payload: sensitive ? undefined : ({ html: args.html } as any)
+      payload: sensitive ? undefined : ({ html: args.html, ...(args.text ? { text: args.text } : {}) } as any)
     }
   });
 
@@ -716,7 +721,7 @@ export async function sendMail(
     subject: log.subject,
     attempts: 0,
     metadata: log.metadata,
-    payload: { html: args.html },
+    payload: { html: args.html, ...(args.text ? { text: args.text } : {}) },
     retryable: !sensitive
   });
 }

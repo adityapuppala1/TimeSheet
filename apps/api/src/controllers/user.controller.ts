@@ -9,6 +9,9 @@
  */
 import { Router } from "express";
 import { adminCelebrationFields, joinDateSchema } from "../services/celebrations.service.js";
+import { checkUserCsvRow, cleanProfileFields, duplicateInFile, mapUserCsvRecord, profileData, userCsvCells, userCsvHeader, type UserCsvRow } from "../services/user-csv.service.js";
+import { todayKeyFor } from "../services/attendance-day-status.js";
+import { serverTimezone } from "../config/env.js";
 import { z } from "zod";
 import { permissions, resolveHeldRoles, roles, type RoleName } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
@@ -136,14 +139,19 @@ userRouter.get("/export.csv", async (req, res) => {
   const q = req.query as Record<string, unknown>;
   const where = whereFromQuery(q);
 
+  // The birth year is private: only a super admin's file carries it (the tenant client omits the
+  // column unless a query asks for it — adminCelebrationFields follows the same rule).
+  const isSuperAdmin = req.user!.role === "SUPER_ADMIN";
   const [rows, onlineSeen] = await Promise.all([
     prisma.user.findMany({
       where,
       include: {
         role: true,
         manager: { select: { name: true, email: true } },
+        site: { select: { name: true } },
         userRoles: { select: { role: { select: { name: true } } } }
       },
+      ...(isSuperAdmin ? { omit: { dateOfBirth: false } } : {}),
       orderBy: { name: "asc" },
       take: USER_EXPORT_ROW_CAP
     }),
@@ -154,43 +162,39 @@ userRouter.get("/export.csv", async (req, res) => {
   if (q.online === "online") people = people.filter((u) => onlineSeen.has(u.id));
   if (q.online === "offline") people = people.filter((u) => !onlineSeen.has(u.id));
 
-  const header = [
-    "Name",
-    "Email",
-    "Role",
-    "Also grants",
-    "Job title",
-    "Manager",
-    "Manager email",
-    "Status",
-    "Online",
-    "First login",
-    "Last login",
-    "Face verification"
-  ];
-  const lines = [header.map(csvCell).join(",")];
+  // The headers are the ones the import reads back (services/user-csv.service.ts), so a downloaded
+  // file can be edited and uploaded again.
+  const lines = [userCsvHeader(isSuperAdmin).map(csvCell).join(",")];
   for (const u of people) {
     const held = resolveHeldRoles(u.role.name as RoleName, u.userRoles.map((ur) => ur.role.name as RoleName))
       .filter((r) => r !== u.role.name)
       .join(" / ");
-    lines.push(
-      [
-        u.name,
-        u.email,
-        u.role.name,
-        held,
-        u.designation ?? "",
-        u.manager?.name ?? "",
-        u.manager?.email ?? "",
-        u.status,
-        onlineSeen.has(u.id) ? "Online" : "Offline",
-        u.firstLoginAt ? u.firstLoginAt.toISOString() : "",
-        u.lastLoginAt ? u.lastLoginAt.toISOString() : "",
-        u.faceVerificationRequired ? "Required" : "Workspace default"
-      ]
-        .map(csvCell)
-        .join(",")
+    const cells = userCsvCells(
+      {
+        name: u.name,
+        email: u.email,
+        role: u.role.name,
+        alsoGrants: held,
+        status: u.status,
+        designation: u.designation,
+        department: u.department,
+        managerName: u.manager?.name ?? null,
+        managerEmail: u.manager?.email ?? null,
+        employeeCode: u.employeeCode,
+        phoneNumber: u.phoneNumber,
+        employmentType: u.employmentType,
+        siteName: u.site?.name ?? null,
+        joinDate: u.joinDate,
+        dateOfBirth: (u as { dateOfBirth?: Date | null }).dateOfBirth ?? null,
+        githubUsername: u.githubUsername,
+        faceVerificationRequired: u.faceVerificationRequired,
+        online: onlineSeen.has(u.id),
+        firstLoginAt: u.firstLoginAt,
+        lastLoginAt: u.lastLoginAt
+      },
+      isSuperAdmin
     );
+    lines.push(cells.map(csvCell).join(","));
   }
 
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -198,7 +202,7 @@ userRouter.get("/export.csv", async (req, res) => {
   res.setHeader("X-Export-Rows-Included", String(people.length));
   res.setHeader("X-Export-Truncated", rows.length >= USER_EXPORT_ROW_CAP ? "true" : "false");
   res.setHeader("Access-Control-Expose-Headers", "X-Export-Rows-Included, X-Export-Truncated, Content-Disposition");
-  await audit(req.user!.id, "user.exported", "User", req.user!.id, { rows: people.length });
+  await audit(req.user!.id, "user.exported", "User", req.user!.id, { rows: people.length, dateOfBirth: isSuperAdmin });
   res.send(UTF8_BOM + lines.join(CSV_EOL) + CSV_EOL);
 });
 
@@ -555,6 +559,11 @@ userRouter.post(
         password: z.string().min(8).optional(),
         managerId: z.string().uuid().optional().nullable(),
         designation: z.string().max(120).optional().nullable(),
+        // Department, employee ID and phone: shape-checked here, then by the CSV's own rules
+        // (cleanProfileFields) so the dialog and an upload accept exactly the same values.
+        department: z.string().max(200).optional().nullable(),
+        employeeCode: z.string().max(200).optional().nullable(),
+        phoneNumber: z.string().max(200).optional().nullable(),
         faceVerificationRequired: z.boolean().optional(),
         githubUsername: z.string().max(120).optional().nullable()
       })
@@ -601,6 +610,7 @@ userRouter.post(
     const role = await prisma.role.findUniqueOrThrow({ where: { name: req.body.role } });
     // Exists, not deleted, and ACTIVE — the same rule PATCH and the CSV import apply.
     if (req.body.managerId) await assertValidManager(null, req.body.managerId);
+    const profileFields = await checkedProfileFields(req.body, null);
     // Returned ONCE in the response below and stored nowhere in plaintext, exactly as
     // /:id/reset-password does it. Null when the admin supplied their own — they already know it.
     const generatedPassword = req.body.password ? null : generateTempPassword();
@@ -618,8 +628,11 @@ userRouter.post(
         designation: req.body.designation ?? undefined,
         faceVerificationRequired: req.body.faceVerificationRequired ?? undefined,
         githubUsername: req.body.githubUsername ?? undefined,
+        ...profileFields,
         notificationPreference: { create: {} }
       }
+    }).catch((e: unknown) => {
+      throw employeeCodeClash(e, profileFields.employeeCode);
     });
     await replaceHeldRoles(user.id, req.body.roles ?? [req.body.role as RoleName]);
     await audit(req.user!.id, "user.created", "User", user.id);
@@ -657,131 +670,231 @@ userRouter.post(
   }
 );
 
-const bulkRowSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
-  role: z.string().min(1),
-  password: z.string().min(8).optional(),
-  managerEmail: z.string().email().optional().or(z.literal("")),
-  designation: z.string().max(120).optional().or(z.literal("")),
-  githubUsername: z.string().max(120).optional().or(z.literal(""))
-});
-
+/**
+ * Rows arrive as parsed by the web (papaparse), keyed by whatever headers the file had; every check
+ * is per row (services/user-csv.service.ts#checkUserCsvRow), so the schema only bounds the size.
+ * A column this import does not know is ignored.
+ */
 const bulkUsersSchema = z.object({
-  body: z.object({ rows: z.array(bulkRowSchema).min(1).max(500) })
+  body: z.object({
+    rows: z.array(z.record(z.string().max(200), z.unknown())).min(1).max(500),
+    // Off by default: a row whose email already has an account is an error, as it always was. On,
+    // that person's details are filled in from the row instead (see updateImportedUser).
+    updateExisting: z.boolean().optional()
+  })
 });
 
 /**
  * Bulk user import — same shape every bulk-import feature in this app follows (see the CSV
  * template's own header comment for the exact columns): parse client-side (the frontend uses
  * papaparse so malformed CSV never reaches here), POST the already-parsed rows, get back one
- * result per row so a partial failure (one bad email, one duplicate) doesn't block the rest.
+ * result per row so a partial failure (one bad email, one bad date) doesn't block the rest.
  *
  * WHY two passes instead of one: `managerEmail` can reference someone else *in the same file*
  * (a manager and their reports uploaded together) — resolving managers only after every row's
  * user has been created means upload order within the CSV never matters.
  */
-type ImportRow = { name: string; email: string; role: string; password?: string; managerEmail?: string; designation?: string; githubUsername?: string };
+type ImportResult = {
+  row: number;
+  email: string;
+  success: boolean;
+  action?: "created" | "updated";
+  error?: string;
+  warnings?: string[];
+  userId?: string;
+};
+type ImportActor = { id: string; role: string };
+type ExistingAccount = { id: string; name: string; status: string; deletedAt: Date | null; role: { name: string }; userRoles?: Array<{ role: { name: string } }> };
+
+const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
+/** Email is checked before any write, so a unique clash on a write is the employee ID. */
+const uniqueClash = (e: unknown, row: UserCsvRow) =>
+  isUniqueViolation(e) && row.employeeCode ? new Error(`Employee ID "${row.employeeCode}" is already used by someone else`) : (e as Error);
 
 /** One CSV row → one account, or a thrown reason that becomes that row's error. */
-async function createImportedUser(actor: { id: string; role: string }, row: ImportRow, roleByName: Map<string, { id: string }>) {
+async function createImportedUser(actor: ImportActor, row: UserCsvRow, roleByName: Map<string, { id: string }>, siteId: string | undefined) {
   const role = roleByName.get(row.role);
   if (!role) throw new Error(`Unknown role "${row.role}"`);
   // Per row, like every other refusal here: one SUPER_ADMIN line from an ADMIN must not block
   // the forty employees in the same file.
   const refusal = grantRefusal(actor, [row.role]);
   if (refusal) throw new Error(refusal);
-  const existing = await prisma.user.findUnique({ where: { email: row.email } });
-  if (existing) throw new Error("A user with this email already exists");
   // Same policy as POST /users; one weak line fails that line only. (A password under the
   // minimum is still replaced by a generated one, as it always was.)
   const typed = row.password && row.password.length >= 8 ? row.password : null;
   const passwordProblem = typed ? passwordPolicyProblem(typed, { email: row.email }) : null;
   if (passwordProblem) throw new Error(passwordProblem);
 
-  return prisma.user.create({
-    data: {
-      name: row.name,
-      email: row.email,
-      roleId: role.id,
-      status: "ACTIVE",
-      passwordHash: await hashPassword(typed ?? generateTempPassword()),
-      // Whether the CSV carried a password (the uploader knows it) or one was generated
-      // (nobody knows it — an admin reset hands it over later), the person should choose
-      // their own at first sign-in.
-      mustChangePassword: true,
-      designation: row.designation || undefined,
-      githubUsername: row.githubUsername || undefined,
-      notificationPreference: { create: {} },
-      // The account holds the role it was created with — see services/user-authority.service.ts
-      // for why a missing row mattered. Nested, so the user and the row land together.
-      userRoles: { create: { roleId: role.id } }
-    }
-  });
+  try {
+    return await prisma.user.create({
+      data: {
+        name: row.name,
+        email: row.email,
+        roleId: role.id,
+        status: row.status ?? "ACTIVE",
+        passwordHash: await hashPassword(typed ?? generateTempPassword()),
+        // Whether the CSV carried a password (the uploader knows it) or one was generated
+        // (nobody knows it — an admin reset hands it over later), the person should choose
+        // their own at first sign-in.
+        mustChangePassword: true,
+        ...profileData(row, siteId),
+        notificationPreference: { create: {} },
+        // The account holds the role it was created with — see services/user-authority.service.ts
+        // for why a missing row mattered. Nested, so the user and the row land together.
+        userRoles: { create: { roleId: role.id } }
+      }
+    });
+  } catch (error) {
+    throw uniqueClash(error, row);
+  }
+}
+
+/**
+ * An existing person's DETAILS from a row (job title, employee ID, phone, employment type, site,
+ * join date, birthday for a super admin, GitHub, face verification; the manager in pass 2). Only
+ * the cells the row fills in — an empty cell leaves the field as it is. Name, role, status and
+ * password are NOT changed by an import: those go through Edit, with their own guards
+ * (last super admin, self-lockout, seats, held roles). The same "may act on" rule PATCH applies.
+ */
+async function updateImportedUser(actor: ImportActor, row: UserCsvRow, existing: ExistingAccount, siteId: string | undefined): Promise<string[]> {
+  const refusal = actOnRefusal(actor, toAuthorityTarget({ ...existing, deletedAt: existing.deletedAt ?? null }));
+  if (refusal) throw new Error(refusal);
+  const data = profileData(row, siteId);
+  const warnings: string[] = [];
+  const unchanged = [
+    row.name !== existing.name ? "name" : null,
+    row.role !== existing.role.name ? "role" : null,
+    row.status && row.status !== existing.status ? "status" : null
+  ].filter(Boolean);
+  if (unchanged.length) warnings.push(`The ${unchanged.join(", ")} in the file differ but were not changed: an import only fills in details. Use Edit for those.`);
+  if (row.password) warnings.push("Password ignored for an existing person: use Reset password.");
+  if (Object.keys(data).length === 0) return warnings;
+  try {
+    await prisma.user.update({ where: { id: existing.id }, data, select: { id: true } });
+  } catch (error) {
+    throw uniqueClash(error, row);
+  }
+  return warnings;
+}
+
+/** Work-site names (case-insensitive) and ids → id, read only when some row names a site. */
+async function siteLookup(rows: Array<UserCsvRow | null>): Promise<(name: string) => string | undefined> {
+  if (!rows.some((r) => r?.workSite)) return () => undefined;
+  const sites = await prisma.attendanceSite.findMany({ select: { id: true, name: true } });
+  const byKey = new Map(sites.flatMap((site) => [[site.name.toLowerCase(), site.id] as const, [site.id, site.id] as const]));
+  return (name) => byKey.get(name.toLowerCase()) ?? byKey.get(name);
 }
 
 userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
-  const rows = req.body.rows as ImportRow[];
+  const actor = req.user!;
+  const records = req.body.rows as Array<Record<string, unknown>>;
+  const updateExisting = req.body.updateExisting === true;
+  const today = todayKeyFor(new Date(), null, serverTimezone);
 
+  // Pass 0 — check every row on its own, then against the rest of the file and the directory.
+  const checks = records.map((record) => checkUserCsvRow(record, { actorRole: actor.role, today }));
+  const dupes = duplicateInFile(checks.map((c) => c.row));
+  const existingByRow = new Map<number, ExistingAccount>();
+  await forEachInOrder(checks, async (check, i) => {
+    if (!check.row || dupes.has(i)) return;
+    const found = await prisma.user.findUnique({ where: { email: check.row.email }, select: { ...AUTHORITY_TARGET_SELECT, name: true } });
+    if (found) existingByRow.set(i, found as ExistingAccount);
+  });
+  const siteIdFor = await siteLookup(checks.map((c) => c.row));
+
+  // Seats: only the people this file would CREATE as active take one.
+  const newActive = checks.filter((c, i) => c.row && !dupes.has(i) && !existingByRow.has(i) && (c.row.status ?? "ACTIVE") === "ACTIVE").length;
   await assertSeatAvailable(
-    rows.length,
+    newActive,
     ({ limit, used }) =>
-      `This upload would create ${rows.length} users, exceeding the seat limit (${limit} seats, ${used} already used). Reduce the file or contact your platform administrator.`
+      `This upload would create ${newActive} active users, exceeding the seat limit (${limit} seats, ${used} already used). Reduce the file or contact your platform administrator.`
   );
   const roles = await prisma.role.findMany();
   const roleByName = new Map<string, (typeof roles)[number]>(roles.map((r) => [r.name, r]));
 
-  const results: Array<{ row: number; email: string; success: boolean; error?: string; userId?: string }> = [];
+  const results: ImportResult[] = [];
   const emailToId = new Map<string, string>();
 
-  // Pass 1 — create every valid row without a manager link yet.
-  await forEachInOrder(rows, async (row, i) => {
+  // Pass 1 — create (or, when asked, update) every valid row without a manager link yet.
+  await forEachInOrder(checks, async (check, i) => {
+    const email = String(check.row?.email ?? mapUserCsvRecord(records[i]).email ?? "");
+    const warnings = [...check.warnings];
+    const fail = (error: string): void => {
+      results.push({ row: i, email, success: false, error, ...(warnings.length ? { warnings } : {}) });
+    };
+    if (!check.row) return fail(check.errors.join(" "));
+    if (dupes.has(i)) return fail(dupes.get(i)!);
+    const row = check.row;
+    let siteId: string | undefined;
+    if (row.workSite) {
+      siteId = siteIdFor(row.workSite);
+      if (!siteId) return fail(`Work site "${row.workSite}" does not exist.`);
+    }
+    const existing = existingByRow.get(i);
     try {
-      const user = await createImportedUser(req.user!, row, roleByName);
+      if (existing) {
+        if (existing.deletedAt) throw new Error("This email belongs to a deleted account (kept for audit history), so it can't be reused");
+        if (!updateExisting) throw new Error("A user with this email already exists (tick “Update people who already exist” to fill in their details)");
+        warnings.push(...(await updateImportedUser(actor, row, existing, siteId)));
+        emailToId.set(row.email.toLowerCase(), existing.id);
+        results.push({ row: i, email, success: true, action: "updated", userId: existing.id, ...(warnings.length ? { warnings } : {}) });
+        return;
+      }
+      const user = await createImportedUser(actor, row, roleByName, siteId);
       emailToId.set(row.email.toLowerCase(), user.id);
-      results.push({ row: i, email: row.email, success: true, userId: user.id });
+      results.push({ row: i, email, success: true, action: "created", userId: user.id, ...(warnings.length ? { warnings } : {}) });
     } catch (error) {
-      results.push({ row: i, email: row.email, success: false, error: (error as Error).message });
+      fail((error as Error).message);
     }
   });
 
-  // Pass 2 — resolve managerEmail for every successfully-created row, against both this batch
-  // and pre-existing users, then link and (best-effort, never blocks the response) send the
-  // welcome email — same sendWelcomeEmail() the single-create route uses.
+  // Pass 2 — resolve managerEmail for every successful row, against both this batch and
+  // pre-existing users, then link.
   //
   // Every link goes through the same rule PATCH applies (services/reporting-line.service.ts): an
   // active manager, and no loop. One read of the reporting lines, kept current as this pass links
   // people, so a file where Ann reports to Bob and Bob to Ann links the first and refuses the second.
   const reporting = await loadReportingRows();
   const idByEmail = new Map([...reporting.values()].map((person) => [person.email.toLowerCase(), person.id]));
-  await forEachInOrder(rows, async (row, i) => {
-    const result = results[i];
-    if (!result.success || !row.managerEmail) return;
+  await forEachInOrder(results, async (result) => {
+    const row = checks[result.row].row;
+    if (!result.success || !row?.managerEmail) return;
     try {
       const managerId = emailToId.get(row.managerEmail.toLowerCase()) ?? idByEmail.get(row.managerEmail.toLowerCase());
       if (!managerId) throw new Error(`Manager "${row.managerEmail}" not found (create them first, or fix the email)`);
+      if (reporting.get(result.userId!)?.managerId === managerId) return;
       const refusal = managerRefusal(reporting, result.userId!, managerId);
       if (refusal) throw new Error(refusal);
       await prisma.user.update({ where: { id: result.userId! }, data: { managerId } });
-      reporting.get(result.userId!)!.managerId = managerId;
+      const person = reporting.get(result.userId!);
+      if (person) person.managerId = managerId;
     } catch (error) {
-      result.error = `User created, but manager link failed: ${(error as Error).message}`;
+      result.error = `${result.action === "updated" ? "Details saved" : "User created"}, but manager link failed: ${(error as Error).message}`;
     }
   });
+  results.sort((a, b) => a.row - b.row);
 
-  const createdUsers = results.filter((r) => r.success).map((r) => ({ id: r.userId!, name: rows[r.row].name, email: r.email }));
+  const created = results.filter((r) => r.action === "created");
+  const updated = results.filter((r) => r.action === "updated");
+  // A welcome email for the people CREATED active — never for an update, and never for an account
+  // created inactive (it could not sign in). Best-effort; never blocks the response.
+  const welcome = created.filter((r) => (checks[r.row].row?.status ?? "ACTIVE") === "ACTIVE").map((r) => ({ id: r.userId!, name: checks[r.row].row!.name, email: r.email }));
   const { orgId } = requireTenantContext();
-  for (const user of createdUsers) sendWelcomeEmail(user).catch(() => undefined);
+  for (const user of welcome) sendWelcomeEmail(user).catch(() => undefined);
   // Findable by email from today, as POST /users does it — independent writes, so together.
-  await Promise.all(createdUsers.map((user) => rememberWorkspaceMembership(orgId, user.email)));
+  await Promise.all(created.map((r) => rememberWorkspaceMembership(orgId, r.email)));
 
-  await audit(req.user!.id, "user.bulk_imported", "User", undefined, {
-    total: rows.length,
-    created: results.filter((r) => r.success).length,
-    failed: results.filter((r) => !r.success).length
+  // One row for the file. Ids of the people changed, never the values (a birthday is private).
+  await audit(actor.id, "user.bulk_imported", "User", undefined, {
+    total: records.length,
+    created: created.length,
+    updated: updated.length,
+    failed: results.filter((r) => !r.success).length,
+    ...(updated.length ? { updatedUserIds: updated.map((r) => r.userId) } : {}),
+    dateOfBirthRows: checks.filter((c) => c.row?.dateOfBirth).length
   });
   // Once for the whole file — the import used to leave Stripe billing the pre-upload headcount.
-  if (createdUsers.length > 0) await syncSeatsAfterChange();
+  if (created.length > 0) await syncSeatsAfterChange();
 
   res.status(201).json({ results });
 });
@@ -798,6 +911,10 @@ const patchSchema = z.object({
     roles: z.array(z.enum(roles)).min(1).optional(),
     managerId: z.string().uuid().nullable().optional(),
     designation: z.string().max(120).nullable().optional(),
+    // Checked again by the CSV's rules (cleanProfileFields) in the handler.
+    department: z.string().max(200).nullable().optional(),
+    employeeCode: z.string().max(200).nullable().optional(),
+    phoneNumber: z.string().max(200).nullable().optional(),
     faceVerificationRequired: z.boolean().optional(),
     githubUsername: z.string().max(120).nullable().optional(),
     // 7.0.0 leave policies: scope leave types and holiday calendars by these. Null clears.
@@ -868,9 +985,36 @@ type PatchData = {
   roleId?: string;
   managerId?: string | null;
   designation?: string | null;
+  department?: string | null;
+  employeeCode?: string | null;
+  phoneNumber?: string | null;
   faceVerificationRequired?: boolean;
   githubUsername?: string | null;
 };
+
+/**
+ * Department, employee ID and phone from a create or PATCH body, by the CSV's own rules
+ * (user-csv.service.ts#cleanProfileFields): 422 with the CSV's message when a value is bad, 409 when
+ * the employee ID already belongs to someone else (the column is unique, as the import enforces).
+ * Only fields present in the body come back; an empty value clears.
+ */
+async function checkedProfileFields(body: Record<string, unknown>, targetId: string | null) {
+  const { data, errors } = cleanProfileFields(body);
+  if (errors.length) throw new AppError(422, errors.join(" "));
+  if (data.employeeCode) {
+    const holder = await prisma.user.findFirst({
+      where: { employeeCode: data.employeeCode, ...(targetId ? { id: { not: targetId } } : {}) },
+      select: { id: true }
+    });
+    if (holder) throw new AppError(409, `Employee ID "${data.employeeCode}" is already used by someone else.`);
+  }
+  return data;
+}
+
+/** A race past checkedProfileFields' lookup still lands on the unique index: same 409, not a 500. */
+function employeeCodeClash(e: unknown, code: string | null | undefined): unknown {
+  return isUniqueViolation(e) && code ? new AppError(409, `Employee ID "${code}" is already used by someone else.`) : e;
+}
 
 /** The fields a PATCH copies across as they are — everything but role and manager, which are checked. */
 function plainPatchFields(body: Record<string, unknown>): PatchData {
@@ -940,6 +1084,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   }
   if ("siteId" in req.body) data.siteId = await checkedSiteId(req.body.siteId);
   Object.assign(data, celebrationPatchFields(req.body, req.user!.role));
+  Object.assign(data, await checkedProfileFields(req.body, targetId));
   if ("managerId" in req.body) {
     // Only a CHANGE is checked: the edit dialog sends the current manager back on every save, and
     // refusing that because the manager was deactivated since would block fixing a typo in a name.
@@ -947,7 +1092,11 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
     data.managerId = req.body.managerId ?? null;
   }
 
-  const user = await prisma.user.update({ where: { id: targetId }, data, include: { role: true } });
+  const user = await prisma.user
+    .update({ where: { id: targetId }, data, include: { role: true } })
+    .catch((e: unknown) => {
+      throw employeeCodeClash(e, data.employeeCode);
+    });
   if (newHeldRoleNames) await replaceHeldRoles(user.id, newHeldRoleNames);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();

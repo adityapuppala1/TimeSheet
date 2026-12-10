@@ -284,6 +284,9 @@ describe("celebration-messages", () => {
   it("parses labelled and unlabelled answers, and refuses an age, a year or a wrong number", () => {
     expect(words.parseCelebrationCopy("SHORT: Happy birthday!\nMESSAGE: Have a lovely day.", "BIRTHDAY")).toEqual({ short: "Happy birthday!", special: "Have a lovely day." });
     expect(words.parseCelebrationCopy('"Happy birthday, Asha!"\nEnjoy it.', "BIRTHDAY")).toEqual({ short: "Happy birthday, Asha!", special: "Enjoy it." });
+    // The label alone on its line, its text below: never the bare word "SHORT:" as the note.
+    expect(words.parseCelebrationCopy("**SHORT:**\nHappy birthday!\n**MESSAGE:**\nHave a lovely day.", "BIRTHDAY")).toEqual({ short: "Happy birthday!", special: "Have a lovely day." });
+    expect(words.parseCelebrationCopy("SHORT:\nMESSAGE:", "BIRTHDAY")).toBeNull();
     expect(words.parseCelebrationCopy("SHORT: Happy birthday!\nMESSAGE: You are getting older!", "BIRTHDAY")).toBeNull();
     expect(words.parseCelebrationCopy("SHORT: Happy 30th!\nMESSAGE: Great.", "BIRTHDAY")).toBeNull();
     expect(words.parseCelebrationCopy("SHORT: 5 years!\nMESSAGE: Since 2021, wow.", "ANNIVERSARY", 5)).toBeNull();
@@ -427,5 +430,90 @@ describe("security review follow-ups", () => {
     // Still nobody else's: a colleague who can see Asha but wrote nothing cannot remove a wish on her wall.
     const again = await page.postWish(admin, { ...occasion, body: "Hello" }, NOW);
     await expect(page.deleteWish({ id: "mgr", role: "MANAGER" }, again.id)).rejects.toMatchObject({ statusCode: 403 });
+  });
+});
+
+describe("the calendar month (getCelebrationsMonthPage)", () => {
+  it("returns every counted, non-opted-out person for the month, with the page's item shape and no year or age", async () => {
+    const res = await page.getCelebrationsMonthPage(emp, "2026-12", NOW);
+    expect(res).toMatchObject({ enabled: true, from: "2026-12-01", to: "2026-12-31", today: "2026-12-09" });
+    expect(res.items.map((i) => `${i.userId}:${i.kind}:${i.date}`)).toEqual(["emp:BIRTHDAY:2026-12-09", "ben:ANNIVERSARY:2026-12-11"]);
+    const keys = Object.keys(res.items[0]).sort();
+    const pageKeys = Object.keys((await page.getCelebrationsPage(emp, NOW)).items[0]).sort();
+    expect(keys).toEqual(pageKeys);
+    expect(JSON.stringify(res)).not.toMatch(/1990|1988|1995|dateOfBirth|joinDate/);
+    // The opted-out, deactivated, deleted and agent people are not there.
+    expect(res.items.map((i) => i.userId)).not.toEqual(expect.arrayContaining(["cal"]));
+    expect(res.items.some((i) => ["cal", "dee", "del", "bot"].includes(i.userId))).toBe(false);
+  });
+
+  it("uses the same query as the page: same visibility, opt-out filter and field list", async () => {
+    await page.getCelebrationsPage(emp, NOW);
+    const pageArgs = prismaMock.user.findMany.mock.calls[0][0] as { where: unknown; select: Record<string, boolean> };
+    prismaMock.user.findMany.mockClear();
+    await page.getCelebrationsMonthPage(emp, "2026-12", NOW);
+    const monthArgs = prismaMock.user.findMany.mock.calls[0][0] as { where: unknown; select: Record<string, boolean> };
+    expect(monthArgs).toEqual(pageArgs);
+    expect(Object.keys(monthArgs.select).sort()).toEqual(["avatarUrl", "celebrationsOptOut", "dateOfBirth", "department", "designation", "githubUsername", "id", "joinDate", "name"]);
+  });
+
+  it("never writes or generates a note, and only this week's occasions can be wished", async () => {
+    const res = await page.getCelebrationsMonthPage(emp, "2026-12", NOW);
+    expect(prismaMock.celebrationMessage.create).not.toHaveBeenCalled();
+    expect(prismaMock.celebrationMessage.updateMany).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(res.items.every((i) => i.message === null && !i.messagePending)).toBe(true);
+    expect(res.items.find((i) => i.userId === "emp")).toMatchObject({ isMe: true, canWish: false });
+    expect(res.items.find((i) => i.userId === "ben")).toMatchObject({ section: "THIS_WEEK", canWish: true });
+    // A month further on: coming up, no wishing. Last month: closed too.
+    const next = await page.getCelebrationsMonthPage(mgr, "2027-01", NOW);
+    expect(next.items.map((i) => `${i.userId}:${i.date}:${i.section}:${i.canWish}`)).toEqual(["eve:2027-01-05:COMING_UP:false"]);
+  });
+
+  it("covers month boundaries, December to January, and 29 February", async () => {
+    users = [
+      { ...base, id: "a", name: "First", dateOfBirth: d("1990-03-01") },
+      { ...base, id: "b", name: "Last", dateOfBirth: d("1990-03-31") },
+      { ...base, id: "c", name: "Prev", dateOfBirth: d("1990-02-28") },
+      { ...base, id: "e", name: "NewYear", dateOfBirth: d("1990-01-01"), joinDate: d("2020-12-31") },
+      { ...base, id: "f", name: "Leapling", dateOfBirth: d("2000-02-29") }
+    ];
+    const mar = await page.getCelebrationsMonthPage(emp, "2027-03", NOW);
+    expect(mar.items.map((i) => i.date)).toEqual(["2027-03-01", "2027-03-31"]);
+    const feb = await page.getCelebrationsMonthPage(emp, "2027-02", NOW);
+    expect(feb.items.map((i) => `${i.userId}:${i.date}`)).toEqual(["f:2027-02-28", "c:2027-02-28"]);
+    const dec = await page.getCelebrationsMonthPage(emp, "2026-12", NOW);
+    expect(dec.items).toEqual([expect.objectContaining({ userId: "e", kind: "ANNIVERSARY", date: "2026-12-31", years: 6 })]);
+    const jan = await page.getCelebrationsMonthPage(emp, "2027-01", NOW);
+    expect(jan.items).toEqual([expect.objectContaining({ userId: "e", kind: "BIRTHDAY", date: "2027-01-01" })]);
+    // A leap February keeps the 29th.
+    const leap = await page.getCelebrationsMonthPage(emp, "2028-02", new Date("2028-02-10T12:00:00Z"));
+    expect(leap.items.map((i) => `${i.userId}:${i.date}`)).toEqual(["c:2028-02-28", "f:2028-02-29"]);
+  });
+
+  it("shows an anniversary only from the first year", async () => {
+    users = [{ ...base, id: "n", name: "New", joinDate: d("2026-12-20") }, { ...base, id: "o", name: "Old", joinDate: d("2025-12-20") }];
+    const res = await page.getCelebrationsMonthPage(emp, "2026-12", NOW);
+    expect(res.items.map((i) => `${i.userId}:${i.years}`)).toEqual(["o:1"]);
+  });
+
+  it("is off, without a people query, when the setting is off", async () => {
+    on = false;
+    expect(await page.getCelebrationsMonthPage(emp, "2026-12", NOW)).toEqual({ enabled: false, items: [] });
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid month and one outside 12 months either way", async () => {
+    for (const bad of ["2026-13", "2026-00", "2026-1", "26-12", "2026-12-01", "", "abc"]) {
+      await expect(page.getCelebrationsMonthPage(emp, bad, NOW), bad).rejects.toMatchObject({ statusCode: 422 });
+      expect(svc.calendarMonth.safeParse(bad).success).toBe(false);
+    }
+    await expect(page.getCelebrationsMonthPage(emp, "2028-01", NOW)).rejects.toMatchObject({ statusCode: 422 });
+    await expect(page.getCelebrationsMonthPage(emp, "2025-11", NOW)).rejects.toMatchObject({ statusCode: 422 });
+    await expect(page.getCelebrationsMonthPage(emp, "2027-12", NOW)).resolves.toMatchObject({ enabled: true });
+    await expect(page.getCelebrationsMonthPage(emp, "2025-12", NOW)).resolves.toMatchObject({ enabled: true });
+    expect(svc.monthInWindow("2027-12", "2026-12-09")).toBe(true);
+    expect(svc.monthInWindow("2028-01", "2026-12-09")).toBe(false);
+    expect(svc.monthRange("2028-02")).toEqual({ from: "2028-02-01", to: "2028-02-29" });
   });
 });

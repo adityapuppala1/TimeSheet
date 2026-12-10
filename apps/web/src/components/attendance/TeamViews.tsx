@@ -6,16 +6,22 @@
  * the board with the Approvals inbox as a 320px rail. The table exists from 768px up only: below
  * that the same people read as two-line rows, never a dense grid.
  *
- * Locations are coarse labels (the API never sends coordinates), a person's leave is shown by type
- * only, and nothing here ranks people by punctuality.
+ * Locations are coarse labels here; the Map view (TeamMapView) adds status, site and distance, with
+ * coordinates for super admins only. A person's leave is shown by type only, and nothing here ranks
+ * people by punctuality.
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
-import { Mail, Search, ShieldCheck, Users2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, Mail, Search, ShieldCheck, Users2 } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { runsByGroup, type TeamFiltersApi } from "../../lib/team-filters";
+import { TablePager } from "../UserBulkToolbar";
+import { Button } from "../ui/button";
+import { TeamFilterBar } from "./TeamFilterBar";
+import { useRememberedView, type CardsOrTable } from "../../lib/use-remembered-view";
 import { clockText, minutesLate, STATUS_META, type StatusKey } from "../../lib/attendance-status";
 import { cn } from "../../lib/utils";
-import { attendanceTeamApi, type PunchSourceKind, type TeamDayRow, type TeamDayStatus } from "../../services/attendance-api";
+import { attendanceTeamApi, type PunchSourceKind, type TeamDayRow, type TeamDayStatus, type TeamGroupKey, type TeamGroupTotal } from "../../services/attendance-api";
 import { useAuthStore } from "../../store/auth";
 import { Badge } from "../ui/badge";
 import { DatePicker } from "../ui/date-picker";
@@ -27,48 +33,22 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { AttendanceStatusBadge } from "./AttendanceStatusBadge";
 import { CardError, PersonAvatar, Segmented, todayKey } from "./attendance-ui";
 import { PersonDialog } from "./PersonDialog";
+import { AutoClosedBadge } from "./AutoClosedBadge";
+import { WorkMarkerChip } from "./WorkHours";
+import { autoClosedSummary } from "../../lib/auto-punch-out";
+import { TeamMapView } from "./TeamMapView";
 
 const ALL = "ALL";
-const PAGE_SIZE = 100;
-type View = "cards" | "table";
-
-/* ------------------------------ remembered view ------------------------------ */
-
-function useRememberedView(userId: string | undefined): [View, (v: View) => void] {
-  const key = `attendance.team.view.${userId ?? "anon"}`;
-  const [view, setView] = useState<View>("cards");
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(key);
-      if (stored === "cards" || stored === "table") setView(stored);
-    } catch {
-      /* storage blocked: the default is fine */
-    }
-  }, [key]);
-  return [
-    view,
-    (v) => {
-      setView(v);
-      try {
-        window.localStorage.setItem(key, v);
-      } catch {
-        /* a preference we could not save is not worth an error */
-      }
-    }
-  ];
-}
+const PAGE_SIZES = [25, 50, 100] as const;
+const TEAM_VIEWS: ReadonlyArray<CardsOrTable | "map"> = ["cards", "table", "map"];
 
 /* ----------------------------------- helpers ----------------------------------- */
 
-function rowKey(row: TeamDayRow, lateness: { enabled: boolean; expectedStartMinute: number } | null): StatusKey {
-  if (row.status === "PRESENT" && lateness?.enabled && row.punch && minutesLate(row.punch.punchInAt, lateness.expectedStartMinute) > 0) return "LATE";
-  return row.status;
-}
-
-function matchesStatus(r: TeamDayRow, status: string, lateness: { enabled: boolean; expectedStartMinute: number } | null): boolean {
-  if (status === ALL) return true;
-  if (status === "LATE") return rowKey(r, lateness) === "LATE";
-  return r.status === status;
+export function rowKey(row: TeamDayRow, lateness: { enabled: boolean; expectedStartMinute: number } | null): StatusKey {
+  if (row.status !== "PRESENT" || !lateness?.enabled || !row.punch) return row.status;
+  // The server's verdict uses the PERSON's window (their shift start + grace), not the viewer's start.
+  const late = row.late ?? minutesLate(row.punch.punchInAt, lateness.expectedStartMinute) > 0;
+  return late ? "LATE" : row.status;
 }
 
 function punchText(row: TeamDayRow): string {
@@ -76,7 +56,9 @@ function punchText(row: TeamDayRow): string {
     if (row.status === "LEAVE" && row.leave) return `On leave (${row.leave.type})`;
     return row.holidayName ?? "No punch yet";
   }
-  return `${clockText(row.punch.punchInAt)} · ${row.punch.sourceLabel}`;
+  // The punch-out shows once there is one, so an auto-closed day says what time it was closed at.
+  const out = row.punch.punchOutAt ? `–${clockText(row.punch.punchOutAt)}` : "";
+  return `${clockText(row.punch.punchInAt)}${out} · ${row.punch.sourceLabel}`;
 }
 
 function timesheetText(row: TeamDayRow): string {
@@ -92,31 +74,38 @@ interface Tile {
 
 /* ------------------------------------ Who's in ------------------------------------ */
 
-export function WhosInBoard({ leaveOn, lateness }: Readonly<{ leaveOn: boolean; lateness: { enabled: boolean; expectedStartMinute: number } | null }>) {
+export function WhosInBoard({ leaveOn, lateness, filters }: Readonly<{ leaveOn: boolean; lateness: { enabled: boolean; expectedStartMinute: number } | null; filters: TeamFiltersApi }>) {
   const userId = useAuthStore((s) => s.user?.id);
-  const [view, setView] = useRememberedView(userId);
+  const [view, setView] = useRememberedView<CardsOrTable | "map">(`attendance.team.view.${userId ?? "anon"}`, "cards", TEAM_VIEWS);
   const [date, setDate] = useState(todayKey);
   const [status, setStatus] = useState<TeamDayStatus | "LATE" | typeof ALL>(ALL);
   const [source, setSource] = useState<PunchSourceKind | typeof ALL>(ALL);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<TeamDayRow | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const { filterParams, listParams, active, clearFilters } = filters;
 
-  // One read of the whole (≤100) team: the tiles' counts, the filter and the board all come from it,
-  // so a tile's number always equals what clicking it shows.
-  const params = { date, search: search.trim() || undefined, source: source === ALL ? undefined : source, page: 1, pageSize: PAGE_SIZE };
-  const team = useQuery({ queryKey: ["attendance", "team", params], queryFn: () => attendanceTeamApi.teamDay(params) });
+  // Everything is decided by the server over the WHOLE filtered team: the tiles, the Late tile, the
+  // status filter, the sort, the group subtotals and the total. The client only holds one page.
+  const term = search.trim() || undefined;
+  let statusParams: { late?: 1; status?: TeamDayStatus } = {};
+  if (status === "LATE") statusParams = { late: 1 };
+  else if (status !== ALL) statusParams = { status };
+  const params = { date, search: term, source: source === ALL ? undefined : source, ...statusParams, ...filterParams, ...listParams, page, pageSize };
+  const team = useQuery({ queryKey: ["attendance", "team", params], queryFn: () => attendanceTeamApi.teamDay(params), placeholderData: (prev) => prev });
   const rows = useMemo(() => team.data?.rows ?? [], [team.data]);
 
+  // Any change to what is being looked at starts again at page 1.
+  const resetKey = JSON.stringify([date, term, source, status, filterParams, listParams, pageSize]);
+  useEffect(() => setPage(1), [resetKey]);
+
   const counts = useMemo(() => {
-    const c: Record<string, number> = { PRESENT: 0, PENDING: 0, ABSENT: 0, LEAVE: 0, HOLIDAY: 0, LATE: 0 };
-    for (const r of rows) {
-      if (r.status in c) c[r.status] += 1;
-      if (rowKey(r, lateness) === "LATE") c.LATE += 1;
-    }
-    // The page holds at most PAGE_SIZE people; Late is counted by the server over everyone in scope.
-    if (typeof team.data?.late === "number") c.LATE = team.data.late;
+    const c: Record<string, number> = { PRESENT: 0, PENDING: 0, ABSENT: 0, LEAVE: 0, HOLIDAY: 0, LATE: 0, ...team.data?.summary };
+    c.LATE = team.data?.late ?? 0;
     return c;
-  }, [rows, lateness, team.data]);
+  }, [team.data]);
 
   const tiles: Tile[] = [
     { key: "PRESENT", filter: "PRESENT", count: counts.PRESENT },
@@ -127,11 +116,24 @@ export function WhosInBoard({ leaveOn, lateness }: Readonly<{ leaveOn: boolean; 
     { key: "HOLIDAY", filter: "HOLIDAY", count: counts.HOLIDAY }
   ];
 
-  const visible = rows.filter((r) => matchesStatus(r, status, lateness));
+  const group = listParams.group ?? "none";
+  const sections = useMemo(() => runsByGroup(rows, group, (r) => r.user), [rows, group]);
+  const totalsBy = useMemo(() => new Map((team.data?.groups ?? []).map((g) => [g.key, g])), [team.data]);
+  const toggleGroup = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const total = team.data?.total ?? 0;
+  const filtered = active > 0 || Boolean(term) || source !== ALL;
+  let emptyText = "No one has this status. Pick the tile again to clear it.";
+  if (status === ALL) emptyText = filtered ? "No one in your team matches these filters for this day." : "No one in your team for this day.";
 
   return (
     <div className="grid min-w-0 content-start gap-4">
-      <div role="group" aria-label="Filter by status" className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
+      {view !== "map" && <div role="group" aria-label="Filter by status" className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
         {tiles.map((t) => {
           const active = status === t.filter;
           const meta = STATUS_META[t.key];
@@ -156,7 +158,13 @@ export function WhosInBoard({ leaveOn, lateness }: Readonly<{ leaveOn: boolean; 
             </button>
           );
         })}
-      </div>
+      </div>}
+      {view !== "map" && autoClosedSummary(team.data?.autoClosed) && (
+        <p className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+          <AutoClosedBadge />
+          {autoClosedSummary(team.data?.autoClosed)}
+        </p>
+      )}
 
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <DatePicker value={date} onChange={setDate} className="w-full sm:w-44" />
@@ -184,21 +192,91 @@ export function WhosInBoard({ leaveOn, lateness }: Readonly<{ leaveOn: boolean; 
           className="ml-auto"
           options={[
             { value: "cards", label: "Cards" },
-            { value: "table", label: "Table" }
+            { value: "table", label: "Table" },
+            { value: "map", label: "Map" }
           ]}
         />
       </div>
+      <TeamFilterBar filters={filters} showSort={view !== "map"} showGroup={view !== "map"} />
 
-      {team.isLoading && <Skeleton className="h-64 w-full" aria-busy="true" />}
-      {team.isError && <CardError message="Team attendance could not be loaded. The module may be off, or this view is not open to your role." onRetry={() => runInBackground(team.refetch())} />}
-      {team.data && visible.length === 0 && (
-        <EmptyState icon={Users2} title="Nobody to show" description={status === ALL ? "No one in your team matches these filters for this day." : "No one has this status. Pick the tile again to clear it."} />
+      {view === "map" && (
+        <TeamMapView
+          date={date}
+          search={term}
+          source={source === ALL ? undefined : source}
+          filters={filterParams}
+          onOpenPerson={(id) => setSelected(rows.find((r) => r.user.id === id) ?? null)}
+        />
       )}
-      {team.data && visible.length > 0 && (view === "cards" ? <AvatarBoard rows={visible} lateness={lateness} onOpen={setSelected} /> : <TeamTable rows={visible} lateness={lateness} onOpen={setSelected} />)}
-      {team.data && team.data.total > PAGE_SIZE && <p className="text-xs text-muted-foreground">Showing the first {PAGE_SIZE} of {team.data.total}. Narrow the search to find someone else.</p>}
+      {view !== "map" && team.isLoading && <Skeleton className="h-64 w-full" aria-busy="true" />}
+      {view !== "map" && team.isError && <CardError message="Team attendance could not be loaded. The module may be off, or this view is not open to your role." onRetry={() => runInBackground(team.refetch())} />}
+      {view !== "map" && team.data && rows.length === 0 && (
+        <EmptyState
+          icon={Users2}
+          title={active > 0 ? "No one matches these filters" : "Nobody to show"}
+          description={emptyText}
+          action={active > 0 ? <Button variant="outline" onClick={clearFilters}>Clear filters</Button> : undefined}
+        />
+      )}
+      {view !== "map" && team.data && rows.length > 0 && (
+        <div className={cn("grid min-w-0 gap-3", team.isFetching && "opacity-70 motion-safe:transition-opacity")} aria-busy={team.isFetching}>
+          {sections.map((section) => {
+            const open = !collapsed.has(section.key);
+            const body = view === "cards" ? <AvatarBoard rows={section.rows} lateness={lateness} onOpen={setSelected} /> : <TeamTable rows={section.rows} lateness={lateness} onOpen={setSelected} />;
+            if (group === "none") return <Fragment key={section.key}>{body}</Fragment>;
+            return (
+              <section key={section.key} className="grid min-w-0 gap-2" aria-label={section.label}>
+                <GroupHeader label={section.label} totals={totalsBy.get(section.key)} group={group} open={open} onToggle={() => toggleGroup(section.key)} lateOn={Boolean(lateness?.enabled)} />
+                {open && body}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {view !== "map" && team.data && total > 0 && (
+        <TablePager page={page} pageSize={pageSize} total={total} sizes={PAGE_SIZES} onPage={setPage} onPageSize={setPageSize} />
+      )}
 
       <PersonDialog row={selected} date={date} lateness={lateness} statusKey={selected ? rowKey(selected, lateness) : null} onClose={() => setSelected(null)} />
     </div>
+  );
+}
+
+const GROUP_NOUN: Record<TeamGroupKey, string> = { none: "", department: "Department", manager: "Manager", site: "Location" };
+
+/** A collapsible group header with the server's subtotal for the whole group (every page). */
+export function GroupHeader({ label, totals, group, open, onToggle, lateOn }: Readonly<{
+  label: string;
+  totals: Pick<TeamGroupTotal, "people" | "present" | "absent" | "pct"> & { late: number | null; leave?: number; leaveDays?: number } | undefined;
+  group: TeamGroupKey;
+  open: boolean;
+  onToggle: () => void;
+  lateOn: boolean;
+}>) {
+  const leave = totals?.leave ?? totals?.leaveDays;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="focus-ring flex min-h-[44px] w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-muted/40 px-3 py-2 text-left hover:bg-muted/70"
+    >
+      <ChevronDown className={cn("h-4 w-4 shrink-0 motion-safe:transition-transform", !open && "-rotate-90")} aria-hidden="true" />
+      <span className="min-w-0 truncate text-sm font-semibold">
+        <span className="sr-only">{GROUP_NOUN[group]}: </span>
+        {label}
+      </span>
+      {totals && (
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+          <span>{totals.people} {totals.people === 1 ? "person" : "people"}</span>
+          <span>{totals.present} present</span>
+          {lateOn && totals.late !== null && <span>{totals.late} late</span>}
+          <span>{totals.absent} absent</span>
+          {leave !== undefined && <span>{leave} on leave</span>}
+          <span className="font-semibold text-foreground">{totals.pct == null ? "–" : `${totals.pct}%`}</span>
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -222,6 +300,7 @@ function AvatarBoard({ rows, lateness, onOpen }: Readonly<{ rows: TeamDayRow[]; 
               </span>
               <span className="w-full truncate text-sm font-medium">{row.user.name}</span>
               <span className="w-full truncate text-xs text-muted-foreground">{punchText(row)}</span>
+              {row.punch?.autoClosed && <AutoClosedBadge nested />}
             </button>
           </li>
         );
@@ -242,6 +321,17 @@ function PersonCell({ row }: Readonly<{ row: TeamDayRow }>) {
   );
 }
 
+/** Department and manager on one line, the home site under it. */
+function OrgCell({ row }: Readonly<{ row: TeamDayRow }>) {
+  const { department, manager, site } = row.user;
+  return (
+    <div className="min-w-0 text-xs">
+      <p className="truncate">{[department, manager ? `reports to ${manager.name}` : null].filter(Boolean).join(" · ") || "—"}</p>
+      <p className="truncate text-muted-foreground">{site?.name ?? "No site"}</p>
+    </div>
+  );
+}
+
 function FaceBadge({ face }: Readonly<{ face: "PASSED" | "FLAGGED" | "NONE" | undefined }>) {
   if (face === "PASSED") return <Badge variant="success"><ShieldCheck className="mr-1 h-3 w-3" aria-hidden="true" />Verified</Badge>;
   if (face === "FLAGGED") return <Badge variant="warning">Flagged</Badge>;
@@ -253,6 +343,8 @@ function RowNotes({ row }: Readonly<{ row: TeamDayRow }>) {
     <div className="flex flex-wrap gap-1">
       {row.missedReason && <Badge variant="info">Reason: {row.missedReason.code.replaceAll("_", " ").toLowerCase()}</Badge>}
       {row.reminderSent && <Badge variant="muted"><Mail className="mr-1 h-3 w-3" aria-hidden="true" />Reminded</Badge>}
+      {row.punchedOnLeave && <Badge variant="warning">Punched in on leave</Badge>}
+      {row.punch?.autoClosed && <AutoClosedBadge nested />}
     </div>
   );
 }
@@ -260,13 +352,14 @@ function RowNotes({ row }: Readonly<{ row: TeamDayRow }>) {
 function TeamTable({ rows, lateness, onOpen }: Readonly<{ rows: TeamDayRow[]; lateness: { enabled: boolean; expectedStartMinute: number } | null; onOpen: (r: TeamDayRow) => void }>) {
   return (
     <>
-      <div className="hidden rounded-lg border border-border md:block">
+      <div className="hidden min-w-0 overflow-hidden rounded-lg border border-border md:block">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Person</TableHead>
+              <TableHead>Team</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Punch-in</TableHead>
+              <TableHead>Punch</TableHead>
               <TableHead>Location</TableHead>
               <TableHead>Face</TableHead>
               <TableHead>Timesheet</TableHead>
@@ -289,8 +382,12 @@ function TeamTable({ rows, lateness, onOpen }: Readonly<{ rows: TeamDayRow[]; la
                 aria-label={`Open ${row.user.name}'s timeline`}
               >
                 <TableCell className="max-w-[16rem]"><PersonCell row={row} /></TableCell>
+                <TableCell className="max-w-[12rem]"><OrgCell row={row} /></TableCell>
                 <TableCell><AttendanceStatusBadge statusKey={rowKey(row, lateness)} /></TableCell>
-                <TableCell className="whitespace-nowrap text-sm">{punchText(row)}</TableCell>
+                <TableCell className="whitespace-nowrap text-sm">
+                  {punchText(row)}
+                  <WorkMarkerChip work={row.work} className="ml-1.5" />
+                </TableCell>
                 <TableCell className="text-sm text-muted-foreground">{row.punch?.location ?? "—"}</TableCell>
                 <TableCell><FaceBadge face={row.punch?.face} /></TableCell>
                 <TableCell className="whitespace-nowrap text-sm">{timesheetText(row)}</TableCell>
@@ -310,6 +407,7 @@ function TeamTable({ rows, lateness, onOpen }: Readonly<{ rows: TeamDayRow[]; la
               </span>
               <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span>{punchText(row)}</span>
+                <WorkMarkerChip work={row.work} />
                 <span>Timesheet: {timesheetText(row)}</span>
                 <FaceBadge face={row.punch?.face} />
               </span>

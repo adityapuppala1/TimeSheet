@@ -517,6 +517,26 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     tools: []
   },
 
+  {
+    id: "attendance_weekly_summary",
+    title: "Weekly team attendance summary",
+    description:
+      "Words a manager's Monday summary of their direct reports' last week from figures computed in code. People reach it only as P1, P2 ...; with AI off or over budget, a fixed template is used.",
+    // Gated by aiAttendanceSummaryEnabled (GlobalAttendanceSettings), the attendanceAiInsightsEnabled
+    // plan entitlement, the AI master switch and the budget, not by a GlobalAISettings column.
+    featureToggle: null,
+    // AUTONOMOUS on the digests' terms: prose around numbers this server counted, for one manager,
+    // changing no record. It already runs unattended by design (Monday 08:00, attendance-ai-summary.service.ts),
+    // so a lower ceiling would describe a product that does not exist. Its links are checked against a
+    // fixed route allowlist in code, so the model cannot point anywhere new.
+    maxLevel: "AUTONOMOUS",
+    ceilingReason: null,
+    // Its input is counts, rates and the labels P1, P2 ...: no name, no free text anyone typed, nothing
+    // authored outside this workspace (attendance-ai-summary.ts#promptFacts is the whole list).
+    actsOnUntrustedInput: false,
+    tools: []
+  },
+
   // ── Celebrations (V28).
   {
     id: "celebration_messages",

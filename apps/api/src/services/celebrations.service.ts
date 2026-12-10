@@ -27,6 +27,15 @@ export interface CelebrationItem {
   userId: string;
   name: string;
   avatarUrl: string | null;
+  /** The person's job title (User.designation), only when set. Display-only, already shown to the
+   *  whole workspace on the people list and org chart. */
+  designation?: string;
+  /** The person's department (User.department), only when set. Display-only, like the job title. */
+  department?: string;
+  /** GitHub login, only when set. Shown to the whole workspace on profile and celebration cards: it
+   *  is a public handle. Only the login column is ever selected — never a token or any other field
+   *  of an integration — and opted-out people are filtered out before this is built. */
+  githubUsername?: string;
   kind: "BIRTHDAY" | "ANNIVERSARY";
   /** "MM-DD" — never a year. */
   monthDay: string;
@@ -52,9 +61,24 @@ function occurrence(monthDay: string, y: number): string {
   return `${y}-${monthDay}`;
 }
 
+/** The person's part of an item: job title and GitHub login only when set (trimmed). */
+function personBase(p: { id: string; name: string; avatarUrl?: string | null; designation?: string | null; department?: string | null; githubUsername?: string | null }) {
+  const title = p.designation?.trim();
+  const dept = p.department?.trim();
+  const login = p.githubUsername?.trim();
+  return {
+    userId: p.id,
+    name: p.name,
+    avatarUrl: p.avatarUrl ?? null,
+    ...(title ? { designation: title } : {}),
+    ...(dept ? { department: dept } : {}),
+    ...(login ? { githubUsername: login } : {})
+  };
+}
+
 /** Pure: the celebrations falling in [from, to] (a week may straddle New Year). */
 export function celebrationsInRange(
-  people: ReadonlyArray<{ id: string; name: string; avatarUrl?: string | null; dateOfBirth?: Date | null; joinDate?: Date | null; celebrationsOptOut?: boolean }>,
+  people: ReadonlyArray<{ id: string; name: string; avatarUrl?: string | null; designation?: string | null; department?: string | null; githubUsername?: string | null; dateOfBirth?: Date | null; joinDate?: Date | null; celebrationsOptOut?: boolean }>,
   from: string,
   to: string
 ): CelebrationItem[] {
@@ -66,7 +90,7 @@ export function celebrationsInRange(
     return years.map((y) => ({ y, date: occurrence(key.slice(5), y), md: key.slice(5), since: Number(key.slice(0, 4)) })).filter((h) => h.date >= from && h.date <= to);
   };
   for (const p of people.filter((x) => !x.celebrationsOptOut)) {
-    const base = { userId: p.id, name: p.name, avatarUrl: p.avatarUrl ?? null };
+    const base = personBase(p);
     for (const h of p.dateOfBirth ? hits(p.dateOfBirth) : []) out.push({ ...base, kind: "BIRTHDAY", monthDay: h.md, date: h.date });
     for (const h of p.joinDate ? hits(p.joinDate) : []) {
       if (h.y - h.since >= 1) out.push({ ...base, kind: "ANNIVERSARY", monthDay: h.md, date: h.date, years: h.y - h.since });
@@ -119,12 +143,51 @@ export async function listCelebrations(actor: { id: string; role: string }, now 
   if (!(await isCelebrationsOn())) return { enabled: false as const, from: null, to: null, items: [] as CelebrationItem[] };
   const today = todayKeyFor(now, null, serverTimezone);
   const { from, to, weekFrom, weekTo } = rangeFor(today, range);
-  const people = await prisma.user.findMany({
+  const people = await findCelebrants(actor);
+  return { enabled: true as const, from, to, today, weekFrom, weekTo, items: celebrationsInRange(people, from, to) };
+}
+
+/** The ONE query behind the strip, the page and the month calendar: same visibility function, same
+ *  opt-out filter, same field list. dateOfBirth is read to find the day; only "MM-DD" leaves. */
+function findCelebrants(actor: { id: string; role: string }) {
+  return prisma.user.findMany({
     where: { AND: [visibleWhere(actor), { celebrationsOptOut: false }, { OR: [{ dateOfBirth: { not: null } }, { joinDate: { not: null } }] }] },
-    // dateOfBirth is read here to find the day; only "MM-DD" ever leaves this function.
-    select: { id: true, name: true, avatarUrl: true, dateOfBirth: true, joinDate: true, celebrationsOptOut: true },
+    select: { id: true, name: true, avatarUrl: true, designation: true, department: true, githubUsername: true, dateOfBirth: true, joinDate: true, celebrationsOptOut: true },
     take: 5000
   });
+}
+
+/** How far the calendar may browse from the current month, either way. */
+export const CALENDAR_MONTHS = 12;
+
+/** "YYYY-MM", a real month. */
+export const calendarMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM");
+
+/** Pure: first and last day of "YYYY-MM". */
+export function monthRange(month: string): { from: string; to: string } {
+  const [y, m] = month.split("-").map(Number);
+  return { from: `${month}-01`, to: toKey(new Date(Date.UTC(y, m, 0))) };
+}
+
+/** Pure: whether `month` is within CALENDAR_MONTHS of the month holding `today`. */
+export function monthInWindow(month: string, today: string): boolean {
+  const idx = (k: string) => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7)) - 1;
+  return Math.abs(idx(month) - idx(today)) <= CALENDAR_MONTHS;
+}
+
+/**
+ * The calendar's month (GET /attendance/celebrations/month): the same items listCelebrations builds
+ * for that month's days, nothing generated. Invalid or out-of-window months are a 422.
+ */
+export async function listCelebrationsMonth(actor: { id: string; role: string }, month: string, now = new Date()) {
+  const parsed = calendarMonth.safeParse(month);
+  if (!parsed.success) throw new AppError(422, "Use a month as YYYY-MM.");
+  const today = todayKeyFor(now, null, serverTimezone);
+  if (!monthInWindow(month, today)) throw new AppError(422, `Choose a month within ${CALENDAR_MONTHS} months of today.`);
+  if (!(await isCelebrationsOn())) return { enabled: false as const, from: null, to: null, items: [] as CelebrationItem[] };
+  const { from, to } = monthRange(month);
+  const { from: weekFrom, to: weekTo } = weekOf(today);
+  const people = await findCelebrants(actor);
   return { enabled: true as const, from, to, today, weekFrom, weekTo, items: celebrationsInRange(people, from, to) };
 }
 

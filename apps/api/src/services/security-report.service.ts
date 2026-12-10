@@ -221,22 +221,6 @@ function escapeHtml(input: string): string {
 }
 
 /**
- * HTML-safe rendering of the same data `renderFindingsText` returns as plain text — used only
- * for the `vars.findingsText` passed to `dispatchTransactional` (services/notify.service.ts),
- * because that path substitutes `{{findingsText}}` into a DB-stored template via `applyVars()`
- * (services/template-store.service.ts) with NO escaping of its own. Finding titles/tools
- * originate from an external CI/security tool via the ingest webhook (a Bearer-token-
- * authenticated but otherwise untrusted caller — see devops-webhook.controller.ts) — leaving
- * this unescaped would let a malicious or misconfigured scanner inject arbitrary HTML into
- * every recipient's digest email. `mail-templates.ts#ticketClosedDigest` (the compiled fallback
- * used when no DB override exists) already does its own escaping internally, so it calls
- * `renderFindingsText` directly, not this function.
- */
-function renderFindingsHtml(report: TicketSecurityReport): string {
-  return escapeHtml(renderFindingsText(report)).replace(/\n/g, "<br />");
-}
-
-/**
  * One person a security digest goes to. `id` is optional because the Cc side carries addresses we
  * never need to raise a bell for (this org's admins are Cc'd in bulk on the close digest), while
  * everyone on the `to` side is a real user who also gets the in-app notification.
@@ -371,7 +355,8 @@ export async function sendTicketClosedDigest(
       title: ticket.title,
       closedBy: closer.name,
       riskVerdict: report.riskVerdict,
-      findingsText: renderFindingsHtml(report),
+      // Plain text: a stored template escapes it and keeps its lines (template-store.service.ts#applyVars).
+      findingsText: renderFindingsText(report),
       testStatus: report.latestTestRun?.status ?? "No test runs recorded",
       ticketId: ticket.id,
       orgSlug
@@ -431,9 +416,8 @@ function verificationFindingLine(finding: {
   return `  - [${finding.severity}] ${finding.title} (${finding.tool}) — open ${humanAge(finding.firstSeenAt)}, reported by ${finding.occurrences} scan${finding.occurrences === 1 ? "" : "s"}`;
 }
 
-/** Plain text either way, so the caller can decide whether to escape it. `renderFindingsText` vs
- *  `renderFindingsHtml` above is the same split and exists for the same reason — see that comment
- *  for why an unescaped scanner-supplied title must never reach the DB-override template path. */
+/** Plain text either way, so whatever renders it escapes it: scanner-supplied titles are untrusted,
+ *  and both the compiled template and a stored one (template-store.service.ts#applyVars) escape. */
 function renderVerificationList(
   findings: Array<{ severity: string; title: string; tool: string; firstSeenAt: Date; occurrences: number }>,
   emptyMessage: string
@@ -674,12 +658,10 @@ export async function sendTicketReopenedDigest(args: {
       closedBy: audience.closerName,
       scanSummary,
       riskVerdict: report.riskVerdict,
-      // Escaped for the DB-override path, which substitutes into an administrator-edited template
-      // with no escaping of its own — scanner-supplied titles reach this. Exactly the split
-      // `renderFindingsHtml`/`renderFindingsText` documents above; the compiled fallback below gets
-      // the raw text because it escapes internally.
-      survivedText: escapeHtml(survivedText).replace(/\n/g, "<br />"),
-      fixedText: escapeHtml(fixedText).replace(/\n/g, "<br />"),
+      // Plain text, scanner-supplied titles included: a stored template escapes every var and keeps
+      // its lines (template-store.service.ts#applyVars); the compiled fallback escapes internally.
+      survivedText,
+      fixedText,
       slaText,
       ticketId: args.ticket.id
     },

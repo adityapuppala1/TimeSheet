@@ -383,11 +383,17 @@ describe("cancel", () => {
     expect(world.leaveBalanceLedger.filter((l) => l.kind === "CREDIT_REVERSAL")).toHaveLength(1);
   });
 
-  it("approved leave that has started can only be cancelled by a super admin", async () => {
+  it("approved leave that started before today can only be cancelled by an administrator", async () => {
+    const { request } = await apply({ startDate: "2026-11-20", endDate: "2026-11-24", now: new Date("2026-11-19T10:00:00Z") });
+    await svc.decideLeave({ actor: actor("mgr"), requestId: request.id, decision: "APPROVE", now: new Date("2026-11-19T11:00:00Z") });
+    await expect(svc.cancelLeave({ actor: actor("emp"), requestId: request.id, comment: "Came in after all", now: NOW })).rejects.toMatchObject({ code: "LEAVE_NOT_CANCELLABLE" });
+    expect((await svc.cancelLeave({ actor: actor("super"), requestId: request.id, comment: "Booked in error", now: NOW })).status).toBe("CANCELLED");
+  });
+
+  it("approved leave that starts today: the owner needs a reason (the self-cancel rule is in leave-self-cancel-today.test.ts)", async () => {
     const { request } = await apply({ startDate: "2026-11-23", endDate: "2026-11-24" });
     await svc.decideLeave({ actor: actor("mgr"), requestId: request.id, decision: "APPROVE", now: NOW });
-    await expect(svc.cancelLeave({ actor: actor("emp"), requestId: request.id, now: NOW })).rejects.toMatchObject({ code: "LEAVE_NOT_CANCELLABLE" });
-    expect((await svc.cancelLeave({ actor: actor("super"), requestId: request.id, comment: "Booked in error", now: NOW })).status).toBe("CANCELLED");
+    await expect(svc.cancelLeave({ actor: actor("emp"), requestId: request.id, now: NOW })).rejects.toMatchObject({ statusCode: 422, code: "LEAVE_CANCEL_COMMENT_REQUIRED" });
   });
 
   it("an ADMIN cancels someone's approved, started leave with a comment: reversed once, audited, person notified", async () => {
@@ -505,6 +511,19 @@ describe("balances", () => {
     expect(pl.balance).toBe(11); // Jan..Nov at 1/month
     expect(pl.projectedYearEnd).toBe(12);
   });
+
+  it("unposted accrual counts from joinDate, and agrees with the worker once accrual is posted", async () => {
+    world.leaveType.find((t) => t.code === "PL")!.accrual = "MONTHLY_PRORATA";
+    world.leaveBalanceLedger.length = 0;
+    const emp = world.users.find((u) => u.id === "emp")!;
+    emp.createdAt = new Date("2026-09-10T00:00:00Z");
+    emp.joinDate = new Date("2026-05-04T00:00:00Z");
+    const pl = async () => (await svc.getBalances("emp", { now: NOW })).balances.find((x) => x.leaveType.code === "PL")!;
+    expect((await pl()).balance).toBe(7); // May..Nov, from the joining date
+    // A year already accrued under createdAt keeps it: no phantom unposted months in the preview.
+    for (const m of ["09", "10", "11"]) credit(world, "emp", "type-PL", 2026, 1, "ACCRUAL", `ACCRUAL:emp:type-PL:2026-${m}`);
+    expect((await pl()).balance).toBe(3);
+  });
 });
 
 /* ------------------------------------------------------------------ external */
@@ -565,5 +584,53 @@ describe("external ingest", () => {
     expect(ext.isLeaveItem({ kind: "leave" })).toBe(true);
     expect(ext.isLeaveItem({ punchInAt: "2026-11-23T09:00:00Z" })).toBe(false);
     expect(ext.isLeaveItem(null)).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------ payroll month lock */
+
+describe("a locked payroll month (payroll-month-guard.service.ts)", () => {
+  const lockNovember = () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1" });
+  };
+
+  it("refuses applying for leave that touches it, and allows a span wholly outside it", async () => {
+    lockNovember();
+    // 30 Nov - 2 Dec touches November.
+    await expect(apply()).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.leaveRequest).toHaveLength(0);
+    expect((await apply({ startDate: "2026-12-01", endDate: "2026-12-02" })).request.status).toBe("PENDING");
+  });
+
+  it("refuses approving it but still lets it be rejected (so pending items can be cleared)", async () => {
+    const { request } = await apply();
+    const other = (await apply({ startDate: "2026-11-26", endDate: "2026-11-26" })).request;
+    lockNovember();
+    await expect(svc.decideLeave({ actor: actor("mgr"), requestId: request.id, decision: "APPROVE", now: NOW })).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.leaveRequest.find((r) => r.id === request.id)!.status).toBe("PENDING");
+    expect(balanceOf(world, "emp", "type-PL", 2026)).toBe(12);
+    await svc.decideLeave({ actor: actor("mgr"), requestId: other.id, decision: "REJECT", now: NOW });
+    expect(world.leaveRequest.find((r) => r.id === other.id)!.status).toBe("REJECTED");
+  });
+
+  it("refuses cancelling APPROVED leave in it, allows cancelling a PENDING request", async () => {
+    const { request } = await apply();
+    await svc.decideLeave({ actor: actor("mgr"), requestId: request.id, decision: "APPROVE", now: NOW });
+    const pending = (await apply({ startDate: "2026-11-26", endDate: "2026-11-26" })).request;
+    lockNovember();
+    await expect(svc.cancelLeave({ actor: actor("emp"), requestId: request.id, now: NOW })).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.leaveRequest.find((r) => r.id === request.id)!.status).toBe("APPROVED");
+    await svc.cancelLeave({ actor: actor("emp"), requestId: pending.id, now: NOW });
+    expect(world.leaveRequest.find((r) => r.id === pending.id)!.status).toBe("CANCELLED");
+  });
+
+  it("an UNLOCKED month, or the feature switched off, guards nothing", async () => {
+    lockNovember();
+    world.payrollMonthLock![0].status = "UNLOCKED";
+    expect((await apply()).request.status).toBe("PENDING");
+    world.payrollMonthLock![0].status = "LOCKED";
+    world.settings.payrollLockEnabled = false;
+    expect((await apply({ startDate: "2026-11-25", endDate: "2026-11-25" })).request.status).toBe("PENDING");
   });
 });

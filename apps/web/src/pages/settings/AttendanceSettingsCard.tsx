@@ -31,20 +31,38 @@ import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
 import { toast } from "../../components/ui/toaster";
 import {
+  ABSENCE_PATTERN_MIN_DAYS,
+  ABSENCE_PATTERN_SHARE,
+  ABSENCE_PATTERN_WINDOW_DAYS,
+  absenceSettingsProblem,
+  ANOMALY_LOCATION_KM,
+  ANOMALY_PUNCH_SHIFT_MINUTES,
+  BRADFORD_THRESHOLD,
+  COVERAGE_MIN_GROUP,
+  COVERAGE_PEOPLE,
+  COVERAGE_PERCENT,
   changesPayload,
   cleanDraft,
   diffLeaveSettings,
   diffSettings,
+  AUTO_PUNCH_OUT_MINUTES,
   impactReasons,
+  LATE_MARK_DEDUCTION_DAYS,
+  LATE_MARK_THRESHOLD,
   matchPreset,
+  minutesText,
   PRESETS,
+  PUNCH_OUT_REMINDER_MINUTES,
+  punchOutSettingsProblem,
   settingsSections,
   settingsSummary,
   stagePreset,
   type NavSection,
   type PresetId,
-  type SettingsDraft
+  type SettingsDraft,
+  WORK_HOURS_THRESHOLD_MINUTES
 } from "../../lib/attendance-settings-model";
+import { DEFAULT_ATTRIBUTION, DEFAULT_TILE_URL, tileUrlProblem } from "../../lib/tile-url";
 import { planSettingsSave, runSettingsSave } from "../../lib/attendance-settings-save";
 import { runInBackground } from "../../lib/run-in-background";
 import { cn } from "../../lib/utils";
@@ -192,6 +210,19 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
   const enabledTypes = (leaveTypes.data ?? []).filter((t) => t.enabled).length;
 
   const requestSave = async () => {
+    // The server refuses this combination too (422); saying so here keeps the draft intact.
+    const punchOutProblem = punchOutSettingsProblem({ ...saved, ...draft });
+    if (punchOutProblem) {
+      setSection("punch-out");
+      toast.error("Check the punch-out settings", { description: punchOutProblem });
+      return;
+    }
+    const absenceProblem = absenceSettingsProblem({ ...saved, ...draft });
+    if (absenceProblem) {
+      setSection("absence");
+      toast.error("Check the absence insights settings", { description: absenceProblem });
+      return;
+    }
     const reasonsList = impactReasons(saved, draft);
     if (reasonsList.length === 0) {
       saveAll.mutate();
@@ -304,6 +335,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
           )}
 
           {section === "reminders" && (
+            <div className="grid gap-4">
             <StagedToggle
               id="att-reminder"
               label="Remind people who have not punched in"
@@ -323,7 +355,37 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 onChange={(v) => stage({ punchInReminderHour: Number(v) })}
               />
             </StagedToggle>
+            <StagedToggle
+              id="att-unexplained-nudge"
+              label="Point out unexplained days the next day"
+              hint="A card on My attendance for a past working day with no punch, no leave, no holiday and no reason, with Apply for leave and Request a correction ready for that date. In the app only."
+              checked={values.unexplainedDayNudgeEnabled}
+              disabled={disabled}
+              changed={changed("unexplainedDayNudgeEnabled")}
+              onChange={(v) => stage({ unexplainedDayNudgeEnabled: v })}
+            />
+            <StagedToggle
+              id="att-unexplained-nudge-notify"
+              label="Also notify them at 9 AM"
+              hint="On a working day, at 9 AM in the person's own timezone, a notification about their previous working day when it is still unexplained, once per day. Emailed too while the Unexplained-day nudge email is on under Notifications. Needs the card above."
+              checked={values.unexplainedDayNudgeNotifyEnabled}
+              disabled={disabled || !values.unexplainedDayNudgeEnabled}
+              changed={changed("unexplainedDayNudgeNotifyEnabled")}
+              onChange={(v) => stage({ unexplainedDayNudgeNotifyEnabled: v })}
+            />
+            <StagedToggle
+              id="att-unexplained-digest"
+              label="Weekly unexplained-days digest for managers"
+              hint="At most one notification a week, on Monday, listing their direct reports' unexplained days. Emailed too while the Weekly unexplained-days digest email is on under Notifications."
+              checked={values.unexplainedDayDigestEnabled}
+              disabled={disabled}
+              changed={changed("unexplainedDayDigestEnabled")}
+              onChange={(v) => stage({ unexplainedDayDigestEnabled: v })}
+            />
+            </div>
           )}
+
+          {section === "punch-out" && <PunchOutFields values={values} disabled={disabled} changed={changed} stage={stage} />}
 
           {section === "holidays" && <HolidayCalendarsEditor readOnly={readOnly} query={calendars} />}
           {section === "shifts" && <ShiftsSettingsSection readOnly={readOnly} />}
@@ -373,6 +435,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 ]}
               />
               <WorkSitesSection readOnly={readOnly} />
+              <StreetMapFields values={values} disabled={disabled} changed={changed} stage={stage} />
             </div>
           )}
 
@@ -425,6 +488,41 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 onChange={(v) => stage({ overtimeRequireApproval: v })}
               />
             </StagedToggle>
+          )}
+          {section === "overtime" && <WorkHoursFields values={values} disabled={disabled} changed={changed} stage={stage} />}
+          {section === "late-marks" && (
+            <LateMarkFields
+              values={values}
+              saved={saved}
+              disabled={disabled}
+              changed={changed}
+              stage={stage}
+              leaveEntitled={leaveEntitled}
+              leaveTypes={(leaveTypes.data ?? []).map((t) => ({ id: t.id, name: t.name, enabled: t.enabled }))}
+            />
+          )}
+          {section === "absence" && <AbsenceInsightFields values={values} saved={saved} disabled={disabled} changed={changed} stage={stage} />}
+          {section === "payroll" && (
+            <>
+              <StagedToggle
+                id="att-payroll-absent-unpaid"
+                label="Count absent days as unpaid in the payroll export"
+                hint="Off by default: an absent day (a working day that is over with no punch and no approved leave) is listed apart as 'Absent (unapproved)' and payroll decides. On: those days are added to loss of pay and taken off payable days."
+                checked={values.payrollAbsentIsUnpaid}
+                disabled={disabled}
+                changed={changed("payrollAbsentIsUnpaid")}
+                onChange={(v) => stage({ payrollAbsentIsUnpaid: v })}
+              />
+              <StagedToggle
+                id="att-payroll-lock"
+                label="Lock payroll months"
+                hint="Off by default. On: an admin who runs the payroll export can lock a month after review (Attendance, Organisation). A locked month keeps its exported figures exactly, and punches, corrections, leave decisions and late-mark decisions for it are refused until it is unlocked with a reason. Admins are told when a month is locked or unlocked."
+                checked={values.payrollLockEnabled}
+                disabled={disabled}
+                changed={changed("payrollLockEnabled")}
+                onChange={(v) => stage({ payrollLockEnabled: v })}
+              />
+            </>
           )}
 
           {section === "leave-types" && <LeaveTypesSection readOnly={readOnly} />}
@@ -584,6 +682,9 @@ function dirtySections(changes: Array<{ key: string }>, leaveChanges: unknown[])
     faceFailureRule: "punch-in",
     punchInReminderEnabled: "reminders",
     punchInReminderHour: "reminders",
+    unexplainedDayNudgeEnabled: "reminders",
+    unexplainedDayNudgeNotifyEnabled: "reminders",
+    unexplainedDayDigestEnabled: "reminders",
     missedDayReasonEnabled: "reasons",
     aiInsightsSelf: "analytics",
     aiInsightsManager: "analytics",
@@ -598,12 +699,52 @@ function dirtySections(changes: Array<{ key: string }>, leaveChanges: unknown[])
     regularizationMaxDaysBack: "corrections",
     regularizationMonthlyCap: "corrections",
     requireSite: "sites",
+    streetMapEnabled: "sites",
+    streetMapTileUrl: "sites",
+    streetMapAttribution: "sites",
     kioskEnabled: "kiosk",
     celebrationsEnabled: "celebrations",
     overtimeEnabled: "overtime",
     overtimeDailyThresholdHours: "overtime",
     overtimeWeeklyThresholdHours: "overtime",
-    overtimeRequireApproval: "overtime"
+    overtimeRequireApproval: "overtime",
+    punchOutReminderEnabled: "punch-out",
+    punchOutReminderAfterMinutes: "punch-out",
+    autoPunchOutEnabled: "punch-out",
+    autoPunchOutAfterMinutes: "punch-out",
+    workHoursEnabled: "overtime",
+    workHoursOvertimeAfterMinutes: "overtime",
+    workHoursShortAfterMinutes: "overtime",
+    workHoursDayOffAsOvertime: "overtime",
+    lateMarkEnabled: "late-marks",
+    lateMarkThreshold: "late-marks",
+    lateMarkDeductionDays: "late-marks",
+    lateMarkRepeat: "late-marks",
+    lateMarkLeaveTypeId: "late-marks",
+    payrollAbsentIsUnpaid: "payroll",
+    payrollLockEnabled: "payroll",
+    bradfordEnabled: "absence",
+    bradfordCountUnapproved: "absence",
+    bradfordVisibleToEmployee: "absence",
+    bradfordReviewThreshold: "absence",
+    bradfordConcernThreshold: "absence",
+    bradfordSeriousThreshold: "absence",
+    bradfordReviewLabel: "absence",
+    bradfordConcernLabel: "absence",
+    bradfordSeriousLabel: "absence",
+    absencePatternEnabled: "absence",
+    absencePatternWindowDays: "absence",
+    absencePatternSharePercent: "absence",
+    absencePatternMinDays: "absence",
+    coverageWarningEnabled: "absence",
+    coverageThresholdPercent: "absence",
+    coverageThresholdPeople: "absence",
+    coverageGroupBy: "absence",
+    coverageMinGroupSize: "absence",
+    aiAttendanceSummaryEnabled: "absence",
+    attendanceAnomalyAlertsEnabled: "absence",
+    anomalyLocationKm: "absence",
+    anomalyPunchShiftMinutes: "absence"
   };
   const out = new Set(changes.map((c) => map[c.key]).filter(Boolean));
   if (leaveChanges.length > 0) out.add("leave-settings");
@@ -1016,6 +1157,514 @@ function MissedReasonsEditor({ readOnly, query }: { readOnly: boolean; query: Li
             Add reason
           </Button>
         </form>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Team → Map's opt-in street map. Off, the map is an offline drawing and the app makes no request to
+ * any map server. On, super admins (the only viewers who receive coordinates) get map tiles from
+ * the host below, which the web server's CSP must also allow as img-src (CSP_IMG_SRC).
+ */
+/**
+ * Punch-out (7.x, api attendance-punch-out.service.ts): the reminder and the automatic close of a
+ * forgotten punch-out. Both OFF by default; both count from each person's shift end (their shift,
+ * else the workspace day), in their own timezone.
+ */
+function PunchOutFields({
+  values,
+  disabled,
+  changed,
+  stage
+}: Readonly<{ values: AttendanceSettings; disabled: boolean; changed: (k: keyof AttendanceSettings) => boolean; stage: (d: Partial<AttendanceSettings>) => void }>) {
+  const problem = punchOutSettingsProblem(values);
+  return (
+    <div className="grid min-w-0 gap-4">
+      <StagedToggle
+        id="att-punch-out-reminder"
+        label="Remind people who are still punched in after their shift"
+        hint="Off by default. One notification in the app per person per day, never an email. Counted from the end of their shift (or the workspace day when they have none), in their own timezone."
+        checked={values.punchOutReminderEnabled}
+        disabled={disabled}
+        changed={changed("punchOutReminderEnabled")}
+        onChange={(v) => stage({ punchOutReminderEnabled: v })}
+      >
+        <StagedNumber
+          id="att-punch-out-reminder-minutes"
+          label="Minutes after the shift end"
+          hint={`${PUNCH_OUT_REMINDER_MINUTES.min} sends it at the shift end; at most ${minutesText(PUNCH_OUT_REMINDER_MINUTES.max)}. Now: ${minutesText(values.punchOutReminderAfterMinutes)}.`}
+          value={values.punchOutReminderAfterMinutes}
+          min={PUNCH_OUT_REMINDER_MINUTES.min}
+          max={PUNCH_OUT_REMINDER_MINUTES.max}
+          disabled={disabled}
+          onChange={(v) => stage({ punchOutReminderAfterMinutes: v })}
+        />
+      </StagedToggle>
+      <StagedToggle
+        id="att-auto-punch-out"
+        label="Close forgotten punch-outs automatically"
+        hint="Off by default. A day still open this long after the shift end gets a punch-out at the shift end, marked Auto-closed everywhere it shows, so its hours are not taken as fact. The person is told in the app and can request a correction; an approved correction replaces it. Days with a punch-out, revoked days and corrected days are never touched."
+        checked={values.autoPunchOutEnabled}
+        disabled={disabled}
+        changed={changed("autoPunchOutEnabled")}
+        onChange={(v) => stage({ autoPunchOutEnabled: v })}
+      >
+        <StagedNumber
+          id="att-auto-punch-out-minutes"
+          label="Minutes after the shift end"
+          hint={`Between ${minutesText(AUTO_PUNCH_OUT_MINUTES.min)} and ${minutesText(AUTO_PUNCH_OUT_MINUTES.max)}. Now: ${minutesText(values.autoPunchOutAfterMinutes)}. Long enough that people working late are not closed early.`}
+          value={values.autoPunchOutAfterMinutes}
+          min={AUTO_PUNCH_OUT_MINUTES.min}
+          max={AUTO_PUNCH_OUT_MINUTES.max}
+          disabled={disabled}
+          onChange={(v) => stage({ autoPunchOutAfterMinutes: v })}
+        />
+      </StagedToggle>
+      {problem && (
+        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Worked hours from punches (7.x, api attendance-work-hours.ts): punch-in to punch-out against each
+ * person's expected day. OFF by default and informational only: no pay, balance or approval moves.
+ * Separate from the timesheet overtime above, which counts logged hours.
+ */
+function WorkHoursFields({
+  values,
+  disabled,
+  changed,
+  stage
+}: Readonly<{ values: AttendanceSettings; disabled: boolean; changed: (k: keyof AttendanceSettings) => boolean; stage: (d: Partial<AttendanceSettings>) => void }>) {
+  const range = `Between ${minutesText(WORK_HOURS_THRESHOLD_MINUTES.min)} and ${minutesText(WORK_HOURS_THRESHOLD_MINUTES.max)}.`;
+  return (
+    <StagedToggle
+      id="att-work-hours"
+      label="Show worked hours from punches"
+      hint="Off by default. Punch-in to punch-out, minus the shift break, against each person's expected day (their shift, else the workspace day; half on a half-day leave). Shows overtime and short days on My attendance, Who's in, the person card, Team Insights and the calendar CSV. Days closed automatically are estimates and are left out of totals. Informational only: nothing about pay, leave balances or approvals changes."
+      checked={values.workHoursEnabled}
+      disabled={disabled}
+      changed={changed("workHoursEnabled")}
+      onChange={(v) => stage({ workHoursEnabled: v })}
+    >
+      <StagedNumber
+        id="att-work-hours-overtime"
+        label="Overtime after (minutes over the expected day)"
+        hint={`${range} Now: ${minutesText(values.workHoursOvertimeAfterMinutes)}. Extra time up to this is not called overtime.`}
+        value={values.workHoursOvertimeAfterMinutes}
+        min={WORK_HOURS_THRESHOLD_MINUTES.min}
+        max={WORK_HOURS_THRESHOLD_MINUTES.max}
+        disabled={disabled}
+        onChange={(v) => stage({ workHoursOvertimeAfterMinutes: v })}
+      />
+      <StagedNumber
+        id="att-work-hours-short"
+        label="Short day after (minutes under the expected day)"
+        hint={`${range} Now: ${minutesText(values.workHoursShortAfterMinutes)}. A day this close to the expected hours is not called short.`}
+        value={values.workHoursShortAfterMinutes}
+        min={WORK_HOURS_THRESHOLD_MINUTES.min}
+        max={WORK_HOURS_THRESHOLD_MINUTES.max}
+        disabled={disabled}
+        onChange={(v) => stage({ workHoursShortAfterMinutes: v })}
+      />
+      <StagedToggle
+        id="att-work-hours-day-off"
+        label="Count work on a day off as overtime"
+        hint="Off: hours on a weekend, holiday or full-day leave are shown on their own as day-off work. On: they count as overtime."
+        checked={values.workHoursDayOffAsOvertime}
+        disabled={disabled}
+        changed={changed("workHoursDayOffAsOvertime")}
+        onChange={(v) => stage({ workHoursDayOffAsOvertime: v })}
+      />
+    </StagedToggle>
+  );
+}
+
+/** The Select's "no leave type" value: Radix refuses an empty string. */
+const NO_LEAVE_TYPE = "__none";
+
+/**
+ * Late marks (7.x, api attendance-late-mark.service.ts): N late punch-ins in a calendar month PROPOSE a
+ * leave deduction; nothing is deducted until a super admin confirms it under Attendance, Team.
+ */
+function LateMarkFields({
+  values,
+  saved,
+  disabled,
+  changed,
+  stage,
+  leaveEntitled,
+  leaveTypes
+}: Readonly<{
+  values: AttendanceSettings;
+  saved: AttendanceSettings;
+  disabled: boolean;
+  changed: (k: keyof AttendanceSettings) => boolean;
+  stage: (d: Partial<AttendanceSettings>) => void;
+  leaveEntitled: boolean;
+  leaveTypes: ReadonlyArray<{ id: string; name: string; enabled: boolean }>;
+}>) {
+  const typeOptions: Array<[string, string]> = [
+    [NO_LEAVE_TYPE, "None: record as unpaid days for payroll"],
+    ...leaveTypes.filter((t) => t.enabled || t.id === values.lateMarkLeaveTypeId).map((t): [string, string] => [t.id, t.enabled ? t.name : `${t.name} (disabled)`])
+  ];
+  // The API sends the decimal as text ("0.5"); staging the saved value back keeps the draft clean.
+  const days = Number(values.lateMarkDeductionDays);
+  const stageDays = (v: string) => stage({ lateMarkDeductionDays: Number(v) === Number(saved.lateMarkDeductionDays) ? saved.lateMarkDeductionDays : Number(v) });
+  return (
+    <StagedToggle
+      id="att-late-marks"
+      label="Propose a leave deduction for repeated late punch-ins"
+      hint="Off by default. Late means the same as everywhere else: after the start of the person's shift (else the workspace day) plus its grace, in their own timezone. Nothing is deducted automatically: each proposal waits for a super admin under Attendance, Team, who confirms or waives it. Lates before the rule is switched on never count."
+      checked={values.lateMarkEnabled}
+      disabled={disabled}
+      changed={changed("lateMarkEnabled")}
+      onChange={(v) => stage({ lateMarkEnabled: v })}
+    >
+      <StagedNumber
+        id="att-late-mark-threshold"
+        label="Late punch-ins per proposal (in one calendar month)"
+        hint={`Between ${LATE_MARK_THRESHOLD.min} and ${LATE_MARK_THRESHOLD.max}. The month is each person's own calendar month.`}
+        value={values.lateMarkThreshold}
+        min={LATE_MARK_THRESHOLD.min}
+        max={LATE_MARK_THRESHOLD.max}
+        disabled={disabled}
+        onChange={(v) => stage({ lateMarkThreshold: v })}
+      />
+      <StagedSelect
+        id="att-late-mark-days"
+        label="Days proposed each time"
+        value={String(days)}
+        options={LATE_MARK_DEDUCTION_DAYS.map((d): [string, string] => [String(d), d === 1 ? "1 day" : "Half a day"])}
+        disabled={disabled}
+        onChange={stageDays}
+      />
+      <StagedToggle
+        id="att-late-mark-repeat"
+        label="Repeat within the month"
+        hint={`On: every further ${values.lateMarkThreshold} late punch-ins in the same month is another proposal. Off: at most one proposal per person per month.`}
+        checked={values.lateMarkRepeat}
+        disabled={disabled}
+        changed={changed("lateMarkRepeat")}
+        onChange={(v) => stage({ lateMarkRepeat: v })}
+      />
+      <StagedSelect
+        id="att-late-mark-type"
+        label="Deduct from"
+        hint={
+          leaveEntitled
+            ? "Only as far as the person's balance covers it, in half days. The rest, or all of it with no leave type, is recorded as unpaid days for payroll; no balance goes below zero."
+            : "Leave is not in this plan, so a confirmed deduction is recorded as unpaid days for payroll."
+        }
+        value={values.lateMarkLeaveTypeId ?? NO_LEAVE_TYPE}
+        options={leaveEntitled ? typeOptions : [typeOptions[0]]}
+        disabled={disabled || !leaveEntitled}
+        onChange={(v) => stage({ lateMarkLeaveTypeId: v === NO_LEAVE_TYPE ? null : v })}
+      />
+    </StagedToggle>
+  );
+}
+
+type BandKey = "Review" | "Concern" | "Serious";
+const BANDS: ReadonlyArray<{ key: BandKey; ordinal: string }> = [
+  { key: "Review", ordinal: "First" },
+  { key: "Concern", ordinal: "Second" },
+  { key: "Serious", ordinal: "Third" }
+];
+
+/**
+ * Absence insights (7.x, api absence-score.service.ts and leave-coverage.service.ts): the Bradford
+ * factor, the weekend/holiday pattern and the coverage warning. Each is OFF by default and only ever
+ * shown to the person's manager and admins (the score also to the person, if allowed). Informational:
+ * nothing is blocked or deducted.
+ */
+function AbsenceInsightFields({
+  values,
+  saved,
+  disabled,
+  changed,
+  stage
+}: Readonly<{ values: AttendanceSettings; saved: AttendanceSettings; disabled: boolean; changed: (k: keyof AttendanceSettings) => boolean; stage: (d: Partial<AttendanceSettings>) => void }>) {
+  const problem = absenceSettingsProblem(values);
+  const thresholdRange = `Between ${BRADFORD_THRESHOLD.min} and ${BRADFORD_THRESHOLD.max.toLocaleString("en-GB")}.`;
+  return (
+    <div className="grid min-w-0 gap-4">
+      <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs leading-5 text-muted-foreground" role="note">
+        These figures are a prompt for a conversation, not a decision. They only count the leave types you mark &ldquo;Counts toward absence score&rdquo; (Leave types), plus
+        unapproved absences if you allow it. Leave linked to disability, pregnancy or another protected reason should never count: leave those types unmarked. Never shown to
+        colleagues, in exports, on profile cards or in celebrations.
+      </p>
+      <StagedToggle
+        id="att-bradford"
+        label="Absence score (Bradford factor)"
+        hint="Off by default. Over the last 52 weeks: separate absences × separate absences × total days. Weekends, holidays and days off do not split an absence. Shown to admins for everyone and to managers for their team (person card, Team Insights). When switched on, people already over a band are not announced; only later crossings are."
+        checked={values.bradfordEnabled}
+        disabled={disabled}
+        changed={changed("bradfordEnabled")}
+        onChange={(v) => stage({ bradfordEnabled: v })}
+      >
+        <StagedToggle
+          id="att-bradford-unapproved"
+          label="Count unapproved absences"
+          hint="On by default. A working day with no punch, no leave, no pending request or correction and no logged time counts, from the person's first punch on. Needs attendance tracking."
+          checked={values.bradfordCountUnapproved}
+          disabled={disabled}
+          changed={changed("bradfordCountUnapproved")}
+          onChange={(v) => stage({ bradfordCountUnapproved: v })}
+        />
+        <StagedToggle
+          id="att-bradford-self"
+          label="Let people see their own score"
+          hint="Off by default. On: each person sees their own score and band on My attendance. Never anyone else's."
+          checked={values.bradfordVisibleToEmployee}
+          disabled={disabled}
+          changed={changed("bradfordVisibleToEmployee")}
+          onChange={(v) => stage({ bradfordVisibleToEmployee: v })}
+        />
+        {BANDS.map((b) => {
+          const tKey = `bradford${b.key}Threshold` as const;
+          const lKey = `bradford${b.key}Label` as const;
+          return (
+            <div key={b.key} className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <StagedNumber
+                id={`att-bradford-${b.key.toLowerCase()}-from`}
+                label={`${b.ordinal} band from (score)`}
+                hint={thresholdRange}
+                value={values[tKey]}
+                min={BRADFORD_THRESHOLD.min}
+                max={BRADFORD_THRESHOLD.max}
+                disabled={disabled}
+                onChange={(v) => stage({ [tKey]: v })}
+              />
+              <div className="grid min-w-0 content-start gap-1.5">
+                <Label htmlFor={`att-bradford-${b.key.toLowerCase()}-label`}>{`${b.ordinal} band name`}</Label>
+                <Input
+                  id={`att-bradford-${b.key.toLowerCase()}-label`}
+                  maxLength={40}
+                  disabled={disabled}
+                  value={values[lKey]}
+                  placeholder={b.key}
+                  onChange={(e) => stage({ [lKey]: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">Plain text, up to 40 characters.</p>
+              </div>
+            </div>
+          );
+        })}
+      </StagedToggle>
+      <StagedToggle
+        id="att-absence-pattern"
+        label="Absence pattern around weekends and holidays"
+        hint="Off by default. Flags a person when most of their counted absences fall on the first or last working day of their week, or next to a holiday or approved leave. Same visibility as the score: admins, the person's manager, and the person only if they may see their own score."
+        checked={values.absencePatternEnabled}
+        disabled={disabled}
+        changed={changed("absencePatternEnabled")}
+        onChange={(v) => stage({ absencePatternEnabled: v })}
+      >
+        <StagedNumber
+          id="att-absence-pattern-window"
+          label="Look back (days)"
+          hint={`Between ${ABSENCE_PATTERN_WINDOW_DAYS.min} and ${ABSENCE_PATTERN_WINDOW_DAYS.max}.`}
+          value={values.absencePatternWindowDays}
+          min={ABSENCE_PATTERN_WINDOW_DAYS.min}
+          max={ABSENCE_PATTERN_WINDOW_DAYS.max}
+          disabled={disabled}
+          onChange={(v) => stage({ absencePatternWindowDays: v })}
+        />
+        <StagedNumber
+          id="att-absence-pattern-share"
+          label="Share of absences around weekends or holidays (%)"
+          hint={`Between ${ABSENCE_PATTERN_SHARE.min} and ${ABSENCE_PATTERN_SHARE.max}.`}
+          value={values.absencePatternSharePercent}
+          min={ABSENCE_PATTERN_SHARE.min}
+          max={ABSENCE_PATTERN_SHARE.max}
+          disabled={disabled}
+          onChange={(v) => stage({ absencePatternSharePercent: v })}
+        />
+        <StagedNumber
+          id="att-absence-pattern-min"
+          label="At least this many such days"
+          hint={`Between ${ABSENCE_PATTERN_MIN_DAYS.min} and ${ABSENCE_PATTERN_MIN_DAYS.max}. Fewer is never flagged, whatever the share.`}
+          value={values.absencePatternMinDays}
+          min={ABSENCE_PATTERN_MIN_DAYS.min}
+          max={ABSENCE_PATTERN_MIN_DAYS.max}
+          disabled={disabled}
+          onChange={(v) => stage({ absencePatternMinDays: v })}
+        />
+      </StagedToggle>
+      <StagedToggle
+        id="att-coverage"
+        label="Coverage warning for leave requests"
+        hint="Off by default. Warns when a request would leave too many of a department or team off on the same day. Approvers see the names of people in their own team; the person applying only sees counts. A warning only: nothing is blocked."
+        checked={values.coverageWarningEnabled}
+        disabled={disabled}
+        changed={changed("coverageWarningEnabled")}
+        onChange={(v) => stage({ coverageWarningEnabled: v })}
+      >
+        <StagedSelect
+          id="att-coverage-group"
+          label="Group people by"
+          value={values.coverageGroupBy}
+          options={[
+            ["DEPARTMENT", "Department"],
+            ["MANAGER", "Manager's team"]
+          ]}
+          disabled={disabled}
+          onChange={(v) => stage({ coverageGroupBy: v as AttendanceSettings["coverageGroupBy"] })}
+        />
+        <StagedToggle
+          id="att-coverage-percent-on"
+          label="Warn above a share of the group"
+          hint="More than this share of the group off on one day."
+          checked={values.coverageThresholdPercent != null}
+          disabled={disabled}
+          changed={changed("coverageThresholdPercent")}
+          onChange={(v) => stage({ coverageThresholdPercent: v ? (saved.coverageThresholdPercent ?? 30) : null })}
+        >
+          <StagedNumber
+            id="att-coverage-percent"
+            label="Share of the group (%)"
+            hint={`Between ${COVERAGE_PERCENT.min} and ${COVERAGE_PERCENT.max}.`}
+            value={values.coverageThresholdPercent ?? 30}
+            min={COVERAGE_PERCENT.min}
+            max={COVERAGE_PERCENT.max}
+            disabled={disabled}
+            onChange={(v) => stage({ coverageThresholdPercent: v })}
+          />
+        </StagedToggle>
+        <StagedToggle
+          id="att-coverage-people-on"
+          label="Warn above a number of people"
+          hint="More than this many people of the group off on one day."
+          checked={values.coverageThresholdPeople != null}
+          disabled={disabled}
+          changed={changed("coverageThresholdPeople")}
+          onChange={(v) => stage({ coverageThresholdPeople: v ? (saved.coverageThresholdPeople ?? 3) : null })}
+        >
+          <StagedNumber
+            id="att-coverage-people"
+            label="People off"
+            hint={`Between ${COVERAGE_PEOPLE.min} and ${COVERAGE_PEOPLE.max}.`}
+            value={values.coverageThresholdPeople ?? 3}
+            min={COVERAGE_PEOPLE.min}
+            max={COVERAGE_PEOPLE.max}
+            disabled={disabled}
+            onChange={(v) => stage({ coverageThresholdPeople: v })}
+          />
+        </StagedToggle>
+        <StagedNumber
+          id="att-coverage-min-group"
+          label="Smallest group to warn about"
+          hint={`Between ${COVERAGE_MIN_GROUP.min} and ${COVERAGE_MIN_GROUP.max}. Smaller groups get no warning, so a count never points at one person.`}
+          value={values.coverageMinGroupSize}
+          min={COVERAGE_MIN_GROUP.min}
+          max={COVERAGE_MIN_GROUP.max}
+          disabled={disabled}
+          onChange={(v) => stage({ coverageMinGroupSize: v })}
+        />
+      </StagedToggle>
+      <StagedToggle
+        id="att-ai-weekly-summary"
+        label="Weekly team summary for managers"
+        hint="Off by default. Every Monday at 08:00 in their own timezone, each manager gets a short summary of last week for their direct reports, at the top of Team insights. With workspace AI on and budget left, AI writes it from the team's figures (people are sent as P1, P2, never by name); otherwise a fixed template does. Admins get their own team's summary only."
+        checked={values.aiAttendanceSummaryEnabled}
+        disabled={disabled}
+        changed={changed("aiAttendanceSummaryEnabled")}
+        onChange={(v) => stage({ aiAttendanceSummaryEnabled: v })}
+      />
+      <StagedToggle
+        id="att-anomaly-alerts"
+        label="Anomaly alerts"
+        hint="Off by default. Tells a person's manager and the admins when something changes against that person's own recent history: a punch far from their usual place (only while location capture is on), punch-in time moving a lot, several unexplained days after none, or punching in a new way. At most once per person and kind every 14 days, never to the person. When switched on, what already looks different is recorded silently; only later changes are announced."
+        checked={values.attendanceAnomalyAlertsEnabled}
+        disabled={disabled}
+        changed={changed("attendanceAnomalyAlertsEnabled")}
+        onChange={(v) => stage({ attendanceAnomalyAlertsEnabled: v })}
+      >
+        <StagedNumber
+          id="att-anomaly-km"
+          label="Distance from the usual place (km)"
+          hint={`Between ${ANOMALY_LOCATION_KM.min} and ${ANOMALY_LOCATION_KM.max}. Compared with the middle of the person's own punches over 30 days.`}
+          value={values.anomalyLocationKm}
+          min={ANOMALY_LOCATION_KM.min}
+          max={ANOMALY_LOCATION_KM.max}
+          disabled={disabled}
+          onChange={(v) => stage({ anomalyLocationKm: v })}
+        />
+        <StagedNumber
+          id="att-anomaly-shift"
+          label="Punch-in time change (minutes)"
+          hint={`Between ${ANOMALY_PUNCH_SHIFT_MINUTES.min} and ${ANOMALY_PUNCH_SHIFT_MINUTES.max}. Last week's average against the 4 weeks before.`}
+          value={values.anomalyPunchShiftMinutes}
+          min={ANOMALY_PUNCH_SHIFT_MINUTES.min}
+          max={ANOMALY_PUNCH_SHIFT_MINUTES.max}
+          disabled={disabled}
+          onChange={(v) => stage({ anomalyPunchShiftMinutes: v })}
+        />
+      </StagedToggle>
+      {problem && (
+        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function StreetMapFields({
+  values,
+  disabled,
+  changed,
+  stage
+}: Readonly<{ values: AttendanceSettings; disabled: boolean; changed: (k: keyof AttendanceSettings) => boolean; stage: (d: Partial<AttendanceSettings>) => void }>) {
+  const urlProblem = values.streetMapTileUrl ? tileUrlProblem(values.streetMapTileUrl) : null;
+  return (
+    <div className="grid min-w-0 gap-3 rounded-lg border border-border p-3">
+      <StagedToggle
+        id="att-street-map"
+        label="Show punch locations on a street map (loads map images from OpenStreetMap)"
+        hint="Off by default: Attendance → Team → Map is then a drawing made in the browser, with no request to any map server. On, super admins (the only people who see exact punch positions) can switch to a street map; each view asks the tile server for images of the area around your sites. Your web server must also allow the tile host (CSP_IMG_SRC)."
+        checked={values.streetMapEnabled}
+        disabled={disabled}
+        changed={changed("streetMapEnabled")}
+        onChange={(v) => stage({ streetMapEnabled: v })}
+      />
+      {values.streetMapEnabled && (
+        <>
+          <div className="grid min-w-0 gap-1.5">
+            <Label htmlFor="att-tile-url">Tile URL (optional)</Label>
+            <Input
+              id="att-tile-url"
+              maxLength={300}
+              disabled={disabled}
+              value={values.streetMapTileUrl ?? ""}
+              placeholder={DEFAULT_TILE_URL}
+              aria-invalid={Boolean(urlProblem)}
+              aria-describedby="att-tile-url-hint"
+              onChange={(e) => stage({ streetMapTileUrl: e.target.value.trim() === "" ? null : e.target.value.trim() })}
+            />
+            <p id="att-tile-url-hint" className={cn("text-xs", urlProblem ? "text-destructive" : "text-muted-foreground")}>
+              {urlProblem ?? "Empty uses OpenStreetMap. https only, with {z}, {x} and {y}; no user name, password, key or token in the URL."}
+            </p>
+          </div>
+          <div className="grid min-w-0 gap-1.5">
+            <Label htmlFor="att-tile-attr">Map attribution (optional)</Label>
+            <Input
+              id="att-tile-attr"
+              maxLength={200}
+              disabled={disabled}
+              value={values.streetMapAttribution ?? ""}
+              placeholder={DEFAULT_ATTRIBUTION}
+              onChange={(e) => stage({ streetMapAttribution: e.target.value.trim() === "" ? null : e.target.value })}
+            />
+            <p className="text-xs text-muted-foreground">Plain text shown in the map corner. Tile providers require it; empty uses the OpenStreetMap credit.</p>
+          </div>
+        </>
       )}
     </div>
   );

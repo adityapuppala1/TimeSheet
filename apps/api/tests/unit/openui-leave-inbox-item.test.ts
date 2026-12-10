@@ -110,7 +110,7 @@ describe("GET /leave/inbox/:id: only a request I could decide", () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id, status: "PENDING", days: 3, balanceAfter: 9, leaveType: { code: "PL" }, user: { id: "emp" } });
     expect(Object.keys(res.body).sort()).toEqual(
-      ["balanceAfter", "days", "endDate", "endHalf", "id", "leaveType", "startDate", "startHalf", "status", "user"].sort()
+      ["balanceAfter", "days", "endDate", "endHalf", "id", "leaveType", "punchDays", "startDate", "startHalf", "status", "user"].sort()
     );
     expect(JSON.stringify(res.body)).not.toMatch(/Surgery|medical\.pdf|uploads/);
   });

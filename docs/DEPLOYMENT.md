@@ -1015,6 +1015,14 @@ on a CDN or a different hostname from the API — must set it to the same origin
 `VITE_API_URL`, e.g. `CSP_CONNECT_SRC="https://api.example.com"`, or the browser will block every
 API call.
 
+`img-src` is templated as `${CSP_IMG_SRC}`, also empty by default. It exists for one opt-in feature:
+the street map on **Attendance → Team → Map** (Settings → Attendance & Leave → Work sites → "Show
+punch locations on a street map"). With that setting off — the default — the map is an offline
+drawing and the browser makes no external request. If you switch it on, add the tile host to
+`img-src` only, e.g. `CSP_IMG_SRC="https://tile.openstreetmap.org"` (or your own tile server's
+origin, `https://*.example.com` for a `{s}` subdomain template). Nothing else needs to change: the
+tiles are plain images, so `connect-src` and `script-src` stay as they are.
+
 There is deliberately **no `upgrade-insecure-requests`** and no HSTS in nginx: this repo supports
 plain-http LAN deployments on purpose (`APP_BASE_URL="auto"`), and both would break them. HSTS
 belongs on the TLS terminator and is set in `deploy/caddy/Caddyfile.domain`, the only file here
@@ -1227,6 +1235,7 @@ migration reaches organizations beyond the default one only through the fan-out
 
 | Version | What to do | Detail |
 |---|---|---|
+| **7.5.0** | **Usual update; 14 additive, guarded tenant migrations run on boot** (fan out as usual; a tenant in GRACE status is skipped by design). Every new feature is off until a super admin switches it on, but the 15 new alert **email** toggles default **on**, and the weekly unexplained-days digest (already on) now also emails managers on Monday, so check Workspace Settings → Email channels first if you do not want that. Stored email templates now escape every variable (a security fix; a template that relied on raw HTML in a variable needs the markup moved into the template). Managers see only coarse punch distances on the map; coordinates are super admin only. Optional **`CSP_IMG_SRC`** for the opt-in street map: set it on the web container (compose passes it through, Helm: `web.cspImgSrc`); leave it empty otherwise. | CHANGELOG 7.5.0; [security headers](#browser-security-headers) |
 | **7.1.0** | **Nothing to run beyond the usual update** (two additive tenant migrations: the `openUiEnabled` AI setting and nullable `openUi` metrics columns; fan out as usual). Nothing switches on: "Rich Ask AI layouts (beta)" stays off until a super admin enables it under AI settings. Set **`OPENUI_TELEMETRY_DISABLED=1`** in the API's environment so the OpenUI library sends no install telemetry to its vendor; the compose files and the Helm chart already default it to `1`, so only manual deployments need to add it. | CHANGELOG 7.1.0; Help → "Rich Ask AI layouts" |
 | **7.0.0** | **Nothing to run beyond the usual update** (one additive tenant migration and one control-plane migration for the plan entitlements; fan out as usual). Nothing switches on: Attendance and Leave stay off until a super admin enables them. A major because, once enabled, the Home dashboard's gap counts, team ratios and Plan hours stop counting leave and holiday days — expect lower Plan hours for people on leave, not a fault. | CHANGELOG 7.0.0 |
 | **6.3.0** | **Nothing to run for Compose, Helm or the update scripts.** Prisma 7: connection URLs moved out of the schema files into `apps/api/prisma.config.ts` (re-exported by the repo-root `prisma.config.ts`), which picks `CONTROL_DATABASE_URL` or `DATABASE_URL` from the `--schema` a command passes — every documented command works unchanged, and both files ship in the API image. **Manual installs** need Node **20.19+ / 22.12+ / 24** (Prisma 7's floor) and must keep running Prisma commands with `--schema=…` or the `npm run db:*` scripts; `prisma db execute --url` no longer exists. Four additive migrations (two-factor sign-in, the reporter-email setting, close-without-fix moves for existing Default workflows, and the workspace two-factor policy in the control plane); fan out as usual. Nothing switches on: two-factor stays optional until a super admin turns on **Require two-factor sign-in**, and reporter emails stay off. | CHANGELOG 6.3.0 |

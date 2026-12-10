@@ -13,11 +13,15 @@ import type { ColumnDef } from "@tanstack/react-table";
 import {
   AlertTriangle,
   Archive,
+  Briefcase,
+  Cake,
+  CalendarDays,
+  Plug,
+  UserRound,
   ArchiveRestore,
   Check,
   Clock,
   DollarSign,
-  ChevronUp,
   Download,
   Eye,
   EyeOff,
@@ -147,45 +151,17 @@ import { ProjectMark } from "../components/ProjectMark";
 import { IDENTITY_COLORS } from "../lib/identity-colors";
 import { cn } from "../lib/utils";
 import { exportStamp, saveBlob } from "../lib/download";
+import { userCsvColumns, userCsvDateProblem, userCsvHeaderKey, userCsvSample } from "../lib/user-csv";
+import { ProfileCard, ProfileCardBadge } from "../components/ProfileCard";
+import { FormField, FormSection, PersonFormDialogContent } from "../components/PersonFormDialog";
+import { useLeaveEnabled } from "../components/attendance/use-leave";
 import { runInBackground } from "../lib/run-in-background";
 import { assignableRoles, eligibleManagers as activeManagers, rowActionLocks, usersTabFrom } from "../utils/user-admin";
 
 const roles = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"];
 
-const BULK_USER_COLUMNS: Array<{
-  key: "name" | "email" | "role" | "managerEmail" | "designation" | "githubUsername" | "password";
-  label: string;
-  required?: boolean;
-}> = [
-  { key: "name", label: "Name", required: true },
-  { key: "email", label: "Email", required: true },
-  { key: "role", label: "Role", required: true },
-  { key: "managerEmail", label: "Manager email" },
-  { key: "designation", label: "Designation" },
-  { key: "githubUsername", label: "GitHub username" },
-  { key: "password", label: "Password" }
-];
-
-const BULK_USER_SAMPLE_CSV = `# TimeSphere bulk user upload — instructions
-# 1. Keep the header row exactly as-is: name,email,role,managerEmail,designation,githubUsername,password
-# 2. role must be one of: SUPER_ADMIN, ADMIN, MANAGER, TEAM_LEAD, EMPLOYEE
-# 3. managerEmail is optional — leave blank for no manager. It can reference someone
-#    ELSE in this same file (e.g. a manager and their reports uploaded together) —
-#    upload order inside the file does not matter.
-# 4. designation is optional free text (e.g. "Senior Backend Engineer") — it's just a
-#    display label shown alongside the person's name; it has no effect on permissions.
-# 5. githubUsername is optional (no leading @) — lets security-ingestion's CODEOWNERS/
-#    last-committer auto-assignment (Workspace Settings → Security & DevOps) resolve a
-#    finding back to this person.
-# 6. password is optional — leave blank to auto-generate a random one (the user resets
-#    it via the "Forgot password" flow, or an admin uses "Reset password" afterward).
-# 7. Delete these instruction lines (or leave them — lines starting with # are ignored)
-#    and replace the example rows below with your own data, then upload.
-name,email,role,managerEmail,designation,githubUsername,password
-Priya Sharma,priya.sharma@example.com,MANAGER,,Engineering Manager,priyasharma,
-Rahul Verma,rahul.verma@example.com,EMPLOYEE,priya.sharma@example.com,Backend Engineer,rahulverma,
-Ananya Iyer,ananya.iyer@example.com,EMPLOYEE,priya.sharma@example.com,Frontend Engineer,ananyaiyer,
-`;
+/* The user CSV's columns, sample sheet and header aliases live in lib/user-csv.ts (and the server's
+   own copy in services/user-csv.service.ts): the export's headers upload again unchanged. */
 
 const BULK_PROJECT_COLUMNS: Array<{ key: "projectCode" | "projectName" | "moduleName" | "submoduleName"; label: string; required?: boolean }> = [
   { key: "projectCode", label: "Project code", required: true },
@@ -410,6 +386,7 @@ function UsersPeopleTab() {
     password: "",
     managerId: "none",
     designation: "",
+    department: "",
     githubUsername: "",
     faceVerificationRequired: false
   });
@@ -428,6 +405,7 @@ function UsersPeopleTab() {
   const [bulkGenerated, setBulkGenerated] = useState<Array<{ id: string; name: string; email: string; password: string }> | null>(null);
   const [pendingLogout, setPendingLogout] = useState<{ id: string; name: string } | null>(null);
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
+  const [bulkUpdateExisting, setBulkUpdateExisting] = useState(false);
 
   // Deliberately NOT derived from the table's current page. "Who can I assign as a manager" is a
   // picker question, and answering it from page 3 of a filtered table would silently omit most of
@@ -454,7 +432,7 @@ function UsersPeopleTab() {
           duration: 10_000
         });
       }
-      setDraft({ name: "", email: "", role: "EMPLOYEE", password: "", managerId: "none", designation: "", githubUsername: "", faceVerificationRequired: false });
+      setDraft({ name: "", email: "", role: "EMPLOYEE", password: "", managerId: "none", designation: "", department: "", githubUsername: "", faceVerificationRequired: false });
       setCreateExtraRoles([]);
       runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
     },
@@ -538,9 +516,10 @@ function UsersPeopleTab() {
       password: draft.password.trim() || undefined,
       managerId: draft.managerId === "none" ? null : draft.managerId,
       designation: draft.designation.trim() || null,
+      department: draft.department.trim() || null,
       faceVerificationRequired: draft.faceVerificationRequired,
       githubUsername: draft.githubUsername.trim() || null
-    });
+    }, { onSuccess: () => setInviteOpen(false) });
   }
 
   const allOnPageSelected = rows.length > 0 && rows.every((r: any) => selected.has(r.id));
@@ -582,19 +561,26 @@ function UsersPeopleTab() {
         id: "person",
         accessorFn: (row: any) => row.name,
         header: "Person",
+        // The name and photo open the person's profile dialog (the same one as Actions → Edit
+        // details; read-only where the viewer may not change the account).
         cell: ({ row }) => {
           const avatarSrc = fileUrl(row.original.avatarUrl);
           return (
-            <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(row.original)}
+              className="focus-ring group flex min-w-0 max-w-full items-center gap-2 rounded-md text-left"
+            >
               <Avatar className="h-7 w-7">
-                {avatarSrc ? <AvatarImage src={avatarSrc} alt={row.original.name} /> : null}
+                {avatarSrc ? <AvatarImage src={avatarSrc} alt="" /> : null}
                 <AvatarFallback>{initialsFor(row.original.name)}</AvatarFallback>
               </Avatar>
-              <div className="min-w-0">
-                <p className="truncate font-medium">{row.original.name}</p>
-                {row.original.designation && <p className="truncate text-xs text-muted-foreground">{row.original.designation}</p>}
-              </div>
-            </div>
+              <span className="grid min-w-0">
+                <span className="truncate font-medium underline-offset-2 group-hover:text-primary group-hover:underline">{row.original.name}</span>
+                {row.original.designation && <span className="truncate text-xs text-muted-foreground">{row.original.designation}</span>}
+                <span className="sr-only">, open profile</span>
+              </span>
+            </button>
           );
         }
       },
@@ -737,126 +723,151 @@ function UsersPeopleTab() {
       {/* Collapsed by default. This page's JOB is managing the people who are already here; adding
           one is an action taken occasionally, and a hundred lines of form above the table pushed
           the actual subject below the fold on every visit. */}
+      {/* Adding someone is occasional, so the card stays one line and the form opens in the same
+          large, sectioned dialog as editing someone (components/PersonFormDialog.tsx). */}
       <Card data-tour="invite-user">
         <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
           <div className="min-w-0">
             <CardTitle>Invite a teammate</CardTitle>
-            <CardDescription>
-              {inviteOpen
-                ? "Leave the password blank and a random one-time password is generated and shown to you once. Either way the person is prompted to choose their own at first sign-in."
-                : "Add one person, or upload a list."}
-            </CardDescription>
+            <CardDescription>Add one person, or upload a list.</CardDescription>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => setBulkUploadOpen(true)}>
               <UploadCloud className="h-3.5 w-3.5" />Bulk upload
             </Button>
-            <Button
-              type="button"
-              variant={inviteOpen ? "ghost" : "default"}
-              size="sm"
-              onClick={() => setInviteOpen((open) => !open)}
-              aria-expanded={inviteOpen}
-              data-invite-toggle
-            >
-              {inviteOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-              {inviteOpen ? "Close" : "Invite someone"}
+            <Button type="button" size="sm" onClick={() => setInviteOpen(true)} aria-haspopup="dialog" data-invite-toggle>
+              <Plus className="h-3.5 w-3.5" />
+              Invite someone
             </Button>
           </div>
         </CardHeader>
-        {inviteOpen && (
-        <CardContent className="motion-safe:animate-fade-in">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
-            <FieldShell label="Full name">
-              <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Aanya Sharma" />
-            </FieldShell>
-            <FieldShell label="Email">
-              <Input value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} placeholder="aanya@company.com" />
-            </FieldShell>
-            <FieldShell label="Role">
-              <Select value={draft.role} onValueChange={(value) => setDraft({ ...draft, role: value })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {pickableRoles.map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </FieldShell>
-            <FieldShell label="Manager">
-              <Select value={draft.managerId} onValueChange={(value) => setDraft({ ...draft, managerId: value })}>
-                <SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No manager</SelectItem>
-                  {eligibleManagers.map((manager: any) => (
-                    <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FieldShell>
-            <FieldShell label="Designation">
-              <Input
-                value={draft.designation}
-                onChange={(e) => setDraft({ ...draft, designation: e.target.value })}
-                placeholder="e.g. Senior Backend Engineer"
-              />
-            </FieldShell>
-            <FieldShell label="GitHub username">
-              <Input
-                value={draft.githubUsername}
-                onChange={(e) => setDraft({ ...draft, githubUsername: e.target.value })}
-                placeholder="e.g. octocat (no @)"
-              />
-            </FieldShell>
-            <FieldShell label="Require face verification">
-              <div className="flex h-10 items-center gap-2">
-                <Switch
-                  checked={draft.faceVerificationRequired}
-                  onCheckedChange={(v) => setDraft({ ...draft, faceVerificationRequired: v })}
-                />
-                <span className="text-xs text-muted-foreground">
-                  Only while enabled workspace-wide
-                </span>
-              </div>
-            </FieldShell>
-            <FieldShell label="Temporary password">
-              <Input
-                type="password"
-                autoComplete="new-password"
-                value={draft.password}
-                onChange={(e) => setDraft({ ...draft, password: e.target.value })}
-                placeholder="Leave blank to generate"
-              />
-            </FieldShell>
-            <div className="flex items-end">
-              <Button className="w-full" onClick={handleCreate} disabled={!draft.name || !draft.email || create.isPending}>
-                <Plus />Create user
-              </Button>
-            </div>
-          </div>
-          {viewerIsSuperAdmin && (
-            <div className="mt-3 grid gap-1.5 border-t border-border pt-3">
-              <Label className="text-xs text-muted-foreground">
-                Also grant (optional) — this account can switch between every role checked here
-              </Label>
-              <div className="flex flex-wrap gap-4">
-                {roles
-                  .filter((role) => role !== draft.role)
-                  .map((role) => (
-                    <label key={role} className="flex items-center gap-1.5 text-sm">
-                      <Checkbox
-                        checked={createExtraRoles.includes(role)}
-                        onCheckedChange={(v) =>
-                          setCreateExtraRoles((prev) => (v ? [...prev, role] : prev.filter((r) => r !== role)))
-                        }
-                      />
-                      {role.replace("_", " ")}
-                    </label>
-                  ))}
-              </div>
-            </div>
-          )}
-        </CardContent>
-        )}
       </Card>
+
+      <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+        {inviteOpen && (
+          <PersonFormDialogContent
+            title="Invite a teammate"
+            description="Leave the password blank and a random one-time password is generated and shown to you once. Either way the person is prompted to choose their own at first sign-in."
+            aside={
+              <ProfileCard
+                as="div"
+                lift={false}
+                name={draft.name.trim() || "New teammate"}
+                designation={draft.designation.trim() || null}
+                department={draft.department.trim() || null}
+                githubUsername={draft.githubUsername}
+                accent="anniversary"
+                badges={<ProfileCardBadge icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>{draft.role.replace("_", " ")}</ProfileCardBadge>}
+              />
+            }
+            asideLabel="Preview"
+            footer={
+              <>
+                <Button variant="outline" onClick={() => setInviteOpen(false)}>Cancel</Button>
+                <Button onClick={handleCreate} disabled={!draft.name || !draft.email || create.isPending}>
+                  {create.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                  Create user
+                </Button>
+              </>
+            }
+          >
+            <FormSection icon={UserRound} title="Identity">
+              <FormField label="Full name" htmlFor="invite-name" wide>
+                <Input id="invite-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Aanya Sharma" />
+              </FormField>
+            </FormSection>
+
+            <FormSection icon={Briefcase} title="Work">
+              <FormField label="Designation" htmlFor="invite-designation">
+                <Input
+                  id="invite-designation"
+                  value={draft.designation}
+                  onChange={(e) => setDraft({ ...draft, designation: e.target.value })}
+                  placeholder="e.g. Senior Backend Engineer"
+                />
+              </FormField>
+              <FormField label="Department" htmlFor="invite-department">
+                <Input
+                  id="invite-department"
+                  value={draft.department}
+                  maxLength={80}
+                  onChange={(e) => setDraft({ ...draft, department: e.target.value })}
+                  placeholder="e.g. Engineering"
+                />
+              </FormField>
+              <FormField label="Manager" htmlFor="invite-manager">
+                <Select value={draft.managerId} onValueChange={(value) => setDraft({ ...draft, managerId: value })}>
+                  <SelectTrigger id="invite-manager"><SelectValue placeholder="Optional" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No manager</SelectItem>
+                    {eligibleManagers.map((manager: any) => (
+                      <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+            </FormSection>
+
+            <FormSection icon={ShieldCheck} title="Access" description="Their role, how they first sign in, and identity checks.">
+              <FormField label="Role" htmlFor="invite-role">
+                <Select value={draft.role} onValueChange={(value) => setDraft({ ...draft, role: value })}>
+                  <SelectTrigger id="invite-role"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {pickableRoles.map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <FormField label="Temporary password" htmlFor="invite-password" hint="Leave blank to generate a one-time password.">
+                <Input
+                  id="invite-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={draft.password}
+                  onChange={(e) => setDraft({ ...draft, password: e.target.value })}
+                  placeholder="Leave blank to generate"
+                />
+              </FormField>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/30 p-3 sm:col-span-2">
+                <div className="space-y-0.5">
+                  <Label htmlFor="invite-face">Require face verification</Label>
+                  <p className="text-xs text-muted-foreground">Only while enabled workspace-wide.</p>
+                </div>
+                <Switch id="invite-face" checked={draft.faceVerificationRequired} onCheckedChange={(v) => setDraft({ ...draft, faceVerificationRequired: v })} />
+              </div>
+              {viewerIsSuperAdmin && (
+                <div className="grid gap-1.5 sm:col-span-2">
+                  <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
+                  <div className="flex flex-wrap gap-4">
+                    {roles
+                      .filter((role) => role !== draft.role)
+                      .map((role) => (
+                        <label key={role} className="flex items-center gap-1.5 text-sm">
+                          <Checkbox
+                            checked={createExtraRoles.includes(role)}
+                            onCheckedChange={(v) => setCreateExtraRoles((prev) => (v ? [...prev, role] : prev.filter((r) => r !== role)))}
+                          />
+                          {role.replace("_", " ")}
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </FormSection>
+
+            <FormSection icon={Mail} title="Contact">
+              <FormField label="Email" htmlFor="invite-email">
+                <Input id="invite-email" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} placeholder="aanya@company.com" />
+              </FormField>
+            </FormSection>
+
+            <FormSection icon={Plug} title="Integrations">
+              <FormField label="GitHub username" htmlFor="invite-github">
+                <Input id="invite-github" value={draft.githubUsername} onChange={(e) => setDraft({ ...draft, githubUsername: e.target.value })} placeholder="e.g. octocat (no @)" />
+              </FormField>
+            </FormSection>
+          </PersonFormDialogContent>
+        )}
+      </Dialog>
 
       <Card>
         <CardContent className="grid gap-3 p-4">
@@ -922,35 +933,38 @@ function UsersPeopleTab() {
         }}
       />
 
-      <CsvBulkUploadDialog
+      <CsvBulkUploadDialog<Record<string, string>>
         open={bulkUploadOpen}
         onOpenChange={setBulkUploadOpen}
         title="Bulk upload users"
-        description="Upload a CSV to create many users at once, with manager mapping resolved by email — no need to create managers first."
-        columns={BULK_USER_COLUMNS}
-        sampleCsv={BULK_USER_SAMPLE_CSV}
+        description="Upload a CSV to create many users at once, with manager mapping resolved by email — no need to create managers first. A file exported from this table uploads as it is."
+        columns={userCsvColumns(viewerRole === "SUPER_ADMIN")}
+        sampleCsv={userCsvSample(viewerRole === "SUPER_ADMIN")}
         sampleFileName="timesphere-users-sample.csv"
+        transformHeader={userCsvHeaderKey}
+        options={
+          <label className="flex items-start gap-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+            <Checkbox checked={bulkUpdateExisting} onCheckedChange={(v) => setBulkUpdateExisting(v === true)} className="mt-0.5" />
+            <span className="grid gap-0.5">
+              <span className="font-medium">Update people who already exist</span>
+              <span className="text-xs text-muted-foreground">
+                Fills in job title, employee ID, phone, employment type, work site, join date, manager, GitHub and face verification
+                {viewerRole === "SUPER_ADMIN" ? ", and the date of birth" : ""} from the file. Empty cells leave a field as it is; name, role,
+                status and password are only changed through Edit.
+              </span>
+            </span>
+          </label>
+        }
         validateRow={(row) => {
           // Same rule the server applies per row: a role this viewer may not grant is refused by
           // name, so an ADMIN's file says "only a super admin…" rather than "invalid role".
-          const role = row.role?.trim();
-          if ((pickableRoles as string[]).includes(role)) return null;
-          if (roles.includes(role)) return `Only a super admin can grant ${role}`;
-          return `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
+          const role = String(row.role ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+          if (!(pickableRoles as string[]).includes(role)) {
+            return roles.includes(role) ? `Only a super admin can grant ${role}` : `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
+          }
+          return userCsvDateProblem(row);
         }}
-        onUpload={(rows) =>
-          userApi.bulkCreate(
-            rows.map((r) => ({
-              name: r.name,
-              email: r.email,
-              role: r.role.trim(),
-              managerEmail: r.managerEmail || undefined,
-              designation: r.designation || undefined,
-              githubUsername: r.githubUsername || undefined,
-              password: r.password || undefined
-            }))
-          )
-        }
+        onUpload={(rows) => userApi.bulkCreate(rows, { updateExisting: bulkUpdateExisting })}
         onUploaded={() => queryClient.invalidateQueries({ queryKey: ["users"] })}
       />
 
@@ -1150,6 +1164,9 @@ function UserEditDialog({
     status: "ACTIVE" as "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION",
     managerId: "none",
     designation: "",
+    department: "",
+    employeeCode: "",
+    phoneNumber: "",
     githubUsername: "",
     faceVerificationRequired: false,
     employmentType: "none",
@@ -1183,6 +1200,9 @@ function UserEditDialog({
         status: user.status,
         managerId: user.managerId ?? "none",
         designation: user.designation ?? "",
+        department: user.department ?? "",
+        employeeCode: user.employeeCode ?? "",
+        phoneNumber: user.phoneNumber ?? "",
         githubUsername: user.githubUsername ?? "",
         faceVerificationRequired: user.faceVerificationRequired ?? false,
         employmentType: user.employmentType ?? "none",
@@ -1197,126 +1217,101 @@ function UserEditDialog({
 
   const eligible = eligibleManagers.filter((m: any) => m.id !== user?.id);
 
+  const viewerId = useAuthStore((s) => s.user?.id);
+  // An ADMIN may open a super admin's profile (from the name in the list) but not change it.
+  const readOnly = user ? rowActionLocks({ id: viewerId, role: viewerRole }, user).edit : false;
+  const leaveOn = useLeaveEnabled();
+  const save = () =>
+    onSubmit({
+      name: form.name.trim(),
+      email: form.email.trim(),
+      role: form.role,
+      // Sent whenever there's an extra role checked NOW, or the account already
+      // held more than one when the dialog opened — the second half matters so
+      // unchecking every extra role (reducing a multi-role account back to one)
+      // actually reaches the server instead of silently being a no-op, since an
+      // empty extraRoles alone can't be told apart from "nothing to change" otherwise.
+      roles:
+        viewerIsSuperAdmin && (extraRoles.length > 0 || (user?.heldRoles.length ?? 0) > 1)
+          ? [form.role, ...extraRoles]
+          : undefined,
+      status: form.status,
+      managerId: form.managerId === "none" ? null : form.managerId,
+      designation: form.designation.trim() || null,
+      // Only when changed: the server checks them by the CSV's rules (a legacy value that predates
+      // those rules must not block saving an unrelated field).
+      ...changedText("department", form.department, user?.department),
+      ...changedText("employeeCode", form.employeeCode, user?.employeeCode),
+      ...changedText("phoneNumber", form.phoneNumber, user?.phoneNumber),
+      githubUsername: form.githubUsername.trim() || null,
+      faceVerificationRequired: form.faceVerificationRequired,
+      employmentType: form.employmentType === "none" ? null : form.employmentType,
+      ...(sites.data ? { siteId: form.siteId === "none" ? null : form.siteId } : {}),
+      ...(celebrationFields.data ? { joinDate: form.joinDate || null } : {}),
+      // Only when it was shown AND changed: an unchanged save must not rewrite a private field.
+      ...(celebrationFields.data && "dateOfBirth" in celebrationFields.data && form.dateOfBirth !== (celebrationFields.data.dateOfBirth ?? "")
+        ? { dateOfBirth: form.dateOfBirth || null }
+        : {})
+    })
+
   return (
     <Dialog open={Boolean(user)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[min(95vw,560px)] max-w-none">
-        {user && (
-          <>
-            <DialogHeader>
-              <DialogTitle>Edit {user.name}</DialogTitle>
-              <DialogDescription>
-                Change details, swap roles, or re-assign their manager. All changes are recorded in the audit log.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="ue-name">Full name</Label>
+      {user && (
+        <PersonFormDialogContent
+          title={readOnly ? user.name : `Edit ${user.name}`}
+          description={
+            readOnly
+              ? "Only a super admin can change a super admin's account, so this is read-only for you."
+              : "Change details, swap roles, or re-assign their manager. All changes are recorded in the audit log."
+          }
+          /* The person first, as a profile card (components/ProfileCard.tsx: the same card the
+             Celebrations page uses). The card shows the SAVED account; the form is what changes it. */
+          aside={<UserProfileCard user={user} />}
+          asideLabel={`${user.name}'s profile`}
+          footer={
+            readOnly ? (
+              <Button variant="outline" onClick={onClose}>Close</Button>
+            ) : (
+              <>
+                <Button variant="outline" onClick={onClose}>Cancel</Button>
+                <Button onClick={save} disabled={!form.name.trim() || !form.email.trim()}>
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                  Save changes
+                </Button>
+              </>
+            )
+          }
+        >
+          {/* A disabled fieldset disables every control inside (inputs, selects, switches,
+              checkboxes) for a viewer who may only look. */}
+          <fieldset disabled={readOnly} className="contents">
+            <FormSection icon={UserRound} title="Identity">
+              <FormField label="Full name" htmlFor="ue-name" wide>
                 <Input id="ue-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="ue-email">Email</Label>
-                <Input id="ue-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1.5">
-                  <Label>Role</Label>
-                  <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {assignableRoles(viewerRole).map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="grid gap-1.5">
-                  <Label>Status</Label>
-                  <Select value={form.status} onValueChange={(value) => setForm({ ...form, status: value as any })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ACTIVE">Active</SelectItem>
-                      <SelectItem value="INACTIVE">Inactive</SelectItem>
-                      <SelectItem value="PENDING_VERIFICATION">Pending verification</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="ue-designation">Designation</Label>
-                  <Input
-                    id="ue-designation"
-                    value={form.designation}
-                    onChange={(e) => setForm({ ...form, designation: e.target.value })}
-                    placeholder="e.g. Senior Backend Engineer"
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="ue-github">GitHub username</Label>
-                  <Input
-                    id="ue-github"
-                    value={form.githubUsername}
-                    onChange={(e) => setForm({ ...form, githubUsername: e.target.value })}
-                    placeholder="e.g. octocat (no @)"
-                  />
-                </div>
-                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-3 sm:col-span-2">
-                  <div className="space-y-0.5 pr-4">
-                    <Label htmlFor="ue-face">Require face verification</Label>
-                    <p className="text-xs text-muted-foreground">
-                      Ask this person to confirm their identity with a camera check when submitting. Only applies while face
-                      verification is enabled in Workspace Settings and set to &ldquo;selected users&rdquo;.
-                    </p>
-                  </div>
-                  <Switch
-                    id="ue-face"
-                    checked={form.faceVerificationRequired}
-                    onCheckedChange={(v) => setForm({ ...form, faceVerificationRequired: v })}
-                  />
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="ue-employment">Employment type</Label>
-                  <Select value={form.employmentType} onValueChange={(value) => setForm({ ...form, employmentType: value })}>
-                    <SelectTrigger id="ue-employment"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Not set</SelectItem>
-                      {EMPLOYMENT_TYPE_OPTIONS.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground">Leave types and holiday calendars can be limited to some employment types.</p>
-                </div>
-                {sites.data && (
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="ue-site">Work site</Label>
-                    <Select value={form.siteId} onValueChange={(value) => setForm({ ...form, siteId: value })}>
-                      <SelectTrigger id="ue-site"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">No site</SelectItem>
-                        {sites.data.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">Picks the site&rsquo;s holiday calendar when they have none of their own.</p>
-                  </div>
-                )}
-              </div>
-              {celebrationFields.data && (
-                <div className="grid gap-1.5 sm:max-w-xs">
-                  <Label htmlFor="ue-join-date">Join date</Label>
-                  <Input id="ue-join-date" type="date" value={form.joinDate} onChange={(e) => setForm({ ...form, joinDate: e.target.value })} />
-                  <p className="text-xs text-muted-foreground">Used for work anniversaries when celebrations are on.</p>
-                </div>
-              )}
-              {celebrationFields.data && "dateOfBirth" in celebrationFields.data && (
-                <div className="grid gap-1.5 sm:max-w-xs">
-                  <Label htmlFor="ue-dob">Birthday</Label>
-                  <Input id="ue-dob" type="date" value={form.dateOfBirth} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
-                  <p className="text-xs text-muted-foreground">Only super admins can see or change this. Colleagues see the day and month on the birthday, never the year.</p>
-                </div>
-              )}
-              <div className="grid gap-1.5">
-                <Label>Reports to</Label>
+              </FormField>
+            </FormSection>
+
+            <FormSection icon={Briefcase} title="Work" description="Job title, reporting line and employment details.">
+              <FormField label="Designation" htmlFor="ue-designation">
+                <Input
+                  id="ue-designation"
+                  value={form.designation}
+                  onChange={(e) => setForm({ ...form, designation: e.target.value })}
+                  placeholder="e.g. Senior Backend Engineer"
+                />
+              </FormField>
+              <FormField label="Department" htmlFor="ue-department">
+                <Input
+                  id="ue-department"
+                  value={form.department}
+                  maxLength={80}
+                  onChange={(e) => setForm({ ...form, department: e.target.value })}
+                  placeholder="e.g. Engineering"
+                />
+              </FormField>
+              <FormField label="Reports to" htmlFor="ue-manager">
                 <Select value={form.managerId} onValueChange={(value) => setForm({ ...form, managerId: value })}>
-                  <SelectTrigger><SelectValue placeholder="No manager" /></SelectTrigger>
+                  <SelectTrigger id="ue-manager"><SelectValue placeholder="No manager" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">No manager</SelectItem>
                     {eligible.map((manager: any) => (
@@ -1326,12 +1321,69 @@ function UserEditDialog({
                     ))}
                   </SelectContent>
                 </Select>
+              </FormField>
+              <FormField label="Employment type" htmlFor="ue-employment" hint="Leave types and holiday calendars can be limited to some employment types.">
+                <Select value={form.employmentType} onValueChange={(value) => setForm({ ...form, employmentType: value })}>
+                  <SelectTrigger id="ue-employment"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Not set</SelectItem>
+                    {EMPLOYMENT_TYPE_OPTIONS.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </FormField>
+              {sites.data && (
+                <FormField label="Work site" htmlFor="ue-site" hint="Picks the site’s holiday calendar when they have none of their own.">
+                  <Select value={form.siteId} onValueChange={(value) => setForm({ ...form, siteId: value })}>
+                    <SelectTrigger id="ue-site"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No site</SelectItem>
+                      {sites.data.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </FormField>
+              )}
+              {celebrationFields.data && (
+                <FormField label="Join date" htmlFor="ue-join-date" hint="Used for work anniversaries when celebrations are on.">
+                  <Input id="ue-join-date" type="date" value={form.joinDate} onChange={(e) => setForm({ ...form, joinDate: e.target.value })} />
+                </FormField>
+              )}
+              <FormField label="Employee ID" htmlFor="ue-employee-code" hint="Unique in the workspace. Also set by the CSV upload.">
+                <Input id="ue-employee-code" value={form.employeeCode} maxLength={64} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} placeholder="e.g. E-1042" />
+              </FormField>
+            </FormSection>
+
+            <FormSection icon={ShieldCheck} title="Access" description="What they can do, and whether they can sign in.">
+              <FormField label="Role" htmlFor="ue-role">
+                <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value })}>
+                  <SelectTrigger id="ue-role"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {assignableRoles(viewerRole).map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <FormField label="Status" htmlFor="ue-status">
+                <Select value={form.status} onValueChange={(value) => setForm({ ...form, status: value as any })}>
+                  <SelectTrigger id="ue-status"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ACTIVE">Active</SelectItem>
+                    <SelectItem value="INACTIVE">Inactive</SelectItem>
+                    <SelectItem value="PENDING_VERIFICATION">Pending verification</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/30 p-3 sm:col-span-2">
+                <div className="space-y-0.5">
+                  <Label htmlFor="ue-face">Require face verification</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Ask this person to confirm their identity with a camera check when submitting. Only applies while face
+                    verification is enabled in Workspace Settings and set to &ldquo;selected users&rdquo;.
+                  </p>
+                </div>
+                <Switch id="ue-face" checked={form.faceVerificationRequired} onCheckedChange={(v) => setForm({ ...form, faceVerificationRequired: v })} />
               </div>
               {viewerIsSuperAdmin && (
-                <div className="grid gap-1.5 border-t border-border pt-3">
-                  <Label className="text-xs text-muted-foreground">
-                    Also grant (optional) — this account can switch between every role checked here
-                  </Label>
+                <div className="grid gap-1.5 sm:col-span-2">
+                  <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
                   <div className="flex flex-wrap gap-4">
                     {roles
                       .filter((role) => role !== form.role)
@@ -1347,48 +1399,88 @@ function UserEditDialog({
                   </div>
                 </div>
               )}
-            </div>
-            {user && <LeaveProfileSummary userId={user.id} manager={user.manager} />}
-            <DialogFooter>
-              <Button variant="outline" onClick={onClose}>Cancel</Button>
-              <Button
-                onClick={() =>
-                  onSubmit({
-                    name: form.name.trim(),
-                    email: form.email.trim(),
-                    role: form.role,
-                    // Sent whenever there's an extra role checked NOW, or the account already
-                    // held more than one when the dialog opened — the second half matters so
-                    // unchecking every extra role (reducing a multi-role account back to one)
-                    // actually reaches the server instead of silently being a no-op, since an
-                    // empty extraRoles alone can't be told apart from "nothing to change" otherwise.
-                    roles:
-                      viewerIsSuperAdmin && (extraRoles.length > 0 || (user?.heldRoles.length ?? 0) > 1)
-                        ? [form.role, ...extraRoles]
-                        : undefined,
-                    status: form.status,
-                    managerId: form.managerId === "none" ? null : form.managerId,
-                    designation: form.designation.trim() || null,
-                    githubUsername: form.githubUsername.trim() || null,
-                    faceVerificationRequired: form.faceVerificationRequired,
-                    employmentType: form.employmentType === "none" ? null : form.employmentType,
-                    ...(sites.data ? { siteId: form.siteId === "none" ? null : form.siteId } : {}),
-                    ...(celebrationFields.data ? { joinDate: form.joinDate || null } : {}),
-                    // Only when it was shown AND changed: an unchanged save must not rewrite a private field.
-                    ...(celebrationFields.data && "dateOfBirth" in celebrationFields.data && form.dateOfBirth !== (celebrationFields.data.dateOfBirth ?? "")
-                      ? { dateOfBirth: form.dateOfBirth || null }
-                      : {})
-                  })
-                }
-                disabled={!form.name.trim() || !form.email.trim()}
-              >
-                Save changes
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
+            </FormSection>
+
+            <FormSection icon={Mail} title="Contact">
+              <FormField label="Email" htmlFor="ue-email">
+                <Input id="ue-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+              </FormField>
+              <FormField label="Phone" htmlFor="ue-phone" hint="With the country code, e.g. +44 20 7946 0958.">
+                <Input id="ue-phone" type="tel" autoComplete="off" value={form.phoneNumber} onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })} placeholder="+1 415 555 2671" />
+              </FormField>
+            </FormSection>
+
+            {celebrationFields.data && "dateOfBirth" in celebrationFields.data && (
+              <FormSection icon={Cake} title="Personal" description="Only super admins can see or change this.">
+                <FormField label="Birthday" htmlFor="ue-dob" hint="Colleagues see the day and month on the birthday, never the year.">
+                  <Input id="ue-dob" type="date" value={form.dateOfBirth} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
+                </FormField>
+              </FormSection>
+            )}
+
+            <FormSection icon={Plug} title="Integrations">
+              <FormField label="GitHub username" htmlFor="ue-github" hint="Lets security findings be assigned to them from CODEOWNERS.">
+                <Input id="ue-github" value={form.githubUsername} onChange={(e) => setForm({ ...form, githubUsername: e.target.value })} placeholder="e.g. octocat (no @)" />
+              </FormField>
+            </FormSection>
+          </fieldset>
+
+          {leaveOn && (
+            <FormSection icon={CalendarDays} title="Leave summary">
+              <div className="sm:col-span-2">
+                <LeaveProfileSummary userId={user.id} manager={user.manager} />
+              </div>
+            </FormSection>
+          )}
+        </PersonFormDialogContent>
+      )}
     </Dialog>
+  );
+}
+
+/** `{ [key]: value }` when the trimmed text differs from what was saved ("" clears → null), else {}. */
+function changedText<K extends string>(key: K, value: string, saved: string | null | undefined): Partial<Record<K, string | null>> {
+  const next = value.trim();
+  return next === (saved ?? "").trim() ? {} : ({ [key]: next || null } as Partial<Record<K, string | null>>);
+}
+
+/** The person at the side of the edit dialog: photo, name, job title, GitHub, role, status, who
+ *  they report to. Read-only — it shows the saved account, not the form. */
+const STATUS_WORD: Record<string, string> = { ACTIVE: "Active", INACTIVE: "Inactive", PENDING_VERIFICATION: "Pending" };
+
+function UserProfileCard({ user }: Readonly<{ user: UserRow }>) {
+  const active = user.status === "ACTIVE";
+  return (
+    <ProfileCard
+      as="div"
+      lift={false}
+      name={user.name}
+      avatarUrl={user.avatarUrl}
+      designation={user.designation}
+      department={user.department}
+      githubUsername={user.githubUsername}
+      accent={active ? "anniversary" : "neutral"}
+      badges={
+        <>
+          <ProfileCardBadge icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>{user.role.name.replace("_", " ")}</ProfileCardBadge>
+          <ProfileCardBadge icon={<span className={cn("block h-2 w-2 rounded-full", active ? "bg-success" : "bg-muted-foreground")} aria-hidden="true" />}>
+            {STATUS_WORD[user.status] ?? user.status}
+          </ProfileCardBadge>
+        </>
+      }
+      footer={
+        <dl className="grid w-full min-w-0 gap-1 px-1 py-1 text-xs">
+          <div className="flex min-w-0 gap-1.5">
+            <dt className="shrink-0 text-muted-foreground">Email</dt>
+            <dd className="min-w-0 truncate" title={user.email}>{user.email}</dd>
+          </div>
+          <div className="flex min-w-0 gap-1.5">
+            <dt className="shrink-0 text-muted-foreground">Reports to</dt>
+            <dd className="min-w-0 truncate">{user.manager?.name ?? "No manager"}</dd>
+          </div>
+        </dl>
+      }
+    />
   );
 }
 

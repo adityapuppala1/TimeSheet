@@ -38,6 +38,8 @@ vi.mock("../../src/middleware/auth.js", async () => {
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     globalAttendanceSettings: { upsert: async () => settings, findUnique: async () => settings },
+    // Shift lookup (one query for everyone): nobody here is on a shift, so everyone keeps the workspace day.
+    attendanceShiftAssignment: { findMany: async () => [] },
     user: {
       findMany: async ({ where }: { where: { id?: { in: string[] }; managerId?: string } }) => {
         count("user.findMany");

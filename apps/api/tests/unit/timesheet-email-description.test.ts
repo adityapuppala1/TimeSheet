@@ -8,8 +8,9 @@
  *
  * THE FIX: converted to plain text first (`htmlToPlainText` — paragraphs and list items become lines,
  * every other tag goes, entities are decoded), THEN escaped, with newlines as `<br />` — in the code
- * default and in the override var alike. Decoding before escaping is what keeps a typed `<script>`
- * text, not markup, in the override.
+ * default and in a stored template alike. Decoding before escaping is what keeps a typed `<script>`
+ * text, not markup, in the override. The var itself is plain text: the stored-template path
+ * (template-store.service.ts#applyVars) escapes it exactly once, so it is checked rendered.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
@@ -65,6 +66,10 @@ vi.mock("../../src/services/domain-events.js", () => ({ emitDomainEvent: vi.fn()
 const { timesheetRouter } = await import("../../src/controllers/timesheet.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 const { dispatchNotification } = await import("../../src/services/notify.service.js");
+const { applyVars } = await import("../../src/services/template-store.service.js");
+
+/** A var as a stored (seeded or administrator-edited) template renders it. */
+const rendered = (vars: Record<string, unknown>, name: string) => applyVars(`{{${name}}}`, vars as Record<string, string>);
 
 const ID = "11111111-1111-4111-8111-111111111111";
 
@@ -95,6 +100,12 @@ function fakeClient(): PrismaClient {
     { id: AUTHOR.id, email: AUTHOR.email, managerId: MANAGER.id, status: "ACTIVE", deletedAt: null }
   ];
   const c: any = {
+    // The payroll month lock (payroll-month-guard.service.ts) is off here: the guard reads the
+    // settings once and makes no further query.
+    globalAttendanceSettings: {
+      upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: false })),
+      findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: false }))
+    },
     timesheet: {
       findFirst: vi.fn(async () => withRelations()),
       findMany: vi.fn(async () => []),
@@ -152,7 +163,9 @@ const sent = (category: string) => vi.mocked(dispatchNotification).mock.calls.ma
 function expectPlainQuote(category: string) {
   const email = sent(category).email!;
   const html = email.fallback.html;
-  const description = String(email.vars.description);
+  // Plain text in the var — pre-escaping it here as well would show `&amp;lt;` in the email.
+  expect(String(email.vars.description)).toContain("a < b");
+  const description = rendered(email.vars, "description");
   for (const [where, text] of [
     ["fallback", html],
     ["override var", description]
@@ -197,7 +210,7 @@ describe("on submit", () => {
     row = entry("DRAFT", TYPED_MARKUP, "");
     await request(buildApp()).post(`/api/timesheets/${ID}/submit`).send({});
     for (const category of ["timesheet.submitted", "timesheet.awaiting_review"]) {
-      const description = String(sent(category).email!.vars.description);
+      const description = rendered(sent(category).email!.vars, "description");
       expect(description, category).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
       expect(description, category).not.toContain("<script>");
     }
@@ -227,14 +240,14 @@ describe("on a decision", () => {
     const res = await request(buildApp()).patch(`/api/timesheets/${ID}/reject`).send({ reason: "<img src=x onerror=alert(1)> wrong" });
     expect(res.status).toBe(200);
     const vars = sent("timesheet.rejected").email!.vars as Record<string, unknown>;
-    expect(String(vars.reason)).not.toContain("<img");
-    expect(String(vars.reason)).toContain("&lt;img");
+    expect(rendered(vars, "reason")).not.toContain("<img");
+    expect(rendered(vars, "reason")).toContain("&lt;img");
   });
 
   it("keeps typed markup as text in the override var", async () => {
     row = entry("SUBMITTED", TYPED_MARKUP, "");
     await request(buildApp()).patch(`/api/timesheets/${ID}/approve`).send({});
-    const description = String(sent("timesheet.approved").email!.vars.description);
+    const description = rendered(sent("timesheet.approved").email!.vars, "description");
     expect(description).toContain("&lt;script&gt;");
     expect(description).not.toContain("<script>");
   });

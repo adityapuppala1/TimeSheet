@@ -36,6 +36,7 @@ import { todayKeyFor } from "./attendance-day-status.js";
 import { currentWorkDay } from "./attendance-shift.service.js";
 import { assertAttendanceOn, isAttendanceOn } from "./attendance-punch.service.js";
 import { ingestPunch, parseInstant } from "./attendance-ingest.service.js";
+import { assertMonthOpen } from "./payroll-month-guard.service.js";
 import { audit } from "./audit.service.js";
 import { dispatchNotification } from "./notify.service.js";
 import { decisionEmail, requestedEmail } from "./attendance-request-mail.js";
@@ -199,6 +200,8 @@ export async function requestRegularization(input: RegularizationInput) {
   const today = todayKeyFor(now, person.timezone, serverTimezone);
   const tooOld = daysBackProblem(input.workDate, today, Number(settings.regularizationMaxDaysBack ?? 7));
   if (tooOld) throw new AppError(422, tooOld, { code: "REGULARIZATION_OUT_OF_RANGE" });
+  // A correction for a locked payroll month could never be approved: refuse it now, clearly.
+  await assertMonthOpen(person.id, input.workDate, settings);
 
   const punchInAt = parseInstant(input.punchInAt);
   const outSent = input.punchOutAt != null && input.punchOutAt !== "";
@@ -308,6 +311,11 @@ export async function listRegularizationInbox(actor: { id: string; role: string 
   return { total: out.length, items: out };
 }
 
+/** Approving a correction writes a punch: refused for a day in a locked payroll month. A rejection is not. */
+async function assertCorrectionMonthOpen(request: { userId: string; workDate: Date }, approving: boolean): Promise<void> {
+  if (approving) await assertMonthOpen(request.userId, toKey(request.workDate));
+}
+
 export async function decideRegularization(input: {
   actor: { id: string; role: string };
   requestId: string;
@@ -326,6 +334,8 @@ export async function decideRegularization(input: {
   if (!right) throw new AppError(403, OUT_OF_SCOPE);
   if (request.status !== "PENDING") throw new AppError(409, `This request is already ${request.status.toLowerCase()}.`, { code: "REGULARIZATION_ALREADY_DECIDED" });
   const approve = input.decision === "APPROVE";
+  // Approving writes the day; a locked payroll month is frozen. A rejection changes nothing and stays allowed.
+  await assertCorrectionMonthOpen(request, approve);
 
   // Claim first: of two racing decisions exactly one moves PENDING on; the other gets 409 and
   // never reaches ingest.

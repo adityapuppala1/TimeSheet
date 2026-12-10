@@ -26,6 +26,7 @@ import {
   TEMPLATE_DESCRIPTIONS,
   TEMPLATE_KEYS,
   TEMPLATE_VARIABLES,
+  applyVars,
   sampleVariables,
   templateDefault
 } from "../services/template-store.service.js";
@@ -232,13 +233,15 @@ async function dispatchTestSend(key: string, recipient: string, actorId: string)
   }
 
   const samples = sampleVariables(key);
-  const apply = (input: string) =>
-    input.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name: string) => samples[name] ?? `{{${name}}}`);
+  // The same substitution a real send uses (escaping, line breaks), but a placeholder with no sample
+  // stays visible as `{{name}}` rather than vanishing.
+  const apply = (input: string, context: "html" | "subject") =>
+    input.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, name: string) => (samples[name] === undefined ? whole : applyVars(whole, samples, context)));
 
   return sendMail({
     to: recipient,
-    subject: `[Test] ${apply(source.subject)}`,
-    html: apply(source.html),
+    subject: `[Test] ${apply(source.subject, "subject")}`,
+    html: apply(source.html, "html"),
     template: `${key}.test`,
     metadata: { triggeredBy: actorId, testSend: true },
     skipBcc: true

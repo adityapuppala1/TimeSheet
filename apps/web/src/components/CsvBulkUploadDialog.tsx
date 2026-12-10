@@ -9,7 +9,7 @@
  */
 import Papa from "papaparse";
 import { Download, FileUp, Loader2, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -19,7 +19,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 export interface BulkUploadResult {
   row: number;
   success: boolean;
+  /** Set by imports that can also update (users): what happened to a successful row. */
+  action?: "created" | "updated";
+  /** On a failed row, why; on a successful one, a part that did not go through (a manager link). */
   error?: string;
+  /** Something in the row that was ignored, while the rest went through. */
+  warnings?: string[];
   email?: string;
 }
 
@@ -39,6 +44,10 @@ interface CsvBulkUploadDialogProps<TRow extends Record<string, string>> {
   validateRow: (row: TRow) => string | null;
   onUpload: (rows: TRow[]) => Promise<{ results: BulkUploadResult[] }>;
   onUploaded?: () => void;
+  /** Maps a file's header to a column key (aliases, the export's own headers). Default: trimmed. */
+  transformHeader?: (header: string) => string;
+  /** Options shown above the file picker (e.g. "update people who already exist"). */
+  options?: ReactNode;
 }
 
 export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
@@ -51,7 +60,9 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
   sampleFileName,
   validateRow,
   onUpload,
-  onUploaded
+  onUploaded,
+  transformHeader,
+  options
 }: CsvBulkUploadDialogProps<TRow>) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<TRow[]>([]);
@@ -77,7 +88,7 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
       // Comment lines (instructions in the sample sheet) start with # — real uploads built from
       // the sample by an end user may still have these leading rows if they didn't delete them.
       comments: "#",
-      transformHeader: (h) => h.trim(),
+      transformHeader: (h) => (transformHeader ? transformHeader(h) : h.trim()),
       complete: (parsed) => {
         const parsedRows = parsed.data.filter((r) => Object.values(r).some((v) => String(v ?? "").trim().length > 0));
         const errors: Record<number, string> = {};
@@ -135,6 +146,7 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
         </DialogHeader>
 
         <div className="grid gap-4">
+          {options}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={downloadSample}>
               <Download className="h-3.5 w-3.5" />Download sample CSV
@@ -195,18 +207,16 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
 
           {results && (
             <Alert>
-              <AlertTitle>
-                {results.filter((r) => r.success).length} of {results.length} rows imported
-              </AlertTitle>
+              <AlertTitle>{resultsTitle(results)}</AlertTitle>
               <AlertDescription>
                 <div className="mt-2 grid max-h-60 gap-1 overflow-y-auto">
-                  {results
-                    .filter((r) => !r.success)
-                    .map((r) => (
-                      <p key={r.row} className="text-xs text-destructive">
-                        Row {r.row + 1}{r.email ? ` (${r.email})` : ""}: {r.error}
-                      </p>
-                    ))}
+                  {results.flatMap((r) => {
+                    const where = r.email ? `Row ${r.row + 1} (${r.email})` : `Row ${r.row + 1}`;
+                    const lines: ReactNode[] = [];
+                    if (r.error) lines.push(<p key={`${r.row}-e`} className={r.success ? "text-xs text-warning-ink" : "text-xs text-destructive"}>{where}: {r.error}</p>);
+                    for (const [i, w] of (r.warnings ?? []).entries()) lines.push(<p key={`${r.row}-w${i}`} className="text-xs text-muted-foreground">{where}: {w}</p>);
+                    return lines;
+                  })}
                 </div>
               </AlertDescription>
             </Alert>
@@ -227,4 +237,12 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** "3 of 4 rows imported", or "2 created, 1 updated of 4 rows" when the import can update. */
+function resultsTitle(results: BulkUploadResult[]): string {
+  const ok = results.filter((r) => r.success);
+  const updated = ok.filter((r) => r.action === "updated").length;
+  if (updated === 0) return `${ok.length} of ${results.length} rows imported`;
+  return `${ok.length - updated} created, ${updated} updated, of ${results.length} rows`;
 }

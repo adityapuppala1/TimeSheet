@@ -10,26 +10,133 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
-### 🎉 Celebrations page
+## 7.5.0 — Celebrations, a punch map, payroll lock, late marks, absence insights and leave liability — 2026-12-11
+
+Everything new is **off until a super admin switches it on**, so an existing workspace behaves as before.
+The one exception is email: the 15 new alert email toggles are on, but each only sends once its own feature
+is on. See **Upgrade notes** at the end before you update.
+
+### 🎉 Celebrations page and profile cards
 
 - **A page for birthdays and work anniversaries** under Team → Celebrations (or **See all** on the This week
   strip). **Today** shows a large card for anyone celebrating, with their message; when nobody is, **Next up** says
   who is next and in how many days. **This week** shows a card per person that turns over to show the full message
-  and the wishes, and **Coming up** lists the next 30 days by week. Tabs filter by birthdays or work anniversaries.
-  Hidden while birthdays and anniversaries are switched off.
+  and the wishes, and **Coming up** lists the next 30 days by week. Switch between **Cards**, **Table** and
+  **Calendar**, and filter by birthdays or work anniversaries. Hidden while birthdays and anniversaries are switched off.
+- **A calendar that copes with busy days.** A day with several people shows stacked avatars with a `+N`; hovering or
+  pressing opens the list, and a person shows their job title and a **Send wishes** button.
 - **One message per celebration, the same for everyone.** Written once and stored: by AI when it is on (from a first
-  name, the occasion and years of service only, never a birth date or an age), otherwise from hand-written templates.
-  The tone follows the years: a welcome at one year, a milestone at five, a legacy from ten. A birthday message that
-  mentions an age is thrown away and a template is used.
-- **Open to the whole workspace.** Everyone now sees everyone's birthdays and work anniversaries, on the page and on
-  the This week strip, whatever their role or team (it used to follow the team view: your reports, or everyone for
-  admins). Day and month only as before; people who opted out, deactivated accounts and AI teammates are never shown.
+  name, the occasion and years of service only, never a birth date or an age, and labelled **Written by AI**), otherwise
+  from hand-written templates. The tone follows the years: a welcome at one year, a milestone at five, a legacy from
+  ten. A birthday message that mentions an age is thrown away and a template is used.
+- **Open to the whole workspace.** Everyone now sees everyone's birthdays and work anniversaries, whatever their role or
+  team (it used to follow the team view). Day and month only as before; people who opted out, deactivated accounts and
+  AI teammates are never shown.
 - **Wishes wall.** Anyone may send a colleague one wish of up to 280 characters during the week of the celebration
-  (not to themselves). The person gets one notification in the bell, never an email, marked unread again when more
-  wishes arrive. Authors can delete their own wishes, the person celebrating can remove any on their wall, and admins
-  can delete any; every delete is recorded in the audit log.
-- **Motion that respects your settings.** Cards rise in one after another and lift on hover, today's card gets one
-  burst of confetti and a slow gradient ring, and all of it is switched off when your device asks for reduced motion.
+  (not to themselves). The person gets one notification in the bell, never an email. Authors can delete their own
+  wishes, the person celebrating can remove any on their wall, and admins can delete any; every delete is audit-logged.
+- **Profile cards.** A hover/focus card with photo, name, job title and department appears on Celebrations.
+  Motion respects your device's reduced-motion setting.
+
+### 👥 Users: profile dialog and CSV
+
+- **A full profile dialog in User Management.** Press a name to edit identity, work (job title, **department**,
+  employee ID, manager, work site), contact (phone, GitHub username) and dates. Inviting someone uses the same dialog.
+  Department is new (`User.department`).
+- **CSV import and export carry every field**, and an exported file can be edited and uploaded again. Headers match
+  loosely; unknown columns are ignored; every row is checked on its own so one bad date does not block the rest. Date
+  of birth is exported and imported by super admins only.
+
+### 🗺️ Attendance: punch-location map
+
+- **Attendance → Team → Who's in → Map** draws each work site as a circle and each punch as a pin coloured inside,
+  near or outside, with a side list, fly-to on a name, and a mini map in the person dialog. The default is an offline
+  drawing; the browser makes no outside request.
+- **Opt-in street map.** A super admin can switch on **Show punch locations on a street map** (Work sites), which loads
+  OpenStreetMap tiles or your own tile URL. Self-hosted installs with a CSP must also set `CSP_IMG_SRC` (see Upgrade notes).
+- **Who sees what.** Managers, leads and admins see status and one coarse distance, never a coordinate. Only a super
+  admin sees coordinates and the street map.
+
+### 🛡️ Punch and leave guards
+
+- **Leave form warns about days you punched in**, and your approver sees a note. **Punching in on a leave day** asks what
+  you want to do; if the leave starts today you can **cancel your own leave** there with a reason of 5 to 500
+  characters. Leave that started earlier is still admin-only. Each cancel is audit-logged and the days go back once.
+- **Unexplained-day nudge and list.** The next working day after a day with no punch, leave or reason, the person is
+  nudged, and managers get a list on Team → Insights for 7, 14, 30 or 90 days. A short-day hint offers a half day.
+
+### 🔎 Team: filters, sort, group and paging
+
+- Filter Who's in (cards, table, map), the Team calendar, Insights and the unexplained list by **department, manager and
+  location**, sort and group by them, and page through large teams. CSV export honours the filters. Insights for a
+  filtered group below the minimum size stay hidden.
+
+### 📊 Redesigned Insights, AI weekly summary and anomaly alerts
+
+- **Team Insights rebuilt:** key figures, **Needs attention** (Details opens the person), a trend chart, breakdowns and a
+  patterns card. The unexplained-days period follows the selector.
+- **Weekly team summary for managers** (AI, labelled as such, counts only: no names or scores reach the model;
+  Regenerate on demand; follows your AI budget). **Anomaly alerts** tell a manager and the admins about a punch far from
+  someone's usual place or a sharp change in punch-in time. Both are off by default.
+
+### ⏱️ Punch-out, shifts and worked hours
+
+- **Punch-out reminder and automatic punch-out.** Remind people still punched in after their shift, and optionally
+  close forgotten punch-outs at a set time, flagged **Auto-closed** so nobody mistakes them for a real punch-out.
+- **Shifts:** a grace period per shift, one working-window rule used for lateness, overtime and short days alike, an
+  edit form, and an end date on an assignment.
+- **Worked hours, overtime and short days** from punches, in My attendance, Who's in, the person dialog, Insights and the CSV.
+
+### ⏰ Late marks
+
+- **A proposed leave deduction for repeated late punch-ins.** After N lates in a month (default 3) a proposal appears for a
+  super admin to **Confirm**, **Waive** or **Keep as is**, and later **Reverse**. Nothing touches a balance until a
+  super admin confirms; the ledger rows are `LATEMARK:<id>` and `LATEMARK-REVERSAL:<id>`.
+
+### 💰 Payroll-ready summary, daily register and month lock
+
+- **Payroll export** now has a **Summary** (totals and notes per person) and a **Daily register** (one row per person per
+  day), with a reconciliation line. **Count absent days as unpaid in the payroll export** is a setting.
+- **Lock payroll months.** A super admin or admin locks a reviewed month; its export then answers from a saved
+  snapshot and changes to that month (leave, corrections, comp-off, overtime claims, timesheet edits and approvals,
+  missed-day reasons) are refused with `PAYROLL_MONTH_LOCKED`. Unlock needs a reason; the old snapshot is kept.
+
+### 📉 Absence score and pattern
+
+- **Bradford factor** over a rolling 52 weeks with three configurable bands, and a **Monday/Friday/around-holiday
+  pattern** flag, for managers and admins (and the person themselves if you allow it). Both feed Needs attention and are
+  never sent to AI. A leave type can opt out via **Counts toward absence score**.
+
+### 🏖️ Leave: coverage warning, liability and lapse forecast
+
+- **Coverage warning.** When you decide a request or view the Team calendar, a line says when more than a set share or number of a
+  group is off the same days. A warning only; it never blocks.
+- **Leave liability, carry-forward and lapse forecast.** Each person sees what carries forward and what lapses by the year
+  end; managers and admins see totals by type, department, manager and site (admins can export CSV). Read-only.
+
+### ✉️ Email for every one of these alerts
+
+- Punch-out reminder, auto punch-out, unexplained-day nudge and weekly digest, late marks (3), payroll month ready and
+  locked, absence score band, leave lapse warning, team digest and summary, weekly team attendance summary and
+  attendance anomaly. Each is a row under **Email channels** with the usual role gating, template, preview and analytics.
+  These do not copy the super admin.
+
+### ⬆️ Upgrade notes
+
+- **14 new guarded tenant migrations** run on boot (and fan out to other tenants as usual); a tenant in GRACE status is
+  skipped by design.
+- **Email defaults:** the 15 new alert email toggles default **on** (they only send once their feature is on, and the
+  features are off), and existing rows are set on. The weekly unexplained-days digest was already on and **now also
+  emails managers** on Monday.
+- **Leave accrual now counts from the join date** (falling back to the account creation date) for leave years with nothing
+  posted yet. Existing balances are not changed; nobody is credited automatically.
+- **Absence figures in Insights change for people on shifts**, because they now follow the shift and approved corrections.
+- **Payroll:** a half day of leave with a punch now counts as 0.5 present. Rejecting a timesheet is blocked in a locked payroll month.
+- **Security:** stored email templates now escape every variable (names and reasons could inject HTML), and managers now
+  see only coarse punch distances on the map, so two distances can no longer be combined into a position.
+- **New `CSP_IMG_SRC`** (web container; empty by default). Only needed if you switch on the street map and your web server
+  sets a Content-Security-Policy: for example `CSP_IMG_SRC=https://tile.openstreetmap.org`. The compose files pass it
+  through, Helm sets it from `web.cspImgSrc`, and docs/DEPLOYMENT.md explains it.
 
 ## 7.4.1 — Users page fix and fresher product screenshots — 2026-12-10
 

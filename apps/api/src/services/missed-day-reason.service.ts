@@ -20,6 +20,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
+import { assertMonthOpen } from "./payroll-month-guard.service.js";
 import { findHoliday, findLeaveForDay, isAttendanceOn } from "./attendance-punch.service.js";
 import { weekdayOfDateKey } from "./attendance-day-status.js";
 import { getPlanningSettings } from "./planning.service.js";
@@ -177,6 +178,8 @@ export async function saveMissedDayReason(
   tx: Prisma.TransactionClient,
   args: { userId: string; workDate: Date; code: string; note: string | null; timesheetId: string }
 ): Promise<void> {
+  // The payroll register reads missed-day reasons by day: none is added to a locked month. Fails closed.
+  await assertMonthOpen(args.userId, args.workDate.toISOString().slice(0, 10));
   await tx.missedDayReason.upsert({
     where: { userId_workDate: { userId: args.userId, workDate: args.workDate } },
     update: {},

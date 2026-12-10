@@ -118,8 +118,10 @@ describe("password changes", () => {
     const mail = (dispatchTransactional.mock.calls[0] as unknown[])[0] as { to: string; templateKey: string; vars: Record<string, string> };
     expect(mail.to).toBe("ada@example.com");
     expect(mail.templateKey).toBe("account.password_changed");
-    // An admin-edited template inserts vars verbatim, so a name is escaped before it gets there.
-    expect(mail.vars.name).toBe("Ada &lt;Lovelace&gt;");
+    // Plain text: a stored template escapes every var as it renders (template-store.service.ts#applyVars).
+    expect(mail.vars.name).toBe("Ada <Lovelace>");
+    const { applyVars } = await import("../../src/services/template-store.service.js");
+    expect(applyVars("Hi {{name}}", mail.vars)).toBe("Hi Ada &lt;Lovelace&gt;");
   });
 
   it("a reset request writes auth.password_reset_requested", async () => {

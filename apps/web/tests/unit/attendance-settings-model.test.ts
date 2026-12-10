@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   changesPayload,
   cleanDraft,
+  defaultSecondLead,
   diffLeaveSettings,
+  firstLeadPatch,
   diffSettings,
   impactReasons,
   matchPreset,
@@ -64,12 +66,35 @@ describe("dirty diff", () => {
     expect(changesPayload(base, { punchInMode: "OFF" })).toEqual({});
   });
   it("diffs leave settings separately", () => {
-    const saved = { leaveEnabled: false, leaveYearStartMonth: 1, trustExternalApprovals: false, leaveApprovalFallback: "ADMINS" as const };
+    const saved = {
+      leaveEnabled: false,
+      leaveYearStartMonth: 1,
+      trustExternalApprovals: false,
+      leaveApprovalFallback: "ADMINS" as const,
+      leaveLiabilityEnabled: false,
+      leaveLapseNoticeFirstDays: 60,
+      leaveLapseNoticeSecondDays: 30
+    };
     const c = diffLeaveSettings(saved, { leaveYearStartMonth: 4, leaveEnabled: false, leaveApprovalFallback: "SUPER_ADMINS" });
     expect(c.map((x) => [x.label, x.from, x.to])).toEqual([
       ["Leave year starts", "January", "April"],
       ["When there is no manager", "any admin decides", "super admins decide"]
     ]);
+    const lapse = diffLeaveSettings(saved, { leaveLiabilityEnabled: true, leaveLapseNoticeFirstDays: 45, leaveLapseNoticeSecondDays: null });
+    expect(lapse.map((x) => [x.label, x.from, x.to])).toEqual([
+      ["Leave liability and lapse forecast", "off", "on"],
+      ["First lapse reminder", "60 days before the year end", "45 days before the year end"],
+      ["Second lapse reminder", "30 days before the year end", "none"]
+    ]);
+  });
+  it("keeps the second lapse reminder before the first", () => {
+    expect(defaultSecondLead(60)).toBe(30);
+    expect(defaultSecondLead(20)).toBe(19);
+    expect(defaultSecondLead(1)).toBeNull();
+    expect(firstLeadPatch(60, 30)).toEqual({ leaveLapseNoticeFirstDays: 60 });
+    expect(firstLeadPatch(25, 30)).toEqual({ leaveLapseNoticeFirstDays: 25, leaveLapseNoticeSecondDays: 24 });
+    expect(firstLeadPatch(1, 30)).toEqual({ leaveLapseNoticeFirstDays: 1, leaveLapseNoticeSecondDays: null });
+    expect(firstLeadPatch(10, null)).toEqual({ leaveLapseNoticeFirstDays: 10 });
   });
 });
 

@@ -31,6 +31,7 @@ import { audit } from "./audit.service.js";
 import { ingestPunch } from "./attendance-ingest.service.js";
 import { enabledSites, OUTSIDE_SITES, siteLabelFor } from "./attendance-site.service.js";
 import { currentWorkDay, publicShift } from "./attendance-shift.service.js";
+import { leaveTodayPrompt, type LeaveTodayPrompt } from "./attendance-leave-guards.service.js";
 import { loadApprovedLeave, type LeaveLookup, type LeaveOnDay } from "./leave-query.service.js";
 
 /** Shown when the admin left locationConsentText empty. Plain about what is kept and for how long. */
@@ -117,6 +118,8 @@ export function publicRecord(record: (AttendanceRecord & { sourceRef?: { name: s
     workDate: record.workDate.toISOString().slice(0, 10),
     punchInAt: record.punchInAt.toISOString(),
     punchOutAt: record.punchOutAt?.toISOString() ?? null,
+    /** 7.x: the punch-out was closed automatically at the shift end; its hours are a guess. */
+    autoClosed: Boolean(record.autoClosedAt),
     source: record.source,
     // A named integration ("Front door biometric") says more than its kind ever could.
     sourceLabel: record.sourceRef?.name ?? SOURCE_LABELS[record.source],
@@ -145,6 +148,8 @@ export interface MyTodayResponse {
   /** Only when the admin turned lateness on: the confirmation may say how late (informational). */
   latenessEnabled?: boolean;
   expectedStartMinute?: number;
+  /** Minutes after the start before a punch-in is late (the shift's grace). Absent = 0. */
+  latenessGraceMinutes?: number;
   /** 7.0.0: the person's shift for this work date; null = the workspace day. */
   shift?: ReturnType<typeof publicShift>;
   /** 7.0.0: corrections can be asked for (and how far back). Absent while they are off. */
@@ -153,6 +158,8 @@ export interface MyTodayResponse {
   overtime?: { enabled: true; requireApproval: boolean };
   record?: ReturnType<typeof publicRecord>;
   steps?: PunchStep[];
+  /** Punch/leave guard: approved (BLOCKING) or pending (SOFT) leave covering the half being punched into. */
+  leaveToday?: LeaveTodayPrompt | null;
 }
 
 async function loadUser(userId: string) {
@@ -164,18 +171,19 @@ async function loadUser(userId: string) {
   return user;
 }
 
-export async function getMyToday(userId: string, now: Date = new Date()): Promise<MyTodayResponse> {
+export async function getMyToday(userId: string, now: Date = new Date(), role?: string): Promise<MyTodayResponse> {
   if (!(await isAttendanceOn())) return { enabled: false };
   const [settings, planning, user] = await Promise.all([getAttendanceSettings(), getPlanningSettings(), loadUser(userId)]);
   const { dateKey, shift } = await currentWorkDay(userId, now, user.timezone, serverTimezone);
-  const [holiday, leave, record, faceRequired] = await Promise.all([
+  const [holiday, leave, record, faceRequired, leaveToday] = await Promise.all([
     findHoliday(user.holidayCalendarId, dateKey, userId),
     findLeaveForDay(userId, dateKey),
     prisma.attendanceRecord.findUnique({
       where: { userId_workDate: { userId, workDate: new Date(`${dateKey}T00:00:00Z`) }, voidedAt: null },
       include: { sourceRef: { select: { name: true } } }
     }),
-    isPunchInFaceRequired(settings.punchInFaceRequired)
+    isPunchInFaceRequired(settings.punchInFaceRequired),
+    leaveTodayPrompt(userId, dateKey, { now, timeZone: user.timezone, role })
   ]);
   const day = resolveDayStatus({
     dateKey,
@@ -205,11 +213,14 @@ export async function getMyToday(userId: string, now: Date = new Date()): Promis
     holidayName: day.holidayName,
     // A shift's start replaces the workspace start for lateness.
     ...(settings.latenessEnabled ? { latenessEnabled: true, expectedStartMinute: shift ? shift.startMinute : settings.expectedStartMinute } : {}),
+    // The shift's lateness grace (attendance-work-window.ts#isLatePunch); only sent when there is one.
+    ...(settings.latenessEnabled && shift?.graceMinutes ? { latenessGraceMinutes: shift.graceMinutes } : {}),
     shift: publicShift(shift),
     ...(settings.regularizationEnabled ? { regularization: { enabled: true as const, maxDaysBack: settings.regularizationMaxDaysBack } } : {}),
     ...(settings.overtimeEnabled ? { overtime: { enabled: true as const, requireApproval: Boolean(settings.overtimeRequireApproval) } } : {}),
     record: publicRecord(record),
-    steps
+    steps,
+    leaveToday
   };
 }
 

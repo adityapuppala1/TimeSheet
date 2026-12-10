@@ -33,6 +33,7 @@ import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { currentWorkDay } from "./attendance-shift.service.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
 import { enabledSites, siteLabelFor } from "./attendance-site.service.js";
+import { lockedError, lockedMonthFor } from "./payroll-month-guard.service.js";
 
 /** Raw payloads above this are stored as a truncated preview — a device that posts megabytes must
  *  not turn the delivery log into the biggest table in the database. */
@@ -273,7 +274,10 @@ function recordFields(input: IngestInput, source: SourceRow | null, externalRef:
     siteFlagged: Boolean(evidence.siteFlagged),
     source: input.kind,
     sourceId: source?.id ?? null,
-    externalRef
+    externalRef,
+    // A punch that writes the day's times (a take-over, an approved correction) replaces any
+    // automatic punch-out, so the "auto-closed" marker goes with it (attendance-punch-out.service.ts).
+    autoClosedAt: null
   };
 }
 
@@ -292,6 +296,22 @@ interface SettleContext {
 }
 
 const MERGED = "Merged into the record this source already owns.";
+
+/**
+ * The times a later punch from the record's own source merges to: the earliest punch-in, and the
+ * later punch-out. An automatic punch-out (attendance-punch-out.service.ts) is only a guess at the
+ * shift end, so a real one replaces it whether it is earlier or later, and clears the marker.
+ */
+function mergedTimes(
+  existing: { punchInAt: Date; punchOutAt: Date | null; autoClosedAt: Date | null },
+  punchInAt: Date,
+  punchOutAt: Date | null
+): Prisma.AttendanceRecordUncheckedUpdateManyInput {
+  const earliestIn = punchInAt < existing.punchInAt ? punchInAt : existing.punchInAt;
+  if (existing.autoClosedAt && punchOutAt) return { punchInAt: earliestIn, punchOutAt, autoClosedAt: null };
+  const laterOut = punchOutAt && (!existing.punchOutAt || punchOutAt > existing.punchOutAt);
+  return { punchInAt: earliestIn, punchOutAt: laterOut ? punchOutAt : existing.punchOutAt };
+}
 
 /** Step 7, inside the transaction: create, merge, lose, or take over. */
 async function settleOnce(tx: Prisma.TransactionClient, c: SettleContext): Promise<IngestResult> {
@@ -328,9 +348,7 @@ async function settleOnce(tx: Prisma.TransactionClient, c: SettleContext): Promi
   // Not for a correction: it REPLACES the times (it may move a punch-in later), so it takes over below.
   const correction = c.input.kind === "REGULARIZATION";
   if (!correction && existing.source === c.input.kind && (existing.sourceId ?? null) === (c.source?.id ?? null)) {
-    const earliestIn = c.punchInAt < existing.punchInAt ? c.punchInAt : existing.punchInAt;
-    const laterOut = c.punchOutAt && (!existing.punchOutAt || c.punchOutAt > existing.punchOutAt);
-    await writeUnlessRevoked(tx, existing.id, { punchInAt: earliestIn, punchOutAt: laterOut ? c.punchOutAt : existing.punchOutAt });
+    await writeUnlessRevoked(tx, existing.id, mergedTimes(existing, c.punchInAt, c.punchOutAt));
     return { eventId: await logEvent("ACCEPTED", MERGED, existing.id), status: "ACCEPTED", reason: MERGED, recordId: existing.id, created: false };
   }
 
@@ -348,6 +366,8 @@ async function settleOnce(tx: Prisma.TransactionClient, c: SettleContext): Promi
     sourceId: existing.sourceId,
     punchInAt: existing.punchInAt.toISOString(),
     punchOutAt: existing.punchOutAt?.toISOString() ?? null,
+    // The replaced punch-out was the sweep's guess, not a punch: kept so the history says so.
+    ...(existing.autoClosedAt ? { autoClosedAt: existing.autoClosedAt.toISOString() } : {}),
     externalRef: existing.externalRef,
     flagged: existing.flagged,
     faceAttemptId: existing.faceAttemptId,
@@ -477,7 +497,16 @@ export async function ingestPunch(input: IngestInput): Promise<IngestResult> {
 
   // 6. The person's own calendar day.
   // 7.0.0: a night shift's work date is the day it STARTED; no shift = the local day, as before.
-  const workDate = new Date((await currentWorkDay(person.id, punchInAt, person.timezone, serverTimezone)).dateKey + "T00:00:00Z");
+  const workDateKey = (await currentWorkDay(person.id, punchInAt, person.timezone, serverTimezone)).dateKey;
+  const workDate = new Date(workDateKey + "T00:00:00Z");
+  const settings = (await getAttendanceSettings()) ?? {};
+
+  // A locked payroll month is frozen (payroll-month-guard.service.ts): every source, an approved
+  // correction included, is refused here as a REJECTED event (a bulk batch keeps going; the web and a
+  // correction surface the reason). No dedupe claim, so the same punch is accepted after an unlock.
+  const lockedMonth = await lockedMonthFor(workDateKey, settings);
+  if (lockedMonth) return record({ status: "REJECTED", reason: lockedError(lockedMonth).message, userId: person.id, workDate, punchInAt, punchOutAt });
+
   const ctx: SettleContext = {
     input,
     personId: person.id,
@@ -488,7 +517,7 @@ export async function ingestPunch(input: IngestInput): Promise<IngestResult> {
     externalRef,
     raw,
     normalized,
-    settings: (await getAttendanceSettings()) ?? {},
+    settings,
     eventBase: { ...base, source: input.kind, userId: person.id, workDate, punchInAt, punchOutAt, dedupeKey }
   };
 

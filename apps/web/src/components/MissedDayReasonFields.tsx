@@ -6,6 +6,8 @@
  */
 import { CalendarX2 } from "lucide-react";
 import { useId } from "react";
+import { Link } from "react-router";
+import { applyLeaveLink, correctionLink } from "../lib/punch-leave-guards";
 import type { MissedReasonOption } from "../lib/missed-day-reason";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
@@ -48,6 +50,16 @@ export function MissedDayReasonFields({
           </p>
           <p className="text-xs text-muted-foreground">
             Nothing was logged for {date} yet. Pick a reason — it is recorded with this entry and you will not be asked again for this day.
+          </p>
+          {/* Punch/leave guards: the same two ways out the next-day card offers, pre-filled for this date. */}
+          <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+            <span className="text-muted-foreground">Away that day?</span>
+            <Link to={applyLeaveLink(date)} className="font-medium text-primary underline-offset-2 hover:underline">
+              Apply for leave
+            </Link>
+            <Link to={correctionLink(date)} className="font-medium text-primary underline-offset-2 hover:underline">
+              Request a correction
+            </Link>
           </p>
         </div>
       </div>

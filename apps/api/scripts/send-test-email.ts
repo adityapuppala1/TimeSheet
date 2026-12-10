@@ -78,7 +78,7 @@ function renderSample(key: string): { subject: string; html: string } | null {
   const shipped = templateDefault(key);
   if (!shipped) return null;
   const vars = sampleVariables(key);
-  return { subject: applyVars(shipped.subject, vars), html: applyVars(shipped.html, vars) };
+  return { subject: applyVars(shipped.subject, vars, "subject"), html: applyVars(shipped.html, vars, "html") };
 }
 
 function maskedUser(user: string | null) {

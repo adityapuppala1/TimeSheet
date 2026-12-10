@@ -139,13 +139,66 @@ export type NotificationCategory =
   /** V28, in-app ONLY: colleagues sent this person wishes on their birthday or work anniversary. ONE
    *  row per occasion, updated with the count as more arrive (celebrations.service.ts#notifyCelebrant),
    *  so a popular birthday is one line in the bell, never an inbox flood. */
-  | "celebration.wishes";
+  | "celebration.wishes"
+  /** Once a week (Monday, the manager's own timezone), "N unexplained days in your team": past working
+   *  days with no punch, no leave and no reason (attendance-leave-guards.service.ts). ONE message per
+   *  manager per week listing their direct reports; the email copy is ON by default (emailUnexplainedDayDigest). */
+  | "attendance.unexplained_digest"
+  /** The morning after a working day with no punch, no leave and no reason, to the person themselves
+   *  (attendance-leave-guards.service.ts#runUnexplainedNudge). Swept only while its email copy
+   *  (emailUnexplainedDayNudge) is on: the My attendance card is the in-app surface otherwise. */
+  | "attendance.unexplained_day"
+  /** "You are still punched in", once per person per day, N minutes after their shift end
+   *  (attendance-punch-out.service.ts). The email copy is ON by default (emailPunchOutReminder). */
+  | "reminder.punch_out"
+  /** The sweep closed this person's forgotten punch-out at their shift end, with a link to request a
+   *  correction (attendance-punch-out.service.ts). Once per record; emailed by default (emailAutoPunchOut). */
+  | "attendance.auto_punch_out"
+  /** Late marks (attendance-late-mark.service.ts): the person is one late punch-in away from a proposed
+   *  leave deduction this month. Once per (month, late count); the email copy is ON by default. */
+  | "attendance.late_mark_near"
+  /** A late-mark deduction on the person's own balance was confirmed or reversed (emailed by default:
+   *  their balance changed), or waived (in-app only). */
+  | "attendance.late_mark_decided"
+  /** To the administrators who can confirm: new late-mark proposals are waiting. At most one per admin
+   *  per day, counts only; the email copy is ON by default. */
+  | "attendance.late_mark_review"
+  /** Payroll (payroll-lock.service.ts), to payroll admins: last month is ready to review, once a month
+   *  on the first working day (email ON by default), and a payroll month was locked or unlocked (emailed). */
+  | "attendance.payroll_ready"
+  | "attendance.payroll_lock"
+  /** Absence insights (absence-score.service.ts): a person newly crossed a Bradford factor band
+   *  upward, to their manager and the admins. Once per person per band per rolling 52 weeks; NEVER to
+   *  the person themselves. The email copy is ON by default (emailAbsenceScoreAlert). */
+  | "attendance.absence_score"
+  /** Leave lapse forecast (leave-liability.service.ts), to the person: days of their own leave will
+   *  lapse at the leave-year end. Once per person per lead time per leave year; emailed by default
+   *  (emailLeaveLapseWarning): it is their own entitlement. */
+  | "leave.lapse_warning"
+  /** To a manager, once per leave year at the first lead time: their direct reports with days that
+   *  will lapse. The email copy is ON by default (emailLeaveLapseDigest). */
+  | "leave.lapse_digest"
+  /** To the administrators, 14 days before the leave-year end: totals of days that will lapse. The
+   *  email copy is ON by default (emailLeaveLapseSummary). */
+  | "leave.lapse_summary"
+  /** Monday morning (the manager's own timezone), to a manager: the weekly summary of their direct
+   *  reports, worded by the AI or a fixed template (attendance-ai-summary.service.ts). Once per manager
+   *  per week (claimed). The email copy is ON by default (emailAiAttendanceSummary). */
+  | "attendance.ai_weekly_summary"
+  /** An attendance pattern changed sharply for one person (attendance-anomaly.service.ts), to their
+   *  manager and the admins; NEVER to the person or a peer. Once per person per rule per 14 days. The
+   *  email copy is ON by default (emailAttendanceAnomaly). */
+  | "attendance.anomaly";
 
 interface EmailPayload {
   templateKey: string;
   vars: Record<string, string | number | undefined | null>;
   /** Compiled fallback used when no DB override exists. */
   fallback: { subject: string; html: string };
+  /** Optional text/plain alternative sent alongside the HTML. Built from the same facts as the in-app
+   *  row, so it stays true even when an administrator has restyled the HTML template. `{{appUrl}}` in
+   *  it becomes the tenant's own host, as it does in the HTML; nothing else is substituted. */
+  text?: string;
 }
 
 interface DispatchArgs {
@@ -215,6 +268,21 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "join.requested": null,
   "sso.user_provisioned": null,
   "celebration.wishes": null,
+  "attendance.unexplained_digest": "emailUnexplainedDayDigest",
+  "attendance.unexplained_day": "emailUnexplainedDayNudge",
+  "reminder.punch_out": "emailPunchOutReminder",
+  "attendance.auto_punch_out": "emailAutoPunchOut",
+  "attendance.late_mark_near": "emailLateMarkNear",
+  "attendance.late_mark_decided": "emailLateMarkDecided",
+  "attendance.late_mark_review": "emailLateMarkReview",
+  "attendance.payroll_ready": "emailPayrollReady",
+  "attendance.payroll_lock": "emailPayrollLock",
+  "attendance.absence_score": "emailAbsenceScoreAlert",
+  "leave.lapse_warning": "emailLeaveLapseWarning",
+  "leave.lapse_digest": "emailLeaveLapseDigest",
+  "leave.lapse_summary": "emailLeaveLapseSummary",
+  "attendance.ai_weekly_summary": "emailAiAttendanceSummary",
+  "attendance.anomaly": "emailAttendanceAnomaly",
   "workflow.approval": "emailWorkflowApproval",
   "goal.digest": "emailGoalDigest",
   "change.submitted": "emailChangeSubmitted",
@@ -231,6 +299,49 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "change.overdue_approval": "emailChangeOverdueApproval",
   "digest.change_weekly": "emailChangeWeeklyDigest"
 };
+
+/**
+ * Categories whose email is never copied to the super-admin audit BCC (`bccSuperAdminOnAllEmails`).
+ *
+ * That blanket switch exists for governance mail. These are attendance nudges about ONE person's own
+ * day (or, for the digest, a manager's own team): copying every super admin on each of them is the
+ * inbox flooding the role matrix was built to stop, and it would put an employee's attendance in
+ * the inbox of people who are not their manager. A super admin still gets the email when they are
+ * the person it is about, or the manager the digest is for, through the ordinary To line.
+ */
+const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCategory>([
+  "reminder.punch_out",
+  "attendance.auto_punch_out",
+  "attendance.unexplained_day",
+  "attendance.unexplained_digest",
+  // Late marks: the first two are about the recipient's OWN month and balance. The review summary
+  // goes to the super admins who can decide, so the audit BCC would only copy them a second time.
+  "attendance.late_mark_near",
+  "attendance.late_mark_decided",
+  "attendance.late_mark_review",
+  // Payroll: the recipients ARE the admin audience (the payroll-export role), so the audit BCC would
+  // only copy the super admins a second time.
+  "attendance.payroll_ready",
+  "attendance.payroll_lock",
+  // Absence score: a sensitive judgement about one person, for their manager and the admins only.
+  // The audit BCC would copy it to every super admin whatever the role matrix says.
+  "attendance.absence_score",
+  // Leave lapse: the warning is about the recipient's OWN balance, the digest about a manager's own
+  // team and the summary goes to the admins already. The audit BCC would copy an employee's balance
+  // to every super admin.
+  "leave.lapse_warning",
+  "leave.lapse_digest",
+  "leave.lapse_summary",
+  // AI weekly summary: about a manager's own team, for that manager. Anomalies: a sensitive observation
+  // about one person, for their manager and the admins only (like the absence score).
+  "attendance.ai_weekly_summary",
+  "attendance.anomaly"
+]);
+
+/** True when a category's email goes to its recipient only, never to the audit BCC. */
+export function skipsAuditBcc(category: NotificationCategory): boolean {
+  return NO_AUDIT_BCC.has(category);
+}
 
 const GLOBAL_ID = "global";
 
@@ -305,13 +416,17 @@ export async function dispatchNotification(args: DispatchArgs) {
   void (async () => {
     const enrichedVars = { ...args.email!.vars, appUrl: args.email!.vars.appUrl ?? tenantBaseUrl() };
     const rendered = await renderEmailTemplate(args.email!.templateKey, enrichedVars, args.email!.fallback);
+    // Only `{{appUrl}}` is filled in the text part: the rest of it is literal, already-final wording.
+    const text = args.email!.text?.replaceAll("{{appUrl}}", String(enrichedVars.appUrl ?? ""));
     await sendMail({
       to: recipient.email,
       subject: rendered.subject,
       html: rendered.html,
+      ...(text ? { text } : {}),
       template: args.category,
       preferenceKey: field ?? undefined,
-      metadata: args.metadata
+      metadata: args.metadata,
+      ...(skipsAuditBcc(args.category) ? { skipBcc: true } : {})
     });
   })().catch((error) => {
     console.error(`[notify] detached email send failed for ${args.category}:`, (error as Error).message);

@@ -55,5 +55,9 @@ ENV API_UPSTREAM=api:4000
 # same nginx, so 'self' already covers it. Set it only for a SPLIT deployment, to the same origin
 # passed as VITE_API_URL above, e.g. CSP_CONNECT_SRC="https://api.example.com".
 ENV CSP_CONNECT_SRC=""
+# Extra hosts appended to img-src, for the opt-in street map on Attendance -> Team -> Map only.
+# Declared for the same envsubst reason as above; empty = no external images (the default, and
+# correct while the street map is off). With it on: CSP_IMG_SRC="https://tile.openstreetmap.org".
+ENV CSP_IMG_SRC=""
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 EXPOSE 80

@@ -20,6 +20,10 @@
  * debit) is re-settled into the new year by leave-settlement.service.ts; this run also heals any
  * residual such a movement left by racing it (reconcileSettled).
  *
+ * JOIN DATE (2026-12): accrual counts from User.joinDate (createdAt when unset), except in a year that
+ * already has accrual posted for the person/type — that year keeps the createdAt it was posted under,
+ * so history is never rewritten (leave-calc.ts#accrualJoinKey).
+ *
  * Sends nothing. It writes ledger rows only; there is no email leg to worry about on a dev box.
  */
 import cron from "node-cron";
@@ -30,7 +34,7 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { getAttendanceSettings } from "../services/attendance-settings.service.js";
 import { todayKeyFor } from "../services/attendance-day-status.js";
 import { isLeaveOn } from "../services/leave.service.js";
-import { accrualDueThrough, inPolicyScope, leaveYearBounds, leaveYearOf, rolloverDeltas, type ScopedPerson } from "../services/leave-calc.js";
+import { accrualDueThrough, accrualJoinKey, inPolicyScope, leaveYearBounds, leaveYearOf, rolloverDeltas, type ScopedPerson } from "../services/leave-calc.js";
 import { settleLateMovement } from "../services/leave-settlement.service.js";
 import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
@@ -40,8 +44,6 @@ import { expireCompOffCredits } from "../services/comp-off.service.js";
 
 let started = false;
 let running = false;
-
-const toKey = (d: Date) => d.toISOString().slice(0, 10);
 
 export interface AccrualRunResult {
   accrued: number;
@@ -58,12 +60,15 @@ export async function runLeaveAccrual(now: Date = new Date()): Promise<AccrualRu
 
   const [types, people] = await Promise.all([
     prisma.leaveType.findMany({ where: { enabled: true } }),
-    prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE" }, select: { id: true, createdAt: true, employmentType: true, siteId: true }, take: 50_000 })
+    prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE" }, select: { id: true, createdAt: true, joinDate: true, employmentType: true, siteId: true }, take: 50_000 })
   ]);
   if (types.length === 0 || people.length === 0) return { accrued: 0, rolledOver: 0 };
 
   const where = { leaveYear: year - 1, userId: { in: people.map((p) => p.id) }, leaveTypeId: { in: types.map((t) => t.id) } };
-  const accrued = (await insertKeyed(await closingAccrualRows(people, types, year, startMonth, where))) + (await insertKeyed(accrualRows(people, types, year, startMonth, today)));
+  const posted = await postedAccrual(people, types, year);
+  const accrued =
+    (await insertKeyed(await closingAccrualRows(people, types, year, startMonth, where, posted))) +
+    (await insertKeyed(accrualRows(people, types, year, startMonth, today, posted)));
 
   // Rollover: settle the closing year once (the keys make every later run a no-op).
   const sums = await prisma.leaveBalanceLedger.groupBy({ by: ["userId", "leaveTypeId"], where, _sum: { delta: true } });
@@ -89,13 +94,14 @@ async function closingAccrualRows(
   types: readonly TypeRow[],
   year: number,
   startMonth: number,
-  where: Prisma.LeaveBalanceLedgerWhereInput
+  where: Prisma.LeaveBalanceLedgerWhereInput,
+  posted: PostedAccrual
 ): Promise<Prisma.LeaveBalanceLedgerCreateManyInput[]> {
   const groups = await prisma.leaveBalanceLedger.groupBy({ by: ["userId", "leaveTypeId", "kind"], where, _sum: { delta: true } });
   const active = new Set(groups.map((g) => `${g.userId}|${g.leaveTypeId}`));
   const settled = new Set(groups.filter((g) => g.kind === "EXPIRY").map((g) => `${g.userId}|${g.leaveTypeId}`));
   const closingEnd = leaveYearBounds(year - 1, startMonth).to;
-  return accrualRows(people, types, year - 1, startMonth, closingEnd).filter((r) => {
+  return accrualRows(people, types, year - 1, startMonth, closingEnd, posted).filter((r) => {
     const k = `${r.userId}|${r.leaveTypeId}`;
     return active.has(k) && !settled.has(k);
   });
@@ -126,18 +132,35 @@ async function reconcileSettled(where: Prisma.LeaveBalanceLedgerWhereInput, type
 }
 
 type TypeRow = { id: string; code: string; annualQuota: unknown; accrual: "YEARLY_UPFRONT" | "MONTHLY_PRORATA"; carryForwardMax: unknown; scopeEmploymentTypes?: unknown; scopeSiteIds?: unknown };
-type AccrualPerson = { id: string; createdAt: Date } & ScopedPerson;
+type AccrualPerson = { id: string; createdAt: Date; joinDate?: Date | null } & ScopedPerson;
+/** ACCRUAL already posted, summed per `${userId}|${typeId}|${leaveYear}` (leave-calc.ts#accrualJoinKey). */
+type PostedAccrual = ReadonlyMap<string, number>;
+
+/**
+ * The ACCRUAL already on the ledger for the closing and the current year. A person/type/year with
+ * accrual posted keeps the createdAt rule it was posted under (accrualJoinKey): the joining-date rule
+ * never credits past months after the fact, and never posts a second upfront slot.
+ */
+async function postedAccrual(people: ReadonlyArray<AccrualPerson>, types: readonly TypeRow[], year: number): Promise<PostedAccrual> {
+  const groups = await prisma.leaveBalanceLedger.groupBy({
+    by: ["userId", "leaveTypeId", "leaveYear"],
+    where: { kind: "ACCRUAL", leaveYear: { in: [year - 1, year] }, userId: { in: people.map((p) => p.id) }, leaveTypeId: { in: types.map((t) => t.id) } },
+    _sum: { delta: true }
+  });
+  return new Map(groups.map((g) => [`${g.userId}|${g.leaveTypeId}|${g.leaveYear}`, Number(g._sum.delta ?? 0)]));
+}
 
 /**
  * Every slot due this leave year for every person and type — keyed, so posted ones are skipped.
  * 7.0.0: a type scoped to employment types / sites accrues only for people in its scope.
  */
-function accrualRows(people: ReadonlyArray<AccrualPerson>, types: readonly TypeRow[], year: number, startMonth: number, today: string) {
+function accrualRows(people: ReadonlyArray<AccrualPerson>, types: readonly TypeRow[], year: number, startMonth: number, today: string, posted: PostedAccrual) {
   const rows: Prisma.LeaveBalanceLedgerCreateManyInput[] = [];
   for (const p of people) {
     for (const t of types) {
       if (!inPolicyScope(t, p)) continue;
-      for (const slot of accrualDueThrough({ annualQuota: Number(t.annualQuota), accrual: t.accrual }, year, startMonth, today, toKey(p.createdAt))) {
+      const joinedKey = accrualJoinKey(p, posted.get(`${p.id}|${t.id}|${year}`) ?? 0);
+      for (const slot of accrualDueThrough({ annualQuota: Number(t.annualQuota), accrual: t.accrual }, year, startMonth, today, joinedKey)) {
         rows.push({
           userId: p.id,
           leaveTypeId: t.id,

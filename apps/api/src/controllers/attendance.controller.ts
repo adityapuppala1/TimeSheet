@@ -9,16 +9,19 @@
  * IP and user agent are taken from the request, never the body — a client that could name its own
  * IP would make the evidence worthless.
  */
+import { getTeamMap } from "../services/attendance-map.service.js";
 import { optInHoliday, optOutHoliday } from "../services/holiday-opt-in.service.js";
 import { Router } from "express";
-import { getMyCelebrationProfile, listCelebrations, myCelebrationsBody, updateMyCelebrationProfile } from "../services/celebrations.service.js";
-import { deleteWish, getCelebrationsPage, listWishes, occasionQuery, postWish, wishBody } from "../services/celebrations-page.service.js";
+import { calendarMonth, getMyCelebrationProfile, listCelebrations, myCelebrationsBody, updateMyCelebrationProfile } from "../services/celebrations.service.js";
+import { deleteWish, getCelebrationsMonthPage, getCelebrationsPage, listWishes, occasionQuery, postWish, wishBody } from "../services/celebrations-page.service.js";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
-import { assertAttendanceOn, getMyHolidays, getMyToday, punchIn, punchOut } from "../services/attendance-punch.service.js";
+import { audit } from "../services/audit.service.js";
+import { dismissGuardHint, getMyGuards, getTeamUnexplained, TEAM_UNEXPLAINED_PERIODS, type TeamUnexplainedPeriod } from "../services/attendance-leave-guards.service.js";
+import { assertAttendanceOn, findLeaveForDay, getMyHolidays, getMyToday, punchIn, punchOut } from "../services/attendance-punch.service.js";
 import { isoDate } from "../services/attendance-settings.service.js";
 import { listEnabledMissedReasonOptions, missedDayReasonState } from "../services/missed-day-reason.service.js";
 import { userClock } from "../services/user-clock.service.js";
@@ -53,6 +56,9 @@ import {
   requestOvertimeClaim
 } from "../services/attendance-overtime.service.js";
 import { getDayGrid, parseGridRange } from "../services/attendance-day-grid.service.js";
+import { getMyAbsence, getPersonAbsence, getTeamAbsence } from "../services/absence-score.service.js";
+import { getMyWeeklySummary, regenerateMyWeeklySummary } from "../services/attendance-ai-summary.service.js";
+import { getTeamFilterOptions, parseListOptions, parseTeamFilters } from "../services/attendance-team-filters.service.js";
 import {
   defaultRange,
   getInsights,
@@ -76,12 +82,18 @@ const wishRateLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 
 
 // 7.0.0 birthday / work-anniversary strip (celebrations.service.ts). Reads answer { enabled:false } while off.
 // V28: ?range=upcoming is the Celebrations page (this week + the next 30 days, notes, wish counts).
+// Items carry the person's public GitHub login (just the login column) for every viewer.
 attendanceRouter.get("/celebrations", requireAuth, async (req, res) => {
   if (req.query.range === "upcoming") {
-    res.json(await getCelebrationsPage(actorOf(req)));
+    res.json(await getCelebrationsPage(actorOf(req), new Date()));
     return;
   }
-  res.json(await listCelebrations(actorOf(req)));
+  res.json(await listCelebrations(actorOf(req), new Date(), "week"));
+});
+
+// The Celebrations calendar: one month (YYYY-MM, 12 months either way). Same people and fields; no notes are written.
+attendanceRouter.get("/celebrations/month", requireAuth, validate(z.object({ query: z.object({ month: calendarMonth }) })), async (req, res) => {
+  res.json(await getCelebrationsMonthPage(actorOf(req), calendarMonth.parse(req.query.month), new Date()));
 });
 
 // V28 wishes wall (celebrations-page.service.ts). Every route re-checks the person is in your scope.
@@ -169,7 +181,42 @@ attendanceRouter.post("/overtime/claims/:id/decision", requireAuth, validate(z.o
 });
 
 attendanceRouter.get("/me/today", requireAuth, async (req, res) => {
-  res.json(await getMyToday(req.user!.id));
+  res.json(await getMyToday(req.user!.id, new Date(), req.user!.role));
+});
+
+/* ----------------------------- Punch / leave guards ----------------------------- */
+
+/** The caller's own nudges: unexplained past days and short days (attendance-leave-guards.service.ts). */
+attendanceRouter.get("/me/guards", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  res.json(await getMyGuards(req.user!.id));
+});
+
+const guardDismissBody = z.object({ kind: z.enum(["short-day", "unexplained-day"]), date: isoDate }).strict();
+
+/** Hide one nudge for one day, for the caller only. */
+attendanceRouter.post("/me/guards/dismiss", requireAuth, validate(z.object({ body: guardDismissBody })), async (req, res) => {
+  await assertAttendanceOn();
+  const body = guardDismissBody.parse(req.body);
+  await dismissGuardHint(req.user!.id, body.kind, body.date);
+  res.status(204).end();
+});
+
+/**
+ * Team → Insights: unexplained days, for the Team Activity scope only. `?days=7|14|30|90` is a period
+ * ending today (the Insights selector); omitted = the fixed last two weeks. Anything else is a 422.
+ * Read from the raw query on purpose: validate() discards its parse, so a z.coerce here would be decorative.
+ */
+attendanceRouter.get("/team/unexplained", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  const raw = (req.query as Record<string, unknown>).days;
+  let days: TeamUnexplainedPeriod | undefined;
+  if (raw !== undefined) {
+    const n = typeof raw === "string" && /^\d{1,3}$/.test(raw) ? Number(raw) : Number.NaN;
+    if (!(TEAM_UNEXPLAINED_PERIODS as readonly number[]).includes(n)) throw new AppError(422, `days must be one of ${TEAM_UNEXPLAINED_PERIODS.join(", ")}.`);
+    days = n as TeamUnexplainedPeriod;
+  }
+  res.json(await getTeamUnexplained({ id: req.user!.id, role: req.user!.role }, new Date(), parseTeamFilters(req.query as Record<string, unknown>), days));
 });
 
 /** No z.coerce: validate() discards its parse, and JSON already carries real numbers. */
@@ -179,7 +226,9 @@ export const punchInBody = z
     lng: z.number().min(-180).max(180).nullable().optional(),
     accuracyM: z.number().min(0).max(1_000_000).nullable().optional(),
     consentAccepted: z.boolean().optional(),
-    verificationId: z.string().min(1).max(64).nullable().optional()
+    verificationId: z.string().min(1).max(64).nullable().optional(),
+    /** The web pop-up's "Punch in anyway" on a day of approved leave: recorded for the manager. */
+    onLeaveAcknowledged: z.boolean().optional()
   })
   .strict()
   // Half a coordinate is a client bug, not a location.
@@ -198,6 +247,11 @@ attendanceRouter.post("/punch-in", requireAuth, validate(z.object({ body: punchI
     ip: req.ip ?? null,
     userAgent: typeof ua === "string" ? ua : null
   });
+  if (body.onLeaveAcknowledged && result.created) {
+    // Re-checked on the server: the flag is only recorded when approved leave really covers the day.
+    const leave = await findLeaveForDay(req.user!.id, result.record.workDate);
+    if (leave) await audit(req.user!.id, "attendance.punched_on_leave", "AttendanceRecord", result.record.id, { workDate: result.record.workDate, leaveType: leave.type, half: leave.half });
+  }
   res.status(result.created ? 201 : 200).json(result);
 });
 
@@ -251,9 +305,17 @@ const teamDayQuery = z.object({
   search: z.string().max(120).optional(),
   status: z.enum(dayStatuses).optional(),
   source: z.enum(sourceKinds).optional(),
+  /** The Late tile: only people counted late (server-side, so it pages like every other filter). */
+  late: z.enum(["1", "true"]).optional(),
   managerId: z.string().min(1).max(64).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25)
+});
+
+/** Team calendar pages: at most 200 people a page (an export walks the pages). */
+const gridPageQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50)
 });
 
 /** A from/to window, both required, ordered, and no longer than `maxDays`. */
@@ -270,17 +332,57 @@ function rangeQuery(query: unknown, maxDays: number) {
  * 403s for "module off": it answers `{ enabled: false }` so the dashboard can always ask.
  */
 attendanceRouter.get("/day-grid", requireAuth, async (req, res) => {
-  const range = parseGridRange(req.query as Record<string, unknown>);
+  const query = req.query as Record<string, unknown>;
+  const range = parseGridRange(query);
   // `punches=1` adds each day's punch-in/out instants (the team calendar); same people, same scope.
-  res.json(await getDayGrid({ id: req.user!.id, permissions: req.user!.permissions }, range, new Date(), { punches: req.query.punches === "1" }));
+  // `scope=team` is the Team calendar: Team Activity's scope, the filter bar, sort, group and pages.
+  const team =
+    query.scope === "team"
+      ? {
+          role: req.user!.role,
+          filters: parseTeamFilters(query),
+          list: parseListOptions(query),
+          ...gridPageQuery.parse({ page: query.page, pageSize: query.pageSize })
+        }
+      : undefined;
+  res.json(await getDayGrid({ id: req.user!.id, permissions: req.user!.permissions }, range, new Date(), { punches: query.punches === "1", team }));
 });
 
 attendanceRouter.get("/team/today", requireAuth, async (req, res) => {
   await assertAttendanceOn();
-  const q = teamDayQuery.parse(req.query);
+  const query = req.query as Record<string, unknown>;
+  const { late, ...q } = teamDayQuery.parse(query);
+  const filters = parseTeamFilters(query);
+  const list = parseListOptions(query);
   // "Today" is the viewer's own day unless they picked one.
   const date = q.date ?? (await userClock(req.user!.id)).today.toISOString().slice(0, 10);
-  res.json(await getTeamDay({ id: req.user!.id, role: req.user!.role }, { ...q, date }));
+  res.json(await getTeamDay({ id: req.user!.id, role: req.user!.role }, { ...q, date, lateOnly: Boolean(late), filters, list }));
+});
+
+/**
+ * Team filter bar: the departments, managers and work sites that at least one person in the
+ * caller's Team scope has, with counts and the "none" buckets. Same 403 as every Team route.
+ */
+attendanceRouter.get("/team/filter-options", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  res.json(await getTeamFilterOptions({ id: req.user!.id, role: req.user!.role }));
+});
+
+/** Team → Map: the same people as /team/today, located against the work sites (attendance-map.service.ts). */
+const teamMapQuery = z.object({
+  date: isoDate.optional(),
+  search: z.string().max(120).optional(),
+  source: z.enum(sourceKinds).optional(),
+  managerId: z.string().min(1).max(64).optional(),
+  userId: z.string().min(1).max(64).optional()
+});
+
+attendanceRouter.get("/team/map", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  const q = teamMapQuery.parse(req.query);
+  const filters = parseTeamFilters(req.query as Record<string, unknown>);
+  const date = q.date ?? (await userClock(req.user!.id)).today.toISOString().slice(0, 10);
+  res.json(await getTeamMap({ id: req.user!.id, role: req.user!.role }, { ...q, date, filters }));
 });
 
 attendanceRouter.get("/team/:userId/timeline", requireAuth, async (req, res) => {
@@ -318,7 +420,30 @@ attendanceRouter.get("/analytics/me", requireAuth, async (req, res) => {
 
 attendanceRouter.get("/analytics/team", requireAuth, async (req, res) => {
   await assertAttendanceOn();
-  res.json(await getTeamAnalytics({ id: req.user!.id, role: req.user!.role }, await analyticsRange(req.query, req.user!.id)));
+  const filters = parseTeamFilters(req.query as Record<string, unknown>);
+  res.json(await getTeamAnalytics({ id: req.user!.id, role: req.user!.role }, await analyticsRange(req.query, req.user!.id), new Date(), filters));
+});
+
+/**
+ * 7.x absence insights (absence-score.service.ts decides who sees what): the caller's own score
+ * (only while the workspace shows people their own), the Team scope's rows (managers: direct reports,
+ * admins: everyone), and one person (same rule; anyone else's id is a 403). `{ enabled: false }`
+ * while both the score and the pattern are off.
+ */
+attendanceRouter.get("/absence/me", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  res.json(await getMyAbsence(req.user!.id));
+});
+
+attendanceRouter.get("/absence/team", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  res.json(await getTeamAbsence({ id: req.user!.id, role: req.user!.role }, parseTeamFilters(req.query as Record<string, unknown>)));
+});
+
+attendanceRouter.get("/absence/people/:userId", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  const userId = z.string().trim().min(1).max(64).parse(String(req.params.userId));
+  res.json(await getPersonAbsence({ id: req.user!.id, role: req.user!.role }, userId));
 });
 
 attendanceRouter.get("/analytics/org", requireAuth, async (req, res) => {
@@ -330,7 +455,20 @@ attendanceRouter.get("/analytics/org", requireAuth, async (req, res) => {
 attendanceRouter.get("/analytics/:audience/insights", requireAuth, aiRateLimit, async (req, res) => {
   await assertAttendanceOn();
   const audience = z.enum(["me", "team", "org"]).parse(req.params.audience) as AnalyticsAudience;
-  res.json(await getInsights({ id: req.user!.id, role: req.user!.role }, audience, await analyticsRange(req.query, req.user!.id)));
+  const filters = parseTeamFilters(req.query as Record<string, unknown>);
+  res.json(await getInsights({ id: req.user!.id, role: req.user!.role }, audience, await analyticsRange(req.query, req.user!.id), new Date(), filters));
+});
+
+/** The caller's own weekly team summary, as stored (never written on view). */
+attendanceRouter.get("/ai-summary/me", requireAuth, async (req, res) => {
+  await assertAttendanceOn();
+  res.json(await getMyWeeklySummary({ id: req.user!.id, role: req.user!.role }));
+});
+
+/** Regenerate it: once a day per manager, through the AI gates (aiRateLimit: this may be a model call). */
+attendanceRouter.post("/ai-summary/me/regenerate", requireAuth, aiRateLimit, async (req, res) => {
+  await assertAttendanceOn();
+  res.json(await regenerateMyWeeklySummary({ id: req.user!.id, role: req.user!.role }));
 });
 
 /** 7.0.0: a dismissed suggestion stays dismissed for this person, audience and range. */

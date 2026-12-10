@@ -19,6 +19,11 @@ export interface AttendanceSettings {
   punchInReminderHour: number;
   punchInReminderEnabled: boolean;
   missedDayReasonEnabled: boolean;
+  /** Punch/leave guards: the next-day "no punch and no leave" card (default on). */
+  unexplainedDayNudgeEnabled: boolean;
+  unexplainedDayNudgeNotifyEnabled: boolean;
+  /** Punch/leave guards: one in-app weekly digest per manager (default on; never email). */
+  unexplainedDayDigestEnabled: boolean;
   aiInsightsSelf: boolean;
   aiInsightsManager: boolean;
   aiInsightsOrg: boolean;
@@ -42,6 +47,12 @@ export interface AttendanceSettings {
   regularizationMonthlyCap: number;
   /** 7.0.0 work sites: what a web punch-in outside every site does. */
   requireSite: "OFF" | "BLOCK" | "ALLOW_FLAGGED";
+  /** Punch map: the opt-in street map (tiles from OpenStreetMap or the URL below). OFF by default. */
+  streetMapEnabled: boolean;
+  /** https template with {z}/{x}/{y}; null = OpenStreetMap. */
+  streetMapTileUrl: string | null;
+  /** Plain text; null = "© OpenStreetMap contributors". */
+  streetMapAttribution: string | null;
   /** 7.0.0 kiosk / QR punch. OFF by default. */
   kioskEnabled: boolean;
   /** 7.0.0 birthday / work-anniversary strip. OFF by default. */
@@ -51,6 +62,97 @@ export interface AttendanceSettings {
   overtimeDailyThresholdHours: number;
   overtimeWeeklyThresholdHours: number;
   overtimeRequireApproval: boolean;
+  /** 7.x: one in-app reminder this many minutes after the shift end while still punched in. OFF by default. */
+  punchOutReminderEnabled: boolean;
+  punchOutReminderAfterMinutes: number;
+  /** 7.x: close a forgotten punch-out at the shift end this many minutes after it. OFF by default. */
+  autoPunchOutEnabled: boolean;
+  autoPunchOutAfterMinutes: number;
+  /** 7.x: worked hours from punches (overtime and short days). Informational only. OFF by default. */
+  workHoursEnabled: boolean;
+  workHoursOvertimeAfterMinutes: number;
+  workHoursShortAfterMinutes: number;
+  /** Work on a weekly off / holiday / leave counts whole as overtime (else shown apart). */
+  workHoursDayOffAsOvertime: boolean;
+  /** 7.x late marks: N late punch-ins in a month PROPOSE a leave deduction for a super admin to confirm. OFF by default. */
+  lateMarkEnabled: boolean;
+  /** Late punch-ins per proposal, 2-10. */
+  lateMarkThreshold: number;
+  /** Days proposed per crossing: 0.5 or 1. */
+  lateMarkDeductionDays: number;
+  /** Every further block of N lates in the month is another proposal. */
+  lateMarkRepeat: boolean;
+  /** The leave type deducted from; null = recorded as unpaid days for payroll. */
+  lateMarkLeaveTypeId: string | null;
+  /** 7.x payroll export: count unapproved absences as loss of pay. OFF by default (payroll decides). */
+  payrollAbsentIsUnpaid: boolean;
+  /** 7.x payroll month lock: lock a reviewed month and refuse changes to it. OFF by default. */
+  payrollLockEnabled: boolean;
+  /** 7.x absence insights, all OFF by default. Bradford factor: S x S x D over 52 weeks. */
+  bradfordEnabled: boolean;
+  bradfordCountUnapproved: boolean;
+  bradfordVisibleToEmployee: boolean;
+  bradfordReviewThreshold: number;
+  bradfordConcernThreshold: number;
+  bradfordSeriousThreshold: number;
+  bradfordReviewLabel: string;
+  bradfordConcernLabel: string;
+  bradfordSeriousLabel: string;
+  /** Absence pattern: around weekends / holidays. */
+  absencePatternEnabled: boolean;
+  absencePatternWindowDays: number;
+  absencePatternSharePercent: number;
+  absencePatternMinDays: number;
+  /** Coverage warning on leave requests and the Team calendar (advisory). */
+  coverageWarningEnabled: boolean;
+  coverageThresholdPercent: number | null;
+  coverageThresholdPeople: number | null;
+  coverageGroupBy: "DEPARTMENT" | "MANAGER";
+  coverageMinGroupSize: number;
+  /** Weekly team summary for managers (AI-written when AI is on, else a template). OFF by default. */
+  aiAttendanceSummaryEnabled: boolean;
+  /** Anomaly alerts to the manager and admins (deterministic rules). OFF by default. */
+  attendanceAnomalyAlertsEnabled: boolean;
+  anomalyLocationKm: number;
+  anomalyPunchShiftMinutes: number;
+}
+
+/** One day's worked hours from punches (attendance-work-hours.ts). Present only while the feature is on. */
+export interface WorkDay {
+  /** MEASURED / DAY_OFF are counted; ESTIMATE (auto-closed) is shown but never counted; OPEN and NONE are not measured. */
+  state: "MEASURED" | "DAY_OFF" | "ESTIMATE" | "OPEN" | "NONE";
+  workedMinutes: number | null;
+  expectedMinutes: number;
+  overtimeMinutes: number;
+  shortMinutes: number;
+  dayOffMinutes: number;
+}
+
+export interface WorkTotals {
+  workedMinutes: number;
+  expectedMinutes: number;
+  overtimeMinutes: number;
+  shortMinutes: number;
+  dayOffMinutes: number;
+  measuredDays: number;
+  overtimeDays: number;
+  shortDays: number;
+  estimateDays: number;
+  openDays: number;
+}
+
+export interface WorkWeek extends WorkTotals {
+  weekStart: string;
+}
+
+/** Insights figures (hours, 1 decimal). */
+export interface WorkFigures {
+  workedHours: number;
+  expectedHours: number;
+  overtimeHours: number;
+  shortDays: number;
+  dayOffHours: number;
+  estimateDays: number;
 }
 
 export interface AttendanceEntitlements {
@@ -154,6 +256,8 @@ export interface AttendancePunchRecord {
   workDate: string;
   punchInAt: string;
   punchOutAt: string | null;
+  /** 7.x: the punch-out was closed automatically at the shift end; its hours are an estimate. */
+  autoClosed?: boolean;
   source: "WEB" | "API" | "WEBHOOK" | "MCP" | "CSV" | "REGULARIZATION" | "KIOSK";
   /** The integration's own name when it has one ("Front door biometric"), else the kind. */
   sourceLabel: string;
@@ -180,14 +284,45 @@ export interface MyToday {
   /** Present only when the admin switched lateness on. */
   latenessEnabled?: boolean;
   expectedStartMinute?: number;
+  /** Minutes after the start before a punch-in is late (the shift's grace). Absent = 0. */
+  latenessGraceMinutes?: number;
   /** 7.0.0: the person's shift for this work date; null = the workspace day. */
-  shift?: { id: string; name: string; startMinute: number; endMinute: number; breakMinutes: number; workingDays: number[]; crossesMidnight: boolean; expectedMinutes: number } | null;
+  shift?: { id: string; name: string; startMinute: number; endMinute: number; breakMinutes: number; graceMinutes?: number; workingDays: number[]; crossesMidnight: boolean; expectedMinutes: number } | null;
   record?: AttendancePunchRecord | null;
   steps?: PunchStep[];
   /** 7.0.0: corrections can be asked for, and how far back. Absent while they are off. */
   regularization?: { enabled: true; maxDaysBack: number };
   /** 7.0.0: overtime is counted, and whether weeks are claimed. Absent while it is off. */
   overtime?: { enabled: true; requireApproval: boolean };
+  /** Punch/leave guard: leave covering the half being punched into. BLOCKING = approved, SOFT = pending. */
+  leaveToday?: LeaveTodayPrompt | null;
+}
+
+/** A leave portion of one day. */
+export type DayHalf = "FULL" | "FIRST_HALF" | "SECOND_HALF";
+
+export interface LeaveTodayPrompt {
+  kind: "BLOCKING" | "SOFT";
+  requestId: string;
+  leaveTypeName: string;
+  half: DayHalf;
+  status: "APPROVED" | "PENDING";
+  canCancel: boolean;
+  /** The cancel needs a reason (5 to 500 characters): approved leave that starts today. The server enforces it. */
+  cancelNeedsReason?: boolean;
+}
+
+/** Punch/leave guards: the caller's own nudges (GET /attendance/me/guards). */
+export interface MyGuards {
+  nudgeEnabled: boolean;
+  /** Past working days with no punch, leave, holiday, reason or correction; newest first. */
+  unexplained: string[];
+  shortDays: Array<{ date: string; workedMinutes: number; expectedMinutes: number }>;
+}
+
+export interface TeamUnexplained {
+  windowDays: number;
+  items: Array<{ user: { id: string; name: string; avatarUrl: string | null }; days: string[] }>;
 }
 
 export type RegularizationStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
@@ -267,12 +402,102 @@ export const overtimeApi = {
     (await api.post<OvertimeClaimRow>(`/attendance/overtime/claims/${id}/decision`, note ? { decision, note } : { decision })).data
 };
 
+/* ----------------------------- Late marks (7.x) ----------------------------- */
+
+export type LateMarkStatus = "PROPOSED" | "CONFIRMED" | "WAIVED" | "VOID" | "REVERSED";
+
+export interface LateMarkRow {
+  id: string;
+  userId: string;
+  /** YYYY-MM */
+  month: string;
+  /** 1 = the first N lates of the month, 2 = the next N, ... */
+  sequence: number;
+  lateDates: string[];
+  threshold: number;
+  proposedDays: number;
+  leaveType: { id: string; name: string } | null;
+  status: LateMarkStatus;
+  /** Confirmed, but the late days behind it changed since: an administrator should look again. */
+  needsReview: boolean;
+  deductedDays: number;
+  unpaidDays: number;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  reversedAt: string | null;
+  reverseReason: string | null;
+  /** "Keep as is" on a needs-review flag: when, and the super admin's reason. */
+  reviewKeptAt?: string | null;
+  reviewKeptReason?: string | null;
+  createdAt: string;
+  user?: { id: string; name: string; avatarUrl: string | null };
+}
+
+export type MyLateMarks =
+  | { enabled: false }
+  | { enabled: true; month: string; threshold: number; deductionDays: number; repeat: boolean; lateCount: number; lateDates: string[]; proposals: LateMarkRow[] };
+
+export interface LateMarkRecalcResult {
+  people: number;
+  created: number;
+  revived: number;
+  refreshed: number;
+  voided: number;
+  flagged: number;
+  unflagged: number;
+}
+
+export const lateMarksApi = {
+  mine: async () => (await api.get<MyLateMarks>("/attendance/late-marks/me")).data,
+  /** Team scope: managers see their reports, admins everyone. `canDecide` = super admin. */
+  list: async (view: "open" | "all" = "open", month?: string) =>
+    (await api.get<{ canDecide: boolean; items: LateMarkRow[] }>("/attendance/late-marks", { params: { view, ...(month ? { month } : {}) } })).data,
+  confirm: async (id: string, note?: string) => (await api.post<LateMarkRow>(`/attendance/late-marks/${encodeURIComponent(id)}/confirm`, note ? { note } : {})).data,
+  waive: async (id: string, reason: string) => (await api.post<LateMarkRow>(`/attendance/late-marks/${encodeURIComponent(id)}/waive`, { reason })).data,
+  reverse: async (id: string, reason: string) => (await api.post<LateMarkRow>(`/attendance/late-marks/${encodeURIComponent(id)}/reverse`, { reason })).data,
+  /** Keep a confirmed deduction flagged for review as it is (super admin, reason, no ledger change). */
+  keep: async (id: string, reason: string) => (await api.post<LateMarkRow>(`/attendance/late-marks/${encodeURIComponent(id)}/keep`, { reason })).data,
+  recalculate: async (month?: string) => (await api.post<LateMarkRecalcResult>("/attendance/late-marks/recalculate", month ? { month } : {})).data
+};
+
+/** The weekly team summary as stored (attendance-ai-summary.service.ts#getMyWeeklySummary). Plain text: render escaped. */
+export interface WeeklySummaryView {
+  weekStart: string;
+  weekLabel: string;
+  isCurrentWeek: boolean;
+  pending: boolean;
+  lines: string[];
+  actions: Array<{ label: string; href: string }>;
+  source: "AI" | "TEMPLATE";
+  model: string | null;
+  generatedAt: string | null;
+  factsUsed: string[];
+}
+
+export type MyWeeklySummary =
+  | { enabled: false }
+  | {
+      enabled: true;
+      /** False for a manager-role user nobody reports to: the card is not shown. Older servers omit it. */
+      hasReports?: boolean;
+      summary: WeeklySummaryView | null;
+      canRegenerate: boolean;
+      nextRegenerateAt: string | null;
+    };
+
+export const weeklySummaryApi = {
+  mine: async () => (await api.get<MyWeeklySummary>("/attendance/ai-summary/me")).data,
+  regenerate: async () => (await api.post<MyWeeklySummary>("/attendance/ai-summary/me/regenerate")).data
+};
+
 export interface PunchInPayload {
   lat?: number | null;
   lng?: number | null;
   accuracyM?: number | null;
   consentAccepted?: boolean;
   verificationId?: string | null;
+  /** "Punch in anyway" on a day of approved leave: recorded for the manager. */
+  onLeaveAcknowledged?: boolean;
 }
 
 export const MY_TODAY_QUERY_KEY = ["attendance", "me", "today"] as const;
@@ -287,6 +512,12 @@ export interface DayGridDay {
   /** Only when asked for with `punches` (the team calendar). Instants, never a location. */
   punchInAt?: string;
   punchOutAt?: string | null;
+  /** 7.x, with `punches`: the punch-out was closed automatically at the shift end. */
+  autoClosed?: boolean;
+  /** With `punches` while lateness is on: late against that day's own window (shift start + grace). */
+  late?: boolean;
+  /** With `punches` while worked hours are on. */
+  work?: WorkDay;
 }
 
 export interface DayGridSummary {
@@ -307,13 +538,93 @@ export type DayGridResponse =
       from: string;
       to: string;
       leaveTypes: Array<{ code: string; name: string }>;
-      people: Array<{ userId: string; name: string; days: Record<string, DayGridDay>; summary: DayGridSummary }>;
+      people: Array<{ userId: string; name: string; days: Record<string, DayGridDay>; summary: DayGridSummary; org?: OrgFacts; avatarUrl?: string | null; work?: WorkTotals }>;
+      /** Only for the Team calendar read (teamGrid). */
+      team?: TeamGridPage;
     };
+
+/* ----------------------------- Team filters (Department / Manager / Location) ----------------------------- */
+
+/** The "No department / No manager / No site" bucket's value. */
+export const NONE_KEY = "__none__";
+
+export interface TeamFilterParams {
+  departments?: string[];
+  managerIds?: string[];
+  siteIds?: string[];
+}
+
+export type TeamSortKey = "name" | "department" | "manager" | "site" | "punch" | "status";
+export type TeamGroupKey = "none" | "department" | "manager" | "site";
+
+export interface TeamListParams {
+  sort?: TeamSortKey;
+  dir?: "asc" | "desc";
+  group?: TeamGroupKey;
+}
+
+export interface OrgFacts {
+  department: string | null;
+  manager: { id: string; name: string } | null;
+  site: { id: string; name: string } | null;
+}
+
+export interface FilterOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface TeamFilterOptions {
+  departments: FilterOption[];
+  managers: FilterOption[];
+  sites: FilterOption[];
+  total: number;
+}
+
+export interface TeamGroupTotal {
+  key: string;
+  label: string;
+  people: number;
+  present: number;
+  late: number | null;
+  absent: number;
+  leave: number;
+  pct: number | null;
+}
+
+export interface GridTotals {
+  people: number;
+  present: number;
+  late: number | null;
+  absent: number;
+  leaveDays: number;
+  pct: number | null;
+}
+
+export interface TeamGridPage {
+  total: number;
+  page: number;
+  pageSize: number;
+  totals: GridTotals;
+  groups: Array<GridTotals & { key: string; label: string }> | null;
+  perDay: Record<string, { present: number; absent: number; leave: number }>;
+}
+
+export interface TeamGridParams extends TeamFilterParams, TeamListParams {
+  from: string;
+  to: string;
+  page?: number;
+  pageSize?: number;
+}
 
 export const attendanceApi = {
   /** 7.0.0: never 403s for "module off" — answers { enabled: false }. */
   dayGrid: async (from: string, to: string, punches = false) =>
     (await api.get<DayGridResponse>("/attendance/day-grid", { params: { from, to, ...(punches ? { punches: 1 } : {}) } })).data,
+  /** The Team calendar: Team's scope, the filter bar, sort, group and pages (punch times included). */
+  teamGrid: async (params: TeamGridParams) =>
+    (await api.get<DayGridResponse>("/attendance/day-grid", { params: { ...params, punches: 1, scope: "team" } })).data,
   myToday: async () => (await api.get<MyToday>("/attendance/me/today")).data,
   /** V17 A4: does logging the first entry on `date` need a "why was this day missed?" reason? */
   missedDayCheck: async (date: string) =>
@@ -322,6 +633,12 @@ export const attendanceApi = {
     (await api.post<{ created: boolean; record: AttendancePunchRecord }>("/attendance/punch-in", payload)).data,
   /** V17 UI v2: stamps today's web punch with the server clock; no body. */
   punchOut: async () => (await api.post<{ updated: boolean; record: AttendancePunchRecord }>("/attendance/punch-out")).data,
+  myGuards: async () => (await api.get<MyGuards>("/attendance/me/guards")).data,
+  dismissGuard: async (kind: "short-day" | "unexplained-day", date: string) => {
+    await api.post("/attendance/me/guards/dismiss", { kind, date });
+  },
+  /** `days` (7 | 14 | 30 | 90): a period ending today; omitted = the fixed last 14 days. */
+  teamUnexplained: async (filters?: TeamFilterParams, days?: 7 | 14 | 30 | 90) => (await api.get<TeamUnexplained>("/attendance/team/unexplained", { params: { ...filters, ...(days ? { days } : {}) } })).data,
   myHolidays: async (from: string, to: string) => (await api.get<MyHolidays>("/attendance/me/holidays", { params: { from, to } })).data,
   /** 7.0.0: take an optional holiday (409 OPTIONAL_HOLIDAY_LIMIT at the calendar's yearly cap). */
   optInHoliday: async (holidayId: string) => (await api.put<{ holidayId: string; optedIn: boolean }>(`/attendance/me/optional-holidays/${holidayId}`)).data,
@@ -424,7 +741,7 @@ export type TeamDayStatus = "WEEKEND" | "HOLIDAY" | "LEAVE" | "PRESENT" | "ABSEN
 export type PunchSourceKind = "WEB" | "API" | "WEBHOOK" | "MCP" | "CSV";
 
 export interface TeamDayRow {
-  user: { id: string; name: string; email: string; avatarUrl: string | null; title: string };
+  user: { id: string; name: string; email: string; avatarUrl: string | null; title: string } & Partial<OrgFacts>;
   status: TeamDayStatus;
   holidayName: string | null;
   /** Approved leave on the day: the type code and the portion taken. No reason, ever. */
@@ -432,6 +749,9 @@ export interface TeamDayRow {
   /** Never a coordinate: `location` is a coarse label decided server-side. */
   punch: {
     punchInAt: string;
+    punchOutAt?: string | null;
+    /** 7.x: the punch-out was closed automatically at the shift end. */
+    autoClosed?: boolean;
     source: PunchSourceKind;
     sourceLabel: string;
     location: "Location shared" | "Network only" | "Not captured";
@@ -440,6 +760,12 @@ export interface TeamDayRow {
   timesheet: { state: "SUBMITTED" | "DRAFT" | "NONE"; hours: number };
   missedReason: { code: string; note: string | null } | null;
   reminderSent: boolean;
+  /** Punched in on a day of full approved leave (the status stays LEAVE). */
+  punchedOnLeave?: boolean;
+  /** While lateness is on: late against the person's own window (shift start + grace). */
+  late?: boolean;
+  /** While worked hours are on. */
+  work?: WorkDay;
 }
 
 export interface TeamDayResponse {
@@ -447,9 +773,13 @@ export interface TeamDayResponse {
   summary: Record<TeamDayStatus, number>;
   /** Late over everyone in scope (server-side); null when lateness is off. */
   late?: number | null;
+  /** 7.x: punch-outs closed automatically on this day, over everyone in scope. */
+  autoClosed?: number;
   total: number;
   page: number;
   pageSize: number;
+  /** Group subtotals over every filtered person (null without a group-by). */
+  groups?: TeamGroupTotal[] | null;
   rows: TeamDayRow[];
 }
 
@@ -476,6 +806,8 @@ export interface MyHistoryDay {
   holidayName: string | null;
   punchInAt: string | null;
   punchOutAt: string | null;
+  /** 7.x: the punch-out was closed automatically at the shift end. */
+  autoClosed?: boolean;
   sourceLabel: string | null;
   face: "PASSED" | "FLAGGED" | "NONE" | null;
   /** 7.0.0: the matched work site, never a coordinate. */
@@ -488,19 +820,80 @@ export interface MyHistoryDay {
   reasonCode: string | null;
   /** A super admin revoked this day's punch: who, when and why. The day counts as not punched. */
   revoked?: { at: string; byName: string; reason: string } | null;
+  /** While lateness is on: late against that day's window (shift start + grace). */
+  late?: boolean;
+  /** While worked hours are on. */
+  work?: WorkDay;
 }
 
-export interface TeamDayParams {
+export interface MyHistoryResponse {
+  from: string;
+  to: string;
+  days: MyHistoryDay[];
+  /** Only while worked hours are on. */
+  workHours?: { rules: { overtimeAfterMinutes: number; shortAfterMinutes: number; dayOffAsOvertime: boolean }; totals: WorkTotals; weeks: WorkWeek[] };
+}
+
+export interface TeamDayParams extends TeamFilterParams, TeamListParams {
   date?: string;
   search?: string;
   status?: TeamDayStatus;
   source?: PunchSourceKind;
+  /** The Late tile, decided by the server. */
+  late?: 1;
   page?: number;
   pageSize?: number;
 }
 
+/* ----------------------------- Team → Map ----------------------------- */
+
+export type PunchMapStatus = "INSIDE" | "NEAR" | "OUTSIDE" | "NO_LOCATION" | "NO_SITE";
+
+export interface PunchMapSite {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radiusM: number;
+}
+
+export interface PunchMapPerson {
+  /** `jobTitle`: the person's designation, display-only; null when unset. */
+  user: { id: string; name: string; avatarUrl: string | null; jobTitle?: string | null };
+  punch: { punchInAt: string; source: PunchSourceKind | "REGULARIZATION" | "KIOSK"; sourceLabel: string } | null;
+  status: PunchMapStatus;
+  site: { id: string; name: string } | null;
+  /** Metres from the reference site's centre, rounded to 5 m. */
+  distanceM: number | null;
+  outsideByM: number | null;
+  accuracyM: number | null;
+  homeSite: { id: string; name: string; distanceM: number | null } | null;
+  /** Super admins only. Everyone else gets distance without direction. */
+  position?: { lat: number; lng: number };
+}
+
+export interface TeamMapResponse {
+  date: string;
+  /** Whether this viewer receives coordinates (super admin). */
+  coordinates: boolean;
+  sites: PunchMapSite[];
+  summary: Record<PunchMapStatus, number>;
+  /** Set only when the street map is switched on AND this viewer receives coordinates. */
+  streetMap: { tileUrl: string; attribution: string } | null;
+  people: PunchMapPerson[];
+}
+
+export interface TeamMapParams extends TeamFilterParams {
+  date?: string;
+  search?: string;
+  source?: PunchSourceKind;
+  userId?: string;
+}
+
 export const attendanceTeamApi = {
+  teamMap: async (params: TeamMapParams) => (await api.get<TeamMapResponse>("/attendance/team/map", { params })).data,
   teamDay: async (params: TeamDayParams) => (await api.get<TeamDayResponse>("/attendance/team/today", { params })).data,
+  filterOptions: async () => (await api.get<TeamFilterOptions>("/attendance/team/filter-options")).data,
   timeline: async (userId: string, from: string, to: string) =>
     (
       await api.get<{ user: { id: string; name: string; timezone: string | null }; events: TimelineEvent[] }>(
@@ -512,7 +905,7 @@ export const attendanceTeamApi = {
   revokeDay: async (userId: string, workDate: string, reason: string) =>
     (await api.post<{ id: string; workDate: string; correctionsCancelled: number }>(`/attendance/team/${encodeURIComponent(userId)}/revoke`, { workDate, reason })).data,
   myHistory: async (from: string, to: string) =>
-    (await api.get<{ from: string; to: string; days: MyHistoryDay[] }>("/attendance/me/history", { params: { from, to } })).data
+    (await api.get<MyHistoryResponse>("/attendance/me/history", { params: { from, to } })).data
 };
 
 /* ----------------------------- Analytics (V17 A6) ----------------------------- */
@@ -597,6 +990,72 @@ export interface AnalyticsPersonRow {
   absentDays: number;
 }
 
+/** Team → Insights overview (attendance-team-overview.service.ts). Pooled figures are null below minGroupSize. */
+export interface TeamOverviewTotals {
+  people: number;
+  presentDays: number;
+  absentDays: number;
+  leaveDays: number;
+  lateDays: number | null;
+  presenceRate: number | null;
+  onTimeRate: number | null;
+  averagePunchMinute: number | null;
+  /** Only while worked hours are on. */
+  work?: WorkFigures;
+}
+
+export interface TeamDailyBar {
+  date: string;
+  weekday: number;
+  kind: "WORKING" | "WEEKEND" | "HOLIDAY";
+  present: number;
+  late: number;
+  leave: number;
+  /** Everyone absent: always absentExplained + unexplained. */
+  absent: number;
+  /** Absent with a reason, a correction or a pending leave request on file. */
+  absentExplained: number;
+  /** Absent and nothing explains it. */
+  unexplained: number;
+  pending: number;
+}
+
+export interface TeamPersonOverview {
+  userId: string;
+  avatarUrl: string | null;
+  designation: string | null;
+  department: string | null;
+  managerId: string | null;
+  siteId: string | null;
+  lateDays: number | null;
+  leaveDays: number;
+  /** Only while worked hours are on. */
+  work?: WorkFigures;
+}
+
+export interface TeamBreakdownRow {
+  filterValue: string;
+  label: string;
+  people: number;
+  suppressed: boolean;
+  presenceRate: number | null;
+  lateDays: number | null;
+  absentDays: number | null;
+  leaveDays: number | null;
+  /** Only while worked hours are on; null when the group is suppressed. */
+  overtimeHours?: number | null;
+  shortDays?: number | null;
+}
+
+export type TeamBreakdownDimension = "department" | "manager" | "site";
+
+export interface TeamOverview {
+  totals: TeamOverviewTotals | null;
+  daily: TeamDailyBar[] | null;
+  people: TeamPersonOverview[];
+  breakdown: Record<TeamBreakdownDimension, TeamBreakdownRow[]>;
+}
+
 export interface TeamAnalytics {
   overtime?: OvertimeAnalytics;
   audience: "team";
@@ -605,7 +1064,10 @@ export interface TeamAnalytics {
   lateness: Lateness;
   group: GroupSummary;
   people: AnalyticsPersonRow[];
+  overview: TeamOverview;
   upcomingHolidays: UpcomingHoliday[];
+  /** 7.x: open late-mark proposals (waiting, or confirmed and flagged) per person in scope. Absent while the rule is off. */
+  lateMarks?: { byUser: Record<string, number>; total: number };
 }
 
 export interface SourceHealth {
@@ -656,14 +1118,15 @@ export interface InsightsResponse {
   dismissedCount?: number;
 }
 
-const rangeParams = (from: string, to: string) => ({ params: { from, to } });
+const rangeParams = (from: string, to: string, filters?: TeamFilterParams) => ({ params: { from, to, ...filters } });
 
 export const attendanceAnalyticsApi = {
   me: async (from: string, to: string) => (await api.get<MyAnalytics>("/attendance/analytics/me", rangeParams(from, to))).data,
-  team: async (from: string, to: string) => (await api.get<TeamAnalytics>("/attendance/analytics/team", rangeParams(from, to))).data,
+  /** Team analytics, narrowed by the Team filter bar when filters are given. */
+  team: async (from: string, to: string, filters?: TeamFilterParams) => (await api.get<TeamAnalytics>("/attendance/analytics/team", rangeParams(from, to, filters))).data,
   org: async (from: string, to: string) => (await api.get<OrgAnalytics>("/attendance/analytics/org", rangeParams(from, to))).data,
-  insights: async (audience: AnalyticsAudience, from: string, to: string) =>
-    (await api.get<InsightsResponse>(`/attendance/analytics/${audience}/insights`, rangeParams(from, to))).data,
+  insights: async (audience: AnalyticsAudience, from: string, to: string, filters?: TeamFilterParams) =>
+    (await api.get<InsightsResponse>(`/attendance/analytics/${audience}/insights`, rangeParams(from, to, audience === "team" ? filters : undefined))).data,
   dismissInsight: async (audience: AnalyticsAudience, insightId: string, from: string, to: string) => {
     await api.post(`/attendance/analytics/${audience}/insights/${encodeURIComponent(insightId)}/dismiss`, null, rangeParams(from, to));
   }

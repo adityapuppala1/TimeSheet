@@ -33,6 +33,8 @@ export interface PunchInDecisionInput {
   dismissal: PunchInDismissal;
   /** The viewer's role. Admins are never shown the blocking gate (see decidePunchIn). */
   role?: string;
+  /** The person asked to punch in (Punch in button / banner). Lets them do so on a leave day. */
+  reopenRequested?: boolean;
 }
 
 export interface PunchInDecision {
@@ -69,7 +71,12 @@ export function decidePunchIn(input: PunchInDecisionInput): PunchInDecision {
   // A failed status read must never lock anyone out — attendance is not worth a broken app.
   if (!today?.enabled || today.punchInMode === "OFF" || today.punchInMode === undefined) return NONE;
   if (today.record) return { surface: "notice", holdsOthers: false };
-  if (!today.isWorkingDay) return NONE;
+  if (!today.isWorkingDay) {
+    // Punch/leave guard: on a day of approved leave nothing pops up by itself, but someone who asks
+    // to punch in gets the dialog — which asks "cancel the leave, or punch in anyway?" first.
+    if (today.status === "LEAVE" && input.reopenRequested) return { surface: "dialog", holdsOthers: true };
+    return NONE;
+  }
 
   // An administrator is never blocked: if location REQUIRED is denied or a face BLOCK fails on their
   // device, the gate would lock out the one person who can turn it off. They get OPTIONAL's

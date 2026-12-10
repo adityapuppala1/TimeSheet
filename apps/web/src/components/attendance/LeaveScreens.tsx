@@ -12,7 +12,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CalendarClock, CalendarPlus, ChevronUp, CircleSlash, Download, FileText, List, Plane, Star, Users } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router";
+import { NavLink, useLocation, useNavigate } from "react-router";
+import { applyPrefill, halfWord, overlapMessage } from "../../lib/punch-leave-guards";
 import { addDayKeys, buildMonthGrid, monthLabel, monthOf, shiftMonth, WEEKDAY_HEADERS } from "../../lib/attendance-calendar";
 import { downloadText } from "../../lib/csv-export";
 import {
@@ -53,6 +54,8 @@ import { toast } from "../ui/toaster";
 import { CardError, FilterChip, PersonAvatar, Segmented, SectionCard, todayKey } from "./attendance-ui";
 import { leaveColour, useLeaveBalances, useMyHolidays } from "./use-leave";
 import { OptionalHolidayControl } from "./OptionalHolidayControl";
+import { CoverageNote } from "./AbsenceInsights";
+import { MyLapseForecastLine } from "./LeaveLiability";
 import { optionalSummary, optionalTaken } from "../../lib/holiday-opt-in";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -235,6 +238,9 @@ function HalfPickers({ single, startHalf, endHalf, setStartHalf, setEndHalf }: R
 
 export function ApplyLeave() {
   const navigate = useNavigate();
+  const { search } = useLocation();
+  // Pre-filled from a guard ("Apply for leave" on an unexplained day, "Apply half-day leave?").
+  const prefill = useMemo(() => applyPrefill(search), [search]);
   const queryClient = useQueryClient();
   const today = todayKey();
   const types = useQuery({ queryKey: ["leave", "types"], queryFn: leaveApi.types });
@@ -242,10 +248,10 @@ export function ApplyLeave() {
   const balanceMap = useMemo(() => new Map((balances.data?.balances ?? []).map((b) => [b.leaveType.id, b.available])), [balances.data]);
 
   const [typeId, setTypeId] = useState("");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
-  const [startHalf, setStartHalf] = useState<LeaveHalf>("FULL");
-  const [endHalf, setEndHalf] = useState<LeaveHalf>("FULL");
+  const [start, setStart] = useState(prefill?.start ?? "");
+  const [end, setEnd] = useState(prefill?.end ?? "");
+  const [startHalf, setStartHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
+  const [endHalf, setEndHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
   const [doc, setDoc] = useState<File | null>(null);
   const [reason, setReason] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -270,6 +276,24 @@ export function ApplyLeave() {
     retry: false
   });
   const p = ready ? preview.data : undefined;
+  // Punch/leave guard: my own punches on the chosen days. Applying anyway is allowed.
+  const overlap = useQuery({
+    queryKey: ["leave", "punch-overlap", start, end, startHalf, endHalf],
+    queryFn: () => leaveApi.punchOverlap({ start, end, startHalf, endHalf }),
+    enabled: ready,
+    retry: false
+  });
+  const punched = ready ? (overlap.data?.days ?? []) : [];
+  // One click to half a day: only where the type allows halves and the punched day is the
+  // single day, or the first day of a longer span (whose first half was worked).
+  const halfSwitch = (() => {
+    if (!type?.allowHalfDay || punched.length !== 1) return null;
+    const d = punched[0];
+    if (single && d.date === start) return { label: `Apply for the ${halfWord(d.suggestHalf)} instead`, apply: () => { setStartHalf(d.suggestHalf); setEndHalf(d.suggestHalf); } };
+    if (!single && d.date === start && d.suggestHalf === "SECOND_HALF") return { label: "Start the leave after lunch instead", apply: () => setStartHalf("SECOND_HALF") };
+    if (!single && d.date === end && d.suggestHalf === "FIRST_HALF") return { label: "End the leave before lunch instead", apply: () => setEndHalf("FIRST_HALF") };
+    return null;
+  })();
 
   const submit = useMutation({
     mutationFn: () => leaveApi.apply(applyPayload({ leaveTypeId: typeId, startDate: start, endDate: end, startHalf, endHalf, document: doc }, reason)),
@@ -306,6 +330,8 @@ export function ApplyLeave() {
         <SectionCard title="Type" headingId="apply-type">
           {balances.isError && <CardError message="Balances could not be loaded, so remaining days are not shown." onRetry={() => runInBackground(balances.refetch())} />}
           <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={(id) => { setTypeId(id); setStartHalf("FULL"); setEndHalf("FULL"); }} />
+          {/* 7.x: what carries forward and what lapses at the year end. Nothing while the feature is off. */}
+          <MyLapseForecastLine className="mt-3" />
         </SectionCard>
 
         <SectionCard title="Dates" headingId="apply-dates">
@@ -322,12 +348,31 @@ export function ApplyLeave() {
           {type?.allowHalfDay && start && end && (
             <HalfPickers single={single} startHalf={startHalf} endHalf={endHalf} setStartHalf={setStartHalf} setEndHalf={setEndHalf} />
           )}
+          {punched.length > 0 && (
+            <div className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink" role="status" data-testid="leave-punch-overlap">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <div className="grid min-w-0 gap-1">
+                <p>
+                  {overlapMessage(punched)} {halfSwitch ? "Apply as a half day instead?" : "You can still send this; your approver will see the punch."}
+                </p>
+                {halfSwitch && (
+                  <div>
+                    <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={halfSwitch.apply}>
+                      {halfSwitch.label}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {p?.overlap && (
             <p className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink">
               <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               You already have leave from {p.overlap.startDate} to {p.overlap.endDate}. Pick other dates, or cancel that request first.
             </p>
           )}
+          {/* Counts only: the applicant never sees who else is off. Never blocks the request. */}
+          {ready && !p?.overlap && <CoverageNote coverage={p?.coverage} />}
         </SectionCard>
 
         <SectionCard title="Reason" description="Optional." headingId="apply-reason">

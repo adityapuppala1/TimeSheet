@@ -9,19 +9,30 @@
  * Layout: from 768px a table with a sticky person column, a sticky attendance % column and a team
  * presence bar under every day. Below 768px each person is a card with a mini calendar, so nothing
  * scrolls sideways.
+ *
+ * Scale: rows come from GET /attendance/day-grid?scope=team — Team's scope, narrowed by the filter
+ * bar (department / manager / location), sorted, grouped and PAGED by the server. The KPIs, the
+ * group subtotals and the "Team in" bars are the server's figures over every filtered person, not
+ * the page. Export CSV walks every page of the same filtered read.
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarRange, ChevronLeft, ChevronRight, Download } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CalendarRange, ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { runsByGroup, type TeamFiltersApi } from "../../lib/team-filters";
+import { TablePager } from "../UserBulkToolbar";
+import { GroupHeader } from "./TeamViews";
+import { TeamFilterBar } from "./TeamFilterBar";
 import { addDayKeys, mondayIndex, monthBounds, monthLabel, monthOf, shiftMonth, WEEKDAY_HEADERS, weekDays } from "../../lib/attendance-calendar";
 import { cellFor, presenceOn, rollupPerson, rollupTeam, type Cell, type CellKind, type Lateness } from "../../lib/attendance-rollup";
 import { teamAttendanceCsv } from "../../lib/attendance-export";
+import { AUTO_CLOSED_LABEL, AUTO_CLOSED_TOOLTIP } from "../../lib/auto-punch-out";
 import { downloadText } from "../../lib/csv-export";
 import { STATUS_META, type StatusKey } from "../../lib/attendance-status";
 import { dayLoads, leaveCellTitle, portionOn, teamMatrix } from "../../lib/leave-ui";
 import { cn } from "../../lib/utils";
-import { attendanceApi, attendanceTeamApi, type DayGridDay } from "../../services/attendance-api";
+import { calendarCoverageMarks } from "../../lib/absence-insights";
+import { attendanceApi, type DayGridDay, type DayGridResponse, type OrgFacts, type TeamGridParams, type WorkTotals } from "../../services/attendance-api";
 import { leaveApi } from "../../services/leave-api";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
@@ -64,11 +75,28 @@ function cellTitle(name: string, date: string, cell: Cell, leaveName: string | n
     const out = cell.punchOutAt ? `, out ${clock(cell.punchOutAt)}` : ", not out yet";
     parts.push(`in ${clock(cell.punchInAt)}${out}`);
   }
+  if (cell.autoClosed) parts.push(`${AUTO_CLOSED_LABEL}: ${AUTO_CLOSED_TOOLTIP}`);
   if (cell.hours != null) parts.push(`${cell.hours}h`);
   return parts.join(" · ");
 }
 
-export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Lateness | null }>) {
+type GridPerson = Extract<DayGridResponse, { enabled: true }>["people"][number];
+type CalendarPerson = { id: string; name: string; avatarUrl: string | null; org: OrgFacts; work?: WorkTotals };
+
+const CALENDAR_SORTS = ["name", "department", "manager", "site"] as const;
+const PAGE_SIZES = [25, 50, 100, 200] as const;
+const EXPORT_PAGE = 200;
+
+const toCalendarPerson = (p: GridPerson): CalendarPerson => ({
+  id: p.userId,
+  name: p.name,
+  avatarUrl: p.avatarUrl ?? null,
+  org: p.org ?? { department: null, manager: null, site: null },
+  // Worked hours (only while that feature is on): the CSV's extra columns.
+  ...(p.work ? { work: p.work } : {})
+});
+
+export function TeamAttendanceCalendar({ lateness, filters }: Readonly<{ lateness: Lateness | null; filters: TeamFiltersApi }>) {
   const today = todayKey();
   const [span, setSpan] = useState<Span>("week");
   const [anchor, setAnchor] = useState(today);
@@ -82,14 +110,32 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
   const from = days[0];
   const to = days[days.length - 1];
 
-  const leave = useQuery({ queryKey: ["leave", "team", from, to], queryFn: () => leaveApi.team(from, to) });
-  const grid = useQuery({ queryKey: ["attendance", "day-grid", "punches", from, to], queryFn: () => attendanceApi.dayGrid(from, to, true) });
-  const people = useQuery({ queryKey: ["attendance", "team", "people", today], queryFn: () => attendanceTeamApi.teamDay({ date: today, pageSize: 100, page: 1 }), staleTime: 60_000 });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [exporting, setExporting] = useState(false);
+  const { filterParams, listParams } = filters;
+  // The calendar has no punch time or status to sort by: those fall back to name.
+  const sort = (CALENDAR_SORTS as readonly string[]).includes(listParams.sort ?? "name") ? listParams.sort : "name";
+  const group = listParams.group ?? "none";
+  const baseParams: TeamGridParams = { from, to, ...filterParams, ...listParams, sort };
+  const resetKey = JSON.stringify([from, to, filterParams, listParams, pageSize]);
+  useEffect(() => setPage(1), [resetKey]);
 
-  const peopleRows = useMemo(() => (people.data?.rows ?? []).map((r) => ({ id: r.user.id, name: r.user.name, avatarUrl: r.user.avatarUrl })), [people.data]);
+  const leave = useQuery({ queryKey: ["leave", "team", from, to], queryFn: () => leaveApi.team(from, to) });
+  // Coverage warning (off by default): days where a department / team has too many people off. Scope is the server's.
+  const coverage = useQuery({ queryKey: ["leave", "team-coverage", from, to], queryFn: () => leaveApi.teamCoverage(from, to), retry: false, staleTime: 60_000 });
+  const coverageMarks = useMemo(() => calendarCoverageMarks(coverage.data?.enabled ? coverage.data.days : []), [coverage.data]);
+  const gridParams = { ...baseParams, page, pageSize };
+  const grid = useQuery({ queryKey: ["attendance", "team-grid", gridParams], queryFn: () => attendanceApi.teamGrid(gridParams), placeholderData: (prev) => prev });
+  const teamPage = grid.data?.enabled ? grid.data.team : undefined;
+
+  // Rows are the server's page, in the server's order (group, then sort); leave only fills cells.
+  const peopleRows = useMemo(() => (grid.data?.enabled ? grid.data.people.map(toCalendarPerson) : []), [grid.data]);
   const items = useMemo(() => leave.data ?? [], [leave.data]);
-  const matrix = useMemo(() => teamMatrix(peopleRows, items), [peopleRows, items]);
-  const loads = useMemo(() => dayLoads(days, items, Math.max(matrix.rows.length, people.data?.total ?? 0), 0.25), [days, items, matrix.rows.length, people.data]);
+  const leaveCells = useMemo(() => teamMatrix([], items), [items]);
+  const matrix = useMemo(() => ({ rows: peopleRows, cell: leaveCells.cell }), [peopleRows, leaveCells]);
+  const loads = useMemo(() => dayLoads(days, items, Math.max(matrix.rows.length, teamPage?.total ?? 0), 0.25), [days, items, matrix.rows.length, teamPage]);
 
   const gridDays = useMemo(() => {
     const out = new Map<string, Record<string, DayGridDay>>();
@@ -116,13 +162,65 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
   }, [matrix, days, gridDays, today, lateness]);
 
   const rollups = useMemo(() => new Map(matrix.rows.map((p) => [p.id, rollupPerson(cells.get(p.id) ?? [])])), [matrix.rows, cells]);
-  const team = useMemo(() => rollupTeam([...rollups.values()]), [rollups]);
-  const perDay = useMemo(() => days.map((_, i) => presenceOn(matrix.rows.map((p) => cells.get(p.id)![i]))), [days, matrix.rows, cells]);
+  const pageTeam = useMemo(() => rollupTeam([...rollups.values()]), [rollups]);
+  // Whole-team figures come from the server (every filtered person); the page rollup is a fallback.
+  const team = teamPage
+    ? { pct: teamPage.totals.pct, late: teamPage.totals.late ?? pageTeam.late, leaveDays: teamPage.totals.leaveDays, absent: teamPage.totals.absent, people: teamPage.totals.people }
+    : pageTeam;
+  const perDay = useMemo(
+    () =>
+      days.map((d, i) => {
+        const server = teamPage?.perDay[d];
+        if (!server) return presenceOn(matrix.rows.map((p) => cells.get(p.id)![i]));
+        return { ...server, total: server.present + server.absent + server.leave };
+      }),
+    [days, matrix.rows, cells, teamPage]
+  );
+  const sections = useMemo(() => runsByGroup(matrix.rows, group, (p) => p.org), [matrix.rows, group]);
+  const totalsBy = useMemo(() => new Map((teamPage?.groups ?? []).map((g) => [g.key, g])), [teamPage]);
+  const toggleGroup = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const shownRows = sections.flatMap((s) => (group === "none" || !collapsed.has(s.key) ? s.rows : []));
+
+  /** Every page of the SAME filtered, sorted read, so the file follows the filters, not the page on screen. */
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const all: CalendarPerson[] = [];
+      const allCells = new Map<string, Cell[]>();
+      for (let p = 1; p <= 100; p += 1) {
+        const res = await attendanceApi.teamGrid({ ...baseParams, page: p, pageSize: EXPORT_PAGE });
+        if (!res.enabled) break;
+        for (const gp of res.people) {
+          const person = toCalendarPerson(gp);
+          all.push(person);
+          allCells.set(
+            person.id,
+            days.map((d) => {
+              const item = leaveCells.cell(person.id, d);
+              const pendingLeave = item?.status === "PENDING";
+              return cellFor({ date: d, today, day: gp.days[d], pendingLeave, lateness });
+            })
+          );
+        }
+        if (!res.team || p * EXPORT_PAGE >= res.team.total) break;
+      }
+      const allRollups = new Map(all.map((p) => [p.id, rollupPerson(allCells.get(p.id) ?? [])]));
+      downloadText(`team-attendance-${from}_${to}.csv`, teamAttendanceCsv(days, all, allCells, allRollups));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const step = (dir: -1 | 1) => setAnchor(span === "week" ? addDayKeys(anchor, dir * 7) : `${shiftMonth(monthOf(anchor), dir)}-01`);
   const title = span === "week" ? `${shortLabel(days[0])} – ${shortLabel(days[6])}` : monthLabel(monthOf(anchor));
   const compact = days.length > 10;
-  const loading = leave.isLoading || people.isLoading || grid.isLoading;
+  const loading = leave.isLoading || grid.isLoading;
   const attendanceOn = grid.data?.enabled === true && grid.data.attendanceEnabled;
   const leaveNameOf = (id: string, d: string) => {
     const item = matrix.cell(id, d);
@@ -153,10 +251,11 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
             <Button
               variant="outline"
               size="sm"
-              disabled={loading || matrix.rows.length === 0}
-              onClick={() => downloadText(`team-attendance-${from}_${to}.csv`, teamAttendanceCsv(days, matrix.rows, cells, rollups))}
+              disabled={loading || exporting || matrix.rows.length === 0}
+              onClick={() => runInBackground(exportCsv())}
+              title={filters.active > 0 ? "Exports every person matching the filters" : "Exports everyone in your team"}
             >
-              <Download className="mr-1 h-4 w-4" aria-hidden="true" />
+              {exporting ? <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="mr-1 h-4 w-4" aria-hidden="true" />}
               Export CSV
             </Button>
             <div className="flex items-center gap-1">
@@ -171,10 +270,19 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
           </div>
         }
       >
+        <TeamFilterBar filters={filters} sortKeys={CALENDAR_SORTS} />
         {loading && <Skeleton className="h-56 w-full" aria-busy="true" />}
         {leave.isError && <CardError message="The team calendar could not be loaded." onRetry={() => runInBackground(leave.refetch())} />}
         {grid.isError && <CardError message="Attendance for this period could not be loaded." onRetry={() => runInBackground(grid.refetch())} />}
-        {!loading && leave.data && matrix.rows.length === 0 && <EmptyState compact icon={CalendarRange} title="No one to show" description="People who report to you appear here." />}
+        {!loading && leave.data && matrix.rows.length === 0 && (
+          <EmptyState
+            compact
+            icon={CalendarRange}
+            title={filters.active > 0 ? "No one matches these filters" : "No one to show"}
+            description={filters.active > 0 ? "Try removing a filter." : "People who report to you appear here."}
+            action={filters.active > 0 ? <Button variant="outline" size="sm" onClick={filters.clearFilters}>Clear filters</Button> : undefined}
+          />
+        )}
 
         {!loading && leave.data && matrix.rows.length > 0 && (
           <>
@@ -187,12 +295,22 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                     <th scope="col" className="sticky left-0 z-10 min-w-[9.5rem] bg-card px-2 py-2 text-left font-medium text-muted-foreground">Person</th>
                     {days.map((d, i) => {
                       const load = loads[i];
+                      const cover = coverageMarks.get(d);
                       return (
                         <th
                           key={d}
                           scope="col"
-                          aria-label={shortLabel(d) + (load.busy ? `, busy: ${load.off} people off` : "")}
-                          className={cn("px-0.5 py-1 text-center font-medium", compact ? "min-w-[1.6rem]" : "min-w-[3.75rem]", isWeekend(d) && "bg-muted/50 text-muted-foreground", d === today && "text-primary", load.busy && "busy-hatch")}
+                          aria-label={shortLabel(d) + (load.busy ? `, busy: ${load.off} people off` : "") + (cover ? `, coverage warning: ${cover.text}` : "")}
+                          title={cover ? `Coverage warning: ${cover.text}` : undefined}
+                          className={cn(
+                            "px-0.5 py-1 text-center font-medium",
+                            compact ? "min-w-[1.6rem]" : "min-w-[3.75rem]",
+                            isWeekend(d) && "bg-muted/50 text-muted-foreground",
+                            d === today && "text-primary",
+                            load.busy && "busy-hatch",
+                            cover && "ring-2 ring-inset",
+                            cover && (cover.over ? "ring-warning" : "ring-warning/40")
+                          )}
                         >
                           <span className="block">{compact ? d.slice(8) : new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}</span>
                           {!compact && <span className="block text-[11px] font-normal">{d.slice(8)}</span>}
@@ -206,7 +324,16 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                   </tr>
                 </thead>
                 <tbody>
-                  {matrix.rows.map((p) => {
+                  {sections.map((section) => (
+                    <Fragment key={section.key}>
+                      {group !== "none" && (
+                        <tr className="border-t border-border">
+                          <td colSpan={days.length + 2} className="p-1">
+                            <GroupHeader label={section.label} totals={totalsBy.get(section.key)} group={group} open={!collapsed.has(section.key)} onToggle={() => toggleGroup(section.key)} lateOn={Boolean(lateness?.enabled)} />
+                          </td>
+                        </tr>
+                      )}
+                  {(group === "none" || !collapsed.has(section.key)) && section.rows.map((p) => {
                     const row = cells.get(p.id)!;
                     const r = rollups.get(p.id)!;
                     return (
@@ -214,7 +341,10 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                         <th scope="row" className="sticky left-0 z-10 bg-card px-2 py-1.5 text-left font-medium">
                           <span className="flex min-w-0 items-center gap-2">
                             <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} className="h-6 w-6" />
-                            <span className="min-w-0 truncate">{p.name}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate">{p.name}</span>
+                              {p.org.department && <span className="block truncate text-[10px] font-normal text-muted-foreground">{p.org.department}</span>}
+                            </span>
                           </span>
                         </th>
                         {days.map((d, i) => (
@@ -228,6 +358,8 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
                       </tr>
                     );
                   })}
+                    </Fragment>
+                  ))}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-border">
@@ -244,7 +376,7 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
             </div>
 
             <ul className="grid min-w-0 gap-2 md:hidden" aria-label={`Team attendance and leave, ${title}`} data-testid="team-calendar-cards">
-              {matrix.rows.map((p) => {
+              {shownRows.map((p) => {
                 const row = cells.get(p.id)!;
                 const r = rollups.get(p.id)!;
                 return (
@@ -268,6 +400,10 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
               })}
             </ul>
 
+            {teamPage && teamPage.total > 0 && (
+              <TablePager page={page} pageSize={pageSize} total={teamPage.total} sizes={PAGE_SIZES} onPage={setPage} onPageSize={setPageSize} />
+            )}
+
             <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Summary for this period" data-testid="team-calendar-summary">
               <Kpi label="Team attendance" value={team.pct == null ? "–" : `${team.pct}%`} hint={`${title} · ${team.people} ${team.people === 1 ? "person" : "people"}`} />
               <Kpi label="Late arrivals" value={lateness?.enabled ? String(team.late) : "Off"} hint={lateness?.enabled ? "after the expected start" : "lateness is not switched on"} />
@@ -285,6 +421,12 @@ export function TeamAttendanceCalendar({ lateness }: Readonly<{ lateness: Latene
             </li>
           ))}
           <li className="flex items-center gap-1.5"><span className="busy-hatch inline-block h-5 w-6 rounded border border-border" aria-hidden="true" />Busy day, a quarter or more of the team off</li>
+          {coverage.data?.enabled && (
+            <li className="flex items-center gap-1.5">
+              <span className="inline-block h-5 w-6 rounded ring-2 ring-inset ring-warning" aria-hidden="true" />
+              Coverage warning: a group is over its limit (faint ring: only if pending requests are approved)
+            </li>
+          )}
         </ul>
       </SectionCard>
     </>
@@ -317,7 +459,8 @@ function Swatch({ kind }: Readonly<{ kind: CellKind }>) {
 function cellText(cell: Cell, compact: boolean): string {
   const letter = KIND[cell.kind].letter;
   if (cell.kind === "WEEKEND") return "";
-  if ((cell.kind === "PRESENT" || cell.kind === "LATE") && !compact && cell.hours != null) return `${cell.hours}h`;
+  // "~" marks hours that rest on an automatic punch-out (the title says why).
+  if ((cell.kind === "PRESENT" || cell.kind === "LATE") && !compact && cell.hours != null) return `${cell.autoClosed ? "~" : ""}${cell.hours}h`;
   if ((cell.kind === "LEAVE" || cell.kind === "LEAVE_PENDING") && !compact) return cell.leaveCode ?? letter;
   return letter;
 }

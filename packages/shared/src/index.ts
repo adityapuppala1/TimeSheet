@@ -612,6 +612,31 @@ export interface NotificationPreferences {
   /** V17 Phase B: a leave request waiting on its approver / the requester hears the decision. */
   emailLeaveRequested: boolean;
   emailLeaveDecided: boolean;
+  /** Attendance alerts that started in-app only. Each fires only when its own Attendance & Leave
+   *  switch is on; these gate the EMAIL copy. The two nudges and the digest ship OFF; the auto-close
+   *  notice ships ON because the system changed the person's own record. */
+  emailPunchOutReminder: boolean;
+  emailAutoPunchOut: boolean;
+  emailUnexplainedDayNudge: boolean;
+  emailUnexplainedDayDigest: boolean;
+  /** Late marks: one late away from a deduction (OFF), a proposal confirmed or reversed (ON: the
+   *  person's own balance changed), new proposals waiting for review, one per admin per day (OFF). */
+  emailLateMarkNear: boolean;
+  emailLateMarkDecided: boolean;
+  emailLateMarkReview: boolean;
+  emailPayrollReady: boolean;
+  emailPayrollLock: boolean;
+  /** Absence insights: a person newly crossed a Bradford band, to their manager and admins (OFF). */
+  emailAbsenceScoreAlert: boolean;
+  /** Leave lapse forecast: days of the person's own leave will lapse at year end (ON), the managers'
+   *  digest at the first lead time (OFF), the admins' year-end summary (OFF). */
+  emailLeaveLapseWarning: boolean;
+  emailLeaveLapseDigest: boolean;
+  emailLeaveLapseSummary: boolean;
+  /** AI weekly attendance summary, to the manager (OFF), and attendance anomaly alerts, to the
+   *  manager and admins, never the person (OFF). */
+  emailAiAttendanceSummary: boolean;
+  emailAttendanceAnomaly: boolean;
   emailTicketAssigned: boolean;
   emailTicketStatusChanged: boolean;
   emailTicketCommented: boolean;
@@ -689,6 +714,21 @@ export const notificationPreferenceKeys: ReadonlyArray<keyof NotificationPrefere
   "emailPunchInReminder",
   "emailLeaveRequested",
   "emailLeaveDecided",
+  "emailPunchOutReminder",
+  "emailAutoPunchOut",
+  "emailUnexplainedDayNudge",
+  "emailUnexplainedDayDigest",
+  "emailLateMarkNear",
+  "emailLateMarkDecided",
+  "emailLateMarkReview",
+  "emailPayrollReady",
+  "emailPayrollLock",
+  "emailAbsenceScoreAlert",
+  "emailLeaveLapseWarning",
+  "emailLeaveLapseDigest",
+  "emailLeaveLapseSummary",
+  "emailAiAttendanceSummary",
+  "emailAttendanceAnomaly",
   "emailTicketAssigned",
   "emailTicketStatusChanged",
   "emailTicketCommented",

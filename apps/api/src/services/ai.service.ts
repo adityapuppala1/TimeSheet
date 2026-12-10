@@ -3871,6 +3871,55 @@ export async function generateCelebrationMessage(params: {
   return { text: result.text ?? "", model: result.model };
 }
 
+/* ------------------------------- Weekly team attendance summary -------------------------- */
+
+/**
+ * The manager's Monday summary (attendance-ai-summary.service.ts). The ONLY input is `facts`, built by
+ * attendance-ai-summary.ts#promptFacts: counts, rates, week dates and the labels P1, P2 ... — never a
+ * name, an email, a user id, a coordinate, a reason someone typed, a Bradford score or a pattern flag
+ * (tests/unit/attendance-ai-summary.test.ts walks the prompt for each). `actions` is the fixed list of
+ * action keys. The answer is parsed and checked in code before it is stored; names are put back there.
+ *
+ * Gated by the master switch, the budget and the plan ceiling (preflight). The workspace switch that
+ * matters is aiAttendanceSummaryEnabled, which the caller checks. Callers treat a throw as "use the
+ * template this time", never as an error for the user.
+ */
+export async function generateAttendanceWeeklySummary(params: { facts: string; actions: string; userId?: string }): Promise<{
+  text: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  promptVersionId: string | null;
+}> {
+  const { settings } = await preflight(null);
+  const p = await resolvePrompt("attendance_weekly_summary", { facts: params.facts, actions: params.actions });
+  const model = economyModelFor(settings);
+  const startedAt = Date.now();
+  const result = await callChat(settings, { feature: "attendance_weekly_summary", model, tier: "economy", maxTokens: 600, prompt: p.text });
+  await logAIUsage({
+    feature: "attendance_weekly_summary",
+    // The pseudonymised facts are all a replay needs, and all the model ever saw.
+    params: { facts: params.facts },
+    model: result.model,
+    provider: result.provider,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId,
+    promptVersionId: p.promptVersionId,
+    promptFallbackReason: p.fallbackReason
+  });
+  return {
+    text: result.text ?? "",
+    model: result.model,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    costUsd: estimateCostUsd(result.model, result.usage.inputTokens, result.usage.outputTokens),
+    promptVersionId: p.promptVersionId ?? null
+  };
+}
+
 /* ------------------------------- Face review summary ------------------------------------- */
 
 const FaceReviewSummarySchema = z.object({

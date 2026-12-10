@@ -1,15 +1,18 @@
 /**
  * 7.0.0 shifts/rosters.
  *
- * - ShiftsSettingsSection (Workspace settings → Attendance → Shifts): define shifts and assign them to
- *   a person or a manager's team from a date. With none assigned, everyone keeps the workspace day.
+ * - ShiftsSettingsSection (Workspace settings → Attendance → Shifts): define shifts, edit one in place
+ *   (PUT /attendance/admin/shifts/:id), and assign them to a person or a manager's team from a date,
+ *   optionally until an end date. With none assigned, everyone keeps the workspace day. Form rules:
+ *   lib/shift-form.ts (the server checks again).
  * - MyShiftLine: the "your shift" line on My attendance, from /attendance/me/today. Renders nothing
  *   when the person has no shift.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Trash2 } from "lucide-react";
+import { Clock, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { runInBackground } from "../../lib/run-in-background";
+import { assignmentRangeProblem, minuteText, SHIFT_BREAK_MAX, SHIFT_GRACE_MAX, shiftBodyOf, shiftFormProblem, shiftFormValuesOf, type ShiftFormValues } from "../../lib/shift-form";
 import { api, userApi } from "../../services/api";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
@@ -26,6 +29,8 @@ export interface ShiftRow {
   startMinute: number;
   endMinute: number;
   breakMinutes: number;
+  /** Minutes after the start before a punch-in counts as late (lateness on). Older servers omit it: 0. */
+  graceMinutes?: number;
   workingDays: number[];
 }
 export interface ShiftAssignmentRow {
@@ -44,29 +49,87 @@ const serverMessage = (err: unknown, fallback: string) => (err as { response?: {
 const shiftsApi = {
   list: async () => (await api.get<{ shifts: ShiftRow[]; assignments: ShiftAssignmentRow[] }>("/attendance/admin/shifts")).data,
   create: async (body: Omit<ShiftRow, "id">) => (await api.post<ShiftRow>("/attendance/admin/shifts", body)).data,
+  update: async (id: string, body: Omit<ShiftRow, "id">) => (await api.put<ShiftRow>(`/attendance/admin/shifts/${encodeURIComponent(id)}`, body)).data,
   remove: async (id: string) => api.delete(`/attendance/admin/shifts/${id}`),
   assign: async (body: { shiftId: string; userId?: string; managerId?: string; effectiveFrom: string; effectiveTo?: string | null }) =>
     (await api.post("/attendance/admin/shift-assignments", body)).data,
   unassign: async (id: string) => api.delete(`/attendance/admin/shift-assignments/${id}`)
 };
 
-/** "22:00" for 1320 (pure). */
-export function minuteText(m: number): string {
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-}
+export { minuteText };
 
-/** "22:00–06:00 (next day) · 30 min break · Mon–Fri" style summary (pure). */
-export function shiftSummary(s: Pick<ShiftRow, "startMinute" | "endMinute" | "breakMinutes" | "workingDays">): string {
+/** "22:00–06:00 (next day) · 30 min break · 10 min grace · Mon–Fri" style summary (pure). */
+export function shiftSummary(s: Pick<ShiftRow, "startMinute" | "endMinute" | "breakMinutes" | "graceMinutes" | "workingDays">): string {
   const next = s.endMinute <= s.startMinute ? " (next day)" : "";
   const brk = s.breakMinutes ? ` · ${s.breakMinutes} min break` : "";
+  const grace = s.graceMinutes ? ` · ${s.graceMinutes} min grace` : "";
   const days = [...s.workingDays].sort((a, b) => a - b).map((d) => DAYS[d]).join(", ");
-  return `${minuteText(s.startMinute)}–${minuteText(s.endMinute)}${next}${brk} · ${days}`;
+  return `${minuteText(s.startMinute)}–${minuteText(s.endMinute)}${next}${brk}${grace} · ${days}`;
 }
 
-function toMinute(hhmm: string): number | null {
-  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
-  if (!m) return null;
-  return Number(m[1]) * 60 + Number(m[2]);
+const NEW_SHIFT: ShiftFormValues = { name: "", start: "09:00", end: "18:00", breakMin: "60", graceMin: "0", days: [1, 2, 3, 4, 5] };
+
+/** The shift fields, shared by the add form and the edit form. `idPrefix` keeps the ids unique. */
+function ShiftFields({ idPrefix, values, onChange }: Readonly<{ idPrefix: string; values: ShiftFormValues; onChange: (v: ShiftFormValues) => void }>) {
+  const set = (patch: Partial<ShiftFormValues>) => onChange({ ...values, ...patch });
+  return (
+    <>
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+        <Input id={`${idPrefix}-name`} value={values.name} maxLength={80} placeholder="Night shift" onChange={(e) => set({ name: e.target.value })} />
+      </div>
+      <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-4">
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-start`}>Starts</Label>
+          <Input id={`${idPrefix}-start`} type="time" value={values.start} onChange={(e) => set({ start: e.target.value })} />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-end`}>Ends</Label>
+          <Input id={`${idPrefix}-end`} type="time" value={values.end} onChange={(e) => set({ end: e.target.value })} />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-break`}>Break (min)</Label>
+          <Input id={`${idPrefix}-break`} type="number" min={0} max={SHIFT_BREAK_MAX} value={values.breakMin} onChange={(e) => set({ breakMin: e.target.value })} />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-grace`}>Grace (min)</Label>
+          <Input
+            id={`${idPrefix}-grace`}
+            type="number"
+            min={0}
+            max={SHIFT_GRACE_MAX}
+            value={values.graceMin}
+            aria-describedby={`${idPrefix}-grace-hint`}
+            onChange={(e) => set({ graceMin: e.target.value })}
+          />
+        </div>
+        <p id={`${idPrefix}-grace-hint`} className="col-span-full text-xs text-muted-foreground">
+          Grace: minutes after the start before a punch-in counts as late, when lateness is on. 0 keeps today's rule.
+        </p>
+      </div>
+      <fieldset className="grid gap-1.5 sm:col-span-2">
+        <legend className="text-sm font-medium">Working days</legend>
+        <div className="flex flex-wrap gap-1.5">
+          {DAYS.map((label, d) => {
+            const on = values.days.includes(d);
+            return (
+              <Button
+                key={label}
+                type="button"
+                size="sm"
+                variant={on ? "default" : "outline"}
+                aria-pressed={on}
+                className="min-h-[44px] min-w-[44px]"
+                onClick={() => set({ days: on ? values.days.filter((x) => x !== d) : [...values.days, d] })}
+              >
+                {label}
+              </Button>
+            );
+          })}
+        </div>
+      </fieldset>
+    </>
+  );
 }
 
 export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean }>) {
@@ -76,24 +139,32 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
   const options = useMemo(() => (people.data ?? []).map((u) => ({ id: u.id, name: u.name })), [people.data]);
   const refresh = () => qc.invalidateQueries({ queryKey: KEY });
 
-  const [name, setName] = useState("");
-  const [start, setStart] = useState("09:00");
-  const [end, setEnd] = useState("18:00");
-  const [breakMin, setBreakMin] = useState("60");
-  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
-  const startM = toMinute(start);
-  const endM = toMinute(end);
-  const brk = Number(breakMin);
-  const valid = Boolean(name.trim()) && startM !== null && endM !== null && startM !== endM && Number.isInteger(brk) && brk >= 0 && brk <= 720 && days.length > 0;
+  const [draft, setDraft] = useState<ShiftFormValues>(NEW_SHIFT);
+  const draftProblem = shiftFormProblem(draft);
+  const valid = draftProblem === null;
 
   const create = useMutation({
-    mutationFn: () => shiftsApi.create({ name: name.trim(), startMinute: startM!, endMinute: endM!, breakMinutes: brk, workingDays: days }),
+    mutationFn: () => shiftsApi.create(shiftBodyOf(draft)),
     onSuccess: async () => {
       toast.success("Shift added");
-      setName("");
+      setDraft({ ...draft, name: "" });
       await refresh();
     },
     onError: (err) => toast.error("Could not add the shift", { description: serverMessage(err, "Try again.") })
+  });
+
+  // Editing one existing shift in place. A change applies to every day the shift covers, past ones
+  // included (lateness and hours are computed from it on read), so the form says so.
+  const [editing, setEditing] = useState<{ id: string; values: ShiftFormValues } | null>(null);
+  const editProblem = editing ? shiftFormProblem(editing.values) : null;
+  const update = useMutation({
+    mutationFn: (e: { id: string; values: ShiftFormValues }) => shiftsApi.update(e.id, shiftBodyOf(e.values)),
+    onSuccess: async () => {
+      toast.success("Shift updated");
+      setEditing(null);
+      await refresh();
+    },
+    onError: (err) => toast.error("Could not update the shift", { description: serverMessage(err, "Try again.") })
   });
   const remove = useMutation({
     mutationFn: shiftsApi.remove,
@@ -105,11 +176,14 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
   const [target, setTarget] = useState<"person" | "team">("person");
   const [who, setWho] = useState("");
   const [from, setFrom] = useState(todayKey());
+  const [until, setUntil] = useState("");
+  const rangeProblem = assignmentRangeProblem(from, until || null);
   const assign = useMutation({
-    mutationFn: () => shiftsApi.assign({ shiftId, ...(target === "person" ? { userId: who } : { managerId: who }), effectiveFrom: from }),
+    mutationFn: () => shiftsApi.assign({ shiftId, ...(target === "person" ? { userId: who } : { managerId: who }), effectiveFrom: from, effectiveTo: until || null }),
     onSuccess: async () => {
       toast.success("Shift assigned");
       setWho("");
+      setUntil("");
       await refresh();
     },
     onError: (err) => toast.error("Could not assign the shift", { description: serverMessage(err, "Try again.") })
@@ -128,19 +202,51 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
           <EmptyState icon={Clock} title="No shifts yet" description="Everyone follows the workspace working days and start time." />
         ) : (
           <ul className="grid gap-2">
-            {shifts.map((s) => (
-              <li key={s.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-2">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{s.name}</p>
-                  <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{shiftSummary(s)}</p>
-                </div>
-                {!readOnly && (
-                  <Button variant="ghost" size="sm" className="min-h-[44px]" aria-label={`Remove ${s.name}`} onClick={() => remove.mutate(s.id)}>
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                )}
-              </li>
-            ))}
+            {shifts.map((s) =>
+              editing?.id === s.id ? (
+                <li key={s.id} className="min-w-0 rounded-md border p-2">
+                  <form
+                    className="grid gap-3 sm:grid-cols-2"
+                    aria-label={`Edit ${s.name}`}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!editProblem) update.mutate(editing);
+                    }}
+                  >
+                    <ShiftFields idPrefix={`shift-edit-${s.id}`} values={editing.values} onChange={(values) => setEditing({ id: s.id, values })} />
+                    <p className="text-xs text-muted-foreground sm:col-span-2">
+                      The change applies to everyone on this shift, for every day it covers, including days already worked.
+                    </p>
+                    {editProblem && <p className="text-xs text-destructive-ink sm:col-span-2">{editProblem}</p>}
+                    <div className="flex flex-wrap gap-2 sm:col-span-2">
+                      <Button type="submit" className="min-h-[44px]" disabled={Boolean(editProblem) || update.isPending}>
+                        {update.isPending ? "Saving…" : "Save changes"}
+                      </Button>
+                      <Button type="button" variant="ghost" className="min-h-[44px]" onClick={() => setEditing(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                </li>
+              ) : (
+                <li key={s.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{s.name}</p>
+                    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{shiftSummary(s)}</p>
+                  </div>
+                  {!readOnly && (
+                    <div className="flex gap-1">
+                      <Button variant="ghost" size="sm" className="min-h-[44px]" aria-label={`Edit ${s.name}`} onClick={() => setEditing({ id: s.id, values: shiftFormValuesOf(s) })}>
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                      <Button variant="ghost" size="sm" className="min-h-[44px]" aria-label={`Remove ${s.name}`} onClick={() => remove.mutate(s.id)}>
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              )
+            )}
           </ul>
         )}
         {!readOnly && (
@@ -151,45 +257,7 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
               if (valid) create.mutate();
             }}
           >
-            <div className="grid gap-1.5">
-              <Label htmlFor="shift-name">Name</Label>
-              <Input id="shift-name" value={name} maxLength={80} placeholder="Night shift" onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="grid gap-1.5">
-                <Label htmlFor="shift-start">Starts</Label>
-                <Input id="shift-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="shift-end">Ends</Label>
-                <Input id="shift-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="shift-break">Break (min)</Label>
-                <Input id="shift-break" type="number" min={0} max={720} value={breakMin} onChange={(e) => setBreakMin(e.target.value)} />
-              </div>
-            </div>
-            <fieldset className="grid gap-1.5 sm:col-span-2">
-              <legend className="text-sm font-medium">Working days</legend>
-              <div className="flex flex-wrap gap-1.5">
-                {DAYS.map((label, d) => {
-                  const on = days.includes(d);
-                  return (
-                    <Button
-                      key={label}
-                      type="button"
-                      size="sm"
-                      variant={on ? "default" : "outline"}
-                      aria-pressed={on}
-                      className="min-h-[44px] min-w-[44px]"
-                      onClick={() => setDays(on ? days.filter((x) => x !== d) : [...days, d])}
-                    >
-                      {label}
-                    </Button>
-                  );
-                })}
-              </div>
-            </fieldset>
+            <ShiftFields idPrefix="shift" values={draft} onChange={setDraft} />
             <Button type="submit" className="min-h-[44px] justify-self-start" disabled={!valid || create.isPending}>
               {create.isPending ? "Adding…" : "Add shift"}
             </Button>
@@ -222,7 +290,7 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
             className="grid gap-3 sm:grid-cols-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (shiftId && who && from) assign.mutate();
+              if (shiftId && who && !rangeProblem) assign.mutate();
             }}
           >
             <div className="grid gap-1.5">
@@ -241,11 +309,28 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
               </div>
               <SearchableSelect options={options} value={who} onChange={setWho} placeholder="Pick a person" searchPlaceholder="Search people…" />
             </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="shift-from">From</Label>
-              <Input id="shift-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <div className="grid grid-cols-2 gap-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor="shift-from">From</Label>
+                <Input id="shift-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="shift-until">Until (optional)</Label>
+                <Input
+                  id="shift-until"
+                  type="date"
+                  value={until}
+                  min={from || undefined}
+                  aria-invalid={Boolean(until) && Boolean(rangeProblem)}
+                  aria-describedby="shift-until-hint"
+                  onChange={(e) => setUntil(e.target.value)}
+                />
+              </div>
+              <p id="shift-until-hint" className={`col-span-full text-xs ${until && rangeProblem ? "text-destructive-ink" : "text-muted-foreground"}`}>
+                {until && rangeProblem ? rangeProblem : "Leave empty to keep the shift until changed. The last day is included."}
+              </p>
             </div>
-            <Button type="submit" className="min-h-[44px] self-end justify-self-start" disabled={!shiftId || !who || assign.isPending}>
+            <Button type="submit" className="min-h-[44px] self-end justify-self-start" disabled={!shiftId || !who || Boolean(rangeProblem) || assign.isPending}>
               {assign.isPending ? "Assigning…" : "Assign"}
             </Button>
           </form>
@@ -256,7 +341,7 @@ export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean
 }
 
 /** "Your shift: Night shift, 22:00–06:00 (next day)". Nothing when there is no shift. */
-export function MyShiftLine({ shift }: Readonly<{ shift?: Pick<ShiftRow, "name" | "startMinute" | "endMinute" | "breakMinutes" | "workingDays"> | null }>) {
+export function MyShiftLine({ shift }: Readonly<{ shift?: Pick<ShiftRow, "name" | "startMinute" | "endMinute" | "breakMinutes" | "graceMinutes" | "workingDays"> | null }>) {
   if (!shift) return null;
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="my-shift">

@@ -260,6 +260,25 @@ describe("ingestPunch", () => {
     expect(+db.records[0].punchOutAt).toBe(+new Date("2026-11-23T09:00:00Z"));
   });
 
+  it("7.x: a real punch-out from the owning source replaces an automatic one (even an earlier time) and clears the marker", async () => {
+    await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", externalRef: "in", now: NOW });
+    expect(db.records[0].autoClosedAt).toBeNull();
+    // The sweep closed the day at the shift end (attendance-punch-out.service.ts).
+    Object.assign(db.records[0], { punchOutAt: new Date("2026-11-23T12:30:00Z"), autoClosedAt: NOW });
+    await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", punchOutAt: "2026-11-23T11:45:00Z", externalRef: "late-sync", now: NOW });
+    expect(+db.records[0].punchOutAt).toBe(+new Date("2026-11-23T11:45:00Z"));
+    expect(db.records[0].autoClosedAt).toBeNull();
+  });
+
+  it("7.x: an approved correction replaces an automatic punch-out, clears the marker and keeps it in the history", async () => {
+    await ingest.ingestPunch({ kind: "WEB", person: { id: "u-ana", timezone: "Asia/Kolkata" }, punchInAt: "2026-11-23T03:30:00Z", now: NOW });
+    Object.assign(db.records[0], { punchOutAt: new Date("2026-11-23T12:30:00Z"), autoClosedAt: NOW });
+    const fix = await ingest.ingestPunch({ kind: "REGULARIZATION", userId: "u-ana", punchInAt: "2026-11-23T03:30:00Z", punchOutAt: "2026-11-23T13:15:00Z", externalRef: "REG:auto", now: NOW });
+    expect(db.records[0]).toMatchObject({ source: "REGULARIZATION", autoClosedAt: null });
+    expect(+db.records[0].punchOutAt).toBe(+new Date("2026-11-23T13:15:00Z"));
+    expect(db.events.find((e) => e.id === fix.eventId)!.input.previous).toMatchObject({ punchOutAt: "2026-11-23T12:30:00.000Z", autoClosedAt: NOW.toISOString() });
+  });
+
   it("a punch revoked by a super admin counts as not punched: the next punch (even lower priority) takes the row over", async () => {
     const device = await ingest.ingestPunch({ kind: "WEBHOOK", sourceId: DOOR, identifier: "E100", punchInAt: "2026-11-23T03:25:00Z", externalRef: "v1", now: NOW });
     Object.assign(db.records[0], { voidedAt: NOW, voidedById: "boss", voidReason: "Badge was shared" });
@@ -607,5 +626,39 @@ describe("CSV import validation", () => {
     expect(first).toMatchObject({ total: 2, skipped: 1, ACCEPTED: 1 });
     const second = await csv.commitCsv(text, "EMAIL", null);
     expect(second).toMatchObject({ DUPLICATE: 1 });
+  });
+});
+
+/* ================================================================== */
+
+describe("a locked payroll month", () => {
+  const locks: Row[] = [];
+  beforeEach(() => {
+    locks.length = 0;
+    fake.payrollMonthLock = { findMany: async ({ where }: Row) => locks.filter((l) => (where.month.in as string[]).includes(l.month) && l.status === where.status) };
+  });
+
+  it("every punch into it, whatever the source, is REJECTED with the reason and writes no record", async () => {
+    settings.payrollLockEnabled = true;
+    locks.push({ month: "2026-11", status: "LOCKED" });
+    const api = await ingest.ingestPunch({ kind: "API", identifier: "ana@x.io", punchInAt: "2026-11-23T03:30:00Z", externalRef: "lk1", now: NOW });
+    const web = await ingest.ingestPunch({ kind: "WEB", person: { id: "u-ana", timezone: "Asia/Kolkata" }, punchInAt: NOW, now: NOW });
+    expect(api.status).toBe("REJECTED");
+    expect(web.status).toBe("REJECTED");
+    expect(api.reason).toMatch(/locked for payroll/);
+    expect(db.records).toHaveLength(0);
+    // Judged on the person's work date: 20:00 UTC on 30 Nov is 1 Dec in Kolkata, an open month.
+    const dec = await ingest.ingestPunch({ kind: "API", identifier: "ana@x.io", punchInAt: "2026-11-30T20:00:00Z", externalRef: "lk2", now: new Date("2026-12-01T02:00:00Z") });
+    expect(dec.status).toBe("ACCEPTED");
+  });
+
+  it("an unlocked month, or the feature off, accepts as before", async () => {
+    locks.push({ month: "2026-11", status: "LOCKED" });
+    settings.payrollLockEnabled = false;
+    expect((await ingest.ingestPunch({ kind: "API", identifier: "ana@x.io", punchInAt: "2026-11-23T03:30:00Z", externalRef: "lk3", now: NOW })).status).toBe("ACCEPTED");
+    db.records = [];
+    settings.payrollLockEnabled = true;
+    locks[0].status = "UNLOCKED";
+    expect((await ingest.ingestPunch({ kind: "API", identifier: "ana@x.io", punchInAt: "2026-11-23T03:30:00Z", externalRef: "lk4", now: NOW })).status).toBe("ACCEPTED");
   });
 });

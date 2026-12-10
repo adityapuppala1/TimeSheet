@@ -26,7 +26,7 @@ import { buildWeekDraft } from "../services/week-draft.service.js";
 import { loadApprovalSignals } from "../services/approval-signals.service.js";
 import { buildRateSnapshotPatch, clearRateSnapshotPatch } from "../services/billing-rate.service.js";
 import { dispatchNotification } from "../services/notify.service.js";
-import { emailShell, templates } from "../services/mail-templates.js";
+import { templates } from "../services/mail-templates.js";
 import { computeApprovalDeadline, resolveEscalationsFor } from "../services/sla.service.js";
 import { emitDomainEvent } from "../services/domain-events.js";
 import { processUpload } from "../services/attachment-storage.service.js";
@@ -42,6 +42,7 @@ import { parseDayWindow, workDateFilter } from "../utils/date-window.js";
 import { assertWorkDateInWindow } from "../utils/timesheet-window.js";
 import { assertMissedDayReason, saveMissedDayReason } from "../services/missed-day-reason.service.js";
 import { getTimesheetBackdateDays } from "../services/timesheet-policy.service.js";
+import { assertMonthOpen, isPayrollLockOn, lockedMonthsAmong, payrollMonthLabel, PAYROLL_MONTH_LOCKED } from "../services/payroll-month-guard.service.js";
 import { userClock } from "../services/user-clock.service.js";
 import {
   approvalScopeWhere,
@@ -84,8 +85,8 @@ const inputSchema = z.object({
  * Both fields are rich text (sanitised HTML from the editor), and the emails escape what they quote,
  * so quoting them as stored showed every recipient literal `<p>` tags. Paragraphs and list items
  * become lines here, every other tag goes, and entities are decoded — so the result is text that
- * MUST be escaped wherever it lands in HTML: the code default's `quoted()` does, and the override
- * var goes through `quotedVar`.
+ * MUST be escaped wherever it lands in HTML: the code default's `quoted()` does, and a stored
+ * template's `applyVars` does (template-store.service.ts), keeping its lines as `<br />`.
  */
 function entryText(entry: { taskDescription?: string | null; notes?: string | null }): string {
   return [entry.taskDescription, entry.notes]
@@ -94,17 +95,8 @@ function entryText(entry: { taskDescription?: string | null; notes?: string | nu
     .join("\n\n");
 }
 
-/**
- * Plain text for an administrator's override template, which substitutes `{{description}}` verbatim
- * (template-store.service.ts#applyVars): escaped, with its lines kept as `<br />` — exactly what the
- * code default's `quoted()` does with the same text.
- */
-/** A plain var for an override template, which substitutes it verbatim: names, project, reason. */
-const esc = (value: string | null | undefined): string => emailShell.escape(value ?? "");
-
-function quotedVar(text: string): string {
-  return emailShell.escape(text).replaceAll(/\r?\n/g, "<br />");
-}
+/** A plain-text var for a stored template, which escapes every value itself (template-store.service.ts#applyVars). */
+const plainVar = (value: string | null | undefined): string => value ?? "";
 
 export const timesheetRouter = Router();
 timesheetRouter.use(requireAuth);
@@ -517,16 +509,16 @@ async function announceSubmission(
     email: {
       templateKey: "timesheet.submitted",
       vars: {
-        name: esc(author.name),
+        name: plainVar(author.name),
         hours: hours.toFixed(2),
         date: dateLabel,
-        project: esc(project),
-        managerName: esc(manager?.name),
-        module: esc(detailVars.module),
-        submodule: esc(detailVars.submodule),
-        activity: esc(detailVars.activity),
-        ticketRef: esc(detailVars.ticketRef),
-        description: quotedVar(detailVars.description)
+        project: plainVar(project),
+        managerName: plainVar(manager?.name),
+        module: plainVar(detailVars.module),
+        submodule: plainVar(detailVars.submodule),
+        activity: plainVar(detailVars.activity),
+        ticketRef: plainVar(detailVars.ticketRef),
+        description: detailVars.description
       },
       fallback: {
         subject: `Timesheet submitted — ${dateLabel}`,
@@ -544,9 +536,8 @@ async function announceSubmission(
     // names swapped — "Your timesheet was submitted … with <the author>", a button to the approver's
     // own history — and to share the receipt's toggle and role mutes. `timesheet.awaiting_review`
     // has its own wording, a button to Approvals and no seeded row; notify.service.ts says which
-    // toggle gates it. The vars are escaped because an administrator's override substitutes them
-    // verbatim (template-store.service.ts#applyVars); the compiled fallback escapes for itself.
-    const { escape } = emailShell;
+    // toggle gates it. The vars are plain text: a stored template escapes them
+    // (template-store.service.ts#applyVars), and the compiled fallback escapes for itself.
     await dispatchNotification({
       userId: manager.id,
       category: "timesheet.awaiting_review",
@@ -556,16 +547,16 @@ async function announceSubmission(
       email: {
         templateKey: "timesheet.awaiting_review",
         vars: {
-          name: escape(manager.name),
-          authorName: escape(author.name),
+          name: plainVar(manager.name),
+          authorName: plainVar(author.name),
           hours: hours.toFixed(2),
           date: dateLabel,
-          project: escape(project),
-          module: escape(detailVars.module),
-          submodule: escape(detailVars.submodule),
-          activity: escape(detailVars.activity),
-          description: quotedVar(detailVars.description),
-          ticketRef: escape(detailVars.ticketRef)
+          project: plainVar(project),
+          module: plainVar(detailVars.module),
+          submodule: plainVar(detailVars.submodule),
+          activity: plainVar(detailVars.activity),
+          description: detailVars.description,
+          ticketRef: plainVar(detailVars.ticketRef)
         },
         fallback: {
           subject: `${author.name} submitted a timesheet — ${dateLabel}`,
@@ -593,6 +584,8 @@ export async function saveTimesheet(req: any, status: "DRAFT" | "SUBMITTED") {
   // of creating an entry goes through — the web form, file uploads, the MCP client — so the limit
   // cannot be bypassed by a quieter door. See utils/timesheet-window.ts.
   assertWorkDateInWindow(workDate, authorToday, await getTimesheetBackdateDays());
+  // Logged hours are a payroll register column: none are added to a locked month (payroll-month-guard).
+  await assertMonthOpen(req.user.id, workDate.toISOString().slice(0, 10));
   if (hours <= 0) throw new AppError(422, "End time must be after start time");
   if (hours > 12) throw new AppError(422, "A single entry cannot exceed 12 hours");
   // Before the identity gate, so a refused pairing does not spend somebody's face check.
@@ -793,7 +786,32 @@ async function loadUndecided(id: string, verb: "approve" | "reject", authority: 
     throw new AppError(422, `Cannot ${verb} a timesheet in ${existing.status} status — only SUBMITTED entries can be ${verb}d.`);
   }
   assertMayDecide(authority, existing.userId);
+  // Approving or rejecting changes a locked month's payroll figures (the register counts every
+  // entry that is not REJECTED, and approval freezes the billing rate): refused, and before the
+  // approver's identity check is spent (payroll-month-guard.service.ts).
+  await assertMonthOpen(existing.userId, existing.workDate.toISOString().slice(0, 10));
   return existing;
+}
+
+/**
+ * The bulk route's payroll-lock check, over the WHOLE selection before any row is decided: a batch
+ * that touches a locked month is refused outright, naming the locked days, rather than deciding the
+ * open rows and reporting the rest. (The per-row check in loadUndecided still runs, for a lock taken
+ * mid-batch.) No query at all while the lock feature is off.
+ */
+async function assertBatchMonthsOpen(ids: readonly string[]): Promise<void> {
+  if (!(await isPayrollLockOn())) return;
+  const entries = await prisma.timesheet.findMany({ where: { id: { in: [...ids] }, deletedAt: null }, select: { workDate: true } });
+  const dates = [...new Set(entries.map((e) => e.workDate.toISOString().slice(0, 10)))].sort();
+  const locked = await lockedMonthsAmong(dates.map((d) => d.slice(0, 7)), { payrollLockEnabled: true });
+  const lockedDates = dates.filter((d) => locked.has(d.slice(0, 7)));
+  if (lockedDates.length === 0) return;
+  const months = [...new Set(lockedDates.map((d) => d.slice(0, 7)))];
+  throw new AppError(
+    409,
+    `${months.map(payrollMonthLabel).join(", ")} ${months.length === 1 ? "is" : "are"} locked for payroll, so this change is not allowed. Nothing was decided: remove the entries dated ${lockedDates.join(", ")} from the selection, or have a payroll admin unlock the month (with a reason) first.`,
+    { code: PAYROLL_MONTH_LOCKED, details: { month: months[0], months, dates: lockedDates } }
+  );
 }
 
 /** The conditional write. Returns the decided row with its relations, or throws 409 when another
@@ -871,15 +889,15 @@ async function approveCore(id: string, reviewerUser: Reviewer, authority: Approv
     email: {
       templateKey: "timesheet.approved",
       vars: {
-        name: esc(item.user.name),
+        name: plainVar(item.user.name),
         hours: hours.toFixed(2),
         date: dateLabel,
-        reviewer: esc(reviewer),
-        project: esc(item.project.name),
-        module: esc(item.module?.name),
-        submodule: esc(item.submodule?.name),
+        reviewer: plainVar(reviewer),
+        project: plainVar(item.project.name),
+        module: plainVar(item.module?.name),
+        submodule: plainVar(item.submodule?.name),
         activity: item.activityType ?? "",
-        description: quotedVar(entryText(item))
+        description: entryText(item)
       },
       fallback: {
         subject: "Your timesheet was approved",
@@ -931,15 +949,15 @@ async function rejectCore(id: string, reason: string, reviewerUser: Reviewer, au
     email: {
       templateKey: "timesheet.rejected",
       vars: {
-        name: esc(item.user.name),
+        name: plainVar(item.user.name),
         date: dateLabel,
-        project: esc(item.project.name),
-        reviewer: esc(reviewer),
-        reason: esc(cleanReason),
-        module: esc(item.module?.name),
-        submodule: esc(item.submodule?.name),
+        project: plainVar(item.project.name),
+        reviewer: plainVar(reviewer),
+        reason: plainVar(cleanReason),
+        module: plainVar(item.module?.name),
+        submodule: plainVar(item.submodule?.name),
         activity: item.activityType ?? "",
-        description: quotedVar(entryText(item))
+        description: entryText(item)
       },
       fallback: {
         subject: "Timesheet rejected — action required",
@@ -999,6 +1017,8 @@ timesheetRouter.patch("/decide-bulk", requirePermission(permissions.TIMESHEETS_A
   if (!decision) throw new AppError(422, "decision must be approve or reject.");
   if (decision === "reject" && !reason) throw new AppError(422, "Rejection reason is required");
 
+  // All or nothing on a locked payroll month, before anything (an identity check included) is spent.
+  await assertBatchMonthsOpen(ids as string[]);
   const verifyIdentity = decision === "approve" ? await approvalIdentityCheck(req) : NO_IDENTITY_CHECK;
   const authority = await loadApprovalAuthority(req.user!.id);
   let done = 0;
@@ -1062,6 +1082,8 @@ timesheetRouter.post("/:id/reopen", requirePermission(permissions.TIMESHEETS_APP
     throw new AppError(422, `Only an APPROVED entry can be reopened — this one is ${existing.status}.`);
   }
   assertMayDecide(await loadApprovalAuthority(req.user!.id), existing.userId);
+  // Un-approving clears the frozen rate of a locked month's hours (payroll-month-guard.service.ts).
+  await assertMonthOpen(existing.userId, existing.workDate.toISOString().slice(0, 10));
 
   const project = await prisma.project.findUnique({ where: { id: existing.projectId }, select: { slaApprovalHours: true } });
   // A new review round, so it is submitted NOW: keeping the first round's `submittedAt` made the
@@ -1164,6 +1186,8 @@ timesheetRouter.delete("/:id", requirePermission(permissions.TIMESHEETS_WRITE), 
         : `Cannot delete a ${existing.status} entry — submitted hours are awaiting review, and approved hours are part of the billing record. Log a correcting entry instead.`
     );
   }
+  // A locked payroll month's logged hours are frozen (payroll-month-guard.service.ts).
+  await assertMonthOpen(existing.userId, existing.workDate.toISOString().slice(0, 10));
 
   await prisma.timesheet.update({ where: { id: existing.id }, data: { deletedAt: new Date() } });
   await audit(req.user!.id, "timesheet.deleted", "Timesheet", existing.id, {
@@ -1370,6 +1394,9 @@ timesheetRouter.patch("/:id", requirePermission(permissions.TIMESHEETS_WRITE), v
   // it would send the author to their approver over a spelling mistake. What it must not allow is
   // re-dating an entry onto a day that could not have been created directly.
   if (workDate.getTime() !== existing.workDate.getTime()) assertWorkDateInWindow(workDate, authorToday, await getTimesheetBackdateDays());
+  // Neither the day it leaves nor the day it lands on may be in a locked payroll month.
+  await assertMonthOpen(existing.userId, existing.workDate.toISOString().slice(0, 10));
+  if (workDate.getTime() !== existing.workDate.getTime()) await assertMonthOpen(existing.userId, next.workDate);
 
   // The module has to belong to the project, and the ticket too — the same pairing check the
   // create path runs (see assertModuleBelongs).

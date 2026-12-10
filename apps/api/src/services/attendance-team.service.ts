@@ -23,6 +23,7 @@
  * reasons, reminder notifications) for every person at once, then joins in memory. The query count
  * is the same for 3 people and 3,000 (tests/unit/attendance-team.test.ts counts the calls).
  */
+import { punchedOnLeave } from "./attendance-leave-guards.service.js";
 import { hasScope, pickScopedCalendar } from "./leave-calc.js";
 import type { AttendanceSourceKind, Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
@@ -31,10 +32,22 @@ import { AppError } from "../middleware/error.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
 import { getPlanningSettings } from "./planning.service.js";
 import { resolveDayStatus, type AttendanceDayStatus } from "./attendance-day-status.js";
-import { shiftsForUsers, type ResolvedShift } from "./attendance-shift.service.js";
+import { shiftsForUsers, shiftsForUsersInRange, workWindowLookup, type ResolvedShift } from "./attendance-shift.service.js";
+import { expectedMinutesOn, isLatePunch, type WorkspaceBase, type WorkWindow } from "./attendance-work-window.js";
+import { workDayOf, workHoursRulesOf, workTotals, workWeeks, type WorkDay, type WorkHoursRules } from "./attendance-work-hours.js";
 import { findLeaveInRange } from "./attendance-punch.service.js";
 import { halfLabel } from "./leave-calc.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
+import {
+  groupOf,
+  ORG_SELECT,
+  orgFactsOf,
+  sortForList,
+  withTeamFilters,
+  type OrgFacts,
+  type TeamFilters,
+  type TeamListOptions
+} from "./attendance-team-filters.service.js";
 
 const UNRESTRICTED_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
 const MANAGING_ROLES = new Set(["MANAGER", "TEAM_LEAD"]);
@@ -199,19 +212,42 @@ export interface TeamTodayQuery {
   search?: string;
   status?: AttendanceDayStatus;
   source?: AttendanceSourceKind;
+  /** Only people counted late (the Late tile). Needs lateness on; otherwise matches nobody. */
+  lateOnly?: boolean;
   managerId?: string | null;
   page: number;
   pageSize: number;
+  /** Department / manager / site filters: ANDed onto the scope, so they only narrow it. */
+  filters?: TeamFilters | null;
+  /** Sort and group (default: name ascending, no groups). */
+  list?: TeamListOptions;
+}
+
+/** One group header's subtotal, over every filtered person in the group (not just the page). */
+export interface TeamGroupTotal {
+  key: string;
+  label: string;
+  /** People in the group after every filter, status tile included: what the list shows. */
+  people: number;
+  present: number;
+  late: number | null;
+  absent: number;
+  leave: number;
+  /** Present over those who owed the day (present + absent + pending), null when nobody did. */
+  pct: number | null;
 }
 
 export interface TeamTodayRow {
-  user: { id: string; name: string; email: string; avatarUrl: string | null; title: string };
+  user: { id: string; name: string; email: string; avatarUrl: string | null; title: string } & OrgFacts;
   status: AttendanceDayStatus;
   holidayName: string | null;
   /** Approved leave on the day (Phase B): the type code and FULL or the half taken. */
   leave: { type: string; half: "FULL" | "FIRST_HALF" | "SECOND_HALF" } | null;
   punch: {
     punchInAt: string;
+    punchOutAt: string | null;
+    /** 7.x: the punch-out was closed automatically at the shift end (attendance-punch-out.service.ts). */
+    autoClosed: boolean;
     source: AttendanceSourceKind;
     sourceLabel: string;
     location: LocationLabel;
@@ -220,6 +256,12 @@ export interface TeamTodayRow {
   timesheet: { state: TimesheetDayState; hours: number };
   missedReason: { code: string; note: string | null } | null;
   reminderSent: boolean;
+  /** Punch/leave guard: punched in on a day of FULL approved leave (the status stays LEAVE). */
+  punchedOnLeave: boolean;
+  /** Late against the person's own window (shift start + grace). Only while lateness is on. */
+  late?: boolean;
+  /** Worked hours from punches (attendance-work-hours.ts). Only while that feature is on. */
+  work?: WorkDay;
 }
 
 export type StatusSummary = Record<AttendanceDayStatus, number>;
@@ -228,35 +270,49 @@ function emptySummary(): StatusSummary {
   return { PRESENT: 0, PENDING: 0, ABSENT: 0, HOLIDAY: 0, WEEKEND: 0, LEAVE: 0 };
 }
 
-/** PRESENT rows whose punch-in is after the expected start, in the person's own zone. Pure. */
+/**
+ * PRESENT rows whose punch-in is more than the grace after the expected start, in the person's own
+ * zone (attendance-work-window.ts#isLatePunch; a night shift's after-midnight punch counts from its
+ * evening start). `graceOf` omitted = 0, the rule before shifts had a grace. Pure.
+ */
 export function countLate(
   localMinuteOf: (instant: Date, zone: string | null) => number,
   rows: ReadonlyArray<Pick<TeamTodayRow, "status" | "punch" | "user">>,
   zoneOf: ReadonlyMap<string, string | null>,
-  expectedStartMinute: number | ((userId: string) => number)
+  expectedStartMinute: number | ((userId: string) => number),
+  graceOf: (userId: string) => number = () => 0
 ): number {
   const startOf = typeof expectedStartMinute === "number" ? () => expectedStartMinute : expectedStartMinute;
   let n = 0;
   for (const r of rows) {
     if (r.status !== "PRESENT" || !r.punch) continue;
-    // A night shift's start is in the evening; a punch after midnight is minutes past 1440 of its start day.
-    let minute = localMinuteOf(new Date(r.punch.punchInAt), zoneOf.get(r.user.id) ?? null);
-    const start = startOf(r.user.id);
-    if (start >= 720 && minute < start - 720) minute += 1440;
-    if (minute > start) n += 1;
+    const minute = localMinuteOf(new Date(r.punch.punchInAt), zoneOf.get(r.user.id) ?? null);
+    if (isLatePunch(minute, { startMinute: startOf(r.user.id), graceMinutes: graceOf(r.user.id) })) n += 1;
   }
   return n;
 }
 
 export async function getTeamDay(actor: { id: string; role: string }, query: TeamTodayQuery, now: Date = new Date()) {
   const scope = assertTeamScope(actor.role);
-  const where = peopleWhere(scope, actor.id, query.managerId);
+  const base = peopleWhere(scope, actor.id, query.managerId);
   const term = query.search?.trim();
-  if (term) where.OR = [{ name: { contains: term } }, { email: { contains: term } }];
+  if (term) base.OR = [{ name: { contains: term } }, { email: { contains: term } }];
+  const where = withTeamFilters(base, query.filters);
 
   const people = await prisma.user.findMany({
     where,
-    select: { id: true, name: true, email: true, avatarUrl: true, timezone: true, holidayCalendarId: true, managerId: true, role: { select: { name: true } } },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      avatarUrl: true,
+      timezone: true,
+      holidayCalendarId: true,
+      managerId: true,
+      weeklyCapacityHours: true,
+      role: { select: { name: true } },
+      ...ORG_SELECT
+    },
     orderBy: { name: "asc" },
     take: 5000
   });
@@ -272,7 +328,7 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
         findLeaveInRange(ids, query.date, query.date),
         prisma.attendanceRecord.findMany({
           where: { userId: { in: ids }, workDate, voidedAt: null },
-          select: { userId: true, punchInAt: true, source: true, lat: true, lng: true, ip: true, faceAttemptId: true, flagged: true, siteLabel: true, sourceRef: { select: { name: true } } }
+          select: { userId: true, punchInAt: true, punchOutAt: true, autoClosedAt: true, source: true, lat: true, lng: true, ip: true, faceAttemptId: true, flagged: true, siteLabel: true, sourceRef: { select: { name: true } } }
         }),
         prisma.timesheet.findMany({ where: { userId: { in: ids }, workDate }, select: { userId: true, status: true, totalHours: true } }),
         prisma.missedDayReason.findMany({ where: { userId: { in: ids }, workDate }, select: { userId: true, reasonCode: true, note: true } }),
@@ -285,6 +341,11 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
 
   // 7.0.0: each person's shift on this work date (missing = the workspace day).
   const shiftOf = ids.length ? await shiftsForUsers(people, query.date) : new Map<string, ResolvedShift>();
+  const settings = ids.length ? await getAttendanceSettings() : null;
+  // Each person's working window today (shift, else the workspace day): lateness and worked hours.
+  const windowOf = workWindowLookup(people, (id) => shiftOf.get(id) ?? null, workspaceBaseOf(settings, planning ?? { defaultWeeklyCapacityHours: 40, workingDays: [1, 2, 3, 4, 5] }));
+  const rules = workHoursRulesOf(settings);
+  const { localMinuteOf } = await import("./attendance-analytics.service.js");
   const recordBy = new Map(records.map((r) => [r.userId, r]));
   const reasonBy = new Map(reasons.map((r) => [r.userId, r]));
   // The reminder names its own date in the body (daily-reminder.worker.ts), which is what ties a
@@ -314,14 +375,35 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
     const sheet = sheetsBy.get(p.id);
     const reason = reasonBy.get(p.id);
     const leave = leaveOf ? leaveOf(p.id, query.date) : null;
+    const window = windowOf(p.id, query.date);
+    const work = rules
+      ? workDayOf(
+          {
+            status: day.status,
+            halfLeave: Boolean(day.leaveHalf),
+            punchInAt: record?.punchInAt ?? null,
+            punchOutAt: record?.punchOutAt ?? null,
+            autoClosed: Boolean(record?.autoClosedAt),
+            expectedMinutes: expectedMinutesOn(query.date, window, p.timezone, serverTimezone),
+            breakMinutes: window.breakMinutes
+          },
+          rules
+        )
+      : null;
     return {
-      user: { id: p.id, name: p.name, email: p.email, avatarUrl: p.avatarUrl, title: p.role.name },
+      ...(settings?.latenessEnabled
+        ? { late: day.status === "PRESENT" && record ? isLatePunch(localMinuteOf(record.punchInAt, p.timezone), window) : false }
+        : {}),
+      ...(work ? { work } : {}),
+      user: { id: p.id, name: p.name, email: p.email, avatarUrl: p.avatarUrl, title: p.role.name, ...orgFactsOf(p) },
       status: day.status,
       holidayName: day.holidayName,
       leave: leave ? { type: leave.type, half: leave.half ?? "FULL" } : null,
       punch: record
         ? {
             punchInAt: record.punchInAt.toISOString(),
+            punchOutAt: record.punchOutAt?.toISOString() ?? null,
+            autoClosed: Boolean(record.autoClosedAt),
             source: record.source,
             sourceLabel: record.sourceRef?.name ?? SOURCE_LABELS[record.source],
             location: locationLabel(record),
@@ -330,7 +412,8 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
         : null,
       timesheet: { state: timesheetDayState(sheet?.statuses ?? []), hours: Math.round((sheet?.hours ?? 0) * 100) / 100 },
       missedReason: reason ? { code: reason.reasonCode, note: reason.note } : null,
-      reminderSent: remindedIds.has(p.id)
+      reminderSent: remindedIds.has(p.id),
+      punchedOnLeave: punchedOnLeave(leave, Boolean(record))
     };
   });
 
@@ -341,29 +424,83 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
   // Late is counted here over EVERYONE in scope (not just the page the client holds), in each
   // person's own zone, and only when an admin switched lateness on. Like the board it respects the
   // source filter (not the status one), so the tile equals what clicking it shows.
-  const settings = ids.length ? await getAttendanceSettings() : null;
-  const zoneOf = new Map(people.map((p) => [p.id, p.timezone]));
   const lateRows = query.source ? all.filter((row) => row.punch?.source === query.source) : all;
   let late: number | null = null;
+  let lateIds: Set<string> | null = null;
   if (settings?.latenessEnabled) {
-    const { localMinuteOf } = await import("./attendance-analytics.service.js");
-    const workspaceStart = settings.expectedStartMinute ?? 600;
-    late = countLate(localMinuteOf, lateRows, zoneOf, (userId) => shiftOf.get(userId)?.startMinute ?? workspaceStart);
+    // Each row's `late` is the window rule (shift start + grace), so the tile, the filter and the row agree.
+    lateIds = new Set(lateRows.filter((r) => r.late).map((r) => r.user.id));
+    late = lateIds.size;
   }
 
+  // query.late: the Late tile as a filter, decided here with the same rule as the count above.
   const filtered = all.filter(
-    (row) => (!query.status || row.status === query.status) && (!query.source || row.punch?.source === query.source)
+    (row) =>
+      (!query.status || row.status === query.status) &&
+      (!query.source || row.punch?.source === query.source) &&
+      (!query.lateOnly || Boolean(lateIds?.has(row.user.id)))
   );
+  const list = query.list ?? { sort: "name", dir: "asc", group: "none" };
+  const sorted = sortForList(filtered, list, {
+    name: (r) => r.user.name,
+    facts: (r) => r.user,
+    punch: (r) => r.punch?.punchInAt ?? null,
+    status: (r) => r.status
+  });
   const start = (query.page - 1) * query.pageSize;
   return {
     date: query.date,
     summary,
     late,
-    total: filtered.length,
+    // 7.x: punch-outs closed automatically on this day, over everyone in scope (like the summary).
+    autoClosed: all.filter((row) => row.punch?.autoClosed).length,
+    total: sorted.length,
     page: query.page,
     pageSize: query.pageSize,
-    rows: filtered.slice(start, start + query.pageSize)
+    groups: list.group === "none" ? null : groupTotals(list, sorted, lateRows, lateIds),
+    rows: sorted.slice(start, start + query.pageSize)
   };
+}
+
+/** Present over those who owed the day. Pure. */
+export function presencePct(present: number, owed: number): number | null {
+  return owed > 0 ? Math.round((present / owed) * 100) : null;
+}
+
+/**
+ * Group subtotals in list order. `people` counts what the list shows (every filter applied); the
+ * day figures count the group as the tiles do (source filter, not the status tile), so a header and
+ * the tiles agree when nothing but a group is picked. Pure.
+ */
+export function groupTotals(
+  list: TeamListOptions,
+  shown: readonly TeamTodayRow[],
+  base: readonly TeamTodayRow[],
+  lateIds: ReadonlySet<string> | null
+): TeamGroupTotal[] {
+  const out = new Map<string, TeamGroupTotal>();
+  const entry = (row: TeamTodayRow) => {
+    const g = groupOf(list.group, row.user);
+    let t = out.get(g.key);
+    if (!t) {
+      t = { key: g.key, label: g.label, people: 0, present: 0, late: lateIds ? 0 : null, absent: 0, leave: 0, pct: null };
+      out.set(g.key, t);
+    }
+    return t;
+  };
+  for (const row of shown) entry(row).people += 1;
+  const owed = new Map<string, number>();
+  for (const row of base) {
+    const t = entry(row);
+    if (row.status === "PRESENT") t.present += 1;
+    if (row.status === "ABSENT") t.absent += 1;
+    if (row.status === "LEAVE") t.leave += 1;
+    if (t.late !== null && lateIds?.has(row.user.id)) t.late += 1;
+    if (row.status === "PRESENT" || row.status === "ABSENT" || row.status === "PENDING") owed.set(t.key, (owed.get(t.key) ?? 0) + 1);
+  }
+  for (const t of out.values()) t.pct = presencePct(t.present, owed.get(t.key) ?? 0);
+  // Groups the list does not show (the status tile emptied them) are dropped: no empty headers.
+  return [...out.values()].filter((t) => t.people > 0);
 }
 
 /** 403 when the person is not someone `actor` may see — and the SAME 403 when they do not exist,
@@ -489,12 +626,19 @@ export async function getPersonTimeline(actor: { id: string; role: string }, use
   };
 }
 
-/** The caller's own days, oldest first, each judged by the shared resolver. */
+/**
+ * The caller's own days, oldest first, each judged by the shared resolver against their working
+ * window that day (their shift, else the workspace day). `late` rides along while lateness is on,
+ * worked hours (`work`, `workHours`) while that feature is on; off, neither key exists.
+ */
 export async function getMyHistory(userId: string, from: string, to: string, now: Date = new Date()) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true, holidayCalendarId: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, managerId: true, timezone: true, holidayCalendarId: true, weeklyCapacityHours: true } });
   if (!user) throw new AppError(404, "User not found");
-  const [planning, holidayOf, leaveOf, records, sheets, reasons] = await Promise.all([
+  const person = { id: userId, managerId: user.managerId ?? null, weeklyCapacityHours: user.weeklyCapacityHours ?? null };
+  const [planning, settings, shiftOf, holidayOf, leaveOf, records, sheets, reasons] = await Promise.all([
     getPlanningSettings(),
+    getAttendanceSettings(),
+    shiftsForUsersInRange([person], from, to),
     loadHolidays([user.holidayCalendarId], from, to),
     findLeaveInRange([userId], from, to),
     prisma.attendanceRecord.findMany({
@@ -503,6 +647,7 @@ export async function getMyHistory(userId: string, from: string, to: string, now
         workDate: true,
         punchInAt: true,
         punchOutAt: true,
+        autoClosedAt: true,
         source: true,
         flagged: true,
         faceAttemptId: true,
@@ -532,9 +677,13 @@ export async function getMyHistory(userId: string, from: string, to: string, now
       { at: r.voidedAt!.toISOString(), byName: (r.voidedById && voiderName.get(r.voidedById)) ?? "An administrator", reason: r.voidReason ?? "" }
     ])
   );
+  const windowOf = workWindowLookup([person], (id, d) => shiftOf.get(id)?.(d) ?? null, workspaceBaseOf(settings, planning));
+  const rules = workHoursRulesOf(settings);
+  const minuteOf = settings?.latenessEnabled ? (await import("./attendance-analytics.service.js")).localMinuteOf : null;
   const days = [];
   for (let key = from; key <= to; key = addDays(key, 1)) {
     const record = recordBy.get(key);
+    const window = windowOf(userId, key);
     const day = resolveDayStatus({
       dateKey: key,
       workingDays: planning.workingDays,
@@ -543,14 +692,18 @@ export async function getMyHistory(userId: string, from: string, to: string, now
       punchedIn: Boolean(record),
       now,
       timeZone: user.timezone,
-      fallbackZone: serverTimezone
+      fallbackZone: serverTimezone,
+      shift: window.source === "SHIFT" ? window : null
     });
     days.push({
+      ...historyDayExtras(key, day, record, window, user.timezone, minuteOf, rules),
       date: key,
       status: day.status,
       holidayName: day.holidayName,
       punchInAt: record?.punchInAt.toISOString() ?? null,
       punchOutAt: record?.punchOutAt?.toISOString() ?? null,
+      /** 7.x: the punch-out was closed automatically at the shift end; its hours are a guess. */
+      autoClosed: Boolean(record?.autoClosedAt),
       sourceLabel: record ? (record.sourceRef?.name ?? SOURCE_LABELS[record.source]) : null,
       face: record ? faceResult(record) : null,
       // 7.0.0: the matched work site, never a coordinate.
@@ -562,7 +715,49 @@ export async function getMyHistory(userId: string, from: string, to: string, now
       revoked: revokedBy.get(key) ?? null
     });
   }
-  return { from, to, days };
+  if (!rules) return { from, to, days };
+  const measured = days.flatMap((d) => (d.work ? [{ date: d.date, work: d.work }] : []));
+  return { from, to, days, workHours: { rules, totals: workTotals(measured.map((d) => d.work)), weeks: workWeeks(measured) } };
+}
+
+/**
+ * A history day's optional keys: `late` against THAT day's window (shift start + grace) only while
+ * lateness is on (`minuteOf` set), `work` only while worked hours are on (`rules` set).
+ */
+function historyDayExtras(
+  key: string,
+  day: Pick<ReturnType<typeof resolveDayStatus>, "status" | "leaveHalf">,
+  record: { punchInAt: Date; punchOutAt: Date | null; autoClosedAt: Date | null } | undefined,
+  window: WorkWindow,
+  timeZone: string | null,
+  minuteOf: ((at: Date, tz: string | null) => number) | null,
+  rules: WorkHoursRules | null
+): { late?: boolean; work?: WorkDay } {
+  const out: { late?: boolean; work?: WorkDay } = {};
+  if (minuteOf) out.late = day.status === "PRESENT" && record != null && isLatePunch(minuteOf(record.punchInAt, timeZone), window);
+  if (rules) {
+    out.work = workDayOf(
+      {
+        status: day.status,
+        halfLeave: Boolean(day.leaveHalf),
+        punchInAt: record?.punchInAt ?? null,
+        punchOutAt: record?.punchOutAt ?? null,
+        autoClosed: Boolean(record?.autoClosedAt),
+        expectedMinutes: expectedMinutesOn(key, window, timeZone, serverTimezone),
+        breakMinutes: window.breakMinutes
+      },
+      rules
+    );
+  }
+  return out;
+}
+
+/** The workspace half of the window resolver, from the two settings rows every loader already has. */
+export function workspaceBaseOf(
+  settings: { expectedStartMinute?: number | null } | null | undefined,
+  planning: { defaultWeeklyCapacityHours: number; workingDays: readonly number[] }
+): WorkspaceBase {
+  return { expectedStartMinute: settings?.expectedStartMinute ?? 600, defaultWeeklyCapacityHours: planning.defaultWeeklyCapacityHours, workingDays: planning.workingDays };
 }
 
 /** Days between two keys, inclusive. Pure. */

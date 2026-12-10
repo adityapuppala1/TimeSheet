@@ -10,8 +10,8 @@
  *
  * THE FIX: its own template key, `timesheet.awaiting_review` — "{author} submitted … awaiting your
  * review", a button to /app/approvals, its own entry in the template registry (code default,
- * variables, description, sample), no seeded row, and the untrusted values pre-escaped for an
- * administrator's override, which substitutes them verbatim.
+ * variables, description, sample), no seeded row. Its values go in as plain text: an
+ * administrator's override escapes them as it renders (template-store.service.ts#applyVars).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
@@ -97,6 +97,12 @@ function fakeClient(): PrismaClient {
     user: { id: AUTHOR.id, name: AUTHOR.name, email: AUTHOR.email, manager: MANAGER }
   });
   const c: any = {
+    // The payroll month lock (payroll-month-guard.service.ts) is off here: the guard reads the
+    // settings once and makes no further query.
+    globalAttendanceSettings: {
+      upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: false })),
+      findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: false }))
+    },
     timesheet: {
       findFirst: vi.fn(async () => withRelations({})),
       findMany: vi.fn(async () => []),
@@ -156,14 +162,12 @@ for (const [label, send] of Object.entries(routes)) {
       expect(note.link).toBe("/app/approvals");
     });
 
-    it("pre-escapes the values an administrator's override substitutes verbatim", async () => {
+    it("passes plain text, which an administrator's override escapes exactly once", async () => {
       await send();
       const vars = toManager()!.email!.vars;
-      expect(vars).toMatchObject({
-        name: "Mo Manager",
-        authorName: "Ava &lt;b&gt;Author&lt;/b&gt; &amp; Co",
-        project: "Apollo &lt;script&gt;"
-      });
+      expect(vars).toMatchObject({ name: "Mo Manager", authorName: AUTHOR.name, project: "Apollo <script>" });
+      const html = applyVars("<p>{{authorName}} on {{project}}</p>", vars);
+      expect(html).toBe("<p>Ava &lt;b&gt;Author&lt;/b&gt; &amp; Co on Apollo &lt;script&gt;</p>");
     });
 
     it("leaves the employee's receipt as it was", async () => {

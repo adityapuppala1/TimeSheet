@@ -6,6 +6,9 @@
 export function leaveLedgerLabel(kind: string, idempotencyKey: string | null | undefined): string {
   if (idempotencyKey?.startsWith("COMPOFF-EXPIRY:")) return "Comp-off expired";
   if (idempotencyKey?.startsWith("COMPOFF:")) return "Comp-off credit";
+  // Late marks (attendance-late-mark.service.ts): posted as ADJUSTMENT, but nobody typed them in.
+  if (idempotencyKey?.startsWith("LATEMARK-REVERSAL:")) return "Late-mark deduction reversed";
+  if (idempotencyKey?.startsWith("LATEMARK:")) return "Late-mark deduction";
   switch (kind) {
     case "ACCRUAL":
       return "Accrued";

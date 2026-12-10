@@ -96,11 +96,18 @@ server {
     # 'self' would break exactly that topology while looking correct in every other one. Empty
     # by default, which is the same-origin case both compose files and the Helm chart produce.
     #
+    # img-src is templated (CSP_IMG_SRC, empty by default) for ONE feature: the opt-in street map on
+    # Attendance -> Team -> Map, whose tiles are <img> loads from a map server. Least privilege: the
+    # host is added to img-src ONLY — never connect-src or script-src — and only by an operator who
+    # switched the street map on (Settings -> Attendance & Leave -> Work sites). Off, the map is an
+    # offline SVG and the app makes no external request, so the default stays 'self'. For the default
+    # OpenStreetMap tiles: CSP_IMG_SRC="https://tile.openstreetmap.org".
+    #
     # NO upgrade-insecure-requests: this repo deliberately supports plain-http LAN deployments
     # (see APP_BASE_URL="auto" in config/env.ts), and that directive would rewrite every request
     # on such a box to https and break it. HSTS belongs on the TLS terminator instead — see
     # deploy/caddy/Caddyfile.domain.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
     add_header X-Frame-Options "DENY" always;
 
     # The SPA serves user-supplied filenames nowhere, but it does serve a JS bundle — and a

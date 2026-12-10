@@ -14,6 +14,7 @@
 import { AlertTriangle, Check, Paperclip, X } from "lucide-react";
 import { useId, useState } from "react";
 import { requestRangeText } from "../../lib/leave-ui";
+import { punchDaysNote } from "../../lib/punch-leave-guards";
 import { cn } from "../../lib/utils";
 import type { LeaveRequestRow } from "../../services/leave-api";
 import { Button } from "../ui/button";
@@ -21,6 +22,7 @@ import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
 import { PersonAvatar } from "./attendance-ui";
 import { leaveColour } from "./use-leave";
+import { CoverageNote } from "./AbsenceInsights";
 
 export interface ApprovalCardProps {
   request: LeaveRequestRow;
@@ -100,6 +102,15 @@ export function ApprovalCard({ request, overlap, busy = false, onApprove, onReje
         <p className="flex items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{overlap}. For your information only.</span>
+        </p>
+      )}
+
+      <CoverageNote coverage={request.coverage} />
+
+      {punchDaysNote(request.punchDays) && (
+        <p className="flex items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink" data-testid="approval-punch-days">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{punchDaysNote(request.punchDays)}. The punch stays on record; approved leave still wins the day.</span>
         </p>
       )}
 

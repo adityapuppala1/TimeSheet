@@ -216,6 +216,10 @@ model User {
   /// alongside their name (Users table, org chart) so "who does what" reads clearly even when
   /// several people share the same RBAC role.
   designation              String?            @db.VarChar(120)
+  /// Department or team name (e.g. "Engineering"), free text like designation and just as
+  /// display-only: shown on profile and celebration cards and the Celebrations table. Same RBAC as
+  /// designation (USERS_MANAGE edits it; CSV import/export carries it).
+  department               String?            @db.VarChar(80)
   /// GitHub login (no leading @), admin-set — lets the security-ingestion pipeline resolve a
   /// finding's CODEOWNERS entry or last-committer to a real TimeSphere user for auto-assignment
   /// (security-report.service.ts#maybeAssignFindingViaCodeowners). Optional and unrelated to
@@ -392,6 +396,7 @@ model User {
   attendanceRecords                AttendanceRecord[]
   missedDayReasons                 MissedDayReason[]
   attendanceInsightDismissals      AttendanceInsightDismissal[]
+  attendanceLateMarks              AttendanceLateMark[]
   holidayOptIns                    HolidayOptIn[]
   /// V17 Phase B leave. Cascade with the person (personal data), like attendance.
   compOffRequests                  CompOffRequest[]
@@ -415,6 +420,7 @@ model User {
   @@index([managerId])
   @@index([holidayCalendarId])
   @@index([siteId])
+  @@index([department])
 }
 
 enum EmploymentType {
@@ -2374,7 +2380,42 @@ model GlobalNotificationSettings {
   /// Both are direct consequences of somebody's action, so they ship ON (the codebase's rule).
   emailLeaveRequested       Boolean @default(true)
   emailLeaveDecided         Boolean @default(true)
-  emailTicketAssigned       Boolean @default(true)
+  /// The EMAIL copy of four attendance alerts that began in-app only (notify.service.ts). Each also
+  /// needs its own Attendance & Leave switch, so none can send in a workspace that never enabled it.
+  /// Migration 20261210240000_attendance_alert_emails. ALL FIFTEEN attendance / leave alert toggles
+  /// below ship ON (user decision 2026-12-11, migration 20261211140000_attendance_alert_emails_on,
+  /// which also switched existing rows ON): the feature switches stay OFF, so nothing sends until an
+  /// admin turns a feature on.
+  emailPunchOutReminder     Boolean @default(true)
+  emailAutoPunchOut         Boolean @default(true)
+  emailUnexplainedDayNudge  Boolean @default(true)
+  emailUnexplainedDayDigest Boolean @default(true)
+  /// Late marks (attendance-late-mark.service.ts; migration 20261210250000_attendance_late_marks).
+  /// One late away from a deduction; a proposal confirmed or reversed; new proposals waiting for
+  /// review, one per admin per day.
+  emailLateMarkNear         Boolean @default(true)
+  emailLateMarkDecided      Boolean @default(true)
+  emailLateMarkReview       Boolean @default(true)
+  /// Payroll (payroll-lock.service.ts; migration 20261211100000_payroll_month_lock). Last month is
+  /// ready for review, on the first working day; a month was locked or unlocked, with who and why.
+  /// Both go to payroll admins only.
+  emailPayrollReady         Boolean @default(true)
+  emailPayrollLock          Boolean @default(true)
+  /// Absence insights (absence-score.service.ts; migration 20261211110000_absence_insights). A person
+  /// newly crossed a Bradford band, to their manager and the admins; never to the person.
+  emailAbsenceScoreAlert    Boolean @default(true)
+  /// Leave lapse forecast (leave-liability.service.ts; migration 20261211120000_leave_liability).
+  /// To the person: days of their own entitlement will lapse at year end; the managers' digest at
+  /// the first lead time; the admins' year-end summary 14 days before the year ends.
+  emailLeaveLapseWarning    Boolean @default(true)
+  emailLeaveLapseDigest     Boolean @default(true)
+  emailLeaveLapseSummary    Boolean @default(true)
+  /// AI weekly attendance summary and anomaly alerts (attendance-ai-summary.service.ts,
+  /// attendance-anomaly.service.ts; migration 20261211130000_ai_attendance_summary). Both to the
+  /// manager (anomalies also to the admins), never to the person an anomaly is about.
+  emailAiAttendanceSummary  Boolean @default(true)
+  emailAttendanceAnomaly    Boolean @default(true)
+  emailTicketAssigned     Boolean @default(true)
   emailTicketStatusChanged  Boolean @default(true)
   emailTicketCommented      Boolean @default(true)
   emailTicketSlaBreach      Boolean @default(true)
@@ -6249,6 +6290,15 @@ model GlobalAttendanceSettings {
   punchInReminderEnabled Boolean @default(false)
   /// Require a reason when someone logs time for a past working day that has no entries at all.
   missedDayReasonEnabled Boolean @default(false)
+  /// Punch/leave guards: the next-day "no punch and no leave" nudge for the person themselves (in-app card).
+  unexplainedDayNudgeEnabled  Boolean @default(true)
+  /// The SAME nudge also delivered as a 9 AM notification (bell, plus email while
+  /// emailUnexplainedDayNudge is on) by runUnexplainedNudge. OFF: the card above is the default
+  /// surface, and the sweep must never start just because an email toggle is on. Migration
+  /// 20261211140000_alert_emails_on_nudge_switch.
+  unexplainedDayNudgeNotifyEnabled Boolean @default(false)
+  /// Punch/leave guards: at most one in-app weekly "unexplained days" digest per manager. Never email.
+  unexplainedDayDigestEnabled Boolean @default(true)
 
   /// AI suggestions per audience. Separate because "show me my own pattern" and "show a manager
   /// their team's pattern" are different privacy decisions. Aggregates only, never raw GPS/face.
@@ -6312,6 +6362,15 @@ model GlobalAttendanceSettings {
   /// ALLOW_FLAGGED records it with siteFlagged. Needs location on and at least one site.
   requireSite AttendanceSiteRule @default(OFF)
 
+  /// --- Punch map (7.x) -----------------------------------------------------------------------
+  /// Team → Map draws punches on an offline schematic by default (no external request). When on,
+  /// viewers who may see coordinates get a real street map whose tiles load from the host below
+  /// (OpenStreetMap when the URL is NULL). OFF by default; the tile host must also be allowed in the
+  /// web server's CSP img-src (CSP_IMG_SRC). Validated by attendance-map.service.ts#tileUrlProblem.
+  streetMapEnabled     Boolean @default(false)
+  streetMapTileUrl     String? @db.VarChar(300)
+  streetMapAttribution String? @db.VarChar(200)
+
   /// --- Kiosk / QR punch (7.0.0) ----------------------------------------------------------------
   /// A kiosk device shows a rotating signed QR code; a signed-in person scans it to punch in
   /// (attendance-kiosk.service.ts). OFF by default; also needs attendance on.
@@ -6333,8 +6392,184 @@ model GlobalAttendanceSettings {
   /// approved hours only. Off, payroll reports the computed hours.
   overtimeRequireApproval      Boolean @default(false)
 
+  /// --- Punch-out (7.x) -----------------------------------------------------------------------
+  /// One in-app reminder when someone is still punched in this long after their shift end (their
+  /// shift for the day, else the workspace day). OFF by default (attendance-punch-out.service.ts).
+  punchOutReminderEnabled      Boolean @default(false)
+  punchOutReminderAfterMinutes Int     @default(30)
+  /// Close a forgotten punch-out this long after the shift end, at the shift end, marked
+  /// AttendanceRecord.autoClosedAt so its hours are not trusted. OFF by default.
+  autoPunchOutEnabled          Boolean @default(false)
+  autoPunchOutAfterMinutes     Int     @default(240)
+
+  /// --- Worked hours from punches (7.x) -------------------------------------------------------
+  /// Informational only: per day, punch-in to punch-out against the expected day (the person's
+  /// shift, else the workspace day; attendance-work-window.ts), flagged as overtime or short when
+  /// the difference passes a threshold (attendance-work-hours.ts). No pay, no balances, no approval:
+  /// the timesheet-based overtime above is separate. OFF by default.
+  workHoursEnabled              Boolean @default(false)
+  /// Minutes over the expected day before a day counts as overtime (the whole excess is shown).
+  workHoursOvertimeAfterMinutes Int     @default(30)
+  /// Minutes under the expected day before a day counts as short (the whole shortfall is shown).
+  workHoursShortAfterMinutes    Int     @default(30)
+  /// Work on a weekly off, a holiday or a full day of leave: true counts all of it as overtime;
+  /// false (default) shows it separately as "worked on a day off".
+  workHoursDayOffAsOvertime     Boolean @default(false)
+
+  /// --- Late marks (7.x) ----------------------------------------------------------------------
+  /// N late punch-ins in a calendar month (the person's own timezone) become a PROPOSED leave
+  /// deduction that a super admin confirms or waives (attendance-late-mark.service.ts). Nothing is
+  /// ever deducted automatically. OFF by default.
+  lateMarkEnabled        Boolean   @default(false)
+  /// Lates per month that make one proposal (2..10).
+  lateMarkThreshold      Int       @default(3)
+  /// Days each proposal deducts: 0.5 or 1.
+  lateMarkDeductionDays  Decimal   @default(0.5) @db.Decimal(3, 1)
+  /// Every further `lateMarkThreshold` lates in the same month proposes again.
+  lateMarkRepeat         Boolean   @default(true)
+  /// The leave type a confirmed proposal is deducted from. A plain id (a type is disabled, never
+  /// deleted). NULL, a type that is gone, or not enough balance: the rest is recorded as unpaid days
+  /// on the proposal, for payroll, with no ledger write.
+  lateMarkLeaveTypeId    String?   @db.VarChar(64)
+  /// When the rule was last switched on: late days before it never count.
+  lateMarkEnabledAt      DateTime?
+
+  /// --- Payroll (7.x) -------------------------------------------------------------------------
+  /// Absent days with no approved leave count as unpaid (loss of pay) in the payable-days figure.
+  /// OFF by default: they are listed as "absent (unapproved)" for payroll to decide.
+  payrollAbsentIsUnpaid  Boolean   @default(false)
+  /// Month lock (payroll-lock.service.ts): an admin locks a reviewed month; its export is then a
+  /// stored snapshot and changes to the month are refused. OFF by default: no lock UI, no guards.
+  payrollLockEnabled     Boolean   @default(false)
+
+  /// --- Absence insights (7.x; absence-score.service.ts, leave-coverage.service.ts) --------------
+  /// Read-only analytics about individuals, so every switch is OFF by default. Migration
+  /// 20261211110000_absence_insights.
+  /// Bradford factor: S x S x D over a rolling 52 weeks (S = separate spells, D = counted days).
+  bradfordEnabled            Boolean   @default(false)
+  /// Count working days with no punch, no leave and nothing pending as absence (attendance on only).
+  bradfordCountUnapproved    Boolean   @default(true)
+  /// The employee sees their OWN score and spells. Never anyone else's.
+  bradfordVisibleToEmployee  Boolean   @default(false)
+  /// Band thresholds, ascending; a score AT or above a threshold is in that band.
+  bradfordReviewThreshold    Int       @default(50)
+  bradfordConcernThreshold   Int       @default(125)
+  bradfordSeriousThreshold   Int       @default(400)
+  bradfordReviewLabel        String    @default("Review") @db.VarChar(40)
+  bradfordConcernLabel       String    @default("Concern") @db.VarChar(40)
+  bradfordSeriousLabel       String    @default("Serious") @db.VarChar(40)
+  /// NULL until the first alert sweep after the score was switched on: that sweep records everyone's
+  /// current band silently, so switching it on never floods managers with "crossed" alerts.
+  bradfordBaselineAt         DateTime?
+  /// Absence pattern: a share of counted absence days on the first / last working day of the
+  /// person's week or next to a holiday or approved leave, over a rolling window.
+  absencePatternEnabled      Boolean   @default(false)
+  absencePatternWindowDays   Int       @default(90)
+  absencePatternSharePercent Int       @default(60)
+  absencePatternMinDays      Int       @default(3)
+  /// Coverage warning on leave requests and the Team calendar. Advisory only: never blocks.
+  coverageWarningEnabled     Boolean   @default(false)
+  /// Warn when MORE than this share of the group would be off (NULL = not used).
+  coverageThresholdPercent   Int?      @default(30)
+  /// Warn when MORE than this many people would be off (NULL = not used).
+  coverageThresholdPeople    Int?
+  /// DEPARTMENT (User.department) or MANAGER (people with the same manager).
+  coverageGroupBy            String    @default("DEPARTMENT") @db.VarChar(16)
+  /// Groups smaller than this are not evaluated (a warning would describe individuals).
+  coverageMinGroupSize       Int       @default(4)
+
+  /// --- Leave liability and lapse forecast (7.x; leave-liability.service.ts) ------------------
+  /// READ-ONLY reporting plus notices: never writes the ledger, never changes how year-end runs.
+  /// OFF by default (migration 20261211120000_leave_liability).
+  leaveLiabilityEnabled      Boolean   @default(false)
+  /// Days before the leave-year end at which a person with days that will lapse is told so, once
+  /// per lead time per leave year. The first (larger) one also carries the managers' digest.
+  leaveLapseNoticeFirstDays  Int       @default(60)
+  /// NULL = only one notice.
+  leaveLapseNoticeSecondDays Int?      @default(30)
+
+  /// --- AI weekly summary and anomaly alerts (7.x; migration 20261211130000_ai_attendance_summary) --
+  /// Monday 08:00 (each manager's own timezone): one summary of their direct reports' last week, worded
+  /// by the AI when the workspace AI switch, the plan and the budget allow it, else by a fixed template
+  /// (attendance-ai-summary.service.ts). OFF by default.
+  aiAttendanceSummaryEnabled     Boolean   @default(false)
+  /// Deterministic anomaly alerts to the manager (attendance-anomaly.service.ts): an unusual punch
+  /// location, a sudden change against the person's own 4-week baseline, a new punch source. OFF.
+  attendanceAnomalyAlertsEnabled Boolean   @default(false)
+  /// Distance from the person's own median punch point, last 30 days, before a punch is unusual (km).
+  anomalyLocationKm              Int       @default(5)
+  /// Average punch-in later (or earlier) than the 4-week baseline by more than this (minutes).
+  anomalyPunchShiftMinutes       Int       @default(60)
+  /// NULL until the first anomaly sweep after the alerts were switched on: that sweep claims what is
+  /// already true silently, so switching them on never floods managers about the past.
+  anomalyBaselineAt              DateTime?
+
   updatedById String?
   updatedAt   DateTime @updatedAt
+}
+
+/// 7.x Bradford factor alert claims (absence-score.service.ts#runAbsenceScoreAlerts). ONE row per
+/// (person, band): the unique key is what makes two sweeps alert once. A row older than the rolling
+/// 52 weeks may be claimed again by a conditional update, so a band alerts at most once per period.
+/// A plain user id (no relation): the row is only a claim, and a deleted person simply never matches.
+model AbsenceScoreAlert {
+  id        String   @id @default(uuid())
+  userId    String   @db.VarChar(64)
+  /// 1 = the first threshold's band, 2 = the second, 3 = the third.
+  band      Int
+  score     Int
+  alertedAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, band])
+}
+
+/// 7.x AI weekly attendance summary (attendance-ai-summary.service.ts): ONE row per manager per local
+/// week (weekStart = that week's Monday). The unique key is the weekly claim: two workers, or a re-run,
+/// find the row and stop. Shown, never regenerated, on view; the manager may regenerate it once per
+/// day (regeneratedAt, claimed by a conditional update). `facts` is the fact sheet the text was made
+/// from, people as P1, P2 ... with the label-to-user map; names are put back only when it is shown.
+/// `text` is plain text (bullet lines), never HTML. A plain user id (no relation), like the claims.
+model AttendanceAiSummary {
+  id            String    @id @default(uuid())
+  managerId     String    @db.VarChar(64)
+  weekStart     DateTime  @db.Date
+  facts         Json?
+  /// Plain-text bullet lines, people still as P1, P2 ... NULL while being written (lockedUntil).
+  text          String?   @db.Text
+  /// Up to three { key, label, href } links, each validated against the route allowlist.
+  actions       Json?
+  /// AI | TEMPLATE
+  source        String?   @db.VarChar(16)
+  model         String?   @db.VarChar(120)
+  /// The AIPromptVersion id, or "builtin" for the code default.
+  promptVersion String?   @db.VarChar(64)
+  inputTokens   Int?
+  outputTokens  Int?
+  costUsd       Decimal?  @db.Decimal(10, 6)
+  lockedUntil   DateTime?
+  generatedAt   DateTime?
+  regeneratedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([managerId, weekStart])
+}
+
+/// 7.x anomaly alert claims (attendance-anomaly.service.ts): ONE row per (person, rule). A row older
+/// than 14 days may be claimed again by a conditional update, so a rule alerts at most once per person
+/// per 14 days. Holds no coordinate and no detail: it is only a claim.
+model AttendanceAnomalyAlert {
+  id        String   @id @default(uuid())
+  userId    String   @db.VarChar(64)
+  /// LOCATION | PUNCH_TIME | UNEXPLAINED | SOURCE
+  rule      String   @db.VarChar(32)
+  alertedAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, rule])
 }
 
 /// A named set of days off ("India 2027", "US East"). People are assigned one via
@@ -6518,6 +6753,14 @@ model AttendanceRecord {
   voidedById  String?   @db.VarChar(64)
   voidReason  String?   @db.VarChar(500)
 
+  /// 7.x auto punch-out: set when the sweep (attendance-punch-out.service.ts) closed a forgotten
+  /// punch-out at the shift end. The punch-out time is a guess, so every view marks it. Cleared by
+  /// any real punch-out or correction that later writes the day's times (attendance-ingest.service.ts).
+  autoClosedAt       DateTime?
+  /// 7.x: when the one "you are still punched in" reminder for this day was claimed. The conditional
+  /// claim on this column is what makes the reminder once per person per day across workers.
+  punchOutReminderAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -6629,6 +6872,114 @@ model AttendanceInsightDismissal {
   @@unique([userId, insightId, period])
 }
 
+enum AttendanceLateMarkStatus {
+  PROPOSED
+  CONFIRMED
+  WAIVED
+  VOID
+  REVERSED
+}
+
+/// 7.x late marks: ONE proposal per person per month per threshold crossing (sequence 1 = the first
+/// N lates, 2 = the next N ...). The unique key is what makes a re-run evaluation unable to propose
+/// twice. Status moves only by conditional updates (attendance-late-mark.service.ts):
+///   PROPOSED -> CONFIRMED (one ledger row `LATEMARK:<id>`) | WAIVED (reason) | VOID (the lates are
+///   gone, e.g. a correction); VOID -> PROPOSED when they come back; CONFIRMED -> REVERSED (reason,
+///   one ledger row `LATEMARK-REVERSAL:<id>`). A CONFIRMED proposal whose lates are gone is never
+///   reversed automatically: it is flagged needsReview.
+model AttendanceLateMark {
+  id            String                   @id @default(uuid())
+  userId        String
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// YYYY-MM, the calendar month in the person's timezone (work dates are already local).
+  month         String                   @db.VarChar(7)
+  sequence      Int
+  /// The late work dates (YYYY-MM-DD) behind THIS crossing.
+  lateDates     Json
+  threshold     Int
+  proposedDays  Decimal                  @db.Decimal(4, 2)
+  /// Snapshot of GlobalAttendanceSettings.lateMarkLeaveTypeId when proposed. A plain id.
+  leaveTypeId   String?                  @db.VarChar(64)
+  status        AttendanceLateMarkStatus @default(PROPOSED)
+  needsReview   Boolean                  @default(false)
+  needsReviewAt DateTime?
+  /// Written on confirm: days taken from the leave type, and the rest recorded as unpaid for payroll.
+  deductedDays  Decimal                  @default(0) @db.Decimal(4, 2)
+  unpaidDays    Decimal                  @default(0) @db.Decimal(4, 2)
+  leaveYear     Int?
+  decidedById   String?                  @db.VarChar(64)
+  decidedAt     DateTime?
+  /// The confirm note or the waive reason.
+  decisionNote  String?                  @db.VarChar(500)
+  reversedById  String?                  @db.VarChar(64)
+  reversedAt    DateTime?
+  reverseReason String?                  @db.VarChar(500)
+  /// "Keep as is" (keepLateMark): a SUPER_ADMIN looked at the needsReview flag and kept the
+  /// deduction. Set = never re-flagged. No ledger row. Migration 20261211150000_late_mark_keep.
+  reviewKeptAt     DateTime?
+  reviewKeptById   String?               @db.VarChar(64)
+  reviewKeptReason String?               @db.VarChar(500)
+  voidedAt      DateTime?
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+
+  @@unique([userId, month, sequence])
+  @@index([status, month])
+  @@index([month])
+}
+
+enum PayrollMonthLockStatus {
+  LOCKED
+  UNLOCKED
+}
+
+/// 7.x payroll month lock (payroll-lock.service.ts; migration 20261211100000_payroll_month_lock).
+/// ONE row per calendar month, ever: the unique key is what makes two admins locking at once produce
+/// one lock (the loser's INSERT fails with P2002, or its conditional UPDATE matches nothing). While
+/// LOCKED (and GlobalAttendanceSettings.payrollLockEnabled is on) every change that would alter the
+/// month is refused server-side (assertMonthOpen). `version` goes up on every lock AND unlock; the
+/// snapshot of a lock is the PayrollMonthSnapshot with the same (month, version). LOCKED with no
+/// snapshotId is a lock being taken (or one whose snapshot write failed): it still refuses changes.
+model PayrollMonthLock {
+  id           String                 @id @default(uuid())
+  /// YYYY-MM: work dates and leave dates are already each person's own local calendar days.
+  month        String                 @unique @db.VarChar(7)
+  status       PayrollMonthLockStatus @default(LOCKED)
+  version      Int                    @default(1)
+  snapshotId   String?                @db.VarChar(191)
+  lockedById   String?                @db.VarChar(64)
+  lockedAt     DateTime?
+  unlockedById String?                @db.VarChar(64)
+  unlockedAt   DateTime?
+  unlockReason String?                @db.VarChar(500)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+}
+
+/// The immutable record of one lock: the summary report (JSON) and the two CSVs exactly as they were
+/// exported, with a SHA-256 over all three. Never updated or deleted: an unlock leaves it in place and
+/// the next lock writes a new version. Re-exporting a locked month returns these bytes.
+model PayrollMonthSnapshot {
+  id           String   @id @default(uuid())
+  month        String   @db.VarChar(7)
+  version      Int
+  report       String   @db.LongText
+  summaryCsv   String   @db.LongText
+  registerCsv  String   @db.LongText
+  contentHash  String   @db.Char(64)
+  rowCount     Int
+  /// Pending items (leave, corrections, proposed late marks, open punch-outs) when it was locked.
+  pendingItems Int      @default(0)
+  /// Locked with pending items, after the admin chose "lock anyway".
+  forced       Boolean  @default(false)
+  lockedById   String   @db.VarChar(64)
+  lockedAt     DateTime
+  createdAt    DateTime @default(now())
+
+  @@unique([month, version])
+  @@index([month])
+}
+
 model AttendanceInsightCache {
   id        String   @id @default(uuid())
   cacheKey  String   @unique @db.VarChar(191)
@@ -6716,6 +7067,10 @@ model LeaveType {
   /// 7.0.0 sandwich rule: weekends and holidays fully enclosed between leave days of the SAME
   /// request are counted as leave (leave-calc.ts#sandwichedDays). OFF by default.
   sandwichRule              Boolean      @default(false)
+  /// 7.x absence insights: approved leave of this type counts toward the Bradford factor and the
+  /// absence pattern (sickness, unplanned absence). OFF by default: planned leave, and maternity,
+  /// parental, bereavement, disability- or pregnancy-related types are simply never flagged.
+  countsTowardAbsenceScore  Boolean      @default(false)
 
   ledger   LeaveBalanceLedger[]
   requests LeaveRequest[]
@@ -6964,6 +7319,9 @@ model AttendanceShift {
   startMinute  Int
   endMinute    Int
   breakMinutes Int                         @default(0)
+  /// Minutes after the start before a punch-in counts as late (when lateness is on). 0 = any
+  /// minute after the start, which is the workspace day's rule too.
+  graceMinutes Int                         @default(0)
   /// 0 = Sunday … 6 = Saturday, like GlobalPlanningSettings.workingDays.
   workingDays  Json
   createdAt    DateTime                    @default(now())

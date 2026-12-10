@@ -15,7 +15,7 @@
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CalendarDays, Clock, EyeOff, Hourglass, Lightbulb, Sparkles, TrendingUp, Users2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, CalendarDays, Clock, EyeOff, Hourglass, Lightbulb, Sparkles, TrendingUp, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from "recharts";
 import {
@@ -30,7 +30,7 @@ import {
 } from "../../lib/attendance-analytics";
 import { usePrefersReducedMotion } from "../../lib/use-motion";
 import { cn } from "../../lib/utils";
-import {
+import { type TeamFilterParams,
   attendanceAnalyticsApi,
   type AnalyticsAudience,
   type AttendanceInsight,
@@ -184,8 +184,8 @@ export function LoadError() {
 
 /* ------------------------------------ insights ------------------------------------ */
 
-export function InsightsList({ audience, from, to }: Readonly<{ audience: AnalyticsAudience; from: string; to: string }>) {
-  const q = useQuery({ queryKey: ["attendance", "insights", audience, from, to], queryFn: () => attendanceAnalyticsApi.insights(audience, from, to) });
+export function InsightsList({ audience, from, to, filters }: Readonly<{ audience: AnalyticsAudience; from: string; to: string; filters?: TeamFilterParams }>) {
+  const q = useQuery({ queryKey: ["attendance", "insights", audience, from, to, filters ?? null], queryFn: () => attendanceAnalyticsApi.insights(audience, from, to, filters) });
   // Saved per person, audience and range (7.0.0): the server leaves dismissed cards out next time.
   // The local set hides a card at once, before the save round-trips.
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -357,7 +357,7 @@ export function GroupFigures({ group, min, drifting }: Readonly<{ group: GroupSu
   );
 }
 
-function PeopleTable({ data }: Readonly<{ data: TeamAnalytics }>) {
+export function PeopleTable({ data }: Readonly<{ data: TeamAnalytics }>) {
   if (data.people.length === 0) return null;
   return (
     <SectionCard title="People" description="Each person's own trend. You can already open any of these days in Team Activity.">
@@ -374,28 +374,5 @@ function PeopleTable({ data }: Readonly<{ data: TeamAnalytics }>) {
         ))}
       </ul>
     </SectionCard>
-  );
-}
-
-export function TeamInsightsView() {
-  const range = useRange();
-  const q = useQuery({ queryKey: ["attendance", "analytics", "team", range.from, range.to], queryFn: () => attendanceAnalyticsApi.team(range.from, range.to) });
-  return (
-    <section aria-label="Team insights" className="grid min-w-0 gap-3">
-      <div className="flex justify-end">
-        <RangeSelector value={range.days} onChange={range.setDays} />
-      </div>
-      {q.isLoading && <AnalyticsSkeleton />}
-      {q.isError && <LoadError />}
-      {q.data && q.data.people.length === 0 && <EmptyState compact icon={Users2} title="No one reports to you yet" />}
-      {q.data && q.data.people.length > 0 && (
-        <>
-          <GroupFigures group={q.data.group} min={q.data.minGroupSize} drifting={q.data.people.filter((p) => p.drifting).length} />
-          <OvertimeFigure data={q.data.overtime} min={q.data.minGroupSize} />
-          <PeopleTable data={q.data} />
-          <InsightsList audience="team" from={range.from} to={range.to} />
-        </>
-      )}
-    </section>
   );
 }

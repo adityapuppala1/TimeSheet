@@ -12,12 +12,15 @@
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { shiftExpectedMinutes, workDateKeyFor, type ShiftWindow } from "./attendance-day-status.js";
+import { workspaceDayOf, workWindowFor, type WorkspaceBase, type WorkWindow } from "./attendance-work-window.js";
 
 export interface ResolvedShift extends ShiftWindow {
   id: string;
   name: string;
   crossesMidnight: boolean;
   expectedMinutes: number;
+  /** Minutes after the start before a punch-in is late (0 = any minute after the start). */
+  graceMinutes: number;
 }
 
 const minuteOfDay = z.number().int().min(0).max(1439);
@@ -28,6 +31,8 @@ export const shiftBody = z
     startMinute: minuteOfDay,
     endMinute: minuteOfDay,
     breakMinutes: z.number().int().min(0).max(720).default(0),
+    // Lateness grace: a punch-in up to this many minutes after the start is still on time.
+    graceMinutes: z.number().int().min(0).max(240).default(0),
     workingDays: z.array(z.number().int().min(0).max(6)).min(1).max(7)
   })
   .strict()
@@ -47,10 +52,10 @@ export const shiftAssignmentBody = z
   .refine((a) => Boolean(a.userId) !== Boolean(a.managerId), { message: "Assign either one person or one team." })
   .refine((a) => !a.effectiveTo || a.effectiveTo >= a.effectiveFrom, { message: "effectiveTo must not be before effectiveFrom." });
 
-function toWindow(s: { id: string; name: string; startMinute: number; endMinute: number; breakMinutes: number; workingDays: unknown }): ResolvedShift {
+function toWindow(s: { id: string; name: string; startMinute: number; endMinute: number; breakMinutes: number; graceMinutes?: number | null; workingDays: unknown }): ResolvedShift {
   const workingDays = Array.isArray(s.workingDays) ? (s.workingDays as unknown[]).filter((d): d is number => typeof d === "number") : [];
   const w = { startMinute: s.startMinute, endMinute: s.endMinute, breakMinutes: s.breakMinutes, workingDays };
-  return { id: s.id, name: s.name, ...w, crossesMidnight: s.endMinute <= s.startMinute, expectedMinutes: shiftExpectedMinutes(w) };
+  return { id: s.id, name: s.name, ...w, crossesMidnight: s.endMinute <= s.startMinute, expectedMinutes: shiftExpectedMinutes(w), graceMinutes: Math.max(0, s.graceMinutes ?? 0) };
 }
 
 type Candidate = { userId: string | null; managerId: string | null; effectiveFrom: Date };
@@ -126,6 +131,24 @@ export async function shiftsForUsersInRange(
   return out;
 }
 
+/** (userId, dateKey) → that person's working window that day (attendance-work-window.ts). */
+export type WorkWindowLookup = (userId: string, dateKey: string) => WorkWindow;
+
+type WindowPerson = { id: string; managerId: string | null; weeklyCapacityHours?: number | { toString(): string } | null };
+
+/**
+ * Pure: the window lookup from shifts already loaded. `shiftOn` may come from shiftsForUsersInRange
+ * (a range) or shiftsForUsers (one date); a person or day with no shift gets the workspace day.
+ */
+export function workWindowLookup(
+  people: ReadonlyArray<WindowPerson>,
+  shiftOn: (userId: string, dateKey: string) => ResolvedShift | null,
+  base: WorkspaceBase
+): WorkWindowLookup {
+  const dayOf = new Map(people.map((p) => [p.id, workspaceDayOf(base, p.weeklyCapacityHours)]));
+  return (userId, dateKey) => workWindowFor(dateKey, shiftOn(userId, dateKey), dayOf.get(userId) ?? workspaceDayOf(base, null));
+}
+
 export async function shiftForUser(userId: string, dateKeyValue: string): Promise<ResolvedShift | null> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, managerId: true } });
   if (!user) return null;
@@ -160,6 +183,7 @@ export function publicShift(s: ResolvedShift | null) {
     startMinute: s.startMinute,
     endMinute: s.endMinute,
     breakMinutes: s.breakMinutes,
+    graceMinutes: s.graceMinutes,
     workingDays: [...s.workingDays],
     crossesMidnight: s.crossesMidnight,
     expectedMinutes: s.expectedMinutes

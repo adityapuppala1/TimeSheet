@@ -241,3 +241,33 @@ describe("the reason is for the requester and the deciders only", () => {
     expect(String(err.message)).not.toContain("Badge");
   });
 });
+
+describe("a locked payroll month", () => {
+  const lockNovember = () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1" });
+  };
+
+  it("refuses asking for a correction on a day in it", async () => {
+    lockNovember();
+    await expect(svc.requestRegularization(body())).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.attendanceRegularizationRequest).toHaveLength(0);
+  });
+
+  it("refuses approving one (no punch is written) but allows rejecting it", async () => {
+    const r = await svc.requestRegularization(body());
+    const r2 = await svc.requestRegularization(body({ workDate: "2026-11-19" }));
+    lockNovember();
+    await expect(svc.decideRegularization({ actor: actor("mgr"), requestId: r.id, decision: "APPROVE", now: NOW })).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    expect(ingests).toHaveLength(0);
+    expect(world.attendanceRegularizationRequest.find((x) => x.id === r.id)!.status).toBe("PENDING");
+    await svc.decideRegularization({ actor: actor("mgr"), requestId: r2.id, decision: "REJECT", now: NOW });
+    expect(world.attendanceRegularizationRequest.find((x) => x.id === r2.id)!.status).toBe("REJECTED");
+  });
+
+  it("an open month (or the feature off) is unaffected", async () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-0", month: "2026-10", status: "LOCKED", version: 1, snapshotId: "snap-0" });
+    await expect(svc.requestRegularization(body())).resolves.toMatchObject({ status: "PENDING" });
+  });
+});

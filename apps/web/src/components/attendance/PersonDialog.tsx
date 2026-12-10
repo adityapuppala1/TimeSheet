@@ -6,8 +6,9 @@
  * as the old side sheet (GET /attendance/team/:id/timeline) plus the punch times from
  * GET /attendance/day-grid?punches=1. A phone gets it full screen; from 640px it is a centred dialog.
  *
- * Statuses and the attendance % come from the server's verdicts via lib/attendance-rollup.ts; locations
- * stay coarse labels and no one is ranked.
+ * Statuses and the attendance % come from the server's verdicts via lib/attendance-rollup.ts. The
+ * day's punch location is a mini map from GET /attendance/team/map (same scope; coordinates for super
+ * admins only, status + distance for everyone else), and no one is ranked.
  */
 import { runInBackground } from "../../lib/run-in-background";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,8 @@ import { cellFor, rollupPerson, type Cell, type Lateness } from "../../lib/atten
 import { clockText, localMinuteOf, STATUS_META, shortDay, type StatusKey } from "../../lib/attendance-status";
 import { groupTimelineByDay, relativeTime } from "../../lib/attendance-team";
 import { cn } from "../../lib/utils";
-import { attendanceApi, attendanceTeamApi, type DayGridDay, type TeamDayRow, type TimelineKind } from "../../services/attendance-api";
+import { attendanceApi, attendanceTeamApi, type DayGridDay, type TeamDayRow, type TimelineKind, type WorkDay } from "../../services/attendance-api";
+import { workMarker, workTotalsText } from "../../lib/work-hours";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { EmptyState } from "../ui/empty-state";
 import { Skeleton } from "../ui/skeleton";
@@ -30,6 +32,10 @@ import { toast } from "../ui/toaster";
 import { AttendanceStatusBadge } from "./AttendanceStatusBadge";
 import { RevokeReasonDialog } from "./RevokeReasonDialog";
 import { CardError, FilterChip, PersonAvatar } from "./attendance-ui";
+import { MAP_STATUS, PunchMap } from "./PunchMap";
+import { placeText, distanceText } from "../../lib/punch-map";
+import { AUTO_CLOSED_LABEL, AUTO_CLOSED_TOOLTIP } from "../../lib/auto-punch-out";
+import { AbsenceScoreSection } from "./AbsenceInsights";
 
 const KIND_ICONS: Record<TimelineKind, typeof LogIn> = {
   LOGIN: LogIn,
@@ -98,8 +104,19 @@ export function PersonDialog({ row, date, lateness, statusKey, onClose }: Readon
           <h3 id="person-week" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Last 7 days</h3>
           {grid.isLoading && <Skeleton className="h-40 w-full" />}
           {grid.isError && <CardError message="Punch times could not be loaded." onRetry={() => runInBackground(grid.refetch())} />}
-          {!grid.isLoading && !grid.isError && <WeekStrip dayKeys={dayKeys} cells={cells} today={date} />}
+          {!grid.isLoading && !grid.isError && <WeekStrip dayKeys={dayKeys} cells={cells} today={date} works={dayKeys.map((d) => person?.days[d]?.work)} />}
+          {/* Worked hours from punches, only while the workspace has them on (informational). */}
+          {person?.work && (
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="person-work-hours">
+              Worked hours: {workTotalsText(person.work)}
+            </p>
+          )}
         </section>
+
+        {/* 7.x absence score and pattern: renders nothing while off or outside the viewer's scope (the API decides). */}
+        {row && <AbsenceScoreSection userId={row.user.id} />}
+
+        {row?.punch && <PunchLocation userId={row.user.id} date={date} />}
 
         {row && <RevokeAttendance userId={row.user.id} name={row.user.name} dayKeys={dayKeys} cells={cells} />}
 
@@ -121,6 +138,39 @@ export function PersonDialog({ row, date, lateness, statusKey, onClose }: Readon
         </section>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** That day's punch on a small map, with the same words the Map view uses. */
+function PunchLocation({ userId, date }: Readonly<{ userId: string; date: string }>) {
+  const params = { date, userId };
+  const q = useQuery({ queryKey: ["attendance", "team-map", params], queryFn: () => attendanceTeamApi.teamMap(params) });
+  const person = q.data?.people[0];
+  if (q.isLoading) return <Skeleton className="h-44 w-full" />;
+  if (!q.data || !person) return null;
+  const meta = MAP_STATUS[person.status];
+  const plotted = person.status === "INSIDE" || person.status === "NEAR" || person.status === "OUTSIDE";
+  return (
+    <section aria-labelledby="person-location" className="grid gap-2" data-testid="person-location">
+      <h3 id="person-location" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Punch location</h3>
+      <p className={cn("flex items-center gap-1.5 text-sm font-medium", meta.text)}>
+        <meta.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {placeText(person)}
+        {person.accuracyM != null && <span className="text-xs font-normal text-muted-foreground">· GPS ±{distanceText(person.accuracyM)}</span>}
+      </p>
+      {plotted && q.data.sites.length > 0 && (
+        <PunchMap
+          data={q.data}
+          people={[person]}
+          selectedId={person.user.id}
+          onSelect={() => undefined}
+          renderer={q.data.streetMap ? "street" : "schematic"}
+          siteIds={person.site ? [person.site.id] : undefined}
+          height={190}
+          compact
+        />
+      )}
+    </section>
   );
 }
 
@@ -191,12 +241,15 @@ const KIND_STATUS: Partial<Record<Cell["kind"], StatusKey>> = {
 };
 
 /** The strip row's accessible name: the punch window and hours, or the day's status. */
-function dayLabel(d: string, c: Cell, status: StatusKey | undefined): string {
+function dayLabel(d: string, c: Cell, status: StatusKey | undefined, work?: WorkDay): string {
   const head = `${WEEKDAY(d)} ${shortDay(d)}`;
   if (!c.punchInAt) return `${head}: ${status ? STATUS_META[status].label : "no data"}`;
   const parts = [`in ${clockText(c.punchInAt)}`, c.punchOutAt ? `out ${clockText(c.punchOutAt)}` : "not out yet"];
-  if (c.hours != null) parts.push(`${c.hours} hours`);
+  if (c.autoClosed) parts.push("punch-out closed automatically at the shift end");
+  if (c.hours != null) parts.push(`${c.hours} hours${c.autoClosed ? " (estimate)" : ""}`);
   if (c.kind === "LATE") parts.push("late");
+  const worked = work ? workMarker(work) : null;
+  if (worked) parts.push(worked.label);
   return `${head}: ${parts.join(", ")}`;
 }
 
@@ -205,7 +258,7 @@ function hoursText(c: Cell): string {
   return c.punchInAt ? "…" : "";
 }
 
-function WeekStrip({ dayKeys, cells, today }: Readonly<{ dayKeys: string[]; cells: Cell[]; today: string }>) {
+function WeekStrip({ dayKeys, cells, today, works }: Readonly<{ dayKeys: string[]; cells: Cell[]; today: string; works?: Array<WorkDay | undefined> }>) {
   return (
     <div className="grid gap-1 rounded-lg border border-border bg-card p-2" data-testid="person-week-strip">
       <div className="grid grid-cols-[3.25rem_minmax(0,1fr)_3rem] items-end gap-2 text-[10px] text-muted-foreground">
@@ -224,7 +277,8 @@ function WeekStrip({ dayKeys, cells, today }: Readonly<{ dayKeys: string[]; cell
         const status = KIND_STATUS[c.kind];
         const span = c.punchInAt ? barSpan(c.punchInAt, c.punchOutAt) : null;
         const late = c.kind === "LATE";
-        const label = dayLabel(d, c, status);
+        const marker = workMarker(works?.[i]);
+        const label = dayLabel(d, c, status, works?.[i]);
         return (
           <div key={d} role="img" aria-label={label} className={cn("grid min-h-9 grid-cols-[3.25rem_minmax(0,1fr)_3rem] items-center gap-2 rounded px-0.5", d === today && "bg-primary/5")}>
             <span className="text-xs leading-tight">
@@ -247,7 +301,19 @@ function WeekStrip({ dayKeys, cells, today }: Readonly<{ dayKeys: string[]; cell
                 </span>
               )}
             </div>
-            <span className="text-right text-xs font-semibold tabular-nums">{hoursText(c)}</span>
+            <span className="text-right text-xs font-semibold tabular-nums">
+              {hoursText(c)}
+              {marker && marker.tone !== "estimate" && (
+                <span className={cn("block text-[10px] font-medium", marker.tone === "short" ? "text-warning-ink" : "text-info-ink")} title={marker.label} aria-hidden="true">
+                  {marker.text}
+                </span>
+              )}
+              {c.autoClosed && (
+                <span className="block text-[10px] font-medium text-warning-ink" title={AUTO_CLOSED_TOOLTIP} aria-hidden="true">
+                  {AUTO_CLOSED_LABEL}
+                </span>
+              )}
+            </span>
           </div>
         );
       })}

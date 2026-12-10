@@ -30,6 +30,18 @@ export interface LeaveWorld {
   attendanceRegularizationRequest: Row[];
   /** 7.0.0 overtime */
   overtimeClaim: Row[];
+  /** Punch/leave guards: punches the approver inbox counts ("has a punch on N of these days"). */
+  attendanceRecord?: Row[];
+  /** 7.x late marks (attendance-late-mark.service.ts) and the claim rows its notices use. */
+  attendanceLateMark?: Row[];
+  attendanceInsightDismissal?: Row[];
+  /** 7.x payroll month lock (payroll-lock.service.ts / payroll-month-guard.service.ts). */
+  payrollMonthLock?: Row[];
+  payrollMonthSnapshot?: Row[];
+  /** Missed-day reasons (the payroll export reads only userId + workDate). */
+  missedDayReason?: Row[];
+  /** Work sites, for the users' `site` relation (Team filter bar location). */
+  sites?: Row[];
 }
 
 let seq = 0;
@@ -118,14 +130,25 @@ function p2002(target: string) {
   return Object.assign(new Error(`Unique constraint failed on ${target}`), { code: "P2002" });
 }
 
+/** A key is one column, or several joined by "+" (a composite unique index). */
 function uniqueCheck(table: Row[], row: Row, keys: string[]) {
   for (const k of keys) {
-    if (row[k] == null) continue;
-    if (table.some((r) => r !== row && r[k] === row[k])) throw p2002(k);
+    const cols = k.split("+");
+    if (cols.some((c) => row[c] == null)) continue;
+    if (table.some((r) => r !== row && cols.every((c) => cmp(r[c]) === cmp(row[c])))) throw p2002(k);
   }
 }
 
-const UNIQUE: Record<string, string[]> = { leaveBalanceLedger: ["idempotencyKey"], leaveRequest: ["dedupeKey"], leaveType: ["code"], calendarFeedToken: ["tokenHash"] };
+const UNIQUE: Record<string, string[]> = {
+  leaveBalanceLedger: ["idempotencyKey"],
+  leaveRequest: ["dedupeKey"],
+  leaveType: ["code"],
+  calendarFeedToken: ["tokenHash"],
+  attendanceLateMark: ["userId+month+sequence"],
+  attendanceInsightDismissal: ["userId+insightId+period"],
+  payrollMonthLock: ["month"],
+  payrollMonthSnapshot: ["month+version"]
+};
 
 function project(row: Row | undefined, select: unknown): Row | undefined {
   if (!row || !isPlainObject(select)) return row;
@@ -142,6 +165,9 @@ function withIncludes(world: LeaveWorld, table: string, row: Row | undefined, in
     if (key === "user" && (table === "leaveRequest" || table === "compOffRequest" || table === "calendarFeedToken" || table === "attendanceRegularizationRequest" || table === "overtimeClaim")) return world.users.find((u) => u.id === row.userId);
     if (key === "delegate" && table === "approvalDelegation") return world.users.find((u) => u.id === row.delegateId);
     if (key === "delegator" && table === "approvalDelegation") return world.users.find((u) => u.id === row.delegatorId);
+    // The Team filter bar's org facts (attendance-team-filters.service.ts#ORG_SELECT).
+    if (key === "manager" && table === "users") return world.users.find((u) => u.id === row.managerId);
+    if (key === "site" && table === "users") return world.sites?.find((s) => s.id === row.siteId);
     return undefined;
   };
   if (select) {
@@ -264,6 +290,9 @@ function model(world: LeaveWorld, table: keyof LeaveWorld & string) {
 
 export function fakePrisma(world: LeaveWorld) {
   let lock: Promise<unknown> = Promise.resolve();
+  // The payroll lock tables always exist (empty = no month locked), like a migrated tenant.
+  world.payrollMonthLock ??= [];
+  world.payrollMonthSnapshot ??= [];
   const client: Record<string, unknown> = {
     user: model(world, "users" as never),
     leaveType: model(world, "leaveType"),
@@ -277,6 +306,13 @@ export function fakePrisma(world: LeaveWorld) {
     calendarFeedToken: model(world, "calendarFeedToken"),
     attendanceRegularizationRequest: model(world, "attendanceRegularizationRequest"),
     overtimeClaim: model(world, "overtimeClaim"),
+    attendanceRecord: world.attendanceRecord ? model(world, "attendanceRecord" as never) : { findMany: async () => [] },
+    // Without late-mark rows the payroll export still asks "any marks this month?": none.
+    attendanceLateMark: world.attendanceLateMark ? model(world, "attendanceLateMark" as never) : { count: async () => 0, findMany: async () => [] },
+    ...(world.attendanceInsightDismissal ? { attendanceInsightDismissal: model(world, "attendanceInsightDismissal" as never) } : {}),
+    payrollMonthLock: model(world, "payrollMonthLock" as never),
+    payrollMonthSnapshot: model(world, "payrollMonthSnapshot" as never),
+    missedDayReason: world.missedDayReason ? model(world, "missedDayReason" as never) : { findMany: async () => [] },
     holidayOptIn: { findMany: async () => [] },
     attendanceShiftAssignment: { findMany: async () => [] },
     globalAttendanceSettings: {
@@ -287,7 +323,7 @@ export function fakePrisma(world: LeaveWorld) {
     // Serialised + rolled back on throw: the database's guarantees, in miniature.
     $transaction: (fn: (tx: unknown) => Promise<unknown>) => {
       const run = lock.then(async () => {
-        const snapshot = structuredClone({ r: world.leaveRequest, l: world.leaveBalanceLedger, t: world.leaveType, c: world.compOffRequest, g: world.attendanceRegularizationRequest, o: world.overtimeClaim });
+        const snapshot = structuredClone({ r: world.leaveRequest, l: world.leaveBalanceLedger, t: world.leaveType, c: world.compOffRequest, g: world.attendanceRegularizationRequest, o: world.overtimeClaim, m: world.attendanceLateMark, pl: world.payrollMonthLock, ps: world.payrollMonthSnapshot });
         try {
           return await fn(client);
         } catch (error) {
@@ -297,6 +333,9 @@ export function fakePrisma(world: LeaveWorld) {
           world.compOffRequest.splice(0, world.compOffRequest.length, ...snapshot.c);
           world.attendanceRegularizationRequest.splice(0, world.attendanceRegularizationRequest.length, ...snapshot.g);
           world.overtimeClaim.splice(0, world.overtimeClaim.length, ...snapshot.o);
+          if (world.attendanceLateMark && snapshot.m) world.attendanceLateMark.splice(0, world.attendanceLateMark.length, ...snapshot.m);
+          if (world.payrollMonthLock && snapshot.pl) world.payrollMonthLock.splice(0, world.payrollMonthLock.length, ...snapshot.pl);
+          if (world.payrollMonthSnapshot && snapshot.ps) world.payrollMonthSnapshot.splice(0, world.payrollMonthSnapshot.length, ...snapshot.ps);
           throw error;
         }
       });

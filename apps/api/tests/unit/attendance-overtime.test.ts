@@ -180,3 +180,36 @@ describe("payroll CSV and analytics", () => {
     expect(await svc.overtimeAnalytics("org", ["emp"], { from: "2026-11-01", to: "2026-11-30" }, 3)).toBeUndefined();
   });
 });
+
+describe("a locked payroll month (payroll-month-guard.service.ts)", () => {
+  beforeEach(() => log("emp", "2026-11-16", 11));
+  const lockNovember = () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1" });
+  };
+
+  it("refuses claiming a week whose Monday is in it (409, nothing written)", async () => {
+    lockNovember();
+    await expect(svc.requestOvertimeClaim({ userId: "emp", weekStart: WEEK, now: NOW })).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.overtimeClaim).toHaveLength(0);
+  });
+
+  it("refuses approving such a claim, still lets it be rejected", async () => {
+    const c = await svc.requestOvertimeClaim({ userId: "emp", weekStart: WEEK, now: NOW });
+    lockNovember();
+    await expect(svc.decideOvertimeClaim({ actor: actor("mgr"), requestId: c.id, decision: "APPROVE", now: NOW })).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_MONTH_LOCKED" });
+    expect(world.overtimeClaim.find((r) => r.id === c.id)!.status).toBe("PENDING");
+    expect((await svc.decideOvertimeClaim({ actor: actor("mgr"), requestId: c.id, decision: "REJECT", now: NOW })).status).toBe("REJECTED");
+  });
+
+  it("an open month is allowed, and with the feature off the lock table is never read", async () => {
+    world.settings.payrollLockEnabled = true;
+    world.payrollMonthLock!.push({ id: "lock-oct", month: "2026-10", status: "LOCKED", version: 1, snapshotId: "s" });
+    const c = await svc.requestOvertimeClaim({ userId: "emp", weekStart: WEEK, now: NOW });
+    world.settings.payrollLockEnabled = false;
+    const lockRead = vi.fn(async () => [{ month: "2026-11" }]);
+    client.payrollMonthLock = { findMany: lockRead };
+    expect((await svc.decideOvertimeClaim({ actor: actor("mgr"), requestId: c.id, decision: "APPROVE", now: NOW })).status).toBe("APPROVED");
+    expect(lockRead).not.toHaveBeenCalled();
+  });
+});
