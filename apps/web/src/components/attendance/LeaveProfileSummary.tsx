@@ -26,7 +26,10 @@ export function LeaveProfileSummary({ userId, manager }: Readonly<{ userId?: str
   const self = !userId || userId === viewer?.id;
   const mayReadOther = viewer?.role === "SUPER_ADMIN";
   const balances = useQuery({
-    queryKey: self ? ["leave", "balances"] : ["leave", "admin", "balances", userId],
+    // Not ["leave", "balances"]: useLeaveBalances caches the whole response object under that key, and
+    // this query stores only the array; sharing the key handed one of them the other's shape. The
+    // prefix still lets invalidateQueries(["leave", "balances"]) refresh it.
+    queryKey: self ? ["leave", "balances", "summary"] : ["leave", "admin", "balances", userId],
     queryFn: async (): Promise<LeaveBalance[]> => (self ? (await leaveApi.balances()).balances : (await leaveAdminApi.balancesFor(userId!)).balances),
     enabled: leaveOn && (self || mayReadOther),
     staleTime: 30_000

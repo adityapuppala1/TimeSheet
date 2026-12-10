@@ -169,6 +169,13 @@ test.describe("product screenshots", () => {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 15_000 });
 
       await page.waitForLoadState("networkidle");
+      // The morning punch-in prompt opens over every page when attendance is on and nobody has
+      // punched in yet today; it would blur the whole shot and block the tab clicks below.
+      const notNow = page.getByRole("button", { name: "Not now", exact: true });
+      if (await notNow.isVisible().catch(() => false)) await notNow.click();
+      // ...and then the slim "You haven't punched in today" banner it leaves behind.
+      const dismissBanner = page.getByRole("button", { name: "Dismiss for today" });
+      if (await dismissBanner.isVisible().catch(() => false)) await dismissBanner.click();
       // A fixed wait, deliberately, and the one place in this suite where it's the right tool:
       // Recharts' entry animation exposes no completion event and no DOM state to synchronise on,
       // and the failure mode here is cosmetic (a half-drawn graph in a marketing image) rather
