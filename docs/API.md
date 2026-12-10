@@ -3582,6 +3582,32 @@ Off by default (`celebrationsEnabled` in `PUT /api/attendance/admin/settings`, a
   `GET /api/users/:id/celebrations` → `{ joinDate, celebrationsOptOut }`, plus `dateOfBirth` for a super admin.
 - No other response carries `dateOfBirth`: the tenant Prisma client omits it unless a query selects it.
 
+#### Celebrations page and wishes (V28)
+
+Same switch, same people and the same privacy rules as the strip above (the team view's scope plus yourself, opted-out
+people left out, day and month only).
+
+- `GET /api/attendance/celebrations?range=upcoming` → `{ enabled, today, weekFrom, weekTo, from, to, items }`, from
+  Monday of this week through today + 30 days. Each item is a strip item plus `section` (`"TODAY" | "THIS_WEEK" |
+  "COMING_UP"`), `isMe`, `message` (`{ short, special, source: "AI" | "TEMPLATE" } | null`), `messagePending`,
+  `wishCount`, `canWish` and `hasWished`. Notes exist for today and this week only. Each is written once per person
+  per occasion and stored (`CelebrationMessage`), so everyone sees the same words: with AI on, by the model after the
+  response (`messagePending: true`; poll), from a first name, the occasion and years of service only, never a birth
+  date or an age; with AI off, over budget or failing, from hand-written templates. A 90-second lease stops two loads
+  writing the same note. Without `range` the response is unchanged (this week, for the strip).
+- `GET /api/attendance/celebrations/wishes?userId=&kind=BIRTHDAY|ANNIVERSARY&date=YYYY-MM-DD` →
+  `{ occasion: { userId, name, kind, date, years? }, canWish, wishes: [{ id, body, createdAt, author: { id, name,
+  avatarUrl }, mine, canDelete }] }`. `404` unless the person is in your scope, has not opted out and the occasion
+  really falls on `date`.
+- `POST /api/attendance/celebrations/wishes` `{ userId, kind, date, body }` → `201 { id }`. Plain text, 1 to 280
+  characters after control characters are removed. `403` for yourself, `404` as above, `422` outside the week of the
+  occasion or for a bad length, `409` for a second wish from the same author. 10 per minute per person. Audit-logged
+  (`celebration.wish_posted`, without the text). The person gets one in-app notification per occasion
+  (category `celebration.wishes`, no email), updated with the count.
+- `DELETE /api/attendance/celebrations/wishes/:id` → `{ ok: true }` for the author, or for ADMIN and SUPER_ADMIN
+  (moderation, audit action `celebration.wish_moderated`). Anyone else: `403` if they can see the person, else `404`.
+  Works while the feature is switched off.
+
 #### Comp-off, approval cover, calendar feed and payroll (7.0.0)
 
 All are off until switched on and need leave on (`leaveEnabled` and the `leaveManagementEnabled`

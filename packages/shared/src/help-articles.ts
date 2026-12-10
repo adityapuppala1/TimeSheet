@@ -626,6 +626,24 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["birthday", "work anniversary", "celebrations", "join date", "this week", "opt out"]
   },
   {
+    id: "celebrations-page",
+    category: "Timesheets",
+    title: "The Celebrations page and sending wishes",
+    roles: ["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN"],
+    where: "Sidebar → Team → Celebrations (or See all on the This week strip)",
+    when: "When you want to see whose birthday or work anniversary is today, this week or in the next 30 days, read their message, or send them a wish.",
+    steps: [
+      "Open Celebrations under Team in the sidebar, or press See all on the Dashboard's This week strip.",
+      "Today shows anyone celebrating today with their message. If nobody is, Next up says who is next and in how many days.",
+      "This week shows a card per person. Press Message & send a wish to turn the card over and read the full message and the wishes.",
+      "Type a wish of up to 280 characters and press Send wish. You can send one wish per celebration and delete your own with the bin button.",
+      "Coming up lists the next 30 days, grouped by week. Use the All, Birthdays and Work anniversaries tabs to filter."
+    ],
+    notes:
+      "You see the same people as the This week strip: your team if you manage one, everyone if you are an admin, and always yourself. Wishes are open during the week of the celebration, you cannot wish yourself, and people who opted out are not shown. Each message is written once (by AI when it is on, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email. Admins can delete any wish, and deletions are recorded in the audit log.",
+    keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"]
+  },
+  {
     id: "approval-cover",
     category: "Timesheets",
     title: "Let someone cover your leave approvals",
