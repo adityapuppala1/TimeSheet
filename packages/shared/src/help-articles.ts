@@ -641,7 +641,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     notes:
       "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when it is on, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
-    keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"]
+    keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"],
+    screenshot: "celebrations.png"
   },
   {
     id: "profile-cards-and-people-csv",
@@ -693,7 +694,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     notes:
       "By default the map is an offline drawing and the browser makes no outside request. Managers, leads and admins see status and one coarse distance from the site, never a coordinate. Only a super admin sees the real coordinates and the street map. Self-hosting: if your web server sets a Content-Security-Policy, add the tile host with the CSP_IMG_SRC setting (docs/DEPLOYMENT.md).",
-    keywords: ["map", "punch location", "street map", "openstreetmap", "geofence", "radius", "where did they punch", "csp_img_src", "tiles"]
+    keywords: ["map", "punch location", "street map", "openstreetmap", "geofence", "radius", "where did they punch", "csp_img_src", "tiles"],
+    screenshot: "attendance-map.png"
   },
   {
     id: "attendance-guards",
@@ -911,7 +913,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     notes:
       "A month whose leave year has ended or been closed by the year-end rollover is marked closed: treat that export as final. Integrations can fetch the same report from the public API (GET /attendance/payroll, with the attendance:read grant). Reference: docs/API.md. For the summary, the daily register and locking a month, see Payroll-ready summary, daily register and month lock.",
-    keywords: ["payroll", "export", "csv", "lop", "loss of pay", "unpaid leave", "month end", "working days", "present", "absent"]
+    keywords: ["payroll", "export", "csv", "lop", "loss of pay", "unpaid leave", "month end", "working days", "present", "absent"],
+    screenshot: "payroll-export.png"
   },
   {
     id: "optional-holidays",

@@ -48,7 +48,12 @@ async function main() {
         return;
       }
       const backup = JSON.parse(readFileSync(BACKUP, "utf8")) as Backup;
-      for (const [id, prev] of Object.entries(backup)) await prisma.user.updateMany({ where: { id }, data: prev });
+      for (const [id, prev] of Object.entries(backup)) {
+        // The site may have been deleted since the backup (seed-punch-map-demo --remove deletes its demo sites);
+        // the FK is ON DELETE SET NULL, so a missing site restores as null instead of failing the whole undo.
+        const siteGone = prev.siteId && !(await prisma.attendanceSite.findUnique({ where: { id: prev.siteId }, select: { id: true } }));
+        await prisma.user.updateMany({ where: { id }, data: siteGone ? { ...prev, siteId: null } : prev });
+      }
       rmSync(BACKUP);
       console.log(`Restored ${Object.keys(backup).length} demo people and removed ${BACKUP}.`);
       return;

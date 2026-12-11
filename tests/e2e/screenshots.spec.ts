@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { signIn } from "./helpers/sign-in";
-import { stubAttendance, TODAY } from "./helpers/attendance-stubs";
+import { PEOPLE, stubAttendance, TODAY } from "./helpers/attendance-stubs";
 
 const ENABLED = Boolean(process.env.CAPTURE_SCREENSHOTS);
 const OUT_DIR = path.join("apps", "web", "public", "product");
@@ -121,7 +121,10 @@ const SHOTS: { slug: string; url: string; label: string; focus?: string; tab?: s
     focus: "Tickets closed"
   },
   { slug: "requirements", url: "/app/requirements", label: "Requirements Studio" },
-  { slug: "changes", url: "/app/changes", label: "Change management" }
+  { slug: "changes", url: "/app/changes", label: "Change management" },
+  // 7.5.0. Captured live as the super admin, read-only: navigation and one view switch, nothing is
+  // sent, wished, exported or punched. The attendance map and payroll export are stubbed below.
+  { slug: "celebrations", url: "/app/celebrations", label: "Celebrations" }
 ];
 
 test.describe("product screenshots", () => {
@@ -235,6 +238,7 @@ test.describe("product screenshots", () => {
       // replacements. The file stays out of the repo on purpose — committing a list of real
       // employee names to anonymise would itself publish the thing it exists to hide. When the
       // file is absent this is a no-op, so CI and fresh checkouts capture unmodified.
+      await page.addStyleTag({ content: "[data-sonner-toaster]{display:none !important}" });
       await anonymise(page);
 
       const png = path.join(OUT_DIR, `${shot.slug}.png`);
@@ -301,6 +305,74 @@ test.describe("product screenshots", () => {
       await expect(page.getByTestId("person-kpis")).toContainText("Attendance");
       await expect(page.getByTestId("person-revoke")).toBeVisible();
       await snap(page, "attendance-person");
+    });
+
+    // 7.5.0. Who's in -> Map, schematic. Stubbed: the demo database holds one punch and a street-map
+    // switch, and a map of real people sells nothing. No `position` and no street map, so the shot
+    // carries distances and statuses only, never a coordinate.
+    test("capture attendance-map", async ({ page }) => {
+      await stubAttendance(page);
+      const site = { id: "s1", name: "Bengaluru HQ", latitude: 0, longitude: 0, radiusM: 150 };
+      const who = (i: number, status: string, distanceM: number, mins: number) => ({
+        user: { id: PEOPLE[i].id, name: PEOPLE[i].name, avatarUrl: null, jobTitle: ["Senior developer", "Designer", "QA engineer", "Developer", "Product manager"][i] },
+        punch: { punchInAt: `${TODAY}T${String(9 + Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}:00`, source: "WEB", sourceLabel: "Web" },
+        status, site: { id: "s1", name: site.name }, distanceM, outsideByM: status === "OUTSIDE" ? distanceM - 150 : null,
+        accuracyM: 20, homeSite: null
+      });
+      const people = [who(0, "INSIDE", 40, 0), who(1, "INSIDE", 95, 5), who(2, "NEAR", 170, 15), who(3, "OUTSIDE", 4200, 30), who(4, "INSIDE", 60, 50)];
+      await page.route("**/api/attendance/team/map**", (r) =>
+        r.fulfill({ json: { date: TODAY, coordinates: false, sites: [site], summary: { INSIDE: 3, NEAR: 1, OUTSIDE: 1, NO_LOCATION: 0, NO_SITE: 0 }, streetMap: null, people } })
+      );
+      await signIn(page);
+      await page.clock.setFixedTime(new Date(`${TODAY}T14:00:00`));
+      await page.goto("/app/attendance/team");
+      await page.getByRole("radio", { name: "Map", exact: true }).click();
+      await expect(page.getByText("Bengaluru HQ").first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /Ava Patel/ }).first()).toBeVisible();
+      await snap(page, "attendance-map");
+    });
+
+    // 7.5.0. Organisation -> More detail -> Payroll export: the preview, with a pending panel.
+    test("capture payroll-export", async ({ page }) => {
+      await stubAttendance(page);
+      const names = ["Ava Patel", "Ben Okafor", "Chen Wei", "Dev Sharma", "Eli Novak"];
+      const rows = names.map((name, i) => ({
+        userId: PEOPLE[i].id, name, employeeCode: `E${100 + i}`, department: "Engineering", calendarDays: 30, workingDays: 21,
+        present: 21 - i, leaveDays: i === 2 ? 2 : 0, paidLeave: i === 2 ? 2 : 0, unpaidLeave: i === 3 ? 1 : 0, holidays: 1, weeklyOffs: 8,
+        absent: i === 3 ? 1 : 0, notApplicable: 0, notYetDue: 0, unexplainedDays: 0, autoClosedDays: 0, lateCount: i === 1 ? 2 : 0,
+        lateMarkUnpaidDays: 0, workOvertimeHours: 0, workShortHours: 0, lossOfPayDays: i === 3 ? 1 : 0, payableDays: i === 3 ? 29 : 30, pendingTotal: i === 1 ? 1 : 0
+      }));
+      const sum = (k: string) => rows.reduce((t, r) => t + Number((r as Record<string, unknown>)[k] ?? 0), 0);
+      const totals = {
+        people: rows.length, calendarDays: 150, workingDays: sum("workingDays"), present: sum("present"), leaveDays: sum("leaveDays"), paidLeave: sum("paidLeave"),
+        unpaidLeave: sum("unpaidLeave"), holidays: sum("holidays"), weeklyOffs: sum("weeklyOffs"), absent: sum("absent"), notApplicable: 0, notYetDue: 0,
+        unexplainedDays: 0, autoClosedDays: 0, lateCount: sum("lateCount"), lateMarkUnpaidDays: 0, workOvertimeHours: 0, workShortHours: 0,
+        lossOfPayDays: sum("lossOfPayDays"), payableDays: sum("payableDays"), pendingItems: 1
+      };
+      const lock = { enabled: true, month: "", status: "OPEN", version: 0, lockable: true, lockedBy: null, lockedAt: null, contentHash: null, forced: false, pendingAtLock: null, lastUnlock: null, history: [] };
+      await page.route(/\/api\/leave\/payroll\?/, (r) => {
+        const month = new URL(r.request().url()).searchParams.get("month") ?? "";
+        return r.fulfill({
+          json: {
+            month, leaveYearClosed: false, generatedAt: `${TODAY}T08:00:00`,
+            rules: { absentIsUnpaid: true, workHours: false, lateMarks: false, lateness: true, attendance: true },
+            pending: { leave: 1, corrections: 0, lateMarks: 0, openPunches: 0, total: 1, items: [{ kind: "LEAVE", id: "l1", userId: "u-ben", name: "Ben Okafor", date: `${month}-27`, link: "/app/attendance/team" }] },
+            totals, rows, lock: { ...lock, month }, lockedSnapshot: null
+          }
+        });
+      });
+      await signIn(page);
+      await page.goto("/app/attendance/org");
+      await expect(page.getByText("Payroll export", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("rowheader", { name: "Dev Sharma" })).toBeVisible();
+      // Let the cards above settle first: they load after the payroll card and push it down.
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(1500); // NOSONAR — S2925: late-loading sibling cards shift the layout; no completion signal.
+      await page.getByText("Payroll export", { exact: true }).evaluate((el) => {
+        el.scrollIntoView({ block: "start", behavior: "instant" });
+        document.scrollingElement?.scrollBy({ top: -80, behavior: "instant" });
+      });
+      await snap(page, "payroll-export");
     });
 
     test("capture ask-ai", async ({ page }) => {
