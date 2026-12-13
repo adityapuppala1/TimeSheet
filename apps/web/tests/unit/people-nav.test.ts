@@ -1,0 +1,60 @@
+/** Task 8: the People nav section, its gates, and that the settings card is mounted in both places. */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { isVisible, nav, type NavItem } from "../../src/components/Sidebar";
+
+const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+const peopleItems = nav.filter((n) => n.section === "People");
+const find = (label: string) => peopleItems.find((n) => n.label === label)!;
+const as = (role: string, permissions: string[]) => ({ role, permissions });
+const HR = as("HR", ["hr:view", "hr:manage"]);
+const HR_ADMIN = as("HR_ADMIN", ["hr:view", "hr:config", "hr:manage"]);
+const ADMIN = as("ADMIN", ["users:manage", "reports:view"]);
+const vis = (item: NavItem, user: ReturnType<typeof as>, hrms: { entitled: boolean; enabled: boolean }) =>
+  isVisible(item, user, undefined, false, false, false, hrms);
+
+describe("People nav", () => {
+  it("the four People entries sit in a People section rendered after Team", () => {
+    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR templates", "HR settings"]);
+    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/templates", "/app/people/settings"]);
+    const src = read("../../src/components/Sidebar.tsx");
+    expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
+  });
+
+  it("hides every People entry while HRMS core is not entitled, whatever the permissions", () => {
+    for (const item of peopleItems) expect(vis(item, HR_ADMIN, { entitled: false, enabled: false })).toBe(false);
+  });
+
+  it("shows People directory and HR approvals to hr:view only once core is entitled AND enabled", () => {
+    for (const label of ["People directory", "HR approvals"]) {
+      expect(vis(find(label), HR, { entitled: true, enabled: false })).toBe(false);
+      expect(vis(find(label), HR, { entitled: true, enabled: true })).toBe(true);
+    }
+  });
+
+  it("never shows People entries to an ADMIN, who holds no hr:* key", () => {
+    for (const item of peopleItems) expect(vis(item, ADMIN, { entitled: true, enabled: true })).toBe(false);
+  });
+
+  it("shows HR settings to hr:config as soon as core is entitled, so HRMS can be switched on", () => {
+    expect(vis(find("HR settings"), HR_ADMIN, { entitled: true, enabled: false })).toBe(true);
+  });
+
+  it("hides HR templates and HR settings from HR (hr:view without hr:config)", () => {
+    for (const label of ["HR templates", "HR settings"]) expect(vis(find(label), HR, { entitled: true, enabled: true })).toBe(false);
+  });
+
+  it("the tour and other callers that pass no HRMS state never see People entries", () => {
+    for (const item of peopleItems) expect(isVisible(item, HR_ADMIN)).toBe(false);
+  });
+
+  it("the HR settings route and the Workspace settings tab mount the same HrmsSettingsCard", () => {
+    expect(read("../../src/pages/People.tsx")).toMatch(/<HrmsSettingsCard\b/);
+    const ws = read("../../src/pages/WorkspaceSettings.tsx");
+    expect(ws).toMatch(/<TabsTrigger value="people">People \(HR\)<\/TabsTrigger>/);
+    expect(ws).toMatch(/<HrmsSettingsCard\b/);
+    const app = read("../../src/App.tsx");
+    for (const p of ["people", "people/approvals", "people/templates", "people/settings"]) expect(app).toContain(`path: "${p}"`);
+  });
+});

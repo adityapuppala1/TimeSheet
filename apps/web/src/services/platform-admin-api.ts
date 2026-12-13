@@ -241,7 +241,12 @@ export const PLAN_CAPABILITIES = [
   { key: "leaveManagementEnabled", label: "Leave management", hint: "Leave types, balances and approvals. Requires Attendance." },
   { key: "attendanceIntegrationsEnabled", label: "Attendance integrations", hint: "Punches from API keys, signed webhooks, CSV and MCP (biometric devices, HRMS)." },
   { key: "attendanceAiInsightsEnabled", label: "Attendance AI insights", hint: "AI suggestions over attendance aggregates. Spends AI budget." },
-  { key: "hrPoliciesEnabled", label: "HR policies", hint: "Work-from-home quota and requests, probation tracking and exit leave encashment. Requires Attendance; encashment also needs Leave." }
+  { key: "hrPoliciesEnabled", label: "HR policies", hint: "Work-from-home quota and requests, probation tracking and exit leave encashment. Requires Attendance; encashment also needs Leave." },
+  { key: "hrmsCoreEnabled", label: "HRMS core", hint: "HR and HR admin roles, the People area, employee profiles and maker-checker approvals. Every workspace still switches it on in its own settings." },
+  { key: "hrmsDocumentsEnabled", label: "HR documents", hint: "Secure per-employee documents, verification, expiry reminders and policy acknowledgements. Requires HRMS core. Paired with HR document storage." },
+  { key: "hrmsOnboardingEnabled", label: "Onboarding", hint: "Pre-joiners and joining checklists. Requires HRMS core." },
+  { key: "hrmsOffboardingEnabled", label: "Offboarding", hint: "Resignations, notice periods, exit checklists and interviews. Requires HRMS core." },
+  { key: "hrmsPayrollEnabled", label: "Payroll hand-off", hint: "Monthly payroll checklists and provider export profiles. No salary calculation. Requires HRMS core and Attendance." }
 ] as const;
 
 /** The countable ceilings. `0` means the tier cannot use that resource at all; 1,000,000 is the
@@ -253,7 +258,8 @@ export const PLAN_QUOTAS = [
   { key: "maxCustomFields", label: "Max custom fields" },
   { key: "maxDashboards", label: "Max dashboards" },
   { key: "maxGoals", label: "Max goals" },
-  { key: "maxChangePolicies", label: "Max change policies" }
+  { key: "maxChangePolicies", label: "Max change policies" },
+  { key: "hrDocumentStorageMb", label: "HR document storage (MB)" }
 ] as const;
 
 export type PlanCapabilityKey = (typeof PLAN_CAPABILITIES)[number]["key"];

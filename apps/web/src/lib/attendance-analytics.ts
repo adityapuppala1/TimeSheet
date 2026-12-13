@@ -9,6 +9,10 @@ export type RangeDays = (typeof RANGE_OPTIONS)[number];
 /** The admin roles that see the Organisation tab — mirrors the server's assertOrgScope. */
 export const ORG_VIEW_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
 
+/** Who sees the Probation view: the server's assertProbationRole (admins plus the two HR roles).
+ *  HR sees ONLY that view inside Organisation; the analytics and WFH report stay admin-only. */
+export const PROBATION_VIEW_ROLES = new Set(["SUPER_ADMIN", "ADMIN", "HR", "HR_ADMIN"]);
+
 /** A rate as a whole percent, or an em dash when there was nothing to divide by. */
 export function pctText(rate: number | null | undefined): string {
   return rate == null ? "—" : `${Math.round(rate * 100)}%`;

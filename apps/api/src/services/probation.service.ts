@@ -13,8 +13,9 @@
  * WHAT IT NEVER DOES: change leave accrual, deactivate anyone, or decide anything by itself. The
  * policy leaves "leave accrual during probation" unconfirmed, so confirmation is a record and a notice.
  *
- * NOTICES go through the `leave.decided` category (its email toggle), the same channel the other
- * HR decisions to a person use, so one switch governs them; the extension's REASON stays in the app
+ * NOTICES go through the `hr.probation` category, which shares the `leave.decided` email toggle (so one
+ * switch still governs them) but is exempt from the audit BCC (every `hr.*` category is). The reminder
+ * goes through `hr.probation_reminder` (the leave-requested toggle), also BCC-exempt. The extension's REASON stays in the app
  * (an email is copied to the super-admin BCC and outlives the decision).
  */
 import { z } from "zod";
@@ -101,8 +102,12 @@ export async function assertProbationOn(): Promise<void> {
   }
 }
 
+/** HR and HR_ADMIN (who get the no-manager reminder) act on probation too; ADMIN keeps the access it had.
+ *  Pinned in tests/unit/hrms-roles.test.ts: the hr:manage holders seeded by tenantRoleGrants, plus ADMIN. */
+export const PROBATION_MANAGER_ROLES: ReadonlySet<string> = new Set(["SUPER_ADMIN", "ADMIN", "HR", "HR_ADMIN"]);
+
 export function assertProbationRole(role: string): void {
-  if (role !== "SUPER_ADMIN" && role !== "ADMIN") throw new AppError(403, "Only administrators can manage probation.");
+  if (!PROBATION_MANAGER_ROLES.has(role)) throw new AppError(403, "Only administrators and HR can manage probation.");
 }
 
 /* ------------------------------------------------------------------ *
@@ -265,7 +270,7 @@ export async function confirmProbation(actor: { id: string; role: string }, user
       : `${p.name}'s probation is complete and their employment is confirmed with effect from ${dateLabel}.`;
     await dispatchNotification({
       userId: r.id,
-      category: "leave.decided",
+      category: "hr.probation",
       title: subject,
       body: message,
       link: r.isPerson ? "/app/profile" : "/app/attendance/org?view=probation",
@@ -297,7 +302,7 @@ export async function extendProbation(actor: { id: string; role: string }, userI
       : `${p.name}'s probation has been extended from ${current.endDate} to ${endDate}.`;
     await dispatchNotification({
       userId: r.id,
-      category: "leave.decided",
+      category: "hr.probation",
       title: subject,
       // The in-app notice carries the reason (it is the written record the policy asks for); the email does not.
       body: `${message} Reason: ${reason.trim()}`,
@@ -315,8 +320,16 @@ export async function extendProbation(actor: { id: string; role: string }, userI
  * ------------------------------------------------------------------ */
 
 /**
- * Once per person per end date: "X's probation ends on D" to the manager, else to the admins. Claimed
- * with a conditional update on User.probationReminderFor, so overlapping runs remind once.
+ * Who hears about a probation ending when the person has no active manager: the roles seeded with
+ * hr:manage (`tenantRoleGrants` in prisma/seed.ts). Plain ADMIN holds no hr:* key (spec C3), so it is
+ * not here. Matched on the primary role or a held UserRole.
+ */
+export const PROBATION_REMINDER_FALLBACK_ROLES = ["SUPER_ADMIN", "HR", "HR_ADMIN"] as const;
+
+/**
+ * Once per person per end date: "X's probation ends on D" to the manager, else to the hr:manage
+ * holders. Sent as `hr.probation_reminder`, so it never reaches the audit BCC. Claimed with a
+ * conditional update on User.probationReminderFor, so overlapping runs remind once.
  */
 export async function runProbationReminders(now: Date = new Date()): Promise<number> {
   if (!(await isProbationOn())) return 0;
@@ -340,13 +353,25 @@ export async function runProbationReminders(now: Date = new Date()): Promise<num
     const manager = p.managerId ? await prisma.user.findFirst({ where: { id: p.managerId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } }) : null;
     const recipients = manager
       ? [manager]
-      : await prisma.user.findMany({ where: { status: "ACTIVE", deletedAt: null, isAgent: false, role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } }, select: { id: true, name: true }, take: 25 });
+      : await prisma.user.findMany({
+          where: {
+            status: "ACTIVE",
+            deletedAt: null,
+            isAgent: false,
+            OR: [
+              { role: { name: { in: [...PROBATION_REMINDER_FALLBACK_ROLES] as never } } },
+              { userRoles: { some: { role: { name: { in: [...PROBATION_REMINDER_FALLBACK_ROLES] as never } } } } }
+            ]
+          },
+          select: { id: true, name: true },
+          take: 25
+        });
     for (const r of recipients) {
       const subject = `${p.name}'s probation ends on ${state.endDate}`;
       const message = `${p.name}'s probation ends on ${state.endDate}. Confirm their employment, or extend the probation in writing, before then.`;
       await dispatchNotification({
         userId: r.id,
-        category: "leave.requested",
+        category: "hr.probation_reminder",
         title: subject,
         body: message,
         link: "/app/attendance/org?view=probation",

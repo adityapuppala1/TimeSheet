@@ -6,12 +6,18 @@ datasource db {
   provider = "mysql"
 }
 
+/// HR and HR_ADMIN (HRMS) are APPENDED, not slotted in by privilege: MySQL stores an ENUM as its
+/// index, so appending keeps every existing value's stored index. The privilege order lives in the
+/// shared `roles` list and deliberately differs. Widened on upgrade (both `Role.name` and
+/// `JoinRequest.roleGranted`) by migrations/20261214100000_hrms_roles.
 enum RoleName {
   SUPER_ADMIN
   ADMIN
   MANAGER
   TEAM_LEAD
   EMPLOYEE
+  HR
+  HR_ADMIN
 }
 
 enum UserStatus {
@@ -6297,6 +6303,31 @@ enum AttendanceMatchField {
   EMAIL
   EMPLOYEE_CODE
   EXTERNAL_ID
+}
+
+/// HRMS (People (HR)) workspace switches. A single row, `id = "global"`, upserted on read
+/// (hrms-settings.service.ts). This is the WORKSPACE half of the gate; the plan half is the
+/// PlanTierLimit hrms*Enabled entitlements, and a module is on only when both say so.
+/// The JSON defaults ({} notice days, [30, 60, 90] checkpoints) live in the service, which also
+/// reads a malformed JSON value as its default rather than failing. Migration
+/// 20261214110000_hrms_settings.
+model HrmsSettings {
+  id                          String   @id
+  enabled                     Boolean  @default(false)
+  documentsEnabled            Boolean  @default(false)
+  onboardingEnabled           Boolean  @default(false)
+  offboardingEnabled          Boolean  @default(false)
+  payrollEnabled              Boolean  @default(false)
+  /// Partial map EmploymentType -> notice days (0-365). Null = no rules.
+  noticeDaysByType            Json?
+  /// Strictly increasing days after joining (1-730, at most 6). Null = the service default.
+  probationReviewCheckpoints  Json?
+  includeBankInPayrollExport  Boolean  @default(false)
+  checkerFallbackToSuperAdmin Boolean  @default(false)
+  /// Who saved last. A plain id, not a relation: the row must outlive the account.
+  updatedById                 String?  @db.VarChar(191)
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
 }
 
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring

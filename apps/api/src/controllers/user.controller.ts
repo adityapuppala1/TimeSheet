@@ -13,8 +13,10 @@ import { checkUserCsvRow, cleanProfileFields, duplicateInFile, mapUserCsvRecord,
 import { todayKeyFor } from "../services/attendance-day-status.js";
 import { serverTimezone } from "../config/env.js";
 import { z } from "zod";
-import { permissions, resolveHeldRoles, roles, type RoleName } from "@timesheet/shared";
+import { isHrRole, permissions, resolveHeldRoles, roles, type RoleName } from "@timesheet/shared";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { issueSetPasswordLink } from "../services/set-password-link.service.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
@@ -42,8 +44,10 @@ import {
   AUTHORITY_TARGET_SELECT,
   grantRefusal,
   loadAuthorityTarget,
+  resolveGrantContext,
   toAuthorityTarget,
-  type AuthorityTarget
+  type AuthorityTarget,
+  type GrantContext
 } from "../services/user-authority.service.js";
 
 export const userRouter = Router();
@@ -73,13 +77,88 @@ async function sendWelcomeEmail(user: { id: string; name: string; email: string 
  * Deliberately not additive: the plain single-`role` field (available to ADMIN too) means "this
  * account now has exactly one role", matching its exact pre-multi-role behavior; only the
  * SUPER_ADMIN-only `roles` array can produce more than one held role. Run after the `roleId`
- * write so the caller's transaction (if any) covers both.
+ * write; pass the caller's transaction as `db` so one transaction covers both (PATCH does).
  */
-async function replaceHeldRoles(userId: string, roleNames: RoleName[]) {
-  const roleRows = await prisma.role.findMany({ where: { name: { in: roleNames } }, select: { id: true } });
-  await prisma.userRole.deleteMany({ where: { userId } });
-  await prisma.userRole.createMany({ data: roleRows.map((r) => ({ userId, roleId: r.id })) });
+async function replaceHeldRoles(userId: string, roleNames: RoleName[], db: Prisma.TransactionClient = prisma) {
+  const roleRows = await db.role.findMany({ where: { name: { in: roleNames } }, select: { id: true } });
+  await db.userRole.deleteMany({ where: { userId } });
+  await db.userRole.createMany({ data: roleRows.map((r) => ({ userId, roleId: r.id })) });
 }
+
+/** As long as a join-request approval's set-password link (join-request.service.ts#SET_PASSWORD_TTL_MS). */
+const HR_GRANT_LINK_TTL_MS = 72 * 60 * 60 * 1000;
+
+/**
+ * Separation of duties for an existing account that has just been NEWLY granted HR or HR_ADMIN: its
+ * current password may be known to whoever set or reset it (an admin, the granting super admin), who
+ * could then sign in and read HR data as the holder. So every session ends, and the holder is mailed a
+ * single-use link to choose a password nobody in the granting chain knows (`mustChangePassword` is set
+ * in the same write as the role). Run only after the role write has committed.
+ *
+ * Never throws: the grant has already committed (and with it a random password nobody knows), so a
+ * failure here must not turn the PATCH into a 500 the super admin reads as "nothing happened". The
+ * answer says whether the link went out, so the UI can tell them to point the person at Forgot password.
+ */
+async function rekeyNewHrHolder(actorId: string, user: { id: string; name: string; email: string }): Promise<{ linkSent: boolean }> {
+  let sessionsEnded = false;
+  let linkSent = false;
+  try {
+    await endSessionsOf(user.id);
+    sessionsEnded = true;
+    const resetUrl = await issueSetPasswordLink(user.id, HR_GRANT_LINK_TTL_MS);
+    const result = await dispatchTransactional({
+      to: user.email,
+      templateKey: "reset",
+      vars: { resetUrl, appUrl: tenantBaseUrl() },
+      fallback: { subject: "Choose a new password for your HR access", html: templates.reset(resetUrl) },
+      // The body carries a live single-use link — see mail.service.ts#SendArgs.sensitive (which also
+      // keeps it out of the super-admin audit BCC).
+      sensitive: true
+    });
+    linkSent = result.ok;
+    if (!result.ok) console.warn(`[user.hr_grant] set-password link NOT sent to ${user.email}: ${result.errorMessage}`);
+  } catch (err) {
+    console.error(`[user.hr_grant] re-key of ${user.id} failed after the grant committed: ${(err as Error)?.message ?? err}`);
+  }
+  await audit(actorId, "hr.grant_rekeyed", "User", user.id, { sessionsEnded, linkSent });
+  return { linkSent };
+}
+
+/** PATCH's `rekey` field: present only on a new HR grant, where `linkSent: false` tells the super
+ *  admin the person must use Forgot password. Empty otherwise, so the response shape is unchanged. */
+async function rekeyIfNewHrHolder(
+  grantsHrRole: boolean,
+  actorId: string,
+  user: { id: string; name: string; email: string }
+): Promise<{ rekey?: { linkSent: boolean } }> {
+  return grantsHrRole ? { rekey: await rekeyNewHrHolder(actorId, user) } : {};
+}
+
+/**
+ * Runs `write` while holding the target's User row lock, after re-reading the roles it holds and
+ * re-running the act-on rule against them. The route's guard judged a row read earlier; a super
+ * admin's concurrent PATCH may have granted HR or SUPER_ADMIN since (re-keying the account), and a
+ * write landing after that would act on an account this actor may no longer touch — a password
+ * reset would hand an ADMIN a password to a fresh HR account. So it is refused (409), not re-judged.
+ * Keep `write` to database work on `tx`: hash before calling, so the lock is held briefly.
+ */
+async function writeUnderActOnLock<T>(
+  actor: Parameters<typeof actOnRefusal>[0],
+  targetId: string,
+  write: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${targetId} FOR UPDATE`;
+    const locked = await tx.user.findUnique({ where: { id: targetId }, select: AUTHORITY_TARGET_SELECT });
+    if (!locked) throw new AppError(404, "User not found");
+    const refusal = actOnRefusal(actor, toAuthorityTarget(locked));
+    if (refusal) throw new AppError(409, `This person's roles changed while you were working. ${refusal}`);
+    return write(tx);
+  });
+}
+
+/** Same members, any order. */
+const sameRoleSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((role) => b.includes(role));
 
 userRouter.get("/roles", async (_req, res) => {
   const roles = await prisma.role.findMany({ orderBy: { name: "asc" } });
@@ -397,6 +476,8 @@ function bulkSkipReason(actor: { id: string; role: string }, target: Parameters<
 
 type BulkTarget = { id: string; name: string; email: string; status: string };
 type BulkContext = {
+  /** Re-checked against each target under its row lock (writeUnderActOnLock). */
+  actor: Parameters<typeof actOnRefusal>[0];
   password?: string;
   generatedPasswords: Array<{ id: string; name: string; email: string; password: string }>;
 };
@@ -405,20 +486,22 @@ async function endSessionsOf(userId: string): Promise<void> {
   await prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
-/** One function per bulk action. Each answers null when applied, or the reason it skipped that person. */
+/** One function per bulk action. Each answers null when applied, or the reason it skipped that person.
+ *  Every User-row write goes through writeUnderActOnLock: bulkSkipReason judged a row read before the
+ *  batch started, and a 409 from the lock lands in `skipped`, named, like any other refusal. */
 const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) => Promise<string | null>> = {
-  ACTIVATE: async (target) => {
-    await prisma.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } });
+  ACTIVATE: async (target, { actor }) => {
+    await writeUnderActOnLock(actor, target.id, (tx) => tx.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } }));
     return null;
   },
-  DEACTIVATE: async (target) => {
-    await prisma.user.update({ where: { id: target.id }, data: { status: "INACTIVE" } });
+  DEACTIVATE: async (target, { actor }) => {
+    await writeUnderActOnLock(actor, target.id, (tx) => tx.user.update({ where: { id: target.id }, data: { status: "INACTIVE" } }));
     // Deactivating without ending sessions leaves the person working until their token
     // expires, which is not what "deactivate" means to the person who clicked it.
     await endSessionsOf(target.id);
     return null;
   },
-  RESET_PASSWORD: async (target, { password, generatedPasswords }) => {
+  RESET_PASSWORD: async (target, { actor, password, generatedPasswords }) => {
     // No explicit password → a per-person random one (never a fixed default: the old
     // "Admin@12345" fallback is documented in this repo's README, and a default anyone
     // can read is not a password). Either way the person is prompted to choose their own
@@ -426,10 +509,11 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     // Throws into `skipped`, named — the rest of the batch still gets the password.
     if (password) assertPasswordPolicy(password, { email: target.email });
     const nextPassword = password || generateTempPassword();
-    await prisma.user.update({
-      where: { id: target.id },
-      data: { passwordHash: await hashPassword(nextPassword), mustChangePassword: true }
-    });
+    // Hashed before the lock is taken: bcrypt is the slow part, and the lock should be short.
+    const passwordHash = await hashPassword(nextPassword);
+    await writeUnderActOnLock(actor, target.id, (tx) =>
+      tx.user.update({ where: { id: target.id }, data: { passwordHash, mustChangePassword: true } })
+    );
     // Same reasoning as the emailed-reset path (auth.service.ts#resetPassword): the reason
     // an admin resets somebody's password is usually that the account is compromised, and
     // a new hash alone evicts nobody — an attacker's refresh token keeps rotating for the
@@ -448,8 +532,10 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     await endSessionsOf(target.id);
     return null;
   },
-  DELETE: async (target) => {
-    await prisma.user.update({ where: { id: target.id }, data: { deletedAt: new Date(), status: "INACTIVE" } });
+  DELETE: async (target, { actor }) => {
+    await writeUnderActOnLock(actor, target.id, (tx) =>
+      tx.user.update({ where: { id: target.id }, data: { deletedAt: new Date(), status: "INACTIVE" } })
+    );
     await endSessionsOf(target.id);
     // Out of the workspace finder too — see the single DELETE route below.
     await forgetWorkspaceMembership(requireTenantContext().orgId, target.email);
@@ -500,7 +586,7 @@ userRouter.post("/bulk-action", validate(bulkActionSchema), async (req, res) => 
       if (action === "DEACTIVATE" || action === "DELETE") {
         await assertNotLastSuperAdmin(toAuthorityTarget(target), { status: "INACTIVE", deleted: action === "DELETE" });
       }
-      const refusal = await BULK_ACTIONS[action](target, { password, generatedPasswords });
+      const refusal = await BULK_ACTIONS[action](target, { actor: req.user!, password, generatedPasswords });
       if (refusal) skipped.push({ id: target.id, name: target.name, reason: refusal });
       else done.push(target.id);
     } catch (err) {
@@ -586,8 +672,9 @@ userRouter.post(
       throw new AppError(422, "The active role must be one of the granted roles.");
     }
     // `roles` is already super-admin-only above; the plain `role` field was not, so an ADMIN could
-    // create a SUPER_ADMIN — a superior it then had the password of.
-    assertMayGrant(req.user!, [req.body.role]);
+    // create a SUPER_ADMIN — a superior it then had the password of. Every role in `roles` is checked
+    // too: HR and HR_ADMIN have their own grantors and need the plan's HRMS core.
+    await assertMayGrant(req.user!, [req.body.role, ...(req.body.roles ?? [])], { id: null });
     // An admin-TYPED password meets the same policy a person's own does. It is temporary (the
     // account must change it at first sign-in), but that gate lets whoever signs in FIRST choose the
     // real one — so a guessable temporary password is an open door until its owner uses it.
@@ -719,12 +806,18 @@ const uniqueClash = (e: unknown, row: UserCsvRow) =>
   isUniqueViolation(e) && row.employeeCode ? new Error(`Employee ID "${row.employeeCode}" is already used by someone else`) : (e as Error);
 
 /** One CSV row → one account, or a thrown reason that becomes that row's error. */
-async function createImportedUser(actor: ImportActor, row: UserCsvRow, roleByName: Map<string, { id: string }>, siteId: string | undefined) {
+async function createImportedUser(
+  actor: ImportActor,
+  row: UserCsvRow,
+  roleByName: Map<string, { id: string }>,
+  siteId: string | undefined,
+  grantCtx: GrantContext
+) {
   const role = roleByName.get(row.role);
   if (!role) throw new Error(`Unknown role "${row.role}"`);
-  // Per row, like every other refusal here: one SUPER_ADMIN line from an ADMIN must not block
-  // the forty employees in the same file.
-  const refusal = grantRefusal(actor, [row.role]);
+  // Per row, like every other refusal here: one SUPER_ADMIN or HR line from an ADMIN must not block
+  // the forty employees in the same file. `grantCtx` is the file's, resolved once (see POST /bulk).
+  const refusal = grantRefusal(actor, [row.role], grantCtx);
   if (refusal) throw new Error(refusal);
   // Same policy as POST /users; one weak line fails that line only. (A password under the
   // minimum is still replaced by a generated one, as it always was.)
@@ -818,6 +911,12 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
   );
   const roles = await prisma.role.findMany();
   const roleByName = new Map<string, (typeof roles)[number]>(roles.map((r) => [r.name, r]));
+  // Every row creates a NEW account, so nothing is already held: one context for the whole file, and
+  // the plan's HRMS core read once (only when some row names an HR role), not once per row.
+  const grantCtx = await resolveGrantContext(
+    checks.flatMap((c) => (c.row ? [c.row.role] : [])),
+    { id: null }
+  );
 
   const results: ImportResult[] = [];
   const emailToId = new Map<string, string>();
@@ -847,7 +946,7 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
         results.push({ row: i, email, success: true, action: "updated", userId: existing.id, ...(warnings.length ? { warnings } : {}) });
         return;
       }
-      const user = await createImportedUser(actor, row, roleByName, siteId);
+      const user = await createImportedUser(actor, row, roleByName, siteId, grantCtx);
       emailToId.set(row.email.toLowerCase(), user.id);
       results.push({ row: i, email, success: true, action: "created", userId: user.id, ...(warnings.length ? { warnings } : {}) });
     } catch (error) {
@@ -1008,6 +1107,10 @@ type PatchData = {
   phoneNumber?: string | null;
   faceVerificationRequired?: boolean;
   githubUsername?: string | null;
+  /** Never from the body: set only when the PATCH newly grants an HR role (rekeyNewHrHolder). */
+  mustChangePassword?: boolean;
+  /** Never from the body: a random, never-shown password replaces a known one on a new HR grant. */
+  passwordHash?: string;
 };
 
 /**
@@ -1060,11 +1163,28 @@ async function checkedSiteId(siteId: string | null | undefined): Promise<string 
   return siteId ?? null;
 }
 
-/** Never a birthday in the audit row: it is read far more widely than a profile. */
+/** The keys a PATCH body may carry: anything else never reaches the audit row. */
+const PATCH_KEYS: ReadonlySet<string> = new Set(Object.keys(patchSchema.shape.body.shape));
+
+/**
+ * Personal and HR fields whose VALUE stays out of the audit row (it is read by anyone with
+ * audit:view, far more widely than a profile): the row records `<field>Set` (set, or cleared) instead.
+ */
+const MASKED_PATCH_KEYS: ReadonlySet<string> = new Set(["dateOfBirth", "gender", "probationEndDate", "lastWorkingDate", "employmentType", "workMode"]);
+
+/**
+ * The user.updated audit metadata: known patch keys only (validate() discards its parse, so the raw
+ * body still carries any extra key a caller sent), with the masked fields reduced to whether they
+ * were set.
+ */
 function auditablePatch(body: Record<string, unknown>): Record<string, unknown> {
-  if (!("dateOfBirth" in body)) return body;
-  const { dateOfBirth, ...rest } = body;
-  return { ...rest, dateOfBirthSet: Boolean(dateOfBirth) };
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (!PATCH_KEYS.has(key)) continue;
+    if (MASKED_PATCH_KEYS.has(key)) out[`${key}Set`] = Boolean(value);
+    else out[key] = value;
+  }
+  return out;
 }
 
 /** 7.0.0: join date (any user manager) and birthday (super admins only: the birth year is private). */
@@ -1092,9 +1212,12 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // EVERY field, not only the role: an ADMIN who may change a super admin's email can send that
   // address's password reset to themselves, and one who may set their status can lock them out.
   assertMayActOn(req.user!, target);
-  if (req.body.role) assertMayGrant(req.user!, [req.body.role]);
 
+  // The held set this PATCH leaves, worked out BEFORE the grant check so the check sees every role
+  // the account ends up with (the `roles` array included), diffed against what it already holds:
+  // the edit dialog echoes held roles back, and that is not a grant.
   const newHeldRoleNames = heldRolesAfterPatch(target.heldRoles, req.body);
+  await assertMayGrant(req.user!, newHeldRoleNames ?? (req.body.role ? [req.body.role] : []), { id: targetId, heldRoles: target.heldRoles });
   await assertPatchKeepsAccess(req.user!, target, { heldRoles: newHeldRoleNames, status: req.body.status });
   // Reactivating somebody takes a seat exactly as creating them does — it was checked on creation
   // only, so deactivate-then-reactivate walked straight past a full plan.
@@ -1115,13 +1238,35 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
     data.managerId = req.body.managerId ?? null;
   }
 
-  const user = await prisma.user
-    .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
-    .catch((e: unknown) => {
-      throw employeeCodeClash(e, data.employeeCode);
-    });
-  if (newHeldRoleNames) await replaceHeldRoles(user.id, newHeldRoleNames);
+  // A NEW HR role on an existing account re-keys it (rekeyNewHrHolder); re-sending held roles does not.
+  const grantsHrRole = (newHeldRoleNames ?? []).some((role) => isHrRole(role) && !target.heldRoles.includes(role));
+  if (grantsHrRole) {
+    // mustChangePassword only prompts at sign-in, so the old password would still open the account
+    // until the holder used the link. Replace it with a random one nobody is shown.
+    data.mustChangePassword = true;
+    data.passwordHash = await hashPassword(generateTempPassword());
+  }
+
+  const user = await prisma.$transaction(async (tx) => {
+    // The guards above judged the held roles read at the top. Lock the row and re-read them: if a
+    // concurrent PATCH changed them since (granted HR, say, which only a super admin may then act on),
+    // every check above was answered for a different account, so the edit is refused, not re-judged.
+    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${targetId} FOR UPDATE`;
+    const locked = await tx.user.findUnique({ where: { id: targetId }, select: AUTHORITY_TARGET_SELECT });
+    if (!locked) throw new AppError(404, "User not found");
+    if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
+      throw new AppError(409, "This person's roles changed while you were editing. Reload and try again.");
+    }
+    const updated = await tx.user
+      .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
+      .catch((e: unknown) => {
+        throw employeeCodeClash(e, data.employeeCode);
+      });
+    if (newHeldRoleNames) await replaceHeldRoles(updated.id, newHeldRoleNames, tx);
+    return updated;
+  });
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
+  const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();
 
   // The person just became individually covered by the face policy — tell them now, not at
@@ -1136,7 +1281,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   }
 
   // Never the raw row: it carries the password hash and the two-factor secrets.
-  res.json(withoutUserSecrets(user));
+  res.json({ ...withoutUserSecrets(user), ...rekeyReport });
 });
 
 /** 7.0.0 celebrations fields for the edit dialog: join date; the full birthday for super admins only. */
@@ -1150,7 +1295,9 @@ userRouter.delete("/:id", async (req, res) => {
   assertMayActOn(req.user!, target);
   assertNotSelfLockout(req.user!, id, "delete");
   await assertNotLastSuperAdmin(target, { deleted: true });
-  const deleted = await prisma.user.update({ where: { id }, data: { deletedAt: new Date(), status: "INACTIVE" } });
+  const deleted = await writeUnderActOnLock(req.user!, id, (tx) =>
+    tx.user.update({ where: { id }, data: { deletedAt: new Date(), status: "INACTIVE" } })
+  );
   // Removing somebody frees a seat, and a customer who is billed for people who left will
   // notice long before they mention it.
   await syncSeatsAfterChange();
@@ -1179,11 +1326,17 @@ userRouter.post("/:id/reset-password", async (req, res) => {
     assertPasswordPolicy(provided, { email: owner?.email });
   }
   const password = provided ?? generateTempPassword();
-  await prisma.user.update({
-    where: { id: String(req.params.id) },
-    // Admin-known passwords are temporary by definition — prompt the person to pick their own.
-    data: { passwordHash: await hashPassword(password), mustChangePassword: true }
-  });
+  // Hashed before the lock (bcrypt is the slow part). The guard above read the target before this
+  // write; writeUnderActOnLock re-reads it under the row lock, so a super admin's concurrent HR grant
+  // (which re-keys the account) cannot be overwritten with a password this actor is about to be shown.
+  const passwordHash = await hashPassword(password);
+  await writeUnderActOnLock(req.user!, String(req.params.id), (tx) =>
+    tx.user.update({
+      where: { id: String(req.params.id) },
+      // Admin-known passwords are temporary by definition — prompt the person to pick their own.
+      data: { passwordHash, mustChangePassword: true }
+    })
+  );
   // See the bulk RESET_PASSWORD case: a new hash on its own does not evict whoever prompted the
   // reset, so every session of the target ends here — including the one on their own phone.
   await prisma.session.updateMany({
@@ -1205,9 +1358,11 @@ userRouter.post("/:id/reset-password", async (req, res) => {
 userRouter.post("/:id/resend-welcome", async (req, res) => {
   const user = await prisma.user.findUnique({
     where: { id: String(req.params.id) },
-    select: { id: true, name: true, email: true, status: true, deletedAt: true }
+    select: { ...AUTHORITY_TARGET_SELECT, name: true, email: true }
   });
   if (!user || user.deletedAt) throw new AppError(404, "User not found");
+  // The same "may act on" rule bulk RESEND_WELCOME applies (bulkSkipReason).
+  assertMayActOn(req.user!, toAuthorityTarget(user));
   if (user.status !== "ACTIVE") throw new AppError(422, "User is not active");
 
   const result = await sendWelcomeEmail(user);

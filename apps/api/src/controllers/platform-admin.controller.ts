@@ -834,7 +834,12 @@ const capabilityKeys = [
   "leaveManagementEnabled",
   "attendanceIntegrationsEnabled",
   "attendanceAiInsightsEnabled",
-  "hrPoliciesEnabled"
+  "hrPoliciesEnabled",
+  "hrmsCoreEnabled",
+  "hrmsDocumentsEnabled",
+  "hrmsOnboardingEnabled",
+  "hrmsOffboardingEnabled",
+  "hrmsPayrollEnabled"
 ] as const;
 
 const quotaKeys = [
@@ -844,7 +849,8 @@ const quotaKeys = [
   "maxCustomFields",
   "maxDashboards",
   "maxGoals",
-  "maxChangePolicies"
+  "maxChangePolicies",
+  "hrDocumentStorageMb"
 ] as const;
 
 const planTierLimitSchema = z.object({

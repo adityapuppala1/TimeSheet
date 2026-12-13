@@ -2,10 +2,15 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import {
   activityTypes,
+  HR_PERMISSIONS,
+  isHrPermission,
   permissions,
   ticketStatuses,
   ticketStatusTransitions,
   DEFAULT_STATUS_CATEGORY,
+  type HrRoleName,
+  type Permission,
+  type RoleName,
   type TicketStatus
 } from "@timesheet/shared";
 import { EMAIL_INTAKE_SYSTEM_EMAIL } from "../src/services/email-intake.service.js";
@@ -205,27 +210,22 @@ export async function seedDefaultWorkflow(client: PrismaClient) {
  */
 const ONBOARDED_AT = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-export async function seedTenant(client: PrismaClient, options: SeedTenantOptions = {}) {
-  const {
-    adminEmail = "superadmin@timesheet.local",
-    adminName = "Avery Stone",
-    adminPassword = "Admin@12345",
-    mustChangePassword = false,
-    includeDemoData = true
-  } = options;
-
-  const permissionRows = await Promise.all(
-    Object.values(permissions).map((key) =>
-      client.permission.upsert({ where: { key }, update: {}, create: { key, description: key } })
-    )
-  );
-
-  const grants: Record<string, string[]> = {
+/**
+ * Which permission keys each role is granted on a FRESH install. Exported so a test can pin it
+ * against the upgrade path: this seed never runs on upgrade, so every grant here is mirrored by
+ * idempotent SQL in a tenant migration, and `tests/unit/hrms-roles.test.ts` parses
+ * `20261214100000_hrms_roles` and compares the two.
+ */
+export function tenantRoleGrants(): Record<RoleName, Permission[]> {
+  const grants: Record<Exclude<RoleName, HrRoleName>, Permission[]> = {
     SUPER_ADMIN: Object.values(permissions),
-    ADMIN: Object.values(permissions),
+    // Every key EXCEPT the hr:* ones (spec C3): running the workspace and reading people's HR
+    // records are separate duties.
+    ADMIN: Object.values(permissions).filter((key) => !isHrPermission(key)),
     // NOTE: this map is mirrored by idempotent SQL in
-    // prisma/migrations/*_v6_phase1_planning_foundation/migration.sql, because this seed is a
-    // ONE-TIME bootstrap that never runs on upgrade — a permission added here alone would reach
+    // prisma/migrations/*_v6_phase1_planning_foundation/migration.sql (and, for HR, HR_ADMIN and
+    // every hr:* key, prisma/migrations/20261214100000_hrms_roles/migration.sql), because this seed
+    // is a ONE-TIME bootstrap that never runs on upgrade — a permission added here alone would reach
     // fresh installs and never reach existing ones. Change both together.
     MANAGER: [
       permissions.TIMESHEETS_WRITE,
@@ -270,7 +270,39 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   grants.MANAGER.push(permissions.CHANGES_WRITE, permissions.CHANGES_APPROVE);
   grants.TEAM_LEAD.push(permissions.CHANGES_WRITE, permissions.CHANGES_APPROVE);
 
-  for (const [name, rolePermissions] of Object.entries(grants)) {
+  // HRMS (spec C3, S5, S8). Built AFTER the changes pushes so the EMPLOYEE baseline already carries
+  // changes:write: HR staff log time and raise tickets and changes like anyone else, with no role
+  // switch. HR gets view, manage, payroll and sensitive documents; only HR_ADMIN also reveals
+  // sensitive fields, acts as checker and configures HR. MANAGER, TEAM_LEAD and EMPLOYEE get none.
+  return {
+    ...grants,
+    HR: [
+      ...grants.EMPLOYEE,
+      permissions.HR_VIEW,
+      permissions.HR_MANAGE,
+      permissions.HR_PAYROLL,
+      permissions.HR_DOCUMENTS_SENSITIVE
+    ],
+    HR_ADMIN: [...grants.EMPLOYEE, ...HR_PERMISSIONS]
+  };
+}
+
+export async function seedTenant(client: PrismaClient, options: SeedTenantOptions = {}) {
+  const {
+    adminEmail = "superadmin@timesheet.local",
+    adminName = "Avery Stone",
+    adminPassword = "Admin@12345",
+    mustChangePassword = false,
+    includeDemoData = true
+  } = options;
+
+  const permissionRows = await Promise.all(
+    Object.values(permissions).map((key) =>
+      client.permission.upsert({ where: { key }, update: {}, create: { key, description: key } })
+    )
+  );
+
+  for (const [name, rolePermissions] of Object.entries(tenantRoleGrants())) {
     const role = await client.role.upsert({
       where: { name: name as any },
       update: {},
@@ -279,7 +311,7 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
     await client.rolePermission.deleteMany({ where: { roleId: role.id } });
     await client.rolePermission.createMany({
       data: permissionRows
-        .filter((p) => rolePermissions.includes(p.key))
+        .filter((p) => (rolePermissions as readonly string[]).includes(p.key))
         .map((p) => ({ roleId: role.id, permissionId: p.id }))
     });
   }

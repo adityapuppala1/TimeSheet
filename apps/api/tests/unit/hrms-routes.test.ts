@@ -1,0 +1,198 @@
+/**
+ * HRMS phase 1a, Task 6: /api/hr at the boundary, through the real router.
+ *
+ * What only the router can answer: who reaches which route. `requireAuth` is mocked with a mutable
+ * role and permission list; the service is mocked so these tests are about the gates alone.
+ *   GET /status   - any signed-in user (booleans for the nav; the storage quota only for hr:view)
+ *   GET /settings - hr:view
+ *   PUT /settings - hr:config
+ * Permission keys only: SUPER_ADMIN passes through its seeded hr:* grants, never its role name.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import request from "supertest";
+
+let signedIn = true;
+let currentRole = "EMPLOYEE";
+let currentPermissions: string[] = [];
+
+const STATUS = {
+  entitled: { core: true, documents: true, onboarding: true, offboarding: false, payroll: false },
+  enabled: { core: true, documents: false, onboarding: false, offboarding: false, payroll: false },
+  documentStorageMb: 2048
+};
+const VIEW = {
+  enabled: true,
+  documentsEnabled: false,
+  onboardingEnabled: false,
+  offboardingEnabled: false,
+  payrollEnabled: false,
+  noticeDaysByType: { FULL_TIME: 30 },
+  probationReviewCheckpoints: [30, 60, 90],
+  includeBankInPayrollExport: false,
+  checkerFallbackToSuperAdmin: false,
+  updatedAt: null
+};
+const getHrmsStatusCached = vi.fn(async () => ({ ...STATUS }));
+const getHrmsSettings = vi.fn(async () => ({ ...VIEW }));
+const saveHrmsSettings = vi.fn(async (_actor: unknown, _body: unknown) => ({ ...VIEW }));
+
+vi.mock("../../src/middleware/auth.js", async () => {
+  const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
+  const { AppError } = await vi.importActual<typeof import("../../src/middleware/error.js")>("../../src/middleware/error.js");
+  return {
+    ...actual,
+    requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
+      if (!signedIn) return next(new AppError(401, "Unauthorized"));
+      req.user = { id: "u-1", name: "U", email: "u@x.io", role: currentRole, permissions: currentPermissions ? [...currentPermissions] : undefined } as never;
+      next();
+    }
+  };
+});
+
+vi.mock("../../src/services/hrms-settings.service.js", () => ({
+  getHrmsStatusCached: () => getHrmsStatusCached(),
+  getHrmsSettings: () => getHrmsSettings(),
+  saveHrmsSettings: (actor: unknown, body: unknown) => saveHrmsSettings(actor, body)
+}));
+
+const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
+const { errorHandler } = await import("../../src/middleware/error.js");
+
+function app() {
+  const a = express();
+  a.use(express.json());
+  a.use("/api/hr", hrmsRouter);
+  a.use(errorHandler);
+  return a;
+}
+
+const EMPLOYEE_BASELINE = ["timesheets:write", "tickets:view", "tickets:write", "changes:write"];
+const HR = [...EMPLOYEE_BASELINE, "hr:view", "hr:manage", "hr:payroll", "hr:documents:sensitive"];
+const HR_ADMIN = [...EMPLOYEE_BASELINE, "hr:view", "hr:manage", "hr:approve", "hr:sensitive:view", "hr:documents:sensitive", "hr:config", "hr:payroll"];
+// ADMIN holds every key except hr:*.
+const ADMIN = ["users:manage", "audit:view", "settings:manage", ...EMPLOYEE_BASELINE];
+// SUPER_ADMIN is seeded with every key, hr:* included.
+const SUPER_ADMIN = [...ADMIN, "hr:view", "hr:manage", "hr:approve", "hr:sensitive:view", "hr:documents:sensitive", "hr:config", "hr:payroll"];
+
+function as(role: string, perms: string[]) {
+  currentRole = role;
+  currentPermissions = perms;
+}
+
+beforeEach(() => {
+  signedIn = true;
+  as("EMPLOYEE", EMPLOYEE_BASELINE);
+  getHrmsStatusCached.mockClear();
+  getHrmsSettings.mockClear();
+  saveHrmsSettings.mockClear();
+});
+
+describe("/api/hr", () => {
+  it("every route needs a signed-in user", async () => {
+    signedIn = false;
+    for (const [method, path] of [
+      ["get", "/api/hr/status"],
+      ["get", "/api/hr/settings"],
+      ["put", "/api/hr/settings"]
+    ] as const) {
+      const res = await request(app())[method](path).send({});
+      expect(res.status).toBe(401);
+    }
+    expect(getHrmsStatusCached).not.toHaveBeenCalled();
+    expect(getHrmsSettings).not.toHaveBeenCalled();
+    expect(saveHrmsSettings).not.toHaveBeenCalled();
+  });
+
+  it("GET /api/hr/status answers any signed-in user", async () => {
+    const res = await request(app()).get("/api/hr/status");
+    expect(res.status).toBe(200);
+    expect(res.body.entitled).toEqual(STATUS.entitled);
+    expect(res.body.enabled).toEqual(STATUS.enabled);
+    // Booleans only for someone without hr:view: the storage quota is HR's business.
+    expect(res.body.documentStorageMb).toBe(0);
+    expect(Object.keys(res.body).sort()).toEqual(["documentStorageMb", "enabled", "entitled"]);
+
+    as("HR", HR);
+    expect((await request(app()).get("/api/hr/status")).body.documentStorageMb).toBe(2048);
+    as("SUPER_ADMIN", SUPER_ADMIN);
+    expect((await request(app()).get("/api/hr/status")).body.documentStorageMb).toBe(2048);
+    // The quota follows the key, not the role name.
+    as("SUPER_ADMIN", ADMIN);
+    expect((await request(app()).get("/api/hr/status")).body.documentStorageMb).toBe(0);
+  });
+
+  it("GET /api/hr/settings: 403 for an ADMIN without hr:view, 200 for HR (hr:view) and for SUPER_ADMIN", async () => {
+    as("ADMIN", ADMIN);
+    expect((await request(app()).get("/api/hr/settings")).status).toBe(403);
+    as("EMPLOYEE", EMPLOYEE_BASELINE);
+    expect((await request(app()).get("/api/hr/settings")).status).toBe(403);
+    expect(getHrmsSettings).not.toHaveBeenCalled();
+
+    as("HR", HR);
+    const hr = await request(app()).get("/api/hr/settings");
+    expect(hr.status).toBe(200);
+    expect(hr.body).toEqual(VIEW);
+
+    // SUPER_ADMIN passes through its seeded hr:view grant.
+    as("SUPER_ADMIN", SUPER_ADMIN);
+    expect((await request(app()).get("/api/hr/settings")).status).toBe(200);
+  });
+
+  it("PUT /api/hr/settings: 403 for HR (no hr:config), 200 for HR_ADMIN and for SUPER_ADMIN", async () => {
+    const body = { ...VIEW, updatedAt: undefined };
+
+    for (const [role, perms] of [
+      ["HR", HR],
+      ["ADMIN", ADMIN],
+      ["EMPLOYEE", EMPLOYEE_BASELINE]
+    ] as const) {
+      as(role, perms);
+      expect((await request(app()).put("/api/hr/settings").send(body)).status).toBe(403);
+    }
+    expect(saveHrmsSettings).not.toHaveBeenCalled();
+
+    as("HR_ADMIN", HR_ADMIN);
+    const res = await request(app()).put("/api/hr/settings").send(body);
+    expect(res.status).toBe(200);
+    expect(saveHrmsSettings).toHaveBeenCalledTimes(1);
+    expect((saveHrmsSettings.mock.calls[0][0] as { id: string }).id).toBe("u-1");
+
+    as("SUPER_ADMIN", SUPER_ADMIN);
+    expect((await request(app()).put("/api/hr/settings").send(body)).status).toBe(200);
+  });
+
+  it("a SUPER_ADMIN principal WITHOUT the hr key is refused: the role name is never a gate", async () => {
+    const body = { ...VIEW, updatedAt: undefined };
+    for (const perms of [[], ADMIN, SUPER_ADMIN.filter((p) => p !== "hr:config")]) {
+      as("SUPER_ADMIN", perms);
+      expect((await request(app()).put("/api/hr/settings").send(body)).status).toBe(403);
+    }
+    as("SUPER_ADMIN", ADMIN);
+    expect((await request(app()).get("/api/hr/settings")).status).toBe(403);
+    expect(saveHrmsSettings).not.toHaveBeenCalled();
+    expect(getHrmsSettings).not.toHaveBeenCalled();
+  });
+
+  it("a principal with no resolved permission list is refused, not crashed", async () => {
+    as("SUPER_ADMIN", undefined as never);
+    expect((await request(app()).get("/api/hr/settings")).status).toBe(403);
+    expect((await request(app()).get("/api/hr/status")).body.documentStorageMb).toBe(0);
+  });
+
+  it("passes the service's refusals through with their code", async () => {
+    const { AppError } = await import("../../src/middleware/error.js");
+    as("HR_ADMIN", HR_ADMIN);
+    saveHrmsSettings.mockRejectedValueOnce(new AppError(403, "People (HR) is not included in this plan.", { code: "HRMS_NOT_IN_PLAN" }));
+    const res = await request(app()).put("/api/hr/settings").send({});
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code: "HRMS_NOT_IN_PLAN", message: "People (HR) is not included in this plan." });
+  });
+
+  it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {
+    getHrmsStatusCached.mockRejectedValueOnce(new Error("control plane down"));
+    const res = await request(app()).get("/api/hr/status");
+    expect(res.status).toBe(500);
+    expect(res.body.entitled).toBeUndefined();
+  });
+});

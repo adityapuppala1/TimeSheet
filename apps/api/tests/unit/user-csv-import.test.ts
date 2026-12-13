@@ -431,3 +431,47 @@ describe("PATCH /users/:id and POST /users: department, employee ID and phone", 
     expect(fake.raw.user.update).not.toHaveBeenCalled();
   });
 });
+
+describe("PATCH /users/:id: what the user.updated audit row keeps", () => {
+  let fake: ReturnType<typeof createUserDirectoryFake>;
+  beforeEach(() => {
+    actor.id = "founder";
+    actor.role = "SUPER_ADMIN";
+    actor.permissions = ["users:manage"];
+    audit.mockClear();
+    fake = createUserDirectoryFake([fakeUser({ id: "founder", roleName: "SUPER_ADMIN" }), fakeUser({ id: "dev", name: "Dev", email: "dev@x.io", roleName: "EMPLOYEE" })]);
+  });
+  const auditedPatch = () => audit.mock.calls.find((c) => c[1] === "user.updated")?.[4] as Record<string, unknown>;
+
+  it("records that HR fields changed, never their values (audit rows are read far more widely than a profile)", async () => {
+    const res = await usersApp(fake.client).patch("/api/users/dev").send({
+      designation: "Engineer",
+      dateOfBirth: "1990-04-02",
+      gender: "FEMALE",
+      probationEndDate: "2027-01-31",
+      lastWorkingDate: "2027-03-31",
+      employmentType: "CONTRACT",
+      workMode: null
+    });
+    expect(res.status).toBe(200);
+    const meta = auditedPatch();
+    expect(meta).toEqual({
+      designation: "Engineer",
+      dateOfBirthSet: true,
+      genderSet: true,
+      probationEndDateSet: true,
+      lastWorkingDateSet: true,
+      employmentTypeSet: true,
+      workModeSet: false
+    });
+    const serialized = JSON.stringify(meta);
+    for (const secret of ["1990-04-02", "FEMALE", "2027-01-31", "2027-03-31", "CONTRACT"]) expect(serialized).not.toContain(secret);
+  });
+
+  it("keeps only known patch fields: an unknown body key never reaches the audit row", async () => {
+    // validate() discards its parse, so the raw body (extra keys and all) is what the handler sees.
+    const res = await usersApp(fake.client).patch("/api/users/dev").send({ designation: "Lead", salary: 123456, notes: "private" });
+    expect(res.status).toBe(200);
+    expect(auditedPatch()).toEqual({ designation: "Lead" });
+  });
+});

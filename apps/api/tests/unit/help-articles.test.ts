@@ -67,8 +67,17 @@ describe("role filtering — the same predicate the Help page and the Ask AI too
 
   it("treats an absent roles list as everyone — the deliberate default", () => {
     const open = HELP_ARTICLES.find((a) => !a.roles)!;
-    for (const role of ["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN"] as const) {
+    for (const role of ["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN", "HR", "HR_ADMIN"] as const) {
       expect(helpArticleVisible(open, role)).toBe(true);
+    }
+  });
+
+  it("shows HR and HR_ADMIN every article an EMPLOYEE sees, and none of the super-admin SOPs", () => {
+    const employee = visibleHelpArticles("EMPLOYEE").map((a) => a.id);
+    for (const role of ["HR", "HR_ADMIN"] as const) {
+      const ids = visibleHelpArticles(role).map((a) => a.id);
+      expect(ids).toEqual(expect.arrayContaining(employee));
+      for (const gated of ["ai-settings", "sso-setup", "install-sop", "platform-admin", "billing-plans"]) expect(ids).not.toContain(gated);
     }
   });
 });

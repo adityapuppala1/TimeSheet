@@ -9,7 +9,7 @@
  * tenant token must never be usable against `/platform-admin`, and vice versa).
  * WHO renders this: `main.tsx`.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect } from "react";
 import { AppLoader } from "./components/ui/app-loader";
@@ -17,6 +17,7 @@ import { createBrowserRouter, Navigate, RouterProvider, useLocation, useSearchPa
 import { permissions, type Permission, type PlatformRole } from "@timesheet/shared";
 import { AppLayout } from "./layouts/AppLayout";
 import { authApi } from "./services/api";
+import { HR_STATUS_KEY, hrApi } from "./services/hr-api";
 import { platformAdminAuthApi } from "./services/platform-admin-api";
 import { useAuthStore } from "./store/auth";
 import { loginUrlFor, safeReturnTo } from "./utils/return-to";
@@ -78,6 +79,11 @@ const Insights = lazy(() => import("./pages/Insights").then((m) => ({ default: m
 const SecurityInsightsPage = lazy(() => import("./pages/SecurityInsights").then((m) => ({ default: m.SecurityInsightsPage })));
 const Team = lazy(() => import("./pages/Team").then((m) => ({ default: m.Team })));
 const CelebrationsPage = lazy(() => import("./pages/Celebrations").then((m) => ({ default: m.CelebrationsPage })));
+const peoplePages = () => import("./pages/People");
+const PeopleDirectoryPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDirectoryPage })));
+const PeopleApprovalsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleApprovalsPage })));
+const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
+const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
 const WorkspaceSettingsPage = lazy(() =>
   import("./pages/WorkspaceSettings").then((m) => ({ default: m.WorkspaceSettingsPage }))
@@ -261,6 +267,11 @@ const router = createBrowserRouter([
       { path: "attendance/leave/requests", element: <PageShell><AttendancePage /></PageShell> },
       { path: "attendance/leave/holidays", element: <PageShell><AttendancePage /></PageShell> },
       { path: "attendance/leave/wfh", element: <PageShell><AttendancePage /></PageShell> },
+      // People (HR). The API enforces every route; these gates only keep the wrong person off a blank page.
+      { path: "people", element: <RequirePermission permission={permissions.HR_VIEW}><RequireHrms><PageShell><PeopleDirectoryPage /></PageShell></RequireHrms></RequirePermission> },
+      { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><RequireHrms><PageShell><PeopleApprovalsPage /></PageShell></RequireHrms></RequirePermission> },
+      { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><RequireHrms><PageShell><PeopleTemplatesPage /></PageShell></RequireHrms></RequirePermission> },
+      { path: "people/settings", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleSettingsPage /></PageShell></RequirePermission> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },
       { path: "users", element: <RequirePermission permission={permissions.USERS_MANAGE}><PageShell><UsersPage /></PageShell></RequirePermission> },
       { path: "projects", element: <RequirePermission permission={permissions.PROJECTS_MANAGE}><PageShell><ProjectsPage /></PageShell></RequirePermission> },
@@ -448,6 +459,25 @@ function RequirePermission({ permission, children }: { permission: Permission; c
   // dumping them on the dashboard — see utils/return-to.ts.
   if (!user) return <Navigate to={loginUrlFor(location)} replace />;
   if (!user.permissions.includes(permission)) return <Navigate to="/app" replace />;
+  return children;
+}
+
+/**
+ * The People pages that need the HR module live (entitled by the plan AND switched on). The
+ * settings page is deliberately outside this gate: it is where an entitled-but-off module is
+ * switched on. Waits on the status query, so a direct link never flashes the page first.
+ */
+function RequireHrms({ children }: { children: ReactNode }) {
+  const signedIn = useAuthStore((s) => Boolean(s.user));
+  const status = useQuery({ queryKey: HR_STATUS_KEY, queryFn: hrApi.status, enabled: signedIn, staleTime: 60_000, retry: false });
+  if (status.isLoading) {
+    return (
+      <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+        <AppLoader label="Loading…" />
+      </div>
+    );
+  }
+  if (!status.data?.entitled.core || !status.data.enabled.core) return <Navigate to="/app" replace />;
   return children;
 }
 

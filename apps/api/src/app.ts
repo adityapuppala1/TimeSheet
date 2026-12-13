@@ -75,6 +75,7 @@ import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
 import { redactUrlForLog } from "./utils/log-redact.js";
 import { attendanceSourcesRouter } from "./controllers/attendance-sources.controller.js";
 import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-policies.controller.js";
+import { hrmsRouter } from "./controllers/hrms.controller.js";
 import { dataTransferRouter } from "./controllers/data-transfer.controller.js";
 import { attendanceWebhookRouter } from "./controllers/attendance-webhook.controller.js";
 import { WEBHOOK_BODY_LIMIT } from "./services/attendance-webhook.service.js";
@@ -601,6 +602,8 @@ app.use("/api/portfolios", portfolioRouter);
 // planning.service.ts#assertGoalsEnabled), and reading them needs no permission at all.
 app.use("/api/goals", goalRouter);
 app.use("/api/changes", changeRouter);
+// HRMS 1a: settings and status; later phases add their routes under /api/hr.
+app.use("/api/hr", hrmsRouter);
 // Before the settings router: its prefix is longer, and its own entitlement gate must not run for
 // /settings requests (it would lock the tab's read on a plan without integrations).
 app.use("/api/attendance/admin/kiosks", kioskAdminRouter);

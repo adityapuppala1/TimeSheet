@@ -1895,9 +1895,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
   }
 ];
 
-/** True when this article is visible to the given role. Absent `roles` means everyone. */
+/** True when this article is visible to the given role. Absent `roles` means everyone.
+ *  HR and HR_ADMIN also see every EMPLOYEE article: HR staff carry the EMPLOYEE baseline (they log
+ *  time and raise tickets like anyone else, spec S8). The two names are inlined rather than taken
+ *  from `HR_ROLES`: `index.ts` re-exports this file, so a VALUE import from it would be an ESM cycle. */
 export function helpArticleVisible(article: HelpArticle, role: RoleName): boolean {
-  return !article.roles || article.roles.includes(role);
+  return (
+    !article.roles ||
+    article.roles.includes(role) ||
+    ((role === "HR" || role === "HR_ADMIN") && article.roles.includes("EMPLOYEE"))
+  );
 }
 
 export function visibleHelpArticles(role: RoleName): HelpArticle[] {

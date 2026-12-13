@@ -103,6 +103,8 @@ import {
   DropdownMenuTrigger
 } from "../components/ui/dropdown-menu";
 import { copyText } from "../lib/clipboard";
+import { useHrmsStatus } from "../lib/use-hrms";
+import { roles } from "@timesheet/shared";
 import {
   Dialog,
   DialogContent,
@@ -157,9 +159,8 @@ import { ProfileCard, ProfileCardBadge } from "../components/ProfileCard";
 import { FormField, FormSection, PersonFormDialogContent } from "../components/PersonFormDialog";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
 import { runInBackground } from "../lib/run-in-background";
-import { assignableRoles, eligibleManagers as activeManagers, rowActionLocks, usersTabFrom } from "../utils/user-admin";
+import { assignableRoles, eligibleManagers as activeManagers, roleRefusalReason, rowActionLocks, usersTabFrom } from "../utils/user-admin";
 
-const roles = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"];
 
 /* The user CSV's columns, sample sheet and header aliases live in lib/user-csv.ts (and the server's
    own copy in services/user-csv.service.ts): the export's headers upload again unchanged. */
@@ -263,7 +264,8 @@ function UsersPeopleTab() {
   const viewerIsSuperAdmin = viewerRole === "SUPER_ADMIN";
   // SUPER_ADMIN is a super admin's to grant; the server refuses it from anyone else, so it is not
   // offered to them either (utils/user-admin.ts).
-  const pickableRoles = assignableRoles(viewerRole);
+  const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
+  const pickableRoles = assignableRoles(viewerRole, { hrmsCore });
   // 30s refetch keeps the presence dots honest — the server's picture itself moves in 5-minute
   // lastSeenAt increments, so polling faster would only pretend to more precision.
   // Server-side filtering, sorting and pagination. The old call fetched the first 50 users and
@@ -456,8 +458,16 @@ function UsersPeopleTab() {
 
   const update = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: any }) => userApi.update(id, payload),
-    onSuccess: () => {
-      toast.success("User updated");
+    onSuccess: (data: { rekey?: { linkSent: boolean } } | undefined) => {
+      // A new HR grant re-keys the account and mails a set-password link (user.controller.ts#rekeyNewHrHolder).
+      if (data?.rekey?.linkSent === false) {
+        toast.warning("HR role granted, but the set-password email could not be sent.", {
+          description: "Ask them to use Forgot password.",
+          duration: 10_000
+        });
+      } else {
+        toast.success("User updated");
+      }
       runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
       // Work mode, probation end and last working day feed these views.
       for (const queryKey of [["attendance", "probation"], ["attendance", "wfh"], ["leave", "liability"]]) {
@@ -678,7 +688,7 @@ function UsersPeopleTab() {
                     <Pencil /> Edit details
                   </GuardedMenuItem>
                   <DropdownMenuItem
-                    disabled={resendWelcome.isPending && resendWelcome.variables === user.id}
+                    disabled={locks.resendWelcome || (resendWelcome.isPending && resendWelcome.variables === user.id)}
                     onClick={() => resendWelcome.mutate(user.id)}
                   >
                     <Mail /> Resend welcome email
@@ -818,7 +828,7 @@ function UsersPeopleTab() {
                 <Select value={draft.role} onValueChange={(value) => setDraft({ ...draft, role: value })}>
                   <SelectTrigger id="invite-role"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {pickableRoles.map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
+                    {pickableRoles.map((role) => <SelectItem key={role} value={role}>{role.replaceAll("_", " ")}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </FormField>
@@ -843,7 +853,7 @@ function UsersPeopleTab() {
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
                   <div className="flex flex-wrap gap-4">
-                    {roles
+                    {pickableRoles
                       .filter((role) => role !== draft.role)
                       .map((role) => (
                         <label key={role} className="flex items-center gap-1.5 text-sm">
@@ -965,7 +975,7 @@ function UsersPeopleTab() {
           // name, so an ADMIN's file says "only a super admin…" rather than "invalid role".
           const role = String(row.role ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
           if (!(pickableRoles as string[]).includes(role)) {
-            return roles.includes(role) ? `Only a super admin can grant ${role}` : `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
+            return (roles as readonly string[]).includes(role) ? (roleRefusalReason(viewerRole, role, { hrmsCore }) ?? `Role ${role} can't be granted here`) : `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
           }
           return userCsvDateProblem(row);
         }}
@@ -1161,6 +1171,8 @@ function UserEditDialog({
   onSubmit: (payload: any) => void;
 }) {
   const viewerRole = useAuthStore((s) => s.user?.role);
+  // entitled, not enabled: the server's grant rule is "the plan includes HRMS core".
+  const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
   const viewerIsSuperAdmin = viewerRole === "SUPER_ADMIN";
   const [form, setForm] = useState({
     name: "",
@@ -1403,7 +1415,7 @@ function UserEditDialog({
                 <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value })}>
                   <SelectTrigger id="ue-role"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {assignableRoles(viewerRole).map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
+                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles, self: user?.id === viewerId }).map((role) => <SelectItem key={role} value={role}>{role.replaceAll("_", " ")}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </FormField>
@@ -1431,7 +1443,7 @@ function UserEditDialog({
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
                   <div className="flex flex-wrap gap-4">
-                    {roles
+                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles, self: user?.id === viewerId })
                       .filter((role) => role !== form.role)
                       .map((role) => (
                         <label key={role} className="flex items-center gap-1.5 text-sm">

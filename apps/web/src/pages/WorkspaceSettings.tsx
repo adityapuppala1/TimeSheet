@@ -79,6 +79,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/toaster";
+import { MATRIX_ROLES } from "../utils/email-matrix-roles";
 import { initialSettingsTab } from "../utils/settings-tabs";
 import {
   emailIntakeApi,
@@ -102,6 +103,7 @@ import { SsoSettingsCard } from "./settings/SsoSettingsCard";
 import { CompanyDomainsCard } from "./settings/CompanyDomainsCard";
 import { SecurityDevOpsSettingsCard } from "./settings/SecurityDevOpsSettingsCard";
 import { FaceVerificationSettingsCard } from "./settings/FaceVerificationSettingsCard";
+import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
 import { AttendanceSettingsCard } from "./settings/AttendanceSettingsCard";
 import { BrandingSettingsCard } from "./settings/BrandingSettingsCard";
 import { MaintenanceSettingsCard } from "./settings/MaintenanceSettingsCard";
@@ -236,20 +238,6 @@ const ALWAYS_SENT_ROWS: ReadonlyArray<{ label: string; description: string }> = 
   { label: "Email-intake confirmation", description: "Auto-reply to an external sender whose email created a ticket." }
 ];
 
-/**
- * Column order for the Email channels matrix: least-privileged first, so the two columns an
- * admin most often wants to clear (Manager, Super Admin — the roles that approve time rather
- * than log it) sit next to each other on the right. Deliberately NOT `roles` from @timesheet/
- * shared, which is ordered by descending privilege for permission checks.
- */
-const MATRIX_ROLES: ReadonlyArray<{ role: RoleName; label: string; short: string }> = [
-  { role: "EMPLOYEE", label: "Employee", short: "Emp" },
-  { role: "TEAM_LEAD", label: "Team Leader", short: "TL" },
-  { role: "MANAGER", label: "Manager", short: "Mgr" },
-  { role: "ADMIN", label: "Admin", short: "Adm" },
-  { role: "SUPER_ADMIN", label: "Super Admin", short: "SA" }
-];
-
 const HOURS_24 = Array.from({ length: 24 }, (_, i) => i);
 
 function formatHour(hour: number): string {
@@ -311,6 +299,7 @@ export function WorkspaceSettingsPage() {
           <TabsTrigger value="security-devops">Security & DevOps</TabsTrigger>
           <TabsTrigger value="face-verification">Face verification</TabsTrigger>
           <TabsTrigger value="attendance">Attendance & Leave</TabsTrigger>
+          <TabsTrigger value="people">People (HR)</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="billing">Billing</TabsTrigger>
           <TabsTrigger value="public-api">Public API</TabsTrigger>
@@ -372,6 +361,12 @@ export function WorkspaceSettingsPage() {
 
         <TabsContent value="attendance">
           <AttendanceSettingsCard readOnly={!isSuperAdmin} />
+        </TabsContent>
+
+        {/* Same component as /app/people/settings. SUPER_ADMIN holds hr:config by seed, and the card
+            re-checks the permission itself, so a super admin whose grant was removed sees it read-only. */}
+        <TabsContent value="people">
+          <HrmsSettingsCard readOnly={!isSuperAdmin} />
         </TabsContent>
 
         <TabsContent value="security-devops">
@@ -704,7 +699,7 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
           // Horizontal scroll is contained HERE rather than on the page: seven columns cannot fit
           // a phone, and letting the page scroll sideways breaks every other card on the tab.
           <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full min-w-184 border-collapse text-sm">
+            <table className="w-full min-w-230 border-collapse text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40">
                   <th
@@ -740,7 +735,7 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
                           disabled={readOnly}
                           onClick={() => toggleColumn(column.role, !fullyOn)}
                           title={`${fullyOn ? "Mute" : "Unmute"} every category for ${column.label}`}
-                          className="focus-ring rounded px-1 py-0.5 leading-tight transition hover:text-primary disabled:cursor-not-allowed disabled:hover:text-inherit"
+                          className="focus-ring min-h-11 rounded px-1 py-0.5 leading-tight transition hover:text-primary sm:min-h-0 disabled:cursor-not-allowed disabled:hover:text-inherit"
                         >
                           <span className="hidden sm:inline">{column.label}</span>
                           <span className="sm:hidden">{column.short}</span>

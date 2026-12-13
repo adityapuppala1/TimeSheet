@@ -16,6 +16,8 @@ export * from "./native-runtime.js";
 export * from "./native-engine.js";
 export * from "./appearance.js";
 export * from "./ai-preferences.js";
+/* HRMS (People (HR)): module list, /api/hr status and settings shapes, and the two view gates. */
+export * from "./hrms.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and
@@ -31,7 +33,10 @@ import type { AiPreferences } from "./ai-preferences.js";
  */
 import type { AppearancePreference } from "./appearance.js";
 
-export const roles = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"] as const;
+/** Descending privilege: `resolveHeldRoles` sorts by this order. HR and HR_ADMIN (HRMS) sit below
+ *  ADMIN and above MANAGER. The Prisma `RoleName` enum APPENDS them instead, so MySQL keeps the stored
+ *  index of every existing value; the two orders deliberately differ. */
+export const roles = ["SUPER_ADMIN", "ADMIN", "HR_ADMIN", "HR", "MANAGER", "TEAM_LEAD", "EMPLOYEE"] as const;
 export type RoleName = (typeof roles)[number];
 
 export const activityTypes = [
@@ -99,10 +104,52 @@ export const permissions = {
   /// must not be able to wave it through.
   CHANGES_APPROVE: "changes:approve",
   /// Approval policies, categories, freeze windows, force-close.
-  CHANGES_MANAGE: "changes:manage"
+  CHANGES_MANAGE: "changes:manage",
+
+  /// --- HRMS (8.x) ----------------------------------------------------------------------------
+  /// Granted to HR and HR_ADMIN (and SUPER_ADMIN). ADMIN deliberately gets NONE of them: running the
+  /// workspace and reading people's HR records are separate duties. Same migration-backfill rule as
+  /// the V6, goals and changes blocks above: the seed is a one-time bootstrap that never runs on
+  /// upgrade, so each key is ALSO inserted, and granted, by idempotent SQL in
+  /// prisma/migrations/20261214100000_hrms_roles/migration.sql.
+  /// The people directory and HR profiles, with sensitive fields masked.
+  HR_VIEW: "hr:view",
+  /// Act as maker: run checklists, edit non-sensitive fields, upload and verify documents.
+  HR_MANAGE: "hr:manage",
+  /// Act as checker on HR change requests.
+  HR_APPROVE: "hr:approve",
+  /// Reveal masked sensitive fields (each reveal is audited).
+  HR_SENSITIVE_VIEW: "hr:sensitive:view",
+  /// Open documents of a sensitive type. Separate from HR_SENSITIVE_VIEW (field reveal).
+  HR_DOCUMENTS_SENSITIVE: "hr:documents:sensitive",
+  /// Templates, document types, notice and probation policy, payroll profiles.
+  HR_CONFIG: "hr:config",
+  /// Payroll periods and exports.
+  HR_PAYROLL: "hr:payroll"
 } as const;
 
 export type Permission = (typeof permissions)[keyof typeof permissions];
+
+/** The two HRMS roles. Inline-copied in `help-articles.ts`, which may import only types from here. */
+export const HR_ROLES = ["HR", "HR_ADMIN"] as const;
+export type HrRoleName = (typeof HR_ROLES)[number];
+export function isHrRole(role: string): role is HrRoleName {
+  return (HR_ROLES as readonly string[]).includes(role);
+}
+
+/** The seven `hr:*` keys, in `permissions` order. */
+export const HR_PERMISSIONS: readonly Permission[] = [
+  permissions.HR_VIEW,
+  permissions.HR_MANAGE,
+  permissions.HR_APPROVE,
+  permissions.HR_SENSITIVE_VIEW,
+  permissions.HR_DOCUMENTS_SENSITIVE,
+  permissions.HR_CONFIG,
+  permissions.HR_PAYROLL
+];
+export function isHrPermission(key: string): boolean {
+  return key.startsWith("hr:");
+}
 
 export interface AuthUser {
   id: string;
@@ -1232,6 +1279,28 @@ export interface PlanTierLimits {
    *  encashment. Enterprise, like leave. Each still needs its workspace switch. */
   hrPoliciesEnabled: boolean;
 
+  /* --- HRMS (8.x) ------------------------------------------------------------------------------
+   * People (HR): roles, profiles, documents, onboarding, exits and the payroll hand-off. Every one of
+   * these fails CLOSED like every capability on this interface, and each module ALSO needs its own
+   * workspace switch (`HrmsSettings`): the plan says a workspace MAY use it, the switch says it DOES.
+   * A downgrade blocks creating new HR records; nothing already recorded is deleted or hidden from
+   * export. Every module below core requires `hrmsCoreEnabled` as well. */
+  /** The HR and HR_ADMIN roles, the People area, employee profiles and maker-checker approvals. */
+  hrmsCoreEnabled: boolean;
+  /** Secure per-employee documents, verification, expiry reminders and policy acknowledgements.
+   *  Requires core. Paired with `hrDocumentStorageMb`. */
+  hrmsDocumentsEnabled: boolean;
+  /** Pre-joiners and joining checklists. Requires core. */
+  hrmsOnboardingEnabled: boolean;
+  /** Resignations, notice periods, exit checklists and exit interviews. Requires core. */
+  hrmsOffboardingEnabled: boolean;
+  /** Monthly payroll checklists and provider export profiles; no salary calculation. Requires core
+   *  AND `attendanceEnabled`, because the export it hands off is built from attendance. */
+  hrmsPayrollEnabled: boolean;
+  /** Ceiling on encrypted HR document storage per workspace, in megabytes. 0 = the tier cannot
+   *  store HR documents at all. */
+  hrDocumentStorageMb: number;
+
   /* --- Weekly AI/ML Practice Update (3.5.0) ------------------------------------------------ */
   /**
    * The consolidated leadership digest — draft, review, send, and the Monday cadence.
@@ -1355,6 +1424,13 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     attendanceAiInsightsEnabled: false,
     hrPoliciesEnabled: false,
     practiceUpdateEnabled: false,
+    // No HRMS on Starter: every module fails closed, and there is no HR document storage.
+    hrmsCoreEnabled: false,
+    hrmsDocumentsEnabled: false,
+    hrmsOnboardingEnabled: false,
+    hrmsOffboardingEnabled: false,
+    hrmsPayrollEnabled: false,
+    hrDocumentStorageMb: 0,
     // No automatic backups on Starter. The pre-deletion snapshot the retention programme takes is
     // NOT this — every workspace gets one of those, on every plan.
     backupFrequency: "NONE",
@@ -1399,6 +1475,14 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrPoliciesEnabled: false,
     // A practice update is a management artefact, and Team is where a workspace has managers in it.
     practiceUpdateEnabled: true,
+    // Team gets the everyday half of HRMS: the core, documents and onboarding. Exits and the payroll
+    // hand-off are what Enterprise buys, like leave.
+    hrmsCoreEnabled: true,
+    hrmsDocumentsEnabled: true,
+    hrmsOnboardingEnabled: true,
+    hrmsOffboardingEnabled: false,
+    hrmsPayrollEnabled: false,
+    hrDocumentStorageMb: 2048,
     // WEEKLY, and one destination. A weekly off-site copy is the honest floor for a paying team:
     // it bounds the worst case at seven days of work, and it costs one dump and one upload a week
     // per workspace. Daily is what Enterprise buys, because daily is what multiplies the cost.
@@ -1435,6 +1519,12 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     attendanceAiInsightsEnabled: true,
     hrPoliciesEnabled: true,
     practiceUpdateEnabled: true,
+    hrmsCoreEnabled: true,
+    hrmsDocumentsEnabled: true,
+    hrmsOnboardingEnabled: true,
+    hrmsOffboardingEnabled: true,
+    hrmsPayrollEnabled: true,
+    hrDocumentStorageMb: 20480,
     // DAILY, dedicated, with room for several destinations — a primary bucket plus an off-site
     // copy is a normal enterprise requirement, not an exotic one. HOURLY exists in the model and
     // is deliberately NOT granted by the tier: it is a per-contract conversation, because it

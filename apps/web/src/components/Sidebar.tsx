@@ -46,11 +46,16 @@ import {
   Users,
   Users2,
   Workflow,
-  PartyPopper
+  PartyPopper,
+  ClipboardCheck,
+  FileCheck2,
+  SlidersHorizontal,
+  Contact
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useState } from "react";
+import { useHrmsStatus } from "../lib/use-hrms";
 import { Link, NavLink, useLocation } from "react-router";
 import { permissions, type Permission } from "@timesheet/shared";
 import { readProjectSelection, ticketsHref } from "../lib/project-tree";
@@ -81,14 +86,14 @@ import { CELEBRATIONS_WEEK_KEY, celebrationsApi } from "./attendance/Celebration
  *
  * `null` = the ungrouped lead item(s), rendered with no heading above them.
  */
-type NavSection = "Work" | "Plan" | "Team" | "Analytics" | "Administration" | "Configuration";
+type NavSection = "Work" | "Plan" | "Team" | "People" | "Analytics" | "Administration" | "Configuration";
 
 /** Render order. A section with no visible items after permission filtering is omitted entirely,
  *  heading included — an EMPLOYEE must never see an empty "Administration" label. The same rule
  *  is what makes the planning layer invisible to a workspace that never enabled it: every item in
  *  "Plan" carries a `feature`, so with planning off the section has no visible items and the
  *  heading disappears with them. */
-const SECTION_ORDER: NavSection[] = ["Work", "Plan", "Team", "Analytics", "Administration", "Configuration"];
+const SECTION_ORDER: NavSection[] = ["Work", "Plan", "Team", "People", "Analytics", "Administration", "Configuration"];
 
 export interface NavItem {
   to: string;
@@ -114,6 +119,15 @@ export interface NavItem {
   leave?: boolean;
   /** V28: shown only while birthdays & anniversaries are on — the strip's own GET /attendance/celebrations. */
   celebrations?: boolean;
+  /** People (HR): "enabled" = core entitled AND switched on; "entitled" = core in the plan (so HR
+   *  settings can switch it on). Always combined with the item's hr:* permission. */
+  hrms?: "enabled" | "entitled";
+}
+
+/** What /api/hr/status says about core. The default (both false) hides every People entry. */
+export interface HrmsNavState {
+  entitled: boolean;
+  enabled: boolean;
 }
 
 /** Exported so the product tour builds its itinerary from the SAME list and the SAME visibility
@@ -181,6 +195,15 @@ export const nav: NavItem[] = [
   },
   { to: "/app/celebrations", label: "Celebrations", icon: PartyPopper, section: "Team", celebrations: true },
 
+  // People (HR). Every entry needs an hr:* key AND the plan including HRMS core; ADMIN holds no hr:*
+  // key, so it never sees them. "HR settings" shows once core is entitled (before it is switched
+  // on) because Workspace settings is SUPER_ADMIN-only, so an HR_ADMIN has nowhere else to switch
+  // HRMS on. The labels avoid a second bare "Approvals" link next to the timesheet one.
+  { to: "/app/people", label: "People directory", icon: Contact, end: true, permission: permissions.HR_VIEW, section: "People", hrms: "enabled" },
+  { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "enabled" },
+  { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "enabled" },
+  { to: "/app/people/settings", label: "HR settings", icon: SlidersHorizontal, permission: permissions.HR_CONFIG, section: "People", hrms: "entitled" },
+
   { to: "/app/dashboards", label: "Custom Dashboards", icon: LayoutDashboard, section: "Analytics", feature: "planning" },
   { to: "/app/reports", label: "Reports", icon: BarChart3, permission: permissions.REPORTS_VIEW, section: "Analytics" },
   // Insights and security insights are open to everyone (team leads and employees included) — the
@@ -211,14 +234,23 @@ export const nav: NavItem[] = [
  * viewport would break strict-mode with a duplicate match.
  */
 
+/** An HR nav item needs the plan ("entitled") and, for most, the module switched on ("enabled"). */
+function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
+  if (item.hrms === "enabled") return !(hrms.entitled && hrms.enabled);
+  if (item.hrms === "entitled") return !hrms.entitled;
+  return false;
+}
+
 export function isVisible(
   item: NavItem,
   user?: { role: string; permissions: string[] },
   features?: PlanningEffective,
   attendanceOn = false,
   leaveOn = false,
-  celebrationsOn = false
+  celebrationsOn = false,
+  hrms: HrmsNavState = { entitled: false, enabled: false }
 ): boolean {
+  if (hrmsHidden(item, hrms)) return false;
   if (item.attendance && !attendanceOn) return false;
   if (item.celebrations && !celebrationsOn) return false;
   if (item.leave && !leaveOn) return false;
@@ -229,6 +261,12 @@ export function isVisible(
   // until something says otherwise.
   if (item.feature && !features?.[item.feature]) return false;
   return true;
+}
+
+/** People (HR) core, from /api/hr/status (any signed-in user may read it; it carries booleans only). */
+function useHrmsNav(): HrmsNavState {
+  const status = useHrmsStatus();
+  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */
@@ -669,7 +707,8 @@ export function Sidebar() {
   const attendanceOn = useAttendanceOn();
   const leaveOn = useLeaveOn();
   const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn));
+  const hrms = useHrmsNav();
+  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms));
   const avatarSrc = fileUrl(user?.avatarUrl);
   // Defaults to expanded — the responsive e2e suite (and first-time users) must find every link
   // visible with no interaction; slim is an opt-in the browser remembers.
@@ -787,7 +826,8 @@ export function MobileDrawerNav({ open, onOpenChange }: { open: boolean; onOpenC
   const attendanceOn = useAttendanceOn();
   const leaveOn = useLeaveOn();
   const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn));
+  const hrms = useHrmsNav();
+  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -810,7 +850,8 @@ export function MobileNav() {
   const attendanceOn = useAttendanceOn();
   const leaveOn = useLeaveOn();
   const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn)).slice(0, 5);
+  const hrms = useHrmsNav();
+  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms)).slice(0, 5);
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-background/95 px-1 py-1.5 shadow-soft backdrop-blur-xl lg:hidden">
       {visible.map((item) => (

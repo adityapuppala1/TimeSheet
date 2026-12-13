@@ -4,6 +4,10 @@
  * WHY: the log itself is written from dozens of scattered call sites via `services/audit.service.ts`;
  * this is the one place that data is queried back out, filterable by action/entity/actor.
  * WHO calls this: `apps/web/src/pages/AuditLog.tsx`.
+ *
+ * HR ROWS (HRMS S4): `audit:view` is not enough to read `hr.*` actions. ADMIN holds `audit:view` but no
+ * HR data, so unless the caller also holds `hr:view` the query ANDs in `hrAuditWhere` — in the database,
+ * so an exact `?action=hr.…` cannot step around it and `take` never counts a hidden row.
  */
 import { Router } from "express";
 import { z } from "zod";
@@ -11,6 +15,7 @@ import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
+import { hrAuditWhere } from "../utils/hr-audit-visibility.js";
 
 export const auditRouter = Router();
 auditRouter.use(requireAuth, requirePermission(permissions.AUDIT_VIEW));
@@ -35,7 +40,7 @@ auditRouter.get("/", validate(querySchema), async (req, res) => {
   const actor = (req.query.actorId as string | undefined) || undefined;
   const take = Math.min(Number(req.query.take ?? 100) || 100, 500);
   const rows = await prisma.auditLog.findMany({
-    where: { action, entity, actorId: actor },
+    where: { action, entity, actorId: actor, AND: [hrAuditWhere(req.user!.permissions)] },
     orderBy: { createdAt: "desc" },
     take,
     include: { actor: { select: { id: true, name: true, email: true } } }

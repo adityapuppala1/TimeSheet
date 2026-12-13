@@ -27,6 +27,7 @@ import { billingApi, joinRequestApi, type JoinRequestRow } from "../services/api
 import { useAuthStore } from "../store/auth";
 import { approveErrorMessage, expiresInLabel, grantableRoles, seatLine } from "../utils/join-requests";
 import { runInBackground } from "../lib/run-in-background";
+import { useHrmsStatus } from "../lib/use-hrms";
 
 export const PENDING_JOIN_REQUESTS_KEY = ["join-requests", "pending"] as const;
 
@@ -45,7 +46,8 @@ const STATUS_VARIANT: Record<JoinRequestRow["status"], "success" | "secondary" |
 function ApproveDialog({ request, onClose }: { request: JoinRequestRow | null; onClose: () => void }) {
   const queryClient = useQueryClient();
   const viewerRole = useAuthStore((s) => s.user?.role);
-  const roles = grantableRoles(viewerRole);
+  const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
+  const roles = grantableRoles(viewerRole, { hrmsCore });
   const [role, setRole] = useState<string>("EMPLOYEE");
   const [refusal, setRefusal] = useState<{ text: string; billing: boolean } | null>(null);
   const billing = useQuery({ queryKey: ["billing", "status"], queryFn: billingApi.status, enabled: Boolean(request) });

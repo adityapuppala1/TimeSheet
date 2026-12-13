@@ -77,7 +77,10 @@ beforeEach(() => {
     userRole: {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       createMany: vi.fn().mockResolvedValue({ count: 0 })
-    }
+    },
+    // PATCH locks the target row and writes it with its held roles in one interactive transaction.
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client))
   } as unknown as PrismaClient;
 });
 

@@ -1,0 +1,297 @@
+/**
+ * HRMS (People (HR)) phase 1a: the workspace switch and the entitlement-aware status.
+ *
+ * Two-key gate, like attendance and change management: a module is ON only when the plan entitles
+ * it (PlanTierLimit hrms*Enabled, after overrides) AND the workspace switched it on here. On top:
+ *   - documents, onboarding, offboarding and payroll each need core (entitled and switched on);
+ *   - payroll also needs the attendance entitlement (it exports attendance).
+ *
+ * Downgrades (Review Focus 3): the switches are never rewritten when a plan loses a module. The
+ * status reads "not enabled", the settings stay readable, and a save that carries an unchanged
+ * `true` is accepted. Only a false-to-true switch asks the plan, so turning things OFF never
+ * depends on the control plane, and turning things ON fails closed when the control plane errors.
+ *
+ * Corrupt JSON (Review Focus 4): either JSON column holding anything but a valid value reads as the
+ * default. A settings screen that 500s cannot be used to repair its own data.
+ *
+ * Gating later HR routers: call assertHrmsModuleEnabled(module). Never read settings.*Enabled
+ * directly: a switch alone says nothing about the plan, the core dependency or attendance for
+ * payroll. assertHrmsModuleEnabled re-reads every time (plan limits are never cached for
+ * enforcement); only the /api/hr/status nav answer is cached (getHrmsStatusCached).
+ *
+ * Save then audit (the house convention for settings: attendance, leave, change management): the
+ * update commits, then the audit row is written and a failure there is NOT swallowed, so the
+ * caller sees a 500 rather than a silent unaudited change. The status cache is dropped between the
+ * two, so a failed audit cannot leave the old status served for the TTL.
+ */
+import { z } from "zod";
+import type { Prisma } from "@prisma/client";
+import {
+  HRMS_DEFAULT_CHECKPOINTS,
+  hrmsModules,
+  type EmploymentTypeKey,
+  type HrmsModule,
+  type HrmsSettingsInput,
+  type HrmsSettingsView,
+  type HrmsStatus
+} from "@timesheet/shared";
+import { prisma } from "../config/prisma.js";
+import { requireTenantContext } from "../config/tenant-context.js";
+import { AppError } from "../middleware/error.js";
+import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
+import { audit } from "./audit.service.js";
+import { getPlanningEntitlements } from "./plan-limits.service.js";
+
+export const HRMS_SETTINGS_ID = "global";
+
+const EMPLOYMENT_TYPES = ["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"] as const satisfies readonly EmploymentTypeKey[];
+
+/** The settings field that switches each module. */
+const MODULE_SWITCH = {
+  core: "enabled",
+  documents: "documentsEnabled",
+  onboarding: "onboardingEnabled",
+  offboarding: "offboardingEnabled",
+  payroll: "payrollEnabled"
+} as const satisfies Record<HrmsModule, keyof HrmsSettingsInput>;
+
+/** Names in the "<Label> is not included in this plan." refusal. */
+const MODULE_LABEL: Record<HrmsModule, string> = {
+  core: "People (HR)",
+  documents: "HR documents",
+  onboarding: "Onboarding",
+  offboarding: "Offboarding",
+  payroll: "Payroll hand-off"
+};
+
+/* ------------------------------------------------------------------ *
+ * Validation. No z.coerce: validate() discards its parse, and JSON already carries real numbers
+ * and booleans. `.strict()`: an unknown key is a client bug worth a 422.
+ * ------------------------------------------------------------------ */
+
+// zod 4: z.record over an enum key is exhaustive; partialRecord lets a type be absent (no rule).
+const noticeDaysSchema = z.partialRecord(z.enum(EMPLOYMENT_TYPES), z.number().int().min(0).max(365));
+
+const checkpointsSchema = z
+  .array(z.number().int().min(1).max(730))
+  .max(6)
+  .refine((days) => days.every((d, i) => i === 0 || d > days[i - 1]), "Review checkpoints must be strictly increasing.");
+
+export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
+  .object({
+    enabled: z.boolean(),
+    documentsEnabled: z.boolean(),
+    onboardingEnabled: z.boolean(),
+    offboardingEnabled: z.boolean(),
+    payrollEnabled: z.boolean(),
+    noticeDaysByType: noticeDaysSchema,
+    probationReviewCheckpoints: checkpointsSchema,
+    includeBankInPayrollExport: z.boolean(),
+    checkerFallbackToSuperAdmin: z.boolean()
+  })
+  .strict();
+
+/* ------------------------------------------------------------------ *
+ * Status (pure)
+ * ------------------------------------------------------------------ */
+
+type PlanningEntitlements = Awaited<ReturnType<typeof getPlanningEntitlements>>;
+export type HrmsEntitlements = Pick<
+  PlanningEntitlements,
+  "hrmsCoreEnabled" | "hrmsDocumentsEnabled" | "hrmsOnboardingEnabled" | "hrmsOffboardingEnabled" | "hrmsPayrollEnabled" | "attendanceEnabled" | "hrDocumentStorageMb"
+>;
+
+function entitledModules(e: HrmsEntitlements): Record<HrmsModule, boolean> {
+  const core = Boolean(e.hrmsCoreEnabled);
+  return {
+    core,
+    documents: core && Boolean(e.hrmsDocumentsEnabled),
+    onboarding: core && Boolean(e.hrmsOnboardingEnabled),
+    offboarding: core && Boolean(e.hrmsOffboardingEnabled),
+    payroll: core && Boolean(e.hrmsPayrollEnabled) && Boolean(e.attendanceEnabled)
+  };
+}
+
+export function computeHrmsStatus(e: HrmsEntitlements, s: HrmsSettingsInput): HrmsStatus {
+  const entitled = entitledModules(e);
+  const coreOn = entitled.core && s.enabled;
+  const enabled = Object.fromEntries(
+    hrmsModules.map((m) => [m, m === "core" ? coreOn : coreOn && entitled[m] && s[MODULE_SWITCH[m]]])
+  ) as Record<HrmsModule, boolean>;
+  const quota = Number(e.hrDocumentStorageMb);
+  return { entitled, enabled, documentStorageMb: entitled.documents && Number.isFinite(quota) && quota > 0 ? quota : 0 };
+}
+
+/* ------------------------------------------------------------------ *
+ * Settings
+ * ------------------------------------------------------------------ */
+
+type HrmsSettingsRow = NonNullable<Awaited<ReturnType<typeof prisma.hrmsSettings.findUnique>>>;
+
+function toView(row: HrmsSettingsRow): HrmsSettingsView {
+  const notice = noticeDaysSchema.safeParse(row.noticeDaysByType);
+  const checkpoints = checkpointsSchema.safeParse(row.probationReviewCheckpoints);
+  return {
+    enabled: row.enabled,
+    documentsEnabled: row.documentsEnabled,
+    onboardingEnabled: row.onboardingEnabled,
+    offboardingEnabled: row.offboardingEnabled,
+    payrollEnabled: row.payrollEnabled,
+    noticeDaysByType: notice.success ? notice.data : {},
+    probationReviewCheckpoints: checkpoints.success ? checkpoints.data : [...HRMS_DEFAULT_CHECKPOINTS],
+    includeBankInPayrollExport: row.includeBankInPayrollExport,
+    checkerFallbackToSuperAdmin: row.checkerFallbackToSuperAdmin,
+    // Never saved = null, so the screen can say "not configured yet" rather than a creation time.
+    updatedAt: row.updatedById ? row.updatedAt.toISOString() : null
+  };
+}
+
+/** The single row, created on first read. A concurrent first read that loses the insert race
+ *  re-reads the winner's row (lazyCreateSettings), so there is never a second row or a 500. */
+async function readRow(): Promise<HrmsSettingsRow> {
+  return lazyCreateSettings(
+    () => prisma.hrmsSettings.upsert({ where: { id: HRMS_SETTINGS_ID }, update: {}, create: { id: HRMS_SETTINGS_ID } }),
+    () => prisma.hrmsSettings.findUnique({ where: { id: HRMS_SETTINGS_ID } })
+  );
+}
+
+export async function getHrmsSettings(): Promise<HrmsSettingsView> {
+  return toView(await readRow());
+}
+
+/** Plain on/off switches: their audit row records {from, to}. Everything else (the notice days and
+ *  the probation checkpoints) is HR policy and is audited by key name only. */
+const SWITCH_KEYS = [
+  "enabled",
+  "documentsEnabled",
+  "onboardingEnabled",
+  "offboardingEnabled",
+  "payrollEnabled",
+  "includeBankInPayrollExport",
+  "checkerFallbackToSuperAdmin"
+] as const satisfies readonly (keyof HrmsSettingsInput)[];
+
+const INPUT_KEYS = [
+  "enabled",
+  "documentsEnabled",
+  "onboardingEnabled",
+  "offboardingEnabled",
+  "payrollEnabled",
+  "noticeDaysByType",
+  "probationReviewCheckpoints",
+  "includeBankInPayrollExport",
+  "checkerFallbackToSuperAdmin"
+] as const satisfies readonly (keyof HrmsSettingsInput)[];
+
+/** Order-insensitive for the notice map ({FULL_TIME, INTERN} equals {INTERN, FULL_TIME}). */
+function canonical(value: unknown): string {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+  }
+  return JSON.stringify(value);
+}
+
+export async function saveHrmsSettings(actor: { id: string; ip?: string }, body: unknown): Promise<HrmsSettingsView> {
+  // A ZodError here is a 422 with the field names (middleware/error.ts).
+  const input = hrmsSettingsInputSchema.parse(body);
+  const current = toView(await readRow());
+
+  const switchedOn = hrmsModules.filter((m) => input[MODULE_SWITCH[m]] && !current[MODULE_SWITCH[m]]);
+
+  // A sub-module may not be switched ON while core is off. One carried unchanged while core is
+  // switched off is a turn-off, and turning anything off is always accepted.
+  if (!input.enabled && switchedOn.some((m) => m !== "core")) {
+    throw new AppError(422, "Switch on People (HR) first.", { code: "HRMS_CORE_OFF" });
+  }
+
+  if (switchedOn.length > 0) {
+    // Only now does the plan matter. A control-plane error propagates: never read as "entitled".
+    const entitled = entitledModules(await getPlanningEntitlements(requireTenantContext().orgId));
+    const refused = switchedOn.find((m) => !entitled[m]);
+    if (refused) {
+      throw new AppError(403, `${MODULE_LABEL[refused]} is not included in this plan.`, { code: "HRMS_NOT_IN_PLAN" });
+    }
+  }
+
+  const changed = INPUT_KEYS.filter((k) => canonical(input[k]) !== canonical(current[k]));
+  if (changed.length === 0) return current;
+
+  const row = await prisma.hrmsSettings.update({
+    where: { id: HRMS_SETTINGS_ID },
+    data: {
+      enabled: input.enabled,
+      documentsEnabled: input.documentsEnabled,
+      onboardingEnabled: input.onboardingEnabled,
+      offboardingEnabled: input.offboardingEnabled,
+      payrollEnabled: input.payrollEnabled,
+      noticeDaysByType: input.noticeDaysByType as Prisma.InputJsonValue,
+      probationReviewCheckpoints: input.probationReviewCheckpoints,
+      includeBankInPayrollExport: input.includeBankInPayrollExport,
+      checkerFallbackToSuperAdmin: input.checkerFallbackToSuperAdmin,
+      updatedById: actor.id
+    }
+  });
+
+  forgetHrmsStatus(requireTenantContext().orgId);
+
+  // {from, to} for the on/off switches, so "who turned payroll on" is answerable from the log. Key
+  // names only for the notice days and checkpoints: HR policy values, and audit metadata is read
+  // more widely than the settings themselves.
+  const switches = Object.fromEntries(
+    SWITCH_KEYS.filter((k) => changed.includes(k)).map((k) => [k, { from: current[k], to: input[k] }])
+  );
+  await audit(
+    actor.id,
+    "hr.settings_updated",
+    "HrmsSettings",
+    HRMS_SETTINGS_ID,
+    { changed, switches },
+    actor.ip ? { ipAddress: actor.ip } : undefined
+  );
+
+  return toView(row);
+}
+
+/** Uncached: the plan and the switches as of now. The basis of every enforcement check. */
+export async function getHrmsStatus(): Promise<HrmsStatus> {
+  const [entitlements, settings] = await Promise.all([getPlanningEntitlements(requireTenantContext().orgId), getHrmsSettings()]);
+  return computeHrmsStatus(entitlements, settings);
+}
+
+/** The same answer for /api/hr/status, cached per tenant for 30 seconds: every page load asks it
+ *  for the nav, and a plan change reaching the nav within half a minute is ample. A save drops it
+ *  (forgetHrmsStatus); a failure is never cached. Not for gating: use assertHrmsModuleEnabled. */
+const statusCache = new Map<string, { value: HrmsStatus; at: number }>();
+const STATUS_TTL_MS = 30_000;
+export async function getHrmsStatusCached(): Promise<HrmsStatus> {
+  const orgId = requireTenantContext().orgId;
+  const hit = statusCache.get(orgId);
+  if (hit && Date.now() - hit.at < STATUS_TTL_MS) return hit.value;
+  const value = await getHrmsStatus();
+  statusCache.set(orgId, { value, at: Date.now() });
+  return value;
+}
+export function forgetHrmsStatus(orgId: string): void {
+  statusCache.delete(orgId);
+}
+
+/**
+ * The gate for every later HR router: 403 unless the module is entitled by the plan AND switched on,
+ * and for a sub-module, unless core is too (checked first, so the refusal names People (HR)).
+ *   HRMS_NOT_IN_PLAN - the plan (after overrides) does not include it;
+ *   HRMS_MODULE_OFF  - included, but the workspace has not switched it on.
+ * Uncached, and a control-plane error propagates: never read as "entitled".
+ */
+export async function assertHrmsModuleEnabled(module: HrmsModule): Promise<HrmsStatus> {
+  const status = await getHrmsStatus();
+  const chain: HrmsModule[] = module === "core" ? ["core"] : ["core", module];
+  for (const m of chain) {
+    if (!status.entitled[m]) {
+      throw new AppError(403, `${MODULE_LABEL[m]} is not included in this plan.`, { code: "HRMS_NOT_IN_PLAN" });
+    }
+    if (!status.enabled[m]) {
+      throw new AppError(403, `${MODULE_LABEL[m]} is switched off for this workspace.`, { code: "HRMS_MODULE_OFF" });
+    }
+  }
+  return status;
+}

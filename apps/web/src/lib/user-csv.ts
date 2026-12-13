@@ -4,6 +4,7 @@
  * preview. The server repeats every check and is the authority — apps/api/src/services/user-csv.service.ts
  * holds the same header list; change both together.
  */
+import { roles } from "@timesheet/shared";
 export type UserCsvKey =
   | "name"
   | "email"
@@ -95,7 +96,7 @@ export function userCsvSample(isSuperAdmin: boolean): string {
     "# 1. Keep the header row. Headers are matched loosely (case and spaces ignored), and the file you",
     "#    download from the people table (Export) uploads as it is; columns this import does not know",
     "#    (Online, Last login…) are ignored.",
-    "# 2. Required: name, email, role. role is one of SUPER_ADMIN, ADMIN, MANAGER, TEAM_LEAD, EMPLOYEE.",
+    `# 2. Required: name, email, role. role is one of ${roles.join(", ")} (HR and HR_ADMIN: super admins only, and only when the plan includes HRMS core).`,
     "# 3. Optional: status (ACTIVE, INACTIVE, PENDING_VERIFICATION; blank = ACTIVE), designation (job title),",
     "#    department (80 characters at most),",
     "#    managerEmail (may name someone else in this same file), employeeCode (unique), phoneNumber",

@@ -43,16 +43,18 @@ import { awaitingReviewWhere, loadApprovalAuthority } from "./timesheet-approval
 import { CLOSED_TICKET_STATUSES, LOGGED_TIMESHEET_STATUSES, percentOf } from "./workspace-metrics.js";
 
 /**
- * The people expected to fill a timesheet every working day: active employees and team leads who
+ * The people expected to fill a timesheet every working day: active employees, team leads and HR staff who
  * are people. Exactly the daily reminder worker's population (workers/daily-reminder.worker.ts),
  * which excludes AI agent identities too. BOTH sides of the workforce card are this set — that is
- * the whole fix.
+ * the whole fix. The raw person-day COUNT (countPersonDays) binds the same WORKFORCE_ROLES list.
  */
+export const WORKFORCE_ROLES = ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] as const;
+
 export const WORKFORCE_WHERE = {
   status: "ACTIVE",
   deletedAt: null,
   isAgent: false,
-  role: { name: { in: ["EMPLOYEE", "TEAM_LEAD"] } }
+  role: { name: { in: [...WORKFORCE_ROLES] } }
 } satisfies Prisma.UserWhereInput;
 
 type DateRange = { gte: Date; lte: Date };
@@ -79,7 +81,7 @@ async function countPersonDays(from: Date, to: Date, workingDays: number[]): Pro
       AND t.workDate >= ${from} AND t.workDate <= ${to}
       AND DAYOFWEEK(t.workDate) IN (${Prisma.join(mysqlDays)})
       AND u.status = 'ACTIVE' AND u.deletedAt IS NULL AND u.isAgent = false
-      AND r.name IN ('EMPLOYEE', 'TEAM_LEAD')
+      AND r.name IN (${Prisma.join([...WORKFORCE_ROLES])})
   `;
   return Number(rows[0]?.n ?? 0);
 }

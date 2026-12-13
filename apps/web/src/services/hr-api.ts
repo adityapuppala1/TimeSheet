@@ -3,6 +3,7 @@
  * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
+import type { HrmsSettingsInput, HrmsSettingsView, HrmsStatus } from "@timesheet/shared";
 import { api } from "./api";
 
 export type WfhStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
@@ -121,4 +122,20 @@ export const probationApi = {
   list: async () => (await api.get<ProbationList>("/attendance/probation")).data,
   confirm: async (userId: string, note?: string) => (await api.post(`/attendance/probation/${userId}/confirm`, note ? { note } : {})).data,
   extend: async (userId: string, endDate: string, reason: string) => (await api.post(`/attendance/probation/${userId}/extend`, { endDate, reason })).data
+};
+
+/* ------------------------------------------------------------------ *
+ * HRMS (People) module: status for the nav, settings for the HR tab
+ * ------------------------------------------------------------------ */
+
+export const HR_STATUS_KEY = ["hr", "status"] as const;
+export const HR_SETTINGS_KEY = ["hr", "settings"] as const;
+
+export const hrApi = {
+  /** Any signed-in user: only booleans (entitled / enabled), so the nav can decide what to show. */
+  status: async () => (await api.get<HrmsStatus>("/hr/status")).data,
+  /** hr:view. */
+  settings: async () => (await api.get<HrmsSettingsView>("/hr/settings")).data,
+  /** hr:config. */
+  saveSettings: async (input: HrmsSettingsInput) => (await api.put<HrmsSettingsView>("/hr/settings", input)).data
 };

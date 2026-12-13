@@ -50,6 +50,13 @@ describe("plan tier limits", () => {
         attendanceIntegrationsEnabled: false,
         attendanceAiInsightsEnabled: false,
         practiceUpdateEnabled: false,
+        // HRMS (8.x): none on Starter, every module fails closed.
+        hrmsCoreEnabled: false,
+        hrmsDocumentsEnabled: false,
+        hrmsOnboardingEnabled: false,
+        hrmsOffboardingEnabled: false,
+        hrmsPayrollEnabled: false,
+        hrDocumentStorageMb: 0,
         // Managed backups (3.14.0). Starter gets none — deliberately, because a backup has a real
         // recurring per-workspace cost that scales with cadence. The pre-deletion snapshot the
         // retention programme takes is separate and applies on every plan.
@@ -86,6 +93,13 @@ describe("plan tier limits", () => {
         attendanceIntegrationsEnabled: false,
         attendanceAiInsightsEnabled: false,
         practiceUpdateEnabled: true,
+        // HRMS (8.x): Team gets the core, documents and onboarding; exits and payroll are Enterprise.
+        hrmsCoreEnabled: true,
+        hrmsDocumentsEnabled: true,
+        hrmsOnboardingEnabled: true,
+        hrmsOffboardingEnabled: false,
+        hrmsPayrollEnabled: false,
+        hrDocumentStorageMb: 2048,
         // Weekly, one destination, no test restores — the honest floor for a paying team, bounding
         // the worst case at seven days of work for one dump and one upload a week.
         backupFrequency: "WEEKLY",
@@ -119,6 +133,12 @@ describe("plan tier limits", () => {
         attendanceIntegrationsEnabled: true,
         attendanceAiInsightsEnabled: true,
         practiceUpdateEnabled: true,
+        hrmsCoreEnabled: true,
+        hrmsDocumentsEnabled: true,
+        hrmsOnboardingEnabled: true,
+        hrmsOffboardingEnabled: true,
+        hrmsPayrollEnabled: true,
+        hrDocumentStorageMb: 20480,
         // Daily and dedicated, several destinations, and the expensive half — test restores and
         // PITR. HOURLY exists in the model and is deliberately NOT granted by the tier: it
         // multiplies egress and storage by twenty-four and is a per-contract conversation.
@@ -204,7 +224,12 @@ describe("plan tier limits", () => {
         "leaveManagementEnabled",
         "attendanceIntegrationsEnabled",
         "attendanceAiInsightsEnabled",
-        "hrPoliciesEnabled"
+        "hrPoliciesEnabled",
+        "hrmsCoreEnabled",
+        "hrmsDocumentsEnabled",
+        "hrmsOnboardingEnabled",
+        "hrmsOffboardingEnabled",
+        "hrmsPayrollEnabled"
       ] as const) {
         if (lower[capability]) expect(higher[capability], `${order[i]} ${capability}`).toBe(true);
       }
@@ -213,7 +238,8 @@ describe("plan tier limits", () => {
         "maxRequestForms",
         "maxBlueprints",
         "maxCustomFields",
-        "maxDashboards"
+        "maxDashboards",
+        "hrDocumentStorageMb"
       ] as const) {
         expect(higher[quota], `${order[i]} ${quota}`).toBeGreaterThanOrEqual(lower[quota]);
       }

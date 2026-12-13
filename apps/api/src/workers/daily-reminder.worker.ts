@@ -31,7 +31,7 @@ import { runPunchOutSweep } from "../services/attendance-punch-out.service.js";
  * at runtime without restarting the API.
  *
  * Two distinct firings per weekday:
- *  - At `dailyReminderHour`: email every active EMPLOYEE / TEAM_LEAD who
+ *  - At `dailyReminderHour`: email every active EMPLOYEE / TEAM_LEAD / HR / HR_ADMIN who
  *    has NOT logged a timesheet for *today*.
  *  - At `escalationReminderHour`: for the previous business day, if a
  *    user still hasn't logged, send them a "this has been escalated"
@@ -104,7 +104,7 @@ async function getTargetUsers() {
       // timesheet, so it was reminded every afternoon and its owner was emailed an escalation every
       // morning. The same population as the workforce card (admin-summary.service.ts#WORKFORCE_WHERE).
       isAgent: false,
-      role: { name: { in: ["EMPLOYEE", "TEAM_LEAD"] } }
+      role: { name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] } }
     },
     // `timezone` is the whole point of this worker's scheduling — see the header. It is nullable,
     // and a null follows the workspace zone rather than being skipped.

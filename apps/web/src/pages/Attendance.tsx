@@ -36,7 +36,7 @@ import { ProbationAdminView } from "../components/attendance/Probation";
 import { MyWfh, WfhInbox, WfhReportView, useProbationEnabled, useWfhEnabled } from "../components/attendance/WorkFromHome";
 import { useMyToday } from "../components/PunchIn";
 import { EmptyState } from "../components/ui/empty-state";
-import { ORG_VIEW_ROLES } from "../lib/attendance-analytics";
+import { ORG_VIEW_ROLES, PROBATION_VIEW_ROLES } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useMediaQuery } from "../lib/use-media-query";
 import { useTeamFilters } from "../lib/team-filters";
@@ -59,7 +59,9 @@ export function AttendancePage() {
   const leaveOn = useLeaveEnabled();
   const wfhOn = useWfhEnabled();
   const canSeeTeam = TEAM_VIEW_ROLES.has(role);
-  const canSeeOrg = ORG_VIEW_ROLES.has(role);
+  const probationOn = useProbationEnabled();
+  // HR roles reach Organisation only for the Probation view, so the tab shows once that is on.
+  const canSeeOrg = ORG_VIEW_ROLES.has(role) || (PROBATION_VIEW_ROLES.has(role) && probationOn);
   const onTeam = pathname.startsWith("/app/attendance/team");
   const onOrg = pathname.startsWith("/app/attendance/org");
   const onLeave = pathname.startsWith("/app/attendance/leave");
@@ -132,22 +134,27 @@ function LeavePanel({ leaveOn, wfhOn }: Readonly<{ leaveOn: boolean; wfhOn: bool
 type OrgTab = "analytics" | "wfh" | "probation";
 
 /** Organisation: analytics, plus the HR policy views when those are on. ?view=wfh|probation opens one directly. */
+function defaultOrgTab(isAdmin: boolean): OrgTab {
+  return isAdmin ? "analytics" : "probation";
+}
+
 function OrgPanel() {
   const wfhOn = useWfhEnabled();
   const probationOn = useProbationEnabled();
+  const isAdmin = ORG_VIEW_ROLES.has(useAuthStore((s) => s.user?.role ?? ""));
   const { search } = useLocation();
   const viewParam = new URLSearchParams(search).get("view");
-  const [tab, setTab] = useState<OrgTab>(viewParam === "wfh" || viewParam === "probation" ? viewParam : "analytics");
+  const [tab, setTab] = useState<OrgTab>(viewParam === "wfh" || viewParam === "probation" ? viewParam : defaultOrgTab(isAdmin));
   const options = [
-    { value: "analytics" as const, label: "Analytics" },
-    ...(wfhOn ? [{ value: "wfh" as const, label: "Work from home" }] : []),
+    ...(isAdmin ? [{ value: "analytics" as const, label: "Analytics" }] : []),
+    ...(isAdmin && wfhOn ? [{ value: "wfh" as const, label: "Work from home" }] : []),
     ...(probationOn ? [{ value: "probation" as const, label: "Probation" }] : [])
   ];
-  const active: OrgTab = options.some((o) => o.value === tab) ? tab : "analytics";
+  const active: OrgTab = options.some((o) => o.value === tab) ? tab : (options[0]?.value ?? "analytics");
   return (
     <div className="grid min-w-0 gap-4">
       {options.length > 1 && <Segmented label="Organisation view" value={active} onChange={setTab} options={options} className="w-full sm:w-fit" />}
-      {active === "analytics" && <OrgAnalyticsView />}
+      {isAdmin && active === "analytics" && <OrgAnalyticsView />}
       {active === "wfh" && <WfhReportView />}
       {active === "probation" && <ProbationAdminView />}
     </div>

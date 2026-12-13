@@ -497,3 +497,55 @@ describe("SCIM deprovisioning and the workspace's last super admin", () => {
     expect(client.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "ACTIVE" } }));
   });
 });
+
+/**
+ * HRMS phase 1a (spec 3.1): SCIM can never assign HR or HR_ADMIN. It needs no guard of its own because
+ * it never reads a role from the payload at all; this pins that, so a future "map IdP groups to roles"
+ * change cannot quietly become a way round the super-admin-only grant rule.
+ */
+describe("SCIM never assigns a role", () => {
+  it("never takes a role from a SCIM payload: roles: [{ value: 'HR_ADMIN' }] still creates an EMPLOYEE and writes no role on PATCH", async () => {
+    vi.mocked(client.user.findUnique).mockResolvedValue(null);
+    vi.mocked(client.user.count).mockResolvedValue(0);
+    vi.mocked(client.role.findUniqueOrThrow).mockResolvedValue({ id: "role-employee", name: "EMPLOYEE" } as never);
+    vi.mocked(client.user.create).mockResolvedValue({ id: "user-1", name: "N", email: "new.person@example.com", status: "ACTIVE", scimExternalId: null } as never);
+    const userRoleCreate = vi.fn();
+    (client.userRole as unknown as Record<string, unknown>).create = userRoleCreate;
+
+    const created = await request(buildScimApp())
+      .post(`/api/scim/${ORG_SLUG}/v2/Users`)
+      .set(scimAuthHeader())
+      .send({ userName: "new.person@example.com", roles: [{ value: "HR_ADMIN", primary: true }], groups: [{ value: "HR_ADMIN" }] });
+
+    expect(created.status).toBe(201);
+    expect(client.role.findUniqueOrThrow).toHaveBeenCalledTimes(1);
+    expect(client.role.findUniqueOrThrow).toHaveBeenCalledWith({ where: { name: "EMPLOYEE" } });
+    expect(client.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ roleId: "role-employee", userRoles: { create: { roleId: "role-employee" } } }) })
+    );
+
+    const existing = { id: "user-1", name: "N", email: "new.person@example.com", status: "INACTIVE", scimExternalId: null, deletedAt: null, role: { name: "EMPLOYEE" }, userRoles: [] };
+    vi.mocked(client.user.findFirst).mockResolvedValue(existing as never);
+    vi.mocked(client.user.update).mockResolvedValue({ ...existing, status: "ACTIVE" } as never);
+
+    const patched = await request(buildScimApp())
+      .patch(`/api/scim/${ORG_SLUG}/v2/Users/user-1`)
+      .set(scimAuthHeader())
+      .send({
+        Operations: [
+          { op: "add", path: "roles", value: [{ value: "HR_ADMIN" }] },
+          { op: "replace", path: "roles", value: [{ value: "HR" }] },
+          { op: "replace", value: { active: true, roles: [{ value: "HR_ADMIN" }] } }
+        ]
+      });
+
+    expect(patched.status).toBe(200);
+    for (const [args] of vi.mocked(client.user.update).mock.calls) {
+      expect((args as { data: Record<string, unknown> }).data).not.toHaveProperty("roleId");
+      expect((args as { data: Record<string, unknown> }).data).not.toHaveProperty("role");
+      expect((args as { data: Record<string, unknown> }).data).not.toHaveProperty("userRoles");
+    }
+    expect(userRoleCreate).not.toHaveBeenCalled();
+    expect(client.userRole.createMany).not.toHaveBeenCalled();
+  });
+});

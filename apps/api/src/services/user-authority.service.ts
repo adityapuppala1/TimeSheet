@@ -18,13 +18,24 @@
  * check in the app reads. Someone who holds SUPER_ADMIN but has switched into ADMIN acts as an
  * ADMIN until they switch back — that is what switching means.
  *
- * The join-request approval path already applies the same posture to grants
- * (join-request.service.ts#approveJoinRequest): a non-super-admin is refused with a 403 when the
- * grant goes above what they may hand out.
+ * THE HR ROLES (HRMS, spec 3.1 and correction C2). HR_ADMIN is granted by a SUPER_ADMIN only; HR by
+ * a SUPER_ADMIN or an HR_ADMIN (who holds no `users:manage`, so in practice only a super admin reaches
+ * a grant route). An ADMIN may grant NEITHER, and may not act on an account that holds either: ADMIN
+ * holds no `hr:*` key, because running the workspace and reading people's HR records are separate
+ * duties, and an ADMIN who could reset an HR user's password would receive it in plaintext and read
+ * HR data as them. Nobody grants an HR role to themselves, not even a super admin. Both roles need the
+ * plan's `hrmsCoreEnabled`, read only when a role is NEWLY granted: the edit dialog echoes the roles
+ * an account already holds, and re-sending those after a downgrade is not a grant.
+ *
+ * The join-request approval path applies the same grant rule (join-request.service.ts
+ * #approveJoinRequest): a non-super-admin is refused with a 403 when the grant goes above what they
+ * may hand out, and an HR role there goes through `grantRefusal` like everywhere else.
  */
-import { type RoleName, resolveHeldRoles } from "@timesheet/shared";
+import { type HrRoleName, isHrRole, type RoleName, resolveHeldRoles } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
+import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
 
 export interface AuthorityActor {
   id: string;
@@ -77,11 +88,21 @@ export function holdsSuperAdmin(heldRoles: readonly string[]): boolean {
   return heldRoles.includes("SUPER_ADMIN");
 }
 
+/** Holds HR or HR_ADMIN, as primary role or through a `UserRole` row (switched away or not). */
+export function holdsHrRole(heldRoles: readonly string[]): boolean {
+  return heldRoles.some(isHrRole);
+}
+
 /** Why this actor may not touch this account, or null when they may. The bulk route skips with this
  *  reason; the single-user routes throw it as a 403 through `assertMayActOn`. */
 export function actOnRefusal(actor: AuthorityActor, target: Pick<AuthorityTarget, "heldRoles">): string | null {
   if (holdsSuperAdmin(target.heldRoles) && actor.role !== "SUPER_ADMIN") {
     return "Only a super admin can change a super admin's account.";
+  }
+  // HR as well as HR_ADMIN: an ADMIN resetting an HR user's password gets it in plaintext and reads
+  // HR data as them, which is the separation of duties the HR roles exist for.
+  if (holdsHrRole(target.heldRoles) && actor.role !== "SUPER_ADMIN") {
+    return "Only a super admin can change an HR account.";
   }
   return null;
 }
@@ -91,18 +112,77 @@ export function assertMayActOn(actor: AuthorityActor, target: Pick<AuthorityTarg
   if (refusal) throw new AppError(403, refusal);
 }
 
-/** Why this actor may not grant these roles, or null. Only SUPER_ADMIN is reserved: an ADMIN keeps
- *  every grant it had (ADMIN, MANAGER, TEAM_LEAD, EMPLOYEE), it just cannot mint its own superior —
- *  including on its own account. */
-export function grantRefusal(actor: AuthorityActor, roleNames: readonly string[]): string | null {
+/**
+ * Who may grant each HR role (spec 3.1). ADMIN is absent on purpose: ADMIN holds no hr:* key.
+ * HR_ADMIN as a grantor of HR is unused today: HR_ADMIN holds no `users:manage`, so no route it can
+ * reach grants a role. When a later phase opens a grant route to HR_ADMIN, settle the act-on rule
+ * (`actOnRefusal` lets only a super admin act on an HR holder) in the same change.
+ */
+export const HR_ROLE_GRANTORS: Record<HrRoleName, readonly RoleName[]> = { HR: ["SUPER_ADMIN", "HR_ADMIN"], HR_ADMIN: ["SUPER_ADMIN"] };
+
+const HR_GRANTOR_REFUSALS: Record<HrRoleName, string> = {
+  HR: "Only a super admin or an HR admin can grant HR.",
+  HR_ADMIN: "Only a super admin can grant HR admin."
+};
+
+export interface GrantContext {
+  /** The account receiving the roles; null while it is being created (so it cannot be the actor). */
+  targetId: string | null;
+  /** Roles the target already holds. Re-sending one (the edit dialog echoes them) is not a grant. */
+  alreadyHeld: readonly string[];
+  /** The tenant's hrmsCoreEnabled. Consulted only when an HR role is NEWLY granted. */
+  hrmsCoreEnabled: boolean;
+}
+
+/** The HR roles in `roleNames` that the target does not hold yet, each once. */
+function newlyGrantedHrRoles(roleNames: readonly string[], alreadyHeld: readonly string[]): HrRoleName[] {
+  return [...new Set(roleNames.filter((role): role is HrRoleName => isHrRole(role) && !alreadyHeld.includes(role)))];
+}
+
+/**
+ * Why this actor may not grant these roles, or null. SUPER_ADMIN is reserved to super admins, checked
+ * on every role named (not diffed against what is held, exactly as before the HR roles). An ADMIN
+ * otherwise keeps every grant it had (ADMIN, MANAGER, TEAM_LEAD, EMPLOYEE). A NEWLY granted HR role
+ * then needs, in this order: an actor in `HR_ROLE_GRANTORS`, a target that is not the actor, and the
+ * plan's HRMS core.
+ */
+export function grantRefusal(actor: AuthorityActor, roleNames: readonly string[], ctx: GrantContext): string | null {
   if (roleNames.includes("SUPER_ADMIN") && actor.role !== "SUPER_ADMIN") {
     return "Only a super admin can grant super admin.";
+  }
+  const newHrRoles = newlyGrantedHrRoles(roleNames, ctx.alreadyHeld);
+  if (newHrRoles.length === 0) return null;
+  for (const role of newHrRoles) {
+    if (!HR_ROLE_GRANTORS[role].includes(actor.role as RoleName)) return HR_GRANTOR_REFUSALS[role];
+  }
+  if (ctx.targetId !== null && ctx.targetId === actor.id) {
+    return "You can't grant yourself an HR role. Ask another super admin.";
+  }
+  if (!ctx.hrmsCoreEnabled) {
+    return "HR roles need HRMS core, which is not included in this workspace's plan.";
   }
   return null;
 }
 
-export function assertMayGrant(actor: AuthorityActor, roleNames: readonly string[]): void {
-  const refusal = grantRefusal(actor, roleNames);
+/** Reads the entitlement only when `roleNames` newly grants an HR role; otherwise reports false without a control-plane read. */
+export async function resolveGrantContext(
+  roleNames: readonly string[],
+  target: { id: string | null; heldRoles?: readonly string[] }
+): Promise<GrantContext> {
+  const alreadyHeld = [...(target.heldRoles ?? [])];
+  const hrmsCoreEnabled =
+    newlyGrantedHrRoles(roleNames, alreadyHeld).length > 0
+      ? await isPlanningCapabilityAllowed(requireTenantContext().orgId, "hrmsCoreEnabled")
+      : false;
+  return { targetId: target.id, alreadyHeld, hrmsCoreEnabled };
+}
+
+export async function assertMayGrant(
+  actor: AuthorityActor,
+  roleNames: readonly string[],
+  target: { id: string | null; heldRoles?: readonly string[] }
+): Promise<void> {
+  const refusal = grantRefusal(actor, roleNames, await resolveGrantContext(roleNames, target));
   if (refusal) throw new AppError(403, refusal);
 }
 

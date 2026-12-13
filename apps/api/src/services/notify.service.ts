@@ -43,6 +43,18 @@ export type NotificationCategory =
   | "leave.requested"
   /** V17 Phase B: the requester's leave request was approved or rejected. */
   | "leave.decided"
+  /**
+   * HRMS C10: probation confirm and extend notices (a confidential HR outcome). Never copied to the
+   * audit BCC: every `hr.*` category is exempt (`skipsAuditBcc`). It shares the leave-decided email
+   * toggle and role-mute row (`SETTINGS_FIELD`), so no new preference key exists.
+   */
+  | "hr.probation"
+  /**
+   * HRMS C10: "X's probation ends on D", to the manager or else the hr:manage holders (an action
+   * request, so it shares the leave-requested toggle and role-mute row). Exempt from the audit BCC
+   * like every `hr.*` category.
+   */
+  | "hr.probation_reminder"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -235,6 +247,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "reminder.punch_in": "emailPunchInReminder",
   "leave.requested": "emailLeaveRequested",
   "leave.decided": "emailLeaveDecided",
+  // Same toggle and role-mute row as before the category moved off `leave.decided`.
+  "hr.probation": "emailLeaveDecided",
+  // The reminder asks someone to act, like a leave request does, and used to be sent as one.
+  "hr.probation_reminder": "emailLeaveRequested",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",
@@ -308,6 +324,9 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
  * inbox flooding the role matrix was built to stop, and it would put an employee's attendance in
  * the inbox of people who are not their manager. A super admin still gets the email when they are
  * the person it is about, or the manager the digest is for, through the ordinary To line.
+ *
+ * Every `hr.*` category is exempt structurally (`skipsAuditBcc` checks the prefix): HR-confidential
+ * mail is never copied to the audit BCC (HRMS anti-goal), and a new hr.* category needs no list edit.
  */
 const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCategory>([
   "reminder.punch_out",
@@ -340,7 +359,7 @@ const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCate
 
 /** True when a category's email goes to its recipient only, never to the audit BCC. */
 export function skipsAuditBcc(category: NotificationCategory): boolean {
-  return NO_AUDIT_BCC.has(category);
+  return NO_AUDIT_BCC.has(category) || category.startsWith("hr.");
 }
 
 const GLOBAL_ID = "global";

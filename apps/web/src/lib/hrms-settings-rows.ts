@@ -1,0 +1,56 @@
+/**
+ * WHAT: the module switch rows of the People (HR) settings card, and the checkpoint-list parser.
+ * WHY pure: the rules ("not in your plan", "switch on People (HR) first") are what an admin reads
+ * to understand why a switch will not move, so they are tested here rather than inside a component.
+ *
+ * A switch that is already ON is never locked: after a plan downgrade the server still accepts a
+ * turn-off (only a false-to-true change asks the plan), so the admin must be able to do it.
+ */
+import type { HrmsModule, HrmsSettingsView, HrmsStatus } from "@timesheet/shared";
+
+export type HrmsSwitchKey = "enabled" | "documentsEnabled" | "onboardingEnabled" | "offboardingEnabled" | "payrollEnabled";
+
+export interface HrmsSwitchRow {
+  key: HrmsSwitchKey;
+  label: string;
+  description: string;
+  checked: boolean;
+  entitled: boolean;
+  disabledReason: "Not in your plan" | "Switch on People (HR) first" | null;
+}
+
+const ROWS: Array<{ key: HrmsSwitchKey; module: HrmsModule; label: string; description: string }> = [
+  { key: "enabled", module: "core", label: "People (HR)", description: "The HR roles, people directory and the approvals that sensitive HR changes wait on. Every other HR module needs this one." },
+  { key: "documentsEnabled", module: "documents", label: "HR documents", description: "A private store for each person's HR files, such as contracts and ID proofs, with sensitive types kept behind a stricter permission." },
+  { key: "onboardingEnabled", module: "onboarding", label: "Onboarding", description: "A joining checklist for each new starter, so nothing on the list is forgotten." },
+  { key: "offboardingEnabled", module: "offboarding", label: "Offboarding", description: "An exit checklist and notice-period tracking for people who are leaving." },
+  { key: "payrollEnabled", module: "payroll", label: "Payroll hand-off", description: "A monthly pack of attendance and leave figures for your payroll provider. Also needs Attendance in your plan." }
+];
+
+export function hrmsSwitchRows(status: HrmsStatus, settings: HrmsSettingsView): HrmsSwitchRow[] {
+  return ROWS.map(({ key, module, label, description }) => {
+    const checked = settings[key];
+    const entitled = status.entitled[module];
+    let disabledReason: HrmsSwitchRow["disabledReason"] = null;
+    if (!checked) {
+      if (!entitled) disabledReason = "Not in your plan";
+      else if (module !== "core" && !settings.enabled) disabledReason = "Switch on People (HR) first";
+    }
+    return { key, label, description, checked, entitled, disabledReason };
+  });
+}
+
+/** "30, 60, 90" to days. Mirrors the server: at most 6, whole days 1 to 730, strictly increasing. */
+export function parseCheckpoints(text: string): { ok: true; days: number[] } | { ok: false; message: string } {
+  const parts = text.split(",").map((p) => p.trim()).filter((p) => p !== "");
+  if (parts.length > 6) return { ok: false, message: "Use at most 6 review days." };
+  const days: number[] = [];
+  for (const p of parts) {
+    if (!/^\d+$/.test(p)) return { ok: false, message: `"${p}" is not a whole number of days.` };
+    const n = Number(p);
+    if (n < 1 || n > 730) return { ok: false, message: "Each review day must be between 1 and 730." };
+    if (days.length > 0 && n <= days[days.length - 1]) return { ok: false, message: "List the review days in increasing order, each one later than the last." };
+    days.push(n);
+  }
+  return { ok: true, days };
+}

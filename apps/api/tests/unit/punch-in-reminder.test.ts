@@ -285,10 +285,10 @@ describe("the punch-in reminder reaches every role", () => {
     expect(h.userWheres[0].role).toBeUndefined();
   });
 
-  it("the 17:00 timesheet population is still EMPLOYEE and TEAM_LEAD only", async () => {
+  it("the 17:00 timesheet population is EMPLOYEE, TEAM_LEAD and the HR roles (never MANAGER, ADMIN or SUPER_ADMIN)", async () => {
     h.extraPeople = ROLES.map((r) => personIn(`p-${r}`, r));
     await inTenant(() => runDailyReminders(new Date("2026-11-18T11:30:00.000Z")));
-    expect(h.userWheres[0].role).toEqual({ name: { in: ["EMPLOYEE", "TEAM_LEAD"] } });
+    expect(h.userWheres[0].role).toEqual({ name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] } });
     expect(h.sent.map((n) => n.userId)).toEqual(["asha", "p-EMPLOYEE", "p-TEAM_LEAD"]);
   });
 });

@@ -17,7 +17,9 @@ export const ROLE_IDS: Record<string, string> = {
   ADMIN: "role-admin",
   MANAGER: "role-mgr",
   TEAM_LEAD: "role-tl",
-  EMPLOYEE: "role-emp"
+  EMPLOYEE: "role-emp",
+  HR: "role-hr",
+  HR_ADMIN: "role-hradmin"
 };
 const ROLE_NAMES = Object.fromEntries(Object.entries(ROLE_IDS).map(([name, id]) => [id, name]));
 
@@ -35,6 +37,7 @@ export interface FakeUser {
   isAgent: boolean;
   faceVerificationRequired: boolean;
   passwordHash?: string;
+  mustChangePassword?: boolean;
 }
 
 export function fakeUser(partial: Partial<FakeUser> & { id: string }): FakeUser {
@@ -144,6 +147,7 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
         if (data.name) user.name = data.name;
         if (data.email) user.email = data.email;
         if (data.passwordHash) user.passwordHash = data.passwordHash;
+        if ("mustChangePassword" in data) user.mustChangePassword = data.mustChangePassword;
         return shape(user);
       })
     },
@@ -183,6 +187,8 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
       })
     },
     session: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    /** Row locks (`SELECT ... FOR UPDATE`) only: there is no concurrency to serialise in memory. */
+    $queryRaw: vi.fn(async () => []),
     $transaction: vi.fn(async (arg: unknown) =>
       typeof arg === "function" ? (arg as (tx: unknown) => Promise<unknown>)(client) : Promise.all(arg as Promise<unknown>[])
     )
