@@ -31,7 +31,8 @@
  * are computed here from the dates (leave-calc.ts#countLeaveDays) and never accepted from a client.
  */
 import { ownCancelRule, punchDaysForRequests } from "./attendance-leave-guards.service.js";
-import type { AttendanceSourceKind, LeaveRequest, LeaveRequestStatus, LeaveType, Prisma } from "@prisma/client";
+import { Prisma, type AttendanceSourceKind, type LeaveRequest, type LeaveRequestStatus, type LeaveType } from "@prisma/client";
+import { scopeColumns } from "../utils/scope-columns.js";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
@@ -64,8 +65,12 @@ import {
   countLeaveDays,
   excludedDays,
   findClash,
+  noticeVerdict,
+  noticeWorkingDays,
+  purposeList,
   sandwichedDays,
   EMPLOYMENT_TYPES,
+  GENDERS,
   inPolicyScope,
   scopeList,
   leaveYearBounds,
@@ -128,12 +133,66 @@ export const leaveTypeBody = z
     // 7.0.0 policy scope: empty / null = everyone on that axis.
     scopeEmploymentTypes: z.array(z.enum(EMPLOYMENT_TYPES)).max(4).nullable().optional(),
     scopeSiteIds: z.array(z.string().min(1).max(64)).max(200).nullable().optional(),
+    // 7.6: genders the type applies to (maternity: FEMALE, paternity: MALE). Empty / null = everyone.
+    scopeGenders: z.array(z.enum(GENDERS)).max(3).nullable().optional(),
     // 7.0.0: count weekends and holidays enclosed by leave days of one request. Off by default.
     sandwichRule: z.boolean().optional(),
     // 7.x absence insights: this type counts toward the absence score and pattern. Off by default.
-    countsTowardAbsenceScore: z.boolean().optional()
+    countsTowardAbsenceScore: z.boolean().optional(),
+    // 7.6 HR policies: calendar-day counting (maternity), the notice rule, purposes and exit encashment.
+    countCalendarDays: z.boolean().optional(),
+    minNoticeWorkingDays: z.number().int().min(1).max(60).nullable().optional(),
+    shortNoticeRule: z.enum(["WARN", "BLOCK"]).optional(),
+    purposes: z
+      .array(z.object({ label: z.string().trim().min(1).max(80), unplanned: z.boolean() }).strict())
+      .max(20)
+      .refine((list) => new Set(list.map((p) => p.label.toLowerCase())).size === list.length, "Each purpose needs a different name.")
+      .nullable()
+      .optional(),
+    encashableOnExit: z.boolean().optional(),
+    // 7.6: granted per event (maternity, bereavement): never reported as lapsing or as a liability.
+    grantedPerEvent: z.boolean().optional()
   })
   .strict();
+
+/** True when this leave type body switches on a 7.6 HR rule (needs the hrPoliciesEnabled plan capability). */
+export function turnsOnTypeHrRule(body: { countCalendarDays?: boolean; minNoticeWorkingDays?: number | null; purposes?: unknown[] | null; encashableOnExit?: boolean }): boolean {
+  return body.countCalendarDays === true || (body.minNoticeWorkingDays ?? null) !== null || Boolean(body.purposes?.length) || body.encashableOnExit === true;
+}
+
+/**
+ * 7.6: a stored type's HR rules (calendar days, notice, purposes) count only while the plan includes HR
+ * policies. After a downgrade or a featureOverrides restriction they lie dormant: kept, so an upgrade
+ * brings them back, but nobody is refused or charged by a rule their plan no longer has.
+ */
+export async function withLiveHrRules<T extends { countCalendarDays: boolean | null; minNoticeWorkingDays: number | null; purposes: unknown }>(type: T): Promise<T> {
+  const hasRule = Boolean(type.countCalendarDays) || type.minNoticeWorkingDays != null || purposeList(type.purposes).length > 0;
+  if (!hasRule || (await isPlanningCapabilityAllowed(requireTenantContext().orgId, "hrPoliciesEnabled"))) return type;
+  return { ...type, countCalendarDays: false, minNoticeWorkingDays: null, purposes: null };
+}
+
+/** Refuses an HR rule on a leave type when the plan lacks HR policies. Switching one off is always allowed. */
+export async function assertTypeHrRuleAllowed(body: Parameters<typeof turnsOnTypeHrRule>[0]): Promise<void> {
+  if (!turnsOnTypeHrRule(body)) return;
+  if (!(await isPlanningCapabilityAllowed(requireTenantContext().orgId, "hrPoliciesEnabled"))) {
+    throw new AppError(403, "Notice rules, purposes, calendar-day counting and exit encashment are part of HR policies, which are not included in this plan.");
+  }
+}
+
+/** A leave type body → columns: scope arrays and purposes as JSON, an empty list stored as NULL. */
+/** undefined = leave the column alone; empty or null = everyone (DB NULL); else the distinct genders. */
+function genderColumn(list: string[] | null | undefined) {
+  if (list === undefined) return undefined;
+  return list?.length ? [...new Set(list)] : Prisma.DbNull;
+}
+
+export function leaveTypeColumns<T extends z.infer<ReturnType<typeof leaveTypeBody.partial>>>(body: T) {
+  // 7.6: the gender axis is leave-type-only, so it is handled here rather than in scopeColumns.
+  const genders = genderColumn(body.scopeGenders);
+  const columns = { ...scopeColumns(body), scopeGenders: genders };
+  if (body.purposes === undefined) return { ...columns, purposes: undefined };
+  return { ...columns, purposes: body.purposes?.length ? body.purposes : Prisma.DbNull };
+}
 
 export const leaveSettingsBody = z
   .object({
@@ -166,7 +225,9 @@ export const applyLeaveBody = z
     endDate: isoDate,
     startHalf: half.optional(),
     endHalf: half.optional(),
-    reason: z.string().trim().max(2000).optional()
+    reason: z.string().trim().max(2000).optional(),
+    /** 7.6: one of the type's purposes (LeaveType.purposes), by label. */
+    purpose: z.string().trim().max(80).optional()
   })
   .strict()
   .refine((b) => Boolean(b.leaveTypeId) !== Boolean(b.leaveTypeCode), { message: "Send leaveTypeId or leaveTypeCode (one of them)." });
@@ -209,6 +270,8 @@ export const MAX_BACKDATE_DAYS = 60;
 export const MAX_AHEAD_DAYS = 366;
 /** Calendar days one request may span. Longer absences are several requests (or an HR process). */
 export const MAX_SPAN_DAYS = 93;
+/** 7.6: the span for a type that counts calendar days (maternity: 26 weeks = 182 days, plus slack). */
+export const CALENDAR_SPAN_DAYS = 190;
 const POOL_NOTIFY_CAP = 25;
 const EXTERNAL_SOURCES = new Set<AttendanceSourceKind>(["API", "WEBHOOK", "CSV"]);
 
@@ -296,8 +359,15 @@ export function publicLeaveType(t: LeaveType) {
     sortOrder: t.sortOrder,
     scopeEmploymentTypes: scopeList(t.scopeEmploymentTypes),
     scopeSiteIds: scopeList(t.scopeSiteIds),
+    scopeGenders: scopeList(t.scopeGenders),
     sandwichRule: Boolean(t.sandwichRule),
-    countsTowardAbsenceScore: Boolean(t.countsTowardAbsenceScore)
+    countsTowardAbsenceScore: Boolean(t.countsTowardAbsenceScore),
+    countCalendarDays: Boolean(t.countCalendarDays),
+    minNoticeWorkingDays: t.minNoticeWorkingDays ?? null,
+    shortNoticeRule: t.shortNoticeRule ?? "WARN",
+    purposes: purposeList(t.purposes),
+    encashableOnExit: Boolean(t.encashableOnExit),
+    grantedPerEvent: Boolean(t.grantedPerEvent)
   };
 }
 
@@ -313,6 +383,10 @@ export function publicRequest(r: RequestRow) {
     days: num(r.days),
     leaveYear: r.leaveYear,
     reason: r.reason,
+    /** 7.6: the purpose picked, and whether it was made with less than the type's notice. */
+    purpose: r.purpose ?? null,
+    shortNotice: Boolean(r.shortNotice),
+    noticeWorkingDays: r.noticeWorkingDays ?? null,
     status: r.status,
     attachment: r.attachmentUrl ? { name: r.attachmentName, mimeType: r.attachmentMimeType, size: r.attachmentSize, url: r.attachmentUrl } : null,
     approverId: r.approverId,
@@ -333,13 +407,15 @@ export function publicRequest(r: RequestRow) {
 export type PublicLeaveRequest = ReturnType<typeof publicRequest>;
 
 /** A request as someone OTHER than the requester and approver may see it: no reason, note or file. */
-export function withoutPrivateText(r: PublicLeaveRequest): Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment" | "cancelReason"> {
+export function withoutPrivateText(r: PublicLeaveRequest): Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment" | "cancelReason" | "purpose"> {
   const copy: Partial<PublicLeaveRequest> = { ...r };
   delete copy.reason;
+  // 7.6: the purpose may be health information ("Sick"): the person and their approver only.
+  delete copy.purpose;
   delete copy.decisionNote;
   delete copy.attachment;
   delete copy.cancelReason;
-  return copy as Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment" | "cancelReason">;
+  return copy as Omit<PublicLeaveRequest, "reason" | "decisionNote" | "attachment" | "cancelReason" | "purpose">;
 }
 
 function autoNote(autoApprove: boolean, trusted: boolean): string | null {
@@ -374,7 +450,7 @@ const REQUEST_INCLUDE = {
  * ------------------------------------------------------------------ */
 
 /** The person facts a policy scope is judged on. */
-const SCOPE_SELECT = { employmentType: true, siteId: true } as const;
+const SCOPE_SELECT = { employmentType: true, siteId: true, gender: true } as const;
 
 /**
  * Leave types. With `forUserId`, only the enabled types in that person's scope (7.0.0): a person
@@ -387,13 +463,15 @@ export async function listLeaveTypes(includeDisabled: boolean, forUserId?: strin
   });
   if (!forUserId) return rows.map(publicLeaveType);
   const person = await prisma.user.findUnique({ where: { id: forUserId }, select: SCOPE_SELECT });
-  return rows.filter((t) => inPolicyScope(t, person ?? {})).map(publicLeaveType);
+  // The apply form must not ask for a purpose or warn about notice the plan no longer enforces.
+  const live = await Promise.all(rows.filter((t) => inPolicyScope(t, person ?? {})).map(withLiveHrRules));
+  return live.map(publicLeaveType);
 }
 
 const OUT_OF_SCOPE_TYPE = "That leave type does not apply to you.";
 
 /** 7.0.0: 404 for no person, 422 LEAVE_TYPE_OUT_OF_SCOPE for a type outside their policy scope. */
-function assertInScope<P extends { employmentType?: string | null; siteId?: string | null }>(type: LeaveType, person: P | null): asserts person is P {
+function assertInScope<P extends { employmentType?: string | null; siteId?: string | null; gender?: string | null }>(type: LeaveType, person: P | null): asserts person is P {
   if (!person) throw new AppError(404, "User not found");
   if (!inPolicyScope(type, person)) throw new AppError(422, OUT_OF_SCOPE_TYPE, { code: "LEAVE_TYPE_OUT_OF_SCOPE" });
 }
@@ -544,6 +622,8 @@ export interface ApplyInput {
   startHalf?: LeaveHalf;
   endHalf?: LeaveHalf;
   reason?: string | null;
+  /** 7.6: the purpose label picked (LeaveType.purposes). */
+  purpose?: string | null;
   attachment?: LeaveAttachment | null;
   source: AttendanceSourceKind;
   /** Who made the request (the person, or null for an integration). */
@@ -579,15 +659,16 @@ function daysBetween(a: string, b: string): number {
  * The date limits; returns the one leave year the span belongs to. External sources may record leave
  * further back or ahead (the HRMS already decided it), but never longer than a span or across years.
  */
-function assertSpanAllowed(span: { startDate: string; endDate: string }, today: string, startMonth: number, external: boolean): number {
+function assertSpanAllowed(span: { startDate: string; endDate: string }, today: string, startMonth: number, external: boolean, calendarDays = false): number {
+  const maxSpan = calendarDays ? CALENDAR_SPAN_DAYS : MAX_SPAN_DAYS;
   if (!external && daysBetween(span.startDate, today) > MAX_BACKDATE_DAYS) {
     throw new AppError(422, `Leave can start at most ${MAX_BACKDATE_DAYS} days in the past.`, { code: "LEAVE_OUT_OF_RANGE" });
   }
   if (!external && daysBetween(today, span.endDate) > MAX_AHEAD_DAYS) {
     throw new AppError(422, `Leave can end at most ${MAX_AHEAD_DAYS} days ahead.`, { code: "LEAVE_OUT_OF_RANGE" });
   }
-  if (daysBetween(span.startDate, span.endDate) + 1 > MAX_SPAN_DAYS) {
-    throw new AppError(422, `One request can span at most ${MAX_SPAN_DAYS} days. Split it into several.`, { code: "LEAVE_OUT_OF_RANGE" });
+  if (daysBetween(span.startDate, span.endDate) + 1 > maxSpan) {
+    throw new AppError(422, `One request can span at most ${maxSpan} days. Split it into several.`, { code: "LEAVE_OUT_OF_RANGE" });
   }
   const leaveYear = leaveYearOf(span.startDate, startMonth);
   if (leaveYearOf(span.endDate, startMonth) !== leaveYear) {
@@ -598,7 +679,7 @@ function assertSpanAllowed(span: { startDate: string; endDate: string }, today: 
 
 export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
   const now = input.now ?? new Date();
-  const type = await resolveType(input);
+  const type = await withLiveHrRules(await resolveType(input));
   const span = {
     startDate: input.startDate,
     endDate: input.endDate,
@@ -623,7 +704,7 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
   const settings = await getAttendanceSettings();
   const startMonth = settings.leaveYearStartMonth ?? 1;
   const today = todayKeyFor(now, person.timezone, serverTimezone);
-  const leaveYear = assertSpanAllowed(span, today, startMonth, Boolean(input.external));
+  const leaveYear = assertSpanAllowed(span, today, startMonth, Boolean(input.external), type.countCalendarDays);
 
   const [planning, holidayOf] = await Promise.all([
     getPlanningSettings(),
@@ -631,8 +712,17 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
   ]);
   // 7.0.0: with the type's sandwich rule, enclosed weekends and holidays count too. The result is
   // stored on the request, so the debit, a reversal and any settlement use exactly this number.
-  const days = countLeaveDays(span, { workingDays: planning.workingDays, isHoliday: (d) => Boolean(holidayOf(person.holidayCalendarId, d, person.id)), sandwich: type.sandwichRule });
+  const isHoliday = (d: string) => Boolean(holidayOf(person.holidayCalendarId, d, person.id));
+  const days = countLeaveDays(span, { workingDays: planning.workingDays, isHoliday, sandwich: type.sandwichRule, calendarDays: type.countCalendarDays });
   if (days <= 0) throw new AppError(422, "Those dates are all weekends or holidays — there is nothing to take leave from.", { code: "LEAVE_NO_WORKING_DAYS" });
+
+  // 7.6 notice rule and purpose. External leave was decided elsewhere and skips both.
+  let notice: { purpose: string | null; shortNotice: boolean; noticeDays: number | null } = { purpose: null, shortNotice: false, noticeDays: null };
+  if (!input.external) {
+    const verdict = noticeVerdict(type, input.purpose, noticeWorkingDays(today, span.startDate, { workingDays: planning.workingDays, isHoliday }));
+    if (!verdict.ok) throw new AppError(422, verdict.message, { code: verdict.code });
+    notice = { purpose: verdict.purpose ?? null, shortNotice: verdict.shortNotice, noticeDays: verdict.noticeDays };
+  }
 
   if (!input.external && type.requiresDocumentAfterDays != null && days > type.requiresDocumentAfterDays && !input.attachment) {
     throw new AppError(422, `${type.name} longer than ${type.requiresDocumentAfterDays} day(s) needs a supporting document.`, {
@@ -696,6 +786,9 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
         days,
         leaveYear,
         reason: input.reason?.trim() || null,
+        purpose: notice.purpose,
+        shortNotice: notice.shortNotice,
+        noticeWorkingDays: notice.noticeDays,
         status: autoApprove ? "APPROVED" : "PENDING",
         attachmentUrl: input.attachment?.url ?? null,
         attachmentName: input.attachment?.fileName ?? null,
@@ -753,7 +846,8 @@ export const previewQuery = z
     start: isoDate,
     end: isoDate,
     startHalf: half.optional(),
-    endHalf: half.optional()
+    endHalf: half.optional(),
+    purpose: z.string().trim().max(80).optional()
   })
   .passthrough();
 
@@ -773,12 +867,14 @@ export interface LeavePreview {
   documentRequired: boolean;
   requiresApproval: boolean;
   approver: { id: string; name: string; avatarUrl: string | null } | null;
+  /** 7.6: the type's notice rule for this start date (null when the type has none). */
+  notice?: { requiredDays: number; givenDays: number; short: boolean; rule: "WARN" | "BLOCK"; exempt: boolean } | null;
 }
 
 /** assertSpanAllowed as data: the leave year, or the problem that stops the request. */
-function spanLimits(span: { startDate: string; endDate: string }, today: string, startMonth: number): { leaveYear: number; problem: { code: string; message: string } | null } {
+function spanLimits(span: { startDate: string; endDate: string }, today: string, startMonth: number, calendarDays = false): { leaveYear: number; problem: { code: string; message: string } | null } {
   try {
-    return { leaveYear: assertSpanAllowed(span, today, startMonth, false), problem: null };
+    return { leaveYear: assertSpanAllowed(span, today, startMonth, false, calendarDays), problem: null };
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
     return { leaveYear: leaveYearOf(span.startDate, startMonth), problem: { code: String(error.code ?? "LEAVE_OUT_OF_RANGE"), message: error.message } };
@@ -867,21 +963,22 @@ async function assertSettledCarryCovers(
   }
 }
 
+function previewSpan(q: z.infer<typeof previewQuery>): { startDate: string; endDate: string; startHalf: LeaveHalf; endHalf: LeaveHalf } {
+  const startHalf: LeaveHalf = q.startHalf ?? "FULL";
+  const sameDayDefault = q.start === q.end && !q.endHalf;
+  return { startDate: q.start, endDate: q.end, startHalf, endHalf: sameDayDefault ? startHalf : (q.endHalf ?? startHalf) };
+}
+
 /**
  * Read-only mirror of applyLeave's checks, for the Apply screen's live summary. It reuses the same
  * pure functions (spanErrors, countLeaveDays, findClash) so the number shown is the number charged.
  * It returns `problems` instead of throwing for a bad request, and never writes.
  */
 export async function previewLeave(userId: string, q: z.infer<typeof previewQuery>, now: Date = new Date()): Promise<LeavePreview> {
-  const type = await prisma.leaveType.findUnique({ where: { id: q.typeId } });
-  if (!type || !type.enabled) throw new AppError(422, "That leave type is not available.", { code: "LEAVE_TYPE_UNAVAILABLE" });
-  const span: { startDate: string; endDate: string; startHalf: LeaveHalf; endHalf: LeaveHalf } = {
-    startDate: q.start,
-    endDate: q.end,
-    startHalf: q.startHalf ?? "FULL",
-    endHalf: q.endHalf ?? q.startHalf ?? "FULL"
-  };
-  if (span.startDate === span.endDate && !q.endHalf) span.endHalf = span.startHalf;
+  const stored = await prisma.leaveType.findUnique({ where: { id: q.typeId } });
+  if (!stored || !stored.enabled) throw new AppError(422, "That leave type is not available.", { code: "LEAVE_TYPE_UNAVAILABLE" });
+  const type = await withLiveHrRules(stored);
+  const span = previewSpan(q);
   const problems: LeavePreview["problems"] = [];
   const shape = spanErrors(span, type.allowHalfDay);
   if (shape.length) problems.push({ code: "LEAVE_INVALID_SPAN", message: shape[0] });
@@ -894,7 +991,7 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
   const settings = await getAttendanceSettings();
   const startMonth = settings.leaveYearStartMonth ?? 1;
   const today = todayKeyFor(now, person.timezone, serverTimezone);
-  const limits = shape.length ? { leaveYear: leaveYearOf(q.start, startMonth), problem: null } : spanLimits(span, today, startMonth);
+  const limits = shape.length ? { leaveYear: leaveYearOf(q.start, startMonth), problem: null } : spanLimits(span, today, startMonth, type.countCalendarDays);
   const leaveYear = limits.leaveYear;
   if (limits.problem) problems.push(limits.problem);
   const base = {
@@ -924,7 +1021,7 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
     activeApprover(person.managerId)
   ]);
   const isHoliday = (d: string) => Boolean(holidayOf(person.holidayCalendarId, d, person.id));
-  const dayRules = { workingDays: planning.workingDays, isHoliday, sandwich: type.sandwichRule };
+  const dayRules = { workingDays: planning.workingDays, isHoliday, sandwich: type.sandwichRule, calendarDays: type.countCalendarDays };
   const days = countLeaveDays(span, dayRules);
   const sandwiched = sandwichedDays(span, dayRules);
   const excluded = excludedDays(span, {
@@ -943,7 +1040,15 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
   const available = availableAfterAccrual(facts.get(type.id), due, pending.get(type.id));
   const short = shortBalanceProblem(type, available, days);
   if (short) problems.push(short);
+  const givenDays = noticeWorkingDays(today, span.startDate, dayRules);
+  const verdict = noticeVerdict(type, q.purpose, givenDays);
+  if (!verdict.ok) problems.push({ code: verdict.code, message: verdict.message });
+  const exempt = Boolean(purposeList(type.purposes).find((p) => p.unplanned && p.label.toLowerCase() === (q.purpose ?? "").trim().toLowerCase()));
+  const notice = type.minNoticeWorkingDays
+    ? { requiredDays: type.minNoticeWorkingDays, givenDays, short: !exempt && givenDays < type.minNoticeWorkingDays, rule: type.shortNoticeRule, exempt }
+    : null;
   return {
+    notice,
     ok: problems.length === 0,
     problems,
     days,
@@ -1010,7 +1115,9 @@ async function notifyApprovers(request: RequestRow, person: { name: string }, fa
   const vars = {
     employeeName: person.name,
     leaveType: request.leaveType.name,
-    dates: datesLabel(request),
+    // 7.6: short notice is the approver's to weigh, so it travels with the dates. The PURPOSE does
+    // not (it can be health information, "Sick"), for the same reason the reason never does.
+    dates: datesLabel(request) + (request.shortNotice ? ` (short notice: ${request.noticeWorkingDays ?? 0} working day(s))` : ""),
     days: String(num(request.days))
     // No reason on purpose: an email outlives the decision and is copied to the super-admin BCC.
     // The approver reads the reason (and any document) in the app.
@@ -1434,8 +1541,8 @@ export async function listInbox(
     pageSize,
     items: rows.map((r) => {
       const item = publicRequest(r);
-      // The reason, the decider's note and the document are for whoever DECIDES this request, and nobody else.
-      const visible = mayDecide(r) ? item : { ...item, reason: null, decisionNote: null, attachment: null };
+      // The reason, the purpose, the decider's note and the document are for whoever DECIDES this request, and nobody else.
+      const visible = mayDecide(r) ? item : { ...item, reason: null, purpose: null, decisionNote: null, attachment: null, cancelReason: null };
       // Punch/leave guard: "has a punch on N of these days", for the approver.
       return { ...visible, balanceAfter: after.get(r.id) ?? null, punchDays: punchDays.get(r.id) ?? 0 };
     })

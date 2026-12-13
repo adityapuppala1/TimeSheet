@@ -221,10 +221,29 @@ function addSummarySheet(wb: ExcelJS.Workbook, doc: TimesheetExportDocument) {
   if (doc.sections.length === 0) {
     sheet.addRow(["No entries match this report's filters."]).font = { italic: true, color: { argb: MUTED } };
   }
+  const firstGroupRow = sheet.rowCount + 1;
   for (const section of doc.sections) {
     const g = section.summary;
     const row = sheet.addRow([g.label, g.hours, g.billableHours, g.entries, g.people, ...cost.cells(g.costByCurrency), g.unratedEntries]);
     for (const c of [2, 3, ...costCells]) row.getCell(c).numFmt = "#,##0.00";
+  }
+
+  // In-cell bars on the Hours column so the biggest groups read at a glance. Excluded from the
+  // GRAND TOTAL row, which would otherwise dwarf every group and flatten the bars.
+  if (doc.sections.length > 0) {
+    const lastGroupRow = sheet.rowCount;
+    sheet.addConditionalFormatting({
+      ref: `B${firstGroupRow}:B${lastGroupRow}`,
+      rules: [
+        {
+          type: "dataBar",
+          priority: 1,
+          // From 0, not the smallest group: bars stay proportional to hours instead of exaggerating gaps.
+          cfvo: [{ type: "num", value: 0 }, { type: "max" }],
+          color: { argb: BRAND }
+        } as unknown as ExcelJS.ConditionalFormattingRule
+      ]
+    });
   }
 
   const grand = sheet.addRow([
@@ -239,6 +258,8 @@ function addSummarySheet(wb: ExcelJS.Workbook, doc: TimesheetExportDocument) {
   grand.font = { bold: true, color: { argb: INK } };
   fill(grand, BRAND_TINT, columns);
   for (const c of [2, 3, ...costCells]) grand.getCell(c).numFmt = "#,##0.00";
+  // Counts get an integer format so a 1,240-entry total is not a bare run of digits.
+  for (const c of [4, 5]) grand.getCell(c).numFmt = "#,##0";
 
   sheet.addRow([]);
   sheet.addRow([
@@ -247,6 +268,25 @@ function addSummarySheet(wb: ExcelJS.Workbook, doc: TimesheetExportDocument) {
   sheet.addRow([
     "Each currency has its own Cost column, in the currency each entry was approved in. Amounts in different currencies are never added together."
   ]).font = { italic: true, size: 9, color: { argb: MUTED } };
+
+  // The summary is a stack of small tables, so there is no single header row to freeze or repeat;
+  // the breakdown header repeats on a second printed page instead.
+  printSetup(sheet, `${head.number}:${head.number}`);
+}
+
+/** Landscape, one page wide however many columns, any number tall, header repeated on each page —
+ *  without this a 25-column sheet prints as a column-per-page jigsaw. */
+function printSetup(sheet: ExcelJS.Worksheet, titlesRow: string) {
+  sheet.pageSetup = {
+    orientation: "landscape",
+    paperSize: 9, // A4
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    printTitlesRow: titlesRow,
+    margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 }
+  };
+  sheet.headerFooter.oddFooter = "&LTimeSphere&CPage &P of &N&R&D";
 }
 
 /** Sheet 2 — every entry, typed, grouped, and subtotalled. */
@@ -311,11 +351,12 @@ function addEntriesSheet(wb: ExcelJS.Workbook, doc: TimesheetExportDocument) {
   sheet.getColumn("date").numFmt = "yyyy-mm-dd";
   for (const key of ["submittedAt", "reviewedAt", "deadline", "breach"]) sheet.getColumn(key).numFmt = "yyyy-mm-dd hh:mm";
   for (const key of ["start", "end"]) sheet.getColumn(key).numFmt = "hh:mm";
-  sheet.getColumn("hours").numFmt = "0.00";
+  sheet.getColumn("hours").numFmt = "#,##0.00";
   for (const key of ["rate", "amount"]) sheet.getColumn(key).numFmt = "#,##0.00";
   // Long prose wraps inside its column instead of spilling across the sheet — a task description
   // is the whole point of an approver's read, and must never be clipped to look shorter than it is.
   for (const key of ["task", "notes"]) sheet.getColumn(key).alignment = { wrapText: true, vertical: "top" };
+  printSetup(sheet, "1:1");
 }
 
 export function buildTimesheetReportWorkbook(doc: TimesheetExportDocument): ExcelJS.Workbook {

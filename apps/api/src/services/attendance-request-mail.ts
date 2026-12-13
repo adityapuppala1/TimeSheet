@@ -1,6 +1,6 @@
 /**
- * The email leg of the three attendance requests that are not leave: comp-off, an attendance
- * correction and an overtime claim.
+ * The email leg of the attendance requests that are not leave: comp-off, an attendance
+ * correction, an overtime claim and (7.6) a work-from-home request.
  *
  * They already raised in-app notices under the leave categories (`leave.requested` /
  * `leave.decided`); this gives those notices their email, through the SAME gates the leave module
@@ -15,10 +15,10 @@
 import { prisma } from "../config/prisma.js";
 import { templates } from "./mail-templates.js";
 
-export type AttendanceRequestKind = "comp-off request" | "attendance correction" | "overtime claim";
+export type AttendanceRequestKind = "comp-off request" | "attendance correction" | "overtime claim" | "work-from-home request";
 
-/** "a comp-off request" / "an attendance correction" / "an overtime claim". */
-const withArticle = (kind: AttendanceRequestKind) => (kind === "comp-off request" ? "a " : "an ") + kind;
+/** "a comp-off request" / "an attendance correction" / "an overtime claim" / "a work-from-home request". */
+const withArticle = (kind: AttendanceRequestKind) => (/^[aeiou]/.test(kind) ? "an " : "a ") + kind;
 
 export function requestedEmail(args: { approverName: string; employeeName: string; kind: AttendanceRequestKind; summary: string }) {
   const requestKind = withArticle(args.kind);

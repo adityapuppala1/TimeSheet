@@ -1401,6 +1401,12 @@ export interface UserRow {
   /** 7.0.0 leave policies: scopes leave types and holiday calendars. */
   employmentType?: "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERN" | null;
   siteId?: string | null;
+  /** 7.6 HR policies: the work mode (decides who may ask for work from home), probation end and last working day. */
+  workMode?: "OFFICE" | "REMOTE" | "HYBRID" | null;
+  /** 7.6: for gender-restricted leave types. Only the user-management list carries it; null = not recorded. */
+  gender?: "FEMALE" | "MALE" | "OTHER" | null;
+  probationEndDate?: string | null;
+  lastWorkingDate?: string | null;
   /** Editable in the profile dialog and the CSV upload (same validation rules). */
   employeeCode?: string | null;
   phoneNumber?: string | null;
@@ -2962,6 +2968,51 @@ export interface EmailAnalytics {
   monthly: EmailVolumeBucket[];
 }
 
+/** `GET /email-templates/analytics/templates?from=&to=` — the per-template table over a date
+ *  range. `from`/`to` echo the resolved platform-calendar days (null = unbounded). Today/yesterday
+ *  are always the real today/yesterday: they are the trend column, not part of the range. */
+export interface EmailTemplateBreakdown {
+  from: string | null;
+  to: string | null;
+  totals: EmailAnalytics["totals"];
+  perTemplate: EmailTemplateVolumeRow[];
+  unmapped: EmailUnmappedVolumeRow[];
+}
+
+export interface EmailHourBucket {
+  /** 0–23 on the platform's clock. */
+  hour: number;
+  sent: number;
+  failed: number;
+  queued: number;
+  total: number;
+}
+
+export interface EmailHourlyTemplateRow {
+  /** Template-card key, or the raw log value when `mapped` is false. */
+  key: string;
+  mapped: boolean;
+  shared: boolean;
+  sharedWith: string[];
+  total: number;
+  sent: number;
+  failed: number;
+  queued: number;
+  test: number;
+  /** 24 entries — sends per hour, all outcomes. */
+  hours: number[];
+  /** 24 entries — failures per hour. */
+  failedHours: number[];
+}
+
+/** `GET /email-templates/analytics/hourly?date=` — one day's sends by hour and template. */
+export interface EmailHourlyBreakdown {
+  date: string;
+  totals: Omit<EmailHourBucket, "hour">;
+  hours: EmailHourBucket[];
+  templates: EmailHourlyTemplateRow[];
+}
+
 export interface EmailFailureRecipient {
   to: string;
   count: number;
@@ -3206,6 +3257,10 @@ export const practiceUpdateApi = {
 export const emailTemplateApi = {
   list: async () => (await api.get<EmailTemplateRow[]>("/email-templates")).data,
   analytics: async () => (await api.get<EmailAnalytics>("/email-templates/analytics")).data,
+  templateBreakdown: async (from?: string, to?: string) =>
+    (await api.get<EmailTemplateBreakdown>("/email-templates/analytics/templates", { params: { from: from || undefined, to: to || undefined } })).data,
+  hourly: async (date: string) =>
+    (await api.get<EmailHourlyBreakdown>("/email-templates/analytics/hourly", { params: { date } })).data,
   failures: async (days: number) =>
     (await api.get<EmailFailureBreakdown>("/email-templates/analytics/failures", { params: { days } })).data,
   domains: async (from?: string, to?: string) =>

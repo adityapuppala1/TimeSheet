@@ -240,7 +240,8 @@ export const PLAN_CAPABILITIES = [
   { key: "attendanceEnabled", label: "Attendance & holidays", hint: "Punch-in, holiday calendars and missed-day reasons. Every workspace still opts in from its own settings." },
   { key: "leaveManagementEnabled", label: "Leave management", hint: "Leave types, balances and approvals. Requires Attendance." },
   { key: "attendanceIntegrationsEnabled", label: "Attendance integrations", hint: "Punches from API keys, signed webhooks, CSV and MCP (biometric devices, HRMS)." },
-  { key: "attendanceAiInsightsEnabled", label: "Attendance AI insights", hint: "AI suggestions over attendance aggregates. Spends AI budget." }
+  { key: "attendanceAiInsightsEnabled", label: "Attendance AI insights", hint: "AI suggestions over attendance aggregates. Spends AI budget." },
+  { key: "hrPoliciesEnabled", label: "HR policies", hint: "Work-from-home quota and requests, probation tracking and exit leave encashment. Requires Attendance; encashment also needs Leave." }
 ] as const;
 
 /** The countable ceilings. `0` means the tier cannot use that resource at all; 1,000,000 is the

@@ -257,6 +257,83 @@ test.describe("product screenshots", () => {
   }
 
   /**
+   * The Email templates screen (help: `email-templates`, `email-analytics`). Read-only: tab and
+   * filter clicks plus one chart click that opens a dialog — nothing is saved and no mail is sent
+   * (the "Send all templates as test" button is never touched).
+   *
+   * Every email address on the page is replaced before the photograph, not left to the gitignored
+   * anonymise map: the SMTP banner names the workspace's real sending account, and a Help image
+   * ships inside the product. Doing it here means a checkout without the map still cannot leak it.
+   */
+  async function openEmailTemplates(page: Page) {
+    await page.addInitScript(() => window.localStorage.setItem("timesheet:theme", "light"));
+    await page.goto("/app/email-templates");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.waitForLoadState("networkidle");
+    const notNow = page.getByRole("button", { name: "Not now", exact: true });
+    if (await notNow.isVisible().catch(() => false)) await notNow.click();
+    const dismissBanner = page.getByRole("button", { name: "Dismiss for today" });
+    if (await dismissBanner.isVisible().catch(() => false)) await dismissBanner.click();
+  }
+
+  async function maskEmailAddresses(page: Page) {
+    await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const pattern = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/g;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeValue && pattern.test(node.nodeValue)) node.nodeValue = node.nodeValue.replace(pattern, "mailer@example.com");
+        pattern.lastIndex = 0;
+      }
+    });
+  }
+
+  async function snapEmail(page: Page, slug: string) {
+    await page.addStyleTag({ content: "[data-sonner-toaster]{display:none !important}" });
+    await anonymise(page);
+    await maskEmailAddresses(page);
+    const png = path.join(OUT_DIR, `${slug}.png`);
+    await page.screenshot({ path: png, fullPage: false });
+    await emitWebpVariants(png, slug);
+  }
+
+  test("capture email-templates", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    await openEmailTemplates(page);
+    // The toolbar and the first groups, not the page header: the grouping is what the article shows.
+    await page.evaluate(() => {
+      document.querySelector('[role="tablist"]')?.scrollIntoView({ block: "start", behavior: "instant" });
+      document.scrollingElement?.scrollBy({ top: -90, behavior: "instant" });
+    });
+    await page.waitForTimeout(400); // NOSONAR — S2925: scroll settling has no completion event.
+    await snapEmail(page, "email-templates");
+    expect(errors).toEqual([]);
+  });
+
+  test("capture email-analytics-hourly", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    await openEmailTemplates(page);
+    await page.getByRole("tab", { name: /Analytics/ }).click();
+    await page.getByRole("tab", { name: "Daily", exact: true }).click();
+    await page.waitForTimeout(1200); // NOSONAR — S2925: Recharts entry animation has no end signal.
+    // The busiest day in the last 30: its column is the one worth drilling into.
+    const bars = page.locator(".recharts-bar-rectangle path");
+    let target: { x: number; y: number; width: number; height: number } | null = null;
+    for (let i = 0; i < (await bars.count()); i++) {
+      const box = await bars.nth(i).boundingBox();
+      if (box && (!target || box.height > target.height)) target = box;
+    }
+    test.skip(!target, "No email was logged in the last 30 days — nothing to drill into.");
+    await page.mouse.click(target!.x + target!.width / 2, target!.y + target!.height / 2);
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(800); // NOSONAR — S2925: same Recharts reasoning.
+    await snapEmail(page, "email-analytics-hourly");
+    expect(errors).toEqual([]);
+  });
+
+  /**
    * The 7.2.0-7.4.0 screens. Unlike SHOTS these are STUBBED at the network edge, for three reasons:
    * attendance would otherwise photograph real people's punches, Ask AI would need a live model call
    * (slow, nondeterministic, billable), and the Approved corrections card needs a row the demo

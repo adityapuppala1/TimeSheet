@@ -392,6 +392,27 @@ model User {
   joinDate                         DateTime?                         @db.Date
   /// Leave me out of the birthday / anniversary strip.
   celebrationsOptOut               Boolean                           @default(false)
+  /// --- HR policies (7.6) ----------------------------------------------------------------------
+  /// Where this person normally works. NULL = not recorded; the work-from-home quota treats NULL as
+  /// OFFICE (the policy's default mode) so a workspace that never fills it in still gets a quota.
+  workMode                         WorkMode?
+  /// Probation end. NULL = the workspace default (joinDate + probationMonths). Set when an admin
+  /// extends probation (or records a non-standard one); the extension's reason is on the audit row.
+  probationEndDate                 DateTime?                         @db.Date
+  /// When an admin confirmed the person's employment. NULL = not confirmed (or probation not tracked).
+  probationConfirmedAt             DateTime?
+  /// The probation end date the "probation ends soon" reminder was last sent for. Claimed with a
+  /// conditional update, so two worker runs remind once; extending the probation re-arms it.
+  probationReminderFor             DateTime?                         @db.Date
+  /// Last working day for someone who has left or is leaving. Record only: drives the exit
+  /// encashment figure on the person summary, never deactivates anyone by itself.
+  lastWorkingDate                  DateTime?                         @db.Date
+  /// Gender as recorded by an admin. NULL = not recorded. Only for leave eligibility today
+  /// (LeaveType.scopeGenders: maternity for women, paternity for men); a person whose gender is not
+  /// recorded is OUT of scope for a gender-restricted type. Private: omitted from every User read
+  /// unless a query selects it by name (config/prisma.ts), like dateOfBirth.
+  gender                           Gender?
+  workFromHomeRequests             WorkFromHomeRequest[]
   holidayCalendar                  HolidayCalendar?                  @relation(fields: [holidayCalendarId], references: [id], onDelete: SetNull)
   attendanceRecords                AttendanceRecord[]
   missedDayReasons                 MissedDayReason[]
@@ -428,6 +449,20 @@ enum EmploymentType {
   PART_TIME
   CONTRACT
   INTERN
+}
+
+/// 7.6 HR policies: the person's normal place of work (offer letter). Work from home is a
+/// quota for OFFICE (and, when configured, HYBRID) people; REMOTE people are not "at home" by exception.
+enum WorkMode {
+  OFFICE
+  REMOTE
+  HYBRID
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
 }
 
 model Session {
@@ -1353,61 +1388,61 @@ model GlobalTicketSettings {
 /// every AI capability stays inert until an admin explicitly opts in (and ANTHROPIC_API_KEY
 /// is configured server-side).
 model GlobalAISettings {
-  id                          String  @id
-  aiEnabled                   Boolean @default(false)
-  autoTriageEnabled           Boolean @default(false)
+  id                           String  @id
+  aiEnabled                    Boolean @default(false)
+  autoTriageEnabled            Boolean @default(false)
   /// When true, AI triage suggestions are applied directly on manual ticket creation;
   /// when false, they're surfaced as a one-click "Accept?" suggestion instead.
-  autoTriageAutoApply         Boolean @default(false)
-  duplicateDetectionEnabled   Boolean @default(false)
-  writingAssistantEnabled     Boolean @default(false)
-  commentSummaryEnabled       Boolean @default(false)
-  workspaceSearchEnabled      Boolean @default(false)
-  emailIngestionEnabled       Boolean @default(false)
-  chatIngestionEnabled        Boolean @default(false)
-  weeklyDigestEnabled         Boolean @default(false)
+  autoTriageAutoApply          Boolean @default(false)
+  duplicateDetectionEnabled    Boolean @default(false)
+  writingAssistantEnabled      Boolean @default(false)
+  commentSummaryEnabled        Boolean @default(false)
+  workspaceSearchEnabled       Boolean @default(false)
+  emailIngestionEnabled        Boolean @default(false)
+  chatIngestionEnabled         Boolean @default(false)
+  weeklyDigestEnabled          Boolean @default(false)
   /// Gates ai.service.ts#classifyCiFailure — an AI-authored root-cause comment posted on a
   /// ticket when a CI test run fails with `failureText` attached (see
   /// devops-webhook.controller.ts's /test-runs route). Separate from `autoReopenEnabled`
   /// (IngestionSettings) which is deterministic and doesn't call AI at all.
-  ciFailureTriageEnabled      Boolean @default(false)
+  ciFailureTriageEnabled       Boolean @default(false)
   /// Gates ai.service.ts#summarizePullRequest — an AI-authored summary comment posted on a
   /// ticket when a linked PR opens (controllers/git-webhook.controller.ts's "opened" handler).
   /// Needs the live GitHub connection (GitConnection) AND a repo webhook configured — see
   /// docs/ROADMAP.md's "AI PR-review summaries" item.
-  aiPrReviewSummaryEnabled    Boolean @default(false)
+  aiPrReviewSummaryEnabled     Boolean @default(false)
   /// Gates ai.service.ts#classifySecurityFinding — sibling of ciFailureTriageEnabled, scoped to
   /// ingested SecurityFinding rows instead of CI test-run failures. Only CRITICAL/HIGH findings
   /// are triaged (same severity bar IngestionSettings.fallbackProjectId's auto-ticket-creation
   /// uses) to bound AI spend. See docs/ROADMAP.md's "Competitive parity" Phase 3.
-  findingTriageEnabled        Boolean @default(false)
+  findingTriageEnabled         Boolean @default(false)
   /// Gates ai.service.ts#generateSecurityWeeklyDigest — an AI-authored org-wide security summary
   /// (open-findings trend, newly-critical items, tickets past SLA) emailed to every ADMIN/
   /// SUPER_ADMIN weekly, generalizing weeklyDigestEnabled's per-user pattern to an admin audience.
   /// See workers/security-weekly-digest.worker.ts.
-  securityWeeklyDigestEnabled Boolean @default(false)
+  securityWeeklyDigestEnabled  Boolean @default(false)
   /// Gates ai.service.ts#generateStatusReport — on-demand "generate a stakeholder update" for
   /// one project, triggered synchronously from the Project page rather than a cron worker.
   /// Reuses generateWeeklyDigest's prompt shape (given numbers only, no invented analysis) but
   /// is project-scoped and callable any time, not per-user and not on a schedule.
-  statusReportEnabled         Boolean @default(false)
+  statusReportEnabled          Boolean @default(false)
   /// Gates ai.service.ts#summarizeFaceReviewAttempt — an on-demand AI draft of a flagged
   /// identity-check review: recent attempt history, device/network novelty, and timing pattern,
   /// condensed to a summary + recommendation for the reviewing admin. Only ever sees attempt
   /// METADATA (outcomes, scores, timestamps, device labels) — never a captured image or an
   /// embedding, which stay on this server unconditionally.
-  faceReviewSummaryEnabled    Boolean @default(false)
+  faceReviewSummaryEnabled     Boolean @default(false)
   /// Gates ai.service.ts#recommendMatchThreshold — the "policy copilot". Turns "is 0.75 right for
   /// us?" into a grounded answer using THIS org's own similarity distribution. The recommended
   /// number is computed deterministically (see the service); the LLM only writes the explanation,
   /// because picking a threshold is a statistics problem and a model's opinion about it would be
   /// less reliable and less auditable than arithmetic.
-  facePolicyCopilotEnabled    Boolean @default(false)
+  facePolicyCopilotEnabled     Boolean @default(false)
   /// Gates ai.service.ts#generateBugPatternDigest — a monthly "what keeps breaking" narrative
   /// over recurring TestRun failures, tickets accumulating the most failed runs, and
   /// SecurityFinding clusters by repository. Pure aggregation of data already collected; the AI
   /// only narrates the counts, same discipline every other digest in this app follows.
-  bugPatternDigestEnabled     Boolean @default(false)
+  bugPatternDigestEnabled      Boolean @default(false)
   /// Gates the NARRATIVE half of the Weekly AI/ML Practice Update — the executive summary, the
   /// risks, next week's priorities and the decisions leadership is being asked for.
   ///
@@ -1415,60 +1450,60 @@ model GlobalAISettings {
   /// only decides whether prose is written around them. That division is the correction
   /// weekly-digest.worker.ts carries in its own header: gating the whole digest on the model
   /// succeeding meant an unconfigured or slow one sent nothing at all.
-  practiceUpdateEnabled       Boolean @default(false)
+  practiceUpdateEnabled        Boolean @default(false)
   /// Gates an optional AI-explained tier on top of GET /tickets/suggest-assignee's existing
   /// deterministic ranking (open load + prior resolved-here count) — narrates WHY the top
   /// candidate was ranked there, it never changes the ranking itself.
-  assigneeSuggestionAiEnabled Boolean @default(false)
+  assigneeSuggestionAiEnabled  Boolean @default(false)
   /// Gates a dismissible AI-suggested next action on tickets the SLA sweep already flags as
   /// stale — surfaced from the existing ticket-escalation worker's sweep, not a new cron job.
   /// Never auto-acts, matching every other AI feature's posture in this app.
-  staleTicketNudgeEnabled     Boolean @default(false)
+  staleTicketNudgeEnabled      Boolean @default(false)
   /// --- AI PM copilot (V6 phase 5) ---------------------------------------------------------
   /// Gates ai.service.ts#narrateProjectRisk. The risk SCORE is computed arithmetically by
   /// project-risk.service.ts from signals this app already measures; the model only writes the
   /// sentence that explains it. Same division of labour as facePolicyCopilotEnabled, and for the
   /// same reason: a score a model invented is not reproducible and not defensible in the meeting
   /// where someone asks why their project is red.
-  projectRiskAgentEnabled     Boolean @default(false)
+  projectRiskAgentEnabled      Boolean @default(false)
   /// Gates ai.service.ts#narrateChangeRisk — the same division of labour one module over. A change's
   /// risk score is computed from weighted parameters and STORED; this only turns it into a sentence
   /// an approver can act on. It never scores, and it never approves: see
   /// docs/AI_AND_AUTOMATION_FOR_CHANGE.md §1.3 for why approving is excluded at every level.
-  changeRiskNarrativeEnabled  Boolean @default(false)
+  changeRiskNarrativeEnabled   Boolean @default(false)
   /// Gates ai.service.ts#draftChangeSections — drafts the prose sections that BLOCK a change's
   /// submission. Never writes them: it emits an AiProposal whose rows a human accepts or rejects
   /// individually, and a row whose underlying value moved since is refused rather than clobbering
   /// somebody's edit. Capped at SUGGEST in the registry, permanently.
-  changeDraftAssistEnabled    Boolean @default(false)
+  changeDraftAssistEnabled     Boolean @default(false)
   /// Gates ai.service.ts#briefChangeConflicts — reads the calendar around a change's window and says
   /// what else is booked on the same application, and whether it lands in a freeze. Reports; moves
   /// nothing. The conflicts themselves are computed by findScheduleConflicts, not by the model.
-  changeConflictBriefEnabled  Boolean @default(false)
+  changeConflictBriefEnabled   Boolean @default(false)
   /// Gates ai.service.ts#draftPostImplementationReview — drafts the PIR from what actually happened:
   /// which steps failed, which tests did not pass, the recorded outcome. A proposal, never a write —
   /// the PIR is the record of a failure and its author should be the person accountable for it.
-  changePirAssistEnabled      Boolean @default(false)
+  changePirAssistEnabled       Boolean @default(false)
   /// Gates ai.service.ts#proposePlanBreakdown — turns a goal or an epic into a PROPOSED tree of
   /// child work items. Never writes: it emits an AiProposal whose rows a human accepts or
   /// rejects individually. See ai-proposal.service.ts for why that envelope exists.
-  planBreakdownEnabled        Boolean @default(false)
+  planBreakdownEnabled         Boolean @default(false)
   /// Gates ai.service.ts#conductRequirementsInterviewTurn and #generateRequirementsDocument — the
   /// AI-guided PRD/BRD interview and the document it produces from the transcript. One toggle for
   /// both: they are two steps of the same flow and a workspace either wants the Requirements
   /// Studio or doesn't. Never writes a Project/Ticket/Goal itself — see requirements-doc.service.ts
   /// for the three separate, human-reviewed materialization paths.
-  requirementsStudioEnabled   Boolean @default(false)
+  requirementsStudioEnabled    Boolean @default(false)
   /// Appends the OpenUI component catalogue to the Ask AI prompt (generated KPI/chart/table/button
   /// layouts rendered by apps/web components/ai/openui). Default OFF per workspace.
-  openUiEnabled               Boolean @default(false)
+  openUiEnabled                Boolean @default(false)
   /// V21: lets Ask AI search ticket, comment and help-manual TEXT (AiDocChunk) through the
   /// search_documents tool. Default OFF per workspace; the AI master switch still applies.
-  documentSearchEnabled       Boolean @default(false)
+  documentSearchEnabled        Boolean @default(false)
   /// V24: the embeddings model document search uses (an allow-list in packages/shared,
   /// DOCUMENT_SEARCH_EMBEDDING_MODELS). Changing it clears every chunk's vector so the sweep re-embeds;
   /// chunks carry embeddingModel and ranking only compares vectors of the current model.
-  documentSearchEmbeddingModel String @default("text-embedding-3-small") @db.VarChar(120)
+  documentSearchEmbeddingModel String  @default("text-embedding-3-small") @db.VarChar(120)
 
   /// Separate from aiPrReviewSummaryEnabled on purpose — deeper, per-line review comments on a
   /// PR's actual diff carry real false-positive risk (an AI comment that's wrong or noisy erodes
@@ -2415,7 +2450,7 @@ model GlobalNotificationSettings {
   /// manager (anomalies also to the admins), never to the person an anomaly is about.
   emailAiAttendanceSummary  Boolean @default(true)
   emailAttendanceAnomaly    Boolean @default(true)
-  emailTicketAssigned     Boolean @default(true)
+  emailTicketAssigned       Boolean @default(true)
   emailTicketStatusChanged  Boolean @default(true)
   emailTicketCommented      Boolean @default(true)
   emailTicketSlaBreach      Boolean @default(true)
@@ -6286,19 +6321,19 @@ model GlobalAttendanceSettings {
 
   /// Local hour (0-23, recipient's timezone) of the "you haven't punched in" reminder. 11 is late
   /// enough that someone on a normal morning has already punched in, early enough to matter.
-  punchInReminderHour    Int     @default(11)
-  punchInReminderEnabled Boolean @default(false)
+  punchInReminderHour              Int     @default(11)
+  punchInReminderEnabled           Boolean @default(false)
   /// Require a reason when someone logs time for a past working day that has no entries at all.
-  missedDayReasonEnabled Boolean @default(false)
+  missedDayReasonEnabled           Boolean @default(false)
   /// Punch/leave guards: the next-day "no punch and no leave" nudge for the person themselves (in-app card).
-  unexplainedDayNudgeEnabled  Boolean @default(true)
+  unexplainedDayNudgeEnabled       Boolean @default(true)
   /// The SAME nudge also delivered as a 9 AM notification (bell, plus email while
   /// emailUnexplainedDayNudge is on) by runUnexplainedNudge. OFF: the card above is the default
   /// surface, and the sweep must never start just because an email toggle is on. Migration
   /// 20261211140000_alert_emails_on_nudge_switch.
   unexplainedDayNudgeNotifyEnabled Boolean @default(false)
   /// Punch/leave guards: at most one in-app weekly "unexplained days" digest per manager. Never email.
-  unexplainedDayDigestEnabled Boolean @default(true)
+  unexplainedDayDigestEnabled      Boolean @default(true)
 
   /// AI suggestions per audience. Separate because "show me my own pattern" and "show a manager
   /// their team's pattern" are different privacy decisions. Aggregates only, never raw GPS/face.
@@ -6420,27 +6455,27 @@ model GlobalAttendanceSettings {
   /// N late punch-ins in a calendar month (the person's own timezone) become a PROPOSED leave
   /// deduction that a super admin confirms or waives (attendance-late-mark.service.ts). Nothing is
   /// ever deducted automatically. OFF by default.
-  lateMarkEnabled        Boolean   @default(false)
+  lateMarkEnabled       Boolean   @default(false)
   /// Lates per month that make one proposal (2..10).
-  lateMarkThreshold      Int       @default(3)
+  lateMarkThreshold     Int       @default(3)
   /// Days each proposal deducts: 0.5 or 1.
-  lateMarkDeductionDays  Decimal   @default(0.5) @db.Decimal(3, 1)
+  lateMarkDeductionDays Decimal   @default(0.5) @db.Decimal(3, 1)
   /// Every further `lateMarkThreshold` lates in the same month proposes again.
-  lateMarkRepeat         Boolean   @default(true)
+  lateMarkRepeat        Boolean   @default(true)
   /// The leave type a confirmed proposal is deducted from. A plain id (a type is disabled, never
   /// deleted). NULL, a type that is gone, or not enough balance: the rest is recorded as unpaid days
   /// on the proposal, for payroll, with no ledger write.
-  lateMarkLeaveTypeId    String?   @db.VarChar(64)
+  lateMarkLeaveTypeId   String?   @db.VarChar(64)
   /// When the rule was last switched on: late days before it never count.
-  lateMarkEnabledAt      DateTime?
+  lateMarkEnabledAt     DateTime?
 
   /// --- Payroll (7.x) -------------------------------------------------------------------------
   /// Absent days with no approved leave count as unpaid (loss of pay) in the payable-days figure.
   /// OFF by default: they are listed as "absent (unapproved)" for payroll to decide.
-  payrollAbsentIsUnpaid  Boolean   @default(false)
+  payrollAbsentIsUnpaid Boolean @default(false)
   /// Month lock (payroll-lock.service.ts): an admin locks a reviewed month; its export is then a
   /// stored snapshot and changes to the month are refused. OFF by default: no lock UI, no guards.
-  payrollLockEnabled     Boolean   @default(false)
+  payrollLockEnabled    Boolean @default(false)
 
   /// --- Absence insights (7.x; absence-score.service.ts, leave-coverage.service.ts) --------------
   /// Read-only analytics about individuals, so every switch is OFF by default. Migration
@@ -6481,12 +6516,12 @@ model GlobalAttendanceSettings {
   /// --- Leave liability and lapse forecast (7.x; leave-liability.service.ts) ------------------
   /// READ-ONLY reporting plus notices: never writes the ledger, never changes how year-end runs.
   /// OFF by default (migration 20261211120000_leave_liability).
-  leaveLiabilityEnabled      Boolean   @default(false)
+  leaveLiabilityEnabled      Boolean @default(false)
   /// Days before the leave-year end at which a person with days that will lapse is told so, once
   /// per lead time per leave year. The first (larger) one also carries the managers' digest.
-  leaveLapseNoticeFirstDays  Int       @default(60)
+  leaveLapseNoticeFirstDays  Int     @default(60)
   /// NULL = only one notice.
-  leaveLapseNoticeSecondDays Int?      @default(30)
+  leaveLapseNoticeSecondDays Int?    @default(30)
 
   /// --- AI weekly summary and anomaly alerts (7.x; migration 20261211130000_ai_attendance_summary) --
   /// Monday 08:00 (each manager's own timezone): one summary of their direct reports' last week, worded
@@ -6503,6 +6538,34 @@ model GlobalAttendanceSettings {
   /// NULL until the first anomaly sweep after the alerts were switched on: that sweep claims what is
   /// already true silently, so switching them on never floods managers about the past.
   anomalyBaselineAt              DateTime?
+
+  /// --- Work from home (7.6; work-from-home.service.ts) -----------------------------------------
+  /// Needs the hrPoliciesEnabled plan capability and attendance on. OFF by default.
+  wfhEnabled          Boolean          @default(false)
+  /// Working days of WFH per calendar quarter (Jan-Mar, Apr-Jun, Jul-Sep, Oct-Dec).
+  wfhDaysPerQuarter   Int              @default(6)
+  /// Work modes that get the quota (JSON array of WorkMode). NULL = ["OFFICE"]. A person with no
+  /// work mode recorded counts as OFFICE.
+  wfhWorkModes        Json?
+  /// false = a request is approved the moment it is made (still counted against the quota).
+  wfhRequiresApproval Boolean          @default(true)
+  /// A request past the quarter's quota: BLOCK refuses it; ALLOW_FLAGGED lets it through marked
+  /// over quota for the approver to see.
+  wfhOverQuotaRule    WfhOverQuotaRule @default(BLOCK)
+
+  /// --- Probation (7.6; probation.service.ts) ---------------------------------------------------
+  /// Needs the hrPoliciesEnabled plan capability. Tracking and notices only: confirmation never
+  /// changes leave accrual (the policy leaves accrual during probation unconfirmed). OFF by default.
+  probationEnabled      Boolean @default(false)
+  probationMonths       Int     @default(3)
+  /// Days before a probation ends that the manager (else the admins) is reminded, once per end date.
+  probationReminderDays Int     @default(14)
+
+  /// --- Exit leave encashment (7.6) -------------------------------------------------------------
+  /// Most leave days paid out on exit, across the types marked encashableOnExit. NULL = no
+  /// encashment (the default). Reporting only: shown on the person summary and the liability
+  /// report, never written to the ledger.
+  exitEncashmentMaxDays Decimal? @db.Decimal(5, 2)
 
   updatedById String?
   updatedAt   DateTime @updatedAt
@@ -6749,9 +6812,9 @@ model AttendanceRecord {
   /// Admin revoke: a SUPER_ADMIN revoked this day's punch, with a reason. The row is kept (evidence), but
   /// every read treats it as "not punched": the person may punch in or file a correction again, and
   /// the next accepted punch takes the row over and clears these three fields.
-  voidedAt    DateTime?
-  voidedById  String?   @db.VarChar(64)
-  voidReason  String?   @db.VarChar(500)
+  voidedAt   DateTime?
+  voidedById String?   @db.VarChar(64)
+  voidReason String?   @db.VarChar(500)
 
   /// 7.x auto punch-out: set when the sweep (attendance-punch-out.service.ts) closed a forgotten
   /// punch-out at the shift end. The punch-out time is a guess, so every view marks it. Cleared by
@@ -6888,40 +6951,40 @@ enum AttendanceLateMarkStatus {
 ///   one ledger row `LATEMARK-REVERSAL:<id>`). A CONFIRMED proposal whose lates are gone is never
 ///   reversed automatically: it is flagged needsReview.
 model AttendanceLateMark {
-  id            String                   @id @default(uuid())
-  userId        String
-  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String                   @id @default(uuid())
+  userId           String
+  user             User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// YYYY-MM, the calendar month in the person's timezone (work dates are already local).
-  month         String                   @db.VarChar(7)
-  sequence      Int
+  month            String                   @db.VarChar(7)
+  sequence         Int
   /// The late work dates (YYYY-MM-DD) behind THIS crossing.
-  lateDates     Json
-  threshold     Int
-  proposedDays  Decimal                  @db.Decimal(4, 2)
+  lateDates        Json
+  threshold        Int
+  proposedDays     Decimal                  @db.Decimal(4, 2)
   /// Snapshot of GlobalAttendanceSettings.lateMarkLeaveTypeId when proposed. A plain id.
-  leaveTypeId   String?                  @db.VarChar(64)
-  status        AttendanceLateMarkStatus @default(PROPOSED)
-  needsReview   Boolean                  @default(false)
-  needsReviewAt DateTime?
+  leaveTypeId      String?                  @db.VarChar(64)
+  status           AttendanceLateMarkStatus @default(PROPOSED)
+  needsReview      Boolean                  @default(false)
+  needsReviewAt    DateTime?
   /// Written on confirm: days taken from the leave type, and the rest recorded as unpaid for payroll.
-  deductedDays  Decimal                  @default(0) @db.Decimal(4, 2)
-  unpaidDays    Decimal                  @default(0) @db.Decimal(4, 2)
-  leaveYear     Int?
-  decidedById   String?                  @db.VarChar(64)
-  decidedAt     DateTime?
+  deductedDays     Decimal                  @default(0) @db.Decimal(4, 2)
+  unpaidDays       Decimal                  @default(0) @db.Decimal(4, 2)
+  leaveYear        Int?
+  decidedById      String?                  @db.VarChar(64)
+  decidedAt        DateTime?
   /// The confirm note or the waive reason.
-  decisionNote  String?                  @db.VarChar(500)
-  reversedById  String?                  @db.VarChar(64)
-  reversedAt    DateTime?
-  reverseReason String?                  @db.VarChar(500)
+  decisionNote     String?                  @db.VarChar(500)
+  reversedById     String?                  @db.VarChar(64)
+  reversedAt       DateTime?
+  reverseReason    String?                  @db.VarChar(500)
   /// "Keep as is" (keepLateMark): a SUPER_ADMIN looked at the needsReview flag and kept the
   /// deduction. Set = never re-flagged. No ledger row. Migration 20261211150000_late_mark_keep.
   reviewKeptAt     DateTime?
-  reviewKeptById   String?               @db.VarChar(64)
-  reviewKeptReason String?               @db.VarChar(500)
-  voidedAt      DateTime?
-  createdAt     DateTime                 @default(now())
-  updatedAt     DateTime                 @updatedAt
+  reviewKeptById   String?                  @db.VarChar(64)
+  reviewKeptReason String?                  @db.VarChar(500)
+  voidedAt         DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
 
   @@unique([userId, month, sequence])
   @@index([status, month])
@@ -7039,38 +7102,58 @@ enum LeaveApprovalFallback {
 /// A kind of leave (Privilege, Casual, Sick ...). Seeded PL/CL/SL by migration, all DISABLED, so
 /// fresh and upgraded installs agree and nothing is offered until an admin opts in.
 model LeaveType {
-  id                        String       @id @default(uuid())
+  id                        String               @id @default(uuid())
   /// Stable short code an HRMS sends ("PL"). Upper-case, unique.
-  code                      String       @unique @db.VarChar(20)
-  name                      String       @db.VarChar(80)
+  code                      String               @unique @db.VarChar(20)
+  name                      String               @db.VarChar(80)
   /// A design-token name (primary, success, warning, info, danger ...), never a raw hex: the UI
   /// themes it for light and dark.
-  colour                    String       @default("primary") @db.VarChar(32)
-  annualQuota               Decimal      @default(0) @db.Decimal(6, 2)
-  accrual                   LeaveAccrual @default(YEARLY_UPFRONT)
+  colour                    String               @default("primary") @db.VarChar(32)
+  annualQuota               Decimal              @default(0) @db.Decimal(6, 2)
+  accrual                   LeaveAccrual         @default(YEARLY_UPFRONT)
   /// Most unused days that roll into the next leave year; the rest expire. 0 = nothing carries.
-  carryForwardMax           Decimal      @default(0) @db.Decimal(6, 2)
-  allowHalfDay              Boolean      @default(true)
-  isPaid                    Boolean      @default(true)
+  carryForwardMax           Decimal              @default(0) @db.Decimal(6, 2)
+  allowHalfDay              Boolean              @default(true)
+  isPaid                    Boolean              @default(true)
   /// false = requests are approved the moment they are made (the ledger is still debited).
-  requiresApproval          Boolean      @default(true)
+  requiresApproval          Boolean              @default(true)
   /// A request LONGER than this many days needs a document (a sick note). NULL = never.
   requiresDocumentAfterDays Int?
   /// Lets the balance go below zero (unpaid leave, or "borrow from next month").
-  allowNegative             Boolean      @default(false)
-  enabled                   Boolean      @default(false)
-  sortOrder                 Int          @default(0)
+  allowNegative             Boolean              @default(false)
+  enabled                   Boolean              @default(false)
+  sortOrder                 Int                  @default(0)
   /// 7.0.0 scope (JSON arrays; NULL or [] = everyone on that axis). Out of scope, a person neither
   /// sees, applies for nor accrues the type (leave-calc.ts#inPolicyScope).
   scopeEmploymentTypes      Json?
   scopeSiteIds              Json?
+  /// 7.6: genders the type applies to (JSON array of Gender; NULL or [] = everyone). Maternity is
+  /// ["FEMALE"], paternity ["MALE"]. A person whose gender is not recorded is out of scope.
+  scopeGenders              Json?
   /// 7.0.0 sandwich rule: weekends and holidays fully enclosed between leave days of the SAME
   /// request are counted as leave (leave-calc.ts#sandwichedDays). OFF by default.
-  sandwichRule              Boolean      @default(false)
+  sandwichRule              Boolean              @default(false)
   /// 7.x absence insights: approved leave of this type counts toward the Bradford factor and the
   /// absence pattern (sickness, unplanned absence). OFF by default: planned leave, and maternity,
   /// parental, bereavement, disability- or pregnancy-related types are simply never flagged.
-  countsTowardAbsenceScore  Boolean      @default(false)
+  countsTowardAbsenceScore  Boolean              @default(false)
+  /// 7.6: every calendar day in the span counts (maternity: "26 weeks"), not just working days.
+  /// Such a request may span up to CALENDAR_SPAN_DAYS instead of MAX_SPAN_DAYS.
+  countCalendarDays         Boolean              @default(false)
+  /// 7.6 notice rule: a request must start at least this many working days after today. NULL = no
+  /// rule. Purposes marked `unplanned` (sickness, emergencies) are exempt; HRMS/imported leave too.
+  minNoticeWorkingDays      Int?
+  /// WARN records the request as short notice (the approver sees it); BLOCK refuses it.
+  shortNoticeRule           LeaveShortNoticeRule @default(WARN)
+  /// 7.6: what the leave is for, picked when applying. JSON [{ "label": "Sick", "unplanned": true }].
+  /// NULL or [] = no purpose is asked.
+  purposes                  Json?
+  /// 7.6: balance of this type counts toward exit encashment (GlobalAttendanceSettings.exitEncashmentMaxDays).
+  encashableOnExit          Boolean              @default(false)
+  /// 7.6: granted per event (maternity, paternity, bereavement), not an annual allowance. Unused days
+  /// are never a lapse or a liability: the forecast, liability report and lapse reminders leave the
+  /// type out (leave-liability.service.ts#computeForecasts). Balances and apply are unchanged.
+  grantedPerEvent           Boolean              @default(false)
 
   ledger   LeaveBalanceLedger[]
   requests LeaveRequest[]
@@ -7302,6 +7385,13 @@ model LeaveRequest {
   /// is a DUPLICATE, never a second request.
   dedupeKey   String?              @unique @db.VarChar(255)
 
+  /// 7.6: the purpose picked from LeaveType.purposes (its label), if the type asks for one.
+  purpose           String? @db.VarChar(80)
+  /// 7.6: made with less notice than LeaveType.minNoticeWorkingDays (WARN rule). Server-computed.
+  shortNotice       Boolean @default(false)
+  /// Working days between the request date and the start, when the notice rule applied.
+  noticeWorkingDays Int?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -7309,6 +7399,67 @@ model LeaveRequest {
   @@index([status, startDate, endDate])
   @@index([approverId, status])
   @@index([leaveTypeId])
+}
+
+/// 7.6: what a leave request with less than the type's notice does.
+enum LeaveShortNoticeRule {
+  WARN
+  BLOCK
+}
+
+/// 7.6: what a work-from-home request past the quarter's quota does.
+enum WfhOverQuotaRule {
+  BLOCK
+  ALLOW_FLAGGED
+}
+
+enum WfhRequestSource {
+  WEB
+  /// Recorded by an admin through Import & export (data-transfer.service.ts). Approved as-is.
+  IMPORT
+}
+
+/// 7.6 work from home: "I will work from home on these days". Counted against the person's quota
+/// for the calendar quarter (GlobalAttendanceSettings.wfhDaysPerQuarter) and decided by the leave
+/// rule (resolveDecisionRight), like a regularisation. A request never spans two quarters.
+/// `days` is the WORKING days in the span (weekends and the person's holidays skipped), computed
+/// server-side; `dayKeys` lists them, so the quota and the calendars never re-derive them.
+model WorkFromHomeRequest {
+  id                     String             @id @default(uuid())
+  userId                 String
+  user                   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startDate              DateTime           @db.Date
+  endDate                DateTime           @db.Date
+  days                   Int
+  /// JSON array of YYYY-MM-DD working days the request covers.
+  dayKeys                Json
+  /// "2026-Q4": the quarter the days count against.
+  quarter                String             @db.VarChar(7)
+  reason                 String?            @db.Text
+  status                 LeaveRequestStatus @default(PENDING)
+  /// Past the quota when made (ALLOW_FLAGGED rule, or an import). Shown to the approver.
+  overQuota              Boolean            @default(false)
+  source                 WfhRequestSource   @default(WEB)
+  /// IMPORT: `IMPORT:<user>:<date>` so the same file twice records nothing new.
+  dedupeKey              String?            @unique @db.VarChar(191)
+  /// Plain ids, like LeaveRequest.approverId.
+  approverId             String?            @db.VarChar(64)
+  decidedById            String?            @db.VarChar(64)
+  onBehalfOfId           String?            @db.VarChar(64)
+  decidedAt              DateTime?
+  decisionNote           String?            @db.Text
+  overriddenBySuperAdmin Boolean            @default(false)
+  cancelledAt            DateTime?
+  cancelledById          String?            @db.VarChar(64)
+  cancelReason           String?            @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, quarter, status])
+  @@index([userId, startDate])
+  @@index([approverId, status])
+  @@index([status, startDate, endDate])
 }
 
 /// 7.0.0 shifts. A named working window. endMinute <= startMinute means it crosses midnight, and

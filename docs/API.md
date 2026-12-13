@@ -1987,6 +1987,22 @@ The whole `/email-templates` router is `requireAuth` + `requireSuperAdmin`, thes
   went; `totals` is computed independently of the reconciliation for the same reason. Editor test
   sends (`<key>.test`) are counted into `test` so they can be told apart from real traffic.
 
+- `GET /email-templates/analytics/templates?from=&to=` *(`YYYY-MM-DD`, both optional and inclusive,
+  on the platform calendar)* — the same `perTemplate[]` / `unmapped[]` / `totals` reconciliation as
+  above, restricted to a date range; echoes the resolved `from`/`to` (null = unbounded). `today` and
+  `yesterday` on each row stay the real today and yesterday whatever the range — they are the trend
+  column, not part of the window — and a template whose only traffic is today still gets its trend
+  when the range ends earlier. 400 for a date that is not a real calendar day or `from` after `to`.
+  Backs the date-range picker on the Analytics tab's per-template table.
+
+- `GET /email-templates/analytics/hourly?date=` *(`YYYY-MM-DD`, required)* — one platform-calendar
+  day hour by hour: `date`, `totals`, 24 zero-filled `hours[]` (`{ hour, sent, failed, queued,
+  total }`) and `templates[]`, busiest first, each with `total`/`sent`/`failed`/`queued`/`test` plus
+  24-entry `hours[]` and `failedHours[]`. Hours use the same platform-offset conversion as the daily
+  series, so they add up to the daily bar that was clicked. Shared categories are attributed to both
+  cards and flagged `shared` exactly as in `perTemplate`; a log value that maps to no card is listed
+  under its raw value with `mapped: false`. The drill-in behind a bar on the daily chart.
+
 - `GET /email-templates/analytics/failures?days=` *(1–365, default 30)* — `FAILED` rows grouped by
   **reason**. Returns `windowDays`, `since`, `totalFailures`, `sampledFailures` and `reasons[]`:
   `id`, the normalised `reason`, one verbatim `sample`, `count`, `firstSeen`/`lastSeen`,
@@ -3520,6 +3536,116 @@ figures null below `minGroupSize`. There is no per-person overtime list.
   accrual run skips out-of-scope people.
 - Holiday calendar precedence everywhere holidays are read: the person's own `holidayCalendarId`, then a scoped
   calendar matching them (a site match first), then the default.
+
+#### Gender-restricted leave types (7.6)
+
+- `PATCH /api/users/:id` accepts `gender` (`FEMALE | MALE | OTHER | null`; null = not recorded). The user CSV has a
+  `Gender` column (aliases `Sex`; values also `F`, `M`, `Woman`, `Man`). Gender is omitted from every user read by
+  default (like `dateOfBirth`): only `GET /api/users/paged`, `GET /api/users/export.csv` and the PATCH response carry
+  it, all behind `USERS_MANAGE`.
+- Leave types accept `scopeGenders` (array of the same values; empty or null = everyone) and return it as an array.
+  Maternity is `["FEMALE"]`, paternity `["MALE"]`. It is a third scope axis: someone whose gender is not recorded is
+  out of scope, so lists, balances, apply/preview (`422 LEAVE_TYPE_OUT_OF_SCOPE`), accrual and the liability report
+  leave the type out for them. Holiday calendars have no gender axis. The policy export/import carries the field.
+- Leave types also accept `grantedPerEvent` (boolean, default false) for maternity, paternity or bereavement leave:
+  the lapse forecast, the liability report, the at-risk list and the lapse reminders leave such a type out (it is not
+  an annual allowance). Balances, apply and accrual are unchanged.
+
+#### Work from home (7.6, `/api/attendance/wfh`)
+
+Needs attendance on, `wfhEnabled` and the plan's `hrPoliciesEnabled` (403 otherwise). Quota per quarter
+(`wfhDaysPerQuarter`) for the work modes in `wfhWorkModes`; working days only; no overlap with leave or another
+request.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /me` | anyone | The caller's quarter: quota, used, remaining, eligibility, their requests. |
+| `POST /me` | anyone | `{ startDate, endDate, reason? }` → a request (PENDING, or APPROVED when approval is off). Over quota: refused, or flagged with `wfhOverQuotaRule: ALLOW_FLAGGED`. |
+| `POST /me/:id/cancel` | the requester | A pending request, or an approved one that has not started (else `409 WFH_NOT_CANCELLABLE`). |
+| `GET /inbox` | approvers | Pending requests the caller may decide. |
+| `POST /inbox/:id/decision` | approvers | `{ decision: APPROVE \| REJECT, note? }` (a rejection needs a note). |
+| `GET /requests?quarter=&userId=` | ADMIN, SUPER_ADMIN | The quarter's open (PENDING or APPROVED) requests with ids and reasons, so one can be cancelled. |
+| `POST /:id/admin-cancel` | ADMIN, SUPER_ADMIN | `{ reason }` (3–500 chars) → `CANCELLED`; a PENDING or APPROVED request only (409 otherwise); emails the person (`hr.wfh_cancelled`). |
+| `GET /team?from=&to=` | managers and up | Days people work from home in their scope (status only, no reason); at most 93 days. |
+| `GET /report?quarter=` | ADMIN, SUPER_ADMIN | Per person: approved, pending, remaining, over quota. |
+
+#### Import & export (7.6, `/api/attendance/transfer`)
+
+SUPER_ADMIN only (403 otherwise). Datasets: `policy` (JSON, format `timesphere-hr-policy`), `holidays`,
+`leave-balances`, `leave-records`, `wfh`, `optional-holidays` (CSV) and `attendance` (export only). Columns and rules:
+`apps/api/src/services/data-transfer.service.ts`.
+
+| Route | What |
+| --- | --- |
+| `GET /:dataset/export?from=&to=` | A CSV (or the policy JSON) download. `from`/`to` apply to the ranged datasets (at most 400 days). |
+| `POST /:dataset/preview` | `{ content }` → a dry run: `{ dataset, dryRun: true, rows: [{ line, subject, action, detail, errors }], counts, notes }`. Writes nothing. |
+| `POST /:dataset/apply` | The same checks, then the writes. Audited `hr.transfer_imported` with counts only. |
+| `POST /policy/ai-draft` | Draft the policy file from a policy document with the workspace AI. See below. |
+
+`POST /api/attendance/transfer/policy/ai-draft` (HR policies, item 7) — multipart: `file` (PDF, DOCX, TXT or MD, at
+most 15 MB) and `mode` (`quick` or `careful`; anything else is `422`). It **writes nothing**: apply the draft later
+with `POST /policy/preview` and `POST /policy/apply`. Gates, in order: super admin; the plan's `attendanceEnabled`,
+`leaveManagementEnabled` and `hrPoliciesEnabled` (403); the workspace AI master switch, the plan's AI budget and a
+configured provider (403 / 402 / 503). These gates run **before** the upload is read, so a refused workspace never
+has its file buffered; the mode is checked after. AI rate limit: 20 requests a minute per user. The form takes one
+file and at most four small fields; more, or a field over 1 KB, is `422` (a file over 15 MB is `413`). A client that
+disconnects stops the reading before the next AI call (`499`, nothing audited).
+
+- PDF and DOCX files are read in a separate worker thread with a capped heap and a 20-second deadline; a PDF is read
+  for at most 300 pages. A DOCX whose zip declares an entry over 20 MB, over 50 MB in all, or compression over 100:1
+  is refused before anything is decompressed. Either case, or a worker that runs out of memory, is `422` "This file
+  could not be read: it is too large or too complex to process. …"; a corrupt or password-protected file is `422`
+  "Could not read that file — it may be corrupted or password-protected." Requirements Studio's document import
+  shares this extractor and these answers.
+- A file with no readable text (a scanned PDF) is `422` "This file has no readable text (it may be a scanned image).
+  Upload a text-based PDF or a Word file." Text up to 24,000 characters is read once; longer text is split on
+  paragraphs into at most 4 readings, and beyond that the upload is `422` "This document is too long to read in one
+  go. …". `502` when no reading could be parsed.
+- The AI output is untrusted: only the policy keys listed in `hr-policy-ai-draft-prompt.ts` are kept, values are
+  checked with the policy import's own schemas (numbers clamped to their ranges, codes upper-cased), lists are capped
+  (50 leave types, 20 calendars, 200 holidays each). Every value's source sentence is matched against the document.
+  A holiday is kept only when its sentence is in the document and states its day and month; otherwise it is listed
+  as `"<name>: date not stated"` in `notFound`.
+- Each source has a `status`. `confirmed`: the sentence is in the document (at least 20 characters, and 12 in each
+  piece between ellipses) and states the value itself — the number as digits or a word up to thirty-one, the office
+  start time, the leave year's month, the type's name, the holiday's date. `inferred`: the sentence is in the
+  document but the value is a reading of it — a yes/no rule, a choice from a list, a figure the sentence does not
+  write, or a field that borrows its leave type's general sentence. `unconfirmed`: no sentence, or one not in the
+  document. `confirmed: boolean` stays for older clients (true only for `"confirmed"`). Inferred and unconfirmed
+  values each add a warning, in both modes.
+- **Defaults for new leave types only.** The model never fills `colour`, `enabled` or `sortOrder`. For a code this
+  workspace does not have yet the server adds `colour: "primary"`, `enabled: true` and `sortOrder` after the existing
+  types (highest + 10, + 20, …), with a warning naming the new codes. For a code that already exists the three keys
+  are left out, and an absent key leaves the stored value unchanged on apply, so the draft never recolours, switches
+  on or reorders an existing type. `draft` and `preview` already include this; clients need not fill them.
+- Response:
+
+```ts
+{
+  mode: "quick" | "careful";
+  draft: {                                  // the policy file, ready for /policy/preview
+    format: "timesphere-hr-policy"; version: 1;
+    leaveTypes: Array<{ code: string; [field: string]: unknown }>;
+    holidayCalendars: Array<{ name: string; maxOptionalPerYear?: number | null;
+                              holidays: Array<{ date: string; name: string; isOptional: boolean }> }>;
+    attendanceSettings: Record<string, unknown>;
+    leaveSettings: Record<string, unknown>;
+  };
+  // One per value in the draft. Paths: leaveTypes[CL].annualQuota, holidayCalendars[Holidays 2026].holidays[2026-01-26],
+  // holidayCalendars[Holidays 2026].maxOptionalPerYear, attendanceSettings.<key>, leaveSettings.<key>.
+  sources: Array<{ path: string; quote: string | null; status: "confirmed" | "inferred" | "unconfirmed"; confirmed: boolean }>;
+  notFound: string[];
+  conflicts: Array<{ path: string; values: Array<{ value: unknown; quote: string | null }> }>; // parts disagreeing
+  warnings: string[];
+  preview: { dataset: "policy"; dryRun: true; rows: [...]; counts: {...}; notes: string[] }; // the policy dry run of draft
+  chunks: number;                           // readings taken, 1-4
+  truncated: false;
+}
+```
+
+The file and its text are never stored. Audited `attendance.policy_ai_drafted` with `{ mode, fileType, bytes, chunks,
+counts }` only (no text, no file name; the counts include `unconfirmed`, `inferred` and `newLeaveTypes`); the AI
+usage log records token counts without the prompt or the answer.
 
 #### Sandwich rule (7.0.0)
 

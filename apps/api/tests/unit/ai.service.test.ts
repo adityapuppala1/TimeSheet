@@ -247,6 +247,39 @@ describe("classifyTicket", () => {
     expect(CLASSIFY_PARAMS.typeNames).toContain(result.type);
   });
 
+  it("retries once in prose when Anthropic rejects the schema as too complex", async () => {
+    const client = createFakeTenantClient();
+    vi.mocked(client.globalAISettings.upsert).mockResolvedValue(fakeGlobalAiSettings() as never);
+    vi.mocked(client.aIUsageLog.aggregate).mockResolvedValue({ _sum: { costUsdEstimate: 0 } } as never);
+    mockAnthropicCreate.mockReset();
+    mockAnthropicCreate
+      .mockRejectedValueOnce(Object.assign(new Error("400 Schemas contains too many parameters with union types (limit: 16)"), { status: 400 }))
+      .mockResolvedValueOnce({
+        content: [{ type: "text", text: JSON.stringify({ type: "BUG", priority: "LOW", moduleName: "NONE", confidence: 0.5, reasoning: "ok" }) }],
+        usage: { input_tokens: 10, output_tokens: 5 }
+      });
+
+    const result = await runInTenant(client, () => classifyTicket(CLASSIFY_PARAMS));
+
+    expect(result.type).toBe("BUG");
+    expect(mockAnthropicCreate).toHaveBeenCalledTimes(2);
+    expect(mockAnthropicCreate.mock.calls[0][0]).toHaveProperty("output_config");
+    const retry = mockAnthropicCreate.mock.calls[1][0];
+    expect(retry).not.toHaveProperty("output_config");
+    expect(JSON.stringify(retry.messages)).toContain("Respond with ONLY your actual answer");
+  });
+
+  it("does not retry a 400 that is not about the schema", async () => {
+    const client = createFakeTenantClient();
+    vi.mocked(client.globalAISettings.upsert).mockResolvedValue(fakeGlobalAiSettings() as never);
+    vi.mocked(client.aIUsageLog.aggregate).mockResolvedValue({ _sum: { costUsdEstimate: 0 } } as never);
+    mockAnthropicCreate.mockReset();
+    mockAnthropicCreate.mockRejectedValueOnce(Object.assign(new Error("400 max_tokens is too large"), { status: 400 }));
+
+    await expect(runInTenant(client, () => classifyTicket(CLASSIFY_PARAMS))).rejects.toBeTruthy();
+    expect(mockAnthropicCreate).toHaveBeenCalledTimes(1);
+  });
+
   it("accepts a valid type regardless of the casing the model returned it in", async () => {
     const client = createFakeTenantClient();
     vi.mocked(client.globalAISettings.upsert).mockResolvedValue(fakeGlobalAiSettings() as never);

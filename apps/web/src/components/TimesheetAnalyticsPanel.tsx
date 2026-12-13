@@ -21,7 +21,8 @@
  */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip as RTooltip } from "recharts";
+import { RankedBars } from "./RankedBars";
+import { topNWithOther } from "../lib/ranked-bars";
 import { Activity, Clock, Gauge, HelpCircle } from "lucide-react";
 
 import { InactivePeopleNote } from "./InactivePeopleNote";
@@ -34,25 +35,6 @@ import { localDateKey } from "../lib/local-day";
 import { loggedHoursCaption } from "../lib/logged-hours";
 import { cn } from "../lib/utils";
 import { EmptyState } from "./ui/empty-state";
-
-const SERIES_COLORS = [
-  "hsl(var(--primary))",
-  "hsl(var(--accent))",
-  "hsl(var(--success))",
-  "hsl(var(--warning))",
-  "hsl(var(--info))",
-  "hsl(var(--destructive))",
-  "hsl(var(--muted-foreground))"
-];
-
-const TOOLTIP_STYLE = {
-  contentStyle: {
-    background: "hsl(var(--popover))",
-    border: "1px solid hsl(var(--border))",
-    borderRadius: "0.5rem",
-    fontSize: "0.8rem"
-  }
-} as const;
 
 /** First and last day of the current month, which is the window people mean by "this month". */
 function defaultRange(): { from: string; to: string } {
@@ -140,6 +122,9 @@ function AnalyticsBody({ data }: { data: TimesheetAnalytics }) {
   const mix = data.activityMix;
   const latency = data.approvalLatency;
   const excluded = data.totals.excluded;
+  // Sorted bars (top 8 + Other) instead of a donut: slices cannot be compared by length, and with
+  // more than a handful of activities the legend ran longer than the chart.
+  const mixRank = topNWithOther(mix.map((row) => ({ label: row.activity, value: row.hours })), 8, "activity", "activities");
   const mixSummary =
     "Logged hours by activity: " +
     mix.map((row) => row.activity + " " + formatHours(row.hours) + " (" + formatPercent(row.sharePct, 1) + ")").join(", ") +
@@ -290,20 +275,15 @@ function AnalyticsBody({ data }: { data: TimesheetAnalytics }) {
         {mix.length === 0 ? (
           <EmptyState compact title="No logged hours in this range" />
         ) : (
-          <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
-            <div className="h-56" role="img" aria-label={mixSummary}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart accessibilityLayer>
-                  <Pie data={mix} dataKey="hours" nameKey="activity" innerRadius="45%" outerRadius="80%" paddingAngle={2}>
-                    {mix.map((row, i) => (
-                      <Cell key={row.activity} fill={SERIES_COLORS[i % SERIES_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <RTooltip {...TOOLTIP_STYLE} formatter={(v: number, name: string) => [formatHours(v), name]} />
-                  <Legend formatter={(value: string) => <span className="text-xs">{value}</span>} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
+          <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+            <RankedBars
+              bars={mixRank.bars}
+              ariaLabel={mixSummary}
+              formatValue={formatHours}
+              labelHeading="Activity"
+              valueHeading="Hours"
+              extra={(item) => (mixRank.total > 0 ? formatPercent((item.value / mixRank.total) * 100, 1) : undefined)}
+            />
 
             <div className="max-w-full overflow-x-auto rounded-lg border border-border">
               <table className="w-full text-sm">
@@ -316,11 +296,10 @@ function AnalyticsBody({ data }: { data: TimesheetAnalytics }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {mix.map((row, i) => (
+                  {mix.map((row) => (
                     <tr key={row.activity} className="border-b border-border last:border-0">
                       <td className="px-3 py-2">
                         <span className="flex items-center gap-2">
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: SERIES_COLORS[i % SERIES_COLORS.length] }} aria-hidden />
                           <span className="font-medium">{row.activity}</span>
                         </span>
                       </td>

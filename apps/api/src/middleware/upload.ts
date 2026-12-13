@@ -111,7 +111,9 @@ const allowedImportExtensions = new Set([".pdf", ".docx", ".txt", ".md"]);
  */
 export const requirementsImportUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  // One file and almost nothing else: Requirements Studio sends only `file`, the policy AI draft
+  // `file` + `mode`. The field caps stop a body of thousands of tiny or huge text fields being parsed.
+  limits: { fileSize: 15 * 1024 * 1024, files: 1, fields: 4, fieldSize: 1024, parts: 5 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (!allowedImportExtensions.has(ext)) {
@@ -167,6 +169,9 @@ export const faceCaptureUpload = multer({
   }
 });
 
+/** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */
+const multerStatus = (e: multer.MulterError) => (e.code === "LIMIT_FILE_SIZE" ? 413 : 422);
+
 /**
  * Wraps a multer middleware so the tenant AsyncLocalStorage context survives it.
  *
@@ -191,7 +196,10 @@ export const faceCaptureUpload = multer({
 export function preserveTenantContext(handler: RequestHandler): RequestHandler {
   return (req, res, next) => {
     const store = tenantContext.getStore();
-    handler(req, res, (err?: unknown) => {
+    handler(req, res, (raw?: unknown) => {
+      // A multer limit (file too large, too many fields) is the client's mistake: 413/422 with
+      // multer's own plain message, not a 500 with a stack trace in the log.
+      const err = raw instanceof multer.MulterError ? new AppError(multerStatus(raw), raw.message) : raw;
       // No store to begin with (a route mounted before tenant resolution, e.g. the SCIM/webhook
       // surfaces) — nothing to restore, behave exactly as before.
       if (!store) return next(err as Error | undefined);

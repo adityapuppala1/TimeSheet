@@ -14,7 +14,6 @@
  * field in the body is refused by the strict schema.
  */
 import { Router } from "express";
-import { scopeColumns } from "../utils/scope-columns.js";
 import { assertKnownScopeSites } from "../services/policy-scope-sites.service.js";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
@@ -27,6 +26,9 @@ import { getLeavePunchOverlap } from "../services/attendance-leave-guards.servic
 import { processUpload } from "../services/attachment-storage.service.js";
 import { deleteStoredLeaveUpload } from "../services/leave-upload-cleanup.service.js";
 import { getAttendanceEntitlements, getAttendanceSettings, isoDate } from "../services/attendance-settings.service.js";
+import { LEAVE_YEAR_LOCKED_MESSAGE, leaveYearLocked, publicLeaveSettings, saveLeaveSettings } from "../services/settings-save.service.js";
+
+export { LEAVE_YEAR_LOCKED_MESSAGE };
 import { spanDays } from "../services/attendance-team.service.js";
 import { attendanceOrLeaveOn, expectedHoursFor } from "../services/leave-capacity.service.js";
 import {
@@ -45,9 +47,10 @@ import {
   getMyRequest,
   getInboxRequest,
   isLeaveOn,
-  lapseLeadProblem,
   leaveSettingsBody,
+  assertTypeHrRuleAllowed,
   leaveTypeBody,
+  leaveTypeColumns,
   listInbox,
   listLeaveTypes,
   listMyRequests,
@@ -379,57 +382,9 @@ admin.get("/settings", async (_req, res) => {
 
 admin.put("/settings", validate(z.object({ body: leaveSettingsBody })), async (req, res) => {
   await assertLeaveEntitled();
-  const body = leaveSettingsBody.parse(req.body);
-  if (body.leaveEnabled === true && (await prisma.leaveType.count({ where: { enabled: true } })) === 0) {
-    throw new AppError(409, "Enable at least one leave type before switching leave on.");
-  }
-  await assertLeaveYearChangeAllowed(body.leaveYearStartMonth);
-  const leadProblem = lapseLeadProblem({ ...publicLeaveSettings(await getAttendanceSettings()), ...body });
-  if (leadProblem) throw new AppError(422, leadProblem);
-  const updated = await prisma.globalAttendanceSettings.upsert({
-    where: { id: "global" },
-    update: { ...body, updatedById: req.user!.id },
-    create: { id: "global", ...body, updatedById: req.user!.id }
-  });
-  await audit(req.user!.id, "leave.settings_updated", "GlobalAttendanceSettings", "global", body);
-  res.json(publicLeaveSettings(updated));
+  res.json(await saveLeaveSettings(req.user!.id, leaveSettingsBody.parse(req.body)));
 });
 
-/** The leave settings the admin screen edits (7.x adds the liability report and its notice lead times). */
-function publicLeaveSettings(s: Awaited<ReturnType<typeof getAttendanceSettings>>) {
-  return {
-    leaveEnabled: s.leaveEnabled,
-    leaveYearStartMonth: s.leaveYearStartMonth,
-    trustExternalApprovals: s.trustExternalApprovals,
-    leaveApprovalFallback: s.leaveApprovalFallback,
-    leaveLiabilityEnabled: Boolean(s.leaveLiabilityEnabled),
-    leaveLapseNoticeFirstDays: s.leaveLapseNoticeFirstDays ?? 60,
-    leaveLapseNoticeSecondDays: s.leaveLapseNoticeSecondDays === undefined ? 30 : s.leaveLapseNoticeSecondDays
-  };
-}
-
-export const LEAVE_YEAR_LOCKED_MESSAGE =
-  "The leave year start month can't be changed once leave has been requested or balances posted: every balance and request is filed under its leave year, and moving the boundary would re-file them. Keep the current start month.";
-
-/**
- * Every ledger row and request carries a leaveYear computed from the start month at the time. A new
- * start month would silently re-slice years that already hold balances, so it may only change while
- * there is no leave data at all.
- */
-async function assertLeaveYearChangeAllowed(next: number | undefined): Promise<void> {
-  if (next === undefined) return;
-  const current = (await getAttendanceSettings()).leaveYearStartMonth ?? 1;
-  if (next === current) return;
-  if (await leaveYearLocked()) throw new AppError(409, LEAVE_YEAR_LOCKED_MESSAGE, { code: "LEAVE_YEAR_LOCKED" });
-}
-
-async function leaveYearLocked(): Promise<boolean> {
-  const [ledger, request] = await Promise.all([
-    prisma.leaveBalanceLedger.findFirst({ select: { id: true } }),
-    prisma.leaveRequest.findFirst({ select: { id: true } })
-  ]);
-  return Boolean(ledger || request);
-}
 
 admin.get("/comp-off", async (_req, res) => {
   const [settings, entitlements] = await Promise.all([getAttendanceSettings(), getAttendanceEntitlements()]);
@@ -468,9 +423,10 @@ function isUniqueViolation(error: unknown): boolean {
 admin.post("/types", validate(z.object({ body: leaveTypeBody })), async (req, res) => {
   await assertLeaveEntitled();
   const body = leaveTypeBody.parse(req.body);
+  await assertTypeHrRuleAllowed(body);
   await assertKnownScopeSites(body.scopeSiteIds);
   try {
-    const created = await prisma.leaveType.create({ data: scopeColumns(body) });
+    const created = await prisma.leaveType.create({ data: leaveTypeColumns(body) });
     await audit(req.user!.id, "leave.type_created", "LeaveType", created.id, body);
     res.status(201).json(publicLeaveType(created));
   } catch (error) {
@@ -483,12 +439,13 @@ admin.post("/types", validate(z.object({ body: leaveTypeBody })), async (req, re
 admin.put("/types/:id", validate(z.object({ body: leaveTypeBody.partial() })), async (req, res) => {
   await assertLeaveEntitled();
   const body = leaveTypeBody.partial().parse(req.body);
+  await assertTypeHrRuleAllowed(body);
   const id = String(req.params.id);
   const existing = await prisma.leaveType.findUnique({ where: { id }, select: { id: true } });
   if (!existing) throw new AppError(404, "Leave type not found");
   await assertKnownScopeSites(body.scopeSiteIds);
   try {
-    const updated = await prisma.leaveType.update({ where: { id }, data: scopeColumns(body) });
+    const updated = await prisma.leaveType.update({ where: { id }, data: leaveTypeColumns(body) });
     await audit(req.user!.id, "leave.type_updated", "LeaveType", id, body);
     res.json(publicLeaveType(updated));
   } catch (error) {

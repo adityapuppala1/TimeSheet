@@ -39,6 +39,7 @@ import { EmptyState } from "../ui/empty-state";
 import { Skeleton } from "../ui/skeleton";
 import { CardError, PersonAvatar, Segmented, SectionCard, todayKey } from "./attendance-ui";
 import { CelebrationsStrip } from "./Celebrations";
+import { useWfhTeam } from "./WorkFromHome";
 
 type Span = "week" | "month";
 
@@ -122,6 +123,7 @@ export function TeamAttendanceCalendar({ lateness, filters }: Readonly<{ latenes
   const resetKey = JSON.stringify([from, to, filterParams, listParams, pageSize]);
   useEffect(() => setPage(1), [resetKey]);
 
+  const wfh = useWfhTeam(from, to);
   const leave = useQuery({ queryKey: ["leave", "team", from, to], queryFn: () => leaveApi.team(from, to) });
   // Coverage warning (off by default): days where a department / team has too many people off. Scope is the server's.
   const coverage = useQuery({ queryKey: ["leave", "team-coverage", from, to], queryFn: () => leaveApi.teamCoverage(from, to), retry: false, staleTime: 60_000 });
@@ -349,7 +351,7 @@ export function TeamAttendanceCalendar({ lateness, filters }: Readonly<{ latenes
                         </th>
                         {days.map((d, i) => (
                           <td key={d} className={cn("h-10 border-l border-border/40 p-0.5", isWeekend(d) && "bg-muted/40", loads[i].busy && "busy-hatch")}>
-                            <DayCell cell={row[i]} compact={compact} title={cellTitle(p.name, d, row[i], leaveNameOf(p.id, d))} />
+                            <DayCell cell={row[i]} compact={compact} wfh={wfh.get(`${p.id}|${d}`)} title={cellTitle(p.name, d, row[i], leaveNameOf(p.id, d))} />
                           </td>
                         ))}
                         <td className="sticky right-0 z-10 bg-card px-2 text-center font-semibold tabular-nums" title={r.pct == null ? "No working day has elapsed yet" : `${r.present} of ${r.elapsed} working days`}>
@@ -420,6 +422,9 @@ export function TeamAttendanceCalendar({ lateness, filters }: Readonly<{ latenes
               {KIND[k].label}
             </li>
           ))}
+          {wfh.size > 0 && (
+            <li className="flex items-center gap-1.5"><span className="rounded bg-info px-1 text-[9px] font-bold text-info-foreground" aria-hidden="true">WFH</span>Working from home (faint: pending)</li>
+          )}
           <li className="flex items-center gap-1.5"><span className="busy-hatch inline-block h-5 w-6 rounded border border-border" aria-hidden="true" />Busy day, a quarter or more of the team off</li>
           {coverage.data?.enabled && (
             <li className="flex items-center gap-1.5">
@@ -465,18 +470,40 @@ function cellText(cell: Cell, compact: boolean): string {
   return letter;
 }
 
-function DayCell({ cell, compact, title }: Readonly<{ cell: Cell; compact: boolean; title: string }>) {
+/** A small "WFH" corner marker, distinct from leave. Pending days read fainter. */
+function WfhMark({ status }: Readonly<{ status: string }>) {
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="wfh-mark"
+      className={cn("pointer-events-none absolute right-0 top-0 rounded-bl bg-info px-0.5 text-[8px] font-bold leading-3 text-info-foreground", status !== "APPROVED" && "opacity-60")}
+    >
+      WFH
+    </span>
+  );
+}
+
+function DayCell({ cell, compact, title, wfh }: Readonly<{ cell: Cell; compact: boolean; title: string; wfh?: string }>) {
   const m = KIND[cell.kind];
-  if (!m.status) return <span className="block h-8" title={cell.kind === "UNKNOWN" ? undefined : title} />;
+  const wfhSuffix = wfh === "APPROVED" ? "" : " (pending approval)";
+  const fullTitle = wfh ? `${title}. Working from home${wfhSuffix}.` : title;
+  if (!m.status) {
+    return (
+      <span className="relative block h-8" title={cell.kind === "UNKNOWN" && !wfh ? undefined : fullTitle}>
+        {wfh && <WfhMark status={wfh} />}
+      </span>
+    );
+  }
   const text = cellText(cell, compact);
   return (
     <span
       role="img"
-      aria-label={title}
-      title={title}
-      className={cn("status-cell flex h-8 items-center justify-center rounded text-[10px] font-bold", STATUS_META[m.status].className, m.dashed && "border-dashed", cell.kind === "WEEKEND" && "opacity-60")}
+      aria-label={fullTitle}
+      title={fullTitle}
+      className={cn("status-cell relative flex h-8 items-center justify-center rounded text-[10px] font-bold", STATUS_META[m.status].className, m.dashed && "border-dashed", cell.kind === "WEEKEND" && "opacity-60")}
     >
       {text}
+      {wfh && <WfhMark status={wfh} />}
     </span>
   );
 }

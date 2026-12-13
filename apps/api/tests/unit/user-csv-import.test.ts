@@ -38,6 +38,16 @@ const csv = await import("../../src/services/user-csv.service.js");
 const { userRouter } = await import("../../src/controllers/user.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 
+/** The users router behind a tenant context, for supertest. One copy for every describe below. */
+function usersApp(client: Parameters<typeof runInTenant>[0]) {
+  const server = express();
+  server.use(express.json());
+  server.use((req, res, next) => runInTenant(client, async () => next(), "org-1").catch(next));
+  server.use("/api/users", userRouter);
+  server.use(errorHandler);
+  return request(server);
+}
+
 const ctx = (actorRole: string) => ({ actorRole, today: "2026-12-10" });
 const valid = { name: "Rahul Verma", email: "rahul@x.io", role: "EMPLOYEE" };
 
@@ -93,6 +103,19 @@ describe("one row", () => {
     });
   });
 
+  it("reads gender in the spellings HR files use, and refuses anything else (7.6)", () => {
+    const one = (value: string) => csv.checkUserCsvRow({ Name: "Asha", Email: "a@x.io", Role: "employee", Gender: value }, ctx("ADMIN"));
+    expect(one("F").errors).toEqual([]);
+    expect(one("F").row?.gender).toBe("FEMALE");
+    expect(one("female").row?.gender).toBe("FEMALE");
+    expect(one("Male").row?.gender).toBe("MALE");
+    expect(one("m").row?.gender).toBe("MALE");
+    expect(one("Other").row?.gender).toBe("OTHER");
+    expect(csv.checkUserCsvRow({ Name: "Asha", Email: "a@x.io", Role: "employee", Sex: "M" }, ctx("ADMIN")).row?.gender).toBe("MALE");
+    expect(one("unknown").errors.join(" ")).toMatch(/Unknown gender/);
+    expect(csv.profileData({ name: "A", email: "a@x.io", role: "EMPLOYEE", gender: "FEMALE" }, undefined)).toEqual({ gender: "FEMALE" });
+  });
+
   it("refuses dates that are not real or not YYYY-MM-DD, and a birthday in the future", () => {
     for (const joinDate of ["2026-02-30", "10/12/2021", "2021-13-01", "1899-12-31"]) {
       const check = csv.checkUserCsvRow({ ...valid, joinDate }, ctx("SUPER_ADMIN"));
@@ -142,6 +165,7 @@ describe("export → import", () => {
     employmentType: "FULL_TIME",
     siteName: "HQ",
     joinDate: new Date("2016-12-11T00:00:00Z"),
+    gender: "FEMALE",
     dateOfBirth: new Date("1985-12-29T00:00:00Z"),
     githubUsername: "asharao",
     faceVerificationRequired: false,
@@ -158,11 +182,17 @@ describe("export → import", () => {
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
       if (quoted) {
-        if (ch === '"' && line[i + 1] === '"') (cur += '"'), i++;
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        }
         else if (ch === '"') quoted = false;
         else cur += ch;
       } else if (ch === '"') quoted = true;
-      else if (ch === ",") out.push(cur), (cur = "");
+      else if (ch === ",") {
+        out.push(cur);
+        cur = "";
+      }
       else cur += ch;
     }
     out.push(cur);
@@ -193,6 +223,7 @@ describe("export → import", () => {
       employmentType: "FULL_TIME",
       workSite: "HQ",
       joinDate: "2016-12-11",
+      gender: "FEMALE",
       dateOfBirth: "1985-12-29",
       githubUsername: "asharao",
       faceVerificationRequired: false
@@ -220,14 +251,7 @@ describe("POST /users/bulk", () => {
       fakeUser({ id: "dev", name: "Dev", email: "dev@x.io", roleName: "EMPLOYEE" })
     ]);
   });
-  const app = () => {
-    const server = express();
-    server.use(express.json());
-    server.use((req, res, next) => runInTenant(fake.client, async () => next(), "org-1").catch(next));
-    server.use("/api/users", userRouter);
-    server.use(errorHandler);
-    return request(server);
-  };
+  const app = () => usersApp(fake.client);
   const createData = () => fake.raw.user.create.mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data);
 
   it("creates a valid row with its new fields, fails a bad date on its own row, and audits once", async () => {
@@ -347,14 +371,7 @@ describe("PATCH /users/:id and POST /users: department, employee ID and phone", 
     // employeeCode "TAKEN" belongs to someone other than whoever is asked about.
     (fake.raw.user as Record<string, unknown>).findFirst = vi.fn(async ({ where }: { where: { employeeCode?: string } }) => (where.employeeCode === "TAKEN" ? { id: "other" } : null));
   });
-  const app = () => {
-    const server = express();
-    server.use(express.json());
-    server.use((req, res, next) => runInTenant(fake.client, async () => next(), "org-1").catch(next));
-    server.use("/api/users", userRouter);
-    server.use(errorHandler);
-    return request(server);
-  };
+  const app = () => usersApp(fake.client);
   const updateData = () => (fake.raw.user.update.mock.calls[0][0] as { data: Record<string, unknown> }).data;
 
   it("saves cleaned values and audits the update", async () => {

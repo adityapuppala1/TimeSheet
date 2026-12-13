@@ -20,6 +20,11 @@
  *
  * DAYS ONLY: the product stores no salary or daily rate, so no money value is produced.
  *
+ * EXIT ENCASHMENT (HR policies, reporting only): when the plan has hrPoliciesEnabled and the workspace
+ * sets exitEncashmentMaxDays, the leave types marked encashableOnExit show how many of today's
+ * available days would be paid out on leaving, capped per person (leave-calc.ts#encashableSplit).
+ * Nothing is paid or debited here; people with a last working day are listed as leavers.
+ *
  * The arithmetic lives in leave-forecast.ts (pure), built on the ledger/accrual/rollover primitives in
  * leave-calc.ts that the balance screen and the year-end run already use.
  */
@@ -33,7 +38,9 @@ import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
 import { groupOf, orgFactsOf, withTeamFilters, ORG_SELECT, type TeamFilters } from "./attendance-team-filters.service.js";
 import { loadHolidays, peopleWhere, teamScopeFor } from "./attendance-team.service.js";
-import { accrualJoinKey, inPolicyScope, leaveYearBounds, leaveYearOf, ledgerFactsOf, emptyBalanceFacts, addDaysKey } from "./leave-calc.js";
+import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
+import { requireTenantContext } from "../config/tenant-context.js";
+import { accrualJoinKey, encashableSplit, inPolicyScope, leaveYearBounds, leaveYearOf, ledgerFactsOf, emptyBalanceFacts, addDaysKey } from "./leave-calc.js";
 import {
   dayCount,
   daysUntil,
@@ -75,10 +82,20 @@ export const LIABILITY_NOTES = [
   "A forecast in days. The product stores no salary or daily rate, so no money value is shown.",
   "Carry-forward and lapse follow each leave type's carry-forward limit, the same rule the year-end run applies. Nothing here changes a balance.",
   "Carried-forward days have no expiry date inside the new leave year: the product has no such rule.",
-  "The product has no leave encashment, so no encashable figure is shown.",
+  "Exit encashment is not set up, so no encashable figure is shown.",
   "Pending requests are counted as taken; approved future leave is already off the balance.",
   "Totals count paid leave types only and are hidden for groups smaller than the workspace's minimum group size."
 ] as const;
+
+/** The notes for this configuration: with exit encashment set, its own note replaces "not set up". */
+export function liabilityNotesFor(cfg: Pick<LiabilityConfig, "encashCap">): readonly string[] {
+  if (cfg.encashCap == null) return LIABILITY_NOTES;
+  return LIABILITY_NOTES.map((n) =>
+    n.startsWith("Exit encashment")
+      ? `Encashable: on leaving, up to ${cfg.encashCap} days of the leave types marked encashable are paid out. The figure is today's available balance up to that cap, a forecast in days; nothing is paid or debited by this report.`
+      : n
+  );
+}
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -94,6 +111,10 @@ export interface LiabilityConfig {
   /** Notice lead times in days, largest first ([60, 30] by default). */
   leads: number[];
   minGroupSize: number;
+  /** Exit encashment cap in days, or null when it is not set up (or the plan lacks HR policies). */
+  encashCap?: number | null;
+  /** The plan includes HR policies: only then are last working days (leavers) shown. Set by loadConfig. */
+  hrPolicies?: boolean;
 }
 
 /** The settings as the report needs them, or null while the feature is off. Pure. */
@@ -102,13 +123,16 @@ export function liabilityConfigOf(s: Partial<Settings> | null | undefined): Liab
   return {
     startMonth: Number(s.leaveYearStartMonth ?? 1),
     leads: leadTimesOf(s.leaveLapseNoticeFirstDays ?? 60, s.leaveLapseNoticeSecondDays === undefined ? 30 : s.leaveLapseNoticeSecondDays),
-    minGroupSize: Math.max(3, Number(s.minGroupSize ?? 5))
+    minGroupSize: Math.max(3, Number(s.minGroupSize ?? 5)),
+    encashCap: s.exitEncashmentMaxDays == null ? null : Number(s.exitEncashmentMaxDays)
   };
 }
 
 async function loadConfig(): Promise<LiabilityConfig | null> {
   const cfg = liabilityConfigOf(await getAttendanceSettings());
   if (!cfg || !(await isLeaveOn())) return null;
+  cfg.hrPolicies = await isPlanningCapabilityAllowed(requireTenantContext().orgId, "hrPoliciesEnabled");
+  if (!cfg.hrPolicies) cfg.encashCap = null;
   return cfg;
 }
 
@@ -124,9 +148,12 @@ const PERSON_SELECT = {
   joinDate: true,
   employmentType: true,
   siteId: true,
+  // 7.6: gender-restricted types (maternity, paternity) are out of scope for everyone else.
+  gender: true,
   managerId: true,
   holidayCalendarId: true,
   department: true,
+  lastWorkingDate: true,
   manager: ORG_SELECT.manager,
   site: ORG_SELECT.site
 } as const;
@@ -139,9 +166,11 @@ export interface LiabilityPerson {
   joinDate?: Date | null;
   employmentType?: string | null;
   siteId?: string | null;
+  gender?: string | null;
   managerId?: string | null;
   holidayCalendarId?: string | null;
   department?: string | null;
+  lastWorkingDate?: Date | null;
   manager?: { id: string; name: string } | null;
   site?: { id: string; name: string } | null;
 }
@@ -151,6 +180,8 @@ export interface TypeForecastOut extends Omit<TypeForecast, "monthly"> {
   lastDayToStart: string | null;
   /** Comp-off credits of this type that expire on a date before or at the year end, if unused. */
   expiringCredits: Array<{ date: string; days: number }>;
+  /** Days paid out if the person left today (exit encashment); null when the type is not encashable or it is not set up. */
+  encashable: number | null;
   monthly?: TypeForecast["monthly"];
 }
 
@@ -168,9 +199,13 @@ export interface PersonForecast {
   totalLapse: number;
   /** Last day to start leave and use ALL the lapsing days of every type (each needs its own day). */
   lastDayToStart: string | null;
+  /** Total exit encashment in days (null when not set up). */
+  encashable: number | null;
+  /** The person's last working day (YYYY-MM-DD) when one is recorded. */
+  lastWorkingDate: string | null;
 }
 
-type TypeRow = { id: string; code: string; name: string; annualQuota: unknown; accrual: string; carryForwardMax: unknown; allowNegative: boolean; isPaid: boolean; scopeEmploymentTypes: unknown; scopeSiteIds: unknown };
+type TypeRow = { id: string; code: string; name: string; annualQuota: unknown; accrual: string; carryForwardMax: unknown; allowNegative: boolean; isPaid: boolean; encashableOnExit?: boolean; grantedPerEvent?: boolean; scopeEmploymentTypes: unknown; scopeSiteIds: unknown; scopeGenders?: unknown };
 
 function rulesOf(t: TypeRow): ForecastTypeRules {
   return {
@@ -213,7 +248,9 @@ export async function computeForecasts(
   const ids = people.map((p) => p.id);
   const years = [...new Set([...frames.values()].map((f) => f.leaveYear))];
   const [types, ledger, requests, credits, planning] = await Promise.all([
-    prisma.leaveType.findMany({ where: { enabled: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }) as Promise<TypeRow[]>,
+    // 7.6: per-event types (maternity, bereavement) are not an annual allowance: nothing of them
+    // "lapses" and they are no liability, so they never enter the forecast.
+    prisma.leaveType.findMany({ where: { enabled: true, grantedPerEvent: false }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }) as Promise<TypeRow[]>,
     prisma.leaveBalanceLedger.groupBy({ by: ["userId", "leaveTypeId", "leaveYear", "kind"], where: { userId: { in: ids }, leaveYear: { in: years } }, _sum: { delta: true } }),
     prisma.leaveRequest.findMany({
       where: { userId: { in: ids }, leaveYear: { in: years }, status: { in: ["PENDING", "APPROVED"] } },
@@ -248,7 +285,7 @@ export async function computeForecasts(
     const mine = requests.filter((r) => r.userId === p.id && r.leaveYear === f.leaveYear);
     const working = (d: string) => planning.workingDays.includes(new Date(`${d}T12:00:00Z`).getUTCDay()) && !holidayOf(p.holidayCalendarId ?? null, d, p.id);
     const typeRows: TypeForecastOut[] = types
-      .filter((t) => inPolicyScope(t as never, { employmentType: p.employmentType ?? null, siteId: p.siteId ?? null }))
+      .filter((t) => inPolicyScope(t, { employmentType: p.employmentType ?? null, siteId: p.siteId ?? null, gender: p.gender ?? null }))
       .map((t) => {
         const ofType = mine.filter((r) => r.leaveTypeId === t.id);
         const sum = (rows: typeof ofType) => rows.reduce((s, r) => s + Number(r.days), 0);
@@ -269,8 +306,14 @@ export async function computeForecasts(
           .map((c) => ({ date: toKey(c.expiresOn!), days: Number(c.days) }))
           .sort((a, b) => a.date.localeCompare(b.date));
         const { monthly, ...rest } = fc;
-        return { ...rest, ...(opts.monthly ? { monthly } : {}), lastDayToStart: lastDayToStart(fc.lapse, fc.yearEnd, working), expiringCredits: expiring };
+        return { ...rest, ...(opts.monthly ? { monthly } : {}), lastDayToStart: lastDayToStart(fc.lapse, fc.yearEnd, working), expiringCredits: expiring, encashable: null };
       });
+    const encashOn = cfg.encashCap != null;
+    if (encashOn) {
+      const encashTypes = new Set(types.filter((t) => t.encashableOnExit && t.isPaid !== false).map((t) => t.id));
+      const split = encashableSplit(typeRows.map((t) => ({ available: t.available, encashable: encashTypes.has(t.leaveTypeId) })), cfg.encashCap!);
+      typeRows.forEach((t, i) => (t.encashable = split[i]));
+    }
     const totalLapse = r2(typeRows.reduce((s, t) => s + t.lapse, 0));
     const facts0 = orgFactsOf(p);
     out.set(p.id, {
@@ -285,7 +328,9 @@ export async function computeForecasts(
       yearEnd: f.yearEnd,
       types: typeRows,
       totalLapse,
-      lastDayToStart: lastDayToStart(totalLapse, f.yearEnd, working)
+      lastDayToStart: lastDayToStart(totalLapse, f.yearEnd, working),
+      encashable: encashOn ? r2(typeRows.reduce((s, t) => s + (t.encashable ?? 0), 0)) : null,
+      lastWorkingDate: cfg.hrPolicies && p.lastWorkingDate ? toKey(p.lastWorkingDate) : null
     });
   }
   return out;
@@ -348,6 +393,10 @@ export interface LiabilityReport {
   notes: readonly string[];
   people: Array<Omit<PersonForecast, "types"> & { types: TypeForecastOut[] }>;
   atRisk: Array<{ userId: string; name: string; department: string | null; totalLapse: number; lastDayToStart: string | null; yearEnd: string; types: Array<{ code: string; name: string; lapse: number }> }>;
+  /** Exit encashment cap in days, or null when it is not set up. */
+  encashCap: number | null;
+  /** People with a last working day on or after 30 days ago, soonest first, with their encashable days. */
+  leavers: Array<{ userId: string; name: string; department: string | null; lastWorkingDate: string; encashable: number | null }>;
   totals: (LiabilityFigures & { suppressed: false }) | { suppressed: true };
   byType: TypeTotal[];
   byDepartment: GroupTotal[];
@@ -389,8 +438,10 @@ export async function getLiabilityReport(
     asOf: opts.asOf ?? null,
     minGroupSize: min,
     payrollMonthLocked: locked,
-    notes: LIABILITY_NOTES,
+    notes: liabilityNotesFor(cfg),
     people: forecasts,
+    encashCap: cfg.encashCap ?? null,
+    leavers: leaversOf(forecasts),
     atRisk: forecasts
       .filter((p) => p.totalLapse > 0)
       .sort((a, b) => b.totalLapse - a.totalLapse || a.name.localeCompare(b.name))
@@ -411,6 +462,14 @@ export async function getLiabilityReport(
   };
 }
 
+/** Recent and upcoming leavers (last working day within the past 30 days or later), soonest first. Pure. */
+export function leaversOf(people: readonly PersonForecast[]): LiabilityReport["leavers"] {
+  return people
+    .filter((p) => p.lastWorkingDate && p.lastWorkingDate >= addDaysKey(p.today, -30))
+    .sort((a, b) => a.lastWorkingDate!.localeCompare(b.lastWorkingDate!) || a.name.localeCompare(b.name))
+    .map((p) => ({ userId: p.userId, name: p.name, department: p.department, lastWorkingDate: p.lastWorkingDate!, encashable: p.encashable }));
+}
+
 /**
  * One person's forecast with the month-by-month table. The person themselves; a manager for a direct
  * report; an admin for anyone. Anyone else: 403, so guessing an id never answers a balance (IDOR).
@@ -424,7 +483,7 @@ export async function getPersonForecast(actor: { id: string; role: string }, tar
   const person = await prisma.user.findFirst({ where, select: PERSON_SELECT });
   if (!person) throw new AppError(403, "You can only see the leave forecast of people who report to you.");
   const fc = (await computeForecasts([person as LiabilityPerson], cfg, { now: opts.now, asOf: opts.asOf, monthly: true })).get(person.id)!;
-  return { enabled: true as const, notes: LIABILITY_NOTES, person: fc };
+  return { enabled: true as const, notes: liabilityNotesFor(cfg), person: fc };
 }
 
 /* ------------------------------------------------------------------ *
@@ -439,16 +498,22 @@ const CSV_HEAD = [
   "Employee", "Department", "Manager", "Location", "Leave type", "Paid", "Leave year", "As of", "Year end",
   "Opening (carried in)", "Accrued to date", "Taken", "Scheduled (approved, future)", "Adjusted", "Pending", "Balance", "Available",
   "Projected accrual", "Projected year-end", "Carry-forward rule", "Will carry forward", "Will lapse", "Last day to start leave",
-  "Comp-off credits expiring", "Carried days expire", "Encashable"
+  "Comp-off credits expiring", "Carried days expire", "Encashable", "Last working day"
 ];
+
+function encashText(t: TypeForecastOut, encashOn: boolean): string | number {
+  if (!encashOn) return "No rule (no encashment)";
+  return t.encashable == null ? "Not encashable" : t.encashable;
+}
 
 function ruleText(t: TypeForecastOut): string {
   return t.carryRule.kind === "CAP" ? `Up to ${t.carryRule.max} days carry` : "Nothing carries";
 }
 
 /** Formula-injection-safe CSV of the per-person report (utils/csv.ts#csvCell on every cell). Pure. */
-export function liabilityCsv(report: Pick<LiabilityReport, "people" | "payrollMonthLocked" | "notes">): string {
+export function liabilityCsv(report: Pick<LiabilityReport, "people" | "payrollMonthLocked" | "notes"> & { encashCap?: number | null }): string {
   const lines = [CSV_HEAD.map(csvCell).join(",")];
+  const encashOn = report.encashCap != null;
   for (const p of report.people) {
     for (const t of p.types) {
       lines.push(
@@ -456,7 +521,7 @@ export function liabilityCsv(report: Pick<LiabilityReport, "people" | "payrollMo
           p.name, p.department ?? "", p.manager?.name ?? "", p.site?.name ?? "", t.name, t.isPaid ? "Yes" : "No", t.leaveYear, p.asOf, t.yearEnd,
           t.opening, t.accruedToDate, t.taken, t.scheduled, t.adjusted, t.pending, t.balance, t.available,
           t.projectedAccrual, t.projectedYearEnd, ruleText(t), t.carryForward, t.lapse, t.lastDayToStart ?? "",
-          t.expiringCredits.map((c) => `${c.days} on ${c.date}`).join("; "), "No rule", "No rule (no encashment)"
+          t.expiringCredits.map((c) => `${c.days} on ${c.date}`).join("; "), "No rule", encashText(t, encashOn), p.lastWorkingDate ?? ""
         ]
           .map(csvCell)
           .join(",")

@@ -17,6 +17,10 @@ export type UserCsvKey =
   | "employmentType"
   | "workSite"
   | "joinDate"
+  | "workMode"
+  | "probationEndDate"
+  | "lastWorkingDate"
+  | "gender"
   | "dateOfBirth"
   | "githubUsername"
   | "faceVerification"
@@ -35,6 +39,10 @@ export const USER_CSV_COLUMNS: Array<{ key: UserCsvKey; label: string; required?
   { key: "employmentType", label: "Employment type" },
   { key: "workSite", label: "Work site", aliases: ["site"] },
   { key: "joinDate", label: "Join date", aliases: ["joining date", "date of joining", "start date"] },
+  { key: "workMode", label: "Work mode", aliases: ["work location mode", "mode"] },
+  { key: "probationEndDate", label: "Probation end", aliases: ["probation end date", "probation ends"] },
+  { key: "lastWorkingDate", label: "Last working day", aliases: ["last working date", "exit date", "relieving date"] },
+  { key: "gender", label: "Gender", aliases: ["sex"] },
   { key: "dateOfBirth", label: "Date of birth", superAdminOnly: true, aliases: ["dob", "birthday", "birth date"] },
   { key: "githubUsername", label: "GitHub username", aliases: ["github"] },
   { key: "faceVerification", label: "Face verification", aliases: ["face verification required"] },
@@ -65,6 +73,10 @@ export function isRealIsoDate(s: string): boolean {
 export function userCsvDateProblem(row: Partial<Record<string, string>>): string | null {
   const join = row.joinDate?.trim();
   if (join && !isRealIsoDate(join)) return `Join date "${join}" is not a real date (use YYYY-MM-DD)`;
+  const probation = row.probationEndDate?.trim();
+  if (probation && !isRealIsoDate(probation)) return `Probation end "${probation}" is not a real date (use YYYY-MM-DD)`;
+  const lastDay = row.lastWorkingDate?.trim();
+  if (lastDay && !isRealIsoDate(lastDay)) return `Last working day "${lastDay}" is not a real date (use YYYY-MM-DD)`;
   const dob = row.dateOfBirth?.trim();
   if (dob && !isRealIsoDate(dob)) return `Date of birth "${dob}" is not a real date (use YYYY-MM-DD)`;
   return null;
@@ -88,7 +100,9 @@ export function userCsvSample(isSuperAdmin: boolean): string {
     "#    department (80 characters at most),",
     "#    managerEmail (may name someone else in this same file), employeeCode (unique), phoneNumber",
     "#    (with country code, e.g. +919876543210), employmentType (FULL_TIME, PART_TIME, CONTRACT, INTERN),",
-    "#    workSite (a work site's name), joinDate (YYYY-MM-DD), githubUsername, faceVerification",
+    "#    workSite (a work site's name), joinDate (YYYY-MM-DD), workMode (OFFICE, REMOTE, HYBRID),",
+    "#    probationEndDate and lastWorkingDate (YYYY-MM-DD), gender (FEMALE, MALE, OTHER; F and M work too;",
+    "#    it decides who can take maternity and paternity leave), githubUsername, faceVerification",
     "#    (Required or Workspace default), password (blank = a random one; they choose their own at first sign-in).",
     ...(isSuperAdmin
       ? ["# 4. dateOfBirth (YYYY-MM-DD): super admins only. Colleagues only ever see the day and month."]

@@ -797,7 +797,7 @@ function requireReason(raw: unknown, what: string): string {
 async function loadForDecision(id: string) {
   const mark = await prisma.attendanceLateMark.findUnique({ where: { id } });
   if (!mark) throw new AppError(404, NOT_FOUND);
-  const person = await prisma.user.findUnique({ where: { id: mark.userId }, select: { id: true, name: true, timezone: true, createdAt: true, joinDate: true, employmentType: true, siteId: true } });
+  const person = await prisma.user.findUnique({ where: { id: mark.userId }, select: { id: true, name: true, timezone: true, createdAt: true, joinDate: true, employmentType: true, siteId: true, gender: true } });
   if (!person) throw new AppError(404, NOT_FOUND);
   return { mark, person };
 }

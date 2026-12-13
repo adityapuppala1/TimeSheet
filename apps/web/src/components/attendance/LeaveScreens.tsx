@@ -10,7 +10,8 @@
  * Phone: one column with a sticky bottom summary ("3 days · balance 3.5") that expands on tap.
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, CalendarPlus, ChevronUp, CircleSlash, Download, FileText, List, Plane, Star, Users } from "lucide-react";
+import { AlertTriangle, CalendarClock, CalendarPlus, ChevronUp, CircleSlash, Download, FileText, List, Plane, Star, Users, Home } from "lucide-react";
+import { useWfhEnabled } from "./WorkFromHome";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { applyPrefill, halfWord, overlapMessage } from "../../lib/punch-leave-guards";
@@ -48,6 +49,7 @@ import { DatePicker } from "../ui/date-picker";
 import { EmptyState } from "../ui/empty-state";
 import { FileDropzone } from "../ui/file-dropzone";
 import { Label } from "../ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
@@ -63,9 +65,11 @@ const serverMessage = (err: unknown, fallback: string) => (err as { response?: {
 /* ---------------------------------- sub-navigation ---------------------------------- */
 
 export function LeaveNav() {
+  const wfhOn = useWfhEnabled();
   const items = [
     { to: "/app/attendance/leave", label: "Apply", icon: CalendarPlus, end: true },
     { to: "/app/attendance/leave/requests", label: "My requests", icon: List, end: false },
+    ...(wfhOn ? [{ to: "/app/attendance/leave/wfh", label: "Work from home", icon: Home, end: false }] : []),
     { to: "/app/attendance/leave/holidays", label: "Holidays", icon: Star, end: false }
   ];
   return (
@@ -142,7 +146,10 @@ function SummaryBody({ preview, typeName, loading }: Readonly<{ preview: Awaited
   const sandwiched = sandwichedText(preview.sandwiched);
   const change = balanceChange(preview);
   const negative = negativeBalanceMessage(preview, typeName);
-  const blocking = preview.problems.filter((p) => p.code !== "LEAVE_INSUFFICIENT_BALANCE" || !negative);
+  // The purpose picker and the notice line below say these two in their own place.
+  const notice = preview.notice;
+  const noticeShown = Boolean(notice?.short && !notice.exempt);
+  const blocking = preview.problems.filter((p) => (p.code !== "LEAVE_INSUFFICIENT_BALANCE" || !negative) && p.code !== "LEAVE_PURPOSE_REQUIRED" && (p.code !== "LEAVE_SHORT_NOTICE" || !noticeShown));
   return (
     <div className="grid gap-3" aria-live="polite">
       {preview.days > 0 && (
@@ -157,6 +164,16 @@ function SummaryBody({ preview, typeName, loading }: Readonly<{ preview: Awaited
         <p className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {negative}
+        </p>
+      )}
+      {notice?.short && !notice.exempt && (
+        <p
+          role={notice.rule === "BLOCK" ? "alert" : undefined}
+          className={cn("flex items-start gap-2 rounded-md px-2 py-1.5 text-xs", notice.rule === "BLOCK" ? "bg-destructive/10 text-destructive-ink" : "bg-warning/10 text-warning-ink")}
+          data-testid="leave-short-notice"
+        >
+          {notice.rule === "BLOCK" ? <CircleSlash className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          {noticeMessage(notice)}
         </p>
       )}
       {blocking.map((p) => (
@@ -185,6 +202,13 @@ function SummaryBody({ preview, typeName, loading }: Readonly<{ preview: Awaited
       </div>
     </div>
   );
+}
+
+/** The short-notice line: what the type asks for, what the person gives, and what happens next. */
+function noticeMessage(n: { requiredDays: number; givenDays: number; rule: "WARN" | "BLOCK" }): string {
+  const days = (d: number) => `${d} working ${d === 1 ? "day" : "days"}`;
+  const facts = `This type asks for ${days(n.requiredDays)} of notice; you are giving ${days(n.givenDays)}.`;
+  return n.rule === "BLOCK" ? `${facts} Pick a later start date, or a purpose that does not need notice.` : `${facts} You can still send it; your approver will see that it is short notice.`;
 }
 
 function HalfPickers({ single, startHalf, endHalf, setStartHalf, setEndHalf }: Readonly<{ single: boolean; startHalf: LeaveHalf; endHalf: LeaveHalf; setStartHalf: (h: LeaveHalf) => void; setEndHalf: (h: LeaveHalf) => void }>) {
@@ -236,6 +260,101 @@ function HalfPickers({ single, startHalf, endHalf, setStartHalf, setEndHalf }: R
   );
 }
 
+
+
+/** Picks the first type that still has days, so the form opens ready rather than empty. */
+function useDefaultLeaveType(typeList: readonly LeaveTypeRow[], balanceMap: ReadonlyMap<string, number>, typeId: string, setTypeId: (id: string) => void) {
+  useEffect(() => {
+    if (typeId || typeList.length === 0) return;
+    const usable = typeList.find((t) => (balanceMap.get(t.id) ?? 1) > 0 || t.allowNegative) ?? typeList[0];
+    setTypeId(usable.id);
+  }, [typeList, balanceMap, typeId, setTypeId]);
+}
+
+function documentNeededText(type: LeaveTypeRow | undefined): string {
+  const days = type?.requiresDocumentAfterDays;
+  return `${type?.name ?? "This type"} longer than ${days} ${days === 1 ? "day" : "days"} needs one. Your approver sees it.`;
+}
+
+function NoticeHint({ type }: Readonly<{ type: LeaveTypeRow }>) {
+  if (!type.minNoticeWorkingDays) return null;
+  const rule = type.shortNoticeRule === "BLOCK" ? " A request with less is refused." : " A request with less is still sent, marked as short notice.";
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="leave-notice-hint">
+      {type.name} asks for {type.minNoticeWorkingDays} working {type.minNoticeWorkingDays === 1 ? "day" : "days"} of notice.
+      {rule}
+      {type.purposes?.some((x) => x.unplanned) ? " Unplanned purposes are exempt." : ""}
+    </p>
+  );
+}
+
+function PurposeCard({ purposes, value, onChange }: Readonly<{ purposes: NonNullable<LeaveTypeRow["purposes"]>; value: string; onChange: (v: string) => void }>) {
+  return (
+    <SectionCard title="Purpose" description="Required for this type." headingId="apply-purpose">
+      <div className="grid gap-1.5 sm:max-w-sm">
+        <Label htmlFor="leave-purpose">What is it for?</Label>
+        <Select value={value} onValueChange={onChange}>
+          <SelectTrigger id="leave-purpose" className="w-full min-w-0">
+            <SelectValue placeholder="Pick a purpose" />
+          </SelectTrigger>
+          <SelectContent>
+            {purposes.map((x) => (
+              <SelectItem key={x.label} value={x.label}>
+                {x.label}
+                {x.unplanned ? " (unplanned)" : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </SectionCard>
+  );
+}
+
+function PunchOverlapNote({ punched, halfSwitch }: Readonly<{ punched: Parameters<typeof overlapMessage>[0]; halfSwitch: { label: string; apply: () => void } | null }>) {
+  if (punched.length === 0) return null;
+  return (
+    <div className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink" role="status" data-testid="leave-punch-overlap">
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <div className="grid min-w-0 gap-1">
+        <p>
+          {overlapMessage(punched)} {halfSwitch ? "Apply as a half day instead?" : "You can still send this; your approver will see the punch."}
+        </p>
+        {halfSwitch && (
+          <div>
+            <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={halfSwitch.apply}>
+              {halfSwitch.label}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface HalfSwitchInput {
+  allowHalfDay: boolean;
+  punched: ReadonlyArray<{ date: string; suggestHalf: LeaveHalf }>;
+  single: boolean;
+  start: string;
+  end: string;
+  setStartHalf: (h: LeaveHalf) => void;
+  setEndHalf: (h: LeaveHalf) => void;
+}
+
+/** One click to half a day: only where the type allows halves and the punched day is the single day, or the first/last day of a longer span. */
+function halfSwitchFor({ allowHalfDay, punched, single, start, end, setStartHalf, setEndHalf }: HalfSwitchInput): { label: string; apply: () => void } | null {
+  if (!allowHalfDay || punched.length !== 1) return null;
+  const d = punched[0];
+  if (single) {
+    if (d.date !== start) return null;
+    return { label: `Apply for the ${halfWord(d.suggestHalf)} instead`, apply: () => { setStartHalf(d.suggestHalf); setEndHalf(d.suggestHalf); } };
+  }
+  if (d.date === start && d.suggestHalf === "SECOND_HALF") return { label: "Start the leave after lunch instead", apply: () => setStartHalf("SECOND_HALF") };
+  if (d.date === end && d.suggestHalf === "FIRST_HALF") return { label: "End the leave before lunch instead", apply: () => setEndHalf("FIRST_HALF") };
+  return null;
+}
+
 export function ApplyLeave() {
   const navigate = useNavigate();
   const { search } = useLocation();
@@ -254,23 +373,22 @@ export function ApplyLeave() {
   const [endHalf, setEndHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
   const [doc, setDoc] = useState<File | null>(null);
   const [reason, setReason] = useState("");
+  const [purpose, setPurpose] = useState("");
   const [expanded, setExpanded] = useState(false);
 
   const typeList = useMemo(() => types.data ?? [], [types.data]);
-  useEffect(() => {
-    // Pick the first type that still has days, so the form opens ready rather than empty.
-    if (!typeId && typeList.length > 0) {
-      const usable = typeList.find((t) => (balanceMap.get(t.id) ?? 1) > 0 || t.allowNegative) ?? typeList[0];
-      setTypeId(usable.id);
-    }
-  }, [typeList, balanceMap, typeId]);
+  useDefaultLeaveType(typeList, balanceMap, typeId, setTypeId);
 
   const type = typeList.find((t) => t.id === typeId);
   const single = Boolean(start) && start === end;
   const ready = Boolean(typeId && start && end && end >= start);
+  // 7.6: a type with purposes needs one picked; the notice rule skips the unplanned ones.
+  const purposes = type?.purposes ?? [];
+  const purposeNeeded = purposes.length > 0;
+  const purposeValue = purposes.some((x) => x.label === purpose) ? purpose : "";
   const preview = useQuery({
-    queryKey: ["leave", "preview", typeId, start, end, startHalf, endHalf],
-    queryFn: () => leaveApi.preview({ typeId, start, end, startHalf, endHalf }),
+    queryKey: ["leave", "preview", typeId, start, end, startHalf, endHalf, purposeValue],
+    queryFn: () => leaveApi.preview({ typeId, start, end, startHalf, endHalf, ...(purposeValue ? { purpose: purposeValue } : {}) }),
     enabled: ready,
     placeholderData: keepPreviousData,
     retry: false
@@ -286,17 +404,10 @@ export function ApplyLeave() {
   const punched = ready ? (overlap.data?.days ?? []) : [];
   // One click to half a day: only where the type allows halves and the punched day is the
   // single day, or the first day of a longer span (whose first half was worked).
-  const halfSwitch = (() => {
-    if (!type?.allowHalfDay || punched.length !== 1) return null;
-    const d = punched[0];
-    if (single && d.date === start) return { label: `Apply for the ${halfWord(d.suggestHalf)} instead`, apply: () => { setStartHalf(d.suggestHalf); setEndHalf(d.suggestHalf); } };
-    if (!single && d.date === start && d.suggestHalf === "SECOND_HALF") return { label: "Start the leave after lunch instead", apply: () => setStartHalf("SECOND_HALF") };
-    if (!single && d.date === end && d.suggestHalf === "FIRST_HALF") return { label: "End the leave before lunch instead", apply: () => setEndHalf("FIRST_HALF") };
-    return null;
-  })();
+  const halfSwitch = halfSwitchFor({ allowHalfDay: Boolean(type?.allowHalfDay), punched, single, start, end, setStartHalf, setEndHalf });
 
   const submit = useMutation({
-    mutationFn: () => leaveApi.apply(applyPayload({ leaveTypeId: typeId, startDate: start, endDate: end, startHalf, endHalf, document: doc }, reason)),
+    mutationFn: () => leaveApi.apply(applyPayload({ leaveTypeId: typeId, startDate: start, endDate: end, startHalf, endHalf, ...(purposeValue ? { purpose: purposeValue } : {}), document: doc }, reason)),
     onSuccess: (r) => {
       toast.success(r.autoApproved ? "Leave approved" : "Request sent", { description: r.autoApproved ? "It is on your calendar." : "Your approver has been notified." });
       runInBackground(queryClient.invalidateQueries({ queryKey: ["leave"] }));
@@ -306,7 +417,7 @@ export function ApplyLeave() {
   });
 
   const needsDoc = Boolean(p?.documentRequired);
-  const canSubmit = Boolean(p?.ok) && (!needsDoc || Boolean(doc)) && !submit.isPending;
+  const canSubmit = Boolean(p?.ok) && (!needsDoc || Boolean(doc)) && (!purposeNeeded || Boolean(purposeValue)) && !submit.isPending;
 
   const setStartDate = (v: string) => {
     setStart(v);
@@ -329,7 +440,7 @@ export function ApplyLeave() {
       <div className="grid min-w-0 gap-4">
         <SectionCard title="Type" headingId="apply-type">
           {balances.isError && <CardError message="Balances could not be loaded, so remaining days are not shown." onRetry={() => runInBackground(balances.refetch())} />}
-          <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={(id) => { setTypeId(id); setStartHalf("FULL"); setEndHalf("FULL"); }} />
+          <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={(id) => { setTypeId(id); setPurpose(""); setStartHalf("FULL"); setEndHalf("FULL"); }} />
           {/* 7.x: what carries forward and what lapses at the year end. Nothing while the feature is off. */}
           <MyLapseForecastLine className="mt-3" />
         </SectionCard>
@@ -348,23 +459,7 @@ export function ApplyLeave() {
           {type?.allowHalfDay && start && end && (
             <HalfPickers single={single} startHalf={startHalf} endHalf={endHalf} setStartHalf={setStartHalf} setEndHalf={setEndHalf} />
           )}
-          {punched.length > 0 && (
-            <div className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink" role="status" data-testid="leave-punch-overlap">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <div className="grid min-w-0 gap-1">
-                <p>
-                  {overlapMessage(punched)} {halfSwitch ? "Apply as a half day instead?" : "You can still send this; your approver will see the punch."}
-                </p>
-                {halfSwitch && (
-                  <div>
-                    <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={halfSwitch.apply}>
-                      {halfSwitch.label}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          <PunchOverlapNote punched={punched} halfSwitch={halfSwitch} />
           {p?.overlap && (
             <p className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink">
               <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -373,7 +468,10 @@ export function ApplyLeave() {
           )}
           {/* Counts only: the applicant never sees who else is off. Never blocks the request. */}
           {ready && !p?.overlap && <CoverageNote coverage={p?.coverage} />}
+          {type && <NoticeHint type={type} />}
         </SectionCard>
+
+        {purposeNeeded && <PurposeCard purposes={purposes} value={purposeValue} onChange={setPurpose} />}
 
         <SectionCard title="Reason" description="Optional." headingId="apply-reason">
           <div className="grid gap-1.5">
@@ -388,7 +486,7 @@ export function ApplyLeave() {
         </SectionCard>
 
         {needsDoc && (
-          <SectionCard title="Supporting document" description={`${type?.name ?? "This type"} longer than ${type?.requiresDocumentAfterDays} ${type?.requiresDocumentAfterDays === 1 ? "day" : "days"} needs one. Your approver sees it.`} headingId="apply-doc">
+          <SectionCard title="Supporting document" description={documentNeededText(type)} headingId="apply-doc">
             <FileDropzone files={doc ? [doc] : []} onChange={(f) => setDoc(f[0] ?? null)} maxFiles={1} maxSizeMb={10} hint="PDF or an image, up to 10 MB." />
           </SectionCard>
         )}
@@ -502,6 +600,7 @@ export function MyLeaveRequests() {
                   <Badge variant={meta.tone}>{meta.label}</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground">{requestRangeText(r)}</p>
+                {r.purpose && <p className="text-xs text-muted-foreground">Purpose: {r.purpose}</p>}
                 {r.status === "REJECTED" && r.decisionNote && (
                   <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs">
                     <span className="font-medium">Your approver wrote: </span>

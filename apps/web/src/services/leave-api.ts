@@ -27,10 +27,28 @@ export interface LeaveTypeRow {
   /** 7.0.0 policy scope: empty = everyone on that axis. */
   scopeEmploymentTypes?: string[];
   scopeSiteIds?: string[];
+  /** 7.6: genders the type applies to (maternity ["FEMALE"], paternity ["MALE"]); empty = everyone. */
+  scopeGenders?: string[];
   /** 7.0.0: count weekends and holidays enclosed by one request's leave days. */
   sandwichRule?: boolean;
   /** 7.x absence insights: approved leave of this type counts toward the absence score and pattern. */
   countsTowardAbsenceScore?: boolean;
+  /** 7.6 HR policies: weekends and holidays count (maternity). */
+  countCalendarDays?: boolean;
+  /** Minimum notice in working days; null = none. */
+  minNoticeWorkingDays?: number | null;
+  shortNoticeRule?: "WARN" | "BLOCK";
+  /** Reasons the person picks from; null/empty = no purpose asked. */
+  purposes?: LeavePurpose[] | null;
+  encashableOnExit?: boolean;
+  /** 7.6: maternity, paternity, bereavement: left out of the lapse forecast and the liability. */
+  grantedPerEvent?: boolean;
+}
+
+export interface LeavePurpose {
+  label: string;
+  /** Unplanned purposes are exempt from the notice rule. */
+  unplanned: boolean;
 }
 
 /** 7.x coverage warning (api leave-coverage.service.ts). Advisory only. */
@@ -107,6 +125,11 @@ export interface LeaveRequestRow {
   leaveYear: number;
   /** Present on the requester's own rows and in the approver inbox payload; no screen shows it to a manager. */
   reason?: string | null;
+  /** 7.6: the purpose picked; on the person's own rows only. */
+  purpose?: string | null;
+  /** 7.6: made with less than the type's notice. */
+  shortNotice?: boolean;
+  noticeWorkingDays?: number | null;
   status: LeaveStatus;
   attachment: { name: string | null; mimeType: string | null; size: number | null; url: string } | null;
   approverId: string | null;
@@ -149,6 +172,8 @@ export interface LeavePreview {
   approver: { id: string; name: string; avatarUrl: string | null } | null;
   /** 7.x, while the coverage warning is on: counts only, never names. */
   coverage?: CoverageResult;
+  /** 7.6: the type's notice rule for this start date (null when the type has none). */
+  notice?: { requiredDays: number; givenDays: number; short: boolean; rule: "WARN" | "BLOCK"; exempt: boolean } | null;
 }
 
 export interface PreviewParams {
@@ -157,6 +182,8 @@ export interface PreviewParams {
   end: string;
   startHalf?: LeaveHalf;
   endHalf?: LeaveHalf;
+  /** 7.6: one of the type's purposes, by label. */
+  purpose?: string;
 }
 
 export interface ApplyPayload {
@@ -166,6 +193,7 @@ export interface ApplyPayload {
   startHalf?: LeaveHalf;
   endHalf?: LeaveHalf;
   reason?: string;
+  purpose?: string;
   document?: File | null;
 }
 
@@ -414,6 +442,8 @@ export interface TypeForecastRow {
   lastDayToStart: string | null;
   expiringCredits: Array<{ date: string; days: number }>;
   monthly?: MonthForecast[];
+  /** 7.6 exit encashment: days paid out if the person left today; null when the type is not encashable or it is not set up. */
+  encashable?: number | null;
 }
 
 export interface PersonForecastRow {
@@ -429,6 +459,9 @@ export interface PersonForecastRow {
   types: TypeForecastRow[];
   totalLapse: number;
   lastDayToStart: string | null;
+  /** 7.6: total exit encashment in days (null when not set up). */
+  encashable?: number | null;
+  lastWorkingDate?: string | null;
 }
 
 export interface LiabilityFiguresDto {
@@ -464,6 +497,14 @@ export interface AtRiskDto {
   types: Array<{ code: string; name: string; lapse: number }>;
 }
 
+export interface LeaverDto {
+  userId: string;
+  name: string;
+  department: string | null;
+  lastWorkingDate: string;
+  encashable: number | null;
+}
+
 export type LiabilityReportDto =
   | { enabled: false }
   | {
@@ -474,6 +515,9 @@ export type LiabilityReportDto =
       notes: string[];
       people: PersonForecastRow[];
       atRisk: AtRiskDto[];
+      /** 7.6: exit encashment cap in days, or null when it is not set up. */
+      encashCap?: number | null;
+      leavers?: LeaverDto[];
       totals: (LiabilityFiguresDto & { suppressed: false }) | { suppressed: true };
       byType: LiabilityTypeDto[];
       byDepartment: LiabilityGroupDto[];

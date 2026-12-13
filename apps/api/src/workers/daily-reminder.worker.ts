@@ -493,6 +493,19 @@ async function leaveLapseTick(now: Date = new Date()) {
   }
 }
 
+let probationRunning = false;
+
+/** 7.6 probation reminders (probation.service.ts): once per person per end date. A no-op while probation is off. */
+async function probationTick(now: Date = new Date()) {
+  try {
+    const { runProbationReminders } = await import("../services/probation.service.js");
+    const sent = await runProbationReminders(now);
+    if (sent > 0) console.info(`[hr.probation] reminded about ${sent} probation(s) ending soon`);
+  } catch (error) {
+    console.error("[hr.probation] failed:", (error as Error).message);
+  }
+}
+
 let weeklySummaryRunning = false;
 
 /** The weekly team summary (attendance-ai-summary.service.ts): Monday 08:00 in each manager's zone, claimed per manager and week. */
@@ -600,6 +613,18 @@ export function startDailyReminderWorker() {
       .catch((error) => console.error("[leave.lapse] tick failed:", (error as Error).message))
       .finally(() => {
         leaveLapseRunning = false;
+      });
+  });
+
+  // 7.6 probation reminders: daily at 09:15 server time. Claimed per person and end date
+  // (User.probationReminderFor), so a missed or doubled run reminds once. A no-op while off.
+  cron.schedule("15 9 * * *", () => {
+    if (probationRunning) return;
+    probationRunning = true;
+    runOncePerTick("probation-reminders", "minute", () => runForEveryOrg("probation-reminders", () => probationTick()))
+      .catch((error) => console.error("[hr.probation] tick failed:", (error as Error).message))
+      .finally(() => {
+        probationRunning = false;
       });
   });
 

@@ -60,6 +60,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // Comp-off, attendance corrections and overtime claims share one pair, with the kind as a variable.
   "attendance.requested": ["approverName", "employeeName", "requestKind", "summary", "appUrl"],
   "attendance.decided": ["name", "requestKind", "decision", "decidedBy", "summary", "note", "appUrl"],
+  "hr.probation": ["name", "subject", "message", "appUrl"],
+  "hr.wfh_cancelled": ["name", "subject", "message", "appUrl"],
 
   // Ticketing
   "ticket.assigned": ["assigneeName", "ticketKey", "title", "priority", "assignedBy", "type", "module", "description", "appUrl"],
@@ -124,6 +126,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "leave.decided": "Sent to the person who asked for leave when their request is approved or rejected.",
   "attendance.requested": "Sent to the approver when a comp-off request, attendance correction or overtime claim needs a decision.",
   "attendance.decided": "Sent to the person who made a comp-off request, attendance correction or overtime claim when it is approved or rejected.",
+  "hr.wfh_cancelled": "Work from home: an administrator cancelled someone's approved or pending work-from-home day(s) (to that person, with the reason).",
+  "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else the admins).",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
   "reminder.punch_out":
@@ -407,6 +411,14 @@ export function sampleVariables(key: string): Record<string, string> {
     "attendance.decided": {
       name: "Aanya Sharma", requestKind: "comp-off request", decision: "approved", decidedBy: "Mira Kapoor",
       summary: "Worked 2026-06-06, 1 day(s)", note: "Thanks for covering.", appUrl: "https://timesphere.local"
+    },
+    "hr.wfh_cancelled": {
+      name: "Aanya Sharma", subject: "Your work-from-home day(s) were cancelled",
+      message: "An administrator cancelled your work from home on 2026-12-23 to 2026-12-24 (2 day(s)). Reason: office audit those days.", appUrl: "https://timesphere.local"
+    },
+    "hr.probation": {
+      name: "Aanya Sharma", subject: "Your employment has been confirmed",
+      message: "Your probation is complete and your employment is confirmed with effect from 2026-06-30.", appUrl: "https://timesphere.local"
     },
     "reminder.escalation.manager": {
       managerName: "Mira Kapoor", employeeName: "Aanya Sharma",
@@ -735,6 +747,14 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
       name: V("name"), requestKind: V("requestKind"), decision: V("decision"), decidedBy: V("decidedBy"),
       summary: V("summary"), note: V("note")
     })
+  },
+  "hr.wfh_cancelled": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.probation": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },
   "reminder.punch_in": {
     subject: "You haven't punched in yet ({{date}})",

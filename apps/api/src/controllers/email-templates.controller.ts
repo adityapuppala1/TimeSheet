@@ -19,7 +19,14 @@ import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { analyzeEmailFailure } from "../services/ai.service.js";
-import { getEmailAnalytics, getEmailDomainStats, getEmailFailureBreakdown } from "../services/email-analytics.service.js";
+import {
+  getEmailAnalytics,
+  getEmailDomainStats,
+  getEmailFailureBreakdown,
+  getEmailHourlyBreakdown,
+  getEmailTemplateBreakdown
+} from "../services/email-analytics.service.js";
+import { parseIsoDay } from "../utils/date-window.js";
 import { getTransportStatus, sendMail } from "../services/mail.service.js";
 import { sanitizeEmailHtml } from "../utils/sanitize.js";
 import {
@@ -61,6 +68,39 @@ const domainsSchema = z.object({
 
 emailTemplatesRouter.get("/analytics/domains", validate(domainsSchema), async (req, res) => {
   res.json(await getEmailDomainStats(req.query.from as string | undefined, req.query.to as string | undefined));
+});
+
+/** A `YYYY-MM-DD` that names a real calendar day — the regex alone would let `2026-02-31` through
+ *  to the day-boundary maths, which turns it into an Invalid Date and a 500. */
+function realDayKey(raw: unknown, field: string): string | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  const day = parseIsoDay(raw);
+  if (!day || day.toISOString().slice(0, 10) !== raw) throw new AppError(400, `${field} must be a real date (YYYY-MM-DD)`);
+  return raw as string;
+}
+
+const templatesRangeSchema = z.object({
+  query: z.object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+  })
+});
+
+/** The per-template table over a date range (platform calendar, both ends inclusive, both optional). */
+emailTemplatesRouter.get("/analytics/templates", validate(templatesRangeSchema), async (req, res) => {
+  const from = realDayKey(req.query.from, "from");
+  const to = realDayKey(req.query.to, "to");
+  if (from && to && from > to) throw new AppError(400, "from must be on or before to");
+  res.json(await getEmailTemplateBreakdown(from, to));
+});
+
+const hourlySchema = z.object({
+  query: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
+});
+
+/** One day's sends by hour and template — the drill-in behind a bar on the daily chart. */
+emailTemplatesRouter.get("/analytics/hourly", validate(hourlySchema), async (req, res) => {
+  res.json(await getEmailHourlyBreakdown(realDayKey(req.query.date, "date")!));
 });
 
 const analyzeFailureSchema = z.object({

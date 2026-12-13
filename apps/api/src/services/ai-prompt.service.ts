@@ -27,6 +27,7 @@
  */
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
+import { HR_POLICY_DRAFT_DEFAULT_INSTRUCTIONS, HR_POLICY_DRAFT_FEATURE } from "./hr-policy-ai-draft-prompt.js";
 
 export interface PromptPlaceholder {
   name: string;
@@ -517,6 +518,22 @@ Use only these keys:
 {{actions}}
 
 Write each bullet on its own line starting with "- ". Respond with ONLY the bullet lines and the ACTION lines.`
+});
+
+SPECS.push({
+  feature: HR_POLICY_DRAFT_FEATURE,
+  label: "HR policy draft from a document",
+  description:
+    "The instructions for drafting the HR policy file (leave types, holiday calendars, attendance and leave settings) from an uploaded policy document. Only the instructions are editable: the document, the delimiters that mark it as data and the output format are added by the app after this text, and every value the AI returns is checked against the document in code.",
+  // No placeholders on purpose. This is the one JSON capability on the allowlist, and it is here only
+  // because everything rule 1 above protects lives OUTSIDE this template: the <untrusted-document-content>
+  // delimiters, the document itself and the output contract are appended in code
+  // (hr-policy-ai-draft-prompt.ts#buildPolicyDraftPrompt), so an edit cannot remove the injection
+  // defence. A broken edit costs only this admin-triggered draft (the server refuses unreadable
+  // output with a 502 and re-verifies every quote and date), never an intake path.
+  placeholders: [],
+  required: [],
+  defaultTemplate: HR_POLICY_DRAFT_DEFAULT_INSTRUCTIONS
 });
 
 const SPEC_BY_FEATURE = new Map(SPECS.map((s) => [s.feature, s]));

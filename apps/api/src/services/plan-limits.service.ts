@@ -116,7 +116,8 @@ export type PlanningCapability =
   | "attendanceEnabled"
   | "leaveManagementEnabled"
   | "attendanceIntegrationsEnabled"
-  | "attendanceAiInsightsEnabled";
+  | "attendanceAiInsightsEnabled"
+  | "hrPoliciesEnabled";
 
 export type PlanningQuota =
   | "maxPortfolios"
@@ -155,6 +156,7 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     leaveManagementEnabled: Boolean(value("leaveManagementEnabled")),
     attendanceIntegrationsEnabled: Boolean(value("attendanceIntegrationsEnabled")),
     attendanceAiInsightsEnabled: Boolean(value("attendanceAiInsightsEnabled")),
+    hrPoliciesEnabled: Boolean(value("hrPoliciesEnabled")),
     maxPortfolios: value<number>("maxPortfolios"),
     maxRequestForms: value<number>("maxRequestForms"),
     maxBlueprints: value<number>("maxBlueprints"),

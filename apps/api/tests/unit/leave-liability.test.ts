@@ -20,7 +20,6 @@ type Row = Record<string, any>;
 let world: LeaveWorld = emptyWorld();
 let client: Record<string, any> = fakePrisma(world);
 let mailSettings: Record<string, unknown> = {};
-const audits: Array<{ actor: string | undefined; action: string }> = [];
 
 vi.mock("../../src/config/prisma.js", () => ({ prisma: new Proxy({}, { get: (_t, key: string) => client[key] }) }));
 vi.mock("../../src/config/tenant-context.js", () => ({ requireTenantContext: () => ({ orgId: "org-1", orgSlug: "acme" }) }));
@@ -32,9 +31,8 @@ vi.mock("../../src/services/planning.service.js", () => ({
   getPlanningSettings: async () => ({ workingDays: [1, 2, 3, 4, 5], defaultWeeklyCapacityHours: 40 })
 }));
 vi.mock("../../src/services/audit.service.js", () => ({
-  audit: async (actor: string | undefined, action: string) => {
-    audits.push({ actor, action });
-  }
+  // Never asserted on in this file: the liability report writes no audit rows worth checking.
+  audit: async () => undefined
 }));
 vi.mock("../../src/services/domain-events.js", () => ({ emitDomainEvent: () => undefined }));
 vi.mock("../../src/services/mail.service.js", () => ({ sendMail: vi.fn().mockResolvedValue({ ok: true, status: "SENT" }) }));
@@ -73,7 +71,6 @@ function reset(settings: Row = {}) {
   world.sites = [{ id: "site-hq", name: "Head office" }];
   Object.assign(world.settings, { leaveEnabled: true, leaveLiabilityEnabled: true, leaveLapseNoticeFirstDays: 60, leaveLapseNoticeSecondDays: 30, minGroupSize: 3, payrollLockEnabled: false, ...settings });
   client = clientFor(world);
-  audits.length = 0;
   mailSettings = { emailLeaveLapseWarning: true, emailLeaveLapseDigest: false, emailLeaveLapseSummary: false };
   vi.mocked(sendMail).mockReset().mockResolvedValue({ ok: true, status: "SENT" } as never);
   person(world, "super", { role: "SUPER_ADMIN" });
@@ -220,6 +217,21 @@ describe("the report agrees with the balance screen", () => {
     const by = new Map(report.people.map((p) => [p.userId, p]));
     expect(by.get("emp")).toMatchObject({ today: "2026-12-31", leaveYear: 2026, yearEnd: "2026-12-31" });
     expect(by.get("emp2")).toMatchObject({ today: "2027-01-01", leaveYear: 2027, yearEnd: "2027-12-31" });
+  });
+});
+
+describe("leave granted per event (7.6)", () => {
+  it("maternity and bereavement never lapse and are no liability; the person keeps the balance", async () => {
+    addType(world, { code: "ML", name: "Maternity leave", annualQuota: 182, carryForwardMax: 0, grantedPerEvent: true });
+    addType(world, { code: "BL", name: "Bereavement leave", annualQuota: 3, carryForwardMax: 0, grantedPerEvent: true });
+    const mine = await svc.getMyLapseForecast("emp", NOW);
+    if (!mine.enabled) throw new Error("off");
+    expect(mine.types.map((t) => t.code).sort()).toEqual(["CL", "PL"]);
+    expect(mine.totalLapse).toBe(13);
+    const report = await svc.getLiabilityReport(ADMIN, null, { now: NOW });
+    if (!report.enabled) throw new Error("off");
+    expect(report.atRisk.every((r) => r.types.every((t) => t.code !== "ML" && t.code !== "BL"))).toBe(true);
+    expect((await getBalances("emp", { now: NOW })).balances.map((b) => b.leaveType.code).sort()).toEqual(["BL", "CL", "ML", "PL"]);
   });
 });
 

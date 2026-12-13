@@ -1228,6 +1228,9 @@ export interface PlanTierLimits {
   attendanceIntegrationsEnabled: boolean;
   /** AI suggestions over attendance aggregates. Gated because it spends model budget. */
   attendanceAiInsightsEnabled: boolean;
+  /** 7.6 HR policies: work-from-home quota and requests, probation tracking and exit leave
+   *  encashment. Enterprise, like leave. Each still needs its workspace switch. */
+  hrPoliciesEnabled: boolean;
 
   /* --- Weekly AI/ML Practice Update (3.5.0) ------------------------------------------------ */
   /**
@@ -1350,6 +1353,7 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     leaveManagementEnabled: false,
     attendanceIntegrationsEnabled: false,
     attendanceAiInsightsEnabled: false,
+    hrPoliciesEnabled: false,
     practiceUpdateEnabled: false,
     // No automatic backups on Starter. The pre-deletion snapshot the retention programme takes is
     // NOT this — every workspace gets one of those, on every plan.
@@ -1392,6 +1396,7 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     leaveManagementEnabled: false,
     attendanceIntegrationsEnabled: false,
     attendanceAiInsightsEnabled: false,
+    hrPoliciesEnabled: false,
     // A practice update is a management artefact, and Team is where a workspace has managers in it.
     practiceUpdateEnabled: true,
     // WEEKLY, and one destination. A weekly off-site copy is the honest floor for a paying team:
@@ -1428,6 +1433,7 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     leaveManagementEnabled: true,
     attendanceIntegrationsEnabled: true,
     attendanceAiInsightsEnabled: true,
+    hrPoliciesEnabled: true,
     practiceUpdateEnabled: true,
     // DAILY, dedicated, with room for several destinations — a primary bucket plus an off-site
     // copy is a normal enterprise requirement, not an exotic one. HOURLY exists in the model and

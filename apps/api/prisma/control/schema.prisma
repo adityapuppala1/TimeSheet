@@ -845,6 +845,8 @@ model PlanTierLimit {
   leaveManagementEnabled        Boolean @default(false)
   attendanceIntegrationsEnabled Boolean @default(false)
   attendanceAiInsightsEnabled   Boolean @default(false)
+  /// 7.6 HR policies: work from home, probation, exit encashment (migration 20261213100000).
+  hrPoliciesEnabled             Boolean @default(false)
 
   /// --- Managed backups (3.14.0) --------------------------------------------------------------
   /// The most frequent AUTOMATIC backup this tier may schedule. `NONE` means the tier cannot use

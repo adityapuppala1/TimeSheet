@@ -1,0 +1,200 @@
+/**
+ * Saving workspace Attendance & Leave settings, shared by the settings routes
+ * (controllers/attendance-settings.controller.ts, controllers/leave.controller.ts) and the policy
+ * import (data-transfer.service.ts), so an imported policy passes exactly the checks a person
+ * saving the same values on screen would. Moved here unchanged from the two controllers in 7.6.
+ */
+import type { z } from "zod";
+import { prisma } from "../config/prisma.js";
+import { AppError } from "../middleware/error.js";
+import { audit } from "./audit.service.js";
+import {
+  ABSENCE_KEYS,
+  absenceSettingsProblem,
+  AI_INSIGHT_KEYS,
+  getAttendanceEntitlements,
+  getAttendanceSettings,
+  punchOutSettingsProblem,
+  turnsOnHrPolicy,
+  type AttendanceSettingsInput
+} from "./attendance-settings.service.js";
+import { lapseLeadProblem, type leaveSettingsBody } from "./leave.service.js";
+
+/** The punch-out settings that are checked together (punchOutSettingsProblem). */
+export const PUNCH_OUT_KEYS = ["punchOutReminderEnabled", "punchOutReminderAfterMinutes", "autoPunchOutEnabled", "autoPunchOutAfterMinutes"] as const;
+
+/**
+ * Late marks: the deduction type must be a real one, and switching the rule on stamps when, so late
+ * days from before the rule existed never count (attendance-late-mark.service.ts).
+ */
+async function lateMarkExtras(body: AttendanceSettingsInput): Promise<{ lateMarkEnabledAt?: Date }> {
+  if (body.lateMarkLeaveTypeId && !(await prisma.leaveType.findUnique({ where: { id: body.lateMarkLeaveTypeId }, select: { id: true } }))) {
+    throw new AppError(422, "That leave type does not exist. Pick another, or none to record late-mark deductions as unpaid days.");
+  }
+  if (body.lateMarkEnabled !== true) return {};
+  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { lateMarkEnabled: true } });
+  return current?.lateMarkEnabled ? {} : { lateMarkEnabledAt: new Date() };
+}
+
+/**
+ * Absence insights: the thresholds must rise and a coverage warning needs a threshold (judged on the
+ * settings as they would be after this save), and switching the score on clears the alert baseline,
+ * so the first sweep afterwards records everyone's band silently instead of alerting on old absence.
+ */
+async function absenceExtras(body: AttendanceSettingsInput): Promise<{ bradfordBaselineAt?: null }> {
+  if (!ABSENCE_KEYS.some((key) => key in body) && body.bradfordEnabled !== true) return {};
+  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" } });
+  const problem = absenceSettingsProblem({ ...current, ...body });
+  if (problem) throw new AppError(422, problem);
+  return body.bradfordEnabled === true && !current?.bradfordEnabled ? { bradfordBaselineAt: null } : {};
+}
+
+/**
+ * Anomaly alerts: switching them on clears the baseline stamp, so the first sweep afterwards claims
+ * what is already true silently instead of alerting managers about the past (attendance-anomaly.service.ts).
+ */
+async function anomalyExtras(body: AttendanceSettingsInput): Promise<{ anomalyBaselineAt?: null }> {
+  if (body.attendanceAnomalyAlertsEnabled !== true) return {};
+  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { attendanceAnomalyAlertsEnabled: true } });
+  return current?.attendanceAnomalyAlertsEnabled ? {} : { anomalyBaselineAt: null };
+}
+
+async function assertSiteRuleUsable(body: AttendanceSettingsInput): Promise<void> {
+  if (body.requireSite === undefined && body.locationMode === undefined) return;
+  const current = await getAttendanceSettings();
+  const rule = body.requireSite ?? current.requireSite ?? "OFF";
+  const mode = body.locationMode ?? current.locationMode;
+  if (rule === "OFF") return;
+  if (mode === "OFF") throw new AppError(409, "Turn location on before requiring a work site.", { code: "SITE_RULE_NEEDS_LOCATION" });
+  if ((await prisma.attendanceSite.count({ where: { enabled: true } })) === 0) {
+    throw new AppError(409, "Add at least one work site before requiring one.", { code: "SITE_RULE_NEEDS_SITE" });
+  }
+}
+
+/** The plan gates of an attendance settings save: AI insights and the HR policy settings. */
+async function assertPlanAllowsSettings(body: AttendanceSettingsInput): Promise<void> {
+  if (AI_INSIGHT_KEYS.some((key) => body[key] === true)) {
+    const entitlements = await getAttendanceEntitlements();
+    if (!entitlements.attendanceAiInsightsEnabled) {
+      throw new AppError(403, "Attendance AI insights are not included in this plan. Upgrade to Enterprise to use them.");
+    }
+  }
+  if (!turnsOnHrPolicy(body)) return;
+  const entitlements = await getAttendanceEntitlements();
+  if (!entitlements.hrPoliciesEnabled) {
+    throw new AppError(403, "HR policies (work from home, probation, exit encashment) are not included in this plan. Ask your platform administrator to enable them.");
+  }
+  if (body.exitEncashmentMaxDays != null && !entitlements.leaveManagementEnabled) {
+    throw new AppError(403, "Exit encashment pays out leave balances, so it needs leave management in the plan.");
+  }
+}
+
+/**
+ * The attendance settings PUT, as a function: Settings → Attendance & Leave and the policy import
+ * (data-transfer.service.ts) save through exactly the same checks. The caller has already parsed the
+ * body with attendanceSettingsBody and asserted the attendance entitlement.
+ */
+export async function saveAttendanceSettings(actorId: string, body: AttendanceSettingsInput) {
+  const { lateMark, absence, anomaly } = await validateAttendanceSettings(body);
+  const data = {
+    ...body,
+    ...lateMark,
+    ...absence,
+    ...anomaly,
+    locationConsentText: body.locationConsentText === "" ? null : body.locationConsentText,
+    ...(body.streetMapTileUrl === "" ? { streetMapTileUrl: null } : {}),
+    ...(body.streetMapAttribution === "" ? { streetMapAttribution: null } : {})
+  };
+
+  const updated = await prisma.globalAttendanceSettings.upsert({
+    where: { id: "global" },
+    update: { ...data, updatedById: actorId },
+    create: { id: "global", ...data, updatedById: actorId }
+  });
+  await audit(actorId, "attendance.settings_updated", "GlobalAttendanceSettings", "global", body);
+  return updated;
+}
+
+/**
+ * Every refusal of an attendance settings save (plan gates, rules judged on the merged settings), read-only:
+ * the save calls it, and the policy import's preview calls it so a preview cannot promise what apply refuses.
+ * Returns the derived columns the save also writes.
+ */
+export async function validateAttendanceSettings(body: AttendanceSettingsInput) {
+  await assertPlanAllowsSettings(body);
+  if (body.missedDayReasonEnabled === true && (await prisma.missedReasonOption.count({ where: { enabled: true } })) === 0) {
+    throw new AppError(409, "Enable at least one missed-day reason before turning on the missed-day reason rule.");
+  }
+  await assertSiteRuleUsable(body);
+  // Cross-field: judged on what the settings would be after this save, not on the partial body.
+  if (PUNCH_OUT_KEYS.some((key) => key in body)) {
+    const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" } });
+    const punchOutProblem = punchOutSettingsProblem({ ...current, ...body });
+    if (punchOutProblem) throw new AppError(422, punchOutProblem);
+  }
+  const lateMark = await lateMarkExtras(body);
+  const absence = await absenceExtras(body);
+  const anomaly = await anomalyExtras(body);
+  return { lateMark, absence, anomaly };
+}
+
+/** The leave settings the admin screen edits (7.x adds the liability report and its notice lead times). */
+export function publicLeaveSettings(s: Awaited<ReturnType<typeof getAttendanceSettings>>) {
+  return {
+    leaveEnabled: s.leaveEnabled,
+    leaveYearStartMonth: s.leaveYearStartMonth,
+    trustExternalApprovals: s.trustExternalApprovals,
+    leaveApprovalFallback: s.leaveApprovalFallback,
+    leaveLiabilityEnabled: Boolean(s.leaveLiabilityEnabled),
+    leaveLapseNoticeFirstDays: s.leaveLapseNoticeFirstDays ?? 60,
+    leaveLapseNoticeSecondDays: s.leaveLapseNoticeSecondDays === undefined ? 30 : s.leaveLapseNoticeSecondDays
+  };
+}
+
+export const LEAVE_YEAR_LOCKED_MESSAGE =
+  "The leave year start month can't be changed once leave has been requested or balances posted: every balance and request is filed under its leave year, and moving the boundary would re-file them. Keep the current start month.";
+
+/**
+ * Every ledger row and request carries a leaveYear computed from the start month at the time. A new
+ * start month would silently re-slice years that already hold balances, so it may only change while
+ * there is no leave data at all.
+ */
+async function assertLeaveYearChangeAllowed(next: number | undefined): Promise<void> {
+  if (next === undefined) return;
+  const current = (await getAttendanceSettings()).leaveYearStartMonth ?? 1;
+  if (next === current) return;
+  if (await leaveYearLocked()) throw new AppError(409, LEAVE_YEAR_LOCKED_MESSAGE, { code: "LEAVE_YEAR_LOCKED" });
+}
+
+export async function leaveYearLocked(): Promise<boolean> {
+  const [ledger, request] = await Promise.all([
+    prisma.leaveBalanceLedger.findFirst({ select: { id: true } }),
+    prisma.leaveRequest.findFirst({ select: { id: true } })
+  ]);
+  return Boolean(ledger || request);
+}
+
+/**
+ * The leave settings PUT, as a function (shared with the policy import). The caller has parsed the
+ * body with leaveSettingsBody and asserted the leave entitlement.
+ */
+export async function saveLeaveSettings(actorId: string, body: z.infer<typeof leaveSettingsBody>) {
+  await validateLeaveSettings(body);
+  const updated = await prisma.globalAttendanceSettings.upsert({
+    where: { id: "global" },
+    update: { ...body, updatedById: actorId },
+    create: { id: "global", ...body, updatedById: actorId }
+  });
+  await audit(actorId, "leave.settings_updated", "GlobalAttendanceSettings", "global", body);
+  return publicLeaveSettings(updated);
+}
+
+/** Every refusal of a leave settings save, read-only (see validateAttendanceSettings). */
+export async function validateLeaveSettings(body: z.infer<typeof leaveSettingsBody>): Promise<void> {
+  if (body.leaveEnabled === true && (await prisma.leaveType.count({ where: { enabled: true } })) === 0) {
+    throw new AppError(409, "Enable at least one leave type before switching leave on.");
+  }
+  await assertLeaveYearChangeAllowed(body.leaveYearStartMonth);
+  const leadProblem = lapseLeadProblem({ ...publicLeaveSettings(await getAttendanceSettings()), ...body });
+  if (leadProblem) throw new AppError(422, leadProblem);
+}

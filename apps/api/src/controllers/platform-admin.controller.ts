@@ -833,7 +833,8 @@ const capabilityKeys = [
   "attendanceEnabled",
   "leaveManagementEnabled",
   "attendanceIntegrationsEnabled",
-  "attendanceAiInsightsEnabled"
+  "attendanceAiInsightsEnabled",
+  "hrPoliciesEnabled"
 ] as const;
 
 const quotaKeys = [

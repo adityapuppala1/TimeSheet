@@ -6,12 +6,13 @@
  * own confirmation, because each is one deliberate change rather than a setting.
  */
 import { ScopePicker } from "../../components/attendance/ScopePicker";
-import { scopeSummary } from "../../lib/employment-type";
+import { GENDER_SCOPE_OPTIONS, genderScopeText, genderScopeValue, scopeSummary } from "../../lib/employment-type";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plane, Plus, Scale } from "lucide-react";
+import { Lock, Pencil, Plane, Plus, Scale, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { EmptyState } from "../../components/ui/empty-state";
 import { Input } from "../../components/ui/input";
@@ -25,7 +26,7 @@ import { leaveColour } from "../../components/attendance/use-leave";
 import { runInBackground } from "../../lib/run-in-background";
 import { defaultSecondLead, firstLeadPatch } from "../../lib/attendance-settings-model";
 import { userApi } from "../../services/api";
-import { leaveAdminApi, type LeaveSettings, type LeaveTypeRow } from "../../services/leave-api";
+import { leaveAdminApi, type LeavePurpose, type LeaveSettings, type LeaveTypeRow } from "../../services/leave-api";
 import { StagedNumber, StagedSegment, StagedSelect, StagedToggle } from "./attendance-fields";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -54,9 +55,19 @@ interface TypeForm {
   /** 7.0.0: empty = everyone on that axis. */
   scopeEmploymentTypes: string[];
   scopeSiteIds: string[];
+  /** 7.6: empty = everyone; maternity ["FEMALE"], paternity ["MALE"]. */
+  scopeGenders: string[];
   sandwichRule: boolean;
   /** Counts toward the absence score (Bradford factor) and pattern. Off by default. */
   countsTowardAbsenceScore: boolean;
+  /** 7.6 HR policies. */
+  countCalendarDays: boolean;
+  minNoticeWorkingDays: number | null;
+  shortNoticeRule: "WARN" | "BLOCK";
+  purposes: LeavePurpose[];
+  encashableOnExit: boolean;
+  /** 7.6: maternity, paternity, bereavement: never a lapse or a liability. */
+  grantedPerEvent: boolean;
 }
 
 const BLANK: TypeForm = {
@@ -74,8 +85,15 @@ const BLANK: TypeForm = {
   enabled: true,
   scopeEmploymentTypes: [],
   scopeSiteIds: [],
+  scopeGenders: [],
   sandwichRule: false,
-  countsTowardAbsenceScore: false
+  countsTowardAbsenceScore: false,
+  countCalendarDays: false,
+  minNoticeWorkingDays: null,
+  shortNoticeRule: "WARN",
+  purposes: [],
+  encashableOnExit: false,
+  grantedPerEvent: false
 };
 
 function formFrom(t: LeaveTypeRow): TypeForm {
@@ -94,8 +112,15 @@ function formFrom(t: LeaveTypeRow): TypeForm {
     enabled: t.enabled,
     scopeEmploymentTypes: t.scopeEmploymentTypes ?? [],
     scopeSiteIds: t.scopeSiteIds ?? [],
+    scopeGenders: t.scopeGenders ?? [],
     sandwichRule: t.sandwichRule ?? false,
-    countsTowardAbsenceScore: t.countsTowardAbsenceScore ?? false
+    countsTowardAbsenceScore: t.countsTowardAbsenceScore ?? false,
+    countCalendarDays: t.countCalendarDays ?? false,
+    minNoticeWorkingDays: t.minNoticeWorkingDays ?? null,
+    shortNoticeRule: t.shortNoticeRule ?? "WARN",
+    purposes: (t.purposes ?? []).map((p) => ({ ...p })),
+    encashableOnExit: t.encashableOnExit ?? false,
+    grantedPerEvent: t.grantedPerEvent ?? false
   };
 }
 
@@ -105,11 +130,15 @@ function quotaText(t: LeaveTypeRow): string {
   return `${t.annualQuota} days a year · ${accrual}${carry}`;
 }
 
-export function LeaveTypesSection({ readOnly }: Readonly<{ readOnly: boolean }>) {
+export function LeaveTypesSection({ readOnly, hrEntitled = true }: Readonly<{ readOnly: boolean; hrEntitled?: boolean }>) {
   const queryClient = useQueryClient();
   const q = useQuery({ queryKey: LEAVE_TYPES_KEY, queryFn: leaveAdminApi.types });
   const [editing, setEditing] = useState<{ id: string | null; form: TypeForm } | null>(null);
-  const refresh = () => runInBackground(queryClient.invalidateQueries({ queryKey: ["leave-admin"] }));
+  const refresh = () => {
+    runInBackground(queryClient.invalidateQueries({ queryKey: ["leave-admin"] }));
+    // The apply form reads its own copy; a new purpose list or notice rule must reach it.
+    runInBackground(queryClient.invalidateQueries({ queryKey: ["leave", "types"] }));
+  };
 
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => leaveAdminApi.updateType(id, { enabled }),
@@ -118,11 +147,12 @@ export function LeaveTypesSection({ readOnly }: Readonly<{ readOnly: boolean }>)
   });
   const save = useMutation({
     mutationFn: async ({ id, form }: { id: string | null; form: TypeForm }) => {
+      const body = { ...form, purposes: form.purposes.map((p) => ({ label: p.label.trim(), unplanned: p.unplanned })).filter((p) => p.label) };
       if (id) {
         // The code is the stable key and is not editable.
-        return leaveAdminApi.updateType(id, { ...form, code: undefined });
+        return leaveAdminApi.updateType(id, { ...body, code: undefined });
       }
-      return leaveAdminApi.createType({ ...form, sortOrder: ((q.data ?? []).length + 1) * 10 });
+      return leaveAdminApi.createType({ ...body, sortOrder: ((q.data ?? []).length + 1) * 10 });
     },
     onSuccess: () => {
       toast.success("Saved");
@@ -152,6 +182,7 @@ export function LeaveTypesSection({ readOnly }: Readonly<{ readOnly: boolean }>)
               </p>
               <p className="text-xs text-muted-foreground">{quotaText(t)}</p>
               {(t.scopeEmploymentTypes?.length || t.scopeSiteIds?.length) ? <p className="text-xs text-muted-foreground">Only for: {scopeSummary(t.scopeEmploymentTypes, t.scopeSiteIds)}</p> : null}
+              {t.scopeGenders?.length ? <p className="text-xs text-muted-foreground">{genderScopeText(t.scopeGenders)}</p> : null}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <span className="w-7 text-right text-xs font-semibold text-muted-foreground" aria-hidden="true">
@@ -173,21 +204,24 @@ export function LeaveTypesSection({ readOnly }: Readonly<{ readOnly: boolean }>)
           Add leave type
         </Button>
       )}
-      <TypeDialog editing={editing} onClose={() => setEditing(null)} onChange={(form) => setEditing((e) => (e ? { ...e, form } : e))} onSave={() => editing && save.mutate(editing)} saving={save.isPending} />
+      <TypeDialog hrEntitled={hrEntitled} editing={editing} onClose={() => setEditing(null)} onChange={(form) => setEditing((e) => (e ? { ...e, form } : e))} onSave={() => editing && save.mutate(editing)} saving={save.isPending} />
     </div>
   );
 }
 
 function TypeDialog({
+  hrEntitled,
   editing,
   onClose,
   onChange,
   onSave,
   saving
-}: Readonly<{ editing: { id: string | null; form: TypeForm } | null; onClose: () => void; onChange: (f: TypeForm) => void; onSave: () => void; saving: boolean }>) {
+}: Readonly<{ hrEntitled: boolean; editing: { id: string | null; form: TypeForm } | null; onClose: () => void; onChange: (f: TypeForm) => void; onSave: () => void; saving: boolean }>) {
   const f = editing?.form;
   const set = (patch: Partial<TypeForm>) => f && onChange({ ...f, ...patch });
-  const valid = Boolean(f && f.name.trim() && /^[A-Z][A-Z0-9_]{0,19}$/.test(f.code));
+  const purposeLabels = (f?.purposes ?? []).map((p) => p.label.trim().toLowerCase()).filter(Boolean);
+  const purposesOk = new Set(purposeLabels).size === purposeLabels.length;
+  const valid = Boolean(f && f.name.trim() && /^[A-Z][A-Z0-9_]{0,19}$/.test(f.code) && purposesOk);
   return (
     <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
@@ -222,11 +256,32 @@ function TypeDialog({
               ]}
             />
             <ScopePicker id="lt-scope" what="leave type" value={{ scopeEmploymentTypes: f.scopeEmploymentTypes, scopeSiteIds: f.scopeSiteIds }} onChange={(v) => set(v)} />
+            <StagedSelect
+              id="lt-gender"
+              label="Who can take it"
+              hint="For maternity or paternity leave. People whose gender is not recorded (People → Edit) cannot take a women-only or men-only type."
+              value={genderScopeValue(f.scopeGenders)}
+              disabled={false}
+              onChange={(v) => {
+                if (v !== "CUSTOM") set({ scopeGenders: v === "ALL" ? [] : [v] });
+              }}
+              options={[
+                ...GENDER_SCOPE_OPTIONS.map(([v, l]): [string, string] => [v, l]),
+                ...(genderScopeValue(f.scopeGenders) === "CUSTOM" ? [["CUSTOM", genderScopeText(f.scopeGenders)] as [string, string]] : [])
+              ]}
+            />
             <StagedSelect id="lt-colour" label="Colour" value={f.colour} disabled={false} onChange={(v) => set({ colour: v })} options={COLOURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)] as [string, string])} />
             <div className="grid gap-2">
               <FlagRow id="lt-half" label="Allow half days" checked={f.allowHalfDay} onChange={(v) => set({ allowHalfDay: v })} />
               <FlagRow id="lt-paid" label="Paid leave" checked={f.isPaid} onChange={(v) => set({ isPaid: v })} />
               <FlagRow id="lt-approval" label="Needs approval" hint="Off means requests are approved automatically." checked={f.requiresApproval} onChange={(v) => set({ requiresApproval: v })} />
+              <FlagRow
+                id="lt-per-event"
+                label="Granted per event"
+                hint="For maternity, paternity or bereavement leave: not a yearly allowance to use up. Unused days are never shown as lapsing or counted in the leave liability, and no lapse reminders are sent for them."
+                checked={f.grantedPerEvent}
+                onChange={(v) => set({ grantedPerEvent: v })}
+              />
               <FlagRow
                 id="lt-sandwich"
                 label="Sandwich rule"
@@ -251,6 +306,7 @@ function TypeDialog({
                 <StagedNumber id="lt-doc-days" label="Longer than (days)" hint="A request over this length needs a supporting document." value={f.requiresDocumentAfterDays ?? 2} min={0} max={366} disabled={false} onChange={(v) => set({ requiresDocumentAfterDays: v })} />
               </FlagRow>
             </div>
+            <HrTypeFields form={f} entitled={hrEntitled} purposesOk={purposesOk} onChange={set} />
           </div>
         )}
         <DialogFooter className="gap-2">
@@ -263,6 +319,94 @@ function TypeDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** 7.6 HR policies on a leave type: calendar days, the notice rule, purposes and exit encashment. */
+function HrTypeFields({ form: f, entitled, purposesOk, onChange }: Readonly<{ form: TypeForm; entitled: boolean; purposesOk: boolean; onChange: (patch: Partial<TypeForm>) => void }>) {
+  const setPurpose = (i: number, patch: Partial<LeavePurpose>) => onChange({ purposes: f.purposes.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+  return (
+    <fieldset className="grid gap-2 rounded-md border border-border p-3" disabled={!entitled}>
+      <legend className="px-1 text-sm font-semibold">HR policies</legend>
+      {!entitled && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="lt-hr-locked">
+          <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+          HR policies are not in your plan, so these options cannot be changed.
+        </p>
+      )}
+      <FlagRow
+        id="lt-calendar-days"
+        label="Count calendar days"
+        hint="Weekends and holidays inside the request count as leave (for example maternity leave). Only new requests are affected."
+        checked={f.countCalendarDays}
+        onChange={(v) => entitled && onChange({ countCalendarDays: v })}
+      />
+      <FlagRow
+        id="lt-encashable"
+        label="Encashable on exit"
+        hint="Unused days of this type count toward the exit encashment figure, when exit encashment is on in Leave settings. Paid types only."
+        checked={f.encashableOnExit}
+        onChange={(v) => entitled && onChange({ encashableOnExit: v })}
+      />
+      <FlagRow
+        id="lt-notice"
+        label="Minimum notice"
+        hint="Working days between applying and the first day of leave. Leave off for no rule."
+        checked={f.minNoticeWorkingDays != null}
+        onChange={(v) => entitled && onChange({ minNoticeWorkingDays: v ? 3 : null })}
+      >
+        <StagedNumber
+          id="lt-notice-days"
+          label="Working days of notice"
+          hint="Between 1 and 60."
+          value={f.minNoticeWorkingDays ?? 3}
+          min={1}
+          max={60}
+          disabled={!entitled}
+          onChange={(v) => onChange({ minNoticeWorkingDays: v })}
+        />
+        <StagedSegment
+          label="When notice is short"
+          hint="Warn shows a note and lets the request through, flagged for the approver. Block refuses it."
+          value={f.shortNoticeRule}
+          disabled={!entitled}
+          onChange={(v) => onChange({ shortNoticeRule: v })}
+          options={[
+            { value: "WARN", label: "Warn" },
+            { value: "BLOCK", label: "Block" }
+          ]}
+        />
+      </FlagRow>
+      <div className="grid gap-2 rounded-md border border-border p-3">
+        <div>
+          <p className="text-sm font-medium">Purposes</p>
+          <p className="text-xs text-muted-foreground">
+            When there are purposes, people must pick one. Mark a purpose as unplanned (for example sick or bereavement) to exempt it from the notice rule.
+          </p>
+        </div>
+        {f.purposes.map((p, i) => (
+          <div key={i} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <Input aria-label={`Purpose ${i + 1}`} className="min-w-0 flex-1 basis-40" value={p.label} maxLength={80} placeholder="Medical" onChange={(e) => setPurpose(i, { label: e.target.value })} />
+            <div className="flex items-center gap-2">
+              <Checkbox id={`lt-purpose-unplanned-${i}`} checked={p.unplanned} onCheckedChange={(c) => setPurpose(i, { unplanned: c === true })} />
+              <Label htmlFor={`lt-purpose-unplanned-${i}`} className="text-xs">
+                Unplanned (exempt from notice)
+              </Label>
+            </div>
+            <Button type="button" variant="ghost" size="icon" aria-label={`Remove purpose ${p.label || i + 1}`} onClick={() => onChange({ purposes: f.purposes.filter((_, j) => j !== i) })}>
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        ))}
+        {!purposesOk && <p className="text-xs text-destructive">Each purpose needs a different name.</p>}
+        {f.purposes.length < 20 && (
+          <Button type="button" variant="outline" size="sm" className="min-h-[40px] justify-self-start" onClick={() => onChange({ purposes: [...f.purposes, { label: "", unplanned: false }] })}>
+            <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            Add purpose
+          </Button>
+        )}
+      </div>
+    </fieldset>
   );
 }
 

@@ -537,6 +537,25 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     tools: []
   },
 
+  {
+    id: "hr_policy_import_draft",
+    title: "HR policy draft from a document",
+    description:
+      "Reads an uploaded HR policy document and drafts the policy file (leave types, holiday calendars, attendance and leave settings), with the sentence each value came from. Nothing is applied until a super admin checks the draft and runs the normal preview and apply.",
+    // Gated by the AI master switch, the budget and the plan's attendance, leave and HR-policy
+    // capabilities (hr-policy-ai-draft.service.ts), not by a GlobalAISettings column.
+    featureToggle: null,
+    // Same rung and reason as requirements_import_analyze: it proposes, a person reviews, and only the
+    // existing preview → apply path writes. The policy decides leave balances and pay, so the draft is
+    // never applied by the machine.
+    maxLevel: "SUGGEST",
+    ceilingReason:
+      "The policy decides leave balances and pay. The draft is applied only after a super admin has checked it, through the same preview and apply as an uploaded policy file.",
+    // An arbitrary uploaded file: the same threat class as the requirements import.
+    actsOnUntrustedInput: true,
+    tools: []
+  },
+
   // ── Celebrations (V28).
   {
     id: "celebration_messages",

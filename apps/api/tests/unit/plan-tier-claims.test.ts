@@ -46,6 +46,7 @@ describe("plan tier limits", () => {
         maxChangePolicies: 0,
         attendanceEnabled: false,
         leaveManagementEnabled: false,
+        hrPoliciesEnabled: false,
         attendanceIntegrationsEnabled: false,
         attendanceAiInsightsEnabled: false,
         practiceUpdateEnabled: false,
@@ -81,6 +82,7 @@ describe("plan tier limits", () => {
         maxChangePolicies: 5,
         attendanceEnabled: true,
         leaveManagementEnabled: false,
+        hrPoliciesEnabled: false,
         attendanceIntegrationsEnabled: false,
         attendanceAiInsightsEnabled: false,
         practiceUpdateEnabled: true,
@@ -113,6 +115,7 @@ describe("plan tier limits", () => {
         maxChangePolicies: UNLIMITED_PLAN_ITEMS,
         attendanceEnabled: true,
         leaveManagementEnabled: true,
+        hrPoliciesEnabled: true,
         attendanceIntegrationsEnabled: true,
         attendanceAiInsightsEnabled: true,
         practiceUpdateEnabled: true,
@@ -200,7 +203,8 @@ describe("plan tier limits", () => {
         "attendanceEnabled",
         "leaveManagementEnabled",
         "attendanceIntegrationsEnabled",
-        "attendanceAiInsightsEnabled"
+        "attendanceAiInsightsEnabled",
+        "hrPoliciesEnabled"
       ] as const) {
         if (lower[capability]) expect(higher[capability], `${order[i]} ${capability}`).toBe(true);
       }

@@ -560,6 +560,22 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["employment type", "contractor leave", "intern leave", "part time", "location", "site holidays", "leave policy", "scope", "eligibility"]
   },
   {
+    id: "leave-gender-eligibility",
+    category: "Timesheets",
+    title: "Give maternity leave to women and paternity leave to men",
+    roles: ["SUPER_ADMIN", "ADMIN"],
+    where: "People → Edit (Gender); Workspace Settings → Attendance & Leave → Leave types",
+    when: "When a leave type applies to one gender only, such as maternity or paternity leave.",
+    steps: [
+      "On People, edit each person and set their Gender. You can also fill the Gender column in the user import (FEMALE, MALE or OTHER; F and M work too).",
+      "Under Leave types, edit Maternity leave and choose Women only under Who can take it. Edit Paternity leave and choose Men only. Tick Granted per event on both so they never show as lapsing in the leave liability.",
+      "Each person now sees, applies for and accrues only the types for their gender. Everyone else is refused with \"That leave type does not apply to you.\""
+    ],
+    notes:
+      "Someone whose gender is not recorded cannot take a gender-restricted type, so record gender before you restrict a type. Gender is visible only to people who can manage users; it is never shown on team views. Leave already taken stays in the history.",
+    keywords: ["maternity", "paternity", "gender", "female", "male", "women", "men", "parental leave", "eligibility", "who can take leave"]
+  },
+  {
     id: "leave-sandwich-rule",
     category: "Timesheets",
     title: "Count weekends and holidays inside a leave (sandwich rule)",
@@ -845,7 +861,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "People get an email at each reminder when days would lapse; managers get one digest for their team and admins one summary of totals."
     ],
     notes:
-      "Read-only: nothing here changes a balance. Leave accrual now counts from a person's join date (or account creation date when there is none), for leave years with nothing posted yet; existing balances are not changed. Off by default.",
+      "Types marked Granted per event (maternity, paternity, bereavement) are left out: they are not a yearly allowance, so they never lapse, count as liability or trigger a reminder. Read-only: nothing here changes a balance. Leave accrual now counts from a person's join date (or account creation date when there is none), for leave years with nothing posted yet; existing balances are not changed. Off by default.",
     keywords: ["liability", "lapse", "carry forward", "forecast", "year end", "unused leave", "expire", "accrual", "join date"]
   },
   {
@@ -863,6 +879,48 @@ export const HELP_ARTICLES: HelpArticle[] = [
     notes:
       "The email toggles are on by default, but each only sends once its own feature is switched on, which stay off. The weekly unexplained-days digest was already on and now also goes to managers by email on Monday. These emails do not copy the super admin.",
     keywords: ["email", "alert", "notification", "anomaly", "digest", "attendance email", "weekly digest", "toggle"]
+  },
+  {
+    id: "email-templates",
+    category: "Workspace settings",
+    title: "Email templates: find, edit and test an email",
+    roles: SA,
+    where: "Configuration → Email templates → Templates",
+    when: "When you want to change the wording of an email the workspace sends, or check what a template says before it goes out.",
+    steps: [
+      "Templates are grouped by area: Account & access, Billing, Timesheets & approvals, Attendance, Leave & HR, Tickets, Face verification, Digests & reports, and Workflows & changes. Click a group's heading to fold it away.",
+      "Type in the search box to find a template by its name, description, variable or area. The list narrows as you type and the matching words are highlighted. Press / to jump to the search box and Esc to clear it.",
+      "Click an area chip to show only that area. The number on each chip is how many templates it holds.",
+      "Use the status filter to show only Customized, Using defaults, Disabled, Has sends, Never sent or Has failures templates. Use the sort menu to list by name, most sends or most failures instead of by area.",
+      "Each card shows whether the template is customized, how many emails it has sent, how many failed, and the change since yesterday.",
+      "Click a card to open the editor. Change the subject and body, check the preview, then save. Revert to defaults goes back to the shipped version.",
+      "Once the template is saved, Send test mails it to your own address, or to the address you type above the button."
+    ],
+    notes:
+      "Variables in {{double_braces}} are filled in when the email is sent, and test sends use sample values. Test sends go only to the address you give, are counted as tests and never as real deliveries. Send all templates as test (top right) mails every template to the one address you enter.",
+    screenshot: "email-templates.png",
+    keywords: ["email templates", "email", "template", "search", "filter", "category", "area", "customize", "edit email", "test email", "revert"]
+  },
+  {
+    id: "email-analytics",
+    category: "Workspace settings",
+    title: "Email analytics: volume, failures and a day hour by hour",
+    roles: SA,
+    where: "Configuration → Email templates → Analytics",
+    when: "When you want to know how many emails went out, which ones failed, or what was sent on a particular day.",
+    steps: [
+      "The cards at the top show emails logged, delivered, failed and sent today.",
+      "Send volume & outcome charts every send by month, week or day. On Daily, click a day to open it hour by hour.",
+      "In the day view, the chart shows sends per hour and the table lists each template with its sends, failures and a 24-hour strip. Click an hour on the chart or the strip to see only that hour. Use the arrows to move to the previous or next day.",
+      "On Monthly or Weekly, click a bar to filter the per-template breakdown to that month or week.",
+      "Delivery outcome shows the share delivered, in flight and failed. Today vs. yesterday compares each outcome, with today so far on the top bar and yesterday on the bottom bar.",
+      "In the per-template breakdown, choose dates in the date picker to count only that period. Use the search, area, status and sort controls to narrow the table, and All time to clear the dates.",
+      "Below that, failure reasons are grouped with the people affected, and delivery is broken down by recipient domain."
+    ],
+    notes:
+      "The Today column in the breakdown is always today, whatever dates you choose. Rows marked shared are one log entry that covers two templates, so don't add those two rows together.",
+    screenshot: "email-analytics-hourly.png",
+    keywords: ["email analytics", "email", "delivery", "failed email", "bounce", "hourly", "per hour", "date range", "breakdown", "volume", "today vs yesterday"]
   },
   {
     id: "approval-cover",

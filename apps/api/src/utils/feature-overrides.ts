@@ -53,6 +53,7 @@ export const OVERRIDABLE_FEATURES = {
   leaveManagementEnabled: "boolean",
   attendanceIntegrationsEnabled: "boolean",
   attendanceAiInsightsEnabled: "boolean",
+  hrPoliciesEnabled: "boolean",
   maxPortfolios: "quota",
   maxRequestForms: "quota",
   maxBlueprints: "quota",

@@ -32,6 +32,7 @@ import { forEachInOrder } from "../utils/in-order.js";
 import { assertPasswordPolicy, passwordPolicyProblem } from "../utils/password-policy.js";
 import { forgetWorkspaceMembership, rememberWorkspaceMembership, tenantBaseUrl } from "../services/workspace-directory.service.js";
 import { requireTenantContext } from "../config/tenant-context.js";
+import { withoutUserSecrets } from "../utils/user-secrets.js";
 import {
   actOnRefusal,
   assertMayActOn,
@@ -115,7 +116,7 @@ userRouter.get("/", async (req, res) => {
     getOnlineSeenByUser()
   ]);
   res.json(
-    users.map(({ passwordHash: _passwordHash, ...user }) => ({
+    users.map(withoutUserSecrets).map((user) => ({
       ...user,
       online: onlineSeen.has(user.id),
       lastSeenAt: onlineSeen.get(user.id) ?? null
@@ -151,7 +152,8 @@ userRouter.get("/export.csv", async (req, res) => {
         site: { select: { name: true } },
         userRoles: { select: { role: { select: { name: true } } } }
       },
-      ...(isSuperAdmin ? { omit: { dateOfBirth: false } } : {}),
+      // 7.6: gender is omitted by default too (config/prisma.ts); this file is for USERS_MANAGE holders.
+      omit: { gender: false, ...(isSuperAdmin ? { dateOfBirth: false } : {}) },
       orderBy: { name: "asc" },
       take: USER_EXPORT_ROW_CAP
     }),
@@ -185,6 +187,10 @@ userRouter.get("/export.csv", async (req, res) => {
         employmentType: u.employmentType,
         siteName: u.site?.name ?? null,
         joinDate: u.joinDate,
+        workMode: u.workMode,
+        probationEndDate: u.probationEndDate,
+        lastWorkingDate: u.lastWorkingDate,
+        gender: (u as { gender?: string | null }).gender ?? null,
         dateOfBirth: (u as { dateOfBirth?: Date | null }).dateOfBirth ?? null,
         githubUsername: u.githubUsername,
         faceVerificationRequired: u.faceVerificationRequired,
@@ -296,6 +302,8 @@ userRouter.get("/paged", validate(pagedQuerySchema), async (req, res) => {
         _count: { select: { projectAssignments: true } },
         userRoles: { select: { role: { select: { name: true } } } }
       },
+      // 7.6: the edit dialog shows gender (leave eligibility); omitted by default elsewhere.
+      omit: { gender: false },
       orderBy,
       skip: (page - 1) * pageSize,
       take: pageSize
@@ -311,7 +319,7 @@ userRouter.get("/paged", validate(pagedQuerySchema), async (req, res) => {
     })
   ]);
 
-  let items = rows.map(({ passwordHash: _passwordHash, userRoles, ...user }) => ({
+  let items = rows.map(withoutUserSecrets).map(({ userRoles, ...user }) => ({
     ...user,
     online: onlineSeen.has(user.id),
     lastSeenAt: onlineSeen.get(user.id) ?? null,
@@ -651,12 +659,11 @@ userRouter.post(
       welcomeResult.errorMessage ? { error: welcomeResult.errorMessage } : undefined
     );
 
-    // `passwordHash` stripped, matching every list route in this file. Prisma's create returns all
+    // Secrets stripped (utils/user-secrets.ts), as on every route here. Prisma's create returns all
     // scalars, so spreading the record put the new account's bcrypt hash in the admin's browser and
     // in whatever proxy logs sit between — a leak with no purpose, since the admin either chose the
     // password or gets it back below in plaintext.
-    // eslint-disable-next-line sonarjs/no-unused-vars -- rest-sibling omit pattern
-    const { passwordHash: _passwordHash, ...created } = user;
+    const created = withoutUserSecrets(user);
     res.status(201).json({
       ...created,
       generatedPassword,
@@ -922,7 +929,14 @@ const patchSchema = z.object({
     siteId: z.string().min(1).max(64).nullable().optional(),
     // 7.0.0 celebrations: the join date (admins), the birthday (super admins only, checked below).
     joinDate: joinDateSchema,
-    dateOfBirth: joinDateSchema
+    dateOfBirth: joinDateSchema,
+    // 7.6 HR policies: where the person works (WFH quota), a non-default probation end, the last
+    // working day. Null clears.
+    workMode: z.enum(["OFFICE", "REMOTE", "HYBRID"]).nullable().optional(),
+    probationEndDate: joinDateSchema,
+    lastWorkingDate: joinDateSchema,
+    // 7.6: gender, for gender-restricted leave types (maternity, paternity). Null = not recorded.
+    gender: z.enum(["FEMALE", "MALE", "OTHER"]).nullable().optional()
   })
 });
 
@@ -981,6 +995,10 @@ type PatchData = {
   siteId?: string | null;
   joinDate?: Date | null;
   dateOfBirth?: Date | null;
+  workMode?: "OFFICE" | "REMOTE" | "HYBRID" | null;
+  probationEndDate?: Date | null;
+  lastWorkingDate?: Date | null;
+  gender?: "FEMALE" | "MALE" | "OTHER" | null;
   status?: "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION";
   roleId?: string;
   managerId?: string | null;
@@ -1026,6 +1044,11 @@ function plainPatchFields(body: Record<string, unknown>): PatchData {
   if ("faceVerificationRequired" in body) data.faceVerificationRequired = Boolean(body.faceVerificationRequired);
   if ("githubUsername" in body) data.githubUsername = (body.githubUsername as string | null) ?? null;
   if ("employmentType" in body) data.employmentType = (body.employmentType as PatchData["employmentType"]) ?? null;
+  if ("workMode" in body) data.workMode = (body.workMode as PatchData["workMode"]) ?? null;
+  const day = (v: unknown) => (v ? new Date(`${String(v)}T00:00:00Z`) : null);
+  if ("probationEndDate" in body) data.probationEndDate = day(body.probationEndDate);
+  if ("lastWorkingDate" in body) data.lastWorkingDate = day(body.lastWorkingDate);
+  if ("gender" in body) data.gender = (body.gender as PatchData["gender"]) ?? null;
   return data;
 }
 
@@ -1093,7 +1116,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   }
 
   const user = await prisma.user
-    .update({ where: { id: targetId }, data, include: { role: true } })
+    .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
     .catch((e: unknown) => {
       throw employeeCodeClash(e, data.employeeCode);
     });
@@ -1112,7 +1135,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       .catch(() => undefined);
   }
 
-  res.json(user);
+  // Never the raw row: it carries the password hash and the two-factor secrets.
+  res.json(withoutUserSecrets(user));
 });
 
 /** 7.0.0 celebrations fields for the edit dialog: join date; the full birthday for super admins only. */

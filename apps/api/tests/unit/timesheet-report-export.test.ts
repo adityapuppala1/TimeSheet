@@ -135,6 +135,39 @@ describe("buildTimesheetReportWorkbook", () => {
     expect(entries.getRow(1).font?.bold).toBe(true);
   });
 
+  it("sets landscape fit-to-width print setup with a repeated header on both sheets", async () => {
+    const wb = await reload(documentWith([row()]));
+    for (const name of ["Summary", "Entries"]) {
+      const ps = wb.getWorksheet(name)!.pageSetup;
+      expect(ps.orientation).toBe("landscape");
+      expect(ps.fitToWidth).toBe(1);
+      expect(ps.fitToHeight).toBe(0);
+      expect(ps.printTitlesRow).toBeTruthy();
+    }
+    expect(wb.getWorksheet("Entries")!.pageSetup.printTitlesRow).toBe("1:1");
+  });
+
+  it("puts a data bar on the Summary hours column covering the groups but not the grand total", async () => {
+    const rows = [row({ id: "a", userId: "u1", totalHours: 3 }), row({ id: "b", userId: "u2", totalHours: 5, user: { id: "u2", name: "Mira Shah", email: "m@x.com" } })];
+    const wb = await reload(documentWith(rows));
+    const summary = wb.getWorksheet("Summary")!;
+    const cf = (summary as unknown as { conditionalFormattings: Array<{ ref: string; rules: Array<{ type: string }> }> }).conditionalFormattings;
+    expect(cf).toHaveLength(1);
+    expect(cf[0].rules[0].type).toBe("dataBar");
+    const [from, to] = cf[0].ref.replaceAll("B", "").split(":").map(Number);
+    expect(to - from).toBe(1); // two groups, no grand-total row
+    expect(summary.getCell(`A${to + 1}`).value).toBe("GRAND TOTAL");
+  });
+
+  it("renders the top-groups chart and page footers for more than ten groups without throwing", async () => {
+    const rows = Array.from({ length: 13 }, (_, i) =>
+      row({ id: `g${i}`, userId: `u${i}`, totalHours: i + 1, user: { id: `u${i}`, name: `Person ${i}`, email: `p${i}@x.com` } })
+    );
+    const pdf = await renderPdf(documentWith(rows));
+    expect(countPages(pdf)).toBeGreaterThanOrEqual(2);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+  });
+
   it("carries the header block an unattributable export was missing", async () => {
     const wb = await reload(documentWith([row()]));
     const summary = wb.getWorksheet("Summary")!;

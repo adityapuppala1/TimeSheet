@@ -36,6 +36,10 @@ export const ABSENCE_PATTERN_WINDOW_DAYS = { min: 14, max: 365 } as const;
 export const ANOMALY_LOCATION_KM = { min: 1, max: 500 } as const;
 /** Anomaly alerts: average punch-in shift against the 4-week baseline before it is sudden (minutes). */
 export const ANOMALY_PUNCH_SHIFT_MINUTES = { min: 15, max: 480 } as const;
+/** 7.6 work from home: days per calendar quarter (a quarter has at most 66 working days). */
+export const WFH_DAYS_PER_QUARTER = { min: 0, max: 66 } as const;
+/** 7.6 probation length in months. */
+export const PROBATION_MONTHS = { min: 1, max: 24 } as const;
 
 /** A band label: short plain text (it is shown in badges and emails). */
 const bandLabel = z.string().trim().min(1).max(40).regex(/^[^<>]*$/, "The label is plain text: no < or >.");
@@ -48,14 +52,15 @@ export async function getAttendanceSettings() {
   );
 }
 
-/** The four attendance entitlements, for the settings screen's locked/upgrade states. */
+/** The attendance entitlements, for the settings screen's locked/upgrade states. */
 export async function getAttendanceEntitlements() {
   const all = await getPlanningEntitlements(requireTenantContext().orgId);
   return {
     attendanceEnabled: all.attendanceEnabled,
     leaveManagementEnabled: all.leaveManagementEnabled,
     attendanceIntegrationsEnabled: all.attendanceIntegrationsEnabled,
-    attendanceAiInsightsEnabled: all.attendanceAiInsightsEnabled
+    attendanceAiInsightsEnabled: all.attendanceAiInsightsEnabled,
+    hrPoliciesEnabled: all.hrPoliciesEnabled
   };
 }
 
@@ -179,10 +184,26 @@ export const attendanceSettingsBody = z
     aiAttendanceSummaryEnabled: z.boolean(),
     attendanceAnomalyAlertsEnabled: z.boolean(),
     anomalyLocationKm: z.number().int().min(ANOMALY_LOCATION_KM.min).max(ANOMALY_LOCATION_KM.max),
-    anomalyPunchShiftMinutes: z.number().int().min(ANOMALY_PUNCH_SHIFT_MINUTES.min).max(ANOMALY_PUNCH_SHIFT_MINUTES.max)
+    anomalyPunchShiftMinutes: z.number().int().min(ANOMALY_PUNCH_SHIFT_MINUTES.min).max(ANOMALY_PUNCH_SHIFT_MINUTES.max),
+    // 7.6 HR policies (work-from-home.service.ts, probation.service.ts, exit encashment). Turning
+    // any of them on needs the hrPoliciesEnabled plan capability (HR_POLICY_ON, checked in the route).
+    wfhEnabled: z.boolean(),
+    wfhDaysPerQuarter: z.number().int().min(WFH_DAYS_PER_QUARTER.min).max(WFH_DAYS_PER_QUARTER.max),
+    wfhWorkModes: z.array(z.enum(["OFFICE", "REMOTE", "HYBRID"])).min(1).max(3),
+    wfhRequiresApproval: z.boolean(),
+    wfhOverQuotaRule: z.enum(["BLOCK", "ALLOW_FLAGGED"]),
+    probationEnabled: z.boolean(),
+    probationMonths: z.number().int().min(PROBATION_MONTHS.min).max(PROBATION_MONTHS.max),
+    probationReminderDays: z.number().int().min(0).max(90),
+    exitEncashmentMaxDays: z.number().min(0.5).max(365).multipleOf(0.5).nullable()
   })
   .partial()
   .strict();
+
+/** True when this save switches an HR policy on (needs the hrPoliciesEnabled plan capability). */
+export function turnsOnHrPolicy(body: { wfhEnabled?: boolean; probationEnabled?: boolean; exitEncashmentMaxDays?: number | null }): boolean {
+  return body.wfhEnabled === true || body.probationEnabled === true || (body.exitEncashmentMaxDays != null && body.exitEncashmentMaxDays > 0);
+}
 
 export type AttendanceSettingsInput = z.infer<typeof attendanceSettingsBody>;
 

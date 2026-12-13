@@ -165,7 +165,8 @@ export async function getTenantClient(orgId: string, dsn: string): Promise<Prism
       // 7.0.0: a birth YEAR is private (the person and super admins only). Omitted from every User
       // read unless a query asks for it by name (`select: { dateOfBirth: true }`), so no list,
       // include or update response can leak it by accident.
-      omit: { user: { dateOfBirth: true } }
+      // 7.6: gender is private the same way (admins with USERS_MANAGE and leave eligibility only).
+      omit: { user: { dateOfBirth: true, gender: true } }
     }) as unknown as PrismaClient
   ));
   clientCache.set(orgId, { client, lastUsedAt: Date.now() });

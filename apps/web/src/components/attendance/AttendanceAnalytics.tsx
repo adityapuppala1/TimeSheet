@@ -33,6 +33,7 @@ import { cn } from "../../lib/utils";
 import { type TeamFilterParams,
   attendanceAnalyticsApi,
   type AnalyticsAudience,
+  type AnalyticsPersonRow,
   type AttendanceInsight,
   type GroupSummary,
   type TeamAnalytics,
@@ -41,6 +42,9 @@ import { type TeamFilterParams,
 import { splitInsightDetail } from "../../lib/org-kpis";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { hasNoData, nameMatches, peopleHeader, peopleTotals, sortRows, type SortDir } from "../../lib/insight-tables";
+import { Input } from "../ui/input";
+import { nextSort, SortHeader } from "./insights/SortHeader";
 import { CardError } from "./attendance-ui";
 import { Card, CardContent } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
@@ -357,22 +361,78 @@ export function GroupFigures({ group, min, drifting }: Readonly<{ group: GroupSu
   );
 }
 
+type PeopleSortKey = "name" | "presence" | "usual" | "trend";
+const PEOPLE_PAGE = 10;
+
 export function PeopleTable({ data }: Readonly<{ data: TeamAnalytics }>) {
+  const [query, setQuery] = useState("");
+  const [showNoData, setShowNoData] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [sort, setSort] = useState<{ key: PeopleSortKey; dir: SortDir }>({ key: "name", dir: "asc" });
   if (data.people.length === 0) return null;
+
+  const totals = peopleTotals(data.people);
+  const keyOf = {
+    name: (p: AnalyticsPersonRow) => p.name,
+    presence: (p: AnalyticsPersonRow) => p.presenceRate,
+    usual: (p: AnalyticsPersonRow) => p.medianPunchMinute,
+    trend: (p: AnalyticsPersonRow) => p.driftMinutesPerWeek
+  }[sort.key];
+  const visible = data.people.filter((p) => (showNoData || query.trim() !== "" || !hasNoData(p)) && nameMatches(p.name, query));
+  const rows = sortRows(visible, keyOf, sort.dir);
+  const shown = showAll ? rows : rows.slice(0, PEOPLE_PAGE);
+  const head = (key: PeopleSortKey, label: string) => (
+    <SortHeader label={label} active={sort.key === key} dir={sort.dir} onSort={() => setSort((s) => nextSort(s, key))} />
+  );
+
   return (
     <SectionCard title="People" description="Each person's own trend. You can already open any of these days in Team Activity.">
-      <ul className="grid min-w-0 gap-2">
-        {data.people.map((p) => (
-          <li key={p.userId} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2">
-            <span className="min-w-0 truncate text-sm font-medium">{p.name}</span>
-            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>Presence {pctText(p.presenceRate)}</span>
-              <span>Usual {minuteText(p.medianPunchMinute)}</span>
-              {p.drifting ? <Badge variant="warning">{driftText(p.driftMinutesPerWeek)}</Badge> : <span>{driftText(p.driftMinutesPerWeek)}</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <div className="grid min-w-0 gap-2" data-testid="people-table">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">{peopleHeader(totals)}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {totals.noData > 0 && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setShowNoData((v) => !v)}>
+                {showNoData ? "Hide people without data" : `Show ${totals.noData} without data`}
+              </Button>
+            )}
+            <Input type="search" aria-label="Search people" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} className="h-[44px] w-48 sm:h-9" />
+          </div>
+        </div>
+        {rows.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No one matches.</p>
+        ) : (
+          <div className="min-w-0 overflow-x-auto rounded-md border border-border">
+            <table className="w-full min-w-[26rem] text-left text-xs tabular-nums">
+              <thead className="bg-muted/40 text-muted-foreground">
+                <tr>
+                  {head("name", "Person")}
+                  {head("presence", "Presence")}
+                  {head("usual", "Usual punch-in")}
+                  {head("trend", "Trend")}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((p) => (
+                  <tr key={p.userId} className="border-t border-border">
+                    <td className="max-w-[16rem] truncate px-2 py-1.5 font-medium" title={p.name}>{p.name}</td>
+                    <td className="px-2 py-1.5">{pctText(p.presenceRate)}</td>
+                    <td className="px-2 py-1.5">{minuteText(p.medianPunchMinute)}</td>
+                    <td className="px-2 py-1.5">
+                      {p.drifting ? <Badge variant="warning">{driftText(p.driftMinutesPerWeek)}</Badge> : <span className="text-muted-foreground">{driftText(p.driftMinutesPerWeek)}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {rows.length > PEOPLE_PAGE && (
+          <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => setShowAll((v) => !v)}>
+            {showAll ? "Show fewer" : `Show all ${rows.length}`}
+          </Button>
+        )}
+      </div>
     </SectionCard>
   );
 }

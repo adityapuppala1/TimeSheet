@@ -115,6 +115,49 @@ function summaryStrip(doc: PDFKit.PDFDocument, cells: Array<[string, string]>) {
   doc.y = y + 32;
 }
 
+/** How many groups the summary chart shows. Ten bars stay legible at 14pt each; the full list is
+ *  in the breakdown table right under it. */
+const CHART_TOP_N = 10;
+
+/**
+ * A horizontal bar chart of the top groups by hours, drawn with PDFKit primitives.
+ *
+ * Label, bar and value share ONE baseline per row, and the value is placed at the bar's own end, so
+ * a label can never float away from its bar. Bars are scaled to the largest group; a group with
+ * hours always gets at least a 1pt sliver so it is not mistaken for zero.
+ */
+function topGroupsChart(doc: PDFKit.PDFDocument, report: TimesheetExportDocument) {
+  const groups = report.sections
+    .map((s) => s.summary)
+    .filter((g) => g.hours > 0)
+    .sort((a, b) => b.hours - a.hours)
+    .slice(0, CHART_TOP_N);
+  if (groups.length === 0) return;
+
+  const ROW = 14;
+  const LABEL_W = 150;
+  const VALUE_W = 44;
+  const barX = LEFT + LABEL_W + 6;
+  const barMax = RIGHT - VALUE_W - barX;
+  const shown = report.sections.length > groups.length ? ` (top ${groups.length} of ${report.sections.length})` : "";
+
+  // Whole chart or nothing on this page: a chart split across a page break reads as two charts.
+  if (doc.y + 24 + groups.length * ROW > CONTENT_BOTTOM) doc.addPage();
+  sectionHeading(doc, `Hours by ${report.groupBy}${shown}`);
+
+  const max = groups[0].hours;
+  let y = doc.y + 2;
+  for (const g of groups) {
+    const barH = ROW - 5;
+    doc.font(REGULAR).fontSize(8).fillColor(INK).text(truncate(g.label, 30), LEFT, y + 1, { width: LABEL_W, lineBreak: false });
+    const w = Math.max(1, (g.hours / max) * barMax);
+    doc.rect(barX, y, w, barH).fillColor(BRAND).fill();
+    doc.font(BOLD).fontSize(8).fillColor(INK).text(g.hours.toFixed(2), barX + w + 4, y + 1, { width: VALUE_W, lineBreak: false });
+    y += ROW;
+  }
+  doc.y = y + 6;
+}
+
 function drawTableHeader(doc: PDFKit.PDFDocument, whoHeading: string) {
   const y = doc.y;
   doc.font(BOLD).fontSize(7.5).fillColor(MUTED);
@@ -260,6 +303,7 @@ export function renderTimesheetReportPdf(doc: PDFKit.PDFDocument, report: Timesh
   }
 
   // ---- 3. Breakdown, before the detail ------------------------------------------------------
+  topGroupsChart(doc, report);
   sectionHeading(doc, `Breakdown by ${report.groupBy}`);
   // The shared table: brand header band, zebra striping, and a header that repeats after a page
   // break. The hand-rolled version this replaces had none of those and, with fixed x-positions and
@@ -278,7 +322,9 @@ export function renderTimesheetReportPdf(doc: PDFKit.PDFDocument, report: Timesh
     { alignRight: [1, 2, 3, 4] }
   );
 
-  breakIfNeeded(doc);
+  // The band is 18pt tall. The default threshold (BREAK_Y) leaves ~50pt unused at the foot of the
+  // page, which orphaned the total alone on the next page whenever the table ended near the bottom.
+  breakIfNeeded(doc, CONTENT_BOTTOM - 22);
   const totalY = doc.y;
   doc.rect(LEFT, totalY - 2, WIDTH, 18).fillColor(BRAND_TINT).fill();
   doc.font(BOLD).fontSize(9).fillColor(INK);

@@ -60,7 +60,7 @@ export async function runLeaveAccrual(now: Date = new Date()): Promise<AccrualRu
 
   const [types, people] = await Promise.all([
     prisma.leaveType.findMany({ where: { enabled: true } }),
-    prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE" }, select: { id: true, createdAt: true, joinDate: true, employmentType: true, siteId: true }, take: 50_000 })
+    prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE" }, select: { id: true, createdAt: true, joinDate: true, employmentType: true, siteId: true, gender: true }, take: 50_000 })
   ]);
   if (types.length === 0 || people.length === 0) return { accrued: 0, rolledOver: 0 };
 
@@ -131,7 +131,7 @@ async function reconcileSettled(where: Prisma.LeaveBalanceLedgerWhereInput, type
   return written;
 }
 
-type TypeRow = { id: string; code: string; annualQuota: unknown; accrual: "YEARLY_UPFRONT" | "MONTHLY_PRORATA"; carryForwardMax: unknown; scopeEmploymentTypes?: unknown; scopeSiteIds?: unknown };
+type TypeRow = { id: string; code: string; annualQuota: unknown; accrual: "YEARLY_UPFRONT" | "MONTHLY_PRORATA"; carryForwardMax: unknown; scopeEmploymentTypes?: unknown; scopeSiteIds?: unknown; scopeGenders?: unknown };
 type AccrualPerson = { id: string; createdAt: Date; joinDate?: Date | null } & ScopedPerson;
 /** ACCRUAL already posted, summed per `${userId}|${typeId}|${leaveYear}` (leave-calc.ts#accrualJoinKey). */
 type PostedAccrual = ReadonlyMap<string, number>;

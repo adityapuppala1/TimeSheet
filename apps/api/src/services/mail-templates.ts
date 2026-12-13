@@ -531,6 +531,15 @@ export const templates = {
         paragraph(button("Open TimeSphere", appUrl("/app/attendance"), ACCENT))
     ),
 
+  /** 7.6 HR notices (probation confirmed / extended / ending soon). The message is plain text from the service. */
+  hrNotice: (params: { name: string; subject: string; message: string }) =>
+    shell(
+      { title: params.subject, preheader: params.message, accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}`) +
+        paragraph(escape(params.message)) +
+        paragraph(button("Open TimeSphere", appUrl("/app"), ACCENT))
+    ),
+
   /** V17 A4: the punch-in reminder — sent only on a working day with no punch from ANY source yet. */
   punchInReminder: (params: { name: string; date: string }) =>
     shell(

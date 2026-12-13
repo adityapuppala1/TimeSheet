@@ -14,7 +14,8 @@
  * WHAT THE PRODUCT HAS NO RULE FOR, reported as such rather than assumed:
  *   - carried-forward days have no expiry date inside the new year (they are an ordinary part of the
  *     balance once carried): `carriedExpiry` is "NO_RULE";
- *   - there is no leave encashment anywhere in the product: no `encashable` figure is produced;
+ *   - no `encashable` figure is produced here: exit encashment (HR policies) is added on top by
+ *     leave-liability.service.ts from leave-calc.ts#encashableSplit;
  *   - no salary or daily rate is stored: liability is in DAYS only.
  * Comp-off credits DO expire on a date (comp-off.service.ts#expireCompOffCredits): those are listed per
  * type with their date, separately from the year-end figures.

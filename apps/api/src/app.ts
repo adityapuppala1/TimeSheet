@@ -74,6 +74,8 @@ import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
 import { redactUrlForLog } from "./utils/log-redact.js";
 import { attendanceSourcesRouter } from "./controllers/attendance-sources.controller.js";
+import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-policies.controller.js";
+import { dataTransferRouter } from "./controllers/data-transfer.controller.js";
 import { attendanceWebhookRouter } from "./controllers/attendance-webhook.controller.js";
 import { WEBHOOK_BODY_LIMIT } from "./services/attendance-webhook.service.js";
 import { goalRouter } from "./controllers/goal.controller.js";
@@ -612,6 +614,11 @@ app.use("/api/attendance/punch-in", rateLimit({ windowMs: 60_000, limit: 120, st
 app.use("/api/attendance/kiosk", kioskRouter);
 // 7.x late marks: before the attendance router, whose prefix is shorter.
 app.use("/api/attendance/late-marks", lateMarkRouter);
+// 7.6 HR policies (work from home, probation): before the attendance router, whose prefix is shorter.
+app.use("/api/attendance/hr", hrStatusRouter);
+app.use("/api/attendance/wfh", wfhRouter);
+app.use("/api/attendance/probation", probationRouter);
+app.use("/api/attendance/transfer", dataTransferRouter);
 app.use("/api/attendance", attendanceRouter);
 // V17 Phase B leave: employee, approver and super-admin routes, all behind the leave gate.
 app.use("/api/leave", leaveRouter);

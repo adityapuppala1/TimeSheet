@@ -260,6 +260,7 @@ const router = createBrowserRouter([
       { path: "attendance/leave", element: <PageShell><AttendancePage /></PageShell> },
       { path: "attendance/leave/requests", element: <PageShell><AttendancePage /></PageShell> },
       { path: "attendance/leave/holidays", element: <PageShell><AttendancePage /></PageShell> },
+      { path: "attendance/leave/wfh", element: <PageShell><AttendancePage /></PageShell> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },
       { path: "users", element: <RequirePermission permission={permissions.USERS_MANAGE}><PageShell><UsersPage /></PageShell></RequirePermission> },
       { path: "projects", element: <RequirePermission permission={permissions.PROJECTS_MANAGE}><PageShell><ProjectsPage /></PageShell></RequirePermission> },

@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   BarChart3,
+  CalendarRange,
   CheckCircle2,
   ChevronRight,
   Eye,
@@ -26,7 +27,7 @@ import {
   MailX,
   Mails,
   Minus,
-  PencilLine,
+  MousePointerClick,
   AlertTriangle,
   RotateCcw,
   Save,
@@ -35,9 +36,10 @@ import {
   Sparkles,
   TrendingDown,
   TrendingUp,
-  Variable
+  Variable,
+  X
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bar,
   BarChart,
@@ -76,6 +78,7 @@ import {
   type EmailAnalytics,
   type EmailFailureReason,
   type EmailLogRow,
+  type EmailTemplateBreakdown,
   type EmailTemplateRow,
   type EmailTemplateVolumeRow,
   type EmailVolumeBucket
@@ -91,6 +94,20 @@ import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/ui/empty-state";
 import { useCardLayout } from "../lib/use-media-query";
 import { runInBackground } from "../lib/run-in-background";
+import { cn } from "../lib/utils";
+import { EMAIL_TEMPLATE_CATEGORIES, categoryOf, type EmailTemplateCategoryId } from "../lib/email-template-categories";
+import { EmailTemplateBrowser } from "../components/email/EmailTemplateBrowser";
+import {
+  AXIS_STYLE,
+  DayComparisonCard,
+  GRID_STYLE,
+  HourlyBreakdownDialog,
+  OUTCOME_COLOR,
+  OUTCOME_LABEL,
+  OutcomeMixCard,
+  TOOLTIP_STYLE,
+  shiftDay
+} from "../components/email/EmailAnalyticsDetail";
 
 const FALLBACK_DEFAULT = `<h2>Title</h2>
 <p>Hi {{name}}, your action is required.</p>
@@ -155,21 +172,8 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive" | "mu
 
 /* Chart conventions are shared with pages/Insights.tsx verbatim: CSS-variable colors only (so
    both themes work without a JS theme lookup), one shared axis/tooltip/grid style, and a fixed
-   categorical order that is never reassigned by rank. */
-const AXIS_STYLE = { stroke: "hsl(var(--muted-foreground))", fontSize: 12 };
-const TOOLTIP_STYLE = {
-  contentStyle: { background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 8, color: "hsl(var(--popover-foreground))" }
-};
-const GRID_STYLE = { strokeDasharray: "3 3", stroke: "hsl(var(--border))" };
-
-// Delivery outcome is state, not identity — reserved status colors, never reused as a generic
-// categorical hue. Order is fixed: delivered, in flight, failed.
-const OUTCOME_COLOR = {
-  sent: "hsl(var(--success))",
-  queued: "hsl(var(--warning))",
-  failed: "hsl(var(--destructive))"
-};
-const OUTCOME_LABEL = { sent: "Delivered", queued: "In flight", failed: "Failed" };
+   categorical order that is never reassigned by rank. The constants live with the analytics
+   detail components (components/email/EmailAnalyticsDetail.tsx) so both files draw alike. */
 
 export function EmailTemplatesPage() {
   const templates = useQuery({ queryKey: ["email-templates"], queryFn: emailTemplateApi.list });
@@ -197,7 +201,7 @@ export function EmailTemplatesPage() {
         title="Email templates"
         icon={Mail}
         description={<>Edit the subject and body of every transactional email. Variables in {`{{double_braces}}`} are replaced at send time.</>}
-        actions={<BulkTestButton />}
+        actions={<BulkTestButton templateCount={templates.data?.length} />}
       />
 
       <TransportStatusBanner status={transport.data} loading={transport.isLoading} />
@@ -209,52 +213,13 @@ export function EmailTemplatesPage() {
         </TabsList>
 
         <TabsContent value="templates">
-          <div data-tour="templates-list" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {templates.isLoading &&
-              Array.from({ length: 6 }).map((_, i) => (
-                <Card key={`s-${i}`}>
-                  <CardContent className="grid gap-2 pt-6">
-                    <Skeleton className="h-8 w-8 rounded-md" />
-                    <Skeleton className="h-4 w-2/3" />
-                    <Skeleton className="h-3 w-full" />
-                  </CardContent>
-                </Card>
-              ))}
-            {!templates.isLoading &&
-              (templates.data ?? []).map((row) => (
-                <button
-                  key={row.key}
-                  type="button"
-                  onClick={() => setEditing(row)}
-                  className="grid gap-2.5 rounded-lg border border-border bg-card p-4 text-left shadow-xs transition hover:border-primary/40 hover:shadow-md"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-                      <Mail className="h-4 w-4" />
-                    </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate font-semibold tracking-tight">{row.key}</p>
-                      {!row.enabled && <Badge variant="warning">Disabled</Badge>}
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{row.description}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {row.hasOverride ? (
-                      <Badge variant="info" className="gap-1"><PencilLine className="h-3 w-3" />Customized</Badge>
-                    ) : (
-                      <Badge variant="muted">Defaults</Badge>
-                    )}
-                    <SendVolumeBadge volume={volumeByKey.get(row.key)} loading={analytics.isLoading} />
-                  </div>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {row.variables.map((v) => `{{${v}}}`).join(" · ")}
-                  </p>
-                </button>
-              ))}
-          </div>
+          <EmailTemplateBrowser
+            templates={templates.data}
+            loading={templates.isLoading}
+            volumeByKey={volumeByKey}
+            volumeLoading={analytics.isLoading}
+            onOpen={setEditing}
+          />
         </TabsContent>
 
         <TabsContent value="analytics">
@@ -264,42 +229,6 @@ export function EmailTemplatesPage() {
 
       <EditorDialog template={editing} onClose={() => setEditing(null)} />
     </div>
-  );
-}
-
-/**
- * Send count + today-vs-yesterday direction, on the template card itself.
- *
- * Deliberately shows the absolute delta, not a percent: yesterday is zero for most templates on
- * most days, and "+100%" off a base of one send is noise dressed up as a signal.
- */
-function SendVolumeBadge({ volume, loading }: { volume?: EmailTemplateVolumeRow; loading: boolean }) {
-  if (loading) return <Skeleton className="h-5 w-20 rounded-full" />;
-  if (!volume) return null;
-
-  const delta = volume.today - volume.yesterday;
-  const Icon = delta > 0 ? TrendingUp : delta < 0 ? TrendingDown : Minus;
-  const sharedNote = volume.shared
-    ? ` Shared with ${volume.sharedWith.join(", ")}: EmailLog records the notification category (${volume.sources.join(", ")}), which covers both templates, so this total counts them together.`
-    : "";
-
-  return (
-    <span
-      className="inline-flex items-center gap-1.5"
-      title={`${volume.total} logged send(s) — ${volume.sent} delivered, ${volume.failed} failed, ${volume.test} test. Today ${volume.today} vs yesterday ${volume.yesterday}.${sharedNote}`}
-    >
-      <Badge variant="muted" className="gap-1">
-        <Send className="h-3 w-3" />
-        {volume.total.toLocaleString()} sent
-      </Badge>
-      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-muted-foreground">
-        <Icon className="h-3 w-3 shrink-0" />
-        <span className={delta === 0 ? undefined : "text-foreground"}>
-          {delta > 0 ? `+${delta}` : delta}
-        </span>
-      </span>
-      {volume.shared && <Badge variant="warning">shared</Badge>}
-    </span>
   );
 }
 
@@ -320,8 +249,36 @@ const GRANULARITY_LABEL: Record<Granularity, string> = {
   daily: "Last 30 days"
 };
 
+/** The last day of the period a weekly/monthly bucket starts — what a click on that bar filters to. */
+function bucketEnd(bucket: string, granularity: Granularity): string {
+  if (granularity === "weekly") return shiftDay(bucket, 6);
+  if (granularity === "monthly") {
+    const start = new Date(`${bucket}T00:00:00`);
+    return shiftDay(`${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-01`, new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate() - 1);
+  }
+  return bucket;
+}
+
+const CLICK_HINT: Record<Granularity, string> = {
+  daily: "Click a day to see it hour by hour, per template.",
+  weekly: "Click a week to filter the per-template breakdown to it.",
+  monthly: "Click a month to filter the per-template breakdown to it."
+};
+
 function AnalyticsTab({ data, loading }: { data?: EmailAnalytics; loading: boolean }) {
   const [granularity, setGranularity] = useState<Granularity>("monthly");
+  const [hourlyDate, setHourlyDate] = useState<string | null>(null);
+  const [breakdownRange, setBreakdownRange] = useState<DateRangeValue>({ from: "", to: "" });
+  const breakdownRef = useRef<HTMLDivElement>(null);
+
+  const onBucketClick = (bucket: string) => {
+    if (granularity === "daily") {
+      setHourlyDate(bucket);
+      return;
+    }
+    setBreakdownRange({ from: bucket, to: bucketEnd(bucket, granularity) });
+    breakdownRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const series: EmailVolumeBucket[] = data ? data[granularity] : [];
   const chartData = useMemo(
@@ -395,7 +352,17 @@ function AnalyticsTab({ data, loading }: { data?: EmailAnalytics; loading: boole
           <div className="overflow-x-auto">
             <div className="h-72 min-w-[640px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData}>
+                {/* The click is on the CHART, not the Bar: a day with two sends is a sliver nobody
+                    can hit, but its whole column (the tooltip's hit area) is clickable. */}
+                <BarChart
+                  data={chartData}
+                  onClick={(state) => {
+                    const index = state?.activeTooltipIndex;
+                    const point = typeof index === "number" ? chartData[index] : undefined;
+                    if (point) onBucketClick(point.bucket);
+                  }}
+                  style={{ cursor: "pointer" }}
+                >
                   <CartesianGrid {...GRID_STYLE} />
                   <XAxis dataKey="label" {...AXIS_STYLE} />
                   <YAxis {...AXIS_STYLE} allowDecimals={false} />
@@ -408,6 +375,10 @@ function AnalyticsTab({ data, loading }: { data?: EmailAnalytics; loading: boole
               </ResponsiveContainer>
             </div>
           </div>
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <MousePointerClick className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {CLICK_HINT[granularity]}
+          </p>
         </CardContent>
       </Card>
 
@@ -415,62 +386,8 @@ function AnalyticsTab({ data, loading }: { data?: EmailAnalytics; loading: boole
           auto, which is the other half of the recharts shrink-deadlock documented on the chart
           wrappers below. */}
       <div className="grid gap-4 lg:grid-cols-2 *:min-w-0">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Delivered vs. failed</CardTitle>
-            <CardDescription>All-time outcome mix across every template.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {/* Same recharts shrink-deadlock guard as the domain chart below. */}
-            <div className="h-16 min-w-0 overflow-hidden">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  layout="vertical"
-                  data={[{ name: "Emails", sent: totals.sent, queued: totals.queued, failed: totals.failed }]}
-                  margin={{ left: 0, right: 0, top: 0, bottom: 0 }}
-                >
-                  <XAxis type="number" hide />
-                  <YAxis type="category" dataKey="name" hide />
-                  <RTooltip {...TOOLTIP_STYLE} />
-                  <Bar dataKey="sent" name={OUTCOME_LABEL.sent} stackId="mix" fill={OUTCOME_COLOR.sent} radius={[4, 0, 0, 4]} />
-                  <Bar dataKey="queued" name={OUTCOME_LABEL.queued} stackId="mix" fill={OUTCOME_COLOR.queued} radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="failed" name={OUTCOME_LABEL.failed} stackId="mix" fill={OUTCOME_COLOR.failed} radius={[0, 4, 4, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-              {(["sent", "queued", "failed"] as const).map((outcome) => (
-                <span key={outcome} className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: OUTCOME_COLOR[outcome] }} />
-                  {OUTCOME_LABEL[outcome]} ({totals[outcome].toLocaleString()})
-                </span>
-              ))}
-            </div>
-            <p className="mt-3 text-xs text-muted-foreground">
-              {totals.test.toLocaleString()} of these were test sends from this screen.
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Today vs. yesterday</CardTitle>
-            <CardDescription>Same-hour-of-day comparison isn't possible from the log, so today is still filling up.</CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-3">
-            {(["today", "yesterday"] as const).map((day) => (
-              <div key={day} className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">{day}</p>
-                <p className="mt-1 text-2xl font-black tracking-tight">{data[day].total.toLocaleString()}</p>
-                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  <span className="text-success">{data[day].sent} delivered</span>
-                  <span className="text-warning">{data[day].queued} in flight</span>
-                  <span className="text-destructive">{data[day].failed} failed</span>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+        <OutcomeMixCard totals={totals} />
+        <DayComparisonCard today={data.today} yesterday={data.yesterday} />
       </div>
 
       <Card>
@@ -499,7 +416,11 @@ function AnalyticsTab({ data, loading }: { data?: EmailAnalytics; loading: boole
         </CardContent>
       </Card>
 
-      <TemplateBreakdownCard rows={data.perTemplate} />
+      <div ref={breakdownRef} className="min-w-0 scroll-mt-20">
+        <TemplateBreakdownCard allTimeRows={data.perTemplate} range={breakdownRange} onRangeChange={setBreakdownRange} />
+      </div>
+
+      <HourlyBreakdownDialog date={hourlyDate} onDateChange={setHourlyDate} />
 
       <Card>
         <CardHeader>
@@ -559,10 +480,29 @@ function AnalyticsTab({ data, loading }: { data?: EmailAnalytics; loading: boole
  * excluded from the rate because it hasn't been decided yet), and a today-vs-yesterday trend
  * arrow so "which template is suddenly loud" is visible without reading two number columns.
  */
-function TemplateBreakdownCard({ rows }: { rows: EmailTemplateVolumeRow[] }) {
+function TemplateBreakdownCard({
+  allTimeRows,
+  range,
+  onRangeChange
+}: {
+  allTimeRows: EmailTemplateVolumeRow[];
+  range: DateRangeValue;
+  onRangeChange: (range: DateRangeValue) => void;
+}) {
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<"all" | "traffic" | "failures">("all");
+  const [area, setArea] = useState<EmailTemplateCategoryId | "all">("all");
   const [sort, setSort] = useState<"total" | "failed" | "today" | "name">("total");
+  const ranged = Boolean(range.from || range.to);
+  // All time comes free with the page's analytics fetch; only a chosen range costs a request.
+  const windowed = useQuery({
+    queryKey: ["email-templates", "analytics", "templates", range.from, range.to],
+    queryFn: () => emailTemplateApi.templateBreakdown(range.from || undefined, range.to || undefined),
+    enabled: ranged,
+    placeholderData: (previous) => previous
+  });
+  const rangedRows = windowed.data?.perTemplate;
+  const rows = useMemo(() => (ranged ? rangedRows ?? [] : allTimeRows), [ranged, rangedRows, allTimeRows]);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -570,6 +510,7 @@ function TemplateBreakdownCard({ rows }: { rows: EmailTemplateVolumeRow[] }) {
       .filter((row) => {
         if (scope === "traffic" && row.total === 0) return false;
         if (scope === "failures" && row.failed === 0) return false;
+        if (area !== "all" && categoryOf(row.key) !== area) return false;
         if (!needle) return true;
         return row.key.toLowerCase().includes(needle) || row.sources.some((s) => s.toLowerCase().includes(needle));
       })
@@ -577,13 +518,14 @@ function TemplateBreakdownCard({ rows }: { rows: EmailTemplateVolumeRow[] }) {
         if (sort === "name") return a.key.localeCompare(b.key);
         return (b[sort] as number) - (a[sort] as number) || a.key.localeCompare(b.key);
       });
-  }, [rows, search, scope, sort]);
+  }, [rows, search, scope, area, sort]);
 
   const ratePct = (rate: number | null) => (rate === null ? "—" : `${(rate * 100).toFixed(0)}%`);
+  const body = breakdownBodyState(ranged, windowed.isError, windowed.isLoading, filtered.length);
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
         <div className="grid gap-1">
           <CardTitle className="text-base">Per-template breakdown</CardTitle>
           <CardDescription>
@@ -592,13 +534,30 @@ function TemplateBreakdownCard({ rows }: { rows: EmailTemplateVolumeRow[] }) {
             tell apart — don't add those two rows together.
           </CardDescription>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center xl:max-w-[640px] xl:justify-end">
+          <DateRangePicker
+            id="email-template-range"
+            value={range}
+            onChange={onRangeChange}
+            placeholder="All time"
+            className="col-span-2 w-full sm:w-auto"
+          />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search template…"
-            className="h-9 w-full sm:w-52"
+            aria-label="Search templates in the breakdown"
+            className="col-span-2 h-9 w-full sm:w-44"
           />
+          <Select value={area} onValueChange={(v) => setArea(v as typeof area)}>
+            <SelectTrigger className="h-9 w-full sm:w-[170px]" aria-label="Filter by area"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All areas</SelectItem>
+              {EMAIL_TEMPLATE_CATEGORIES.map((c) => (
+                <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Select value={scope} onValueChange={(v) => setScope(v as typeof scope)}>
             <SelectTrigger className="h-9 w-full sm:w-[150px]"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -618,10 +577,29 @@ function TemplateBreakdownCard({ rows }: { rows: EmailTemplateVolumeRow[] }) {
           </Select>
         </div>
       </CardHeader>
-      <CardContent className="overflow-x-auto p-0">
-        {filtered.length === 0 ? (
-          <EmptyState compact title="Nothing matches the current search and filters" action={<Button variant="outline" size="sm" className="h-[44px]" onClick={() => { setSearch(""); setScope("all"); }}>Clear search and filters</Button>} />
-        ) : (
+      {ranged && (
+        <RangeBanner
+          text={describeRange(range)}
+          fetching={windowed.isFetching}
+          totals={windowed.data?.totals}
+          onClear={() => onRangeChange({ from: "", to: "" })}
+        />
+      )}
+      <CardContent className={cn("overflow-x-auto p-0 transition-opacity", ranged && windowed.isFetching && "opacity-60")}>
+        {body === "error" && (
+          <EmptyState compact title="Couldn't load that range" description="Pick the range again, or go back to all time." />
+        )}
+        {body === "loading" && (
+          <div className="grid gap-2 p-4">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        )}
+        {body === "empty" && (
+          <EmptyState compact title="Nothing matches the current search and filters" action={<Button variant="outline" size="sm" className="h-[44px]" onClick={() => { setSearch(""); setScope("all"); setArea("all"); }}>Clear search and filters</Button>} />
+        )}
+        {body === "table" && (
           <Table>
             <TableHeader>
               <TableRow>
@@ -689,6 +667,61 @@ function TemplateBreakdownCard({ rows }: { rows: EmailTemplateVolumeRow[] }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function breakdownBodyState(ranged: boolean, isError: boolean, isLoading: boolean, rowCount: number): "error" | "loading" | "empty" | "table" {
+  if (ranged && isError) return "error";
+  if (ranged && isLoading) return "loading";
+  return rowCount === 0 ? "empty" : "table";
+}
+
+const formatDayKey = (key: string) =>
+  new Date(`${key}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** "11 Dec 2026", "1 Dec – 11 Dec 2026", "since 1 Dec 2026" or "up to 11 Dec 2026". */
+function describeRange(range: DateRangeValue): string {
+  if (range.from && range.to) {
+    if (range.from === range.to) return formatDayKey(range.from);
+    return `${formatDayKey(range.from)} – ${formatDayKey(range.to)}`;
+  }
+  if (range.from) return `since ${formatDayKey(range.from)}`;
+  if (range.to) return `up to ${formatDayKey(range.to)}`;
+  return "";
+}
+
+/** What the table is filtered to, with that window's totals — so a range never reads as all time. */
+function RangeBanner({
+  text,
+  fetching,
+  totals,
+  onClear
+}: {
+  text: string;
+  fetching: boolean;
+  totals?: EmailTemplateBreakdown["totals"];
+  onClear: () => void;
+}) {
+  let summary: ReactNode = null;
+  if (fetching) summary = <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Loading" />;
+  else if (totals) {
+    summary = (
+      <span className="text-muted-foreground tabular-nums">
+        {totals.total.toLocaleString()} sends · <span className="text-success">{totals.sent.toLocaleString()} delivered</span> ·{" "}
+        <span className={totals.failed > 0 ? "text-destructive" : undefined}>{totals.failed.toLocaleString()} failed</span>
+      </span>
+    );
+  }
+  return (
+    <div className="mx-4 mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs sm:mx-6">
+      <CalendarRange className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+      <span className="font-medium">{text}</span>
+      {summary}
+      <span className="text-muted-foreground">· the Today column is always today</span>
+      <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={onClear}>
+        <X className="h-3.5 w-3.5" />All time
+      </Button>
+    </div>
   );
 }
 
@@ -1268,7 +1301,11 @@ function DomainDeliveryCard() {
   );
 }
 
-function BulkTestButton() {
+/** `templateCount` is the length of the list the page already loaded. The server sends every key
+ *  in TEMPLATE_KEYS, which is the same list, so the dialog's number can't drift the way the old
+ *  hard-coded "11" did. While the list is still loading the copy simply leaves the number out. */
+function BulkTestButton({ templateCount }: { templateCount?: number }) {
+  const countText = templateCount ? `${templateCount} emails` : "one email per template";
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const [open, setOpen] = useState(false);
@@ -1305,8 +1342,8 @@ function BulkTestButton() {
           <DialogHeader>
             <DialogTitle>Bulk send — every template as a test</DialogTitle>
             <DialogDescription>
-              Sends one email per template (welcome, reset, all timesheet states, SLA / escalation, daily reminder family — 11 emails total)
-              to the address below. Sample variables are used in place of real data. Bulk tests bypass the workspace BCC list,
+              Sends one email for every template in every area{templateCount ? ` (${templateCount} emails in all)` : ""} to the
+              address below. Sample variables are used in place of real data. Bulk tests bypass the workspace BCC list,
               so super admins won't receive copies — only the recipient does.
             </DialogDescription>
           </DialogHeader>
@@ -1321,7 +1358,7 @@ function BulkTestButton() {
               disabled={testAll.isPending}
             />
             <p className="text-xs text-muted-foreground">
-              The recipient will receive ~11 emails. Each one is also written to <code>EmailLog</code> as a <code>.test</code> row, visible in
+              The recipient will receive {countText}. Each one is also written to <code>EmailLog</code> as a <code>.test</code> row, visible in
               Recent sends for the corresponding template.
             </p>
           </div>

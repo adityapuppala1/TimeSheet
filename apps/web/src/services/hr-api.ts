@@ -1,0 +1,124 @@
+/**
+ * Client for the 7.6 HR policies: work from home (/api/attendance/wfh) and probation
+ * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
+ * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
+ */
+import { api } from "./api";
+
+export type WfhStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+
+export interface WfhRequest {
+  id: string;
+  user?: { id: string; name: string; email: string; avatarUrl: string | null };
+  startDate: string;
+  endDate: string;
+  days: number;
+  dayKeys: string[];
+  quarter: string;
+  /** Null for anyone who is neither the requester nor an approver. */
+  reason: string | null;
+  status: WfhStatus;
+  overQuota: boolean;
+  source: string;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string;
+}
+
+export interface MyWfh {
+  eligible: boolean;
+  workMode: string | null;
+  eligibleModes: string[];
+  quarter: string;
+  quarterFrom: string;
+  quarterTo: string;
+  quota: number;
+  approved: number;
+  pending: number;
+  remaining: number;
+  requiresApproval: boolean;
+  overQuotaRule: "BLOCK" | "ALLOW_FLAGGED";
+  requests: WfhRequest[];
+}
+
+export interface WfhInboxItem extends WfhRequest {
+  onBehalfOf: string | null;
+  quarterUsed: number;
+  quota: number;
+}
+
+export interface WfhTeamDay {
+  userId: string;
+  date: string;
+  status: string;
+}
+
+export interface WfhReportPerson {
+  userId: string;
+  name: string;
+  email: string;
+  employeeCode: string | null;
+  department: string | null;
+  workMode: string | null;
+  eligible: boolean;
+  approved: number;
+  pending: number;
+  remaining: number | null;
+  overQuota: boolean;
+}
+
+export interface WfhReport {
+  quarter: string;
+  quota: number;
+  eligibleModes: string[];
+  people: WfhReportPerson[];
+}
+
+export const wfhApi = {
+  me: async () => (await api.get<MyWfh>("/attendance/wfh/me")).data,
+  request: async (body: { startDate: string; endDate: string; reason?: string }) => (await api.post<WfhRequest>("/attendance/wfh/me", body)).data,
+  cancel: async (id: string) => (await api.post(`/attendance/wfh/me/${id}/cancel`)).data,
+  /** Administrators only: cancels a pending or approved request and emails the person. Reason is 3 to 500 characters. */
+  adminCancel: async (id: string, reason: string) => (await api.post<{ id: string; status: "CANCELLED" }>(`/attendance/wfh/${id}/admin-cancel`, { reason })).data,
+  inbox: async () => (await api.get<{ total: number; items: WfhInboxItem[] }>("/attendance/wfh/inbox")).data,
+  decide: async (id: string, decision: "APPROVE" | "REJECT", note?: string) => (await api.post(`/attendance/wfh/inbox/${id}/decision`, { decision, ...(note ? { note } : {}) })).data,
+  team: async (from: string, to: string) => (await api.get<{ enabled: boolean; items: WfhTeamDay[] }>("/attendance/wfh/team", { params: { from, to } })).data,
+  report: async (quarter: string) => (await api.get<WfhReport>("/attendance/wfh/report", { params: { quarter } })).data,
+  /** Admins: the open (pending or approved) requests of one quarter, so one can be cancelled. */
+  requests: async (quarter: string) => (await api.get<{ quarter: string; items: WfhRequest[] }>("/attendance/wfh/requests", { params: { quarter } })).data
+};
+
+export type ProbationState = "CONFIRMED" | "ON_PROBATION" | "DUE" | "OVERDUE" | "UNKNOWN";
+
+export interface ProbationPerson {
+  userId: string;
+  name: string;
+  email: string;
+  employeeCode: string | null;
+  designation: string | null;
+  department: string | null;
+  employmentType: string | null;
+  managerName: string | null;
+  joinDate: string | null;
+  confirmedAt: string | null;
+  endDate: string | null;
+  defaultEnd: string | null;
+  extended: boolean;
+  status: ProbationState;
+}
+
+export interface ProbationList {
+  months: number;
+  reminderDays: number;
+  counts: { overdue: number; due: number; onProbation: number; unknown: number; settled?: number };
+  people: ProbationPerson[];
+}
+
+export const probationApi = {
+  me: async () => (await api.get<{ probation: ProbationPerson | null }>("/attendance/probation/me")).data.probation,
+  list: async () => (await api.get<ProbationList>("/attendance/probation")).data,
+  confirm: async (userId: string, note?: string) => (await api.post(`/attendance/probation/${userId}/confirm`, note ? { note } : {})).data,
+  extend: async (userId: string, endDate: string, reason: string) => (await api.post(`/attendance/probation/${userId}/extend`, { endDate, reason })).data
+};

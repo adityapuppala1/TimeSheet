@@ -90,6 +90,8 @@ export interface DayRules {
   isHoliday: (dateKey: string) => boolean;
   /** 7.0.0: the leave type's sandwich rule (LeaveType.sandwichRule). Omitted = off. */
   sandwich?: boolean;
+  /** 7.6: LeaveType.countCalendarDays — every calendar day counts (maternity "26 weeks"). */
+  calendarDays?: boolean;
 }
 
 /**
@@ -117,6 +119,11 @@ export function sandwichedDays(span: LeaveSpan, rules: DayRules): string[] {
  */
 export function countLeaveDays(span: LeaveSpan, rules: DayRules): number {
   let total = 0;
+  if (rules.calendarDays) {
+    // Weekends and holidays inside the span are part of the leave; the sandwich rule is moot.
+    for (const half of dayPortions(span).values()) total += portionFraction(half);
+    return total;
+  }
   for (const [d, half] of dayPortions(span)) {
     if (!rules.workingDays.includes(weekdayOf(d))) continue;
     if (rules.isHoliday(d)) continue;
@@ -515,15 +522,23 @@ export function overtimeForWeek(weekStart: string, days: readonly OvertimeDayInp
 export const EMPLOYMENT_TYPES = ["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"] as const;
 export type EmploymentTypeCode = (typeof EMPLOYMENT_TYPES)[number];
 
+/** 7.6: User.gender values. A leave type may be restricted to some of them (maternity, paternity). */
+export const GENDERS = ["FEMALE", "MALE", "OTHER"] as const;
+export type GenderCode = (typeof GENDERS)[number];
+
 export interface PolicyScope {
   /** JSON arrays as stored; NULL or [] = no restriction on that axis. */
   scopeEmploymentTypes?: unknown;
   scopeSiteIds?: unknown;
+  /** 7.6, leave types only (holiday calendars have no gender axis). */
+  scopeGenders?: unknown;
 }
 
 export interface ScopedPerson {
   employmentType?: string | null;
   siteId?: string | null;
+  /** 7.6: NULL / missing = not recorded, which is OUT of scope for a gender-restricted type. */
+  gender?: string | null;
 }
 
 /** A stored scope column as a clean string list (anything else is "no restriction"). */
@@ -545,6 +560,8 @@ export function inPolicyScope(scope: PolicyScope, person: ScopedPerson): boolean
   const sites = scopeList(scope.scopeSiteIds);
   if (types.length && !(person.employmentType && types.includes(person.employmentType))) return false;
   if (sites.length && !(person.siteId && sites.includes(person.siteId))) return false;
+  const genders = scopeList(scope.scopeGenders);
+  if (genders.length && !(person.gender && genders.includes(person.gender))) return false;
   return true;
 }
 
@@ -558,4 +575,94 @@ export function pickScopedCalendar<T extends PolicyScope & { id: string; name?: 
   const rank = (c: T) => (scopeList(c.scopeSiteIds).length ? 2 : 0) + (scopeList(c.scopeEmploymentTypes).length ? 1 : 0);
   matches.sort((a, b) => rank(b) - rank(a) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
   return matches[0] ?? null;
+}
+
+/* ------------------------------------------------------------------ *
+ * 7.6 notice rule and purposes (LeaveType.minNoticeWorkingDays / purposes)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Working days strictly between `today` and `startDate` — the notice a request gives. Applying on
+ * Monday for Friday gives Tue, Wed, Thu = 3; for Thursday, 2. A start today or in the past gives 0.
+ * Weekends and the person's holidays are not notice. Capped at 400 so a far-future start stays cheap.
+ */
+export function noticeWorkingDays(today: string, startDate: string, rules: Pick<DayRules, "workingDays" | "isHoliday">): number {
+  let count = 0;
+  for (let d = addDaysKey(today, 1); d < startDate && count < 400; d = addDaysKey(d, 1)) {
+    if (rules.workingDays.includes(weekdayOf(d)) && !rules.isHoliday(d)) count++;
+  }
+  return count;
+}
+
+export interface LeavePurpose {
+  label: string;
+  /** Sickness, emergencies: exempt from the notice rule. */
+  unplanned: boolean;
+}
+
+/** LeaveType.purposes as stored (JSON) → a clean list. Anything malformed is dropped, never thrown. */
+export function purposeList(value: unknown): LeavePurpose[] {
+  if (!Array.isArray(value)) return [];
+  const out: LeavePurpose[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const label = typeof (item as { label?: unknown })?.label === "string" ? (item as { label: string }).label.trim() : "";
+    if (!label || label.length > 80 || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    out.push({ label, unplanned: Boolean((item as { unplanned?: unknown }).unplanned) });
+  }
+  return out.slice(0, 20);
+}
+
+export type NoticeVerdict = { ok: true; shortNotice: boolean; noticeDays: number | null } | { ok: false; message: string; code: string };
+
+/**
+ * The notice rule for one request. `purpose` is the label sent (or null). Pure; the service supplies
+ * the notice count. External / imported leave never reaches this (the HRMS owns its own rules).
+ *   - a type with purposes needs one of them;
+ *   - an unplanned purpose is exempt (sick leave is reported on the day, not three days ahead);
+ *   - otherwise less notice than minNoticeWorkingDays is short: WARN flags it, BLOCK refuses it.
+ */
+export function noticeVerdict(
+  type: { name: string; minNoticeWorkingDays: number | null; shortNoticeRule: "WARN" | "BLOCK"; purposes: unknown },
+  purpose: string | null | undefined,
+  noticeDays: number
+): NoticeVerdict & { purpose?: string | null } {
+  const purposes = purposeList(type.purposes);
+  let picked: LeavePurpose | null = null;
+  if (purposes.length) {
+    const wanted = (purpose ?? "").trim().toLowerCase();
+    picked = purposes.find((p) => p.label.toLowerCase() === wanted) ?? null;
+    if (!picked) {
+      return { ok: false, code: "LEAVE_PURPOSE_REQUIRED", message: `Pick what this ${type.name} is for: ${purposes.map((p) => p.label).join(", ")}.` };
+    }
+  }
+  const min = type.minNoticeWorkingDays;
+  if (min == null || min <= 0 || picked?.unplanned) return { ok: true, shortNotice: false, noticeDays: min ? noticeDays : null, purpose: picked?.label ?? null };
+  if (noticeDays >= min) return { ok: true, shortNotice: false, noticeDays, purpose: picked?.label ?? null };
+  if (type.shortNoticeRule === "BLOCK") {
+    const unplanned = purposes.filter((p) => p.unplanned).map((p) => p.label.toLowerCase());
+    const hint = unplanned.length ? ` For ${unplanned.join(" or ")}, pick that purpose instead.` : "";
+    return {
+      ok: false,
+      code: "LEAVE_SHORT_NOTICE",
+      message: `${type.name} needs ${min} working day(s) of notice; this gives ${noticeDays}.${hint}`
+    };
+  }
+  return { ok: true, shortNotice: true, noticeDays, purpose: picked?.label ?? null };
+}
+
+/**
+ * Exit encashment split (HR policies): per type, how many of today's available days are paid out on
+ * leaving. Encashable types take, in order, their available days (never below zero) until the
+ * person's cap is used up; other types get null. Pure.
+ */
+export function encashableSplit(types: ReadonlyArray<{ available: number; encashable: boolean }>, cap: number): Array<number | null> {
+  let left = Math.max(0, cap);
+  return types.map((t) => {
+    if (!t.encashable) return null;
+    const take = Math.min(Math.max(0, Number(t.available) || 0), left);
+    left = Math.round((left - take) * 100) / 100;
+    return Math.round(take * 100) / 100;
+  });
 }

@@ -121,8 +121,8 @@ describe("the birth year", () => {
     expect(await svc.adminCelebrationFields("u", "SUPER_ADMIN")).toMatchObject({ dateOfBirth: "1990-03-14" });
   });
 
-  it("the tenant client omits dateOfBirth from every read unless asked for", () => {
+  it("the tenant client omits dateOfBirth (and, 7.6, gender) from every read unless asked for", () => {
     const src = readFileSync(fileURLToPath(new URL("../../src/config/prisma.ts", import.meta.url)), "utf8");
-    expect(src).toContain("omit: { user: { dateOfBirth: true } }");
+    expect(src).toContain("omit: { user: { dateOfBirth: true, gender: true } }");
   });
 });
