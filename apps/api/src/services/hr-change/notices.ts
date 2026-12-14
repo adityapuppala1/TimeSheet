@@ -10,6 +10,12 @@
  *    category has no toggle) plus an email. Muting it would defeat the account-takeover guard, so it
  *    is also sent when the subject is the maker. Its email is NOT an editable template: fixed
  *    `hrNotice` copy straight through sendMail, so a super admin cannot reword or blank the warning.
+ *  - Plan 2 D7: a handler's `subjectLink` (validated as an /app/ path at registration) is the
+ *    subject's in-app link and email button, and the maker's decided link when the maker IS the
+ *    subject (an employee cannot open the approvals inbox). Without one, 1b behaviour.
+ *  - Plan 2 D8 (S1): for 30 days after a work-email change the subject's email goes to the previous
+ *    address as well (subjectNoticeAddresses), one sendMail per address, each with skipBcc, so a
+ *    swapped address cannot hide a bank change from the person it belongs to.
  *  - These run AFTER the decision committed (hr-change.service hands them to runInBackground). They
  *    never throw: a failed notice is logged with the request id and an error code (never the
  *    message, which can carry an address or a query) and a decision is never undone.
@@ -19,9 +25,12 @@ import { dispatchNotification, type NotificationCategory } from "../notify.servi
 import { sendMail } from "../mail.service.js";
 import { templates } from "../mail-templates.js";
 import { errorCodeOf } from "../../utils/error-code.js";
+import { sameUserId } from "./eligibility.js";
 
 export type NoticeRow = { id: string; fieldLabel: string; subjectUserId: string; subjectName: string; makerId: string; makerName: string };
 export type NoticeOutcome = "APPROVED" | "REJECTED" | "EXPIRED";
+/** A handler's subjectLink (plan 2 D7), passed by the engine only when the handler declares one. */
+export type NoticeLinkOptions = { link?: string };
 
 const APPROVALS_PATH = "/app/people/approvals";
 const link = (id: string) => `${APPROVALS_PATH}?id=${encodeURIComponent(id)}`;
@@ -35,8 +44,8 @@ async function safely(requestId: string, what: string, fn: () => Promise<unknown
   }
 }
 
-function emailPayload(templateKey: string, name: string, subject: string, message: string) {
-  return { templateKey, vars: { name, subject, message }, fallback: { subject, html: templates.hrNotice({ name, subject, message }) } };
+function emailPayload(templateKey: string, name: string, subject: string, message: string, path?: string) {
+  return { templateKey, vars: { name, subject, message }, fallback: { subject, html: templates.hrNotice({ name, subject, message, path }) } };
 }
 
 async function namesOf(ids: readonly string[]): Promise<Map<string, string>> {
@@ -61,7 +70,8 @@ export async function noticeChangeRequested(req: NoticeRow, checkerIds: readonly
           body: message,
           link: link(req.id),
           metadata: { hrChangeRequestId: req.id },
-          email: emailPayload("hr.change_requested", names.get(userId) ?? "there", subject, message)
+          // The email button opens the inbox itself (the mail path allows no query string).
+          email: emailPayload("hr.change_requested", names.get(userId) ?? "there", subject, message, APPROVALS_PATH)
         })
       );
     }
@@ -69,34 +79,38 @@ export async function noticeChangeRequested(req: NoticeRow, checkerIds: readonly
 }
 
 /** To the maker: approved / rejected / expired. The caller does not call this for a maker who decided it themselves. */
-export async function noticeChangeDecided(req: NoticeRow, outcome: NoticeOutcome, checkerName: string | null): Promise<void> {
+export async function noticeChangeDecided(req: NoticeRow, outcome: NoticeOutcome, checkerName: string | null, opts?: NoticeLinkOptions): Promise<void> {
   await safely(req.id, "decided notice", async () => {
     const word = outcome === "APPROVED" ? "approved" : "rejected";
     const subject = outcome === "EXPIRED" ? "Your HR change has expired" : `Your HR change was ${word}`;
     let verdict = "nobody decided it within 14 days.";
     if (outcome !== "EXPIRED") verdict = `${word} by ${checkerName ?? "an HR approver"}.`;
     const message = `${req.fieldLabel} for ${req.subjectName}: ${verdict}`;
+    // D7: a maker who is the subject (self-service) cannot open the approvals inbox; their own page
+    // can. Canonical ids, compared as the database does (B1).
+    const subjectLink = opts?.link && sameUserId(req.makerId, req.subjectUserId) ? opts.link : undefined;
     await dispatchNotification({
       userId: req.makerId,
       category: "hr.change_decided",
       title: subject,
       body: message,
-      link: link(req.id),
+      link: subjectLink ?? link(req.id),
       metadata: { hrChangeRequestId: req.id, outcome },
-      email: emailPayload("hr.change_decided", req.makerName, subject, message)
+      email: emailPayload("hr.change_decided", req.makerName, subject, message, subjectLink ?? APPROVALS_PATH)
     });
   });
 }
 
 /**
  * To the person the change is about (sensitive handlers only; the caller checks). Unmuteable (D8)
- * and never BCC'd; sent even when the subject is the maker. No link: the approvals inbox needs
- * hr:view, which a typical subject does not hold, so the text alone carries the warning (the email's
- * only button opens the app's home page). The email goes only to an active human
- * (never an AI agent identity), and with fixed copy: `hr.change_notice` is not a template key, so
- * a stored override for it, should one ever exist, is never read.
+ * and never BCC'd; sent even when the subject is the maker. Never the approvals inbox (it needs
+ * hr:view, which a typical subject does not hold): the handler's subjectLink when it declares one
+ * (plan 2 D7), else no in-app link and an email button to the app's home page; the text alone
+ * carries the warning. The email goes only to an active human (never an AI agent identity), to
+ * every subjectNoticeAddresses address (plan 2 D8), and with fixed copy: `hr.change_notice` is not
+ * a template key, so a stored override for it, should one ever exist, is never read.
  */
-export async function noticeSubject(req: NoticeRow, moment: "requested" | "applied", checkerName?: string | null): Promise<void> {
+export async function noticeSubject(req: NoticeRow, moment: "requested" | "applied", checkerName?: string | null, opts?: NoticeLinkOptions): Promise<void> {
   await safely(req.id, "subject notice", async () => {
     const subject = moment === "requested" ? "A change to your HR record was requested" : `Your ${req.fieldLabel} was changed`;
     const message =
@@ -111,6 +125,7 @@ export async function noticeSubject(req: NoticeRow, moment: "requested" | "appli
         category: "hr.change_notice" satisfies NotificationCategory,
         title: subject,
         body: message,
+        ...(opts?.link ? { link: opts.link } : {}),
         metadata: { hrChangeRequestId: req.id, moment }
       })
     );
@@ -119,15 +134,18 @@ export async function noticeSubject(req: NoticeRow, moment: "requested" | "appli
       select: { email: true, name: true, status: true, deletedAt: true, isAgent: true }
     });
     if (!person || person.deletedAt || person.status !== "ACTIVE" || person.isAgent || !person.email) return;
-    // Not `sensitive`: the body carries no credential and no value, and a fraud warning must keep
-    // its retry. The log endpoint withholds HR bodies instead (email-templates.controller).
-    await sendMail({
-      to: person.email,
-      subject,
-      html: templates.hrNotice({ name: person.name, subject, message }),
-      template: "hr.change_notice",
-      metadata: { hrChangeRequestId: req.id },
-      skipBcc: true
-    });
+    const html = templates.hrNotice({ name: person.name, subject, message, path: opts?.link });
+    // One send per address, each on its own: a failure to one (logged by code, never the address)
+    // must not cost the other. Not `sensitive`: the body carries no credential and no value, and a
+    // fraud warning must keep its retry. The log endpoint withholds HR bodies instead
+    // (email-templates.controller).
+    // Loaded on use: email-swap imports the engine, which imports this module, so a static import
+    // would close a load-time cycle (engine -> notices -> email-swap -> engine).
+    const { subjectNoticeAddresses } = await import("../hr-profile/email-swap.js");
+    for (const to of await subjectNoticeAddresses(req.subjectUserId, new Date())) {
+      await safely(req.id, "subject email", () =>
+        sendMail({ to, subject, html, template: "hr.change_notice", metadata: { hrChangeRequestId: req.id }, skipBcc: true })
+      );
+    }
   });
 }

@@ -274,6 +274,13 @@ export async function getHrmsStatus(): Promise<HrmsStatus> {
   return computeHrmsStatus(entitlements, settings);
 }
 
+/** Uncached: is this module entitled AND switched on right now (plan 2 Task 4: the date-of-birth
+ *  bypass routes)? A plain answer for a path that changes behaviour rather than refusing outright;
+ *  a control-plane error propagates (never read as "off", which would reopen the bypass). */
+export async function isHrmsModuleOn(module: HrmsModule): Promise<boolean> {
+  return (await getHrmsStatus()).enabled[module];
+}
+
 /** Every switch off: what a missing settings row means to a read that must not create one. */
 const ALL_SWITCHES_OFF: HrmsSwitches = {
   enabled: false,

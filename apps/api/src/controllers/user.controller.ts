@@ -35,6 +35,9 @@ import { assertPasswordPolicy, passwordPolicyProblem } from "../utils/password-p
 import { forgetWorkspaceMembership, rememberWorkspaceMembership, tenantBaseUrl } from "../services/workspace-directory.service.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { withoutUserSecrets } from "../utils/user-secrets.js";
+import { isHrmsModuleOn } from "../services/hrms-settings.service.js";
+import { hrSubjectTransaction, lockProfileSubject } from "../services/hr-profile/profile.service.js";
+import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
 import {
   actOnRefusal,
   assertMayActOn,
@@ -856,11 +859,25 @@ async function createImportedUser(
  * password are NOT changed by an import: those go through Edit, with their own guards
  * (last super admin, self-lockout, seats, held roles). The same "may act on" rule PATCH applies.
  */
-async function updateImportedUser(actor: ImportActor, row: UserCsvRow, existing: ExistingAccount, siteId: string | undefined): Promise<string[]> {
+async function updateImportedUser(
+  actor: ImportActor,
+  row: UserCsvRow,
+  existing: ExistingAccount,
+  siteId: string | undefined,
+  dateOfBirthNeedsRequest: () => Promise<boolean>
+): Promise<string[]> {
   const refusal = actOnRefusal(actor, toAuthorityTarget({ ...existing, deletedAt: existing.deletedAt ?? null }));
   if (refusal) throw new Error(refusal);
   const data = profileData(row, siteId);
   const warnings: string[] = [];
+  // Plan 2 D9: with People (HR) on, an existing person's date of birth changes only through an HR
+  // request. A changed one is skipped with a warning (the rest of the row still saves); the stored
+  // one is no change and is not written either.
+  if (data.dateOfBirth !== undefined && (await dateOfBirthNeedsRequest())) {
+    const stored = await prisma.user.findUnique({ where: { id: existing.id }, select: { dateOfBirth: true } });
+    if (!sameDay(stored?.dateOfBirth, data.dateOfBirth)) warnings.push("Date of birth not changed: with People (HR) on, it changes through an HR request.");
+    delete data.dateOfBirth;
+  }
   const unchanged = [
     row.name !== existing.name ? "name" : null,
     row.role !== existing.role.name ? "role" : null,
@@ -920,6 +937,10 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
 
   const results: ImportResult[] = [];
   const emailToId = new Map<string, string>();
+  // Plan 2 D9: is People (HR) on? Read once for the whole file, and only when an updated row carries
+  // a date of birth (a new row's is initial data entry, never a change).
+  let coreOn: Promise<boolean> | undefined;
+  const dateOfBirthNeedsRequest = () => (coreOn ??= isHrmsModuleOn("core"));
 
   // Pass 1 — create (or, when asked, update) every valid row without a manager link yet.
   await forEachInOrder(checks, async (check, i) => {
@@ -941,7 +962,7 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       if (existing) {
         if (existing.deletedAt) throw new Error("This email belongs to a deleted account (kept for audit history), so it can't be reused");
         if (!updateExisting) throw new Error("A user with this email already exists (tick “Update people who already exist” to fill in their details)");
-        warnings.push(...(await updateImportedUser(actor, row, existing, siteId)));
+        warnings.push(...(await updateImportedUser(actor, row, existing, siteId, dateOfBirthNeedsRequest)));
         emailToId.set(row.email.toLowerCase(), existing.id);
         results.push({ row: i, email, success: true, action: "updated", userId: existing.id, ...(warnings.length ? { warnings } : {}) });
         return;
@@ -1187,7 +1208,26 @@ function auditablePatch(body: Record<string, unknown>): Record<string, unknown> 
   return out;
 }
 
-/** 7.0.0: join date (any user manager) and birthday (super admins only: the birth year is private). */
+/** Two dates of birth are the same day (null = not recorded). */
+function sameDay(a: Date | null | undefined, b: Date | null | undefined): boolean {
+  return (a ? a.toISOString().slice(0, 10) : null) === (b ? b.toISOString().slice(0, 10) : null);
+}
+
+const dateOfBirthNeedsRequestError = () =>
+  new AppError(409, "With People (HR) on, a date of birth changes through an HR request: People > the person's HR profile.", {
+    code: "HR_FIELD_NEEDS_REQUEST"
+  });
+
+/** A PATCH transaction lost to lock contention (it waits on the same User row as an HR change and a
+ *  profile save, D12): 409, nothing written, safe to retry; never a 500. */
+const userBusy = () => new AppError(409, "Someone else is changing this person right now. Try again.", { code: "USER_BUSY" });
+
+/**
+ * 7.0.0: join date (any user manager) and birthday (super admins only: the birth year is private).
+ * Plan 2 D9: while People (HR) is on, a CHANGED birthday is refused (the PATCH compares it with the
+ * stored value under the row lock; the edit dialog sends it only on change, and re-sending the
+ * stored value is accepted).
+ */
 function celebrationPatchFields(body: Record<string, unknown>, actorRole: string): Pick<PatchData, "joinDate" | "dateOfBirth"> {
   const day = (v: unknown) => (v ? new Date(`${String(v)}T00:00:00Z`) : null);
   const out: Pick<PatchData, "joinDate" | "dateOfBirth"> = {};
@@ -1247,24 +1287,55 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
     data.passwordHash = await hashPassword(generateTempPassword());
   }
 
-  const user = await prisma.$transaction(async (tx) => {
-    // The guards above judged the held roles read at the top. Lock the row and re-read them: if a
-    // concurrent PATCH changed them since (granted HR, say, which only a super admin may then act on),
-    // every check above was answered for a different account, so the edit is refused, not re-judged.
-    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${targetId} FOR UPDATE`;
-    const locked = await tx.user.findUnique({ where: { id: targetId }, select: AUTHORITY_TARGET_SELECT });
-    if (!locked) throw new AppError(404, "User not found");
-    if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
-      throw new AppError(409, "This person's roles changed while you were editing. Reload and try again.");
-    }
-    const updated = await tx.user
-      .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
-      .catch((e: unknown) => {
-        throw employeeCodeClash(e, data.employeeCode);
+  // Plan 2 D9: read once, and only when a date of birth was sent (after the super-admin check above).
+  const dateOfBirthNeedsRequest = data.dateOfBirth !== undefined && (await isHrmsModuleOn("core"));
+
+  // A non-null manager is a second User row this transaction reaches: the update's
+  // User_managerId_fkey check share-locks it. Taken after the subject's lock, that could deadlock
+  // with an approval that locks {subject, checker} ascending when the checker is the new manager, so
+  // it is locked WITH the subject, in one ascending statement (D12). Locked whenever one is sent, not
+  // only when it differs from the row read above: that read is outside the lock and may be stale.
+  const managerLock = [data.managerId].filter((id): id is string => typeof id === "string");
+
+  // READ COMMITTED (hrSubjectTransaction, HR_TX_OPTIONS): every read below runs after the lock and
+  // sees what committed before it was granted, whatever is read first, so the S1 guard always sees a
+  // sensitive request committed while this PATCH waited. Nothing here needs REPEATABLE READ: each
+  // value read is either the locked row itself or a check the lock already serialises.
+  const user = await hrSubjectTransaction(async (tx) => {
+      // The guards above judged the held roles read at the top. Lock the row and re-read them: if a
+      // concurrent PATCH changed them since (granted HR, say, which only a super admin may then act on),
+      // every check above was answered for a different account, so the edit is refused, not re-judged.
+      // The lock is D12's (lockProfileSubject: the subject's User row, plus the new manager's; this
+      // transaction audits nobody, so no actor row): an HR change, a profile save and this PATCH
+      // serialise on it.
+      await lockProfileSubject(tx, targetId, undefined, ...managerLock);
+      const locked = await tx.user.findUnique({
+        where: { id: targetId },
+        select: { ...AUTHORITY_TARGET_SELECT, email: true, ...(dateOfBirthNeedsRequest ? { dateOfBirth: true } : {}) }
       });
-    if (newHeldRoleNames) await replaceHeldRoles(updated.id, newHeldRoleNames, tx);
-    return updated;
-  });
+      if (!locked) throw new AppError(404, "User not found");
+      if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
+        throw new AppError(409, "This person's roles changed while you were editing. Reload and try again.");
+      }
+      // D9: compared under the lock, so an approved change that landed meanwhile counts as stored.
+      if (dateOfBirthNeedsRequest && !sameDay((locked as { dateOfBirth?: Date | null }).dateOfBirth, data.dateOfBirth)) {
+        throw dateOfBirthNeedsRequestError();
+      }
+      // S1 (plan 2 D8): a real change of address (not the same one in another case) is refused while
+      // a sensitive HR request about the person waits, and is recorded for the bank cooling and the
+      // 30-day old-address notices. Through `tx`, after the lock: a request committed before the lock
+      // was granted is seen, and one made after waits for this commit, then meets the cooling.
+      if (data.email && data.email.toLowerCase() !== locked.email.toLowerCase()) {
+        await guardWorkEmailChange(tx, locked.id, locked.email, new Date());
+      }
+      const updated = await tx.user
+        .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
+        .catch((e: unknown) => {
+          throw employeeCodeClash(e, data.employeeCode);
+        });
+      if (newHeldRoleNames) await replaceHeldRoles(updated.id, newHeldRoleNames, tx);
+      return updated;
+    }, userBusy);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
   const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();

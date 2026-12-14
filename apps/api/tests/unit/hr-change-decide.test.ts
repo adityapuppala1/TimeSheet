@@ -267,7 +267,7 @@ describe("approve", () => {
     const notDue = await create(MAKER(), { payload: { field: "department", value: "Treasury" } });
     rowOf(fourth.id).expiresAt = new Date(Date.now() - 1000);
     const swept = await run(() => svc.expireDueHrChangeRequests());
-    expect(swept).toEqual([{ id: fourth.id, makerId: "maker", fieldLabel: "Designation", subjectUserId: "subject" }]);
+    expect(swept).toEqual([{ id: fourth.id, kind: "PROFILE_SENSITIVE", makerId: "maker", fieldLabel: "Designation", subjectUserId: "subject" }]);
     expect(rowOf(fourth.id)).toMatchObject({ status: "EXPIRED", pendingKey: null });
     expect(rowOf(notDue.id).status).toBe("PENDING");
     // A second sweep finds nothing; the rows were audited once each.

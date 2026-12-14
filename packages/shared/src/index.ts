@@ -18,6 +18,8 @@ export * from "./appearance.js";
 export * from "./ai-preferences.js";
 /* HRMS (People (HR)): module list, /api/hr status and settings shapes, and the two view gates. */
 export * from "./hrms.js";
+/* HRMS phase 2: the HR profile field lists, schemas and views. */
+export * from "./hrms-profile.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and

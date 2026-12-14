@@ -604,7 +604,8 @@ app.use("/api/portfolios", portfolioRouter);
 // planning.service.ts#assertGoalsEnabled), and reading them needs no permission at all.
 app.use("/api/goals", goalRouter);
 app.use("/api/changes", changeRouter);
-// HRMS 1a: settings and status; later phases add their routes under /api/hr.
+// HRMS: settings and status (1a), the approvals inbox (1b), My HR profile and the People directory
+// (phase 2); later phases add their routes under /api/hr (controllers/hrms.controller.ts).
 app.use("/api/hr", hrmsRouter);
 // Before the settings router: its prefix is longer, and its own entitlement gate must not run for
 // /settings requests (it would lock the tab's read on a plan without integrations).

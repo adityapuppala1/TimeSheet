@@ -24,6 +24,8 @@ import request from "supertest";
 import { permissions } from "@timesheet/shared";
 
 const HIDE_HR = { NOT: { action: { startsWith: "hr." } } };
+/** hr:view without hr:approve: every hr.* row except the D10 flag (HRMS phase 2). */
+const HIDE_FLAGGED = { NOT: { action: { in: ["hr.change_flagged"] } } };
 
 let currentRole = "ADMIN";
 let currentPerms: string[] = [permissions.AUDIT_VIEW];
@@ -80,13 +82,36 @@ beforeEach(() => {
 });
 
 describe("hrAuditWhere", () => {
-  it("is {} exactly when hr:view is held, and the hiding clause otherwise", () => {
+  it("is {} exactly when hr:view and hr:approve are held, and the hiding clause without hr:view", () => {
     expect(HR_AUDIT_PREFIX).toBe("hr.");
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW])).toEqual({});
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE])).toEqual({});
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW])).toEqual(HIDE_FLAGGED);
     expect(canSeeHrAudit([permissions.HR_VIEW])).toBe(true);
     for (const keys of [[], [permissions.AUDIT_VIEW], ["hr:manage", "hr:payroll"], ["hr:viewer"], ["HR:VIEW"], [" hr:view"]]) {
       expect(canSeeHrAudit(keys), JSON.stringify(keys)).toBe(false);
       expect(hrAuditWhere(keys), JSON.stringify(keys)).toEqual(HIDE_HR);
+    }
+  });
+
+  it("hr.change_flagged needs hr:approve as well as hr:view; hr:approve alone opens nothing", () => {
+    expect(hrAuditWhere([permissions.HR_VIEW])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_APPROVE])).toEqual(HIDE_HR);
+    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE"])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE])).toEqual({});
+  });
+
+  it("every surface hides hr.change_flagged from an hr:view holder without hr:approve, and shows it with both", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const surfaces: Array<[string, (perms: string[]) => Promise<unknown>]> = [
+      ["audit log", (perms) => ((currentPerms = [permissions.AUDIT_VIEW, ...perms]), request(app()).get("/api/audit?action=hr.change_flagged"))],
+      ["ticket activity", (perms) => ((currentPerms = [permissions.TICKETS_VIEW, ...perms]), request(app()).get("/api/tickets/t-1/activity"))],
+      ["Ask AI", (perms) => tool.run({ action: "hr.change_flagged" }, { req: { user: { id: "u-1", role: "HR", permissions: [permissions.AUDIT_VIEW, ...perms] } } })]
+    ];
+    for (const [name, call] of surfaces) {
+      await call([permissions.HR_VIEW]);
+      expect(andClauses(lastWhere()), name).toContainEqual(HIDE_FLAGGED);
+      await call([permissions.HR_VIEW, permissions.HR_APPROVE]);
+      expect(andClauses(lastWhere()), name).not.toContainEqual(HIDE_FLAGGED);
     }
   });
 

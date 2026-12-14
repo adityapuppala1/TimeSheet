@@ -48,6 +48,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default:
 const Timesheet = lazy(() => import("./pages/Timesheet").then((m) => ({ default: m.Timesheet })));
 const Tickets = lazy(() => import("./pages/Tickets").then((m) => ({ default: m.Tickets })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
+const MyHrProfilePage = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfilePage })));
 const WhatsNewPage = lazy(() => import("./pages/WhatsNew").then((m) => ({ default: m.WhatsNewPage })));
 const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 const TimelinePage = lazy(() => import("./pages/Timeline").then((m) => ({ default: m.TimelinePage })));
@@ -81,6 +82,7 @@ const Team = lazy(() => import("./pages/Team").then((m) => ({ default: m.Team })
 const CelebrationsPage = lazy(() => import("./pages/Celebrations").then((m) => ({ default: m.CelebrationsPage })));
 const peoplePages = () => import("./pages/People");
 const PeopleDirectoryPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDirectoryPage })));
+const PeoplePersonPage = lazy(() => import("./pages/PeoplePerson").then((m) => ({ default: m.PeoplePersonPage })));
 const PeopleApprovalsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleApprovalsPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
@@ -247,6 +249,8 @@ const router = createBrowserRouter([
       // would leave most users with an empty nav entry.
       { path: "my-work", element: <PageShell><MyWorkPage /></PageShell> },
       { path: "profile", element: <PageShell><Profile /></PageShell> },
+      // No permission gate (S8): every signed-in person has an HR record. Reads stay open when People (HR) is off.
+      { path: "profile/hr", element: <PageShell><MyHrProfilePage /></PageShell> },
       // Version details + release notes. No permission gate: notes describe features people use,
       // and the page itself hides the admin-only update card from non-admins.
       { path: "whats-new", element: <PageShell><WhatsNewPage /></PageShell> },
@@ -271,6 +275,8 @@ const router = createBrowserRouter([
       { path: "people", element: <RequirePermission permission={permissions.HR_VIEW}><RequireHrms><PageShell><PeopleDirectoryPage /></PageShell></RequireHrms></RequirePermission> },
       // Not behind RequireHrms (D9): after a downgrade or with core switched off, the inbox still lists,
       // reveals, rejects and cancels, so open requests stay readable and closable. The API agrees.
+      // Not behind RequireHrms either: a link from the inbox must still work after a switch-off. The API gates by hr:view.
+      { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
       { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><RequireHrms><PageShell><PeopleTemplatesPage /></PageShell></RequireHrms></RequirePermission> },
       { path: "people/settings", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleSettingsPage /></PageShell></RequirePermission> },

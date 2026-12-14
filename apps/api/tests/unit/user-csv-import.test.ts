@@ -33,6 +33,8 @@ vi.mock("../../src/services/notify.service.js", () => ({ dispatchTransactional: 
 vi.mock("../../src/services/maintenance.service.js", () => ({ getOnlineSeenByUser: vi.fn().mockResolvedValue(new Map()) }));
 vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: vi.fn().mockResolvedValue(100) }));
 vi.mock("../../src/services/billing-sync.service.js", () => ({ syncSubscriptionSeats: vi.fn().mockResolvedValue(undefined) }));
+// People (HR) off: a date of birth is written as before. With it on, see hr-dob-bypass.test.ts.
+vi.mock("../../src/services/hrms-settings.service.js", () => ({ isHrmsModuleOn: vi.fn().mockResolvedValue(false) }));
 
 const csv = await import("../../src/services/user-csv.service.js");
 const { userRouter } = await import("../../src/controllers/user.controller.js");

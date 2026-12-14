@@ -23,12 +23,24 @@ import { permissions } from "@timesheet/shared";
 
 export const HR_AUDIT_PREFIX = "hr.";
 
+/**
+ * `hr.*` actions that need `hr:approve` on top of `hr:view` (HRMS phase 2). A D10 flag names a
+ * conflict between two people's requests, which only the checkers who decide them should see; an
+ * `hr:view` holder who cannot approve sees every other `hr.*` row but not these.
+ */
+export const HR_APPROVER_ONLY_AUDIT_ACTIONS: readonly string[] = ["hr.change_flagged"];
+
 /** True only when the caller's resolved permission keys include `hr:view` exactly. */
 export function canSeeHrAudit(permissionKeys: readonly string[] | null | undefined): boolean {
   return Array.isArray(permissionKeys) && permissionKeys.includes(permissions.HR_VIEW);
 }
 
-/** {} when the caller may see hr.* rows; otherwise { NOT: { action: { startsWith: "hr." } } }. Always combined through AND. */
+/**
+ * {} when the caller holds `hr:view` and `hr:approve`; `{ NOT: { action: { in: [approver-only] } } }`
+ * with `hr:view` alone; otherwise `{ NOT: { action: { startsWith: "hr." } } }`. Always combined through AND.
+ */
 export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined): Prisma.AuditLogWhereInput {
-  return canSeeHrAudit(permissionKeys) ? {} : { NOT: { action: { startsWith: HR_AUDIT_PREFIX } } };
+  if (!canSeeHrAudit(permissionKeys)) return { NOT: { action: { startsWith: HR_AUDIT_PREFIX } } };
+  if (permissionKeys?.includes(permissions.HR_APPROVE)) return {};
+  return { NOT: { action: { in: [...HR_APPROVER_ONLY_AUDIT_ACTIONS] } } };
 }

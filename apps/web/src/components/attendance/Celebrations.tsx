@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { celebrationAccent, occasionBadge } from "../../lib/celebrations";
 import { runInBackground } from "../../lib/run-in-background";
+import { useHrmsStatus } from "../../lib/use-hrms";
 import { api } from "../../services/api";
 import { ProfileCard, ProfileCardBadge } from "../ProfileCard";
 import { Button } from "../ui/button";
@@ -163,6 +164,11 @@ export function CelebrationsProfileCard() {
   const qc = useQueryClient();
   const mine = useQuery({ queryKey: ["attendance", "celebrations", "me"], queryFn: celebrationsApi.mine, retry: false });
   const [dob, setDob] = useState("");
+  // While People (HR) is on, the date of birth changes only through an approved request (plan 2 D9).
+  // Until the status is known the field stays locked, so no one edits a date the module will then refuse.
+  const hrStatus = useHrmsStatus();
+  const hrOn = hrStatus?.enabled.core === true;
+  const dobLocked = hrStatus === undefined || hrOn;
   useEffect(() => {
     if (mine.data) setDob(mine.data.dateOfBirth ?? "");
   }, [mine.data]);
@@ -186,19 +192,26 @@ export function CelebrationsProfileCard() {
       <CardContent className="grid gap-4">
         <div className="grid gap-1.5 sm:max-w-xs">
           <Label htmlFor="celebrations-dob">Birthday</Label>
-          <Input id="celebrations-dob" type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
+          <Input id="celebrations-dob" type="date" value={dob} readOnly={dobLocked} onChange={(e) => setDob(e.target.value)} />
           <p className="text-xs text-muted-foreground">Optional. Only you and super admins can see the year.</p>
+          {hrOn && (
+            <Link to="/app/profile/hr" className="focus-ring inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
+              Change it from My HR profile
+            </Link>
+          )}
         </div>
         <p className="text-sm text-muted-foreground">Joined: {data.joinDate ? new Date(`${data.joinDate}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "not set (an administrator sets this)"}</p>
         <div className="flex items-center gap-3">
           <Switch id="celebrations-optout" checked={!data.celebrationsOptOut} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ celebrationsOptOut: !v })} />
           <Label htmlFor="celebrations-optout">Show me in Celebrations and the “This week” strip ({data.celebrationsOptOut ? "Off" : "On"})</Label>
         </div>
-        <div>
-          <Button disabled={save.isPending || dob === (data.dateOfBirth ?? "")} onClick={() => save.mutate({ dateOfBirth: dob || null })}>
-            Save birthday
-          </Button>
-        </div>
+        {!dobLocked && (
+          <div>
+            <Button disabled={save.isPending || dob === (data.dateOfBirth ?? "")} onClick={() => save.mutate({ dateOfBirth: dob || null })}>
+              Save birthday
+            </Button>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

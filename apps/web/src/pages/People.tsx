@@ -1,10 +1,11 @@
 /**
- * WHAT: the People (HR) pages. Directory and templates are honest placeholders for now
- * (no sample data); settings mounts the real HrmsSettingsCard. Routes and gates live in App.tsx and
+ * WHAT: the People (HR) pages. Templates is an honest placeholder for now
+ * (no sample data); the directory mounts HrDirectory; settings mounts the real HrmsSettingsCard. Routes and gates live in App.tsx and
  * the sidebar entries in components/Sidebar.tsx.
  */
 import { ClipboardCheck, FileCheck2, SlidersHorizontal, Users } from "lucide-react";
 import type { ReactNode } from "react";
+import { HrDirectory } from "../components/people/HrDirectory";
 import { HrApprovalsInbox } from "../components/people/HrApprovalsInbox";
 import { PageHeader } from "../components/PageHeader";
 import { Card, CardContent } from "../components/ui/card";
@@ -22,7 +23,12 @@ function ComingSoon({ title, icon, text }: Readonly<{ title: string; icon: typeo
 }
 
 export function PeopleDirectoryPage() {
-  return <ComingSoon title="People directory" icon={Users} text="Everyone's HR record in one place: joining date, manager, documents and where they are in onboarding, probation or exit. Coming soon." />;
+  return (
+    <div className="grid min-w-0 gap-5">
+      <PageHeader title="People directory" icon={Users} description="Everyone's HR record. Open a person to see or update their profile." />
+      <HrDirectory />
+    </div>
+  );
 }
 
 export function PeopleApprovalsPage() {

@@ -4,31 +4,59 @@
  * version, so the old key can be removed. `scripts/hr-rekey.ts` (`npm run hr:rekey`) runs it for
  * every org; this module holds the rules and is what the tests drive.
  *
- * THE REGISTRY: HR_CIPHER_COLUMNS lists every encrypted HR column, with the AAD entity and field it
- * was written under and its kind: a `field` value moves with reencryptHrField, a wrapped `dataKey`
- * with rewrapHrDataKey (its own sub-key, D4). Later phases add their columns HERE and nowhere
- * else; hr-rekey.test.ts fails while an `*Enc` column of an `Hr*` model is missing from it. Table
- * and column names reach SQL only from this list (the very entries, checked against a plain-name
- * pattern), never from input.
+ * THE REGISTRY: HR_CIPHER_COLUMNS lists every encrypted HR column and every keyed blind index, with
+ * the row's id column (`id`, or `userId` for EmployeeProfile, which is keyed by it), the AAD entity
+ * and field it was written under, and its kind:
+ *   - `field`: moves with reencryptHrField;
+ *   - `dataKey`: a wrapped data key, moves with rewrapHrDataKey (its own sub-key, D4);
+ *   - `blindIndex` (plan 2 D13): a "v<N>:<hex>" HMAC under the index sub-key. An HMAC cannot be
+ *     re-encrypted, so it moves by RECOMPUTATION from its `source`, an encrypted column on the same
+ *     row: decrypt the source under its own AAD, normalise it (`source.value`), and take
+ *     hrBlindIndex(purpose, value, orgId) under the active version. `source.guard` is the column the
+ *     compare-and-swap pins besides the index (below).
+ * The two blind indexes, both purpose "bankAccount" over digitsOnly(account number):
+ *   - EmployeeProfile.bankAccountIdx, from bankAccountEnc on the same row (value "digits"; guard:
+ *     bankAccountEnc itself, so a bank change applied mid-run wins);
+ *   - HrChangeRequest.matchIdx, set only while a PROFILE_SENSITIVE bank request is PENDING, from the
+ *     sealed payload (value "bankChangePayload": envelope.ts#openPayload, the payloadHash checked, then
+ *     the bank change's account number; guard: payloadHash, which a re-key never changes, while a
+ *     decision clears matchIdx and so fails the swap). Only PROFILE_SENSITIVE declares a matchIndex;
+ *     hr-rekey.test.ts fails when another handler does, since its payload would need its own source.
+ * Mid-rotation, lookups already match across versions (hrBlindIndexCandidates: every ring version);
+ * re-keying the indexes is what keeps them matching once the old key is removed.
+ * Later phases add their columns HERE and nowhere else (phase 3 appends HrDocument wrapped keys);
+ * hr-rekey.test.ts fails while an `*Enc` or `*Idx` column of an `Hr*` model or of EmployeeProfile is
+ * missing from it. Table, column and id-column names reach SQL only from this list (the very entries,
+ * each checked by assertHrCipherColumnShape: plain identifiers, an id column of "id" or "userId"),
+ * never from input.
  *
  * PER COLUMN:
  *   1. probe information_schema (a tenant not yet migrated has no table: reported, not failed);
  *   2. count rows by version prefix. A version the ring lacks, or a value that is no ciphertext at
  *      all ("malformed"), stops the whole tenant before anything is written (HR_KEY_VERSION_UNKNOWN,
- *      with the counts): the ring is missing a key, and that is the operator's call, not ours;
+ *      with the counts): the ring is missing a key, and that is the operator's call, not ours. A
+ *      blind index never stops it: it is recomputed from its source, not decrypted, so one on a
+ *      removed version is simply moved by step 4 (its source column is counted, and gates, itself);
  *   3. with `apply`, a KEY CHECK first, across every column before any write: up to 5 rows already on
  *      the active version must decrypt (or, when a column has none yet, up to 5 rows on older
- *      versions, each with its own key). Any failure refuses the whole tenant, nothing written
+ *      versions, each with its own key); for a blind index, the sampled rows' SOURCE must decrypt
+ *      (a row without a source is left to step 4, which fails it by id). Any failure refuses the
+ *      whole tenant, nothing written
  *      (HR_REKEY_KEY_MISMATCH): the ring has the right version NUMBERS but not the app's keys, which
  *      is the script run with another environment than the app's. Moving rows then would re-encrypt
  *      nothing readable, or fail every row;
- *   4. with `apply`, page by id through the rows not on the active version: re-encrypt under the
- *      AAD rebuilt from the tenant's orgId and the row's own id (never anything stored beside it),
- *      then a compare-and-swap `UPDATE ... WHERE id = ? AND BINARY col = <the value read>`. That single
- *      statement is the row's whole transaction: a concurrent writer wins (counted in `raced`, moved
- *      on the next run), and a row that fails is counted in `failed` with its id and error code
- *      while the rest still move;
- *   5. with `verify`, decrypt every row (after the apply, when both are asked) and count failures.
+ *   4. with `apply`, page by id through the rows not on the active version: re-encrypt (or, for a
+ *      blind index, recompute) under the AAD rebuilt from the tenant's orgId and the row's own id
+ *      column (never anything stored beside it), then a compare-and-swap
+ *      `UPDATE ... WHERE <id> = ? AND BINARY col = <the value read>` (a blind index adds
+ *      `AND BINARY <guard> = <the guard read>`). That single statement is the row's whole
+ *      transaction: a concurrent writer wins (counted in `raced`, moved on the next run, unless a
+ *      re-read shows nothing left to move: the row gone, its value cleared, as a decision clears a
+ *      matchIdx, or already on the active version, counted in `skipped`), and a row that fails is
+ *      counted in `failed` with its id and error code while the rest still move;
+ *   5. with `verify`, decrypt every row (after the apply, when both are asked) and count failures;
+ *      a blind index must EQUAL its recompute from the source under the index's own version
+ *      (HR_BLIND_INDEX_MISMATCH otherwise).
  *
  * REFUSES, before any query: a ring pinned below its newest key (HR_REKEY_PINNED: that is the
  * mid-rolling-deploy state of D3, where a re-key would do nothing or try to move rows DOWN, which
@@ -45,32 +73,122 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { errorCodeOf } from "../utils/error-code.js";
-import { decryptHrField, getHrKeyRing, reencryptHrField, rewrapHrDataKey, unwrapHrDataKey, type HrAad, type HrKeyRing } from "../utils/hr-crypto.js";
+import {
+  decryptHrField,
+  getHrKeyRing,
+  hrBlindIndex,
+  hrBlindIndexCandidates,
+  reencryptHrField,
+  rewrapHrDataKey,
+  unwrapHrDataKey,
+  type HrAad,
+  type HrKeyRing
+} from "../utils/hr-crypto.js";
+import { openPayload, payloadHashMatches } from "./hr-change/envelope.js";
+import { BANK_INDEX_PURPOSE, digitsOnly } from "./hr-profile/profile-fields.js";
 
-export type HrCipherKind = "field" | "dataKey";
+export type HrCipherKind = "field" | "dataKey" | "blindIndex";
+
+/** How a blind index's decrypted source becomes the normalised value it is an HMAC of:
+ *  - `digits`: the decrypted text, digitsOnly (EmployeeProfile.bankAccountEnc);
+ *  - `bankChangePayload`: a sealed PROFILE_SENSITIVE envelope, its hash checked against the guard
+ *    (payloadHash); the bank change's account number, digitsOnly. */
+export type HrBlindIndexValue = "digits" | "bankChangePayload";
+
+export interface HrBlindIndexSource {
+  /** The encrypted column on the same row the index is computed from. */
+  readonly column: string;
+  /** Its AAD `field` (the entity is the column's own aadEntity). */
+  readonly aadField: string;
+  readonly value: HrBlindIndexValue;
+  /** The column the compare-and-swap pins besides the index: the source itself, or what fixes it
+   *  (payloadHash). Read with the row and compared in the UPDATE, so a concurrent change wins. */
+  readonly guard: string;
+}
 
 export interface HrCipherColumn {
   readonly table: string;
   readonly column: string;
-  /** AAD `entity` the column was written under. */
+  /** The row's key: the AAD `id` and the paging/CAS column. Only "id" or "userId". */
+  readonly idColumn: "id" | "userId";
+  /** AAD `entity` the column (a blind index: its source) was written under. */
   readonly aadEntity: string;
-  /** AAD `field` the column was written under. */
+  /** AAD `field` the column (a blind index: its source) was written under. */
   readonly aadField: string;
   readonly kind: HrCipherKind;
+  /** blindIndex only: what it is recomputed from (same row, same AAD entity). */
+  readonly source?: HrBlindIndexSource;
+  /** blindIndex only: the hrBlindIndex purpose. */
+  readonly purpose?: string;
 }
 
-/** Every encrypted HR column. Phases 2+ append (EmployeeProfile fields, HrDocument wrapped keys). */
+const IDENTIFIER = /^[A-Za-z]\w{0,63}$/;
+const ID_COLUMNS: ReadonlySet<string> = new Set(["id", "userId"]);
+const KINDS: ReadonlySet<string> = new Set<HrCipherKind>(["field", "dataKey", "blindIndex"]);
+const INDEX_VALUES: ReadonlySet<string> = new Set<HrBlindIndexValue>(["digits", "bankChangePayload"]);
+
+/** Throws unless the entry is well formed: every name a plain identifier, the id column "id" or
+ *  "userId", a known kind, and a source + purpose on a blind index only. Run on every registry entry
+ *  at load and again before any SQL. */
+export function assertHrCipherColumnShape(column: HrCipherColumn): void {
+  const names = [column.table, column.column, ...(column.source ? [column.source.column, column.source.guard] : [])];
+  if (!names.every((name) => typeof name === "string" && IDENTIFIER.test(name))) {
+    throw new Error("An HR_CIPHER_COLUMNS entry has a table or column name that is not a plain identifier.");
+  }
+  if (!ID_COLUMNS.has(column.idColumn)) throw new Error('An HR_CIPHER_COLUMNS entry\'s idColumn must be "id" or "userId".');
+  if (!KINDS.has(column.kind)) throw new Error("An HR_CIPHER_COLUMNS entry has an unknown kind.");
+  if (column.kind !== "blindIndex") {
+    if (column.source !== undefined || column.purpose !== undefined) throw new Error("Only a blindIndex HR_CIPHER_COLUMNS entry has a source or a purpose.");
+    return;
+  }
+  const { source, purpose } = column;
+  if (!source || !INDEX_VALUES.has(source.value) || source.aadField !== column.aadField) {
+    throw new Error("A blindIndex HR_CIPHER_COLUMNS entry needs a source with a known value and its own aadField.");
+  }
+  if (typeof purpose !== "string" || purpose === "" || purpose.includes(":")) {
+    throw new Error('A blindIndex HR_CIPHER_COLUMNS entry needs a purpose without ":".');
+  }
+}
+
+/** Every encrypted HR column and blind index. Phase 3 appends HrDocument wrapped keys. A blind index
+ *  follows its source in this order (not required: a source decrypts under any ring version). */
 export const HR_CIPHER_COLUMNS: ReadonlyArray<HrCipherColumn> = Object.freeze(
   (
     [
-      { table: "HrChangeRequest", column: "payloadEnc", aadEntity: "HrChangeRequest", aadField: "payload", kind: "field" },
-      { table: "HrChangeRequest", column: "beforeEnc", aadEntity: "HrChangeRequest", aadField: "before", kind: "field" }
+      { table: "HrChangeRequest", column: "payloadEnc", idColumn: "id", aadEntity: "HrChangeRequest", aadField: "payload", kind: "field" },
+      { table: "HrChangeRequest", column: "beforeEnc", idColumn: "id", aadEntity: "HrChangeRequest", aadField: "before", kind: "field" },
+      {
+        table: "HrChangeRequest",
+        column: "matchIdx",
+        idColumn: "id",
+        aadEntity: "HrChangeRequest",
+        aadField: "payload",
+        kind: "blindIndex",
+        source: { column: "payloadEnc", aadField: "payload", value: "bankChangePayload", guard: "payloadHash" },
+        purpose: BANK_INDEX_PURPOSE
+      },
+      { table: "EmployeeProfile", column: "panEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "pan", kind: "field" },
+      { table: "EmployeeProfile", column: "uanEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "uan", kind: "field" },
+      { table: "EmployeeProfile", column: "bankAccountEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "bankAccount", kind: "field" },
+      {
+        table: "EmployeeProfile",
+        column: "bankAccountIdx",
+        idColumn: "userId",
+        aadEntity: "EmployeeProfile",
+        aadField: "bankAccount",
+        kind: "blindIndex",
+        source: { column: "bankAccountEnc", aadField: "bankAccount", value: "digits", guard: "bankAccountEnc" },
+        purpose: BANK_INDEX_PURPOSE
+      }
     ] satisfies HrCipherColumn[]
-  ).map((column) => Object.freeze(column))
+  ).map((column: HrCipherColumn) => {
+    assertHrCipherColumnShape(column);
+    return Object.freeze({ ...column, ...(column.source ? { source: Object.freeze({ ...column.source }) } : {}) });
+  })
 );
 
-const IDENTIFIER = /^[A-Za-z]\w{0,63}$/;
 const VERSION_LABEL = /^v[1-9]\d{0,3}$/;
+const INDEX_VERSION = /^v([1-9]\d{0,3}):/;
 const MALFORMED = "malformed";
 const DEFAULT_BATCH = 200;
 const MAX_BATCH = 5000;
@@ -99,9 +217,7 @@ function assertRegistered(column: HrCipherColumn): void {
   if (!HR_CIPHER_COLUMNS.includes(column)) {
     throw new Error("hr:rekey only touches columns listed in HR_CIPHER_COLUMNS.");
   }
-  if (!IDENTIFIER.test(column.table) || !IDENTIFIER.test(column.column)) {
-    throw new Error("An HR_CIPHER_COLUMNS entry has a table or column name that is not a plain identifier.");
-  }
+  assertHrCipherColumnShape(column);
 }
 
 /* ------------------------------------------------------------------ *
@@ -115,7 +231,10 @@ export interface HrCipherOps {
   check(value: string, aad: HrAad, ring: HrKeyRing): void;
 }
 
-const OPS: Record<HrCipherKind, HrCipherOps> = {
+/** The kinds that move value by value; a blindIndex is recomputed from its source instead. */
+export type HrCipherValueKind = Exclude<HrCipherKind, "blindIndex">;
+
+const OPS: Record<HrCipherValueKind, HrCipherOps> = {
   field: {
     move: (value, aad, ring) => reencryptHrField(value, aad, ring),
     check: (value, aad, ring) => {
@@ -130,8 +249,71 @@ const OPS: Record<HrCipherKind, HrCipherOps> = {
   }
 };
 
-export function hrCipherOps(kind: HrCipherKind): HrCipherOps {
+export function hrCipherOps(kind: HrCipherValueKind): HrCipherOps {
   return OPS[kind];
+}
+
+/* ------------------------------------------------------------------ *
+ * Blind indexes (plan 2 D13)
+ * ------------------------------------------------------------------ */
+
+/** One row of a blind-index column: the index (`value`), its source ciphertext and its guard. */
+export interface HrBlindIndexRow {
+  id: string;
+  source: string | null;
+  guard: string | null;
+}
+
+function sourceInvalid(): AppError {
+  return new AppError(500, "This row's blind index has no usable source value.", { code: "HR_REKEY_SOURCE_INVALID" });
+}
+
+/** The bank change's account number inside a sealed PROFILE_SENSITIVE payload, digits only. Only the
+ *  structure the index needs is read (a later tightening of the payload schema must not stop a key
+ *  rotation; the engine re-parses at approve). */
+function bankChangeAccount(payloadEnc: string, payloadHash: string, aad: HrAad, ring: HrKeyRing): string {
+  const opened = openPayload(payloadEnc, aad, ring);
+  if (!payloadHashMatches(opened.hash, payloadHash)) {
+    throw new AppError(500, "This HR request's stored change is damaged.", { code: "HR_PAYLOAD_INTEGRITY" });
+  }
+  const payload = opened.payload as { field?: unknown; value?: { accountNumber?: unknown } | null } | null;
+  if (payload === null || typeof payload !== "object" || payload.field !== "bank") throw sourceInvalid();
+  const account = payload.value !== null && typeof payload.value === "object" ? payload.value.accountNumber : undefined;
+  if (typeof account !== "string") throw sourceInvalid();
+  return digitsOnly(account);
+}
+
+/** The normalised value a blind-index row is an HMAC of, from its decrypted source. Throws an
+ *  AppError with a code (never the value) when the source is missing, damaged or not of its shape. */
+function blindIndexSourceValue(column: HrCipherColumn, row: HrBlindIndexRow, orgId: string, ring: HrKeyRing): string {
+  const source = column.source;
+  if (column.kind !== "blindIndex" || !source) throw new Error("Not a blindIndex HR_CIPHER_COLUMNS entry.");
+  if (row.source === null || row.guard === null) throw sourceInvalid();
+  const aad: HrAad = { orgId, entity: column.aadEntity, id: row.id, field: source.aadField };
+  const value = source.value === "digits" ? digitsOnly(decryptHrField(row.source, aad, ring)) : bankChangeAccount(row.source, row.guard, aad, ring);
+  if (value === "") throw sourceInvalid();
+  return value;
+}
+
+/**
+ * A blind-index row's index recomputed from its source: under `version` (default the ring's active
+ * one). Exported so the tests can pin it to what the writers compute (the PROFILE_SENSITIVE handler's
+ * matchIndex and apply). Throws HR_KEY_VERSION_UNKNOWN for a version the ring lacks.
+ */
+export function recomputeHrBlindIndex(column: HrCipherColumn, row: HrBlindIndexRow, orgId: string, ring: HrKeyRing, version: number = ring.active): string {
+  const value = blindIndexSourceValue(column, row, orgId, ring);
+  const purpose = column.purpose!;
+  if (version === ring.active) return hrBlindIndex(purpose, value, orgId, ring);
+  const index = hrBlindIndexCandidates(purpose, value, orgId, ring).find((candidate) => candidate.startsWith(`v${version}:`));
+  if (!index) throw new AppError(500, `Key version v${version} is not in the HR key ring.`, { code: "HR_KEY_VERSION_UNKNOWN" });
+  return index;
+}
+
+/** Key check (step 3) for a blind-index row: its source decrypts under its AAD. Writes nothing. */
+function checkBlindIndexSource(column: HrCipherColumn, row: HrBlindIndexRow, orgId: string, ring: HrKeyRing): void {
+  const source = column.source!;
+  if (row.source === null) return; // no source to test the keys with: step 4 fails the row by id
+  decryptHrField(row.source, { orgId, entity: column.aadEntity, id: row.id, field: source.aadField }, ring);
 }
 
 /* ------------------------------------------------------------------ *
@@ -152,13 +334,17 @@ export interface HrRekeyColumnReport {
   tableMissing: boolean;
   /** Non-null rows per version ("v1", "v2", ...); a value that is no ciphertext counts as "malformed". */
   byVersion: Record<string, number>;
-  /** Rows on a version the ring lacks, plus malformed ones. Any makes the tenant refuse. */
+  /** Rows on a version the ring lacks, plus malformed ones. Any makes the tenant refuse. Always 0 for
+   *  a blind index: it is recomputed from its source, whose own column gates the run. */
   unknown: number;
   /** Rows not on the active version, as counted before any write. */
   toMove: number;
   rewritten: number;
   /** Changed by someone else between read and write; left alone, moved on the next run. */
   raced: number;
+  /** Lost the compare-and-swap, but the row has nothing left to move (gone, its value cleared, or
+   *  already on the active version): not pending, unlike `raced`. */
+  skipped: number;
   failed: number;
   failures: HrRekeyFailure[];
   verified: number;
@@ -199,6 +385,7 @@ function emptyColumnReport(column: HrCipherColumn): HrRekeyColumnReport {
     toMove: 0,
     rewritten: 0,
     raced: 0,
+    skipped: 0,
     failed: 0,
     failures: [],
     verified: 0,
@@ -244,27 +431,52 @@ async function countByVersion(column: HrCipherColumn): Promise<Map<string, numbe
 /** Rows whose version prefix is (`on`) or is not (`notOn`) the given label. */
 type VersionFilter = { on: string } | { notOn: string };
 
-/** The next page after `afterId`, by id; with a filter, only rows whose prefix matches it. */
-async function page(column: HrCipherColumn, afterId: string, limit: number, filter?: VersionFilter): Promise<Array<{ id: string; value: string }>> {
+/** One page row: the id, the column's value and, for a blind index, its source and guard. */
+interface PageRow extends HrBlindIndexRow {
+  value: string;
+}
+
+/** The next page after `afterId`, by the id column; with a filter, only rows whose prefix matches it.
+ *  A blind index also reads its source and guard columns from the same row. */
+async function page(column: HrCipherColumn, afterId: string, limit: number, filter?: VersionFilter): Promise<PageRow[]> {
   const t = quoted(column.table);
   const c = quoted(column.column);
+  const id = quoted(column.idColumn);
   const prefix = Prisma.sql`SUBSTRING_INDEX(${c}, ':', 1) ${BIN}`;
   let versionFilter = Prisma.empty;
   if (filter && "on" in filter) versionFilter = Prisma.sql` AND ${prefix} = ${filter.on}`;
   else if (filter) versionFilter = Prisma.sql` AND ${prefix} <> ${filter.notOn}`;
-  return prisma.$queryRaw<Array<{ id: string; value: string }>>(
-    Prisma.sql`SELECT id, ${c} AS value FROM ${t} WHERE ${c} IS NOT NULL AND id > ${afterId}${versionFilter} ORDER BY id LIMIT ${limit}`
+  const extra = column.source ? Prisma.sql`, ${quoted(column.source.column)} AS source, ${quoted(column.source.guard)} AS guard` : Prisma.empty;
+  const rows = await prisma.$queryRaw<Array<{ id: string; value: string; source?: string | null; guard?: string | null }>>(
+    Prisma.sql`SELECT ${id} AS id, ${c} AS value${extra} FROM ${t} WHERE ${c} IS NOT NULL AND ${id} > ${afterId}${versionFilter} ORDER BY ${id} LIMIT ${limit}`
   );
+  return rows.map((row) => ({ id: row.id, value: row.value, source: row.source ?? null, guard: row.guard ?? null }));
 }
 
-/** 1 when the row still held `previous` and now holds `next`; 0 when someone changed it first.
+/** 1 when the row still held `previous` (and, for a blind index, its guard still held `guard`) and now
+ *  holds `next`; 0 when someone changed either first.
  *  `BINARY col = ?` compares bytes: ciphertext is base64url, which a _ci collation would fold, and
  *  unlike `COLLATE utf8mb4_bin` it works whatever the column's charset (MariaDB refuses a utf8mb4
  *  collation on a column of another charset). */
-async function compareAndSwap(column: HrCipherColumn, id: string, previous: string, next: string): Promise<number> {
+async function compareAndSwap(column: HrCipherColumn, id: string, previous: string, next: string, guard?: string): Promise<number> {
   const t = quoted(column.table);
   const c = quoted(column.column);
-  return prisma.$executeRaw(Prisma.sql`UPDATE ${t} SET ${c} = ${next} WHERE id = ${id} AND BINARY ${c} = ${previous}`);
+  let guardSql = Prisma.empty;
+  if (column.source) {
+    if (guard === undefined) throw new Error("A blind index is only swapped together with its guard.");
+    guardSql = Prisma.sql` AND BINARY ${quoted(column.source.guard)} = ${guard}`;
+  }
+  return prisma.$executeRaw(
+    Prisma.sql`UPDATE ${t} SET ${c} = ${next} WHERE ${quoted(column.idColumn)} = ${id} AND BINARY ${c} = ${previous}${guardSql}`
+  );
+}
+
+/** The column's value on one row now: null when the row is gone or the value is NULL. */
+async function currentValue(column: HrCipherColumn, id: string): Promise<string | null> {
+  const rows = await prisma.$queryRaw<Array<{ value: string | null }>>(
+    Prisma.sql`SELECT ${quoted(column.column)} AS value FROM ${quoted(column.table)} WHERE ${quoted(column.idColumn)} = ${id}`
+  );
+  return rows[0]?.value ?? null;
 }
 
 /* ------------------------------------------------------------------ *
@@ -275,7 +487,7 @@ async function eachPage(
   column: HrCipherColumn,
   batchSize: number,
   filter: VersionFilter | undefined,
-  visit: (row: { id: string; value: string }) => Promise<void>
+  visit: (row: PageRow) => Promise<void>
 ): Promise<void> {
   let afterId = "";
   for (;;) {
@@ -286,33 +498,61 @@ async function eachPage(
   }
 }
 
+/** The row's value on the active version: re-encrypted (field, dataKey) or recomputed (blindIndex). */
+function movedValue(column: HrCipherColumn, row: PageRow, ring: HrKeyRing, orgId: string): string {
+  if (column.kind === "blindIndex") return recomputeHrBlindIndex(column, row, orgId, ring);
+  return hrCipherOps(column.kind).move(row.value, { orgId, entity: column.aadEntity, id: row.id, field: column.aadField }, ring);
+}
+
+/** Throws unless the row is sound: a ciphertext opens under its AAD; a blind index equals its
+ *  recompute under its own version (HR_BLIND_INDEX_MISMATCH). */
+function checkValue(column: HrCipherColumn, row: PageRow, ring: HrKeyRing, orgId: string): void {
+  if (column.kind !== "blindIndex") {
+    hrCipherOps(column.kind).check(row.value, { orgId, entity: column.aadEntity, id: row.id, field: column.aadField }, ring);
+    return;
+  }
+  const version = INDEX_VERSION.exec(row.value);
+  if (!version) throw new AppError(500, "This blind index is not on a key version.", { code: "HR_KEY_VERSION_UNKNOWN" });
+  if (recomputeHrBlindIndex(column, row, orgId, ring, Number(version[1])) !== row.value) {
+    throw new AppError(500, "This blind index does not match its source value.", { code: "HR_BLIND_INDEX_MISMATCH" });
+  }
+}
+
 async function applyColumn(column: HrCipherColumn, report: HrRekeyColumnReport, ring: HrKeyRing, orgId: string, batchSize: number): Promise<void> {
-  const ops = hrCipherOps(column.kind);
-  await eachPage(column, batchSize, { notOn: `v${ring.active}` }, async ({ id, value }) => {
+  await eachPage(column, batchSize, { notOn: `v${ring.active}` }, async (row) => {
     let next: string;
     try {
-      next = ops.move(value, { orgId, entity: column.aadEntity, id, field: column.aadField }, ring);
+      next = movedValue(column, row, ring, orgId);
     } catch (error) {
       report.failed += 1;
-      listFailure(report.failures, id, error);
+      listFailure(report.failures, row.id, error);
       return;
     }
-    if (next === value) return; // already active (cannot happen past the filter; never write it back)
-    const changed = await compareAndSwap(column, id, value, next);
+    if (next === row.value) return; // already active (cannot happen past the filter; never write it back)
+    // A blind index's guard is non-null here: movedValue refused a row without one.
+    const changed = await compareAndSwap(column, row.id, row.value, next, column.source ? (row.guard ?? undefined) : undefined);
     if (changed === 1) report.rewritten += 1;
+    else if (await leftNothingToMove(column, row.id, ring)) report.skipped += 1;
     else report.raced += 1;
   });
 }
 
+/** After a lost compare-and-swap: true when the row no longer holds anything to move (gone, its value
+ *  cleared, e.g. a decision clearing a matchIdx, or already rewritten on the active version), so it
+ *  counts as skipped rather than raced and does not keep the exit code at 3. */
+async function leftNothingToMove(column: HrCipherColumn, id: string, ring: HrKeyRing): Promise<boolean> {
+  const now = await currentValue(column, id);
+  return now === null || now.startsWith(`v${ring.active}:`);
+}
+
 async function verifyColumn(column: HrCipherColumn, report: HrRekeyColumnReport, ring: HrKeyRing, orgId: string, batchSize: number): Promise<void> {
-  const ops = hrCipherOps(column.kind);
-  await eachPage(column, batchSize, undefined, async ({ id, value }) => {
+  await eachPage(column, batchSize, undefined, async (row) => {
     try {
-      ops.check(value, { orgId, entity: column.aadEntity, id, field: column.aadField }, ring);
+      checkValue(column, row, ring, orgId);
       report.verified += 1;
     } catch (error) {
       report.verifyFailed += 1;
-      listFailure(report.verifyFailures, id, error);
+      listFailure(report.verifyFailures, row.id, error);
     }
   });
 }
@@ -326,14 +566,15 @@ const KEY_CHECK_SAMPLE = 5;
  * that failed (0 = this ring opens this column's data). Writes nothing.
  */
 async function keyCheckFailures(column: HrCipherColumn, ring: HrKeyRing, orgId: string): Promise<number> {
-  const ops = hrCipherOps(column.kind);
   const active = `v${ring.active}`;
   let sample = await page(column, "", KEY_CHECK_SAMPLE, { on: active });
   if (sample.length === 0) sample = await page(column, "", KEY_CHECK_SAMPLE, { notOn: active });
   let failures = 0;
-  for (const { id, value } of sample) {
+  for (const row of sample) {
     try {
-      ops.check(value, { orgId, entity: column.aadEntity, id, field: column.aadField }, ring);
+      // A blind index is checked through its source (header step 3); a ciphertext opens itself.
+      if (column.kind === "blindIndex") checkBlindIndexSource(column, row, orgId, ring);
+      else hrCipherOps(column.kind).check(row.value, { orgId, entity: column.aadEntity, id: row.id, field: column.aadField }, ring);
     } catch {
       failures += 1;
     }
@@ -371,9 +612,12 @@ async function countColumn(column: HrCipherColumn, ring: HrKeyRing): Promise<HrR
   }
   const active = `v${ring.active}`;
   const known = new Set(ring.versions().map((version) => `v${version}`));
+  // A blind index is never decrypted, only recomputed from its source, so an index on a removed (or
+  // unreadable) version is just one more to move: its source column, counted on its own, gates the run.
+  const gates = column.kind !== "blindIndex";
   for (const [label, n] of await countByVersion(column)) {
     report.byVersion[label] = n;
-    if (!known.has(label)) report.unknown += n;
+    if (gates && !known.has(label)) report.unknown += n;
     if (label !== active) report.toMove += n;
   }
   return report;
@@ -463,13 +707,13 @@ function failureLines(prefix: string, label: string, total: number, list: HrReke
 }
 
 function columnLine(report: HrRekeyReport, c: HrRekeyColumnReport): string {
-  const head = `${report.orgSlug} ${c.table}.${c.column}`;
+  const head = `${report.orgSlug} ${c.table}.${c.column}${c.kind === "blindIndex" ? " (blind index)" : ""}`;
   if (c.tableMissing) return `${head} (no such table or column yet; nothing to do)`;
   const versions = Object.keys(c.byVersion)
     .sort((a, b) => a.localeCompare(b))
     .map((label) => `${label}=${c.byVersion[label]}`);
   const parts = [head, ...(versions.length ? versions : ["empty"])];
-  if (report.apply) parts.push(`rewritten=${c.rewritten}`, `raced=${c.raced}`, `failed=${c.failed}`);
+  if (report.apply) parts.push(`rewritten=${c.rewritten}`, `raced=${c.raced}`, `skipped=${c.skipped}`, `failed=${c.failed}`);
   else parts.push(`to-move=${c.toMove}`);
   if (report.verify) parts.push(`verified=${c.verified}`, `verify-failed=${c.verifyFailed}`);
   return parts.join(" ");

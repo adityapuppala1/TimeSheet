@@ -10,6 +10,11 @@
  * never loses a notice for a row already flipped; the notice names the field and the person, never
  * a value. One row that cannot be flipped is logged and skipped by the sweep itself.
  *
+ * The same daily tick, per org, also forgets work-email swaps past both of their windows
+ * (forgetWorkEmailSwaps: email-swap.ts#forgetExpiredWorkEmailSwaps, spec 7 retention). It runs first
+ * and never throws, so it can neither stop nor be stopped by the expiry; it logs a count, never an
+ * address.
+ *
  * Outside any SLA_ENABLED gate on purpose: this is not an SLA feature. Mail goes through the normal
  * mail service, so a dev box sends real mail only when a request actually expired.
  */
@@ -17,6 +22,7 @@ import cron from "node-cron";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
 import { expireDueHrChangeRequests, notifyExpiredHrChanges } from "../services/hr-change/hr-change.service.js";
+import { forgetExpiredWorkEmailSwaps } from "../services/hr-profile/email-swap.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { errorCodeOf } from "../utils/error-code.js";
 
@@ -34,6 +40,18 @@ export async function runHrChangeExpiry(now: Date = new Date()): Promise<number>
   return count;
 }
 
+/** One org's work-email swap tidy. Never throws (a failure is logged by code only). Exported for tests and a manual run. */
+export async function forgetWorkEmailSwaps(now: Date = new Date()): Promise<number> {
+  try {
+    const cleared = await forgetExpiredWorkEmailSwaps(now);
+    if (cleared > 0) console.info(`[hr-change-expiry] ${requireTenantContext().orgSlug}: forgot ${cleared} past work-email change(s).`);
+    return cleared;
+  } catch (error) {
+    console.error(`[hr-change-expiry] forgetting past work-email changes failed: ${errorCodeOf(error)}`);
+    return 0;
+  }
+}
+
 export function startHrChangeExpiryWorker(): void {
   if (started) return;
   started = true;
@@ -41,6 +59,7 @@ export function startHrChangeExpiryWorker(): void {
     if (running) return;
     running = true;
     runOncePerTick("hr-change-expiry", "day", () => runForEveryOrg("hr-change-expiry", async () => {
+        await forgetWorkEmailSwaps();
         await runHrChangeExpiry();
       }))
       .catch((error) => console.error(`[hr-change-expiry] run failed: ${errorCodeOf(error)}`))

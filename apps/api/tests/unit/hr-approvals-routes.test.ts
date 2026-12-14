@@ -352,6 +352,7 @@ describe("/api/hr/approvals: what leaves", () => {
       ["approve", 409, "HR_REQUEST_BUSY", "Someone else is acting on this request. Try again."],
       ["approve", 409, "HR_BEFORE_CHANGED", "This value changed after the request was made. Reject it and ask again."],
       ["approve", 409, "HR_MAKER_INACTIVE", "The person who asked for this change is no longer active."],
+      ["approve", 409, "HR_FLAG_CHANGED", "This request needs another look: its bank account now matches another person's."],
       ["approve", 503, "HR_KEYS_MISSING", "HR encryption keys are not set on this server."],
       ["reject", 409, "HR_REQUEST_DECIDED", "This request was already decided."],
       ["reject", 403, "HR_FALLBACK_NOT_NEEDED", "Another HR admin can decide this."],

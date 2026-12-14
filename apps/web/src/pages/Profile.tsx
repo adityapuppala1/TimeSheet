@@ -16,6 +16,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
 import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router";
 import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density } from "@timesheet/shared";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -47,6 +48,7 @@ import { toast } from "../components/ui/toaster";
 import { authApi, fileUrl, type SessionRow } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { runInBackground } from "../lib/run-in-background";
+import { useHrmsStatus } from "../lib/use-hrms";
 
 /** `unknown` gets the laptop too: the parser refuses to guess, and a question-mark glyph would
  *  read as an error rather than as "we could not tell". */
@@ -98,6 +100,25 @@ function initialsFor(name?: string) {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
+}
+
+/** Links to My HR profile while People (HR) is live; nothing otherwise. */
+function HrProfileLinkCard() {
+  const status = useHrmsStatus();
+  if (!status?.enabled.core) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>HR profile</CardTitle>
+        <CardDescription>Your personal, contact, bank and ID details. Some changes need HR's approval.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Button asChild className="min-h-[44px]">
+          <Link to="/app/profile/hr">Open my HR profile</Link>
+        </Button>
+      </CardContent>
+    </Card>
+  );
 }
 
 export function Profile() {
@@ -536,6 +557,8 @@ export function Profile() {
         <AppearanceCard />
 
         <CalendarFeedCard />
+
+        <HrProfileLinkCard />
 
         <CelebrationsProfileCard />
 

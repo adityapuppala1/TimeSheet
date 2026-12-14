@@ -3,7 +3,8 @@
  *
  * What only the router can answer: who reaches which route. `requireAuth` is mocked with a mutable
  * role and permission list; the service is mocked so these tests are about the gates alone.
- *   GET /status   - any signed-in user (booleans for the nav; the storage quota only for hr:view)
+ *   GET /status   - any signed-in user (booleans for the nav; the storage quota and
+ *                   hasChangeRequests only for hr:view, plan 2 D6)
  *   GET /settings - hr:view
  *   PUT /settings - hr:config
  * Permission keys only: SUPER_ADMIN passes through its seeded hr:* grants, never its role name.
@@ -36,6 +37,9 @@ const VIEW = {
 const getHrmsStatusCached = vi.fn(async () => ({ ...STATUS }));
 const getHrmsSettings = vi.fn(async () => ({ ...VIEW }));
 const saveHrmsSettings = vi.fn(async (_actor: unknown, _body: unknown) => ({ ...VIEW }));
+/** The tenant's HrChangeRequest table, as far as /status asks: is there any row? */
+let changeRequestRows: Array<{ id: string }> = [];
+const findFirstChangeRequest = vi.fn(async (_args: unknown) => changeRequestRows[0] ?? null);
 
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
@@ -54,6 +58,10 @@ vi.mock("../../src/services/hrms-settings.service.js", () => ({
   getHrmsStatusCached: () => getHrmsStatusCached(),
   getHrmsSettings: () => getHrmsSettings(),
   saveHrmsSettings: (actor: unknown, body: unknown) => saveHrmsSettings(actor, body)
+}));
+
+vi.mock("../../src/config/prisma.js", () => ({
+  prisma: { hrChangeRequest: { findFirst: (args: unknown) => findFirstChangeRequest(args) } }
 }));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
@@ -86,6 +94,8 @@ beforeEach(() => {
   getHrmsStatusCached.mockClear();
   getHrmsSettings.mockClear();
   saveHrmsSettings.mockClear();
+  changeRequestRows = [];
+  findFirstChangeRequest.mockClear();
 });
 
 describe("/api/hr", () => {
@@ -111,7 +121,7 @@ describe("/api/hr", () => {
     expect(res.body.enabled).toEqual(STATUS.enabled);
     // Booleans only for someone without hr:view: the storage quota is HR's business.
     expect(res.body.documentStorageMb).toBe(0);
-    expect(Object.keys(res.body).sort()).toEqual(["documentStorageMb", "enabled", "entitled"]);
+    expect(Object.keys(res.body).sort()).toEqual(["documentStorageMb", "enabled", "entitled", "hasChangeRequests"]);
 
     as("HR", HR);
     expect((await request(app()).get("/api/hr/status")).body.documentStorageMb).toBe(2048);
@@ -120,6 +130,35 @@ describe("/api/hr", () => {
     // The quota follows the key, not the role name.
     as("SUPER_ADMIN", ADMIN);
     expect((await request(app()).get("/api/hr/status")).body.documentStorageMb).toBe(0);
+  });
+
+  it("/status carries hasChangeRequests for hr:view holders and false for everyone else", async () => {
+    changeRequestRows = [{ id: "r-1" }];
+    // Without hr:view: false, and the table is not even asked.
+    for (const [role, perms] of [
+      ["EMPLOYEE", EMPLOYEE_BASELINE],
+      ["ADMIN", ADMIN],
+      ["SUPER_ADMIN", ADMIN]
+    ] as const) {
+      as(role, perms);
+      expect((await request(app()).get("/api/hr/status")).body.hasChangeRequests, role).toBe(false);
+    }
+    expect(findFirstChangeRequest).not.toHaveBeenCalled();
+
+    as("HR", HR);
+    expect((await request(app()).get("/api/hr/status")).body.hasChangeRequests).toBe(true);
+    // Per caller, after the cache: the cached status is shared, the answer is not.
+    expect(getHrmsStatusCached).toHaveBeenCalled();
+    expect(findFirstChangeRequest).toHaveBeenCalledWith({ select: { id: true } });
+    changeRequestRows = [];
+    expect((await request(app()).get("/api/hr/status")).body.hasChangeRequests).toBe(false);
+    // Still true after a switch-off: HR must reach and close what is waiting (D6).
+    changeRequestRows = [{ id: "r-1" }];
+    getHrmsStatusCached.mockResolvedValueOnce({ ...STATUS, enabled: { ...STATUS.enabled, core: false } });
+    as("HR_ADMIN", HR_ADMIN);
+    const off = await request(app()).get("/api/hr/status");
+    expect(off.body.enabled.core).toBe(false);
+    expect(off.body.hasChangeRequests).toBe(true);
   });
 
   it("GET /api/hr/settings: 403 for an ADMIN without hr:view, 200 for HR (hr:view) and for SUPER_ADMIN", async () => {

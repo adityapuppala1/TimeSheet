@@ -21,6 +21,13 @@ export interface HrmsStatus {
   documentStorageMb: number;
 }
 
+/** /api/hr/status as served from phase 2 on (plan 2 D6). */
+export interface HrmsStatusView extends HrmsStatus {
+  /** The workspace holds any HrChangeRequest row, so the "HR approvals" link stays reachable after a
+   *  downgrade or a switch-off. false for a caller without hr:view. */
+  hasChangeRequests: boolean;
+}
+
 export type EmploymentTypeKey = "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERN";
 
 export interface HrmsSettingsView {
@@ -80,6 +87,19 @@ export const HR_CHANGE_KIND_LABELS: Record<HrChangeKind, string> = {
   FNF_SIGNOFF: "Full and final sign-off"
 };
 
+/** The fixed warnings a handler may put on a request for the checker (plan 2 D10). The row stores
+ *  the CODE, never free text, so a flag can't carry a name or a value; the web shows the label. */
+export const hrChangeFlags = ["SHARED_BANK_ACCOUNT"] as const;
+export type HrChangeFlag = (typeof hrChangeFlags)[number];
+
+export const HR_CHANGE_FLAG_LABELS: Record<HrChangeFlag, string> = {
+  SHARED_BANK_ACCOUNT: "This bank account is already on another person's profile."
+};
+
+export function isHrChangeFlag(value: unknown): value is HrChangeFlag {
+  return typeof value === "string" && (hrChangeFlags as readonly string[]).includes(value);
+}
+
 export interface HrPersonRef {
   id: string;
   name: string;
@@ -105,6 +125,9 @@ export interface HrChangeRequestView {
   /** Sent back on approve; the server refuses a mismatch (S2). */
   payloadHash: string;
   viaFallback: boolean;
+  /** A handler's fixed warning for the checker (plan 2 D10: a bank account already on another
+   *  person's record), as a code; the label is HR_CHANGE_FLAG_LABELS. Never names the other person. */
+  flag: HrChangeFlag | null;
   createdAt: string;
   decidedAt: string | null;
   expiresAt: string;

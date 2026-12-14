@@ -167,6 +167,21 @@ describe("decisions", () => {
     expect(expired.map((r) => r.id)).toEqual([id]);
     await run(() => svc.notifyExpiredHrChanges(expired));
     expect(gate.events.map((e) => [e.name, e.inTx, e.args[1]])).toEqual([["decided", false, "EXPIRED"]]);
+    // TEST_HANDLER has no subjectLink: the notice is called exactly as 1b did, with no link option.
+    expect(gate.events[0].args).toHaveLength(3);
+  });
+
+  it("the expiry notice carries the handler's subjectLink, like the decided notice (plan 2 D7)", async () => {
+    registry.resetHrChangeHandlersForTests();
+    registry.registerHrChangeHandler(makeTestHandler({ subjectLink: "/app/profile/hr" }));
+    const { id } = await create();
+    await vi.waitFor(() => expect(gate.events).toHaveLength(2));
+    gate.events = [];
+    world.hrChangeRequest.find((r) => r.id === id)!.expiresAt = new Date(Date.now() - 1000);
+    const expired = await run(() => svc.expireDueHrChangeRequests());
+    expect(expired).toEqual([expect.objectContaining({ id, kind: "PROFILE_SENSITIVE" })]);
+    await run(() => svc.notifyExpiredHrChanges(expired));
+    expect(gate.events.map((e) => e.args.slice(1))).toEqual([["EXPIRED", null, { link: "/app/profile/hr" }]]);
   });
 });
 

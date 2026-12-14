@@ -95,6 +95,9 @@ function escape(input: string | number | undefined | null): string {
 }
 
 const appUrl = (path = "") => `${tenantBaseUrl()}${path}`;
+/** An in-app path for an HR notice button: /app, then segments of letters, digits, "_" and "-"
+ *  (no query, no "..", no host). The same shape the HR change registry accepts for a subjectLink. */
+const HR_NOTICE_PATH = /^\/app(?:\/[A-Za-z0-9_-]+)*$/;
 
 /**
  * A numeric field that may arrive as a `{{placeholder}}`.
@@ -532,12 +535,15 @@ export const templates = {
     ),
 
   /** 7.6 HR notices (probation confirmed / extended / ending soon). The message is plain text from the service. */
-  hrNotice: (params: { name: string; subject: string; message: string }) =>
+  /** HRMS notices. `path` (plan 2 D7: a handler's subjectLink, or the approvals inbox) is where the
+   *  button opens; anything that is not a plain in-app path under /app falls back to /app, so the
+   *  button can never point off the workspace. */
+  hrNotice: (params: { name: string; subject: string; message: string; path?: string }) =>
     shell(
       { title: params.subject, preheader: params.message, accentColor: ACCENT },
       heading(`Hi ${escape(params.name.split(" ")[0])}`) +
         paragraph(escape(params.message)) +
-        paragraph(button("Open TimeSphere", appUrl("/app"), ACCENT))
+        paragraph(button("Open TimeSphere", appUrl(params.path && HR_NOTICE_PATH.test(params.path) ? params.path : "/app"), ACCENT))
     ),
 
   /** V17 A4: the punch-in reminder — sent only on a working day with no punch from ANY source yet. */

@@ -373,3 +373,36 @@ Revised build order (sub-phases):
 6 Offboarding (+ deactivateUser extraction, deactivation worker, closing the bypass routes).
 7 Payroll (extend the existing lock/export, provider profiles, reopen through a request, payroll checklist).
 8 Ship surfaces + full live role test + gates.
+
+## 7. Privacy and compliance additions (2026-12-14, user-approved). These extend the phases above
+
+Goal: support DPDP Act 2023 and GDPR duties (and the UIDAI Aadhaar masking rules) in the product. The software
+supports compliance; the workspace owner stays responsible for the legal side (retention periods, notices,
+grievance officer/DPO, breach reporting, cross-border transfer). HIPAA does not apply: employment records held
+by an employer are excluded from PHI. Medical documents are still sensitive personal data under GDPR/DPDP.
+
+Already in place (phases 1a-2): field encryption with key rotation; Aadhaar last 4 digits only; masked values in
+every view, list, log, audit row and email; audited, rate-limited, no-store reveal; least privilege (ADMIN sees
+no HR data); maker-checker with a subject notice; tenant-bound ciphertext.
+
+Added to the build order:
+- 3a: medical / health document types are restricted (hr:documents:sensitive), never shown in lists or search
+  previews, and excluded from AI features.
+- 3b: (1) an HR privacy notice per workspace (HR_ADMIN edits the text; versioned) that every employee
+  acknowledges, with acknowledgements stored and re-requested when the version changes; built on the policy
+  library acknowledgements. (2) a retention rule per document type (`retentionYearsAfterExit`, default 8,
+  marked "confirm with counsel" in the UI).
+- 6: (1) the retention clock starts at the exit date; (2) a daily worker lists records past retention for
+  HR_ADMIN review, then anonymises the HR profile (encrypted columns nulled, names replaced, blind indexes
+  removed) and purges documents through the DOCUMENT_PURGE request (maker-checker), keeping a minimal audit
+  stub with no PII. TODO (phase 6): the anonymiser must also null `EmployeeProfile.previousWorkEmail` and
+  `workEmailChangedAt` (phase 2 clears them only once the 30-day notice window and the 72-hour bank cooling are
+  over, lazily on read and in the daily hr-change expiry sweep); (3) "Download my data": an employee (and HR on their behalf, audited) exports their own HR
+  record as JSON + PDF, with sensitive values masked unless the requester passes a fresh reveal check.
+- 8: (1) a PII access report for HR_ADMIN (who revealed or exported whose data, when, from where; filterable,
+  CSV export, itself audited); (2) docs/PRIVACY_AND_COMPLIANCE.md for the owner and their counsel: what the
+  app does per DPDP/GDPR duty, what the organisation must do, and the unverified retention defaults.
+  - PRIVACY_AND_COMPLIANCE.md must flag bloodGroup as health data shown to hr:view holders; the owner and counsel
+    decide whether to restrict it.
+- Every phase: no PII in logs, AI prompts, analytics or error messages; new personal fields go through the
+  masking rules and the TENANT_CLIENT_OMIT list when sensitive.

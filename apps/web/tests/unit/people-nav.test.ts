@@ -11,10 +11,21 @@ const as = (role: string, permissions: string[]) => ({ role, permissions });
 const HR = as("HR", ["hr:view", "hr:manage"]);
 const HR_ADMIN = as("HR_ADMIN", ["hr:view", "hr:config", "hr:manage"]);
 const ADMIN = as("ADMIN", ["users:manage", "reports:view"]);
-const vis = (item: NavItem, user: ReturnType<typeof as>, hrms: { entitled: boolean; enabled: boolean }) =>
+const vis = (item: NavItem, user: ReturnType<typeof as>, hrms: { entitled: boolean; enabled: boolean; hasChangeRequests?: boolean }) =>
   isVisible(item, user, undefined, false, false, false, hrms);
 
 describe("People nav", () => {
+  it("HR approvals shows when core is on, or when hasChangeRequests is true with core off; hidden for a super admin of a workspace with neither (Review Focus 5)", () => {
+    const item = find("HR approvals");
+    expect(vis(item, HR, { entitled: true, enabled: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(true);
+    expect(vis(item, HR, { entitled: false, enabled: false, hasChangeRequests: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: false, hasChangeRequests: false })).toBe(false);
+    expect(vis(item, HR, { entitled: false, enabled: false })).toBe(false);
+    expect(vis(item, ADMIN, { entitled: false, enabled: false, hasChangeRequests: true })).toBe(false);
+    expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
+  });
+
   it("the four People entries sit in a People section rendered after Team", () => {
     expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR templates", "HR settings"]);
     expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/templates", "/app/people/settings"]);

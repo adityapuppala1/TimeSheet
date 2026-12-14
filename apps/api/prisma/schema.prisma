@@ -6380,6 +6380,13 @@ model HrChangeRequest {
   decisionNote  String?        @db.VarChar(500)
   /// A super admin decided it because no other hr:approve holder existed (S2).
   viaFallback   Boolean        @default(false)
+  /// A handler's fixed warning for the checker (plan 2 D10: the bank account is on another person's
+  /// HR record). Never names who.
+  flag          String?        @db.VarChar(160)
+  /// A handler's keyed blind index of the requested value (plan 2 D10: the bank account), set only
+  /// while PENDING and cleared with pendingKey, so two people's pending requests for the same account
+  /// flag each other. Never plaintext, never served (TENANT_CLIENT_OMIT). Re-keyed by hr:rekey (Task 6).
+  matchIdx      String?        @db.VarChar(80)
   /// "<kind>:<subjectUserId>:<field>" while PENDING, NULL after any decision (S7): one pending
   /// request per (kind, subject, field), enforced by the unique key. When that text would exceed
   /// 191 characters it is stored as "sha256:<hex of the same text>" instead
@@ -6397,6 +6404,47 @@ model HrChangeRequest {
   @@index([subjectUserId, status])
   /// "My requests".
   @@index([makerId, status])
+  /// D10: another person's pending request for the same value (plan 2).
+  @@index([matchIdx])
+}
+
+/// HR profile, 1:1 with User (spec 3.4; plan 2 D1). No FK (1b D6). *Enc: hr-crypto, AAD entity "EmployeeProfile", id = userId.
+/// PAN, UAN and the account number are encrypted; their *Last4 copies are what every view masks with, so
+/// a list never decrypts. legalName, aadhaarLast4 and the bank details are stored plain but treated as
+/// sensitive: they and every *Enc/*Idx column are in TENANT_CLIENT_OMIT (config/prisma.ts). A full
+/// Aadhaar number is never stored, only its last 4 digits. dateOfBirth stays on User (C9).
+/// Every write locks the subject's User row FOR UPDATE first, then upserts (plan 2 D12).
+model EmployeeProfile {
+  userId             String    @id @db.VarChar(191)
+  personalEmail      String?   @db.VarChar(254)
+  currentAddress     Json?
+  permanentAddress   Json?
+  emergencyContacts  Json?
+  bloodGroup         String?   @db.VarChar(3)
+  maritalStatus      String?   @db.VarChar(16)
+  nationality        String?   @db.VarChar(60)
+  noticePeriodDays   Int?
+  legalName          String?   @db.VarChar(120)
+  panEnc             String?   @db.Text
+  panLast4           String?   @db.VarChar(4)
+  aadhaarLast4       String?   @db.Char(4)
+  uanEnc             String?   @db.Text
+  uanLast4           String?   @db.VarChar(4)
+  bankAccountEnc     String?   @db.Text
+  bankAccountLast4   String?   @db.VarChar(4)
+  /// hrBlindIndex("bankAccount", digits, orgId): finds the same account on another person (D10).
+  bankAccountIdx     String?   @db.VarChar(80)
+  bankIfsc           String?   @db.VarChar(11)
+  bankName           String?   @db.VarChar(120)
+  accountHolderName  String?   @db.VarChar(120)
+  /// S1: the work email before the last change, and when it changed (bank cooling, dual notices).
+  previousWorkEmail  String?   @db.VarChar(191)
+  workEmailChangedAt DateTime?
+  updatedById        String?   @db.VarChar(191)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([bankAccountIdx])
 }
 
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring

@@ -23,6 +23,11 @@ const NAME = "20261214120000_hrms_change_requests";
 const PRISMA_DIR = path.resolve(fileURLToPath(new URL("../../prisma", import.meta.url)));
 const MIGRATIONS_DIR = path.join(PRISMA_DIR, "migrations");
 
+/** Model fields and indexes a later migration adds with its own guarded DDL (and pins in its own
+ *  test): `flag`, `matchIdx` and the matchIdx index by 20261214130000_hrms_employee_profile (plan 2 D10). */
+const ADDED_LATER = new Set(["flag", "matchIdx"]);
+const INDEXES_ADDED_LATER = new Set(["matchIdx"]);
+
 /** Lower-cased, `--` comments stripped (they describe the very SQL being matched). Read lazily so a
  *  missing file fails these tests by name rather than the whole suite at collection. */
 const code = () =>
@@ -90,7 +95,8 @@ describe(`tenant migration ${NAME}`, () => {
       .map((line) => {
         const [name, type] = line.split(/\s+/);
         return { name, optional: type.endsWith("?") };
-      });
+      })
+      .filter((field) => !ADDED_LATER.has(field.name));
     expect(fields.map((f) => f.name)).toContain("pendingKey");
     const columns = [...body.matchAll(/^\s*`(\w+)`\s+([^\n]*?),?$/gm)].map((m) => ({ name: m[1], rest: m[2] }));
     expect(columns.map((c) => c.name).sort()).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
@@ -111,9 +117,9 @@ describe(`tenant migration ${NAME}`, () => {
     expect(body).toMatch(/unique index `hrchangerequest_pendingkey_key`\(`pendingkey`\)/);
     expect(prismaBlock("model", "HrChangeRequest")).toMatch(/pendingKey\s+String\?\s+@unique/);
 
-    const indexes = [...prismaBlock("model", "HrChangeRequest").matchAll(/@@index\(\[([^\]]+)\]\)/g)].map((m) =>
-      m[1].split(",").map((s) => s.trim())
-    );
+    const indexes = [...prismaBlock("model", "HrChangeRequest").matchAll(/@@index\(\[([^\]]+)\]\)/g)]
+      .map((m) => m[1].split(",").map((s) => s.trim()))
+      .filter((cols) => !INDEXES_ADDED_LATER.has(cols.join(",")));
     // The queries Tasks 4-7 run: the expiry sweep and pending counts, the inbox by status in creation
     // order, everything about one person (the S1 work-email guard), and "my requests".
     expect(indexes).toEqual([

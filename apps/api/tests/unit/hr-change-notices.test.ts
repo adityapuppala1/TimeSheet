@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   inApp: [] as Array<Record<string, any>>,
   mails: [] as Array<Record<string, any>>,
   users: {} as Record<string, Record<string, any>>,
+  profiles: {} as Record<string, { previousWorkEmail: string | null; workEmailChangedAt: Date | null }>,
   failMail: false,
   overrides: {} as Record<string, { subject: string; bodyHtml: string; enabled: boolean }>,
   scheduled: [] as Array<{ expression: string; fn: () => unknown }>,
@@ -24,7 +25,19 @@ vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     user: {
       findMany: vi.fn(async ({ where }: any) => (where.id.in as string[]).map((id) => state.users[id]).filter(Boolean)),
-      findUnique: vi.fn(async ({ where }: any) => state.users[where.id] ?? null)
+      findUnique: vi.fn(async ({ where }: any) => state.users[where.id] ?? null),
+      // subjectNoticeAddresses: does another live account hold the previous address? (none here)
+      count: vi.fn(async () => 0)
+    },
+    employeeProfile: {
+      findUnique: vi.fn(async ({ where }: any) => state.profiles[where.userId] ?? null),
+      // The lazy forget of a swap past both windows (email-swap.ts).
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const row = state.profiles[where.userId];
+        if (!row?.workEmailChangedAt || row.workEmailChangedAt > where.workEmailChangedAt.lte) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      })
     },
     emailTemplate: { findUnique: vi.fn(async ({ where }: any) => state.overrides[where.key] ?? null) }
   }
@@ -118,6 +131,7 @@ beforeEach(() => {
   sweep.failOn = null;
   sweep.failAfterBatch = null;
   state.overrides = {};
+  state.profiles = {};
   state.users = {
     subject: { id: "subject", name: "Sam Subject", email: "sam@acme.test", status: "ACTIVE", deletedAt: null },
     maker: { id: "maker", name: "Mira Maker", email: "mira@acme.test", status: "ACTIVE", deletedAt: null },
@@ -147,6 +161,8 @@ describe("noticeChangeRequested", () => {
     });
     expect(state.inApp[0].email.templateKey).toBe("hr.change_requested");
     expect(state.inApp[0].email.vars.name).toBe("Chen Checker");
+    // The email button opens the approvals inbox, not the app home.
+    expect(state.inApp[0].email.fallback.html).toMatch(/href="[^"]*\/app\/people\/approvals"/);
   });
 
   it("a failed send for one checker is logged and does not stop the next or throw", async () => {
@@ -212,6 +228,90 @@ describe("noticeSubject", () => {
   });
 });
 
+describe("noticeSubject: the work-email swap (plan 2 D8, Review Focus 2)", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  it("the subject notice goes to the old and the new work email within 30 days, each without BCC", async () => {
+    state.profiles.subject = { previousWorkEmail: "sam.old@acme.test", workEmailChangedAt: new Date(Date.now() - 5 * DAY_MS) };
+    await notices.noticeSubject(REQ, "applied", "Chen Checker");
+    // One in-app row (the account), one email per address, each sent on its own and never BCC'd.
+    expect(state.inApp).toHaveLength(1);
+    expect(state.mails.map((m) => m.to)).toEqual(["sam@acme.test", "sam.old@acme.test"]);
+    for (const m of state.mails) {
+      expect(m).toMatchObject({ subject: "Your Bank account number was changed", template: "hr.change_notice", skipBcc: true });
+      expect(m.bcc).toBeUndefined();
+    }
+    expect(state.mails[0].html).toBe(state.mails[1].html);
+  });
+
+  it("after 30 days, or when the previous address is the current one in another case, only the current address", async () => {
+    state.profiles.subject = { previousWorkEmail: "sam.old@acme.test", workEmailChangedAt: new Date(Date.now() - 31 * DAY_MS) };
+    await notices.noticeSubject(REQ, "requested");
+    expect(state.mails.map((m) => m.to)).toEqual(["sam@acme.test"]);
+    state.mails = [];
+    state.profiles.subject = { previousWorkEmail: "SAM@acme.test", workEmailChangedAt: new Date(Date.now() - DAY_MS) };
+    await notices.noticeSubject(REQ, "requested");
+    expect(state.mails.map((m) => m.to)).toEqual(["sam@acme.test"]);
+  });
+
+  it("a failed send to one address still sends to the other and never throws", async () => {
+    state.profiles.subject = { previousWorkEmail: "sam.old@acme.test", workEmailChangedAt: new Date(Date.now() - DAY_MS) };
+    const { sendMail } = await import("../../src/services/mail.service.js");
+    vi.mocked(sendMail).mockRejectedValueOnce(new Error("smtp down for sam@acme.test"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(notices.noticeSubject(REQ, "requested")).resolves.toBeUndefined();
+    expect(state.mails.map((m) => m.to)).toEqual(["sam.old@acme.test"]);
+    // Logged by request id and error code only: never the address in the error message.
+    expect(err.mock.calls.join(" ")).toContain("req-1");
+    expect(err.mock.calls.join(" ")).not.toContain("sam@acme.test");
+    err.mockRestore();
+  });
+});
+
+describe("subjectLink (plan 2 D7)", () => {
+  it("a handler's subjectLink is the in-app link and the email button; with none, no link (1b behaviour)", async () => {
+    await notices.noticeSubject(REQ, "applied", "Chen Checker", { link: "/app/profile/hr" });
+    expect(state.inApp[0].link).toBe("/app/profile/hr");
+    expect(state.mails[0].html).toMatch(/href="[^"]*\/app\/profile\/hr"/);
+
+    state.inApp = [];
+    state.mails = [];
+    await notices.noticeSubject(REQ, "applied", "Chen Checker");
+    expect(state.inApp[0]).not.toHaveProperty("link");
+    expect(state.mails[0].html).toMatch(/href="[^"]*\/app"/);
+    expect(state.mails[0].html).not.toContain("/app/profile/hr");
+  });
+
+  it("the maker's decided notice links to the subjectLink when the maker is the subject, else to the approvals inbox", async () => {
+    const selfMade = { ...REQ, makerId: "subject", makerName: "Sam Subject" };
+    await notices.noticeChangeDecided(selfMade, "APPROVED", "Chen Checker", { link: "/app/profile/hr" });
+    expect(state.inApp[0].link).toBe("/app/profile/hr");
+    expect(state.inApp[0].email.fallback.html).toMatch(/href="[^"]*\/app\/profile\/hr"/);
+    // Canonical ids compare case-insensitively (B1): the same person whatever the case.
+    await notices.noticeChangeDecided({ ...selfMade, makerId: "SUBJECT" }, "REJECTED", "Chen Checker", { link: "/app/profile/hr" });
+    expect(state.inApp[1].link).toBe("/app/profile/hr");
+    // HR asked on someone's behalf: HR's own inbox, even with a subjectLink.
+    await notices.noticeChangeDecided(REQ, "APPROVED", "Chen Checker", { link: "/app/profile/hr" });
+    expect(state.inApp[2].link).toBe("/app/people/approvals?id=req-1");
+    // An employee's own EXPIRED request links to the subjectLink too: they cannot open the inbox.
+    await notices.noticeChangeDecided(selfMade, "EXPIRED", null, { link: "/app/profile/hr" });
+    expect(state.inApp[3].link).toBe("/app/profile/hr");
+    // No subjectLink at all (1b): the inbox, even for a self-made request.
+    await notices.noticeChangeDecided(selfMade, "REJECTED", "Chen Checker");
+    expect(state.inApp[4].link).toBe("/app/people/approvals?id=req-1");
+  });
+
+  it("hrNotice only ever links inside /app: a path that is not a plain /app path falls back to /app", async () => {
+    const { templates } = await import("../../src/services/mail-templates.js");
+    const html = (path?: string) => templates.hrNotice({ name: "Sam", subject: "s", message: "m", path });
+    expect(html("/app/profile/hr")).toMatch(/href="[^"]*\/app\/profile\/hr"/);
+    for (const bad of ["https://evil.test/app", "/app/../admin", '/app/x" onclick="y', "//evil.test", "/apples"]) {
+      expect(html(bad), bad).toMatch(/href="[^"]*\/app"/);
+      expect(html(bad), bad).not.toContain("evil");
+    }
+  });
+});
+
 describe("noticeChangeDecided", () => {
   it("tells the maker on approve, reject and expiry, with the fixed copy", async () => {
     await notices.noticeChangeDecided(REQ, "APPROVED", "Chen Checker");
@@ -223,6 +323,7 @@ describe("noticeChangeDecided", () => {
       ["maker", "hr.change_decided", "Your HR change has expired", "Bank account number for Sam Subject: nobody decided it within 14 days."]
     ]);
     expect(state.inApp[0].link).toBe("/app/people/approvals?id=req-1");
+    expect(state.inApp[0].email.fallback.html).toMatch(/href="[^"]*\/app\/people\/approvals"/);
   });
 });
 

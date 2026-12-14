@@ -25,33 +25,31 @@
  *   - Route ids must look like a UUID (else the same 404 as "no such request"); they are passed as
  *     typed, and the service canonicalises them against the database (B1).
  *   - Every response is Cache-Control: no-store (masked values and reasons are HR-confidential).
- *     Reveal is a POST because it writes an audit row, and is rate limited per user per workspace.
+ *     Reveal is a POST because it writes an audit row, and is rate limited per user per workspace
+ *     by the ONE reveal allowance it shares with the profile reveals (middleware/hr-reveal-rate-limit.ts).
  *   - AppErrors (and 422s) pass through with their status, code and message. Anything else becomes
  *     a generic 500 HR_INTERNAL, logged by error code only: a driver's message can quote a value.
  */
-import { Router, type ErrorRequestHandler, type Request, type RequestHandler } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { ZodError, z } from "zod";
+import { Router, type Request, type RequestHandler } from "express";
+import { z } from "zod";
 import { hrApprovalScopes, permissions } from "@timesheet/shared";
-import { tenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import {
   approveHrChangeRequest,
   cancelHrChangeRequest,
   getHrChangeRequestView,
-  isHrLockContention,
   listHrChangeRequests,
   rejectHrChangeRequest,
   revealHrChangeRequest
 } from "../services/hr-change/hr-change.service.js";
 import type { HrActor } from "../services/hr-change/registry.js";
-import { errorCodeOf } from "../utils/error-code.js";
-import { redactUrlForLog } from "../utils/log-redact.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
+import { hrRevealRateLimit } from "../middleware/hr-reveal-rate-limit.js";
+import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 
-/** Reveals one person may make per minute. Enough to review a batch; a script walking every
- *  request trips it, and each reveal it did make is already in the audit log. */
-export const HR_REVEALS_PER_MINUTE = 30;
+/** Re-exported: the limiter, and its allowance, live in middleware/hr-reveal-rate-limit.ts (one
+ *  bucket shared with the profile reveals, plan 2 Task 5). */
+export { HR_REVEALS_PER_MINUTE } from "../middleware/hr-reveal-rate-limit.js";
 
 const NOTE_MIN = 3;
 const NOTE_MAX = 500;
@@ -102,22 +100,6 @@ const signedIn: RequestHandler = (req, _res, next) => {
   next(req.user ? undefined : new AppError(401, "Authentication required"));
 };
 
-const revealRateLimit = rateLimit({
-  windowMs: 60_000,
-  limit: HR_REVEALS_PER_MINUTE,
-  standardHeaders: true,
-  // Per user per workspace (the tenant resolved for this request), never per IP: an office behind
-  // one NAT must not share one allowance. The IP bucket is only for a request with no user, which
-  // the gates above make unreachable.
-  keyGenerator: (req: Request) => {
-    const org = tenantContext.getStore()?.orgId ?? "-";
-    return req.user ? `hr-reveal:${org}:${req.user.id}` : `hr-reveal:${org}:ip:${ipKeyGenerator(req.ip ?? "unknown", 64)}`;
-  },
-  handler: (_req, _res, next) => {
-    next(new AppError(429, "Too many values viewed in a minute. Wait a moment and try again.", { code: "HR_REVEAL_RATE_LIMITED" }));
-  }
-});
-
 export const hrApprovalsRouter = Router();
 hrApprovalsRouter.use(noStore, signedIn);
 
@@ -134,7 +116,7 @@ hrApprovalsRouter.get("/:id", requireHrAccess(permissions.HR_VIEW), async (req, 
   res.json(await getHrChangeRequestView(actorOf(req), idOf(req)));
 });
 
-hrApprovalsRouter.post("/:id/reveal", requireHrAccess(permissions.HR_SENSITIVE_VIEW), revealRateLimit, async (req, res) => {
+hrApprovalsRouter.post("/:id/reveal", requireHrAccess(permissions.HR_SENSITIVE_VIEW), hrRevealRateLimit, async (req, res) => {
   revealBody.parse(bodyOf(req));
   res.json(await revealHrChangeRequest(actorOf(req), idOf(req)));
 });
@@ -155,16 +137,6 @@ hrApprovalsRouter.post("/:id/cancel", async (req, res) => {
   res.json(await cancelHrChangeRequest(actorOf(req), idOf(req), body));
 });
 
-/** AppErrors and validation failures go on to the app's errorHandler as they are. Lock contention
- *  that escaped a service (a read lost to a deadlock or a lock wait) is 409 HR_REQUEST_BUSY: nothing
- *  was written and trying again is safe. Anything else is an unexpected fault: logged by code only
- *  (never the message), answered with a generic 500. */
-const hrApprovalsErrors: ErrorRequestHandler = (error, req, _res, next) => {
-  if (error instanceof AppError || error instanceof ZodError) return next(error);
-  if (isHrLockContention(error)) {
-    return next(new AppError(409, "Someone else is acting on this request. Try again.", { code: "HR_REQUEST_BUSY" }));
-  }
-  console.error(`[hr-approvals] ${req.method} ${redactUrlForLog(req.originalUrl)} failed: ${errorCodeOf(error)}`);
-  next(new AppError(500, "Something went wrong with this HR request. Try again.", { code: "HR_INTERNAL" }));
-};
-hrApprovalsRouter.use(hrApprovalsErrors);
+// AppErrors and 422s pass through; escaped lock contention is 409 HR_REQUEST_BUSY; anything else a
+// generic 500 logged by code only (middleware/hr-route-errors.ts).
+hrApprovalsRouter.use(hrRouteErrors("hr-approvals"));

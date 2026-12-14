@@ -56,7 +56,7 @@ export const HR_EMPTY_TEXT: Record<HrApprovalScope, string> = {
 };
 
 /** The request changed under the person (decided, expired, edited, gone): show the message and reload the list. */
-export const HR_APPROVAL_ERROR_REFRESH = new Set(["HR_REQUEST_DECIDED", "HR_REQUEST_EXPIRED", "HR_PAYLOAD_CHANGED", "HR_BEFORE_CHANGED", "HR_REQUEST_NOT_FOUND"]);
+export const HR_APPROVAL_ERROR_REFRESH = new Set(["HR_REQUEST_DECIDED", "HR_REQUEST_EXPIRED", "HR_PAYLOAD_CHANGED", "HR_BEFORE_CHANGED", "HR_REQUEST_NOT_FOUND", "HR_FLAG_CHANGED"]);
 
 export function approvalErrorCode(error: unknown): string | null {
   const code = (error as { response?: { data?: { code?: unknown } } })?.response?.data?.code;

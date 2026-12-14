@@ -121,13 +121,15 @@ export interface NavItem {
   celebrations?: boolean;
   /** People (HR): "enabled" = core entitled AND switched on; "entitled" = core in the plan (so HR
    *  settings can switch it on). Always combined with the item's hr:* permission. */
-  hrms?: "enabled" | "entitled";
+  hrms?: "enabled" | "entitled" | "inbox";
 }
 
 /** What /api/hr/status says about core. The default (both false) hides every People entry. */
 export interface HrmsNavState {
   entitled: boolean;
   enabled: boolean;
+  /** The workspace holds any HR change request, so the inbox stays reachable after a switch-off. Default false. */
+  hasChangeRequests?: boolean;
 }
 
 /** Exported so the product tour builds its itinerary from the SAME list and the SAME visibility
@@ -200,7 +202,7 @@ export const nav: NavItem[] = [
   // on) because Workspace settings is SUPER_ADMIN-only, so an HR_ADMIN has nowhere else to switch
   // HRMS on. The labels avoid a second bare "Approvals" link next to the timesheet one.
   { to: "/app/people", label: "People directory", icon: Contact, end: true, permission: permissions.HR_VIEW, section: "People", hrms: "enabled" },
-  { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "enabled" },
+  { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "inbox" },
   { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "enabled" },
   { to: "/app/people/settings", label: "HR settings", icon: SlidersHorizontal, permission: permissions.HR_CONFIG, section: "People", hrms: "entitled" },
 
@@ -237,6 +239,7 @@ export const nav: NavItem[] = [
 /** An HR nav item needs the plan ("entitled") and, for most, the module switched on ("enabled"). */
 function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
   if (item.hrms === "enabled") return !(hrms.entitled && hrms.enabled);
+  if (item.hrms === "inbox") return !((hrms.entitled && hrms.enabled) || hrms.hasChangeRequests === true);
   if (item.hrms === "entitled") return !hrms.entitled;
   return false;
 }
@@ -266,7 +269,7 @@ export function isVisible(
 /** People (HR) core, from /api/hr/status (any signed-in user may read it; it carries booleans only). */
 function useHrmsNav(): HrmsNavState {
   const status = useHrmsStatus();
-  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false };
+  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */

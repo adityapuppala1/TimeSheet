@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HrChangeRequestView } from "@timesheet/shared";
+import { HR_CHANGE_FLAG_LABELS, type HrChangeRequestView } from "@timesheet/shared";
+import { MemoryRouter } from "react-router";
 import { HrApprovalCard } from "../../src/components/people/HrApprovalCard";
 
 const post = vi.fn();
@@ -34,6 +35,7 @@ const request = (over: Partial<HrChangeRequestView> = {}): HrChangeRequestView =
   afterMasked: "****2222",
   payloadHash: "h".repeat(64),
   viaFallback: false,
+  flag: null,
   createdAt: "2026-12-01T10:00:00Z",
   decidedAt: null,
   expiresAt: "2026-12-30T10:00:00Z",
@@ -53,7 +55,7 @@ function mount(req: HrChangeRequestView, held: string[], handlers: Handlers = {}
   document.body.appendChild(host);
   root = createRoot(host);
   const node = (r: HrChangeRequestView, h: string[]): ReactElement =>
-    createElement(QueryClientProvider, { client: qc }, createElement("ul", null, createElement(HrApprovalCard, { request: r, held: h, busy: false, onApprove: async () => undefined, onReject: async () => undefined, onCancel: async () => undefined, onRevealError: () => undefined, ...handlers })));
+    createElement(MemoryRouter, null, createElement(QueryClientProvider, { client: qc }, createElement("ul", null, createElement(HrApprovalCard, { request: r, held: h, busy: false, onApprove: async () => undefined, onReject: async () => undefined, onCancel: async () => undefined, onRevealError: () => undefined, ...handlers }))));
   act(() => root!.render(node(req, held)));
   return { qc, rerender: (r: HrChangeRequestView) => act(() => root!.render(node(r, held))) };
 }
@@ -181,5 +183,22 @@ describe("HrApprovalCard cancel", () => {
     await confirmWith("Cancel request");
     expect(onCancel).toHaveBeenCalledTimes(2);
     expect(onCancel).toHaveBeenLastCalledWith(undefined);
+  });
+});
+
+describe("the request flag", () => {
+  it("shows HR_CHANGE_FLAG_LABELS[flag] when set and nothing when null", () => {
+    mount(request({ flag: "SHARED_BANK_ACCOUNT" }), []);
+    expect(document.body.textContent).toContain(HR_CHANGE_FLAG_LABELS.SHARED_BANK_ACCOUNT);
+    expect(document.body.textContent).not.toContain("SHARED_BANK_ACCOUNT");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    mount(request({ flag: null }), []);
+    expect(document.body.textContent).not.toContain("already on another person");
+  });
+
+  it("links the subject's name to their person page", () => {
+    mount(request(), []);
+    expect(document.querySelector("a[href='/app/people/u1']")?.textContent).toBe("Ana Subject");
   });
 });

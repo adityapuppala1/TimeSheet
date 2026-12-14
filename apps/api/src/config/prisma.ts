@@ -149,10 +149,26 @@ async function evictLeastRecentlyUsed() {
  *   - 7.6: gender is private the same way (admins with USERS_MANAGE and leave eligibility only).
  *   - HRMS phase 1b: an HR change request's sealed payload and before value (S3, D5). Only the decision
  *     and reveal paths ask for them; lists, views and audits work from the masked columns.
+ *   - HRMS phase 2: an HR profile's ciphertexts (PAN, UAN, bank account), the bank blind index, the
+ *     plain-but-sensitive fields (legal name, Aadhaar last 4, IFSC, bank name, account holder) and the
+ *     previous work email (plan 2 D1). Only the profile service, which names them, reads them. And
+ *     an HR change request's matchIdx (plan 2 D10), the blind index of the requested bank account.
  */
 export const TENANT_CLIENT_OMIT = {
   user: { dateOfBirth: true, gender: true },
-  hrChangeRequest: { payloadEnc: true, beforeEnc: true }
+  hrChangeRequest: { payloadEnc: true, beforeEnc: true, matchIdx: true },
+  employeeProfile: {
+    panEnc: true,
+    uanEnc: true,
+    bankAccountEnc: true,
+    bankAccountIdx: true,
+    legalName: true,
+    aadhaarLast4: true,
+    bankIfsc: true,
+    bankName: true,
+    accountHolderName: true,
+    previousWorkEmail: true
+  }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**

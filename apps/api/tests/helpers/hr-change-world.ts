@@ -3,7 +3,8 @@
  * leave-world.ts: just enough of Prisma's surface for hr-change.service.ts to run UNMODIFIED.
  *
  * Tables: hrChangeRequest, user + userRole, role + rolePermission + permission, hrmsSettings,
- * auditLog, notification. Relation filters and nested selects go through RELATIONS below
+ * auditLog, notification, employeeProfile (phase 2; primary key userId, updatedAt kept by the
+ * world the way @updatedAt does, Prisma.DbNull stored as null). Relation filters and nested selects go through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
  *
  * The properties the concurrency and rollback tests lean on:
@@ -16,6 +17,7 @@
  * this client, and requireTenantContext() answers the org id the test chose.
  */
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 
 type Row = Record<string, any>;
 
@@ -29,6 +31,7 @@ export interface HrChangeWorld {
   hrmsSettings: Row[];
   auditLog: Row[];
   notification: Row[];
+  employeeProfile: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -58,21 +61,83 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrChangeRequest: ["pendingKey"],
   role: ["name"],
   permission: ["key"],
-  userRole: ["userId+roleId"]
+  userRole: ["userId+roleId"],
+  employeeProfile: ["userId"]
 };
+
+/** Tables whose primary key is not `id`: a created row gets no generated id. */
+const PRIMARY_KEY: Partial<Record<Table, string>> = { employeeProfile: "userId" };
+
+/** Tables with an @updatedAt column, which Prisma sets on every create and update. */
+const UPDATED_AT: ReadonlySet<Table> = new Set<Table>(["employeeProfile"]);
+
+/** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
+function stored(data: Row): Row {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(data)) out[k] = v === Prisma.DbNull || v === Prisma.JsonNull ? null : structuredClone(v);
+  return out;
+}
+
+function stamp(table: Table, row: Row): Row {
+  if (UPDATED_AT.has(table)) row.updatedAt = new Date();
+  return row;
+}
+
+function newRow(table: Table, data: Row): Row {
+  const pk = PRIMARY_KEY[table];
+  const base: Row = pk ? { createdAt: new Date() } : { id: data.id ?? randomUUID(), createdAt: new Date() };
+  return stamp(table, { ...base, ...DEFAULTS[table]?.(), ...stored(data) });
+}
 
 /** Column defaults the database fills in, so a created row reads back the way Prisma returns it. */
 /** The tenant client's global omit (config/prisma.ts#TENANT_CLIENT_OMIT): these columns come back
  *  only when a `select` names them, so a path that forgets to ask for a sealed column fails here as
  *  it would in production (N3). */
 const OMIT: Partial<Record<Table, string[]>> = {
-  hrChangeRequest: ["payloadEnc", "beforeEnc"],
-  user: ["dateOfBirth", "gender"]
+  hrChangeRequest: ["payloadEnc", "beforeEnc", "matchIdx"],
+  user: ["dateOfBirth", "gender"],
+  employeeProfile: [
+    "panEnc",
+    "uanEnc",
+    "bankAccountEnc",
+    "bankAccountIdx",
+    "legalName",
+    "aadhaarLast4",
+    "bankIfsc",
+    "bankName",
+    "accountHolderName",
+    "previousWorkEmail"
+  ]
 };
 
 const DEFAULTS: Partial<Record<Table, () => Row>> = {
-  hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, pendingKey: null, decidedAt: null }),
-  auditLog: () => ({ actorId: null, entityId: null, metadata: null, actorType: "USER", actorLabel: null, ipAddress: null })
+  hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, flag: null, matchIdx: null, pendingKey: null, decidedAt: null }),
+  auditLog: () => ({ actorId: null, entityId: null, metadata: null, actorType: "USER", actorLabel: null, ipAddress: null }),
+  employeeProfile: () => ({
+    personalEmail: null,
+    currentAddress: null,
+    permanentAddress: null,
+    emergencyContacts: null,
+    bloodGroup: null,
+    maritalStatus: null,
+    nationality: null,
+    noticePeriodDays: null,
+    legalName: null,
+    panEnc: null,
+    panLast4: null,
+    aadhaarLast4: null,
+    uanEnc: null,
+    uanLast4: null,
+    bankAccountEnc: null,
+    bankAccountLast4: null,
+    bankAccountIdx: null,
+    bankIfsc: null,
+    bankName: null,
+    accountHolderName: null,
+    previousWorkEmail: null,
+    workEmailChangedAt: null,
+    updatedById: null
+  })
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v);
@@ -88,7 +153,7 @@ const cmp = (a: unknown) => (a instanceof Date ? a.getTime() : typeof a === "str
 const RANGE: Record<string, (a: number, b: number) => boolean> = { lte: (a, b) => a <= b, gte: (a, b) => a >= b, lt: (a, b) => a < b, gt: (a, b) => a > b };
 
 export function emptyHrWorld(): HrChangeWorld {
-  return { hrChangeRequest: [], user: [], userRole: [], role: [], rolePermission: [], permission: [], hrmsSettings: [], auditLog: [], notification: [] };
+  return { hrChangeRequest: [], user: [], userRole: [], role: [], rolePermission: [], permission: [], hrmsSettings: [], auditLog: [], notification: [], employeeProfile: [] };
 }
 
 function relatedRows(world: HrChangeWorld, table: Table, row: Row, key: string): { kind: "one" | "many"; rows: Row[]; table: Table } | null {
@@ -110,6 +175,9 @@ function matchScalar(value: unknown, cond: unknown): boolean {
       if (op === "notIn" && (arg as unknown[]).map(cmp).includes(cmp(value))) return false;
       if (op === "not" && (arg === null ? value === null || value === undefined : isPlainObject(arg) ? matchScalar(value, arg) : cmp(value) === cmp(arg))) return false;
       if (op === "equals" && cmp(value) !== cmp(arg)) return false;
+      // LIKE under the case-insensitive collation (Prisma escapes the wildcards); `mode` is ignored.
+      if (op === "contains" && !(typeof value === "string" && value.toLowerCase().includes(String(arg).toLowerCase()))) return false;
+      if (op === "startsWith" && !(typeof value === "string" && value.toLowerCase().startsWith(String(arg).toLowerCase()))) return false;
       if (RANGE[op] && !RANGE[op](v, a)) return false;
     }
     return true;
@@ -227,7 +295,7 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
     count: async (args: { where?: Row } = {}) => (log("count"), find(args.where).length),
     create: async (args: { data: Row; select?: Row; include?: Row }) => {
       log("create");
-      const row: Row = { id: args.data.id ?? randomUUID(), createdAt: new Date(), ...DEFAULTS[table]?.(), ...structuredClone(args.data) };
+      const row = newRow(table, args.data);
       uniqueCheck(table, rows(), row);
       rows().push(row);
       return shape(world, table, row, args);
@@ -237,7 +305,7 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
       const r = find(args.where)[0];
       if (!r) throw Object.assign(new Error("Record to update not found."), { code: "P2025" });
       const before = { ...r };
-      Object.assign(r, structuredClone(args.data));
+      stamp(table, Object.assign(r, stored(args.data)));
       try {
         uniqueCheck(table, rows(), r);
       } catch (e) {
@@ -250,17 +318,17 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
     updateMany: async (args: { where?: Row; data: Row }) => {
       log("updateMany");
       const hit = find(args.where);
-      for (const r of hit) Object.assign(r, structuredClone(args.data));
+      for (const r of hit) stamp(table, Object.assign(r, stored(args.data)));
       return { count: hit.length };
     },
-    upsert: async (args: { where: Row; create: Row; update: Row }) => {
+    upsert: async (args: { where: Row; create: Row; update: Row; select?: Row; include?: Row }) => {
       log("upsert");
       const r = find(args.where)[0];
-      if (r) return Object.assign(r, structuredClone(args.update));
-      const row = { id: randomUUID(), createdAt: new Date(), ...structuredClone(args.create) };
+      if (r) return shape(world, table, stamp(table, Object.assign(r, stored(args.update))), args);
+      const row = newRow(table, args.create);
       uniqueCheck(table, rows(), row);
       rows().push(row);
-      return row;
+      return shape(world, table, row, args);
     },
     deleteMany: async (args: { where?: Row } = {}) => {
       log("deleteMany");

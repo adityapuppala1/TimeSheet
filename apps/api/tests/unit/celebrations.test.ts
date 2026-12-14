@@ -17,6 +17,8 @@ vi.mock("../../src/config/prisma.js", () => ({ prisma: { user: { findMany: (a: u
 vi.mock("../../src/services/audit.service.js", () => ({ audit: (...a: unknown[]) => auditFn(...a) }));
 vi.mock("../../src/services/leave-capacity.service.js", () => ({ attendanceOrLeaveOn: async () => on.attendance }));
 vi.mock("../../src/services/attendance-settings.service.js", () => ({ getAttendanceSettings: async () => ({ celebrationsEnabled: on.celebrations }) }));
+// People (HR) off: the 7.0.0 behaviour. With it on, the date of birth is refused (hr-dob-bypass.test.ts).
+vi.mock("../../src/services/hrms-settings.service.js", () => ({ isHrmsModuleOn: async () => false }));
 
 const svc = await import("../../src/services/celebrations.service.js");
 const d = (k: string) => new Date(`${k}T00:00:00Z`);

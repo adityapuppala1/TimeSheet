@@ -3,7 +3,7 @@
  * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
-import type { HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrRevealedValues, HrmsSettingsInput, HrmsSettingsView, HrmsStatus } from "@timesheet/shared";
+import type { HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
 import { api } from "./api";
 
 export type WfhStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
@@ -133,7 +133,7 @@ export const HR_SETTINGS_KEY = ["hr", "settings"] as const;
 
 export const hrApi = {
   /** Any signed-in user: only booleans (entitled / enabled), so the nav can decide what to show. */
-  status: async () => (await api.get<HrmsStatus>("/hr/status")).data,
+  status: async () => (await api.get<HrmsStatusView>("/hr/status")).data,
   /** hr:view. */
   settings: async () => (await api.get<HrmsSettingsView>("/hr/settings")).data,
   /** hr:config. */
@@ -152,4 +152,26 @@ export const hrApprovalsApi = {
   reject: async (id: string, note: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/reject`, { note })).data,
   cancel: async (id: string, reason?: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/cancel`, reason ? { reason } : {})).data,
   reveal: async (id: string) => (await api.post<HrRevealedValues>(`/hr/approvals/${id}/reveal`, {})).data
+};
+
+export const hrProfileKey = (userId: "me" | string) => ["hr", "profile", userId] as const;
+export const hrProfileChangesKey = (userId: "me" | string) => ["hr", "profile", userId, "changes"] as const;
+export const hrDirectoryKey = (search: string, includeInactive: boolean) => ["hr", "people", search, includeInactive] as const;
+
+const profileBase = (userId: "me" | string) => (userId === "me" ? "/hr/profile/me" : `/hr/people/${encodeURIComponent(userId)}/profile`);
+
+/**
+ * The HR profile (own record: "me"; HR: a person id). Every view is masked. `reveal` returns the value to the
+ * caller's handler and nothing else: NEVER wrap it in useQuery or useMutation (both caches retain data).
+ * The subject's own request list is masked too and safe to cache.
+ */
+export const hrProfileApi = {
+  get: async (userId: "me" | string) => (await api.get<HrProfileView>(profileBase(userId))).data,
+  update: async (userId: "me" | string, body: HrProfileUpdate) => (await api.patch<HrProfileView>(profileBase(userId), body)).data,
+  reveal: async (userId: "me" | string, field: HrProfileSensitiveField) => (await api.post<HrProfileRevealed>(`${profileBase(userId)}/reveal`, { field })).data,
+  requestChange: async (userId: "me" | string, change: HrSensitiveChange, reason: string) =>
+    (await api.post<HrSubjectChangeView>(`${profileBase(userId)}/requests`, { ...change, reason })).data,
+  changes: async (userId: "me" | string) => (await api.get<HrSubjectChangeView[]>(`${profileBase(userId)}/requests`)).data,
+  directory: async (q: { search?: string; cursor?: string; includeInactive?: boolean }) =>
+    (await api.get<HrDirectoryPage>("/hr/people", { params: { ...(q.search ? { search: q.search } : {}), ...(q.cursor ? { cursor: q.cursor } : {}), ...(q.includeInactive ? { includeInactive: true } : {}) } })).data
 };

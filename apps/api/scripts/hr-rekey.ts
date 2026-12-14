@@ -1,7 +1,10 @@
 /**
  * Moves every encrypted HR value in every workspace onto the HR key ring's active version
- * (spec 2026-12-14-hrms-design.md section 6 C9; plan 1b Task 8, decision D3). The rules live in
- * src/services/hr-rekey.service.ts; this file only loops over the workspaces and prints.
+ * (spec 2026-12-14-hrms-design.md section 6 C9; plan 1b Task 8, decision D3), and recomputes every
+ * HR blind index under it (plan 2 D13: EmployeeProfile.bankAccountIdx and a pending bank request's
+ * HrChangeRequest.matchIdx; until they move, lookups match across every ring version, so do not
+ * remove the old key first). The rules live in src/services/hr-rekey.service.ts; this file only
+ * loops over the workspaces and prints one line per column, blind indexes marked "(blind index)".
  *
  * ROTATION RUNBOOK (as the env templates put it):
  *   # Format: v1:<64 hex>[,v2:<64 hex>]. Newest version encrypts; older ones only decrypt.

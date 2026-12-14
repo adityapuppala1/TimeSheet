@@ -19,8 +19,11 @@ import { mysqlAdapter } from "../../src/utils/prisma-adapter.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 const { TENANT_CLIENT_OMIT } = await import("../../src/config/prisma.js");
-const { decryptHrField, encryptHrField } = await import("../../src/utils/hr-crypto.js");
+const { decryptHrField, encryptHrField, hrBlindIndex, hrBlindIndexCandidates } = await import("../../src/utils/hr-crypto.js");
 const { rekeyHrData } = await import("../../src/services/hr-rekey.service.js");
+const { sealPayload } = await import("../../src/services/hr-change/envelope.js");
+const { BANK_INDEX_PURPOSE, profileAad } = await import("../../src/services/hr-profile/profile-fields.js");
+const { readSensitiveDisplay } = await import("../../src/services/hr-profile/profile.service.js");
 
 const ORG = "org-hr-rekey-integration";
 const K1 = randomBytes(32).toString("hex");
@@ -68,6 +71,7 @@ beforeAll(async () => {
   // The re-key scans the whole table, so start from an empty one (another file's leftovers would be
   // under another org's AAD and fail here by design).
   await tenant.hrChangeRequest.deleteMany({});
+  await tenant.employeeProfile.deleteMany({});
   await insert(RING_1, true);
   await insert(RING_1, true);
   await insert(RING_1, false);
@@ -77,6 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (tenant) {
     await tenant.hrChangeRequest.deleteMany({});
+    await tenant.employeeProfile.deleteMany({});
     await tenant.$disconnect();
   }
 });
@@ -125,5 +130,69 @@ describe("hr:rekey: real database", () => {
     expect(payloadColumn(report)).toMatchObject({ byVersion: { v2: 4, malformed: 1 }, unknown: 1, rewritten: 0 });
     expect(await tenant.hrChangeRequest.findMany({ select: { id: true, payloadEnc: true }, orderBy: { id: "asc" } })).toEqual(before);
     await tenant.hrChangeRequest.delete({ where: { id: stray } });
+  });
+
+  it("rotates a real EmployeeProfile row: after apply and removing v1, the reveal decrypts and the index matches", async () => {
+    // Invented, masked data only (plan 2 Global Constraints). The profile has no FK to User.
+    const userId = randomUUID();
+    const account = "000123456789";
+    const aad = (field: "pan" | "uan" | "bankAccount") => profileAad(ORG, userId, field);
+    await tenant.employeeProfile.create({
+      data: {
+        userId,
+        panEnc: encryptHrField("ABCDE1234F", aad("pan"), RING_1),
+        panLast4: "234F",
+        uanEnc: encryptHrField("100200300400", aad("uan"), RING_1),
+        uanLast4: "0400",
+        bankAccountEnc: encryptHrField(account, aad("bankAccount"), RING_1),
+        bankAccountLast4: "6789",
+        bankAccountIdx: hrBlindIndex(BANK_INDEX_PURPOSE, account, ORG, RING_1),
+        bankIfsc: "ABCD0123456",
+        bankName: "Test Bank",
+        accountHolderName: "Asha Test"
+      }
+    });
+    // A PENDING bank request for the same account, sealed and indexed as the engine writes it.
+    const requestId = randomUUID();
+    const change = { field: "bank", value: { accountNumber: account, ifsc: "ABCD0123456", bankName: "Test Bank", accountHolderName: "Asha Test" } };
+    const sealed = sealPayload(change, aadFor(requestId, "payload"), RING_1);
+    await tenant.hrChangeRequest.create({
+      data: {
+        id: requestId,
+        kind: "PROFILE_SENSITIVE",
+        subjectUserId: userId,
+        field: "bank",
+        fieldLabel: "Bank account",
+        payloadEnc: sealed.payloadEnc,
+        payloadHash: sealed.payloadHash,
+        matchIdx: hrBlindIndex(BANK_INDEX_PURPOSE, account, ORG, RING_1),
+        reason: "hr:rekey integration test",
+        makerId: userId,
+        status: "PENDING",
+        expiresAt: new Date(Date.now() + 86_400_000)
+      }
+    });
+    const column = (report: Awaited<ReturnType<typeof rekeyHrData>>, table: string, name: string) => report.columns.find((c) => c.table === table && c.column === name)!;
+
+    const report = await run(() => rekeyHrData({ apply: true, verify: true, batchSize: 1, ring: RING_12 }));
+
+    expect(report.refused).toBeNull();
+    for (const name of ["panEnc", "uanEnc", "bankAccountEnc", "bankAccountIdx"]) {
+      expect(column(report, "EmployeeProfile", name)).toMatchObject({ tableMissing: false, toMove: 1, rewritten: 1, raced: 0, failed: 0, verified: 1, verifyFailed: 0 });
+    }
+    expect(column(report, "HrChangeRequest", "matchIdx")).toMatchObject({ toMove: 1, rewritten: 1, raced: 0, failed: 0, verified: 1, verifyFailed: 0 });
+
+    // v1 removed: the reveal path (readSensitiveDisplay, the row's own userId as the AAD id) decrypts.
+    await run(async () => {
+      expect(await readSensitiveDisplay(tenant, userId, "pan", RING_2_ONLY)).toBe("ABCDE1234F");
+      expect(await readSensitiveDisplay(tenant, userId, "uan", RING_2_ONLY)).toBe("100200300400");
+      expect(await readSensitiveDisplay(tenant, userId, "bank", RING_2_ONLY)).toBe("000123456789 · ABCD0123456 · Test Bank · Asha Test");
+    });
+    // ... and both indexes match a lookup over the remaining ring (the D10 flag and pending match).
+    const candidates = hrBlindIndexCandidates(BANK_INDEX_PURPOSE, account, ORG, RING_2_ONLY);
+    expect(await tenant.employeeProfile.count({ where: { bankAccountIdx: { in: candidates } } })).toBe(1);
+    expect(await tenant.hrChangeRequest.count({ where: { matchIdx: { in: candidates }, status: "PENDING" } })).toBe(1);
+    const request = await tenant.hrChangeRequest.findUniqueOrThrow({ where: { id: requestId }, select: { payloadHash: true } });
+    expect(request.payloadHash).toBe(sealed.payloadHash);
   });
 });

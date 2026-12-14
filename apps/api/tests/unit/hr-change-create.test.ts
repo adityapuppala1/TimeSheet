@@ -93,9 +93,33 @@ afterEach(() => {
 
 describe("registry", () => {
   it("refuses a second handler for the same kind, and finds the registered one", () => {
-    expect(registry.hrChangeHandler("PROFILE_SENSITIVE")).toBe(TEST_HANDLER);
+    expect(registry.hrChangeHandler("PROFILE_SENSITIVE")).toEqual(TEST_HANDLER);
     expect(registry.hrChangeHandler("PAYROLL_REOPEN")).toBeNull();
     expect(() => registry.registerHrChangeHandler(makeTestHandler())).toThrow(/already registered/);
+  });
+
+  it("refuses a subjectLink that is not an /app/ path (plan 2 D7)", () => {
+    for (const subjectLink of ["https://evil.example/app/x", "/app/", "/app/../admin", "//evil.example", "/app/profile?x=1", "app/profile"]) {
+      expect(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "LWD_CHANGE", subjectLink })), subjectLink).toThrow(/subjectLink/);
+    }
+    expect(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "LWD_CHANGE", subjectLink: "/app/profile/hr" }))).not.toThrow();
+  });
+
+  it("stores a frozen shallow copy: mutating the registered object later cannot bypass the subjectLink check or swap a method", () => {
+    registry.resetHrChangeHandlersForTests();
+    const h = makeTestHandler({ subjectLink: "/app/profile/hr" });
+    registry.registerHrChangeHandler(h);
+    const stored = registry.hrChangeHandler("PROFILE_SENSITIVE")!;
+    expect(stored).not.toBe(h);
+    expect(Object.isFrozen(stored)).toBe(true);
+    h.subjectLink = "https://evil.example/app/x";
+    h.mayMake = () => true;
+    expect(stored.subjectLink).toBe("/app/profile/hr");
+    expect(stored.mayMake).toBeUndefined();
+    expect(() => {
+      (stored as { subjectLink?: string }).subjectLink = "https://evil.example/app/x";
+    }).toThrow(TypeError);
+    expect(registry.hrChangeHandler("PROFILE_SENSITIVE")!.subjectLink).toBe("/app/profile/hr");
   });
 
   it("refuses a handler for an unknown kind or module", () => {
@@ -111,7 +135,7 @@ describe("registry", () => {
     } finally {
       process.env.NODE_ENV = previous;
     }
-    expect(registry.hrChangeHandler("PROFILE_SENSITIVE")).toBe(TEST_HANDLER);
+    expect(registry.hrChangeHandler("PROFILE_SENSITIVE")).toEqual(TEST_HANDLER);
   });
 
   it("maskLast4 shows at most min(4, half the length) trailing code points (N2)", () => {
@@ -127,9 +151,11 @@ describe("registry", () => {
     expect(registry.maskLast4("ab😀😀")).toBe("XXXX😀😀");
   });
 
-  it("the production handler index registers nothing in 1b (D1), and app.ts imports it once", () => {
+  it("the production handler index registers by import only (D1; plan 2 adds PROFILE_SENSITIVE), and app.ts imports it once", () => {
     const index = readFileSync(join(__dirname, "../../src/services/hr-change/handlers/index.ts"), "utf8");
     expect(index).not.toMatch(/registerHrChangeHandler\s*\(/);
+    expect(index).toMatch(/^import "\.\.\/\.\.\/hr-profile\/profile-change\.handler\.js";$/m);
+    expect(index).not.toMatch(/^import .*hr-test-handler/m);
     const app = readFileSync(join(__dirname, "../../src/app.ts"), "utf8");
     expect(app.match(/import "\.\/services\/hr-change\/handlers\/index\.js";/g)).toHaveLength(1);
   });
@@ -441,6 +467,52 @@ describe("createHrChangeRequest", () => {
     expect(world.hrChangeRequest[0].afterMasked).toBe("XXXX");
   });
 
+  it("stores a handler's flag code and serves it in the view; a value outside hrChangeFlags is refused before writing", async () => {
+    const seen: Array<{ subjectUserId: string; payload: unknown; inTx: boolean }> = [];
+    registry.resetHrChangeHandlersForTests();
+    registry.registerHrChangeHandler(
+      makeTestHandler({
+        flag: async (tx, subjectUserId, payload) => {
+          seen.push({ subjectUserId, payload, inTx: tx === client });
+          return "SHARED_BANK_ACCOUNT";
+        }
+      })
+    );
+    // Made by Hal (HR: hr:manage, no hr:approve): the maker's own view never carries the flag (an
+    // oracle for "this value is on a colleague's record"); the checker's view does (plan 2 D10).
+    const view = await create(actor("hr", "HR"), { subjectUserId: "SUBJECT" });
+    expect(world.hrChangeRequest[0].flag).toBe("SHARED_BANK_ACCOUNT");
+    expect(view.flag).toBeNull();
+    expect((await run(() => svc.getHrChangeRequestView(actor("hr", "HR"), view.id))).flag).toBeNull();
+    expect((await run(() => svc.getHrChangeRequestView(actor("checker", "HR_ADMIN"), view.id))).flag).toBe("SHARED_BANK_ACCOUNT");
+    // Called once, inside the create's transaction, with the canonical subject id and the parsed payload.
+    expect(seen).toEqual([{ subjectUserId: "subject", payload: { field: "designation", value: NEW_VALUE }, inTx: true }]);
+
+    for (const bad of ["Shared with Eve Test", "", 42, "shared_bank_account"]) {
+      world.hrChangeRequest.length = 0;
+      world.auditLog.length = 0;
+      registry.resetHrChangeHandlersForTests();
+      registry.registerHrChangeHandler(makeTestHandler({ flag: async () => bad as never }));
+      const error = await create().then(
+        () => null,
+        (e: unknown) => e as Error
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(AppError);
+      expect(error!.message).toMatch(/invalid flag/);
+      expect(error!.message).not.toContain("Eve");
+      expect(world.hrChangeRequest).toHaveLength(0);
+      expect(world.auditLog).toHaveLength(0);
+    }
+
+    // A handler without a flag stores null.
+    world.hrChangeRequest.length = 0;
+    registry.resetHrChangeHandlersForTests();
+    registry.registerHrChangeHandler(TEST_HANDLER);
+    expect((await create()).flag).toBeNull();
+    expect(world.hrChangeRequest[0].flag).toBeNull();
+  });
+
   it("an expired but unswept PENDING row no longer blocks: the create expires it (pendingKey cleared, masked audit) and goes ahead (S1)", async () => {
     await create();
     const old = world.hrChangeRequest[0];
@@ -619,7 +691,8 @@ describe("N1: the super-admin fallback needs SUPER_ADMIN to be granted hr:approv
 
 describe("N3: the tenant client never returns the sealed columns unless asked", () => {
   it("omits payloadEnc and beforeEnc (and the private User fields) by default", () => {
-    expect(TENANT_CLIENT_OMIT).toEqual({ user: { dateOfBirth: true, gender: true }, hrChangeRequest: { payloadEnc: true, beforeEnc: true } });
+    // toMatchObject: phase 2 adds employeeProfile (pinned by hrms-employee-profile-migration.test.ts).
+    expect(TENANT_CLIENT_OMIT).toMatchObject({ user: { dateOfBirth: true, gender: true }, hrChangeRequest: { payloadEnc: true, beforeEnc: true } });
     const src = readFileSync(join(__dirname, "../../src/config/prisma.ts"), "utf8");
     expect(src).toContain("omit: TENANT_CLIENT_OMIT");
   });
@@ -635,5 +708,44 @@ describe("N4: held roles count only for an active human", () => {
       expect(facts.heldRoles, id).toEqual([]);
     }
     expect((await run(() => svc.loadHrCallerFacts(actor("checker", "HR_ADMIN")))).heldRoles).toContain("HR_ADMIN");
+  });
+});
+
+describe("toHrChangeView: the request flag is a fixed code", () => {
+  const row = (flag: string | null) => ({
+    id: "req-1",
+    kind: "PROFILE_SENSITIVE" as const,
+    status: "PENDING" as const,
+    subjectUserId: "subject",
+    makerId: "maker",
+    checkerId: null,
+    field: "bank",
+    fieldLabel: "Bank account",
+    reason: "Salary account moved",
+    decisionNote: null,
+    beforeMasked: null,
+    afterMasked: "•••• 1234",
+    payloadHash: "a".repeat(64),
+    viaFallback: false,
+    flag,
+    createdAt: new Date("2026-12-01T00:00:00Z"),
+    decidedAt: null,
+    expiresAt: new Date("2026-12-15T00:00:00Z")
+  });
+  const caller = (perms: string[]) => ({ id: "viewer", permissions: perms, heldRoles: [], approveRoleNames: [], regularCheckerIds: new Set<string>(), fallbackOn: false });
+  const view = (flag: string | null, perms: string[] = ["hr:approve"]) =>
+    svc.toHrChangeView(row(flag) as never, new Map(), caller(perms), new Date("2026-12-02T00:00:00Z")).flag;
+
+  it("passes a known code through to a holder of hr:approve", () => {
+    expect(view("SHARED_BANK_ACCOUNT")).toBe("SHARED_BANK_ACCOUNT");
+    expect(view(null)).toBeNull();
+  });
+
+  it("serves no flag to a caller without hr:approve (the maker, an hr:view holder): it would be an oracle (plan 2 D10)", () => {
+    for (const perms of [[], ["hr:view"], ["hr:view", "hr:manage", "hr:sensitive:view"]]) expect(view("SHARED_BANK_ACCOUNT", perms), perms.join()).toBeNull();
+  });
+
+  it("drops a stored value that is not a known code (free text could name someone)", () => {
+    for (const stored of ["Same account as Asha Test", "shared_bank_account", "SHARED_BANK_ACCOUNT ", ""]) expect(view(stored), stored).toBeNull();
   });
 });

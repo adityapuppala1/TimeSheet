@@ -16,11 +16,27 @@ import { fileURLToPath } from "node:url";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseHrKeyRing, type HrKeyRing } from "../../src/config/hr-key-ring.js";
-import { decryptHrField, encryptHrField, unwrapHrDataKey, wrapHrDataKey } from "../../src/utils/hr-crypto.js";
+import { hrChangeKinds } from "@timesheet/shared";
+import { sealPayload } from "../../src/services/hr-change/envelope.js";
+import "../../src/services/hr-change/handlers/index.js";
+import { hrChangeHandler } from "../../src/services/hr-change/registry.js";
+import { PROFILE_CHANGE_HANDLER } from "../../src/services/hr-profile/profile-change.handler.js";
+import { BANK_INDEX_PURPOSE, profileAad, type HrProfileCipherField } from "../../src/services/hr-profile/profile-fields.js";
+import {
+  decryptHrField,
+  encryptHrField,
+  getHrKeyRing,
+  hrBlindIndex,
+  hrBlindIndexCandidates,
+  unwrapHrDataKey,
+  wrapHrDataKey
+} from "../../src/utils/hr-crypto.js";
 import {
   HR_CIPHER_COLUMNS,
   HR_REKEY_ORG_WHERE,
+  assertHrCipherColumnShape,
   assertHrRingReadyForRekey,
+  recomputeHrBlindIndex,
   formatHrRekeyReport,
   hrCipherOps,
   hrRekeyExitCode,
@@ -46,37 +62,60 @@ const SLUG = "acme";
 
 const aadFor = (id: string, field: "payload" | "before", orgId = ORG) => ({ orgId, entity: "HrChangeRequest", id, field });
 
-type Row = { id: string; payloadEnc: string; beforeEnc: string | null };
+type Row = { id: string; payloadEnc: string; beforeEnc: string | null; payloadHash?: string; matchIdx?: string | null };
 interface Plain { payload: string; before: string | null }
+type ProfileRow = { userId: string; panEnc: string | null; uanEnc: string | null; bankAccountEnc: string | null; bankAccountIdx: string | null };
+type Cells = Record<string, string | null | undefined>;
 
 /* ------------------------------------------------------------------ *
- * An in-memory HrChangeRequest table behind the raw SQL the service issues
+ * In-memory HrChangeRequest and EmployeeProfile tables behind the raw SQL the service issues
  * ------------------------------------------------------------------ */
 
 interface FakeTable {
+  /** HrChangeRequest rows (keyed by `id`). */
   rows: Row[];
+  /** EmployeeProfile rows (keyed by `userId`: the fake refuses any other id column for it). */
+  profiles: ProfileRow[];
   client: PrismaClient;
   queryRaw: ReturnType<typeof vi.fn>;
   executeRaw: ReturnType<typeof vi.fn>;
-  /** Runs just before a compare-and-swap UPDATE on `id` reaches the table (a concurrent writer). */
-  beforeUpdate?: (id: string) => void;
+  /** Runs just before a compare-and-swap UPDATE of `table`.`column` on `id` reaches the table (a concurrent writer). */
+  beforeUpdate?: (id: string, column: string, table: string) => void;
   /** Answer "no such table/column" to the information_schema probe. */
   missing: boolean;
 }
 
 const COUNT = /^SELECT SUBSTRING_INDEX\(`(\w+)`, ':', 1\) AS version, COUNT\(\*\) AS n FROM `(\w+)` WHERE `\w+` IS NOT NULL GROUP BY version$/;
-const PAGE = /^SELECT id, `(\w+)` AS value FROM `(\w+)` WHERE `\w+` IS NOT NULL AND id > \?( AND SUBSTRING_INDEX\(`\w+`, ':', 1\) (<>|=) \?)? ORDER BY id LIMIT \?$/;
+const PAGE =
+  /^SELECT `(\w+)` AS id, `(\w+)` AS value(?:, `(\w+)` AS source, `(\w+)` AS guard)? FROM `(\w+)` WHERE `(\w+)` IS NOT NULL AND `(\w+)` > \?( AND SUBSTRING_INDEX\(`(\w+)`, ':', 1\) (<>|=) \?)? ORDER BY `(\w+)` LIMIT \?$/;
 /** BINARY, not COLLATE utf8mb4_bin: MariaDB refuses a utf8mb4 collation on a column of another charset. */
-const UPDATE = /^UPDATE `(\w+)` SET `(\w+)` = \? WHERE id = \? AND BINARY `\w+` = \?$/;
+const UPDATE = /^UPDATE `(\w+)` SET `(\w+)` = \? WHERE `(\w+)` = \? AND BINARY `(\w+)` = \?(?: AND BINARY `(\w+)` = \?)?$/;
+/** The re-read after a lost compare-and-swap. */
+const REREAD = /^SELECT `(\w+)` AS value FROM `(\w+)` WHERE `(\w+)` = \?$/;
 const PROBE = /^SELECT COUNT\(\*\) AS n FROM information_schema\.COLUMNS WHERE TABLE_SCHEMA = DATABASE\(\) AND TABLE_NAME = \? AND COLUMN_NAME = \?$/;
 
-function fakeTable(rows: Row[]): FakeTable {
-  const state = { rows, missing: false } as FakeTable;
+const FAKE_SCHEMA: Record<string, { idColumn: string; columns: string[] }> = {
+  HrChangeRequest: { idColumn: "id", columns: ["payloadEnc", "beforeEnc", "matchIdx", "payloadHash"] },
+  EmployeeProfile: { idColumn: "userId", columns: ["panEnc", "uanEnc", "bankAccountEnc", "bankAccountIdx"] }
+};
+
+function fakeTable(rows: Row[], profiles: ProfileRow[] = []): FakeTable {
+  const state = { rows, profiles, missing: false } as FakeTable;
   const normalise = (q: Prisma.Sql) => q.sql.replace(/\s+/g, " ").replaceAll(" COLLATE utf8mb4_bin", "").trim();
-  const column = (name: string) => {
-    if (name !== "payloadEnc" && name !== "beforeEnc") throw new Error(`fake table has no column ${name}`);
+  const tableOf = (name: string): { idColumn: string; rows: Cells[] } => {
+    const shape = FAKE_SCHEMA[name];
+    if (!shape) throw new Error(`fake has no table ${name}`);
+    return { idColumn: shape.idColumn, rows: (name === "HrChangeRequest" ? state.rows : state.profiles) as unknown as Cells[] };
+  };
+  const column = (table: string, name: string) => {
+    if (!FAKE_SCHEMA[table]?.columns.includes(name)) throw new Error(`fake table ${table} has no column ${name}`);
     return name;
   };
+  const idColumn = (table: string, name: string) => {
+    if (FAKE_SCHEMA[table]?.idColumn !== name) throw new Error(`fake table ${table} is not keyed by ${name}`);
+    return name;
+  };
+  const cell = (row: Cells, name: string) => row[name] ?? null;
 
   state.queryRaw = vi.fn(async (q: Prisma.Sql) => {
     const sql = normalise(q);
@@ -84,28 +123,48 @@ function fakeTable(rows: Row[]): FakeTable {
     if (PROBE.test(sql)) return [{ n: state.missing ? 0n : 1n }];
     let m = COUNT.exec(sql);
     if (m) {
-      const col = column(m[1]);
+      const col = column(m[2], m[1]);
       const counts = new Map<string, number>();
-      for (const row of state.rows) {
-        const value = row[col];
+      for (const row of tableOf(m[2]).rows) {
+        const value = cell(row, col);
         if (value === null) continue;
         const version = value.split(":")[0];
         counts.set(version, (counts.get(version) ?? 0) + 1);
       }
       return [...counts].map(([version, n]) => ({ version, n: BigInt(n) }));
     }
+    m = REREAD.exec(sql);
+    if (m) {
+      const col = column(m[2], m[1]);
+      const id = idColumn(m[2], m[3]);
+      const row = tableOf(m[2]).rows.find((r) => r[id] === values[0]);
+      return row ? [{ value: cell(row, col) }] : [];
+    }
     m = PAGE.exec(sql);
     if (m) {
-      const col = column(m[1]);
+      const [, idSel, valueCol, sourceCol, guardCol, tableName, , idWhere, filter, , op, idOrder] = m;
+      const id = idColumn(tableName, idSel);
+      idColumn(tableName, idWhere);
+      idColumn(tableName, idOrder);
+      const col = column(tableName, valueCol);
+      if (sourceCol) column(tableName, sourceCol);
+      if (guardCol) column(tableName, guardCol);
       const [after, ...rest] = values as [string, ...unknown[]];
-      const version = m[3] ? (rest.shift() as string) : undefined;
-      const equal = m[4] === "=";
+      const version = filter ? (rest.shift() as string) : undefined;
+      const equal = op === "=";
       const limit = Number(rest[0]);
-      return state.rows
-        .filter((r) => r[col] !== null && r.id > after && (version === undefined || (r[col]!.split(":")[0] === version) === equal))
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
+      return tableOf(tableName)
+        .rows.filter((r) => {
+          const value = cell(r, col);
+          return value !== null && String(r[id]) > after && (version === undefined || (value.split(":")[0] === version) === equal);
+        })
+        .sort((a, b) => (String(a[id]) < String(b[id]) ? -1 : 1))
         .slice(0, limit)
-        .map((r) => ({ id: r.id, value: r[col] }));
+        .map((r) => ({
+          id: r[id],
+          value: cell(r, col),
+          ...(sourceCol ? { source: cell(r, sourceCol), guard: cell(r, guardCol) } : {})
+        }));
     }
     throw new Error(`fake $queryRaw: unexpected SQL: ${sql}`);
   });
@@ -114,11 +173,16 @@ function fakeTable(rows: Row[]): FakeTable {
     const sql = normalise(q);
     const m = UPDATE.exec(sql);
     if (!m) throw new Error(`fake $executeRaw: unexpected SQL: ${sql}`);
-    const col = column(m[2]);
-    const [next, id, previous] = q.values as [string, string, string];
-    state.beforeUpdate?.(id);
-    const row = state.rows.find((r) => r.id === id);
-    if (!row || row[col] !== previous) return 0;
+    const [, tableName, setCol, idWhere, casCol, guardCol] = m;
+    const id = idColumn(tableName, idWhere);
+    const col = column(tableName, setCol);
+    if (casCol !== col) throw new Error("fake $executeRaw: the CAS must compare the column it sets");
+    if (guardCol) column(tableName, guardCol);
+    const [next, idValue, previous, guardValue] = q.values as [string, string, string, string | undefined];
+    state.beforeUpdate?.(idValue, col, tableName);
+    const row = tableOf(tableName).rows.find((r) => r[id] === idValue);
+    if (!row || cell(row, col) !== previous) return 0;
+    if (guardCol && cell(row, guardCol) !== guardValue) return 0;
     row[col] = next;
     return 1;
   });
@@ -220,6 +284,22 @@ describe("rekeyHrData", () => {
     expect(decryptHrField(moved, aadFor("req-b", "payload"), RING_2_ONLY)).toBe("written by someone else");
   });
 
+  it("a lost swap on a row that is gone or already on the active version is skipped, not raced", async () => {
+    const { table } = seed();
+    const fresh = encryptHrField("rewritten on v2 by the app", aadFor("req-b", "payload"), RING_12);
+    table.beforeUpdate = (id, column) => {
+      if (column !== "payloadEnc") return;
+      if (id === "req-a") table.rows = table.rows.filter((r) => r.id !== "req-a");
+      if (id === "req-b") table.rows.find((r) => r.id === "req-b")!.payloadEnc = fresh;
+    };
+
+    const report = await rekey(table, { apply: true, ring: RING_12 });
+
+    expect(columnReport(report, "payloadEnc")).toMatchObject({ toMove: 3, rewritten: 1, raced: 0, skipped: 2, failed: 0 });
+    expect(table.rows.find((r) => r.id === "req-b")!.payloadEnc).toBe(fresh);
+    expect(hrRekeyExitCode([report], 0)).toBe(0);
+  });
+
   it("a row that fails to decrypt is counted in failed, logged by id only, and the rest still move", async () => {
     const { table } = seed();
     // req-a carries req-b's ciphertext: right key, wrong AAD, so its tag check fails.
@@ -250,7 +330,7 @@ describe("rekeyHrData", () => {
 
   it("refuses an identifier not in HR_CIPHER_COLUMNS", async () => {
     const { table } = seed();
-    const foreign: HrCipherColumn = { table: "User", column: "passwordHash", aadEntity: "User", aadField: "password", kind: "field" };
+    const foreign: HrCipherColumn = { table: "User", column: "passwordHash", idColumn: "id", aadEntity: "User", aadField: "password", kind: "field" };
     const injected: HrCipherColumn = { ...HR_CIPHER_COLUMNS[0], table: "HrChangeRequest`; DROP TABLE `User" };
     const lookalike: HrCipherColumn = { ...HR_CIPHER_COLUMNS[0] };
 
@@ -385,6 +465,311 @@ describe("rekeyHrData", () => {
   });
 });
 
+/* ------------------------------------------------------------------ *
+ * Plan 2 Task 6 (D13): EmployeeProfile ciphertexts and the two blind indexes
+ * ------------------------------------------------------------------ */
+
+const USER_A = "user-asha";
+const USER_B = "user-ravi";
+/** Invented, masked test data only (plan 2 Global Constraints). */
+const ACCOUNT = "000123456789";
+const OTHER_ACCOUNT = "000987654321";
+const NEW_ACCOUNT = "000555666777";
+const PAN = "ABCDE1234F";
+const UAN = "100200300400";
+const pAad = (userId: string, field: HrProfileCipherField) => profileAad(ORG, userId, field);
+const indexOf = (account: string, keyRing: HrKeyRing) => hrBlindIndex(BANK_INDEX_PURPOSE, account, ORG, keyRing);
+const registered = (table: string, column: string) => HR_CIPHER_COLUMNS.find((c) => c.table === table && c.column === column)!;
+
+function profileRow(userId: string, keyRing: HrKeyRing, account = ACCOUNT): ProfileRow {
+  return {
+    userId,
+    panEnc: encryptHrField(PAN, pAad(userId, "pan"), keyRing),
+    uanEnc: encryptHrField(UAN, pAad(userId, "uan"), keyRing),
+    bankAccountEnc: encryptHrField(account, pAad(userId, "bankAccount"), keyRing),
+    bankAccountIdx: indexOf(account, keyRing)
+  };
+}
+
+const bankChange = (accountNumber: string) => ({
+  field: "bank" as const,
+  value: { accountNumber, ifsc: "ABCD0123456", bankName: "Test Bank", accountHolderName: "Asha Test" }
+});
+
+/** A PENDING PROFILE_SENSITIVE bank request as the engine writes it: a sealed envelope, its hash, and
+ *  the matchIdx of the requested account under the ring that was active then. */
+function bankRequest(id: string, keyRing: HrKeyRing, account = ACCOUNT): Row {
+  const { payloadEnc, payloadHash } = sealPayload(bankChange(account), aadFor(id, "payload"), keyRing);
+  return { id, payloadEnc, beforeEnc: null, payloadHash, matchIdx: indexOf(account.replace(/\D/g, ""), keyRing) };
+}
+
+const profileOf = (table: FakeTable, userId: string) => table.profiles.find((p) => p.userId === userId)!;
+const columnOf = (report: HrRekeyReport, table: string, column: string) => report.columns.find((c) => c.table === table && c.column === column)!;
+
+describe("rekeyHrData: EmployeeProfile and blind indexes (plan 2 Task 6)", () => {
+  it("--apply moves EmployeeProfile panEnc/uanEnc/bankAccountEnc from v1 to v2 using userId as the AAD id", async () => {
+    const table = fakeTable([], [profileRow(USER_A, RING_1), profileRow(USER_B, RING_12, OTHER_ACCOUNT)]);
+
+    const report = await rekey(table, { apply: true, ring: RING_12, batchSize: 1 });
+
+    expect(report.refused).toBeNull();
+    for (const column of ["panEnc", "uanEnc", "bankAccountEnc"]) {
+      expect(columnOf(report, "EmployeeProfile", column)).toMatchObject({ byVersion: { v1: 1, v2: 1 }, toMove: 1, rewritten: 1, raced: 0, failed: 0 });
+    }
+    for (const [userId, account] of [
+      [USER_A, ACCOUNT],
+      [USER_B, OTHER_ACCOUNT]
+    ] as const) {
+      const row = profileOf(table, userId);
+      expect(decryptHrField(row.panEnc!, pAad(userId, "pan"), RING_2_ONLY)).toBe(PAN);
+      expect(decryptHrField(row.uanEnc!, pAad(userId, "uan"), RING_2_ONLY)).toBe(UAN);
+      expect(decryptHrField(row.bankAccountEnc!, pAad(userId, "bankAccount"), RING_2_ONLY)).toBe(account);
+      // Still bound to its own person: another userId's AAD does not open it.
+      const other = userId === USER_A ? USER_B : USER_A;
+      expect(() => decryptHrField(row.panEnc!, pAad(other, "pan"), RING_2_ONLY)).toThrow();
+    }
+  });
+
+  it("--apply recomputes bankAccountIdx under v2, and the duplicate-account flag still matches with v1 removed", async () => {
+    const table = fakeTable([], [profileRow(USER_A, RING_1)]);
+    const v1Index = profileOf(table, USER_A).bankAccountIdx!;
+    // Why the index must move: with v1 gone, a lookup (every ring version) no longer finds a v1 index.
+    expect(hrBlindIndexCandidates(BANK_INDEX_PURPOSE, ACCOUNT, ORG, RING_2_ONLY)).not.toContain(v1Index);
+
+    const report = await rekey(table, { apply: true, verify: true, ring: RING_12 });
+
+    expect(columnOf(report, "EmployeeProfile", "bankAccountIdx")).toMatchObject({
+      kind: "blindIndex",
+      byVersion: { v1: 1 },
+      toMove: 1,
+      rewritten: 1,
+      raced: 0,
+      failed: 0,
+      verified: 1,
+      verifyFailed: 0
+    });
+    const stored = profileOf(table, USER_A).bankAccountIdx!;
+    expect(stored).toBe(indexOf(ACCOUNT, RING_2_ONLY));
+    // The handler's flag looks up every version of the requested account (hrBlindIndexCandidates).
+    expect(hrBlindIndexCandidates(BANK_INDEX_PURPOSE, ACCOUNT, ORG, RING_2_ONLY)).toContain(stored);
+    expect(hrRekeyReportFailed(report)).toBe(false);
+  });
+
+  it("the bankAccountIdx recompute equals what PROFILE_CHANGE_HANDLER.apply stores for a formatted account number", async () => {
+    const envRing = getHrKeyRing();
+    const upsert = vi.fn(async (_args: { create: Cells }) => ({ userId: USER_A }));
+    const tx = { employeeProfile: { findUnique: vi.fn(async () => null), upsert } } as unknown as Prisma.TransactionClient;
+    await runInTenant(
+      fakeTable([]).client,
+      () =>
+        PROFILE_CHANGE_HANDLER.apply({
+          tx,
+          requestId: "req-apply",
+          subjectUserId: USER_A,
+          makerId: USER_A,
+          checkerId: USER_B,
+          field: "bank",
+          payload: bankChange("0001-2345 6789")
+        }),
+      ORG,
+      SLUG
+    );
+    const written = upsert.mock.calls[0][0].create;
+    const stored = { bankAccountEnc: written.bankAccountEnc!, bankAccountIdx: written.bankAccountIdx! };
+
+    // The rekey reads exactly these two columns (source and guard are both bankAccountEnc).
+    const row = { id: USER_A, source: stored.bankAccountEnc, guard: stored.bankAccountEnc };
+    expect(recomputeHrBlindIndex(registered("EmployeeProfile", "bankAccountIdx"), row, ORG, envRing)).toBe(stored.bankAccountIdx);
+    // And the stored row passes --verify unchanged.
+    const table = fakeTable([], [{ userId: USER_A, panEnc: null, uanEnc: null, ...stored }]);
+    const report = await rekey(table, { apply: false, verify: true, ring: envRing });
+    expect(columnOf(report, "EmployeeProfile", "bankAccountIdx")).toMatchObject({ verified: 1, verifyFailed: 0 });
+  });
+
+  it("a blind index on a version the ring no longer has does not refuse the tenant: it is recomputed from its readable source", async () => {
+    // v1 is gone from the ring; the sources are already on v2, only the two indexes are still on v1.
+    const profile = profileRow(USER_A, RING_12);
+    profile.bankAccountIdx = indexOf(ACCOUNT, RING_1);
+    const request = { ...bankRequest("req-bank", RING_12), matchIdx: indexOf(ACCOUNT, RING_1) };
+    const table = fakeTable([request], [profile]);
+
+    const report = await rekey(table, { apply: true, verify: true, ring: RING_2_ONLY });
+
+    expect(report.refused).toBeNull();
+    for (const [tableName, column] of [
+      ["EmployeeProfile", "bankAccountIdx"],
+      ["HrChangeRequest", "matchIdx"]
+    ] as const) {
+      expect(columnOf(report, tableName, column)).toMatchObject({ byVersion: { v1: 1 }, unknown: 0, toMove: 1, rewritten: 1, raced: 0, failed: 0, verified: 1, verifyFailed: 0 });
+    }
+    expect(profileOf(table, USER_A).bankAccountIdx).toBe(indexOf(ACCOUNT, RING_2_ONLY));
+    expect(table.rows[0].matchIdx).toBe(indexOf(ACCOUNT, RING_2_ONLY));
+    expect(hrRekeyExitCode([report], 0)).toBe(0);
+
+    // A SOURCE on the removed version still refuses the whole tenant, writing nothing.
+    const stale = fakeTable([], [profileRow(USER_B, RING_1)]);
+    const before = JSON.stringify(stale.profiles);
+    const refused = await rekey(stale, { apply: true, ring: RING_2_ONLY });
+    expect(refused.refused).toMatchObject({ code: "HR_KEY_VERSION_UNKNOWN" });
+    expect(columnOf(refused, "EmployeeProfile", "bankAccountEnc")).toMatchObject({ unknown: 1 });
+    expect(columnOf(refused, "EmployeeProfile", "bankAccountIdx")).toMatchObject({ unknown: 0 });
+    expect(stale.executeRaw).not.toHaveBeenCalled();
+    expect(JSON.stringify(stale.profiles)).toBe(before);
+  });
+
+  it("--apply recomputes a PENDING bank request's matchIdx from its sealed payload, so it still matches with v1 removed", async () => {
+    const table = fakeTable([bankRequest("req-bank", RING_1)]);
+    const hash = table.rows[0].payloadHash;
+
+    const report = await rekey(table, { apply: true, verify: true, ring: RING_12 });
+
+    expect(columnOf(report, "HrChangeRequest", "matchIdx")).toMatchObject({ kind: "blindIndex", toMove: 1, rewritten: 1, failed: 0, verified: 1, verifyFailed: 0 });
+    const row = table.rows[0];
+    expect(row.payloadEnc.startsWith("v2:")).toBe(true);
+    expect(row.payloadHash).toBe(hash); // a re-key never changes the hash the checker approves
+    expect(row.matchIdx).toBe(indexOf(ACCOUNT, RING_2_ONLY));
+    expect(hrBlindIndexCandidates(BANK_INDEX_PURPOSE, ACCOUNT, ORG, RING_2_ONLY)).toContain(row.matchIdx);
+  });
+
+  it("a bankAccountIdx row whose source changed mid-run is left alone (CAS on both columns) and moved next run", async () => {
+    const table = fakeTable([], [profileRow(USER_A, RING_1), profileRow(USER_B, RING_1, OTHER_ACCOUNT)]);
+    table.beforeUpdate = (id, column) => {
+      if (column !== "bankAccountIdx") return;
+      const row = profileOf(table, id);
+      if (id === USER_A) {
+        // A replica still on v1 applies a bank change: both columns change.
+        row.bankAccountEnc = encryptHrField(NEW_ACCOUNT, pAad(USER_A, "bankAccount"), RING_1);
+        row.bankAccountIdx = indexOf(NEW_ACCOUNT, RING_1);
+      } else {
+        // Only the source changes (the index is the one the run read): the CAS on the source catches it.
+        row.bankAccountEnc = encryptHrField(NEW_ACCOUNT, pAad(USER_B, "bankAccount"), RING_12);
+      }
+    };
+
+    const first = await rekey(table, { apply: true, ring: RING_12 });
+    table.beforeUpdate = undefined;
+
+    expect(columnOf(first, "EmployeeProfile", "bankAccountIdx")).toMatchObject({ toMove: 2, rewritten: 0, raced: 2, failed: 0 });
+    expect(profileOf(table, USER_A).bankAccountIdx).toBe(indexOf(NEW_ACCOUNT, RING_1));
+    expect(profileOf(table, USER_B).bankAccountIdx).toBe(indexOf(OTHER_ACCOUNT, RING_1));
+    expect(hrRekeyExitCode([first], 0)).toBe(3);
+
+    const second = await rekey(table, { apply: true, ring: RING_12 });
+
+    expect(columnOf(second, "EmployeeProfile", "bankAccountIdx")).toMatchObject({ toMove: 2, rewritten: 2, raced: 0, failed: 0 });
+    // Each index now follows the account the row actually holds.
+    expect(profileOf(table, USER_A).bankAccountIdx).toBe(indexOf(NEW_ACCOUNT, RING_2_ONLY));
+    expect(profileOf(table, USER_B).bankAccountIdx).toBe(indexOf(NEW_ACCOUNT, RING_2_ONLY));
+    expect(hrRekeyExitCode([second], 0)).toBe(0);
+  });
+
+  it("a matchIdx cleared by a decision mid-run is left alone and counted as skipped, not raced (exit 0), and the next run finds nothing to move", async () => {
+    const table = fakeTable([bankRequest("req-bank", RING_1)]);
+    table.beforeUpdate = (id, column) => {
+      if (column === "matchIdx") table.rows.find((r) => r.id === id)!.matchIdx = null;
+    };
+
+    const first = await rekey(table, { apply: true, ring: RING_12 });
+    table.beforeUpdate = undefined;
+    expect(columnOf(first, "HrChangeRequest", "matchIdx")).toMatchObject({ toMove: 1, rewritten: 0, raced: 0, skipped: 1 });
+    expect(table.rows[0].matchIdx).toBeNull();
+    // Nothing is left on an old version, so the run does not ask to be run again.
+    expect(hrRekeyExitCode([first], 0)).toBe(0);
+    expect(formatHrRekeyReport(first).join("\n")).toMatch(/matchIdx .*raced=0 skipped=1/);
+
+    const second = await rekey(table, { apply: true, ring: RING_12 });
+    expect(columnOf(second, "HrChangeRequest", "matchIdx")).toMatchObject({ byVersion: {}, toMove: 0, rewritten: 0 });
+  });
+
+  it("a matchIdx whose payload does not match its payloadHash fails by id (HR_PAYLOAD_INTEGRITY) and is not rewritten", async () => {
+    const good = bankRequest("req-good", RING_1);
+    const damaged = { ...bankRequest("req-damaged", RING_1), payloadHash: "f".repeat(64) };
+    const table = fakeTable([good, damaged]);
+
+    const report = await rekey(table, { apply: true, ring: RING_12 });
+
+    expect(columnOf(report, "HrChangeRequest", "matchIdx")).toMatchObject({
+      toMove: 2,
+      rewritten: 1,
+      failed: 1,
+      failures: [{ id: "req-damaged", code: "HR_PAYLOAD_INTEGRITY" }]
+    });
+    expect(table.rows.find((r) => r.id === "req-damaged")!.matchIdx).toBe(indexOf(ACCOUNT, RING_1));
+    expect(hrRekeyReportFailed(report)).toBe(true);
+    const printed = `${formatHrRekeyReport(report).join("\n")}\n${JSON.stringify(report)}`;
+    expect(printed).not.toContain(ACCOUNT);
+    for (const row of table.rows) expect(printed).not.toContain(row.matchIdx!);
+  });
+
+  it("--verify checks every blind index equals a recompute, and reports a mismatch by id without writing", async () => {
+    const table = fakeTable([bankRequest("req-bank", RING_12)], [profileRow(USER_A, RING_12), profileRow(USER_B, RING_12, OTHER_ACCOUNT)]);
+    // Ravi's index points at Asha's account: on the active version, but not his account's index.
+    profileOf(table, USER_B).bankAccountIdx = profileOf(table, USER_A).bankAccountIdx;
+    const before = JSON.stringify(table.profiles);
+
+    const report = await rekey(table, { apply: false, verify: true, ring: RING_12 });
+
+    expect(columnOf(report, "EmployeeProfile", "bankAccountIdx")).toMatchObject({
+      verified: 1,
+      verifyFailed: 1,
+      verifyFailures: [{ id: USER_B, code: "HR_BLIND_INDEX_MISMATCH" }]
+    });
+    expect(columnOf(report, "HrChangeRequest", "matchIdx")).toMatchObject({ verified: 1, verifyFailed: 0 });
+    expect(table.executeRaw).not.toHaveBeenCalled();
+    expect(JSON.stringify(table.profiles)).toBe(before);
+    expect(hrRekeyReportFailed(report)).toBe(true);
+    const printed = `${formatHrRekeyReport(report).join("\n")}\n${JSON.stringify(report)}`;
+    expect(printed).toContain(USER_B);
+    expect(printed).not.toContain(profileOf(table, USER_A).bankAccountIdx!);
+  });
+
+  it("the key check covers a blind index through its source: a source this ring cannot open refuses the workspace", async () => {
+    // The source is already on v2 (its own column has nothing to move, so no check of its own), but
+    // under another environment's v2 key; only the index is on v1.
+    const otherEnvironment = ring(`v1:${K1},v2:${hex()}`);
+    const row = profileRow(USER_A, otherEnvironment);
+    row.bankAccountIdx = indexOf(ACCOUNT, RING_1);
+    const table = fakeTable([], [row]);
+    const before = JSON.stringify(table.profiles);
+
+    const report = await rekey(table, { apply: true, ring: RING_12 });
+
+    expect(report.refused).toMatchObject({ code: "HR_REKEY_KEY_MISMATCH", message: expect.stringContaining("EmployeeProfile.bankAccountIdx") });
+    expect(columnOf(report, "EmployeeProfile", "bankAccountEnc")).toMatchObject({ toMove: 0 });
+    expect(table.executeRaw).not.toHaveBeenCalled();
+    expect(JSON.stringify(table.profiles)).toBe(before);
+  });
+
+  it("the matchIdx recompute is the PROFILE_SENSITIVE handler's own matchIndex, the only handler that declares one", async () => {
+    const envRing = getHrKeyRing();
+    const request = bankRequest("req-pin", envRing, "0001-2345 6789");
+    const expected = await runInTenant(fakeTable([]).client, async () => PROFILE_CHANGE_HANDLER.matchIndex!(bankChange("0001-2345 6789"))!.index, ORG, SLUG);
+
+    expect(recomputeHrBlindIndex(registered("HrChangeRequest", "matchIdx"), { id: "req-pin", source: request.payloadEnc, guard: request.payloadHash! }, ORG, envRing)).toBe(expected);
+
+    // A second kind with a matchIndex would need its own source in HR_CIPHER_COLUMNS: fail loudly here.
+    const withMatchIndex = hrChangeKinds.filter((kind) => hrChangeHandler(kind)?.matchIndex !== undefined);
+    expect(withMatchIndex).toEqual(["PROFILE_SENSITIVE"]);
+  });
+
+  it("refuses an idColumn that is not 'id' or 'userId'", async () => {
+    const table = fakeTable([]);
+    for (const idColumn of ["subjectUserId", "id` OR 1=1 --", ""]) {
+      const forged = { ...registered("EmployeeProfile", "panEnc"), idColumn } as unknown as HrCipherColumn;
+      expect(() => assertHrCipherColumnShape(forged)).toThrow(/idColumn/);
+      await expect(rekey(table, { apply: true, ring: RING_12, columns: [forged] })).rejects.toThrow(/HR_CIPHER_COLUMNS/);
+    }
+    // A blind index needs a registered source and purpose; a ciphertext column has neither.
+    const index = registered("EmployeeProfile", "bankAccountIdx");
+    expect(() => assertHrCipherColumnShape({ ...index, source: undefined })).toThrow(/source/);
+    expect(() => assertHrCipherColumnShape({ ...index, purpose: "bank:account" })).toThrow(/purpose/);
+    expect(() => assertHrCipherColumnShape({ ...index, source: { ...index.source!, guard: "x` OR 1=1 --" } })).toThrow(/identifier/);
+    expect(() => assertHrCipherColumnShape({ ...registered("EmployeeProfile", "panEnc"), purpose: "bankAccount" })).toThrow(/purpose/);
+    expect(table.queryRaw).not.toHaveBeenCalled();
+    expect(table.executeRaw).not.toHaveBeenCalled();
+  });
+});
+
 describe("hrCipherOps", () => {
   it("moves a wrapped data key with its own sub-key (rewrap), never as a field value", () => {
     const dek = randomBytes(32);
@@ -402,22 +787,24 @@ describe("hrCipherOps", () => {
 });
 
 describe("HR_CIPHER_COLUMNS", () => {
-  it("the registry covers every encrypted column in schema.prisma", () => {
+  it("the registry covers every *Enc and *Idx column of every Hr* model and of EmployeeProfile", () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const schema = readFileSync(path.resolve(here, "../../prisma/schema.prisma"), "utf8");
     const found: string[] = [];
     for (const block of schema.split(/^model /m).slice(1)) {
       const name = block.slice(0, block.indexOf(" "));
-      if (!name.startsWith("Hr")) continue;
+      if (!name.startsWith("Hr") && name !== "EmployeeProfile") continue;
       const body = block.slice(0, block.indexOf("\n}"));
       for (const line of body.split("\n")) {
         const [field, type] = line.trim().split(/\s+/);
-        if (field?.endsWith("Enc") && type?.startsWith("String")) found.push(`${name}.${field}`);
+        if ((field?.endsWith("Enc") || field?.endsWith("Idx")) && type?.startsWith("String")) found.push(`${name}.${field}`);
       }
     }
-    expect(found.length).toBeGreaterThan(0);
-    const registered = HR_CIPHER_COLUMNS.map((c) => `${c.table}.${c.column}`);
-    expect([...registered].sort()).toEqual([...found].sort());
+    expect(found).toEqual(expect.arrayContaining(["EmployeeProfile.bankAccountIdx", "HrChangeRequest.matchIdx", "EmployeeProfile.panEnc"]));
+    const registeredColumns = HR_CIPHER_COLUMNS.map((c) => `${c.table}.${c.column}`);
+    expect([...registeredColumns].sort()).toEqual([...found].sort());
+    // Every *Idx column is a blind index recomputed from a registered source; every *Enc one is not.
+    for (const c of HR_CIPHER_COLUMNS) expect(c.kind === "blindIndex").toBe(c.column.endsWith("Idx"));
   });
 
   it("is frozen and every identifier is a plain name", () => {
@@ -426,7 +813,10 @@ describe("HR_CIPHER_COLUMNS", () => {
       expect(Object.isFrozen(column)).toBe(true);
       expect(column.table).toMatch(/^[A-Za-z]\w*$/);
       expect(column.column).toMatch(/^[A-Za-z]\w*$/);
-      expect(["field", "dataKey"]).toContain(column.kind);
+      expect(["id", "userId"]).toContain(column.idColumn);
+      expect(["field", "dataKey", "blindIndex"]).toContain(column.kind);
+      if (column.source) expect(Object.isFrozen(column.source)).toBe(true);
+      expect(() => assertHrCipherColumnShape(column)).not.toThrow();
     }
   });
 });
@@ -450,6 +840,7 @@ describe("hrRekeyExitCode", () => {
     toMove: 0,
     rewritten: 0,
     raced: 0,
+    skipped: 0,
     failed: 0,
     failures: [],
     verified: 0,

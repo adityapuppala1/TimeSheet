@@ -6,9 +6,10 @@
  * from the server's canDecide / canCancel / canReveal plus the caller's permission keys; the S2 rules are
  * not re-implemented here.
  */
-import { Check, Eye, EyeOff, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, Eye, EyeOff, ShieldCheck, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { HR_CHANGE_KIND_LABELS, permissions, type HrChangeRequestView, type HrRevealedValues } from "@timesheet/shared";
+import { Link } from "react-router";
+import { HR_CHANGE_FLAG_LABELS, HR_CHANGE_KIND_LABELS, permissions, type HrChangeRequestView, type HrRevealedValues } from "@timesheet/shared";
 import { HR_CHANGE_STATUS_TEXT, HR_CHANGE_STATUS_TONE, HR_REASON_HELP, NOTE_MAX, expiryLabel, isValidRejectNote } from "../../lib/hr-approvals";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
@@ -138,7 +139,11 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
       <div className="flex min-w-0 items-start gap-3">
         <PersonAvatar name={request.subject.name} avatarUrl={request.subject.avatarUrl} className="h-9 w-9" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">{request.subject.name}</p>
+          <p className="truncate text-sm font-semibold">
+            <Link to={`/app/people/${encodeURIComponent(request.subject.id)}`} className="focus-ring rounded hover:underline">
+              {request.subject.name}
+            </Link>
+          </p>
           <p className="text-xs text-muted-foreground">
             {HR_CHANGE_KIND_LABELS[request.kind]}
             {request.field !== "-" && <span>{`: ${request.fieldLabel}`}</span>}
@@ -151,6 +156,13 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
         Requested by {request.maker.name}, {when(request.createdAt)}
         {pending && ` · ${expiryLabel(request.expiresAt, new Date())}`}
       </p>
+
+      {request.flag && (
+        <p role="note" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-ink">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{HR_CHANGE_FLAG_LABELS[request.flag]}</span>
+        </p>
+      )}
 
       <dl className="grid gap-2 sm:grid-cols-2">
         <ValueBox label="Current" value={revealed ? revealed.before : request.beforeMasked} />
