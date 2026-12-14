@@ -76,6 +76,8 @@ import { redactUrlForLog } from "./utils/log-redact.js";
 import { attendanceSourcesRouter } from "./controllers/attendance-sources.controller.js";
 import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-policies.controller.js";
 import { hrmsRouter } from "./controllers/hrms.controller.js";
+// Side effect: registers the HR maker-checker handlers (none in phase 1b, plan decision D1).
+import "./services/hr-change/handlers/index.js";
 import { dataTransferRouter } from "./controllers/data-transfer.controller.js";
 import { attendanceWebhookRouter } from "./controllers/attendance-webhook.controller.js";
 import { WEBHOOK_BODY_LIMIT } from "./services/attendance-webhook.service.js";

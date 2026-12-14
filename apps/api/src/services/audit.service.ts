@@ -58,7 +58,25 @@ export async function audit(
   metadata?: object,
   provenance?: AuditProvenance
 ) {
-  await prisma.auditLog.create({
+  await auditTx(prisma, actorId, action, entity, entityId, metadata, provenance);
+}
+
+/**
+ * `audit()` inside a caller's transaction: the row commits or rolls back with the change it
+ * records. For writes where "changed but not audited" must be impossible (the HR maker-checker
+ * engine, services/hr-change/): a failed audit write aborts the change, and a refused change leaves
+ * no audit row behind.
+ */
+export async function auditTx(
+  tx: Prisma.TransactionClient,
+  actorId: string | undefined,
+  action: string,
+  entity: string,
+  entityId?: string,
+  metadata?: object,
+  provenance?: AuditProvenance
+): Promise<void> {
+  await tx.auditLog.create({
     data: {
       actorId,
       action,

@@ -7,21 +7,77 @@
  * the tokens of a console that can drop any customer's database. A placeholder or a hand-typed value
  * booted fine in production while the same value in JWT_ACCESS_SECRET refused to.
  */
+import { createHash } from "node:crypto";
+
+import { parseHrKeyRing } from "./hr-key-ring.js";
+
 interface SecretEnv {
   JWT_ACCESS_SECRET: string;
   JWT_REFRESH_SECRET: string;
   PLATFORM_ADMIN_JWT_SECRET: string;
   ENCRYPTION_KEY: string;
+  /** The HR key ring (config/hr-key-ring.ts). Optional: unset means HR encryption is off. */
+  HR_DATA_KEYS?: string;
 }
 
-/** Every secret the entropy check in server.ts runs over, by name. */
+/**
+ * Every secret the entropy check in server.ts runs over, by name. Each HR ring key is checked on its
+ * own, named by version ("HR_DATA_KEYS v2"), so the boot error says which one to replace without
+ * printing it. env.ts has already refused a malformed ring by the time server.ts calls this.
+ */
 export function productionSecretsToCheck(env: SecretEnv): ReadonlyArray<readonly [string, string]> {
-  return [
+  const secrets: Array<readonly [string, string]> = [
     ["JWT_ACCESS_SECRET", env.JWT_ACCESS_SECRET],
     ["JWT_REFRESH_SECRET", env.JWT_REFRESH_SECRET],
     ["PLATFORM_ADMIN_JWT_SECRET", env.PLATFORM_ADMIN_JWT_SECRET],
     ["ENCRYPTION_KEY", env.ENCRYPTION_KEY]
   ];
+  const ring = parseHrKeyRing(env.HR_DATA_KEYS);
+  if (ring) {
+    for (const version of ring.versions()) {
+      secrets.push([`HR_DATA_KEYS v${version}`, ring.keyFor(version)?.toString("hex") ?? ""]);
+    }
+  }
+  return secrets;
+}
+
+/**
+ * SHA-256 of (lower-cased) keys this repository itself commits for CI and tests: the HR ring keys
+ * and ENCRYPTION_KEYs in scripts/ci-docker.mjs, .github/workflows/ci.yml and apps/api/vitest*.config.ts.
+ * Stored as fingerprints so no key literal sits here; production-secrets.test.ts re-reads those
+ * files and fails when one is added there and not here.
+ */
+const REPO_TEST_KEY_SHA256 = new Set([
+  "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e",
+  "7b9d07f2404b102b3c62fede026097c5ab81668f18414abd8ea560cecb008006",
+  "3c4c47e34a43b86db072af6c53b921127c58bd79c0922e222ad1322561709512",
+  "0a54c0def4dfa6dc07f9697696e380b10fdafbb388d474ead55adab7cb337155"
+]);
+
+/** The shortest p such that value[i] === value[i - p] throughout (value.length when none). */
+function smallestPeriod(value: string): number {
+  for (let period = 1; period <= value.length / 2; period += 1) {
+    let repeats = true;
+    for (let index = period; index < value.length && repeats; index += 1) {
+      repeats = value[index] === value[index - period];
+    }
+    if (repeats) return period;
+  }
+  return value.length;
+}
+
+/**
+ * What server.ts's entropy estimate cannot see: a key copied from this repo's CI or test config
+ * (public, so not a secret at all), and a value that is one short block repeated
+ * ("0123456789abcdef" x4 has 16 distinct characters and 4 bits/char, and still only 64 bits). null
+ * when neither; otherwise a phrase for the boot error that never includes the value.
+ */
+export function knownWeakSecretProblem(secret: string): string | null {
+  const fingerprint = createHash("sha256").update(secret.toLowerCase(), "utf8").digest("hex");
+  if (REPO_TEST_KEY_SHA256.has(fingerprint)) return "is a CI/test value committed to this repository";
+  const period = smallestPeriod(secret.toLowerCase());
+  if (period < secret.length) return `is a ${period}-character pattern repeated`;
+  return null;
 }
 
 /**

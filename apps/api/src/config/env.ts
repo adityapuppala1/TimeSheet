@@ -19,6 +19,8 @@ import { isAbsolute, resolve } from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
 
+import { hrKeyRingProblem } from "./hr-key-ring.js";
+
 /**
  * Environment profiles. `APP_ENV` picks WHICH .env file configures this process:
  *
@@ -153,6 +155,32 @@ const schema = z.object({
   // 32 raw bytes, hex-encoded (64 hex chars) — AES-256-GCM key for utils/encryption.ts.
   // Generate one with: openssl rand -hex 32
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "ENCRYPTION_KEY must be a 64-character hex string (32 bytes) — generate one with: openssl rand -hex 32"),
+  /**
+   * The HR key ring: `v1:<64 hex>[,v2:<64 hex>...]`, AES-256-GCM keys for HR fields (spec C9; see
+   * config/hr-key-ring.ts and utils/hr-crypto.ts). Deliberately separate from ENCRYPTION_KEY, and
+   * refused at boot if any ring key equals it (the object-level check below).
+   *
+   * OPTIONAL, so an existing deployment upgrades without a new secret (decision D2). Without it,
+   * anything that encrypts or decrypts HR data answers 503 HR_KEYS_MISSING; a MALFORMED ring
+   * refuses to boot in every environment. Empty means unset (compose forwards `${HR_DATA_KEYS:-}`).
+   */
+  HR_DATA_KEYS: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().optional()
+  ),
+  /**
+   * Pins the version new HR ciphertexts use (rolling deploys, D3). Unset: the highest in the ring.
+   * The same strict spelling as a ring version (config/hr-key-ring.ts): "2", never "02", "2.0" or
+   * "0x2", which a numeric coerce would have quietly read as 2.
+   */
+  HR_DATA_KEY_ACTIVE: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim() || undefined : value),
+    z
+      .string()
+      .regex(/^[1-9]\d{0,3}$/, "HR_DATA_KEY_ACTIVE must be a key version number from HR_DATA_KEYS, such as 2.")
+      .transform(Number)
+      .optional()
+  ),
   ACCESS_TOKEN_TTL: z.string().default("15m"),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(14),
   /**
@@ -446,6 +474,11 @@ const schema = z.object({
   /** Container runtimes set this to the pod/container name. Only consulted if os.hostname()
    *  somehow yields nothing — os.hostname() already returns the pod name inside a pod. */
   HOSTNAME: z.string().default("")
+}).superRefine((value, ctx) => {
+  // The HR key ring's cross-checks (D2): a malformed ring, or one reusing ENCRYPTION_KEY, refuses
+  // to boot. The message names versions and positions only, never key material.
+  const problem = hrKeyRingProblem(value.HR_DATA_KEYS, value.HR_DATA_KEY_ACTIVE, value.ENCRYPTION_KEY);
+  if (problem) ctx.addIssue({ code: "custom", path: ["HR_DATA_KEYS"], message: problem });
 });
 
 const parsed = schema.parse(process.env);

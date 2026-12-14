@@ -269,7 +269,9 @@ const router = createBrowserRouter([
       { path: "attendance/leave/wfh", element: <PageShell><AttendancePage /></PageShell> },
       // People (HR). The API enforces every route; these gates only keep the wrong person off a blank page.
       { path: "people", element: <RequirePermission permission={permissions.HR_VIEW}><RequireHrms><PageShell><PeopleDirectoryPage /></PageShell></RequireHrms></RequirePermission> },
-      { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><RequireHrms><PageShell><PeopleApprovalsPage /></PageShell></RequireHrms></RequirePermission> },
+      // Not behind RequireHrms (D9): after a downgrade or with core switched off, the inbox still lists,
+      // reveals, rejects and cancels, so open requests stay readable and closable. The API agrees.
+      { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
       { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><RequireHrms><PageShell><PeopleTemplatesPage /></PageShell></RequireHrms></RequirePermission> },
       { path: "people/settings", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleSettingsPage /></PageShell></RequirePermission> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },

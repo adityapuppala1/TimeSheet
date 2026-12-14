@@ -44,6 +44,10 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set}
       PLATFORM_ADMIN_JWT_SECRET: ${PLATFORM_ADMIN_JWT_SECRET:?PLATFORM_ADMIN_JWT_SECRET must be set}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY must be set}
+      # People (HR) key ring, "v1:<64 hex>[,v2:...]". Optional: unset means People (HR) cannot be
+      # switched on. Generate: echo "v1:$(openssl rand -hex 32)". Never ':?' - upgrades must boot.
+      HR_DATA_KEYS: ${HR_DATA_KEYS:-}
+      HR_DATA_KEY_ACTIVE: ${HR_DATA_KEY_ACTIVE:-}
       ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-14}
       # Minutes without activity before a session can no longer be refreshed. 0 = off.

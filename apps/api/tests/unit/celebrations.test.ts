@@ -123,6 +123,7 @@ describe("the birth year", () => {
 
   it("the tenant client omits dateOfBirth (and, 7.6, gender) from every read unless asked for", () => {
     const src = readFileSync(fileURLToPath(new URL("../../src/config/prisma.ts", import.meta.url)), "utf8");
-    expect(src).toContain("omit: { user: { dateOfBirth: true, gender: true } }");
+    expect(src).toContain("user: { dateOfBirth: true, gender: true }");
+    expect(src).toContain("omit: TENANT_CLIENT_OMIT");
   });
 });

@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import { dbTimingStore } from "./db-timing.js";
 import { requireTenantContext } from "./tenant-context.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
@@ -143,6 +143,19 @@ async function evictLeastRecentlyUsed() {
 }
 
 /**
+ * Columns every tenant read leaves out unless the query names them (`select: { x: true }` or
+ * `omit: { x: false }`), so no list, include or update response can leak them by accident.
+ *   - 7.0.0: a birth YEAR is private (the person and super admins only).
+ *   - 7.6: gender is private the same way (admins with USERS_MANAGE and leave eligibility only).
+ *   - HRMS phase 1b: an HR change request's sealed payload and before value (S3, D5). Only the decision
+ *     and reveal paths ask for them; lists, views and audits work from the masked columns.
+ */
+export const TENANT_CLIENT_OMIT = {
+  user: { dateOfBirth: true, gender: true },
+  hrChangeRequest: { payloadEnc: true, beforeEnc: true }
+} satisfies Prisma.GlobalOmitConfig;
+
+/**
  * Returns a cached PrismaClient for the given org, constructing (and initializing) one on
  * first use. `dsn` is the already-decrypted connection string (see middleware/tenant.ts /
  * workers/run-for-every-org.ts, the only two callers) — never logged, never cached in
@@ -162,11 +175,7 @@ export async function getTenantClient(orgId: string, dsn: string): Promise<Prism
       // Prisma 7 connects through a driver adapter; the pool size rides in the URL as before.
       adapter: mysqlAdapter(withConnectionLimit(dsn)),
       log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-      // 7.0.0: a birth YEAR is private (the person and super admins only). Omitted from every User
-      // read unless a query asks for it by name (`select: { dateOfBirth: true }`), so no list,
-      // include or update response can leak it by accident.
-      // 7.6: gender is private the same way (admins with USERS_MANAGE and leave eligibility only).
-      omit: { user: { dateOfBirth: true, gender: true } }
+      omit: TENANT_CLIENT_OMIT
     }) as unknown as PrismaClient
   ));
   clientCache.set(orgId, { client, lastUsedAt: Date.now() });

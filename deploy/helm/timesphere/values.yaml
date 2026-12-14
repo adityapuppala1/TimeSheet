@@ -13,7 +13,8 @@ image:
 # The Secret (created by you, NOT this chart - see secrets.example.yaml) holding every value
 # apps/api/src/config/env.ts requires with no default: DATABASE_URL, CONTROL_DATABASE_URL,
 # JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PLATFORM_ADMIN_JWT_SECRET, ENCRYPTION_KEY, and
-# (if mysql.enabled) MYSQL_ROOT_PASSWORD. Keeping secret creation out of `helm install` is
+# (if mysql.enabled) MYSQL_ROOT_PASSWORD. Optional: HR_DATA_KEYS (People (HR) key ring; without it the
+# module cannot be switched on) and HR_DATA_KEY_ACTIVE. Keeping secret creation out of `helm install` is
 # deliberate - a chart value or a `helm history` entry is not where long-lived credentials
 # belong; use your cluster's actual secret manager (sealed-secrets, External Secrets, Vault, or
 # plain `kubectl create secret` for a first pass) and just point this chart at the result.

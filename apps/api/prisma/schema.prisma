@@ -6330,6 +6330,75 @@ model HrmsSettings {
   updatedAt                   DateTime @updatedAt
 }
 
+/// What a maker-checker request changes. Each phase from 2 on registers a handler for its kinds
+/// (services/hr-change/registry.ts). Pinned to the shared `hrChangeKinds` list and the migration's
+/// ENUM by tests/unit/hrms-change-requests-migration.test.ts.
+enum HrChangeKind {
+  PROFILE_SENSITIVE
+  PROBATION_EXTEND
+  PROBATION_TERMINATE
+  NOTICE_WAIVE
+  LWD_CHANGE
+  PAYROLL_REOPEN
+  DOCUMENT_PURGE
+  FNF_SIGNOFF
+}
+
+enum HrChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+/// Maker-checker request (spec 3.2, S2, S3, S7). Migration 20261214120000_hrms_change_requests.
+/// No foreign keys (D6): subject, maker and checker are plain ids so this audit-grade record
+/// outlives the accounts; names are resolved at read time.
+/// payloadEnc/beforeEnc are hr-crypto ciphertext with AAD {orgId, "HrChangeRequest", id,
+/// "payload"/"before"}; lists show only the masked copies, so they never decrypt.
+model HrChangeRequest {
+  id            String         @id @default(uuid()) @db.VarChar(191)
+  kind          HrChangeKind
+  subjectUserId String         @db.VarChar(191)
+  /// The handler's field name, "-" when the kind has no field.
+  field         String         @db.VarChar(64)
+  /// Stored so a list never needs the handler (a kind may have none registered, D1).
+  fieldLabel    String         @db.VarChar(80)
+  /// Sealed envelope {v, salt, payload} (envelope.ts).
+  payloadEnc    String         @db.Text
+  beforeEnc     String?        @db.Text
+  /// sha256(salt | canonicalJson(payload)), computed once at creation (D5); the salt lives only
+  /// inside payloadEnc. Approve must send it back (S2).
+  payloadHash   String         @db.Char(64)
+  beforeMasked  String?        @db.VarChar(120)
+  afterMasked   String?        @db.VarChar(120)
+  reason        String         @db.VarChar(500)
+  makerId       String         @db.VarChar(191)
+  checkerId     String?        @db.VarChar(191)
+  status        HrChangeStatus @default(PENDING)
+  decisionNote  String?        @db.VarChar(500)
+  /// A super admin decided it because no other hr:approve holder existed (S2).
+  viaFallback   Boolean        @default(false)
+  /// "<kind>:<subjectUserId>:<field>" while PENDING, NULL after any decision (S7): one pending
+  /// request per (kind, subject, field), enforced by the unique key. When that text would exceed
+  /// 191 characters it is stored as "sha256:<hex of the same text>" instead
+  /// (hr-change.service.ts#hrPendingKey).
+  pendingKey    String?        @unique @db.VarChar(191)
+  createdAt     DateTime       @default(now())
+  decidedAt     DateTime?
+  expiresAt     DateTime
+
+  /// The expiry sweep and the pending counts.
+  @@index([status, expiresAt])
+  /// The inbox: waiting/pending in creation order.
+  @@index([status, createdAt])
+  /// Everything about one person (the S1 work-email guard).
+  @@index([subjectUserId, status])
+  /// "My requests".
+  @@index([makerId, status])
+}
+
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring
 /// GlobalChangeSettings and GlobalPlanningSettings.
 model GlobalAttendanceSettings {

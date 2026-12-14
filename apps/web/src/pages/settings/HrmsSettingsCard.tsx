@@ -22,6 +22,7 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { Switch } from "../../components/ui/switch";
 import { toast } from "../../components/ui/toaster";
 import { hrmsSwitchRows, parseCheckpoints, type HrmsSwitchKey } from "../../lib/hrms-settings-rows";
+import { HR_KEYS_WARNING } from "../../lib/hr-approvals";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { HR_SETTINGS_KEY, HR_STATUS_KEY, hrApi } from "../../services/hr-api";
@@ -195,6 +196,9 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
 
       <SettingsSection {...shell("modules")}>
         <div className="grid gap-3">
+          {settings.data.encryptionKeysConfigured === false && (
+            <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-ink">{HR_KEYS_WARNING}</p>
+          )}
           {rows.map((row) => {
             const id = `hrms-switch-${row.key}`;
             return (

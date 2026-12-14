@@ -38,6 +38,7 @@ const update = vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
 });
 const auditFn = vi.fn().mockResolvedValue(undefined);
 const entitlementsCalls = vi.fn();
+let keyRingConfigured = true;
 
 const TEAM = {
   hrmsCoreEnabled: true,
@@ -67,6 +68,7 @@ vi.mock("../../src/services/plan-limits.service.js", () => ({
     return { ...entitlements };
   }
 }));
+vi.mock("../../src/utils/hr-crypto.js", () => ({ hrKeyRingConfigured: () => keyRingConfigured }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: (...a: unknown[]) => auditFn(...a) }));
 
 const {
@@ -98,6 +100,7 @@ const ALL_OFF = { ...ALL_ON, enabled: false, documentsEnabled: false, onboarding
 
 beforeEach(() => {
   row = freshRow();
+  keyRingConfigured = true;
   entitlements = { ...TEAM };
   upsert.mockClear();
   update.mockClear();
@@ -142,7 +145,7 @@ describe("computeHrmsStatus", () => {
 describe("getHrmsSettings", () => {
   it("returns defaults (off, {} notice days, [30,60,90]) when the row is new", async () => {
     const view = await getHrmsSettings();
-    expect(view).toEqual({ ...ALL_OFF, updatedAt: null });
+    expect(view).toEqual({ ...ALL_OFF, updatedAt: null, encryptionKeysConfigured: true });
     // The single-row upsert on the fixed id: two first reads can never make two rows.
     expect(upsert).toHaveBeenCalledWith({ where: { id: HRMS_SETTINGS_ID }, update: {}, create: { id: HRMS_SETTINGS_ID } });
     expect(HRMS_SETTINGS_ID).toBe("global");
@@ -302,6 +305,49 @@ describe("saveHrmsSettings", () => {
   });
 });
 
+describe("saveHrmsSettings without an HR key ring", () => {
+  it("refuses switching core on without a key ring, with HR_KEYS_MISSING, before asking the plan", async () => {
+    keyRingConfigured = false;
+    const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect(err).toMatchObject({ statusCode: 409, code: "HR_KEYS_MISSING", message: "Set HR_DATA_KEYS on the server before switching on People (HR)." });
+    expect(entitlementsCalls).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses switching ANY module on without a key ring (core already on), naming it, before asking the plan", async () => {
+    row = { ...freshRow(), enabled: true, updatedById: "sa-0" };
+    keyRingConfigured = false;
+    for (const [field, label] of [
+      ["documentsEnabled", "HR documents"],
+      ["onboardingEnabled", "Onboarding"],
+      ["offboardingEnabled", "Offboarding"],
+      ["payrollEnabled", "Payroll hand-off"]
+    ] as const) {
+      const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true, [field]: true }).catch((e: unknown) => e);
+      expect(err, field).toBeInstanceOf(AppError);
+      expect(err, field).toMatchObject({ statusCode: 409, code: "HR_KEYS_MISSING", message: `Set HR_DATA_KEYS on the server before switching on ${label}.` });
+    }
+    expect(entitlementsCalls).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("still saves other fields while core stays on without a ring, and lets core be switched off", async () => {
+    row = { ...freshRow(), enabled: true, updatedById: "sa-0" };
+    keyRingConfigured = false;
+    const kept = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true, noticeDaysByType: { FULL_TIME: 30 } });
+    expect(kept.noticeDaysByType).toEqual({ FULL_TIME: 30 });
+    const off = await saveHrmsSettings({ id: "sa-1" }, ALL_OFF);
+    expect(off.enabled).toBe(false);
+  });
+
+  it("reports encryptionKeysConfigured in the view", async () => {
+    expect((await getHrmsSettings()).encryptionKeysConfigured).toBe(true);
+    keyRingConfigured = false;
+    expect((await getHrmsSettings()).encryptionKeysConfigured).toBe(false);
+  });
+});
+
 describe("shared canViewHrms / canConfigureHrms", () => {
   it("the key only (SUPER_ADMIN through its seeded grant); never the role name, never a signed-out caller", async () => {
     const { canViewHrms, canConfigureHrms, hrmsModules, HRMS_DEFAULT_CHECKPOINTS } = await import("@timesheet/shared");
@@ -411,6 +457,25 @@ describe("assertHrmsModuleEnabled", () => {
     await getHrmsStatusCached();
     entitlements = { ...STARTER };
     await expect(assertHrmsModuleEnabled("core")).rejects.toMatchObject({ code: "HRMS_NOT_IN_PLAN" });
+  });
+
+  it("inside a transaction: reuses the plan read before it (no control-plane call) and reads only the switches through tx", async () => {
+    row = { ...freshRow(), enabled: true, documentsEnabled: true };
+    const plan = await assertHrmsModuleEnabled("documents");
+    expect(entitlementsCalls).toHaveBeenCalledTimes(1);
+    const txFindUnique = vi.fn(async () => ({ enabled: true, documentsEnabled: true, onboardingEnabled: false, offboardingEnabled: false, payrollEnabled: false }));
+    const tx = { hrmsSettings: { findUnique: txFindUnique } } as never;
+    await expect(assertHrmsModuleEnabled("documents", { tx, plan })).resolves.toMatchObject({ enabled: { core: true, documents: true }, documentStorageMb: 2048 });
+    expect(entitlementsCalls).toHaveBeenCalledTimes(1);
+    expect(txFindUnique).toHaveBeenCalledTimes(1);
+    // A switch turned off and committed while the transaction waited is seen through tx.
+    txFindUnique.mockResolvedValueOnce({ enabled: true, documentsEnabled: false, onboardingEnabled: false, offboardingEnabled: false, payrollEnabled: false });
+    await expect(assertHrmsModuleEnabled("documents", { tx, plan })).rejects.toMatchObject({ code: "HRMS_MODULE_OFF" });
+    // No settings row reads as every switch off; the plan decides HRMS_NOT_IN_PLAN without a new read.
+    txFindUnique.mockResolvedValueOnce(null as never);
+    await expect(assertHrmsModuleEnabled("core", { tx, plan })).rejects.toMatchObject({ code: "HRMS_MODULE_OFF" });
+    await expect(assertHrmsModuleEnabled("offboarding", { tx, plan })).rejects.toMatchObject({ code: "HRMS_NOT_IN_PLAN" });
+    expect(entitlementsCalls).toHaveBeenCalledTimes(1);
   });
 
   it("fails closed on a control-plane error", async () => {

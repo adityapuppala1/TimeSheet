@@ -148,6 +148,8 @@ jobs:
       # every step that loads the app config sat behind an earlier failing gate in this same job and
       # had therefore never run. Count it if you edit it; the failure is a Zod error deep in a seed.
       ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      # CI-only HR key ring (a fixed pattern, not a credential). Differs from ENCRYPTION_KEY on purpose.
+      HR_DATA_KEYS: "v1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
       WEB_ORIGIN: "http://localhost:5173"
       APP_BASE_URL: "http://localhost:5173"
       DEFAULT_ORG_SLUG: "default"
@@ -367,6 +369,8 @@ jobs:
       # sign in to the console — and no password literal sits in this file for a scanner to report.
       PLATFORM_ADMIN_BOOTSTRAP_PASSWORD: "ci-console-${{ github.run_id }}-${{ github.run_attempt }}"
       ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      # CI-only HR key ring (a fixed pattern, not a credential). Differs from ENCRYPTION_KEY on purpose.
+      HR_DATA_KEYS: "v1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
       WEB_ORIGIN: "http://localhost:5173"
       APP_BASE_URL: "http://localhost:5173"
       DEFAULT_ORG_SLUG: "default"

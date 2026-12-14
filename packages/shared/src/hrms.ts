@@ -1,6 +1,7 @@
 /**
  * HRMS (People (HR)): the module list, the status and settings shapes the API serves at
- * /api/hr/status and /api/hr/settings, and the two pure gates the web uses to show HR screens.
+ * /api/hr/status and /api/hr/settings, the two pure gates the web uses to show HR screens, and the
+ * maker-checker kinds, statuses and views served at /api/hr/approvals.
  *
  * Type-only imports from ./index.js: index.ts re-exports this file, so a value import back would
  * be a cycle. The permission strings below are checked against `Permission` by `satisfies`.
@@ -37,11 +38,97 @@ export interface HrmsSettingsView {
   checkerFallbackToSuperAdmin: boolean;
   /** ISO time of the last save; null while the settings have never been saved. */
   updatedAt: string | null;
+  /** Server-derived: is the HR_DATA_KEYS ring configured? Never part of a save. Core cannot be switched on without it. */
+  encryptionKeysConfigured: boolean;
 }
 
-export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt">;
+export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt" | "encryptionKeysConfigured">;
 
 export const HRMS_DEFAULT_CHECKPOINTS = [30, 60, 90] as const;
+
+/* ---------- Maker-checker (spec 3.2, S2, S3, S7) ----------
+ * Pinned against the Prisma enums and the migration's ENUM columns by
+ * apps/api/tests/unit/hrms-change-requests-migration.test.ts: change all three together. */
+
+/** Every kind of HR change that needs a second person. Each later phase registers a handler for its kinds. */
+export const hrChangeKinds = [
+  "PROFILE_SENSITIVE",
+  "PROBATION_EXTEND",
+  "PROBATION_TERMINATE",
+  "NOTICE_WAIVE",
+  "LWD_CHANGE",
+  "PAYROLL_REOPEN",
+  "DOCUMENT_PURGE",
+  "FNF_SIGNOFF"
+] as const;
+export type HrChangeKind = (typeof hrChangeKinds)[number];
+
+export const hrChangeStatuses = ["PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED"] as const;
+export type HrChangeStatus = (typeof hrChangeStatuses)[number];
+
+/** A request nobody decides within this many days expires. */
+export const HR_CHANGE_TTL_DAYS = 14;
+
+export const HR_CHANGE_KIND_LABELS: Record<HrChangeKind, string> = {
+  PROFILE_SENSITIVE: "Profile change",
+  PROBATION_EXTEND: "Probation extension",
+  PROBATION_TERMINATE: "Probation termination",
+  NOTICE_WAIVE: "Notice period waiver",
+  LWD_CHANGE: "Last working day change",
+  PAYROLL_REOPEN: "Payroll month re-open",
+  DOCUMENT_PURGE: "Document purge",
+  FNF_SIGNOFF: "Full and final sign-off"
+};
+
+export interface HrPersonRef {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+}
+
+/** One request as the approvals inbox sees it. Values are masked; the real ones come only from reveal. */
+export interface HrChangeRequestView {
+  id: string;
+  kind: HrChangeKind;
+  /** A PENDING row past `expiresAt` is served as "EXPIRED". */
+  status: HrChangeStatus;
+  /** "-" when the kind has no field. */
+  field: string;
+  fieldLabel: string;
+  subject: HrPersonRef;
+  maker: HrPersonRef;
+  checker: HrPersonRef | null;
+  reason: string;
+  decisionNote: string | null;
+  beforeMasked: string | null;
+  afterMasked: string | null;
+  /** Sent back on approve; the server refuses a mismatch (S2). */
+  payloadHash: string;
+  viaFallback: boolean;
+  createdAt: string;
+  decidedAt: string | null;
+  expiresAt: string;
+  /** For the caller, judged by the server (the S2 rules are never re-implemented in the web). */
+  canDecide: boolean;
+  blockedReason: string | null;
+  canCancel: boolean;
+  canReveal: boolean;
+}
+
+export const hrApprovalScopes = ["waiting", "pending", "mine", "decided"] as const;
+export type HrApprovalScope = (typeof hrApprovalScopes)[number];
+
+export interface HrApprovalsList {
+  items: HrChangeRequestView[];
+  counts: { waiting: number; pending: number; mine: number };
+  nextCursor: string | null;
+}
+
+/** The decrypted values, from POST /api/hr/approvals/:id/reveal. Never cached. */
+export interface HrRevealedValues {
+  before: string | null;
+  after: string;
+}
 
 type HrmsViewer = { role?: string; permissions?: readonly string[] | null } | null | undefined;
 

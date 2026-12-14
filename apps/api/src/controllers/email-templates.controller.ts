@@ -198,7 +198,10 @@ emailTemplatesRouter.get("/:key/log", async (req, res) => {
     orderBy: { createdAt: "desc" },
     take: 30
   });
-  res.json(logs);
+  // An hr.* body names the person an HR change is about and the field changed: HR-confidential, and
+  // not every super admin is HR. The row (who, when, status, error) still shows; the body does not.
+  // Redacted here rather than by not storing it, so a deferred HR send keeps its retry.
+  res.json(key.startsWith("hr.") ? logs.map(({ payload: _payload, ...row }) => row) : logs);
 });
 
 const upsertSchema = z.object({

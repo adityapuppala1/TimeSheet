@@ -1,0 +1,1290 @@
+/**
+ * WHAT: the HR maker-checker engine (spec 3.2 and section 6 S2, S3, S7; plan 1b Tasks 4-5). A
+ * sensitive HR change is never written directly: one person (the maker) asks for it here, and a
+ * second person (the checker) approves it before the module's handler applies it.
+ *
+ * THE RULES:
+ *   - The checker is never the maker and never the subject, whatever roles they hold or which one
+ *     is active. Eligibility counts HELD roles (User.roleId plus UserRole), never the active role
+ *     (S2): eligibility.ts#checkerVerdict, the only copy of the rule.
+ *   - A super admin decides only as the single-HR fallback: HrmsSettings.checkerFallbackToSuperAdmin
+ *     is on AND no other active human holds a non-super-admin role granted hr:approve (S2).
+ *   - HR approvals never consult approval delegations (S2): an absent HR admin's work is not
+ *     handed to whoever covers their timesheets.
+ *   - At most one PENDING request per (kind, subject, field), enforced by the unique `pendingKey`
+ *     column, which every decision clears (S7). A concurrent duplicate loses on the index (P2002)
+ *     and gets 409 HR_REQUEST_PENDING.
+ *   - Values are sealed (S3, D5): the payload is encrypted with the HR field cipher under AAD
+ *     {orgId, "HrChangeRequest", id, "payload"}, the before value under field "before", and only
+ *     masked copies are stored in clear, so lists never decrypt. orgId always comes from
+ *     requireTenantContext(), never from input. Audit metadata carries masked values only.
+ *   - A request nobody else could approve is refused at creation (D7, 409 HR_NO_CHECKER) instead
+ *     of being left to expire.
+ *   - Create and approve need the handler's module enabled (D9); list, reveal, reject and cancel do
+ *     not, so data stays readable and closable after a downgrade.
+ *   - No production handler exists in 1b (D1) and there is no generic create route: modules from
+ *     phase 2 on register a handler (handlers/index.ts) and call createHrChangeRequest from their
+ *     own routes.
+ *   - Decisions (Task 5) lock the subject's and the checker's User rows in ascending id order, then
+ *     the HrChangeRequest row (D10), then, only for a super-admin fallback decision, share-lock the
+ *     HrmsSettings row (N6). The checker is judged on facts read under those locks, and the status
+ *     flips with a conditional update on PENDING (pendingKey cleared), so a double approve applies
+ *     once: the loser gets 409 HR_REQUEST_DECIDED and writes nothing. The apply and its audit row
+ *     share that transaction. Approve also re-checks the payload hash (S2) and refuses when the
+ *     value being replaced changed since the request was made (N5, HR_BEFORE_CHANGED).
+ *   - Create and every decision run at READ COMMITTED (HR_TX_OPTIONS), so facts read after a lock
+ *     is granted are the committed ones, not a snapshot from before the wait. Create locks the
+ *     subject's and the maker's User rows first too, in one ascending-id statement (D10 order). A
+ *     create or decision lost to lock contention (deadlock, lock wait or transaction timeout) is 409
+ *     HR_REQUEST_BUSY; a handler fault is 500 HR_APPLY_FAILED, logged by code only, since a driver's
+ *     message can quote the value.
+ *   - Reveal (hr:sensitive:view, any status) is audited as hr.change_revealed without values, and
+ *     the audit row is written before the values are returned. Lists, views and the expiry sweep never
+ *     read the sealed columns; approve and reveal ask for them by name (N3).
+ *   - CANONICAL IDS (B1): User.id is utf8mb4_unicode_ci, so a lookup by "SUBJECT" finds "subject".
+ *     Every id the engine compares, stores, keys or audits is the one the DATABASE returned
+ *     (activePerson), never the string a caller sent; set exclusions compare with sameUserId, the
+ *     way the database does. A raw id would let a maker make the subject count as "another
+ *     checker", dodge the pending key, or slip past a handler's self-rule.
+ *   - A PENDING row past expiresAt that the daily sweep has not reached yet is expired (pendingKey
+ *     cleared, hr.change_expired audited) by the create that needs its key (S1), so it never blocks
+ *     a new request for up to a day.
+ *
+ * pendingKey FORMAT: "<kind>:<subjectUserId>:<field>" when that fits the column (191 characters);
+ * otherwise "sha256:" + the hex SHA-256 of that same text (71 characters). Neither kind nor field
+ * can contain ":" and a kind is upper-case, so the two forms can never collide, and the same
+ * (kind, subject, field) always gives the same key. See hrPendingKey.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { Prisma, type HrChangeRequest } from "@prisma/client";
+import { z } from "zod";
+import {
+  HR_CHANGE_TTL_DAYS,
+  hrApprovalScopes,
+  hrChangeKinds,
+  permissions,
+  resolveHeldRoles,
+  type HrApprovalScope,
+  type HrApprovalsList,
+  type HrChangeKind,
+  type HrChangeRequestView,
+  type HrPersonRef,
+  type HrRevealedValues,
+  type RoleName
+} from "@timesheet/shared";
+import { prisma } from "../../config/prisma.js";
+import { requireTenantContext } from "../../config/tenant-context.js";
+import { AppError } from "../../middleware/error.js";
+import { decryptHrField, encryptHrField, getHrKeyRing, type HrAad } from "../../utils/hr-crypto.js";
+import { auditTx, type AuditProvenance } from "../audit.service.js";
+import { runInBackground } from "../../utils/run-in-background.js";
+import { errorCodeOf } from "../../utils/error-code.js";
+import { assertHrmsModuleEnabled, getHrmsSettings } from "../hrms-settings.service.js";
+import { COUNTED_PEOPLE } from "../people-visibility.service.js";
+import { checkerVerdict, sameUserId, type CheckerFacts } from "./eligibility.js";
+import { noticeChangeDecided, noticeChangeRequested, noticeSubject, type NoticeOutcome, type NoticeRow } from "./notices.js";
+import { openPayload, payloadHashMatches, sealPayload } from "./envelope.js";
+import { hrChangeHandler, type HrActor, type HrChangeHandler } from "./registry.js";
+
+export const HR_CHANGE_ENTITY = "HrChangeRequest";
+
+const SUPER_ADMIN: RoleName = "SUPER_ADMIN";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIELD_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const PENDING_KEY_MAX = 191;
+/** User.id is VARCHAR(191): a longer "id" names nobody, so it is never looked up. */
+const USER_ID_MAX = 191;
+/** A mask made only of redaction characters shows nothing, even when the value is "X". */
+const FULLY_REDACTED = /^[X*•]+$/u;
+const FIELD_LABEL_MAX = 80;
+const MASK_MAX = 120;
+const REASON_MIN = 3;
+const REASON_MAX = 500;
+
+/** Active humans: not deactivated or deleted, not an AI agent, and ACTIVE (not awaiting verification). */
+const ACTIVE_HUMAN = { ...COUNTED_PEOPLE, status: "ACTIVE" } as const;
+
+type Db = Pick<typeof prisma, "role" | "user">;
+
+/* ------------------------------------------------------------------ *
+ * Keys and AAD
+ * ------------------------------------------------------------------ */
+
+/** The unique pending key (S7). Fits VARCHAR(191) always; see the header for the two forms. */
+export function hrPendingKey(kind: HrChangeKind, subjectUserId: string, field: string): string {
+  const plain = `${kind}:${subjectUserId}:${field}`;
+  if (plain.length <= PENDING_KEY_MAX) return plain;
+  return `sha256:${createHash("sha256").update(plain, "utf8").digest("hex")}`;
+}
+
+/** The AAD for one column of one request. The org is ALWAYS the tenant context's. */
+export function hrChangeAad(id: string, field: "payload" | "before"): HrAad {
+  return { orgId: requireTenantContext().orgId, entity: HR_CHANGE_ENTITY, id, field };
+}
+
+/* ------------------------------------------------------------------ *
+ * Who can check
+ * ------------------------------------------------------------------ */
+
+interface CheckerPool {
+  /** Roles granted hr:approve. */
+  approveRoleNames: string[];
+  /** Active humans HOLDING a non-super-admin approve role. */
+  regularIds: string[];
+  /** Active humans holding SUPER_ADMIN and no regular approve role. */
+  superAdminIds: string[];
+}
+
+async function loadCheckerPool(db: Db = prisma): Promise<CheckerPool> {
+  const approveRoles = await db.role.findMany({
+    where: { permissions: { some: { permission: { key: permissions.HR_APPROVE } } } },
+    select: { id: true, name: true }
+  });
+  const regularRoleIds = new Set(approveRoles.filter((r) => r.name !== SUPER_ADMIN).map((r) => r.id));
+  // N1: super admins count for the fallback only while SUPER_ADMIN is itself granted hr:approve.
+  const superAdminRole = approveRoles.find((r) => r.name === SUPER_ADMIN) ?? null;
+  const roleIds = approveRoles.map((r) => r.id);
+  const pool: CheckerPool = { approveRoleNames: approveRoles.map((r) => r.name), regularIds: [], superAdminIds: [] };
+  if (roleIds.length === 0) return pool;
+  const holders = await db.user.findMany({
+    where: { ...ACTIVE_HUMAN, OR: [{ roleId: { in: roleIds } }, { userRoles: { some: { roleId: { in: roleIds } } } }] },
+    select: { id: true, roleId: true, userRoles: { select: { roleId: true } } },
+    orderBy: { id: "asc" }
+  });
+  for (const holder of holders) {
+    const held = new Set([holder.roleId, ...holder.userRoles.map((r) => r.roleId)]);
+    if ([...held].some((id) => regularRoleIds.has(id))) pool.regularIds.push(holder.id);
+    else if (superAdminRole && held.has(superAdminRole.id)) pool.superAdminIds.push(holder.id);
+  }
+  return pool;
+}
+
+/** `ids` minus every id in `excludeIds`, compared the way the database compares User.id (B1). */
+function withoutIds(ids: readonly string[], excludeIds: readonly string[]): string[] {
+  return ids.filter((id) => !excludeIds.some((x) => sameUserId(id, x)));
+}
+
+/**
+ * Who could decide a request, by HELD role, active humans only, minus `excludeIds` (pass the maker
+ * and the subject; any case). `regular` hold a non-super-admin approve role (HR_ADMIN today);
+ * `superAdmins` hold SUPER_ADMIN and no regular approve role, and decide only through the fallback.
+ */
+export async function eligibleCheckerIds(excludeIds: readonly string[]): Promise<{ regular: string[]; superAdmins: string[] }> {
+  const pool = await loadCheckerPool();
+  return { regular: withoutIds(pool.regularIds, excludeIds), superAdmins: withoutIds(pool.superAdminIds, excludeIds) };
+}
+
+/** An active human as the database has them: the CANONICAL id (B1) and every role they HOLD (the
+ *  active one plus UserRole rows). Null for an unknown id or anyone who is not an active human
+ *  (N4): a deactivated HR admin holds nothing. */
+interface ActivePerson {
+  id: string;
+  heldRoles: RoleName[];
+}
+
+async function activePerson(userId: unknown, db: Db = prisma): Promise<ActivePerson | null> {
+  if (typeof userId !== "string" || userId === "" || userId.length > USER_ID_MAX) return null;
+  const user = await db.user.findFirst({
+    where: { id: userId, ...ACTIVE_HUMAN },
+    select: { id: true, role: { select: { name: true } }, userRoles: { select: { role: { select: { name: true } } } } }
+  });
+  if (!user) return null;
+  return { id: user.id, heldRoles: resolveHeldRoles(user.role.name as RoleName, user.userRoles.map((r) => r.role.name as RoleName)) };
+}
+
+/* ------------------------------------------------------------------ *
+ * The view (pure)
+ * ------------------------------------------------------------------ */
+
+/** What the view needs to know about the caller, loaded once per call (never per row). */
+export interface CallerFacts {
+  id: string;
+  /** The ACTIVE role's permissions: hr:approve gates the buttons, hr:sensitive:view the reveal. */
+  permissions: readonly string[];
+  /** HELD roles, for the S2 rule. */
+  heldRoles: readonly string[];
+  approveRoleNames: readonly string[];
+  /** Active humans holding a non-super-admin approve role (unfiltered: the view subtracts per row). */
+  regularCheckerIds: ReadonlySet<string>;
+  fallbackOn: boolean;
+}
+
+export type HrChangeRow = Pick<
+  HrChangeRequest,
+  | "id"
+  | "kind"
+  | "status"
+  | "subjectUserId"
+  | "makerId"
+  | "checkerId"
+  | "field"
+  | "fieldLabel"
+  | "reason"
+  | "decisionNote"
+  | "beforeMasked"
+  | "afterMasked"
+  | "payloadHash"
+  | "viaFallback"
+  | "createdAt"
+  | "decidedAt"
+  | "expiresAt"
+>;
+
+function personRef(id: string, names: Map<string, HrPersonRef>): HrPersonRef {
+  // The request outlives accounts (D6): a removed person still reads as someone.
+  return names.get(id) ?? { id, name: "Former user", avatarUrl: null };
+}
+
+export function toHrChangeView(row: HrChangeRow, names: Map<string, HrPersonRef>, caller: CallerFacts, now: Date): HrChangeRequestView {
+  const status = row.status === "PENDING" && now.getTime() >= row.expiresAt.getTime() ? "EXPIRED" : row.status;
+  let canDecide = false;
+  let blockedReason: string | null = null;
+  if (status === "PENDING" && caller.permissions.includes(permissions.HR_APPROVE)) {
+    const excluded = [row.makerId, row.subjectUserId, caller.id];
+    const verdict = checkerVerdict({
+      actorId: caller.id,
+      actorHeldRoles: caller.heldRoles,
+      makerId: row.makerId,
+      subjectUserId: row.subjectUserId,
+      approveRoleNames: caller.approveRoleNames,
+      otherCheckerCount: withoutIds([...caller.regularCheckerIds], excluded).length,
+      fallbackOn: caller.fallbackOn
+    });
+    canDecide = verdict.ok;
+    blockedReason = verdict.ok ? null : verdict.message;
+  }
+  return {
+    id: row.id,
+    kind: row.kind,
+    status,
+    field: row.field,
+    fieldLabel: row.fieldLabel,
+    subject: personRef(row.subjectUserId, names),
+    maker: personRef(row.makerId, names),
+    checker: row.checkerId ? personRef(row.checkerId, names) : null,
+    reason: row.reason,
+    decisionNote: row.decisionNote,
+    beforeMasked: row.beforeMasked,
+    afterMasked: row.afterMasked,
+    payloadHash: row.payloadHash,
+    viaFallback: row.viaFallback,
+    createdAt: row.createdAt.toISOString(),
+    decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+    expiresAt: row.expiresAt.toISOString(),
+    canDecide,
+    blockedReason,
+    canCancel: status === "PENDING" && sameUserId(caller.id, row.makerId),
+    canReveal: caller.permissions.includes(permissions.HR_SENSITIVE_VIEW)
+  };
+}
+
+async function namesFor(ids: Iterable<string>): Promise<Map<string, HrPersonRef>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  // Deactivated people included on purpose: a request about or by them must still say who.
+  const rows = await prisma.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true, avatarUrl: true } });
+  return new Map(rows.map((r) => [r.id, { id: r.id, name: r.name, avatarUrl: r.avatarUrl }]));
+}
+
+function callerFactsFrom(actor: HrActor, pool: CheckerPool, heldRoles: readonly string[], fallbackOn: boolean): CallerFacts {
+  return {
+    id: actor.id,
+    permissions: actor.permissions,
+    heldRoles,
+    approveRoleNames: pool.approveRoleNames,
+    regularCheckerIds: new Set(pool.regularIds),
+    fallbackOn
+  };
+}
+
+/** The caller's facts for toHrChangeView, in a fixed number of queries. The id is the canonical one
+ *  from the database (B1); someone who is not an active human holds no roles (N4). */
+export async function loadHrCallerFacts(actor: HrActor): Promise<CallerFacts> {
+  const [pool, me, settings] = await Promise.all([loadCheckerPool(), activePerson(actor.id), getHrmsSettings()]);
+  // The raw actor.id is kept only for a caller who is not an active human, and it is harmless there:
+  // they hold no roles, so checkerVerdict never answers ok for them (no canDecide, nothing in
+  // "waiting"); every comparison with it is case-insensitive (sameUserId, or SQL under the column's
+  // own collation), exactly as the database would compare it; and it is never written to a row or an
+  // audit entry (every decision re-reads the caller's row inside its own transaction).
+  return callerFactsFrom({ ...actor, id: me?.id ?? actor.id }, pool, me?.heldRoles ?? [], settings.checkerFallbackToSuperAdmin);
+}
+
+/* ------------------------------------------------------------------ *
+ * Create
+ * ------------------------------------------------------------------ */
+
+function isHrChangeKind(kind: unknown): kind is HrChangeKind {
+  return typeof kind === "string" && (hrChangeKinds as readonly string[]).includes(kind);
+}
+
+const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
+
+/**
+ * Every HR change transaction (create and each decision) runs at READ COMMITTED, not InnoDB's
+ * default REPEATABLE READ. Under REPEATABLE READ every plain read after the first one comes from the
+ * snapshot that first read took, so facts re-read AFTER a lock is granted (the fallback setting
+ * behind its share lock, the checker pool, the request) could predate a change committed while the
+ * transaction waited: a fallback approval could apply after the fallback was switched off. Under
+ * READ COMMITTED each statement sees what is committed when it runs, so a read made after a lock
+ * sees everything the lock was waiting for.
+ */
+const HR_TX_OPTIONS = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted } as const;
+
+const PRISMA_CONTENTION = new Set(["P2028", "P2034"]);
+/** MySQL/MariaDB 1213 (deadlock, rolled back) and 1205 (lock wait timeout). */
+const MYSQL_CONTENTION = new Set([1213, 1205]);
+
+/**
+ * Is this a transaction lost to contention rather than a fault: Prisma P2028 (the transaction timed
+ * out or closed waiting) or P2034 (write conflict or deadlock), or the driver's MySQL 1213 / 1205,
+ * however Prisma wrapped it (a raw query's P2010 carries the driver error in meta.driverAdapterError;
+ * a driver adapter error carries it in cause). Reads codes only, never a message.
+ */
+export function isHrLockContention(error: unknown, depth = 0): boolean {
+  if (depth > 4 || error === null || typeof error !== "object") return false;
+  const e = error as { code?: unknown; errno?: unknown; originalCode?: unknown; kind?: unknown; cause?: unknown; meta?: { driverAdapterError?: unknown } };
+  if (typeof e.code === "string" && PRISMA_CONTENTION.has(e.code)) return true;
+  if (e.kind === "TransactionWriteConflict") return true;
+  if ([e.errno, e.code, e.originalCode].some((v) => (typeof v === "number" || typeof v === "string") && MYSQL_CONTENTION.has(Number(v)))) return true;
+  return isHrLockContention(e.cause, depth + 1) || isHrLockContention(e.meta?.driverAdapterError, depth + 1);
+}
+
+const busy = () => new AppError(409, "Someone else is acting on this request. Try again.", { code: "HR_REQUEST_BUSY" });
+
+/** A create's or a decision's transaction (create, approve, reject, cancel): READ COMMITTED, and a
+ *  loss to lock contention is 409 HR_REQUEST_BUSY (nothing was written; trying again is safe), never
+ *  a 500. Any other error passes through unchanged. */
+async function hrTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  try {
+    return await prisma.$transaction(fn, HR_TX_OPTIONS);
+  } catch (error) {
+    if (isHrLockContention(error)) throw busy();
+    throw error;
+  }
+}
+
+/**
+ * D10: X-locks these User rows (canonical ids; duplicates dropped) in ONE statement, in ascending id
+ * order. Create and cancel (subject + maker) and a decision (subject + checker) all go through here,
+ * always BEFORE any HrChangeRequest row lock, so two
+ * HR transactions about the same people always take the same rows in the same order. Create must
+ * hold the maker's row too: its audit insert takes a share lock on the maker's User row through
+ * AuditLog_actorId_fkey, and taking that after the subject's X-lock would invert the order against
+ * an approval by the same person (subject + checker, ascending) and could deadlock.
+ */
+async function lockUsersInOrder(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
+  const userIds = [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+  await tx.$queryRaw`SELECT id FROM \`User\` WHERE id IN (${Prisma.join(userIds)}) ORDER BY id FOR UPDATE`;
+}
+
+/** An error's code or name for the log: a short identifier, never its message (a Prisma message
+ *  quotes the query's arguments, which here would be the plaintext value). */
+const LOG_TAG = /^\w{1,40}$/;
+
+function errorTag(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if ((typeof code === "string" || typeof code === "number") && LOG_TAG.test(String(code))) return String(code);
+  const name = error instanceof Error ? error.name : typeof error;
+  return LOG_TAG.test(name) ? name : "unknown";
+}
+
+/**
+ * Runs a handler's readBefore or apply. An AppError is the handler refusing, and passes through; lock
+ * contention passes through for the transaction to answer HR_REQUEST_BUSY. Anything else becomes 500
+ * HR_APPLY_FAILED, and only the kind, the step and the error's code or name are logged: the original
+ * error never reaches the response or the log, since it can carry the value being changed.
+ */
+async function runHandlerStep<T>(handler: HrChangeHandler, step: "readBefore" | "apply", fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof AppError || isHrLockContention(error)) throw error;
+    console.error(`[hr-change] ${handler.kind} ${step} failed (${errorTag(error)})`);
+    throw new AppError(500, "The HR change could not be applied.", { code: "HR_APPLY_FAILED" });
+  }
+}
+
+/** A handler's own output, checked: a bad one is a programming error (500), and the message never
+ *  carries the value. */
+function checkedField(handler: HrChangeHandler, payload: unknown): { field: string; fieldLabel: string } {
+  const field = handler.field(payload);
+  if (typeof field !== "string" || !FIELD_NAME.test(field)) {
+    throw new Error(`The ${handler.kind} handler returned an invalid field name.`);
+  }
+  const fieldLabel = handler.fieldLabel(field);
+  if (typeof fieldLabel !== "string" || fieldLabel.trim() === "" || fieldLabel.length > FIELD_LABEL_MAX) {
+    throw new Error(`The ${handler.kind} handler returned an invalid field label.`);
+  }
+  return { field, fieldLabel };
+}
+
+function checkedMask(handler: HrChangeHandler, value: string): string {
+  const masked = handler.mask(value);
+  // A mask longer than the column, or one that contains the whole value (however short), would put
+  // plaintext in a clear column and in the audit log. The one exception is a mask that is nothing
+  // but redaction ("XXXX" for the value "X"): it shows nothing.
+  if (typeof masked !== "string" || masked.length > MASK_MAX || (masked.includes(value) && !FULLY_REDACTED.test(masked))) {
+    throw new Error(`The ${handler.kind} handler returned an invalid mask.`);
+  }
+  return masked;
+}
+
+export interface CreateHrChangeInput {
+  kind: HrChangeKind;
+  subjectUserId: string;
+  payload: unknown;
+  reason: string;
+}
+
+/** What an expiry flip reads and audits: masked values only, never a sealed column. */
+const EXPIRING_SELECT = {
+  id: true,
+  kind: true,
+  field: true,
+  subjectUserId: true,
+  makerId: true,
+  beforeMasked: true,
+  afterMasked: true
+} as const satisfies Prisma.HrChangeRequestSelect;
+
+type ExpiringRow = Pick<HrChangeRow, keyof typeof EXPIRING_SELECT>;
+
+const EXPIRY_ACTOR: AuditProvenance = { actorType: "SYSTEM", actorLabel: "hr-change-expiry" };
+
+/**
+ * THE one expiry flip, shared by every expire path (S1): create's in-transaction expiry
+ * (expireStalePending), a decision that meets an expired request (assertOpen) and the daily sweep
+ * (expireDueHrChangeRequests). Conditional on PENDING and `expiresAt <= now`, so it can never undo a
+ * decision or expire a live request; it ALWAYS clears pendingKey, so the same (kind, subject, field)
+ * can be asked for again at once; and it audits hr.change_expired with masked values only, as the
+ * app's own action (SYSTEM). True when this call flipped the row.
+ */
+async function expireRow(tx: Prisma.TransactionClient, row: ExpiringRow, now: Date): Promise<boolean> {
+  const { count } = await tx.hrChangeRequest.updateMany({
+    where: { id: row.id, status: "PENDING", expiresAt: { lte: now } },
+    data: { status: "EXPIRED", pendingKey: null, decidedAt: now }
+  });
+  if (count !== 1) return false;
+  // Named key by key, never spread: assertOpen hands in a full VIEW_SELECT row, whose reason and
+  // payloadHash must not reach the audit log. Every expire path writes exactly these keys.
+  const metadata = {
+    kind: row.kind,
+    field: row.field,
+    subjectUserId: row.subjectUserId,
+    makerId: row.makerId,
+    beforeMasked: row.beforeMasked,
+    afterMasked: row.afterMasked
+  };
+  // No actor (SYSTEM): the insert takes no share lock on any User row, so an expiry holds only the
+  // request row and cannot deadlock against a decision's User-then-request lock order (D10).
+  await auditTx(tx, undefined, "hr.change_expired", HR_CHANGE_ENTITY, row.id, metadata, EXPIRY_ACTOR);
+  return true;
+}
+
+/**
+ * An expired PENDING row the daily sweep has not reached still holds its pendingKey (S1). Expire it
+ * here, inside the create's transaction and before the insert, so it does not block a new request
+ * for up to a day.
+ */
+async function expireStalePending(tx: Prisma.TransactionClient, pendingKey: string, now: Date): Promise<string | null> {
+  // pendingKey is unique, so there is at most one.
+  const stale = await tx.hrChangeRequest.findFirst({
+    where: { pendingKey, status: "PENDING", expiresAt: { lte: now } },
+    select: EXPIRING_SELECT
+  });
+  return stale && (await expireRow(tx, stale, now)) ? stale.id : null;
+}
+
+/* ------------------------------------------------------------------ *
+ * Notices (Task 6). Always AFTER the transaction committed, handed to runInBackground: a failed
+ * send is logged with the request id by notices.ts and never undoes or delays a decision.
+ * ------------------------------------------------------------------ */
+
+type NoticeSource = { id: string; fieldLabel: string; subjectUserId: string; makerId: string };
+
+/** Placeholders for a name that is missing, or that could not be looked up at all. */
+const SUBJECT_PLACEHOLDER = "a colleague";
+const MAKER_PLACEHOLDER = "Someone";
+
+function noticeRow(r: NoticeSource, names: ReadonlyMap<string, HrPersonRef>): NoticeRow {
+  return {
+    id: r.id,
+    fieldLabel: r.fieldLabel,
+    subjectUserId: r.subjectUserId,
+    subjectName: names.get(r.subjectUserId)?.name ?? SUBJECT_PLACEHOLDER,
+    makerId: r.makerId,
+    makerName: names.get(r.makerId)?.name ?? MAKER_PLACEHOLDER
+  };
+}
+
+/**
+ * The notice rows, with names. Never throws: when the names cannot be read the notices still go,
+ * with placeholders, because the subject's fraud warning must not depend on a lookup (logged by
+ * request id and error code only).
+ */
+async function noticeRowsFor(rows: readonly NoticeSource[]): Promise<NoticeRow[]> {
+  let names: ReadonlyMap<string, HrPersonRef> = new Map();
+  try {
+    names = await namesFor(rows.flatMap((r) => [r.subjectUserId, r.makerId]));
+  } catch (error) {
+    console.error(`[hr-change-notice] name lookup failed for request(s) ${rows.map((r) => r.id).join(", ")}: ${errorCodeOf(error)}`);
+  }
+  return rows.map((r) => noticeRow(r, names));
+}
+
+/** Tells each maker their request expired. Never throws (one maker's failure does not stop the rest). */
+export async function notifyExpiredHrChanges(rows: readonly NoticeSource[]): Promise<void> {
+  try {
+    for (const req of await noticeRowsFor(rows)) await noticeChangeDecided(req, "EXPIRED", null);
+  } catch (error) {
+    console.error(`[hr-change-notice] expiry notices failed: ${errorCodeOf(error)}`);
+  }
+}
+
+/** Expiry notices for rows a request path flipped on the way (create's stale row, a decision that met an expired row). */
+function noticeExpiredIds(maybeIds: ReadonlyArray<string | null>): void {
+  const ids = maybeIds.filter((id): id is string => id !== null);
+  if (ids.length === 0) return;
+  runInBackground(
+    prisma.hrChangeRequest.findMany({ where: { id: { in: [...ids] } }, select: { id: true, fieldLabel: true, subjectUserId: true, makerId: true } }).then(notifyExpiredHrChanges),
+    "hr-change-expired-notice"
+  );
+}
+
+function noticeRequested(row: HrChangeRow, checkerIds: readonly string[], sensitive: boolean): void {
+  runInBackground(
+    (async () => {
+      const [req] = await noticeRowsFor([row]);
+      // The subject's fraud warning FIRST: it must not wait behind (or on) the checkers' sends.
+      if (sensitive) await noticeSubject(req, "requested");
+      await noticeChangeRequested(req, checkerIds);
+    })(),
+    "hr-change-requested-notice"
+  );
+}
+
+function noticeDecision(row: HrChangeRow, outcome: Exclude<NoticeOutcome, "EXPIRED">, sensitive: boolean): void {
+  runInBackground(
+    (async () => {
+      const [req] = await noticeRowsFor([row]);
+      // A failed lookup reads as "an HR approver" in the copy; it never costs the notices.
+      const checkerId = row.checkerId;
+      const checkerName = checkerId ? await namesFor([checkerId]).then((m) => m.get(checkerId)?.name ?? null, () => null) : null;
+      await noticeChangeDecided(req, outcome, checkerName);
+      if (outcome === "APPROVED" && sensitive) await noticeSubject(req, "applied", checkerName);
+    })(),
+    "hr-change-decision-notice"
+  );
+}
+
+/**
+ * Asks for an HR change. Called by a module's own route (there is no generic create route, D1).
+ * Refusals, in order: 422 HR_KIND_UNAVAILABLE, the module gate (403 HRMS_*), 403 HR_NOT_MAKER,
+ * 422 HR_REASON_INVALID, 422 (ZodError) on the payload, 404 for the subject, 409 HR_NO_CHECKER,
+ * 503 HR_KEYS_MISSING, and 409 HR_REQUEST_PENDING when one is already waiting.
+ *
+ * The maker and the subject are looked up FIRST, and from then on only their canonical database
+ * ids are used (B1). A maker who is not an active human is not a maker. With a handler's own
+ * mayMake, an unknown subject is refused as HR_NOT_MAKER (the rule cannot run without one); with
+ * the default rule a maker gets the 404, after the 422s.
+ */
+export async function createHrChangeRequest(actor: HrActor, input: CreateHrChangeInput): Promise<HrChangeRequestView> {
+  const handler = isHrChangeKind(input.kind) ? hrChangeHandler(input.kind) : null;
+  if (!handler) throw new AppError(422, "This kind of HR change isn't available yet.", { code: "HR_KIND_UNAVAILABLE" });
+
+  await assertHrmsModuleEnabled(handler.module);
+
+  // B1: canonical ids from here on. `maker` and `subject` are the database's; input ids are dead.
+  const [maker, subject] = await Promise.all([activePerson(actor.id), activePerson(input.subjectUserId)]);
+  const notMaker = () => new AppError(403, "You can't ask for this HR change.", { code: "HR_NOT_MAKER" });
+  if (!maker) throw notMaker();
+  const makerActor: HrActor = { ...actor, id: maker.id };
+  const mayMake = handler.mayMake ? subject !== null && handler.mayMake(makerActor, subject.id) : actor.permissions.includes(permissions.HR_MANAGE);
+  if (!mayMake) throw notMaker();
+
+  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (reason.length < REASON_MIN || reason.length > REASON_MAX) {
+    throw new AppError(422, `Give a reason of ${REASON_MIN} to ${REASON_MAX} characters.`, { code: "HR_REASON_INVALID" });
+  }
+
+  // A ZodError is a 422 with the field names (middleware/error.ts). Validated before anything is
+  // read for the subject, so a malformed payload never reaches readBefore.
+  const payload = handler.payloadSchema.parse(input.payload);
+  const { field, fieldLabel } = checkedField(handler, payload);
+
+  if (!subject) throw new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
+
+  // D7: refuse what nobody could approve, rather than let it sit until it expires.
+  const [pool, settings] = await Promise.all([loadCheckerPool(), getHrmsSettings()]);
+  const excluded = [makerActor.id, subject.id];
+  const regular = withoutIds(pool.regularIds, excluded);
+  const superAdmins = withoutIds(pool.superAdminIds, excluded);
+  if (regular.length === 0 && (!settings.checkerFallbackToSuperAdmin || superAdmins.length === 0)) {
+    throw new AppError(
+      409,
+      'Nobody else can approve this yet. A super admin can give someone the HR admin role, or turn on "Let a super admin approve" in HR settings.',
+      { code: "HR_NO_CHECKER" }
+    );
+  }
+
+  // Fails closed (D2) before anything is written; one ring for the whole request.
+  const ring = getHrKeyRing();
+
+  // The id is generated up front: the AAD binds every ciphertext to its row.
+  const id = randomUUID();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + HR_CHANGE_TTL_DAYS * DAY_MS);
+  const after = handler.after(payload);
+  const afterMasked = checkedMask(handler, after);
+  const pendingKey = hrPendingKey(handler.kind, subject.id, field);
+
+  let row: HrChangeRow;
+  let staleExpiredId: string | null = null;
+  try {
+    row = await hrTransaction(async (tx) => {
+      // D10 order, the same as a decision's: the subject's and the maker's User rows first (one
+      // ascending-id statement, lockUsersInOrder), then request rows (the stale one
+      // expireStalePending flips, the new one). Taking the request row first, or the maker's row
+      // later (the audit insert's FK share lock), would invert the order against an approval of the
+      // same subject. It also holds the subject still while readBefore reads the value being
+      // replaced (the registry contract: a writer of a handler's field locks this row).
+      await lockUsersInOrder(tx, [subject.id, makerActor.id]);
+      staleExpiredId = await expireStalePending(tx, pendingKey, now);
+      const before = await runHandlerStep(handler, "readBefore", () => handler.readBefore(tx, subject.id, payload));
+      const beforeMasked = before === null ? null : checkedMask(handler, before);
+      const { payloadEnc, payloadHash } = sealPayload(payload, hrChangeAad(id, "payload"), ring);
+      const beforeEnc = before === null ? null : encryptHrField(before, hrChangeAad(id, "before"), ring);
+      const created = await tx.hrChangeRequest.create({
+        data: {
+          id,
+          kind: handler.kind,
+          subjectUserId: subject.id,
+          field,
+          fieldLabel,
+          payloadEnc,
+          beforeEnc,
+          payloadHash,
+          beforeMasked,
+          afterMasked,
+          reason,
+          makerId: makerActor.id,
+          status: "PENDING",
+          pendingKey,
+          createdAt: now,
+          expiresAt
+        }
+      });
+      await auditTx(
+        tx,
+        makerActor.id,
+        "hr.change_requested",
+        HR_CHANGE_ENTITY,
+        id,
+        { kind: handler.kind, field, subjectUserId: subject.id, beforeMasked, afterMasked },
+        actor.ip ? { ipAddress: actor.ip } : undefined
+      );
+      return created;
+    });
+  } catch (error) {
+    // The only unique key a create can hit is pendingKey (the id is a fresh UUID): a request for the
+    // same (kind, subject, field) is already waiting, possibly committed a moment ago by a
+    // concurrent create.
+    if (isUniqueViolation(error)) {
+      throw new AppError(409, "A change to this is already waiting for approval.", { code: "HR_REQUEST_PENDING" });
+    }
+    throw error;
+  }
+
+  noticeExpiredIds([staleExpiredId as string | null]);
+  // After the commit. The checkers are who could decide it (D7): regular holders, else the fallback super admins.
+  noticeRequested(row, regular.length > 0 ? regular : superAdmins, handler.sensitive);
+
+  const names = await namesFor([row.subjectUserId, row.makerId]);
+  return toHrChangeView(row, names, callerFactsFrom(makerActor, pool, maker.heldRoles, settings.checkerFallbackToSuperAdmin), now);
+}
+
+/* ------------------------------------------------------------------ *
+ * Guards for other modules
+ * ------------------------------------------------------------------ */
+
+/**
+ * Is a sensitive change about this person waiting for approval (not yet expired)? Phase 2's
+ * work-email guard (S1) refuses a work email change while this is true. A kind with no registered
+ * handler counts as sensitive: this is a fraud guard, so it fails closed.
+ */
+export async function hasPendingSensitiveHrRequest(subjectUserId: string): Promise<boolean> {
+  const rows = await prisma.hrChangeRequest.findMany({
+    where: { subjectUserId, status: "PENDING", expiresAt: { gt: new Date() } },
+    select: { kind: true }
+  });
+  return rows.some((r) => hrChangeHandler(r.kind)?.sensitive ?? true);
+}
+
+/* ------------------------------------------------------------------ *
+ * Decide, cancel, expire, reveal, list (plan 1b Task 5)
+ * ------------------------------------------------------------------ */
+
+/** HrmsSettings' single row (hrms-settings.service.ts#HRMS_SETTINGS_ID; repeated here so a test that
+ *  mocks the settings service cannot blank it). */
+const HRMS_SETTINGS_ROW = "global";
+const NOTE_MAX = 500;
+const NOTE_MIN = 3;
+const LIST_TAKE_DEFAULT = 25;
+const LIST_TAKE_MAX = 50;
+/** HrChangeRequest.id is VARCHAR(191): a longer id names nothing, so it is never looked up. */
+const REQUEST_ID_MAX = 191;
+
+/** The columns a view needs. Never the sealed ones (N3): those are read only by approve and reveal. */
+const VIEW_SELECT = {
+  id: true,
+  kind: true,
+  status: true,
+  subjectUserId: true,
+  makerId: true,
+  checkerId: true,
+  field: true,
+  fieldLabel: true,
+  reason: true,
+  decisionNote: true,
+  beforeMasked: true,
+  afterMasked: true,
+  payloadHash: true,
+  viaFallback: true,
+  createdAt: true,
+  decidedAt: true,
+  expiresAt: true
+} as const satisfies Prisma.HrChangeRequestSelect;
+
+const notFound = () => new AppError(404, "Request not found", { code: "HR_REQUEST_NOT_FOUND" });
+const alreadyDecided = () => new AppError(409, "This request was already decided.", { code: "HR_REQUEST_DECIDED" });
+const payloadChanged = () =>
+  new AppError(409, "This request changed since you opened it. Refresh and review it again.", { code: "HR_PAYLOAD_CHANGED" });
+const payloadDamaged = () => new AppError(500, "This HR request's stored change is damaged.", { code: "HR_PAYLOAD_INTEGRITY" });
+const expiredError = (expiresAt: Date) =>
+  new AppError(409, `This request expired on ${expiresAt.toISOString().slice(0, 10)}. Ask for it again.`, { code: "HR_REQUEST_EXPIRED" });
+
+const ipOf = (actor: HrActor): AuditProvenance | undefined => (actor.ip ? { ipAddress: actor.ip } : undefined);
+
+/** May this caller see this request at all? Holders of hr:view see every request; anyone else only
+ *  the ones they made (a handler's own mayMake can let someone without hr:view ask). Anything else
+ *  is answered as if the request did not exist (404). */
+function maySee(actor: HrActor, row: { makerId: string }): boolean {
+  return actor.permissions.includes(permissions.HR_VIEW) || sameUserId(actor.id, row.makerId);
+}
+
+/** The request as a view row, or the same 404 for "no such id" and "not yours to see". The row's own
+ *  id is canonical from here on (B1): a re-cased route id is dead. */
+async function visibleRequest(actor: HrActor, id: unknown): Promise<HrChangeRow> {
+  if (typeof id !== "string" || id === "" || id.length > REQUEST_ID_MAX) throw notFound();
+  const row = await prisma.hrChangeRequest.findUnique({ where: { id }, select: VIEW_SELECT });
+  if (!row || !maySee(actor, row)) throw notFound();
+  return row;
+}
+
+/** The caller's canonical User id (B1), active or not; null when there is no such user. */
+async function canonicalUserId(id: string): Promise<string | null> {
+  if (typeof id !== "string" || id === "" || id.length > USER_ID_MAX) return null;
+  const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+  return user?.id ?? null;
+}
+
+/**
+ * Refuses a request that can no longer be decided: 409 HR_REQUEST_DECIDED when it is not PENDING,
+ * and, when it is PENDING but past expiresAt, expires it (its own transaction, the shared flip) and
+ * answers 409 HR_REQUEST_EXPIRED. An expired request can never be approved (spec 3.2).
+ */
+async function assertOpen(row: HrChangeRow, now: Date): Promise<void> {
+  if (row.status !== "PENDING") throw alreadyDecided();
+  if (now.getTime() >= row.expiresAt.getTime()) {
+    const flipped = await prisma.$transaction((tx) => expireRow(tx, row, now));
+    if (flipped) noticeExpiredIds([row.id]);
+    throw expiredError(row.expiresAt);
+  }
+}
+
+/** The S2 facts for one decision, read through `tx` (inside the decision transaction). */
+async function deciderFacts(tx: Prisma.TransactionClient, actorId: string, row: HrChangeRow): Promise<{ me: ActivePerson | null; facts: CheckerFacts }> {
+  const me = await activePerson(actorId, tx);
+  const pool = await loadCheckerPool(tx);
+  const settings = await tx.hrmsSettings.findUnique({ where: { id: HRMS_SETTINGS_ROW }, select: { checkerFallbackToSuperAdmin: true } });
+  const id = me?.id ?? actorId;
+  return {
+    me,
+    facts: {
+      actorId: id,
+      actorHeldRoles: me?.heldRoles ?? [],
+      makerId: row.makerId,
+      subjectUserId: row.subjectUserId,
+      approveRoleNames: pool.approveRoleNames,
+      otherCheckerCount: withoutIds(pool.regularIds, [row.makerId, row.subjectUserId, id]).length,
+      fallbackOn: settings?.checkerFallbackToSuperAdmin ?? false
+    }
+  };
+}
+
+/** Tests only (the integration races): awaited inside every decision transaction (approve, reject
+ *  and cancel), after the row locks (and, for approve and reject, the first read of the request), so a test can hold a decision there while another
+ *  connection commits. Always null in production: the setter refuses outside NODE_ENV=test. */
+let decisionPause: ((requestId: string) => Promise<void>) | null = null;
+
+export function setHrDecisionPauseForTests(pause: ((requestId: string) => Promise<void>) | null): void {
+  if (process.env.NODE_ENV !== "test") throw new Error("setHrDecisionPauseForTests runs only under NODE_ENV=test.");
+  decisionPause = pause;
+}
+
+interface LockedDecision {
+  /** The checker's canonical id, from their User row read inside this transaction (B1). */
+  checkerId: string;
+  viaFallback: boolean;
+  /** The request as it stands under its row lock. */
+  current: HrChangeRow;
+}
+
+/**
+ * The start of every decision transaction (approve and reject). Lock order (D10): the subject's and
+ * the checker's User rows in ascending id order, then the HrChangeRequest row, then (fallback only,
+ * N6) a share lock on the HrmsSettings row. It cannot deadlock with writeUnderActOnLock, which locks
+ * a single User row. Then the request is re-read (refused unless still PENDING) and the caller is
+ * judged on facts read INSIDE the transaction: a role revoked after the inbox loaded counts.
+ *
+ * `actorCanonicalId` is the caller's User id as the database has it (null: no such user). Only that
+ * id is locked or returned; the raw `actorRawId` is used only to judge a caller with no row, who
+ * holds no roles and is always refused.
+ *
+ * Every read here runs after the locks at READ COMMITTED (HR_TX_OPTIONS), so it sees what committed
+ * while the locks were awaited. ACCEPTED RESIDUAL RACE: the checker pool (otherCheckerCount) counts
+ * OTHER users, whose rows are not locked. A role granted to, or taken from, a third person by a
+ * transaction still open when this one reads the pool is not serialised with this decision, so a
+ * fallback decision can be judged on the pool as committed a moment before that grant. Locking every
+ * approve-role holder would serialise all decisions against every role change; the window is one
+ * uncommitted role edit wide, and the grant itself is audited. LIKEWISE ACCEPTED: the module-switch
+ * row (approve re-reads it in this transaction, after the locks, NIT 8) and the maker's User row (not
+ * locked here) are read without a lock, so switching the module off, or deactivating the maker, in a
+ * transaction that commits after that read is not serialised with this decision.
+ */
+async function lockAndJudge(
+  tx: Prisma.TransactionClient,
+  actorRawId: string,
+  actorCanonicalId: string | null,
+  row: HrChangeRow,
+  now: Date
+): Promise<LockedDecision> {
+  await lockUsersInOrder(tx, [row.subjectUserId, ...(actorCanonicalId ? [actorCanonicalId] : [])]);
+  await tx.$queryRaw`SELECT id FROM \`HrChangeRequest\` WHERE id = ${row.id} FOR UPDATE`;
+
+  const current = await tx.hrChangeRequest.findUnique({ where: { id: row.id }, select: VIEW_SELECT });
+  if (!current || current.status !== "PENDING") throw alreadyDecided();
+  // assertOpen already expired anything due at `now`; expiresAt never changes, so this only guards.
+  if (now.getTime() >= current.expiresAt.getTime()) throw expiredError(current.expiresAt);
+  await decisionPause?.(current.id);
+
+  const actorId = actorCanonicalId ?? actorRawId;
+  let judged = await deciderFacts(tx, actorId, current);
+  let verdict = checkerVerdict(judged.facts);
+  if (verdict.ok && verdict.viaFallback) {
+    // N6: hold the setting still (a concurrent "turn fallback off" waits on this share lock) and
+    // judge again on the facts read after taking it. MariaDB 10.4, the dev box's server, has no
+    // FOR SHARE; LOCK IN SHARE MODE is the same lock and MySQL 8 accepts it too.
+    await tx.$queryRaw`SELECT id FROM \`HrmsSettings\` WHERE id = ${HRMS_SETTINGS_ROW} LOCK IN SHARE MODE`;
+    judged = await deciderFacts(tx, actorId, current);
+    verdict = checkerVerdict(judged.facts);
+  }
+  if (!verdict.ok) throw new AppError(403, verdict.message, { code: verdict.code });
+  // An ok verdict needs held roles, and only an active human (a row read just now) holds any.
+  if (!judged.me) throw new AppError(403, "You can't decide HR changes.", { code: "HR_NOT_CHECKER" });
+  return { checkerId: judged.me.id, viaFallback: verdict.viaFallback, current };
+}
+
+/** The conditional flip every decision makes: only a PENDING, unexpired row moves, and pendingKey is
+ *  always cleared (S7). Any other count means someone else decided first: 409, nothing written. */
+async function claim(tx: Prisma.TransactionClient, id: string, now: Date, data: Prisma.HrChangeRequestUpdateManyMutationInput): Promise<void> {
+  const { count } = await tx.hrChangeRequest.updateMany({
+    where: { id, status: "PENDING", expiresAt: { gt: now } },
+    data: { ...data, decidedAt: now, pendingKey: null }
+  });
+  if (count !== 1) throw alreadyDecided();
+}
+
+async function viewFor(actor: HrActor, row: HrChangeRow, now: Date): Promise<HrChangeRequestView> {
+  const [facts, names] = await Promise.all([loadHrCallerFacts(actor), namesFor([row.subjectUserId, row.makerId, ...(row.checkerId ? [row.checkerId] : [])])]);
+  return toHrChangeView(row, names, facts, now);
+}
+
+async function reread(tx: Prisma.TransactionClient, id: string): Promise<HrChangeRow> {
+  const row = await tx.hrChangeRequest.findUnique({ where: { id }, select: VIEW_SELECT });
+  if (!row) throw notFound();
+  return row;
+}
+
+/** Optional free text: trimmed, at most 500 characters; blank is no note. */
+const optionalNote = z.string().trim().max(NOTE_MAX).optional();
+
+const approveBody = z.object({ payloadHash: z.string().regex(/^[0-9a-f]{64}$/, "payloadHash must be 64 lowercase hex characters."), note: optionalNote });
+const rejectBody = z.object({ note: z.string().trim().min(NOTE_MIN).max(NOTE_MAX) });
+const cancelBody = z.object({ reason: optionalNote });
+
+/**
+ * A checker approves a request: the handler applies the change, in the same transaction as the
+ * status flip and the audit row, so it applies exactly once or not at all.
+ *
+ * Before the transaction (cheap refusals, nothing written but an expiry): 422 on the body, 404,
+ * 409 HR_REQUEST_DECIDED, 409 HR_REQUEST_EXPIRED (the row is expired on the way), 409
+ * HR_PAYLOAD_CHANGED when the hash the checker saw is not the request's, 409 HR_KIND_UNAVAILABLE
+ * (no handler, D1), the module gate (D9) and 503 HR_KEYS_MISSING.
+ *
+ * Inside it (lockAndJudge): the row locks, the S2 verdict on facts read under the locks (403 with
+ * its code), the stored payload decrypted and its salted hash recomputed (500 HR_PAYLOAD_INTEGRITY
+ * when the column disagrees; 503 HR_KEY_VERSION_UNKNOWN when its key is gone), the payload re-parsed
+ * (409 HR_PAYLOAD_INVALID, never echoing it), and the value it replaces re-read and compared with
+ * the one sealed at creation (409 HR_BEFORE_CHANGED, N5: the checker approved a specific
+ * before-to-after change and must not apply it over a value they never saw). Then the claim, the
+ * apply and hr.change_approved (masked values only). Also inside it, after the locks: the module
+ * gate again (NIT 8) and 409 HR_MAKER_INACTIVE when the maker is no longer an active human (NIT 9;
+ * a deactivated subject is allowed). A handler fault is 500 HR_APPLY_FAILED (runHandlerStep), and a
+ * transaction lost to lock contention 409 HR_REQUEST_BUSY (hrTransaction).
+ */
+export async function approveHrChangeRequest(actor: HrActor, id: string, body: unknown): Promise<HrChangeRequestView> {
+  const input = approveBody.parse(body);
+  const now = new Date();
+  const row = await visibleRequest(actor, id);
+  await assertOpen(row, now);
+  if (!payloadHashMatches(input.payloadHash, row.payloadHash)) throw payloadChanged();
+  const handler = hrChangeHandler(row.kind);
+  if (!handler) throw new AppError(409, "This kind of HR change isn't available yet.", { code: "HR_KIND_UNAVAILABLE" });
+  // The plan is read here, once, before any lock: the in-transaction re-check below reuses it.
+  const plan = await assertHrmsModuleEnabled(handler.module);
+  // Fails closed (D2) before anything is written; one ring for the whole decision.
+  const ring = getHrKeyRing();
+  const actorId = await canonicalUserId(actor.id);
+
+  const decided = await hrTransaction(async (tx) => {
+    const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now);
+    if (!payloadHashMatches(input.payloadHash, current.payloadHash)) throw payloadChanged();
+    // NIT 8: the module gate again, its switches read in this transaction after the locks: a module
+    // switched off while this decision waited does not apply. The plan's entitlements are the ones
+    // read above: the control plane is never called while this transaction holds row locks.
+    await assertHrmsModuleEnabled(handler.module, { tx, plan });
+    // NIT 9: an approval applies what the maker asked for, so the maker must still be an active
+    // human. A deactivated SUBJECT is fine: exit kinds (offboarding) are about people on their way out.
+    if (!(await activePerson(current.makerId, tx))) {
+      throw new AppError(409, "The person who asked for this change is no longer active. Reject it, and ask again if it is still needed.", {
+        code: "HR_MAKER_INACTIVE"
+      });
+    }
+
+    // N3: the tenant client omits the sealed columns; ask for them by name.
+    const sealed = await tx.hrChangeRequest.findUnique({ where: { id: current.id }, select: { payloadEnc: true, beforeEnc: true } });
+    if (!sealed) throw notFound();
+    const opened = openPayload(sealed.payloadEnc, hrChangeAad(current.id, "payload"), ring);
+    if (!payloadHashMatches(opened.hash, current.payloadHash)) throw payloadDamaged();
+    const parsed = handler.payloadSchema.safeParse(opened.payload);
+    if (!parsed.success) {
+      // Not the ZodError: its issues can quote the stored value.
+      throw new AppError(409, "This request no longer fits this kind of change. Reject it and ask again.", { code: "HR_PAYLOAD_INVALID" });
+    }
+    const payload = parsed.data;
+
+    const sealedBefore = sealed.beforeEnc === null ? null : decryptHrField(sealed.beforeEnc, hrChangeAad(current.id, "before"), ring);
+    const before = await runHandlerStep(handler, "readBefore", () => handler.readBefore(tx, current.subjectUserId, payload));
+    if (before !== sealedBefore) {
+      throw new AppError(409, "This value changed after the request was made. Reject it and ask again.", { code: "HR_BEFORE_CHANGED" });
+    }
+
+    await claim(tx, current.id, now, { status: "APPROVED", checkerId, decisionNote: input.note || null, viaFallback });
+    await runHandlerStep(handler, "apply", () =>
+      handler.apply({ tx, requestId: current.id, subjectUserId: current.subjectUserId, makerId: current.makerId, checkerId, field: current.field, payload })
+    );
+    await auditTx(
+      tx,
+      checkerId,
+      "hr.change_approved",
+      HR_CHANGE_ENTITY,
+      current.id,
+      {
+        kind: current.kind,
+        field: current.field,
+        subjectUserId: current.subjectUserId,
+        makerId: current.makerId,
+        viaFallback,
+        beforeMasked: current.beforeMasked,
+        afterMasked: current.afterMasked
+      },
+      ipOf(actor)
+    );
+    return reread(tx, current.id);
+  });
+  noticeDecision(decided, "APPROVED", handler.sensitive);
+  return viewFor(actor, decided, now);
+}
+
+/**
+ * A checker rejects a request. The same locks and the same S2 verdict as approve (a maker or a
+ * subject cannot reject either: they cancel, or ask HR). No payload hash, no apply and no module
+ * gate: a request stays closable after a downgrade (D9) or without a handler (D1), and without keys.
+ */
+export async function rejectHrChangeRequest(actor: HrActor, id: string, body: unknown): Promise<HrChangeRequestView> {
+  const { note } = rejectBody.parse(body);
+  const now = new Date();
+  const row = await visibleRequest(actor, id);
+  await assertOpen(row, now);
+  const actorId = await canonicalUserId(actor.id);
+
+  const decided = await hrTransaction(async (tx) => {
+    const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now);
+    await claim(tx, current.id, now, { status: "REJECTED", checkerId, decisionNote: note, viaFallback });
+    await auditTx(
+      tx,
+      checkerId,
+      "hr.change_rejected",
+      HR_CHANGE_ENTITY,
+      current.id,
+      { kind: current.kind, field: current.field, subjectUserId: current.subjectUserId, makerId: current.makerId },
+      ipOf(actor)
+    );
+    return reread(tx, current.id);
+  });
+  noticeDecision(decided, "REJECTED", false);
+  return viewFor(actor, decided, now);
+}
+
+/**
+ * The maker withdraws their own request. A caller who may not see it gets 404; one who may (hr:view)
+ * but did not make it gets 403. Lock order (D10), the same as create and a decision: the subject's
+ * and the maker's User rows in one ascending-id statement, THEN the request row. The User lock is not
+ * optional: the hr.change_cancelled audit insert takes a share lock on the maker's User row through
+ * AuditLog_actorId_fkey, and taking that after the request row would invert the order against an
+ * approval (User rows, then the request row). When the maker is also the subject, that inversion
+ * deadlocked a cancel against a concurrent approve.
+ */
+export async function cancelHrChangeRequest(actor: HrActor, id: string, body: unknown): Promise<HrChangeRequestView> {
+  const { reason } = cancelBody.parse(body ?? {});
+  const now = new Date();
+  const row = await visibleRequest(actor, id);
+  if (!sameUserId(actor.id, row.makerId)) {
+    throw new AppError(403, "Only the person who made this request can cancel it.", { code: "HR_CANCEL_NOT_MAKER" });
+  }
+  await assertOpen(row, now);
+
+  const decided = await hrTransaction(async (tx) => {
+    // Canonical ids from the row (B1); the maker's row covers the audit insert's FK share lock.
+    await lockUsersInOrder(tx, [row.subjectUserId, row.makerId]);
+    await tx.$queryRaw`SELECT id FROM \`HrChangeRequest\` WHERE id = ${row.id} FOR UPDATE`;
+    await decisionPause?.(row.id);
+    await claim(tx, row.id, now, { status: "CANCELLED", decisionNote: reason || null });
+    // The maker's canonical id is the row's own (B1).
+    await auditTx(
+      tx,
+      row.makerId,
+      "hr.change_cancelled",
+      HR_CHANGE_ENTITY,
+      row.id,
+      { kind: row.kind, field: row.field, subjectUserId: row.subjectUserId, makerId: row.makerId },
+      ipOf(actor)
+    );
+    return reread(tx, row.id);
+  });
+  return viewFor(actor, decided, now);
+}
+
+/**
+ * The decrypted before and after values, for a caller who holds hr:sensitive:view and may see the
+ * request (S3), in any status. Audited as hr.change_revealed with the request, kind and field only,
+ * never a value, and written BEFORE the values are returned: a reveal that cannot be recorded does
+ * not happen. With no handler registered (D1) the new value is the stored masked copy.
+ */
+export async function revealHrChangeRequest(actor: HrActor, id: string): Promise<HrRevealedValues> {
+  const row = await visibleRequest(actor, id);
+  if (!actor.permissions.includes(permissions.HR_SENSITIVE_VIEW)) {
+    throw new AppError(403, "You can't view HR values.", { code: "HR_REVEAL_FORBIDDEN" });
+  }
+  const ring = getHrKeyRing();
+  const actorId = await canonicalUserId(actor.id);
+  if (!actorId) throw notFound();
+  // N3: the sealed columns, by name.
+  const sealed = await prisma.hrChangeRequest.findUnique({ where: { id: row.id }, select: { payloadEnc: true, beforeEnc: true, payloadHash: true } });
+  if (!sealed) throw notFound();
+  const opened = openPayload(sealed.payloadEnc, hrChangeAad(row.id, "payload"), ring);
+  if (!payloadHashMatches(opened.hash, sealed.payloadHash)) throw payloadDamaged();
+  const handler = hrChangeHandler(row.kind);
+  const parsed = handler?.payloadSchema.safeParse(opened.payload);
+  const after = handler && parsed?.success ? handler.after(parsed.data) : (row.afterMasked ?? "XXXX");
+  const before = sealed.beforeEnc === null ? null : decryptHrField(sealed.beforeEnc, hrChangeAad(row.id, "before"), ring);
+  await auditTx(prisma, actorId, "hr.change_revealed", HR_CHANGE_ENTITY, row.id, { requestId: row.id, kind: row.kind, field: row.field }, ipOf(actor));
+  return { before, after };
+}
+
+/** One request as the caller sees it (404 when they may not). */
+export async function getHrChangeRequestView(actor: HrActor, id: string): Promise<HrChangeRequestView> {
+  return viewFor(actor, await visibleRequest(actor, id), new Date());
+}
+
+/* ------------------------------- list ------------------------------- */
+
+const listQuery = z.object({
+  scope: z.enum(hrApprovalScopes),
+  cursor: z.string().min(1).max(REQUEST_ID_MAX).optional(),
+  // validate() discards its parse, so a query string arrives as text: digits only, then a number.
+  take: z
+    .union([z.number(), z.string().regex(/^\d{1,3}$/).transform(Number)])
+    .pipe(z.number().int().min(1).max(LIST_TAKE_MAX))
+    .optional()
+});
+
+type OrderKey = "createdAt" | "decidedAt" | "id";
+type Order = ReadonlyArray<readonly [OrderKey, "asc" | "desc"]>;
+
+/** Waiting and pending oldest first (nearest expiry on top); mine newest first; decided by newest
+ *  decision, ties broken by createdAt then id. An unswept expired row has no decidedAt and sorts
+ *  after every decided one (MySQL puts NULL last in DESC). */
+const LIST_ORDER: Record<HrApprovalScope, Order> = {
+  waiting: [["createdAt", "asc"], ["id", "asc"]],
+  pending: [["createdAt", "asc"], ["id", "asc"]],
+  mine: [["createdAt", "desc"], ["id", "desc"]],
+  decided: [["decidedAt", "desc"], ["createdAt", "desc"], ["id", "desc"]]
+};
+
+/**
+ * Keyset pagination: the rows strictly after `c` in `order`. Written out by hand rather than with
+ * Prisma's `cursor`, because decidedAt can be NULL and an equality on NULL never matches (MySQL
+ * semantics: NULL sorts first ascending, last descending).
+ */
+function afterCursor(order: Order, c: Pick<HrChangeRow, OrderKey>): Prisma.HrChangeRequestWhereInput {
+  const branches: Prisma.HrChangeRequestWhereInput[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const equalSoFar = order.slice(0, i).map(([key]) => ({ [key]: c[key] ?? null }) as Prisma.HrChangeRequestWhereInput);
+    const [key, dir] = order[i];
+    const value = c[key] ?? null;
+    let strict: Prisma.HrChangeRequestWhereInput | null;
+    if (dir === "desc") strict = value === null ? null : { OR: [{ [key]: { lt: value } }, { [key]: null }] };
+    else strict = value === null ? { [key]: { not: null } } : { [key]: { gt: value } };
+    if (strict) branches.push({ AND: [...equalSoFar, strict] });
+  }
+  return { OR: branches };
+}
+
+/**
+ * "Waiting for me" as SQL: the requests the S2 rule would let this caller decide. It narrows only;
+ * the final word per row is still checkerVerdict (toHrChangeView's canDecide), and the tests pin
+ * that the two agree. Null when the caller can decide nothing.
+ *   - a holder of a regular approve role: every open request they neither made nor are the subject of;
+ *   - a super admin on the fallback: only where no OTHER regular holder exists, that is where every
+ *     regular holder is the request's maker or subject (so at most two of them);
+ *   - anyone else: nothing.
+ */
+function waitingWhere(f: CallerFacts, open: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput | null {
+  if (!f.permissions.includes(permissions.HR_APPROVE)) return null;
+  const base: Prisma.HrChangeRequestWhereInput = { AND: [open, { NOT: [{ makerId: f.id }, { subjectUserId: f.id }] }] };
+  const regularRoles = new Set(f.approveRoleNames.filter((name) => name !== SUPER_ADMIN));
+  if (f.heldRoles.some((role) => regularRoles.has(role))) return base;
+  const onFallback = f.heldRoles.includes(SUPER_ADMIN) && f.approveRoleNames.includes(SUPER_ADMIN) && f.fallbackOn;
+  if (!onFallback) return null;
+  const others = withoutIds([...f.regularCheckerIds], [f.id]);
+  if (others.length === 0) return base;
+  if (others.length === 1) return { AND: [base, { OR: [{ makerId: others[0] }, { subjectUserId: others[0] }] }] };
+  if (others.length === 2) {
+    const [a, b] = others;
+    return { AND: [base, { OR: [{ makerId: a, subjectUserId: b }, { makerId: b, subjectUserId: a }] }] };
+  }
+  return null;
+}
+
+/**
+ * The approvals inbox. Holders of hr:view see every request; anyone else only the ones they made.
+ * Scopes: waiting (PENDING, unexpired, and this caller may decide it), pending (PENDING, unexpired),
+ * mine (made by the caller, any status), decided (everything else: an unswept expired row lives here
+ * and reads EXPIRED). Masked values only; the caller's facts are loaded once per call, never per row.
+ */
+export async function listHrChangeRequests(actor: HrActor, query: unknown): Promise<HrApprovalsList> {
+  const q = listQuery.parse(query);
+  const take = q.take ?? LIST_TAKE_DEFAULT;
+  const now = new Date();
+  const facts = await loadHrCallerFacts(actor);
+
+  const own: Prisma.HrChangeRequestWhereInput | null = actor.permissions.includes(permissions.HR_VIEW) ? null : { makerId: facts.id };
+  const scoped = (w: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput => (own ? { AND: [w, own] } : w);
+  const open: Prisma.HrChangeRequestWhereInput = { status: "PENDING", expiresAt: { gt: now } };
+  const waiting = waitingWhere(facts, open);
+  const mine: Prisma.HrChangeRequestWhereInput = { makerId: facts.id };
+  const byScope: Record<HrApprovalScope, Prisma.HrChangeRequestWhereInput | null> = { waiting, pending: open, mine, decided: { NOT: open } };
+
+  const [waitingCount, pendingCount, mineCount] = await Promise.all([
+    waiting ? prisma.hrChangeRequest.count({ where: scoped(waiting) }) : Promise.resolve(0),
+    prisma.hrChangeRequest.count({ where: scoped(open) }),
+    prisma.hrChangeRequest.count({ where: mine })
+  ]);
+  const counts = { waiting: waitingCount, pending: pendingCount, mine: mineCount };
+
+  const where = byScope[q.scope];
+  if (!where) return { items: [], counts, nextCursor: null };
+  const order = LIST_ORDER[q.scope];
+  const conditions = [scoped(where)];
+  if (q.cursor) {
+    // The cursor row only has to be one the caller may see; it may have changed scope since.
+    const c = await prisma.hrChangeRequest.findFirst({ where: scoped({ id: q.cursor }), select: { id: true, createdAt: true, decidedAt: true } });
+    if (!c) throw new AppError(422, "This list has changed. Reload it.", { code: "HR_CURSOR_INVALID" });
+    conditions.push(afterCursor(order, c));
+  }
+  const rows = await prisma.hrChangeRequest.findMany({
+    where: { AND: conditions },
+    orderBy: order.map(([key, dir]) => ({ [key]: dir }) as Prisma.HrChangeRequestOrderByWithRelationInput),
+    take: take + 1,
+    select: VIEW_SELECT
+  });
+  const page = rows.slice(0, take);
+  const names = await namesFor(page.flatMap((r) => [r.subjectUserId, r.makerId, ...(r.checkerId ? [r.checkerId] : [])]));
+  const items = page.map((r) => toHrChangeView(r, names, facts, now)).filter((v) => q.scope !== "waiting" || v.canDecide);
+  return { items, counts, nextCursor: rows.length > take ? page[page.length - 1].id : null };
+}
+
+/* ------------------------------ expiry ------------------------------ */
+
+const SWEEP_BATCH = 500;
+
+/** One row of the sweep, its own short transaction and conditional flip. A failure is logged by id and code and skipped. */
+async function sweepOne(row: ExpiringRow, now: Date): Promise<boolean> {
+  try {
+    return await prisma.$transaction((tx) => expireRow(tx, row, now));
+  } catch (error) {
+    console.error(`[hr-change-expiry] could not expire request ${row.id}: ${errorCodeOf(error)}`);
+    return false;
+  }
+}
+
+export type ExpiredHrChange = { id: string; makerId: string; fieldLabel: string; subjectUserId: string };
+
+/**
+ * The daily sweep (Task 6 runs it once per org per day): expires every PENDING request at or past
+ * expiresAt through the shared flip (pendingKey cleared, hr.change_expired audited with masked
+ * values), one short transaction per row, reading at most SWEEP_BATCH rows at a time. Returns the
+ * rows THIS call expired; a row decided or expired concurrently is skipped.
+ *
+ * One row whose flip fails is logged (request id and error code only, never the message) and left
+ * PENDING for tomorrow; the sweep goes on. Each batch's flipped rows are handed to `onBatch` (the
+ * worker's maker notices) as soon as the batch is done, so a later failure (a lost connection on the
+ * next read) cannot lose the notices of rows already expired.
+ */
+export async function expireDueHrChangeRequests(
+  now: Date = new Date(),
+  onBatch?: (rows: ExpiredHrChange[]) => Promise<void>
+): Promise<ExpiredHrChange[]> {
+  const expired: ExpiredHrChange[] = [];
+  // Batches of SWEEP_BATCH in id order, each starting after the last id seen, so a backlog is never
+  // read whole and a row that could not be flipped is never read twice (the loop always ends).
+  let afterId: string | null = null;
+  for (;;) {
+    const due: Array<ExpiringRow & { fieldLabel: string }> = await prisma.hrChangeRequest.findMany({
+      where: { status: "PENDING", expiresAt: { lte: now }, ...(afterId === null ? {} : { id: { gt: afterId } }) },
+      select: { ...EXPIRING_SELECT, fieldLabel: true },
+      orderBy: { id: "asc" },
+      take: SWEEP_BATCH
+    });
+    const batch: ExpiredHrChange[] = [];
+    for (const { fieldLabel, ...row } of due) {
+      if (await sweepOne(row, now)) batch.push({ id: row.id, makerId: row.makerId, fieldLabel, subjectUserId: row.subjectUserId });
+    }
+    expired.push(...batch);
+    if (batch.length > 0 && onBatch) await onBatch(batch);
+    if (due.length < SWEEP_BATCH) return expired;
+    afterId = due[due.length - 1].id;
+  }
+}

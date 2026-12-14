@@ -55,6 +55,20 @@ export type NotificationCategory =
    * like every `hr.*` category.
    */
   | "hr.probation_reminder"
+  /**
+   * HRMS 1b: an HR change is waiting on this checker. An action request, so it shares the
+   * leave-requested toggle and role-mute row. Exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.change_requested"
+  /** HRMS 1b: the maker's change was approved, rejected or expired. Shares the leave-decided toggle. */
+  | "hr.change_decided"
+  /**
+   * HRMS 1b (D8): the subject's notice that their own HR record was asked to change / was changed.
+   * No toggle and no role mute (the S1 fraud guard must not be silenceable): an in-app row, and its
+   * email is fixed copy sent by hr-change/notices.ts straight through `sendMail({ skipBcc: true })`
+   * (never BCC'd, not an editable template), never through `dispatchNotification`.
+   */
+  | "hr.change_notice"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -251,6 +265,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.probation": "emailLeaveDecided",
   // The reminder asks someone to act, like a leave request does, and used to be sent as one.
   "hr.probation_reminder": "emailLeaveRequested",
+  "hr.change_requested": "emailLeaveRequested",
+  "hr.change_decided": "emailLeaveDecided",
+  // In-app only here: the subject's email is transactional (D8), outside the toggles and mutes.
+  "hr.change_notice": null,
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",

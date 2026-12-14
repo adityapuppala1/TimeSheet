@@ -1,0 +1,382 @@
+/**
+ * An in-memory tenant for the HR maker-checker engine (services/hr-change/), in the style of
+ * leave-world.ts: just enough of Prisma's surface for hr-change.service.ts to run UNMODIFIED.
+ *
+ * Tables: hrChangeRequest, user + userRole, role + rolePermission + permission, hrmsSettings,
+ * auditLog, notification. Relation filters and nested selects go through RELATIONS below
+ * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
+ *
+ * The properties the concurrency and rollback tests lean on:
+ *   - UNIQUE KEYS are enforced the way MySQL does (HrChangeRequest.pendingKey, NULLs never clash),
+ *     with a P2002 error;
+ *   - $transaction is SERIALISED (one at a time, like the FOR UPDATE row locks) and ROLLED BACK on
+ *     throw (every table restored from a snapshot), so a refused write leaves no trace.
+ *
+ * Use with tests/helpers/tenant-context.ts#runInTenant: the real `prisma` proxy then forwards to
+ * this client, and requireTenantContext() answers the org id the test chose.
+ */
+import { randomUUID } from "node:crypto";
+
+type Row = Record<string, any>;
+
+export interface HrChangeWorld {
+  hrChangeRequest: Row[];
+  user: Row[];
+  userRole: Row[];
+  role: Row[];
+  rolePermission: Row[];
+  permission: Row[];
+  hrmsSettings: Row[];
+  auditLog: Row[];
+  notification: Row[];
+}
+
+type Table = keyof HrChangeWorld;
+
+/** relation name on a table -> how to reach the related rows. */
+const RELATIONS: Partial<Record<Table, Record<string, { table: Table; kind: "one" | "many"; local: string; foreign: string }>>> = {
+  user: {
+    role: { table: "role", kind: "one", local: "roleId", foreign: "id" },
+    userRoles: { table: "userRole", kind: "many", local: "id", foreign: "userId" }
+  },
+  userRole: {
+    role: { table: "role", kind: "one", local: "roleId", foreign: "id" },
+    user: { table: "user", kind: "one", local: "userId", foreign: "id" }
+  },
+  role: {
+    permissions: { table: "rolePermission", kind: "many", local: "id", foreign: "roleId" },
+    users: { table: "user", kind: "many", local: "id", foreign: "roleId" },
+    heldByUsers: { table: "userRole", kind: "many", local: "id", foreign: "roleId" }
+  },
+  rolePermission: {
+    permission: { table: "permission", kind: "one", local: "permissionId", foreign: "id" },
+    role: { table: "role", kind: "one", local: "roleId", foreign: "id" }
+  }
+};
+
+const UNIQUE: Partial<Record<Table, string[]>> = {
+  hrChangeRequest: ["pendingKey"],
+  role: ["name"],
+  permission: ["key"],
+  userRole: ["userId+roleId"]
+};
+
+/** Column defaults the database fills in, so a created row reads back the way Prisma returns it. */
+/** The tenant client's global omit (config/prisma.ts#TENANT_CLIENT_OMIT): these columns come back
+ *  only when a `select` names them, so a path that forgets to ask for a sealed column fails here as
+ *  it would in production (N3). */
+const OMIT: Partial<Record<Table, string[]>> = {
+  hrChangeRequest: ["payloadEnc", "beforeEnc"],
+  user: ["dateOfBirth", "gender"]
+};
+
+const DEFAULTS: Partial<Record<Table, () => Row>> = {
+  hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, pendingKey: null, decidedAt: null }),
+  auditLog: () => ({ actorId: null, entityId: null, metadata: null, actorType: "USER", actorLabel: null, ipAddress: null })
+};
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v);
+/**
+ * The comparable form of a value. Strings compare the way every column does under the tables'
+ * utf8mb4_unicode_ci collation, a PAD SPACE collation: CASE-INSENSITIVELY and IGNORING TRAILING
+ * SPACES. `WHERE id = 'SUBJECT'` and `WHERE id = 'subject '` both find the row whose id is
+ * "subject", and the row they return carries the canonical "subject". The B1 tests lean on this: the
+ * engine must use the id the database returned, never the id the caller typed.
+ */
+const cmp = (a: unknown) => (a instanceof Date ? a.getTime() : typeof a === "string" ? a.toLowerCase().replace(/ +$/, "") : a);
+/** The range operators, as predicates. */
+const RANGE: Record<string, (a: number, b: number) => boolean> = { lte: (a, b) => a <= b, gte: (a, b) => a >= b, lt: (a, b) => a < b, gt: (a, b) => a > b };
+
+export function emptyHrWorld(): HrChangeWorld {
+  return { hrChangeRequest: [], user: [], userRole: [], role: [], rolePermission: [], permission: [], hrmsSettings: [], auditLog: [], notification: [] };
+}
+
+function relatedRows(world: HrChangeWorld, table: Table, row: Row, key: string): { kind: "one" | "many"; rows: Row[]; table: Table } | null {
+  const rel = RELATIONS[table]?.[key];
+  if (!rel) return null;
+  const rows = world[rel.table].filter((r) => cmp(r[rel.foreign]) === cmp(row[rel.local]));
+  return { kind: rel.kind, rows, table: rel.table };
+}
+
+function matchScalar(value: unknown, cond: unknown): boolean {
+  if (cond === undefined) return true;
+  if (cond === null) return value === null || value === undefined;
+  if (isPlainObject(cond)) {
+    for (const [op, arg] of Object.entries(cond)) {
+      const v = cmp(value) as number;
+      const a = cmp(arg) as number;
+      if (["lt", "lte", "gt", "gte"].includes(op) && (value === null || value === undefined)) return false;
+      if (op === "in" && !(arg as unknown[]).map(cmp).includes(cmp(value))) return false;
+      if (op === "notIn" && (arg as unknown[]).map(cmp).includes(cmp(value))) return false;
+      if (op === "not" && (arg === null ? value === null || value === undefined : isPlainObject(arg) ? matchScalar(value, arg) : cmp(value) === cmp(arg))) return false;
+      if (op === "equals" && cmp(value) !== cmp(arg)) return false;
+      if (RANGE[op] && !RANGE[op](v, a)) return false;
+    }
+    return true;
+  }
+  return cmp(value) === cmp(cond);
+}
+
+export function matchWhere(world: HrChangeWorld, table: Table, row: Row, where: Record<string, unknown> | undefined): boolean {
+  if (!where) return true;
+  for (const [key, cond] of Object.entries(where)) {
+    if (cond === undefined) continue;
+    if (key === "OR") {
+      if (!(cond as Record<string, unknown>[]).some((w) => matchWhere(world, table, row, w))) return false;
+      continue;
+    }
+    if (key === "AND") {
+      const all = Array.isArray(cond) ? cond : [cond];
+      if (!(all as Record<string, unknown>[]).every((w) => matchWhere(world, table, row, w))) return false;
+      continue;
+    }
+    if (key === "NOT") {
+      const all = Array.isArray(cond) ? cond : [cond];
+      if ((all as Record<string, unknown>[]).some((w) => matchWhere(world, table, row, w))) return false;
+      continue;
+    }
+    const rel = relatedRows(world, table, row, key);
+    if (rel) {
+      const c = cond as Record<string, unknown>;
+      const target = rel.table;
+      if (rel.kind === "many") {
+        if ("some" in c && !rel.rows.some((r) => matchWhere(world, target, r, c.some as Record<string, unknown>))) return false;
+        if ("none" in c && rel.rows.some((r) => matchWhere(world, target, r, c.none as Record<string, unknown>))) return false;
+        if ("every" in c && !rel.rows.every((r) => matchWhere(world, target, r, c.every as Record<string, unknown>))) return false;
+      } else {
+        const inner = "is" in c ? (c.is as Record<string, unknown>) : c;
+        if (!rel.rows[0] || !matchWhere(world, target, rel.rows[0], inner)) return false;
+      }
+      continue;
+    }
+    if (!matchScalar(row[key], cond)) return false;
+  }
+  return true;
+}
+
+/** select = ONLY the named fields (nested through RELATIONS); include = the whole row plus relations. */
+function shape(world: HrChangeWorld, table: Table, row: Row | undefined, args: { select?: Row; include?: Row }): Row | null {
+  if (!row) return null;
+  const nested = (key: string, spec: unknown) => {
+    const rel = relatedRows(world, table, row, key);
+    if (!rel) return undefined;
+    const sub = spec === true ? {} : (spec as Row);
+    const shapeOne = (r: Row) => shape(world, rel.table, r, { select: sub.select, include: sub.include });
+    let list = rel.rows;
+    if (sub.where) list = list.filter((r) => matchWhere(world, rel.table, r, sub.where));
+    return rel.kind === "many" ? list.map(shapeOne) : list[0] ? shapeOne(list[0]) : null;
+  };
+  if (args.select) {
+    const out: Row = {};
+    for (const [k, v] of Object.entries(args.select)) {
+      if (!v) continue;
+      out[k] = RELATIONS[table]?.[k] ? nested(k, v) : structuredClone(row[k]);
+    }
+    return out;
+  }
+  const out: Row = structuredClone(row);
+  for (const k of OMIT[table] ?? []) delete out[k];
+  for (const [k, v] of Object.entries(args.include ?? {})) if (v) out[k] = nested(k, v);
+  return out;
+}
+
+function p2002(table: Table, target: string) {
+  return Object.assign(new Error(`Unique constraint failed on ${target}`), { code: "P2002", meta: { modelName: table, target: [target] } });
+}
+
+/** MySQL semantics: a unique index ignores rows where any of its columns is NULL. */
+function uniqueCheck(table: Table, rows: Row[], row: Row) {
+  for (const k of UNIQUE[table] ?? []) {
+    const cols = k.split("+");
+    if (cols.some((c) => row[c] == null)) continue;
+    if (rows.some((r) => r !== row && cols.every((c) => cmp(r[c]) === cmp(row[c])))) throw p2002(table, k);
+  }
+}
+
+function sortBy(list: Row[], orderBy: unknown): Row[] {
+  const orders = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Record<string, "asc" | "desc">[];
+  return [...list].sort((a, b) => {
+    for (const o of orders) {
+      const [k, dir] = Object.entries(o)[0];
+      const x = cmp(a[k]) as number;
+      const y = cmp(b[k]) as number;
+      if (x === y || (x == null && y == null)) continue;
+      // MySQL: NULL sorts before every value ascending, after every value descending.
+      const less = x == null ? true : y == null ? false : x < y;
+      return (less ? -1 : 1) * (dir === "desc" ? -1 : 1);
+    }
+    return 0;
+  });
+}
+
+/** Every call, by "<table>.<method>", so a test can count queries (the no-N+1 checks). */
+export type CallLog = string[];
+
+function model(world: HrChangeWorld, table: Table, calls: CallLog) {
+  const rows = () => world[table];
+  const log = (m: string) => calls.push(`${table}.${m}`);
+  const find = (where?: Row) => rows().filter((r) => matchWhere(world, table, r, where));
+  return {
+    findUnique: async (args: { where: Row; select?: Row; include?: Row }) => (log("findUnique"), shape(world, table, find(args.where)[0], args)),
+    findFirst: async (args: { where?: Row; select?: Row; include?: Row; orderBy?: unknown } = {}) => (log("findFirst"), shape(world, table, sortBy(find(args.where), args.orderBy)[0], args)),
+    findMany: async (args: { where?: Row; select?: Row; include?: Row; orderBy?: unknown; take?: number; skip?: number } = {}) => {
+      log("findMany");
+      const list = sortBy(find(args.where), args.orderBy).slice(args.skip ?? 0, (args.skip ?? 0) + (args.take ?? 1e9));
+      return list.map((r) => shape(world, table, r, args));
+    },
+    count: async (args: { where?: Row } = {}) => (log("count"), find(args.where).length),
+    create: async (args: { data: Row; select?: Row; include?: Row }) => {
+      log("create");
+      const row: Row = { id: args.data.id ?? randomUUID(), createdAt: new Date(), ...DEFAULTS[table]?.(), ...structuredClone(args.data) };
+      uniqueCheck(table, rows(), row);
+      rows().push(row);
+      return shape(world, table, row, args);
+    },
+    update: async (args: { where: Row; data: Row; select?: Row }) => {
+      log("update");
+      const r = find(args.where)[0];
+      if (!r) throw Object.assign(new Error("Record to update not found."), { code: "P2025" });
+      const before = { ...r };
+      Object.assign(r, structuredClone(args.data));
+      try {
+        uniqueCheck(table, rows(), r);
+      } catch (e) {
+        Object.keys(r).forEach((k) => delete r[k]);
+        Object.assign(r, before);
+        throw e;
+      }
+      return shape(world, table, r, args);
+    },
+    updateMany: async (args: { where?: Row; data: Row }) => {
+      log("updateMany");
+      const hit = find(args.where);
+      for (const r of hit) Object.assign(r, structuredClone(args.data));
+      return { count: hit.length };
+    },
+    upsert: async (args: { where: Row; create: Row; update: Row }) => {
+      log("upsert");
+      const r = find(args.where)[0];
+      if (r) return Object.assign(r, structuredClone(args.update));
+      const row = { id: randomUUID(), createdAt: new Date(), ...structuredClone(args.create) };
+      uniqueCheck(table, rows(), row);
+      rows().push(row);
+      return row;
+    },
+    deleteMany: async (args: { where?: Row } = {}) => {
+      log("deleteMany");
+      const keep = rows().filter((r) => !matchWhere(world, table, r, args.where));
+      const count = rows().length - keep.length;
+      rows().splice(0, rows().length, ...keep);
+      return { count };
+    }
+  };
+}
+
+/** One raw statement: the template text with "?" for each value, and the values (a Prisma.join
+ *  list flattened), so a test can check which rows were locked, how, and in what order. */
+export interface RawStatement {
+  sql: string;
+  values: unknown[];
+}
+
+export interface HrWorldClient {
+  client: Record<string, any>;
+  calls: CallLog;
+  raw: RawStatement[];
+}
+
+/** A tagged-template call ($queryRaw`...`) as text plus flattened values. */
+function rawStatement(strings: TemplateStringsArray | string[], values: unknown[]): RawStatement {
+  const flat: unknown[] = [];
+  for (const v of values) {
+    const inner = (v as { values?: unknown[] } | null)?.values;
+    if (Array.isArray(inner)) flat.push(...inner);
+    else flat.push(v);
+  }
+  return { sql: [...strings].join("?").replace(/\s+/g, " ").trim(), values: flat };
+}
+
+export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
+  const calls: CallLog = [];
+  const raw: RawStatement[] = [];
+  let lock: Promise<unknown> = Promise.resolve();
+  const tables = Object.keys(world) as Table[];
+  const client: Record<string, any> = Object.fromEntries(tables.map((t) => [t, model(world, t, calls)]));
+  // Row locks (SELECT ... FOR UPDATE) are what the serialised $transaction already models; the
+  // statements are recorded in `raw` so a test can check the lock order (D10) and the settings
+  // share lock (N6).
+  client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => (calls.push("$queryRaw"), raw.push(rawStatement(strings, values)), []);
+  client.$executeRaw = async () => (calls.push("$executeRaw"), 0);
+  client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {
+    const run = lock.then(async () => {
+      calls.push("$transaction");
+      const snapshot = structuredClone(world);
+      try {
+        return await fn(client);
+      } catch (error) {
+        for (const t of tables) world[t].splice(0, world[t].length, ...snapshot[t]);
+        throw error;
+      }
+    });
+    lock = run.catch(() => undefined);
+    return run;
+  };
+  return { client, calls, raw };
+}
+
+/* ------------------------------ builders ------------------------------ */
+
+/** The hr:* grants as seeded (prisma/seed.ts#tenantRoleGrants and 20261214100000_hrms_roles). */
+export const HR_GRANTS: Record<string, string[]> = {
+  SUPER_ADMIN: ["hr:view", "hr:manage", "hr:approve", "hr:sensitive:view", "hr:documents:sensitive", "hr:config", "hr:payroll"],
+  HR_ADMIN: ["hr:view", "hr:manage", "hr:approve", "hr:sensitive:view", "hr:documents:sensitive", "hr:config", "hr:payroll"],
+  HR: ["hr:view", "hr:manage", "hr:documents:sensitive"],
+  ADMIN: [],
+  MANAGER: [],
+  TEAM_LEAD: [],
+  EMPLOYEE: []
+};
+
+export const roleId = (name: string) => `role-${name}`;
+
+/** Every role and its hr:* grants. */
+export function seedHrRoles(world: HrChangeWorld): void {
+  const keys = [...new Set(Object.values(HR_GRANTS).flat())];
+  for (const key of keys) world.permission.push({ id: `perm-${key}`, key });
+  for (const [name, grants] of Object.entries(HR_GRANTS)) {
+    world.role.push({ id: roleId(name), name });
+    for (const key of grants) world.rolePermission.push({ roleId: roleId(name), permissionId: `perm-${key}` });
+  }
+}
+
+/** An ACTIVE human whose active role is `role`, also holding `held` (UserRole rows, the active one included). */
+export function addHrUser(world: HrChangeWorld, u: { id: string; role: string; held?: string[] } & Row): Row {
+  const { held = [], role, ...rest } = u;
+  const row: Row = {
+    name: `Person ${u.id}`,
+    email: `${u.id}@example.test`,
+    status: "ACTIVE",
+    deletedAt: null,
+    isAgent: false,
+    avatarUrl: null,
+    designation: null,
+    department: null,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    ...rest,
+    roleId: roleId(role)
+  };
+  world.user.push(row);
+  for (const name of new Set([role, ...held])) world.userRole.push({ id: `ur-${u.id}-${name}`, userId: u.id, roleId: roleId(name) });
+  return row;
+}
+
+/** The permissions a user's ACTIVE role grants (what req.user.permissions carries). */
+export function permissionsOf(role: string): string[] {
+  return [...(HR_GRANTS[role] ?? [])];
+}
+
+export function setFallback(world: HrChangeWorld, on: boolean): void {
+  const row = world.hrmsSettings.find((r) => r.id === "global");
+  if (row) row.checkerFallbackToSuperAdmin = on;
+  else world.hrmsSettings.push({ id: "global", enabled: true, checkerFallbackToSuperAdmin: on, updatedById: null, updatedAt: new Date(), createdAt: new Date() });
+}

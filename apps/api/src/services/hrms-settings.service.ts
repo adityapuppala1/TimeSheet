@@ -39,6 +39,7 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
+import { hrKeyRingConfigured } from "../utils/hr-crypto.js";
 import { audit } from "./audit.service.js";
 import { getPlanningEntitlements } from "./plan-limits.service.js";
 
@@ -112,14 +113,22 @@ function entitledModules(e: HrmsEntitlements): Record<HrmsModule, boolean> {
   };
 }
 
-export function computeHrmsStatus(e: HrmsEntitlements, s: HrmsSettingsInput): HrmsStatus {
-  const entitled = entitledModules(e);
+type HrmsSwitches = Pick<HrmsSettingsInput, (typeof MODULE_SWITCH)[HrmsModule]>;
+
+/** The plan's half of a status (what is entitled, and the quota) joined with the workspace's switches. */
+function statusFrom(plan: Pick<HrmsStatus, "entitled" | "documentStorageMb">, s: HrmsSwitches): HrmsStatus {
+  const { entitled } = plan;
   const coreOn = entitled.core && s.enabled;
   const enabled = Object.fromEntries(
     hrmsModules.map((m) => [m, m === "core" ? coreOn : coreOn && entitled[m] && s[MODULE_SWITCH[m]]])
   ) as Record<HrmsModule, boolean>;
+  return { entitled: { ...entitled }, enabled, documentStorageMb: plan.documentStorageMb };
+}
+
+export function computeHrmsStatus(e: HrmsEntitlements, s: HrmsSettingsInput): HrmsStatus {
+  const entitled = entitledModules(e);
   const quota = Number(e.hrDocumentStorageMb);
-  return { entitled, enabled, documentStorageMb: entitled.documents && Number.isFinite(quota) && quota > 0 ? quota : 0 };
+  return statusFrom({ entitled, documentStorageMb: entitled.documents && Number.isFinite(quota) && quota > 0 ? quota : 0 }, s);
 }
 
 /* ------------------------------------------------------------------ *
@@ -142,7 +151,8 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
     includeBankInPayrollExport: row.includeBankInPayrollExport,
     checkerFallbackToSuperAdmin: row.checkerFallbackToSuperAdmin,
     // Never saved = null, so the screen can say "not configured yet" rather than a creation time.
-    updatedAt: row.updatedById ? row.updatedAt.toISOString() : null
+    updatedAt: row.updatedById ? row.updatedAt.toISOString() : null,
+    encryptionKeysConfigured: hrKeyRingConfigured()
   };
 }
 
@@ -204,6 +214,12 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
     throw new AppError(422, "Switch on People (HR) first.", { code: "HRMS_CORE_OFF" });
   }
 
+  // Fails closed: no HR module can be switched on where HR data could not be encrypted. Checked
+  // before the plan. Turning off, and saving with a module already on, are never refused here.
+  if (switchedOn.length > 0 && !hrKeyRingConfigured()) {
+    throw new AppError(409, `Set HR_DATA_KEYS on the server before switching on ${MODULE_LABEL[switchedOn[0]]}.`, { code: "HR_KEYS_MISSING" });
+  }
+
   if (switchedOn.length > 0) {
     // Only now does the plan matter. A control-plane error propagates: never read as "entitled".
     const entitled = entitledModules(await getPlanningEntitlements(requireTenantContext().orgId));
@@ -258,6 +274,28 @@ export async function getHrmsStatus(): Promise<HrmsStatus> {
   return computeHrmsStatus(entitlements, settings);
 }
 
+/** Every switch off: what a missing settings row means to a read that must not create one. */
+const ALL_SWITCHES_OFF: HrmsSwitches = {
+  enabled: false,
+  documentsEnabled: false,
+  onboardingEnabled: false,
+  offboardingEnabled: false,
+  payrollEnabled: false
+};
+
+/** A status for a re-check inside a transaction that already holds its row locks (the HR change
+ *  decision, NIT 8): the plan half comes from a status read BEFORE the transaction (the control plane
+ *  is never called while row locks are held), and only the switches are read, through `tx`. A plain
+ *  findUnique, never the lazy create: an upsert would X-lock the settings row inside someone else's
+ *  transaction. */
+async function getHrmsStatusIn(tx: Prisma.TransactionClient, plan: Pick<HrmsStatus, "entitled" | "documentStorageMb">): Promise<HrmsStatus> {
+  const row = await tx.hrmsSettings.findUnique({
+    where: { id: HRMS_SETTINGS_ID },
+    select: { enabled: true, documentsEnabled: true, onboardingEnabled: true, offboardingEnabled: true, payrollEnabled: true }
+  });
+  return statusFrom(plan, row ?? ALL_SWITCHES_OFF);
+}
+
 /** The same answer for /api/hr/status, cached per tenant for 30 seconds: every page load asks it
  *  for the nav, and a plan change reaching the nav within half a minute is ample. A save drops it
  *  (forgetHrmsStatus); a failure is never cached. Not for gating: use assertHrmsModuleEnabled. */
@@ -281,9 +319,17 @@ export function forgetHrmsStatus(orgId: string): void {
  *   HRMS_NOT_IN_PLAN - the plan (after overrides) does not include it;
  *   HRMS_MODULE_OFF  - included, but the workspace has not switched it on.
  * Uncached, and a control-plane error propagates: never read as "entitled".
+ *
+ * Inside a transaction that holds row locks, pass `inTx`: `plan` is the status an earlier call
+ * returned BEFORE the transaction (its entitlements are reused, so the control plane is not called
+ * while the locks are held), and the switches are re-read through `tx`, so a switch turned off and
+ * committed while the transaction waited is seen.
  */
-export async function assertHrmsModuleEnabled(module: HrmsModule): Promise<HrmsStatus> {
-  const status = await getHrmsStatus();
+export async function assertHrmsModuleEnabled(
+  module: HrmsModule,
+  inTx?: { tx: Prisma.TransactionClient; plan: Pick<HrmsStatus, "entitled" | "documentStorageMb"> }
+): Promise<HrmsStatus> {
+  const status = inTx ? await getHrmsStatusIn(inTx.tx, inTx.plan) : await getHrmsStatus();
   const chain: HrmsModule[] = module === "core" ? ["core"] : ["core", module];
   for (const m of chain) {
     if (!status.entitled[m]) {

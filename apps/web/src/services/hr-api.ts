@@ -3,7 +3,7 @@
  * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
-import type { HrmsSettingsInput, HrmsSettingsView, HrmsStatus } from "@timesheet/shared";
+import type { HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrRevealedValues, HrmsSettingsInput, HrmsSettingsView, HrmsStatus } from "@timesheet/shared";
 import { api } from "./api";
 
 export type WfhStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
@@ -138,4 +138,18 @@ export const hrApi = {
   settings: async () => (await api.get<HrmsSettingsView>("/hr/settings")).data,
   /** hr:config. */
   saveSettings: async (input: HrmsSettingsInput) => (await api.put<HrmsSettingsView>("/hr/settings", input)).data
+};
+
+export const hrApprovalsKey = (scope: HrApprovalScope) => ["hr", "approvals", scope] as const;
+/** One request (deep link). Stays under the ["hr","approvals"] prefix so a refresh invalidates it too. */
+export const hrApprovalKey = (id: string | null) => ["hr", "approvals", "one", id] as const;
+
+/** HR maker-checker inbox. Responses are no-store. Revealed values are returned to a component handler and held in its useState only: never a query or mutation (both caches retain data). */
+export const hrApprovalsApi = {
+  list: async (scope: HrApprovalScope, cursor?: string) => (await api.get<HrApprovalsList>("/hr/approvals", { params: { scope, ...(cursor ? { cursor } : {}) } })).data,
+  get: async (id: string) => (await api.get<HrChangeRequestView>(`/hr/approvals/${id}`)).data,
+  approve: async (id: string, payloadHash: string, note?: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/approve`, { payloadHash, ...(note ? { note } : {}) })).data,
+  reject: async (id: string, note: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/reject`, { note })).data,
+  cancel: async (id: string, reason?: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/cancel`, reason ? { reason } : {})).data,
+  reveal: async (id: string) => (await api.post<HrRevealedValues>(`/hr/approvals/${id}/reveal`, {})).data
 };

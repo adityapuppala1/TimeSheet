@@ -103,6 +103,28 @@ function New-RandomHex32() {
 
 function UrlEncode([string]$Value) { [System.Uri]::EscapeDataString($Value) }
 
+# The generated .env holds every secret this deployment has, so only the user who ran the installer
+# may read it. On Windows the file gets a NEW access list: inheritance off (/inheritance:r in icacls
+# terms), every other entry dropped, one full-control rule for the current user's SID (a SID, not a
+# name, so a localised or domain account name cannot break it). Off Windows, chmod 600. A failure
+# here never stops the install; it warns, and says how to do it by hand.
+function Protect-EnvFile([string]$Path) {
+  try {
+    if ($IsWindows -or $env:OS -eq "Windows_NT") {
+      $sid = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+      $acl = New-Object System.Security.AccessControl.FileSecurity
+      $acl.SetAccessRuleProtection($true, $false)
+      $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl", "Allow")))
+      Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+    } else {
+      & chmod 600 $Path
+      if ($LASTEXITCODE -ne 0) { throw "chmod exited with $LASTEXITCODE" }
+    }
+  } catch {
+    Write-Warn "Could not restrict .env to the current user ($($_.Exception.Message)). It holds every secret: restrict it by hand (icacls `"$Path`" /inheritance:r /grant:r `"$($env:USERNAME):(F)`")."
+  }
+}
+
 $EnvFile = Join-Path $RootDir ".env"
 if (Test-Path $EnvFile) {
   Write-Step ".env already exists - checking it has every required key (self-heal check, values are never modified)..."
@@ -333,6 +355,8 @@ JWT_ACCESS_SECRET=$(New-RandomBase64 48)
 JWT_REFRESH_SECRET=$(New-RandomBase64 48)
 PLATFORM_ADMIN_JWT_SECRET=$(New-RandomBase64 48)
 ENCRYPTION_KEY=$(New-RandomHex32)
+# People (HR) key ring (a fresh install only; not in $RequiredKeys so upgrades boot without it).
+HR_DATA_KEYS=v1:$(New-RandomHex32)
 WEB_ORIGIN=$WebOrigin
 APP_BASE_URL=$AppBaseUrl
 # Reverse-proxy hops in front of the API. Every per-IP rate limit reads req.ip, which Express
@@ -355,6 +379,7 @@ SMTP_SECURE=$SmtpSecure
   # UTF8 no-BOM -a BOM in this file would end up as literal bytes inside the first env var's
   # value once Compose parses it.
   [System.IO.File]::WriteAllText($EnvFile, $envContent, (New-Object System.Text.UTF8Encoding($false)))
+  Protect-EnvFile $EnvFile
   Write-Host ".env written to $EnvFile"
 }
 

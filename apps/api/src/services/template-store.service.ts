@@ -61,6 +61,10 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "attendance.requested": ["approverName", "employeeName", "requestKind", "summary", "appUrl"],
   "attendance.decided": ["name", "requestKind", "decision", "decidedBy", "summary", "note", "appUrl"],
   "hr.probation": ["name", "subject", "message", "appUrl"],
+  "hr.change_requested": ["name", "subject", "message", "appUrl"],
+  "hr.change_decided": ["name", "subject", "message", "appUrl"],
+  // Deliberately absent: "hr.change_notice", the subject's fraud-guard email (HRMS 1b D8). It is
+  // sent with fixed copy straight through sendMail, so no super admin can reword or blank it.
   "hr.wfh_cancelled": ["name", "subject", "message", "appUrl"],
 
   // Ticketing
@@ -127,6 +131,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "attendance.requested": "Sent to the approver when a comp-off request, attendance correction or overtime claim needs a decision.",
   "attendance.decided": "Sent to the person who made a comp-off request, attendance correction or overtime claim when it is approved or rejected.",
   "hr.wfh_cancelled": "Work from home: an administrator cancelled someone's approved or pending work-from-home day(s) (to that person, with the reason).",
+  "hr.change_requested": "HR change approvals: an HR change (for example a bank or ID detail) is waiting for a checker. No value is ever included.",
+  "hr.change_decided": "HR change approvals: the person who asked for an HR change is told it was approved, rejected or expired. No value is ever included.",
   "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else HR: super admins, HR and HR admins).",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
@@ -415,6 +421,14 @@ export function sampleVariables(key: string): Record<string, string> {
     "hr.wfh_cancelled": {
       name: "Aanya Sharma", subject: "Your work-from-home day(s) were cancelled",
       message: "An administrator cancelled your work from home on 2026-12-23 to 2026-12-24 (2 day(s)). Reason: office audit those days.", appUrl: "https://timesphere.local"
+    },
+    "hr.change_requested": {
+      name: "Mira Kapoor", subject: "HR change waiting for approval",
+      message: "Dev Rao asked to change Bank account number for Aanya Sharma.", appUrl: "https://timesphere.local"
+    },
+    "hr.change_decided": {
+      name: "Dev Rao", subject: "Your HR change was approved",
+      message: "Bank account number for Aanya Sharma: approved by Mira Kapoor.", appUrl: "https://timesphere.local"
     },
     "hr.probation": {
       name: "Aanya Sharma", subject: "Your employment has been confirmed",
@@ -749,6 +763,14 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
     })
   },
   "hr.wfh_cancelled": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.change_requested": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.change_decided": {
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },

@@ -1,0 +1,52 @@
+/**
+ * HRMS 1b (Task 6): the daily sweep that expires HR change requests nobody decided within their 14
+ * days (spec 3.2). 02:40 server time, for every org, once across replicas (`runOncePerTick`, one
+ * claim per day), and one org's failure never stops another (`runForEveryOrg` logs and goes on).
+ *
+ * Expiry is a status flip, not an apply, so it needs no module gate (D9: requests stay closable).
+ * Idempotent by construction: the flip is conditional on PENDING, so a re-run or a racing replica
+ * expires nothing twice. Each expired row's maker is told AFTER its transaction committed, batch by
+ * batch as the sweep goes (notifyExpiredHrChanges never throws), so a failure later in the sweep
+ * never loses a notice for a row already flipped; the notice names the field and the person, never
+ * a value. One row that cannot be flipped is logged and skipped by the sweep itself.
+ *
+ * Outside any SLA_ENABLED gate on purpose: this is not an SLA feature. Mail goes through the normal
+ * mail service, so a dev box sends real mail only when a request actually expired.
+ */
+import cron from "node-cron";
+import { requireTenantContext } from "../config/tenant-context.js";
+import { runOncePerTick } from "../services/job-claim.service.js";
+import { expireDueHrChangeRequests, notifyExpiredHrChanges } from "../services/hr-change/hr-change.service.js";
+import { runForEveryOrg } from "./run-for-every-org.js";
+import { errorCodeOf } from "../utils/error-code.js";
+
+let started = false;
+let running = false;
+
+/** One org's sweep. Exported for tests and a manual run. */
+export async function runHrChangeExpiry(now: Date = new Date()): Promise<number> {
+  let count = 0;
+  await expireDueHrChangeRequests(now, async (batch) => {
+    count += batch.length;
+    await notifyExpiredHrChanges(batch);
+  });
+  if (count > 0) console.info(`[hr-change-expiry] ${requireTenantContext().orgSlug}: expired ${count} request(s).`);
+  return count;
+}
+
+export function startHrChangeExpiryWorker(): void {
+  if (started) return;
+  started = true;
+  cron.schedule("40 2 * * *", () => {
+    if (running) return;
+    running = true;
+    runOncePerTick("hr-change-expiry", "day", () => runForEveryOrg("hr-change-expiry", async () => {
+        await runHrChangeExpiry();
+      }))
+      .catch((error) => console.error(`[hr-change-expiry] run failed: ${errorCodeOf(error)}`))
+      .finally(() => {
+        running = false;
+      });
+  });
+  console.info("[hr-change-expiry] worker scheduled (02:40 daily).");
+}

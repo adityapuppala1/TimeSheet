@@ -1,10 +1,11 @@
 /**
- * WHAT: the People (HR) pages. Directory, approvals and templates are honest placeholders for now
+ * WHAT: the People (HR) pages. Directory and templates are honest placeholders for now
  * (no sample data); settings mounts the real HrmsSettingsCard. Routes and gates live in App.tsx and
  * the sidebar entries in components/Sidebar.tsx.
  */
 import { ClipboardCheck, FileCheck2, SlidersHorizontal, Users } from "lucide-react";
 import type { ReactNode } from "react";
+import { HrApprovalsInbox } from "../components/people/HrApprovalsInbox";
 import { PageHeader } from "../components/PageHeader";
 import { Card, CardContent } from "../components/ui/card";
 import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
@@ -26,11 +27,10 @@ export function PeopleDirectoryPage() {
 
 export function PeopleApprovalsPage() {
   return (
-    <ComingSoon
-      title="HR approvals"
-      icon={ClipboardCheck}
-      text="Sensitive changes, such as bank details, probation extensions and notice waivers, wait here for a second person to approve. Nobody approves their own request. Coming soon."
-    />
+    <div className="grid min-w-0 gap-5">
+      <PageHeader title="HR approvals" icon={ClipboardCheck} description="Sensitive HR changes wait here until a second person approves them. Nobody approves their own request." />
+      <HrApprovalsInbox />
+    </div>
   );
 }
 
