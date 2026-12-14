@@ -11,6 +11,8 @@
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -24,10 +26,13 @@ import { PROFILE_CHANGE_HANDLER } from "../../src/services/hr-profile/profile-ch
 import { BANK_INDEX_PURPOSE, profileAad, type HrProfileCipherField } from "../../src/services/hr-profile/profile-fields.js";
 import {
   decryptHrField,
+  decryptHrFile,
   encryptHrField,
+  encryptHrFile,
   getHrKeyRing,
   hrBlindIndex,
   hrBlindIndexCandidates,
+  newHrDataKey,
   unwrapHrDataKey,
   wrapHrDataKey
 } from "../../src/utils/hr-crypto.js";
@@ -65,6 +70,8 @@ const aadFor = (id: string, field: "payload" | "before", orgId = ORG) => ({ orgI
 type Row = { id: string; payloadEnc: string; beforeEnc: string | null; payloadHash?: string; matchIdx?: string | null };
 interface Plain { payload: string; before: string | null }
 type ProfileRow = { userId: string; panEnc: string | null; uanEnc: string | null; bankAccountEnc: string | null; bankAccountIdx: string | null };
+/** An HrDocument row as the re-key sees it: the id and the wrapped data key (null once purged, plan 3a D10). */
+type DocRow = { id: string; dataKeyEnc: string | null };
 type Cells = Record<string, string | null | undefined>;
 
 /* ------------------------------------------------------------------ *
@@ -76,6 +83,8 @@ interface FakeTable {
   rows: Row[];
   /** EmployeeProfile rows (keyed by `userId`: the fake refuses any other id column for it). */
   profiles: ProfileRow[];
+  /** HrDocument rows (plan 3a Task 7: live ones carry a wrapped data key, purged ones null). */
+  docs: DocRow[];
   client: PrismaClient;
   queryRaw: ReturnType<typeof vi.fn>;
   executeRaw: ReturnType<typeof vi.fn>;
@@ -96,16 +105,19 @@ const PROBE = /^SELECT COUNT\(\*\) AS n FROM information_schema\.COLUMNS WHERE T
 
 const FAKE_SCHEMA: Record<string, { idColumn: string; columns: string[] }> = {
   HrChangeRequest: { idColumn: "id", columns: ["payloadEnc", "beforeEnc", "matchIdx", "payloadHash"] },
-  EmployeeProfile: { idColumn: "userId", columns: ["panEnc", "uanEnc", "bankAccountEnc", "bankAccountIdx"] }
+  EmployeeProfile: { idColumn: "userId", columns: ["panEnc", "uanEnc", "bankAccountEnc", "bankAccountIdx"] },
+  /** Plan 3a: empty unless a test seeds `docs` (the wrapped data keys' rotation, plan 3a Task 7). */
+  HrDocument: { idColumn: "id", columns: ["dataKeyEnc"] }
 };
 
-function fakeTable(rows: Row[], profiles: ProfileRow[] = []): FakeTable {
-  const state = { rows, profiles, missing: false } as FakeTable;
+function fakeTable(rows: Row[], profiles: ProfileRow[] = [], docs: DocRow[] = []): FakeTable {
+  const state = { rows, profiles, docs, missing: false } as FakeTable;
   const normalise = (q: Prisma.Sql) => q.sql.replace(/\s+/g, " ").replaceAll(" COLLATE utf8mb4_bin", "").trim();
   const tableOf = (name: string): { idColumn: string; rows: Cells[] } => {
     const shape = FAKE_SCHEMA[name];
     if (!shape) throw new Error(`fake has no table ${name}`);
-    return { idColumn: shape.idColumn, rows: (name === "HrChangeRequest" ? state.rows : state.profiles) as unknown as Cells[] };
+    const rowsByTable: Record<string, unknown[]> = { HrChangeRequest: state.rows, EmployeeProfile: state.profiles, HrDocument: state.docs };
+    return { idColumn: shape.idColumn, rows: rowsByTable[name] as unknown as Cells[] };
   };
   const column = (table: string, name: string) => {
     if (!FAKE_SCHEMA[table]?.columns.includes(name)) throw new Error(`fake table ${table} has no column ${name}`);
@@ -767,6 +779,61 @@ describe("rekeyHrData: EmployeeProfile and blind indexes (plan 2 Task 6)", () =>
     expect(() => assertHrCipherColumnShape({ ...registered("EmployeeProfile", "panEnc"), purpose: "bankAccount" })).toThrow(/purpose/);
     expect(table.queryRaw).not.toHaveBeenCalled();
     expect(table.executeRaw).not.toHaveBeenCalled();
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Plan 3a Task 7: HrDocument wrapped data keys (the files are never touched)
+ * ------------------------------------------------------------------ */
+
+describe("rekeyHrData: HrDocument wrapped data keys (plan 3a Task 7)", () => {
+  const dAad = (id: string, field: "file" | "dataKey") => ({ orgId: ORG, entity: "HrDocument", id, field });
+
+  it("--apply re-wraps HrDocument.dataKeyEnc from v1 to v2 with its own id as the AAD id, and a purged row (null) is skipped", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "hr-rekey-docs-"));
+    try {
+      // Two live documents, each with its own data key and an encrypted file on disk; one purged row (key shredded).
+      const plain = new Map<string, Buffer>();
+      const docs: DocRow[] = [];
+      for (const id of ["doc-a", "doc-b"]) {
+        const bytes = Buffer.from(`%PDF-1.4 TS-PLAINTEXT-MARKER ${id}`, "latin1");
+        const dek = newHrDataKey();
+        await writeFile(path.join(dir, `${id}.bin`), encryptHrFile(bytes, dek, dAad(id, "file")));
+        docs.push({ id, dataKeyEnc: wrapHrDataKey(dek, dAad(id, "dataKey"), RING_1) });
+        dek.fill(0);
+        plain.set(id, bytes);
+      }
+      docs.push({ id: "doc-purged", dataKeyEnc: null });
+      const filesBefore = await Promise.all(["doc-a", "doc-b"].map((id) => readFile(path.join(dir, `${id}.bin`))));
+      const table = fakeTable([], [], docs);
+
+      const report = await rekey(table, { apply: true, verify: true, ring: RING_12 });
+
+      expect(report.refused).toBeNull();
+      expect(columnOf(report, "HrDocument", "dataKeyEnc")).toMatchObject({ byVersion: { v1: 2 }, toMove: 2, rewritten: 2, raced: 0, failed: 0, verified: 2, verifyFailed: 0 });
+      // The purged row is never read, written or counted: its key stays shredded.
+      expect(table.docs.find((d) => d.id === "doc-purged")!.dataKeyEnc).toBeNull();
+      for (const call of table.executeRaw.mock.calls) expect((call[0] as Prisma.Sql).values).not.toContain("doc-purged");
+      for (const [i, id] of ["doc-a", "doc-b"].entries()) {
+        const moved = table.docs.find((d) => d.id === id)!.dataKeyEnc!;
+        expect(moved.startsWith("v2:")).toBe(true);
+        // v1 removed: the re-wrapped key opens under v2 alone, bound to its own id only.
+        const dek = unwrapHrDataKey(moved, dAad(id, "dataKey"), RING_2_ONLY);
+        expect(() => unwrapHrDataKey(moved, dAad(id === "doc-a" ? "doc-b" : "doc-a", "dataKey"), RING_2_ONLY)).toThrow();
+        // The file was never touched: byte-identical, and it still decrypts with the re-wrapped key.
+        const file = await readFile(path.join(dir, `${id}.bin`));
+        expect(file.equals(filesBefore[i])).toBe(true);
+        expect(decryptHrFile(file, dek, dAad(id, "file")).equals(plain.get(id)!)).toBe(true);
+        dek.fill(0);
+      }
+      // A second run moves nothing.
+      table.executeRaw.mockClear();
+      const again = await rekey(table, { apply: true, ring: RING_12 });
+      expect(columnOf(again, "HrDocument", "dataKeyEnc")).toMatchObject({ byVersion: { v2: 2 }, toMove: 0, rewritten: 0 });
+      expect(table.executeRaw).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

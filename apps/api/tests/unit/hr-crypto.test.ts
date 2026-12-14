@@ -6,7 +6,7 @@
  * Rings are built with parseHrKeyRing and passed explicitly; only the "no ring" cases read env,
  * which is mocked so HR_DATA_KEYS is absent.
  */
-import { createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { inspect } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -310,6 +310,150 @@ describe("data-key wrap and blind index", () => {
     const pinned = hrBlindIndexCandidates("bank-account", "001234567890", "org-1", ring(`v1:${K1},v2:${K2}`, 1));
     expect(pinned[0].startsWith("v1:")).toBe(true);
     expect(pinned[1].startsWith("v2:")).toBe(true);
+  });
+});
+
+describe("file cipher (phase 3a)", () => {
+  const { decryptHrFile, encryptHrFile, newHrDataKey, HR_FILE_MAGIC } = crypto;
+  const ORG = "0c1d2e3f-4a5b-4c6d-8e7f-901a2b3c4d5e";
+  const DOC = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const fileAad = { orgId: ORG, entity: "HrDocument", id: DOC, field: "file" };
+  const MARKER = "TS-PLAINTEXT-MARKER";
+  const plaintext = () => Buffer.from(`%PDF-1.4\n1 0 obj << /Title (${MARKER}) >> endobj\n%%EOF\n`, "latin1");
+  const HEADER = 8 + 12 + 16;
+
+  it("encryptHrFile/decryptHrFile round-trip; the blob starts with HR_FILE_MAGIC and does not contain the plaintext marker", () => {
+    expect(HR_FILE_MAGIC).toEqual(Buffer.from([0x54, 0x53, 0x48, 0x52, 0x44, 0x4f, 0x43, 0x01]));
+    expect(HR_FILE_MAGIC.subarray(0, 7).toString("latin1")).toBe("TSHRDOC");
+    const dek = newHrDataKey();
+    expect(dek).toHaveLength(32);
+    expect(newHrDataKey().equals(dek)).toBe(false);
+    const blob = encryptHrFile(plaintext(), dek, fileAad);
+    expect(blob.subarray(0, 8)).toEqual(HR_FILE_MAGIC);
+    expect(blob.length).toBe(HEADER + plaintext().length);
+    expect(blob.includes(Buffer.from(MARKER))).toBe(false);
+    expect(decryptHrFile(blob, dek, fileAad)).toEqual(plaintext());
+    // A fresh IV every time: the same file under the same key never repeats a blob.
+    expect(encryptHrFile(plaintext(), dek, fileAad).equals(blob)).toBe(false);
+    // An empty file still round-trips (the header alone).
+    expect(decryptHrFile(encryptHrFile(Buffer.alloc(0), dek, fileAad), dek, fileAad)).toHaveLength(0);
+    // Mutating the exported magic cannot change what the cipher writes or accepts.
+    const saved = Buffer.from(HR_FILE_MAGIC);
+    HR_FILE_MAGIC.fill(0);
+    try {
+      expect(encryptHrFile(plaintext(), dek, fileAad).subarray(0, 8)).toEqual(saved);
+      expect(decryptHrFile(blob, dek, fileAad)).toEqual(plaintext());
+    } finally {
+      saved.copy(HR_FILE_MAGIC);
+    }
+  });
+
+  it("decryptHrFile fails HR_DECRYPT_FAILED under another orgId, another document id, another field, another DEK, or one flipped byte", () => {
+    const dek = newHrDataKey();
+    const blob = encryptHrFile(plaintext(), dek, fileAad);
+    const others = [
+      { ...fileAad, orgId: "9c1d2e3f-4a5b-4c6d-8e7f-901a2b3c4d5e" },
+      { ...fileAad, id: "2a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d" },
+      { ...fileAad, field: "dataKey" },
+      { ...fileAad, entity: "HrChangeRequest" }
+    ];
+    for (const other of others) {
+      const error = thrown(() => decryptHrFile(blob, dek, other));
+      expect(error.code).toBe("HR_DECRYPT_FAILED");
+      expect(error.statusCode).toBe(500);
+    }
+    expect(thrown(() => decryptHrFile(blob, newHrDataKey(), fileAad)).code).toBe("HR_DECRYPT_FAILED");
+    // One flipped byte in the IV, the tag, the first and the last ciphertext byte.
+    for (const offset of [8, 8 + 11, 20, 20 + 15, HEADER, blob.length - 1]) {
+      const tampered = Buffer.from(blob);
+      tampered[offset] ^= 0x01;
+      const error = thrown(() => decryptHrFile(tampered, dek, fileAad));
+      expect(error.code).toBe("HR_DECRYPT_FAILED");
+      expect(error.message).not.toContain(MARKER);
+    }
+    // A truncated ciphertext (the tail cut off) and an appended byte fail the tag too.
+    expect(thrown(() => decryptHrFile(blob.subarray(0, blob.length - 1), dek, fileAad)).code).toBe("HR_DECRYPT_FAILED");
+    expect(thrown(() => decryptHrFile(Buffer.concat([blob, Buffer.from([0])]), dek, fileAad)).code).toBe("HR_DECRYPT_FAILED");
+  });
+
+  it("decryptHrFile fails HR_CIPHER_MALFORMED on a wrong magic or a blob shorter than the header", () => {
+    const dek = newHrDataKey();
+    const blob = encryptHrFile(plaintext(), dek, fileAad);
+    for (const offset of [0, 6, 7]) {
+      const tampered = Buffer.from(blob);
+      tampered[offset] ^= 0x01;
+      const error = thrown(() => decryptHrFile(tampered, dek, fileAad));
+      expect(error.code).toBe("HR_CIPHER_MALFORMED");
+      expect(error.statusCode).toBe(500);
+    }
+    for (const short of [Buffer.alloc(0), blob.subarray(0, 8), blob.subarray(0, HEADER - 1)]) {
+      expect(thrown(() => decryptHrFile(short, dek, fileAad)).code).toBe("HR_CIPHER_MALFORMED");
+    }
+    // A plaintext file (never encrypted) is malformed, not "decrypted".
+    expect(thrown(() => decryptHrFile(plaintext(), dek, fileAad)).code).toBe("HR_CIPHER_MALFORMED");
+  });
+
+  it("binds the 8-byte header (magic + version) into the GCM AAD: the header cannot be swapped under an intact tag", () => {
+    const { HR_FILE_OVERHEAD_BYTES } = crypto;
+    expect(HR_FILE_OVERHEAD_BYTES).toBe(HEADER);
+    const dek = newHrDataKey();
+    const blob = encryptHrFile(plaintext(), dek, fileAad);
+    const aadBytes = Buffer.from(hrAadString(fileAad), "utf8");
+    const openWith = (extraAad: Buffer) => {
+      const decipher = createDecipheriv("aes-256-gcm", dek, blob.subarray(8, 20), { authTagLength: 16 });
+      decipher.setAAD(extraAad);
+      decipher.setAuthTag(blob.subarray(20, HEADER));
+      const body = decipher.update(blob.subarray(HEADER));
+      decipher.final();
+      return body;
+    };
+    // encryptHrFile binds the header: the AAD string alone does not verify; the AAD string + header does.
+    expect(() => openWith(aadBytes)).toThrow();
+    expect(openWith(Buffer.concat([aadBytes, blob.subarray(0, 8)]))).toEqual(plaintext());
+
+    // decryptHrFile binds it too: a blob sealed under another header (no header, or a hypothetical
+    // version 0x02) but carrying today's header fails authentication rather than decrypting.
+    const sealedUnder = (headerInAad: Buffer) => {
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", dek, iv, { authTagLength: 16 });
+      cipher.setAAD(Buffer.concat([aadBytes, headerInAad]));
+      const ciphertext = Buffer.concat([cipher.update(plaintext()), cipher.final()]);
+      return Buffer.concat([HR_FILE_MAGIC, iv, cipher.getAuthTag(), ciphertext]);
+    };
+    const v2Header = Buffer.from(HR_FILE_MAGIC);
+    v2Header[7] = 0x02;
+    for (const headerInAad of [Buffer.alloc(0), v2Header]) {
+      const error = thrown(() => decryptHrFile(sealedUnder(headerInAad), dek, fileAad));
+      expect(error.code).toBe("HR_DECRYPT_FAILED");
+    }
+    // The same construction under today's header is accepted, so the refusals above are the header.
+    expect(decryptHrFile(sealedUnder(HR_FILE_MAGIC), dek, fileAad)).toEqual(plaintext());
+  });
+
+  it("refuses a data key that is not 32 bytes, and an AAD part that is empty or carries '|'", () => {
+    for (const bad of [Buffer.alloc(0), randomBytes(16), randomBytes(33)]) {
+      expect(() => encryptHrFile(plaintext(), bad, fileAad)).toThrow(/32 bytes/);
+      expect(() => decryptHrFile(encryptHrFile(plaintext(), newHrDataKey(), fileAad), bad, fileAad)).toThrow(/32 bytes/);
+    }
+    expect(() => encryptHrFile(plaintext(), newHrDataKey(), { ...fileAad, id: "" })).toThrow();
+    expect(() => encryptHrFile(plaintext(), newHrDataKey(), { ...fileAad, id: "a|b" })).toThrow();
+  });
+
+  it("a wrapped DEK under field 'dataKey' does not unwrap under field 'file' or as a field value", () => {
+    const dek = newHrDataKey();
+    const keyAad = { ...fileAad, field: "dataKey" };
+    const wrapped = wrapHrDataKey(dek, keyAad, ring1());
+    expect(unwrapHrDataKey(wrapped, keyAad, ring1())).toEqual(dek);
+    expect(thrown(() => unwrapHrDataKey(wrapped, fileAad, ring1())).code).toBe("HR_DECRYPT_FAILED");
+    expect(thrown(() => decryptHrField(wrapped, keyAad, ring1())).code).toBe("HR_DECRYPT_FAILED");
+    // The raw DEK never shows in the wrapped form.
+    expect(wrapped).not.toContain(dek.toString("hex"));
+    expect(wrapped).not.toContain(dek.toString("base64url"));
+    // A file encrypted under the DEK opens with the DEK the wrap gives back, after a rotation too.
+    const blob = encryptHrFile(plaintext(), dek, fileAad);
+    const rewrapped = rewrapHrDataKey(wrapped, keyAad, ring12());
+    const back = unwrapHrDataKey(rewrapped, keyAad, ring2only());
+    expect(decryptHrFile(blob, back, fileAad)).toEqual(plaintext());
   });
 });
 

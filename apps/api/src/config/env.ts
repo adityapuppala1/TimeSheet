@@ -285,6 +285,15 @@ const schema = z.object({
   STORAGE_AVATARS_DIR: absoluteDirectory("STORAGE_AVATARS_DIR"),
   STORAGE_FACE_DIR: absoluteDirectory("STORAGE_FACE_DIR"),
   /**
+   * HRMS phase 3a (spec C8): the private HR documents tree, a fifth tree that NO static mount
+   * serves. Files there are encrypted with per-file keys wrapped by HR_DATA_KEYS, so the tree is
+   * useless without the key ring and the database rows that hold the wrapped keys.
+   * Empty = `<dirname(storage root)>/hr-private`, a SIBLING of the root (outside it). It must NOT
+   * be inside STORAGE_ROOT, a documents dir or avatars, nor equal the face/staging/branding trees:
+   * config/storage-paths.ts refuses to boot when it is.
+   */
+  STORAGE_HR_DIR: absoluteDirectory("STORAGE_HR_DIR"),
+  /**
    * The only directory the trial-retention snapshots may live in: the console's "Snapshot
    * directory" must be this or somewhere beneath it, checked by realpath (services/snapshot-root.ts).
    * Empty = /var/backups/timesphere-retention, the location the console has always suggested. It is

@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import multer from "multer";
 import type { RequestHandler } from "express";
+import { HR_DOCUMENT_MAX_BYTES } from "@timesheet/shared";
 import { tenantContext } from "../config/tenant-context.js";
 import { ensureStorageDirectories, stagingDir } from "../config/storage-paths.js";
 import { AppError } from "./error.js";
@@ -167,6 +168,20 @@ export const faceCaptureUpload = multer({
     }
     cb(null, true);
   }
+});
+
+/**
+ * HR documents (plan 3a D3, Task 8): memoryStorage, so the plaintext never touches disk (C8); the bytes go
+ * to services/hr-documents, which encrypts them before anything is written. NO fileFilter on purpose: the
+ * client's MIME type and file name are not evidence (D3, D4), so the service sniffs magic bytes and reads
+ * only the name's extension. The limits: one file of at most HR_DOCUMENT_MAX_BYTES (10 MB), and room for
+ * the three text fields (typeId, expiresOn, maskedCopyConfirmed) and nothing more: 4 fields of at most 64
+ * bytes, 5 parts in all, so a body of thousands of tiny or huge fields is never parsed. The route maps
+ * every multer refusal to a fixed code (hr-documents.controller.ts), never multer's text or a field name.
+ */
+export const hrDocumentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 4, fieldSize: 64, parts: 5 }
 });
 
 /** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */

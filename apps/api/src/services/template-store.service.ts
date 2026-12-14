@@ -63,6 +63,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "hr.probation": ["name", "subject", "message", "appUrl"],
   "hr.change_requested": ["name", "subject", "message", "appUrl"],
   "hr.change_decided": ["name", "subject", "message", "appUrl"],
+  // HRMS 3a (D16): fixed copy; the service never hands it a document type, a reason or a file name.
+  "hr.document_decided": ["name", "subject", "message", "appUrl"],
   // Deliberately absent: "hr.change_notice", the subject's fraud-guard email (HRMS 1b D8). It is
   // sent with fixed copy straight through sendMail, so no super admin can reword or blank it.
   "hr.wfh_cancelled": ["name", "subject", "message", "appUrl"],
@@ -133,6 +135,7 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "hr.wfh_cancelled": "Work from home: an administrator cancelled someone's approved or pending work-from-home day(s) (to that person, with the reason).",
   "hr.change_requested": "HR change approvals: an HR change (for example a bank or ID detail) is waiting for a checker. No value is ever included.",
   "hr.change_decided": "HR change approvals: the person who asked for an HR change is told it was approved, rejected or expired. No value is ever included.",
+  "hr.document_decided": "HR documents: the person is told one of their documents was verified or not accepted. Never the document type, the reason or a file name.",
   "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else HR: super admins, HR and HR admins).",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
@@ -429,6 +432,10 @@ export function sampleVariables(key: string): Record<string, string> {
     "hr.change_decided": {
       name: "Dev Rao", subject: "Your HR change was approved",
       message: "Bank account number for Aanya Sharma: approved by Mira Kapoor.", appUrl: "https://timesphere.local"
+    },
+    "hr.document_decided": {
+      name: "Aanya Sharma", subject: "An HR document needs another look",
+      message: "HR couldn't accept one of your documents. Open My HR profile > Documents to see why.", appUrl: "https://timesphere.local"
     },
     "hr.probation": {
       name: "Aanya Sharma", subject: "Your employment has been confirmed",
@@ -773,6 +780,11 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "hr.change_decided": {
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // The button opens the person's own HR profile, where the document (and a reject reason) is shown.
+  "hr.document_decided": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/profile/hr" })
   },
   "hr.probation": {
     subject: "{{subject}}",

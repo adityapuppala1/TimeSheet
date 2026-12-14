@@ -24,7 +24,7 @@ import { prisma } from "../config/prisma.js";
 import { openBreachedWhere } from "./workspace-metrics.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
-import { hrAuditWhere } from "../utils/hr-audit-visibility.js";
+import { askAiAuditExclusion, hrAuditWhere } from "../utils/hr-audit-visibility.js";
 import type { AiChatToolContext } from "./ai-chat-tools.js";
 import type { ToolAccess } from "./ai-chat-guardrails.js";
 
@@ -133,7 +133,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
       const from = since(args);
       const rows = await prisma.emailLog.groupBy({
         by: ["template", "status"],
-        where: { createdAt: { gte: from } },
+        // HR notices (hr.document_decided, hr.change_* incl. purges) stay out of Ask AI, even as counts (plan 3a D8).
+        where: { createdAt: { gte: from }, NOT: { template: { startsWith: "hr." } } },
         _count: true
       });
       if (rows.length === 0) return "No email sent in that window.";
@@ -261,7 +262,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
           ...(typeof args.entity === "string" && args.entity ? { entity: { contains: args.entity } } : {}),
           // HRMS S4, the same rule as the Audit log page: `hr.*` rows only with `hr:view`. Through AND,
           // so the model asking for `action: "hr."` narrows inside the clause rather than replacing it.
-          AND: [hrAuditWhere(ctx.req.user.permissions)]
+          // Plus plan 3a D8, stricter than the page: no HR document row reaches the chat, whoever asks.
+          AND: [hrAuditWhere(ctx.req.user.permissions), askAiAuditExclusion()]
         },
         select: { action: true, entity: true, createdAt: true, actorLabel: true, actor: { select: { name: true } } },
         orderBy: { createdAt: "desc" },

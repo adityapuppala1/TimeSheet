@@ -83,6 +83,19 @@ export interface HrChangeHandler<P = unknown> {
    *  notice and, when the maker is the subject, the maker's decided notice. Must start with "/app/".
    *  Without one the subject's notice carries no link (1b). */
   subjectLink?: string;
+  /** Optional (plan 3a Task 7): a permission KEY a caller's active role must hold, on top of the
+   *  engine's own rules, to see requests of this kind at all: absent from every inbox scope and count,
+   *  the subject's list and the "any requests" hint, and the same 404 as an unknown id on view,
+   *  reveal, approve and reject. The maker always sees their own (they could see what they asked
+   *  about). Only checkers whose roles hold it are told about a new request. DOCUMENT_PURGE sets
+   *  hr:documents:sensitive: its field is a document id, and a medical document's very existence is
+   *  hidden from anyone without that key. */
+  viewPermission?: string;
+  /** Optional (plan 3a Task 7): the subject may be a deactivated or pending-verification human; never a
+   *  deleted user or an AI agent. Without it the subject must be an ACTIVE human, as in 1b. Only the
+   *  subject is relaxed: the maker and the checker are always active humans. DOCUMENT_PURGE sets it, so
+   *  a leaver's document can still be destroyed. */
+  allowInactiveSubject?: boolean;
   /** Runs inside the decision transaction, the subject's User row locked; throw an AppError to
    *  refuse. Any other error is reported as 500 HR_APPLY_FAILED and logged by code only. */
   apply(ctx: HrApplyContext<P>): Promise<void>;
@@ -101,12 +114,33 @@ export function registerHrChangeHandler<P>(handler: HrChangeHandler<P>): void {
   if (!(hrChangeKinds as readonly string[]).includes(h.kind)) throw new Error(`Unknown HR change kind "${String(h.kind)}".`);
   if (!(hrmsModules as readonly string[]).includes(h.module)) throw new Error(`Unknown HRMS module "${String(h.module)}" for ${h.kind}.`);
   if (h.subjectLink !== undefined && !SUBJECT_LINK.test(h.subjectLink)) throw new Error(`The ${h.kind} handler's subjectLink must be an /app/ path.`);
+  if (h.viewPermission !== undefined && !(typeof h.viewPermission === "string" && /^[a-z]+(?::[a-z]+)+$/.test(h.viewPermission))) {
+    throw new Error(`The ${h.kind} handler's viewPermission must be a permission key.`);
+  }
+  if (h.allowInactiveSubject !== undefined && typeof h.allowInactiveSubject !== "boolean") {
+    throw new Error(`The ${h.kind} handler's allowInactiveSubject must be true or false.`);
+  }
   if (handlers.has(h.kind)) throw new Error(`An HR change handler for ${h.kind} is already registered.`);
   handlers.set(h.kind, h as unknown as HrChangeHandler);
 }
 
 export function hrChangeHandler(kind: HrChangeKind): HrChangeHandler | null {
   return handlers.get(kind) ?? null;
+}
+
+/** The kinds whose handler's viewPermission these permission keys lack (see HrChangeHandler.viewPermission). */
+export function hrChangeKindsHiddenFrom(permissionKeys: readonly string[]): HrChangeKind[] {
+  return [...handlers.values()].filter((h) => h.viewPermission !== undefined && !permissionKeys.includes(h.viewPermission)).map((h) => h.kind);
+}
+
+/** Every registered viewPermission and the kinds it guards (plan 3a Task 7), in registration order. */
+export function hrChangeKindsByViewPermission(): Map<string, HrChangeKind[]> {
+  const byKey = new Map<string, HrChangeKind[]>();
+  for (const h of handlers.values()) {
+    if (h.viewPermission === undefined) continue;
+    byKey.set(h.viewPermission, [...(byKey.get(h.viewPermission) ?? []), h.kind]);
+  }
+  return byKey;
 }
 
 /** Tests only: a production process must never be able to drop its handlers. */

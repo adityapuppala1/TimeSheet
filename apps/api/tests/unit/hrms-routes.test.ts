@@ -64,6 +64,34 @@ vi.mock("../../src/config/prisma.js", () => ({
   prisma: { hrChangeRequest: { findFirst: (args: unknown) => findFirstChangeRequest(args) } }
 }));
 
+// Plan 3a Task 8: the document routers are mounted here; their services (and the profile service the
+// /profile and /people routers call) are mocked, so the mount test below is about the routing alone.
+const listHrDocuments = vi.fn(async (_a: unknown, id: string, via: string, _q: unknown) => [{ id: "doc", owner: id, via }]);
+const listHrDocumentTypes = vi.fn(async () => [{ id: "type" }]);
+const getHrProfileView = vi.fn(async (_a: unknown, id: string, via: string) => ({ userId: id, via }));
+vi.mock("../../src/services/hr-documents/document.service.js", () => ({
+  listHrDocuments: (a: unknown, id: string, via: string, q: unknown) => listHrDocuments(a, id, via, q),
+  listHrDocumentQueue: vi.fn(),
+  uploadHrDocument: vi.fn(),
+  downloadHrDocument: vi.fn(),
+  verifyHrDocument: vi.fn(),
+  rejectHrDocument: vi.fn(),
+  deleteHrDocument: vi.fn()
+}));
+vi.mock("../../src/services/hr-documents/document-type.service.js", () => ({
+  listHrDocumentTypes: () => listHrDocumentTypes(),
+  createHrDocumentType: vi.fn(),
+  updateHrDocumentType: vi.fn(),
+  setHrDocumentTypeArchived: vi.fn()
+}));
+vi.mock("../../src/services/hr-documents/document-purge.handler.js", () => ({ requestHrDocumentPurge: vi.fn() }));
+vi.mock("../../src/services/hr-profile/profile.service.js", () => ({
+  getHrProfileView: (a: unknown, id: string, via: string) => getHrProfileView(a, id, via),
+  updateHrProfile: vi.fn(),
+  revealHrProfileField: vi.fn(),
+  listHrDirectory: vi.fn()
+}));
+
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 
@@ -226,6 +254,36 @@ describe("/api/hr", () => {
     const res = await request(app()).put("/api/hr/settings").send({});
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ code: "HRMS_NOT_IN_PLAN", message: "People (HR) is not included in this plan." });
+  });
+
+  it("mounts /documents, /profile/me/documents and /people/:userId/documents, and /profile/me and /people/:userId/profile still answer", async () => {
+    const person = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+    as("HR", HR);
+    const types = await request(app()).get("/api/hr/documents/types");
+    expect(types.status).toBe(200);
+    expect(types.body).toEqual([{ id: "type" }]);
+    const mine = await request(app()).get("/api/hr/profile/me/documents");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toEqual([{ id: "doc", owner: "u-1", via: "self" }]);
+    const theirs = await request(app()).get(`/api/hr/people/${person}/documents`);
+    expect(theirs.status).toBe(200);
+    expect(theirs.body).toEqual([{ id: "doc", owner: person, via: "hr" }]);
+    expect(listHrDocuments).toHaveBeenCalledTimes(2);
+
+    // The profile routes keep their behaviour.
+    const me = await request(app()).get("/api/hr/profile/me");
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ userId: "u-1", via: "self" });
+    const profile = await request(app()).get(`/api/hr/people/${person}/profile`);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ userId: person, via: "hr" });
+    expect(getHrProfileView).toHaveBeenCalledTimes(2);
+    // A malformed person id is still the people router's 404 on both families.
+    for (const path of ["/api/hr/people/nope/documents", "/api/hr/people/nope/profile"]) {
+      const res = await request(app()).get(path);
+      expect(res.status, path).toBe(404);
+      expect(res.body.code, path).toBe("HR_PERSON_NOT_FOUND");
+    }
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {

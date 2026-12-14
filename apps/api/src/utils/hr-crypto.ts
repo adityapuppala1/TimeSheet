@@ -1,6 +1,7 @@
 /**
- * WHAT: the HR field cipher, data-key wrap and blind index (spec 2026-12-14-hrms-design.md,
- * section 6 C9; plan 1b decisions D2, D3 and D4). Every HR value stored encrypted goes through here.
+ * WHAT: the HR field cipher, data-key wrap, file cipher and blind index (spec 2026-12-14-hrms-design.md,
+ * section 6 C8 and C9; plan 1b decisions D2, D3 and D4; plan 3a D2 for the file cipher). Every HR value
+ * and HR document file stored encrypted goes through here.
  *
  * FORMAT (C9): AES-256-GCM, 12-byte random IV, 16-byte tag, AAD = `orgId|entity|id|field`.
  * A ciphertext is `v<N>:<iv b64url>:<tag b64url>:<ct b64url>`, where N is the ring version that
@@ -254,6 +255,81 @@ export function unwrapHrDataKey(wrapped: string, aad: HrAad, ring?: HrKeyRing): 
 /** reencryptHrField for a wrapped data key: same rules (same string when current, no downgrade). */
 export function rewrapHrDataKey(wrapped: string, aad: HrAad, ring?: HrKeyRing): string {
   return moveToActive(wrapped, aad, ring ?? getHrKeyRing(), WRAP_INFO, assertDataKey);
+}
+
+// ---------------------------------------------------------------------------------------------
+// File cipher (phase 3a, plan 3a D2): an HR document's bytes under its own random data key (DEK).
+//
+// The DEK is used directly as the AES-256-GCM key (it is random, never derived from a ring key),
+// with a fresh 12-byte IV per file and AAD `orgId|HrDocument|<documentId>|file`, so a file copied
+// to another document id or org fails its tag check. The DEK itself is stored only wrapped
+// (wrapHrDataKey, field "dataKey"): rotation re-wraps the DEK and never touches a file.
+//
+// On disk: MAGIC "TSHRDOC" + version 0x01 (8 bytes) | IV (12) | tag (16) | ciphertext. The GCM AAD
+// is `orgId|HrDocument|<documentId>|file` followed by those 8 header bytes, so the version byte is
+// authenticated too: a future format can never be read as this one (or this one as it) by swapping
+// the header, and decrypt also requires the header to equal this version's exactly. Decryption
+// is whole-file and in memory (C8): GCM releases nothing until the tag over every byte has been
+// checked, so a tampered or truncated file yields an error, never a prefix of the plaintext.
+// ---------------------------------------------------------------------------------------------
+
+/** "TSHRDOC" + 0x01. Built from bytes; the private copy is what the cipher reads and writes. */
+const FILE_MAGIC: Buffer = Buffer.from([0x54, 0x53, 0x48, 0x52, 0x44, 0x4f, 0x43, 0x01]);
+const FILE_HEADER_BYTES = FILE_MAGIC.length + IV_BYTES + TAG_BYTES;
+
+/** "TSHRDOC" + version 0x01: 8 bytes. A copy: mutating it changes nothing the cipher does. */
+export const HR_FILE_MAGIC: Buffer = Buffer.from(FILE_MAGIC);
+
+/** Bytes an encrypted file adds to its plaintext: header 8 + IV 12 + tag 16 = 36. */
+export const HR_FILE_OVERHEAD_BYTES: number = FILE_HEADER_BYTES;
+
+/** The GCM AAD of a file: the AAD string, then the 8-byte header (magic + version). */
+function fileAadBytes(aad: HrAad): Buffer {
+  return Buffer.concat([Buffer.from(hrAadString(aad), "utf8"), FILE_MAGIC]);
+}
+
+function assertFileKey(dek: Buffer): void {
+  if (!Buffer.isBuffer(dek) || dek.length !== DATA_KEY_BYTES) {
+    throw new Error(`An HR data key must be ${DATA_KEY_BYTES} bytes.`);
+  }
+}
+
+/** A fresh random 32-byte data key. The caller zeroes it (fill(0)) after wrapping and encrypting. */
+export function newHrDataKey(): Buffer {
+  return randomBytes(DATA_KEY_BYTES);
+}
+
+/** MAGIC | iv(12) | tag(16) | AES-256-GCM(plaintext) under `dek`, AAD = hrAadString(aad) + MAGIC. Throws Error on a dek that is not 32 bytes. */
+export function encryptHrFile(plaintext: Buffer, dek: Buffer, aad: HrAad): Buffer {
+  assertFileKey(dek);
+  const aadBytes = fileAadBytes(aad);
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv(ALGORITHM, dek, iv, { authTagLength: TAG_BYTES });
+  cipher.setAAD(aadBytes);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return Buffer.concat([FILE_MAGIC, iv, cipher.getAuthTag(), ciphertext]);
+}
+
+/** Inverse. 500 HR_CIPHER_MALFORMED on a wrong magic or a short blob; 500 HR_DECRYPT_FAILED on any tag failure (wrong AAD, key or byte). */
+export function decryptHrFile(blob: Buffer, dek: Buffer, aad: HrAad): Buffer {
+  assertFileKey(dek);
+  const aadBytes = fileAadBytes(aad);
+  if (!Buffer.isBuffer(blob) || blob.length < FILE_HEADER_BYTES || !blob.subarray(0, FILE_MAGIC.length).equals(FILE_MAGIC)) {
+    throw malformed();
+  }
+  const ivEnd = FILE_MAGIC.length + IV_BYTES;
+  const decipher = createDecipheriv(ALGORITHM, dek, blob.subarray(FILE_MAGIC.length, ivEnd), { authTagLength: TAG_BYTES });
+  decipher.setAAD(aadBytes);
+  decipher.setAuthTag(blob.subarray(ivEnd, FILE_HEADER_BYTES));
+  const body = decipher.update(blob.subarray(FILE_HEADER_BYTES));
+  try {
+    decipher.final();
+  } catch {
+    // The tag did not verify: the unauthenticated bytes are wiped and never returned.
+    body.fill(0);
+    throw decryptFailed();
+  }
+  return body;
 }
 
 // ---------------------------------------------------------------------------------------------

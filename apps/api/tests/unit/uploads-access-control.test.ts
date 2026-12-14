@@ -32,6 +32,11 @@ vi.mock("../../src/services/virus-scan.service.js", () => ({
 
 const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "ts-access-"));
 process.env.UPLOAD_DIR = tempRoot;
+// Booting the app runs ensureStorageDirectories, which creates the HR tree. Its default is a
+// SIBLING of the root (os.tmpdir()/hr-private here), shared and never cleaned, so give it a
+// per-run sibling instead and remove it with the root.
+const hrDir = `${tempRoot}-hr`;
+process.env.STORAGE_HR_DIR = hrDir;
 
 const { app } = await import("../../src/app.js");
 const { signFileUrl, signFileUrlsDeep, verifyFileGrant } = await import("../../src/utils/file-url.js");
@@ -51,7 +56,10 @@ const fileOf = (name: string, body: string): Express.Multer.File =>
   ({ originalname: name, buffer: Buffer.from(body), mimetype: "application/pdf", size: body.length }) as Express.Multer.File;
 
 beforeAll(() => fs.mkdirSync(tempRoot, { recursive: true }));
-afterAll(() => fsp.rm(tempRoot, { recursive: true, force: true }));
+afterAll(async () => {
+  await fsp.rm(tempRoot, { recursive: true, force: true });
+  await fsp.rm(hrDir, { recursive: true, force: true });
+});
 
 describe("uploads land under the owning organization", () => {
   it("writes to <documents>/<orgId>/ and names the file with real entropy", async () => {

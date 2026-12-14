@@ -84,6 +84,8 @@ const peoplePages = () => import("./pages/People");
 const PeopleDirectoryPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDirectoryPage })));
 const PeoplePersonPage = lazy(() => import("./pages/PeoplePerson").then((m) => ({ default: m.PeoplePersonPage })));
 const PeopleApprovalsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleApprovalsPage })));
+const PeopleDocumentsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDocumentsPage })));
+const PeopleDocumentTypesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDocumentTypesPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
@@ -276,6 +278,9 @@ const router = createBrowserRouter([
       // Not behind RequireHrms (D9): after a downgrade or with core switched off, the inbox still lists,
       // reveals, rejects and cancels, so open requests stay readable and closable. The API agrees.
       // Not behind RequireHrms either: a link from the inbox must still work after a switch-off. The API gates by hr:view.
+      // Documents data stays readable when the module is off (no RequireHrms); the pages show a read-only banner. Types: hr:view reads, hr:config edits (inside).
+      { path: "people/documents", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDocumentsPage /></PageShell></RequirePermission> },
+      { path: "people/document-types", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDocumentTypesPage /></PageShell></RequirePermission> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
       { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><RequireHrms><PageShell><PeopleTemplatesPage /></PageShell></RequireHrms></RequirePermission> },

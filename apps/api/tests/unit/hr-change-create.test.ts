@@ -122,6 +122,15 @@ describe("registry", () => {
     expect(registry.hrChangeHandler("PROFILE_SENSITIVE")!.subjectLink).toBe("/app/profile/hr");
   });
 
+  it("refuses an allowInactiveSubject that is not a boolean (plan 3a Task 7 K1)", () => {
+    for (const allowInactiveSubject of ["yes", 1, null, {}]) {
+      expect(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "LWD_CHANGE", allowInactiveSubject: allowInactiveSubject as never })), String(allowInactiveSubject)).toThrow(
+        /allowInactiveSubject/
+      );
+    }
+    expect(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "LWD_CHANGE", allowInactiveSubject: false }))).not.toThrow();
+  });
+
   it("refuses a handler for an unknown kind or module", () => {
     expect(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "NOPE" as never }))).toThrow();
     expect(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "LWD_CHANGE", module: "nope" as never }))).toThrow();
@@ -373,6 +382,30 @@ describe("createHrChangeRequest", () => {
       expect(error.message).toBe("Person not found");
     }
     expect(world.hrChangeRequest).toHaveLength(0);
+  });
+
+  it("allowInactiveSubject (plan 3a Task 7 K1): a deactivated or unverified subject may be asked about and approved; never a deleted user or an agent; the maker stays strict", async () => {
+    registry.resetHrChangeHandlersForTests();
+    registry.registerHrChangeHandler(makeTestHandler({ allowInactiveSubject: true }));
+    addHrUser(world, { id: "gone", role: "EMPLOYEE", status: "INACTIVE", designation: OLD_VALUE });
+    addHrUser(world, { id: "pending", role: "EMPLOYEE", status: "PENDING_VERIFICATION", designation: OLD_VALUE });
+    addHrUser(world, { id: "deleted", role: "EMPLOYEE", deletedAt: new Date() });
+    addHrUser(world, { id: "bot", role: "EMPLOYEE", isAgent: true });
+    for (const subjectUserId of ["deleted", "bot", "nobody"]) {
+      const error = await refusedWith(create(MAKER(), { subjectUserId }));
+      expect([error.statusCode, error.message], subjectUserId).toEqual([404, "Person not found"]);
+    }
+    expect(world.hrChangeRequest).toHaveLength(0);
+    const off = await create(MAKER(), { subjectUserId: "gone" });
+    expect(off).toMatchObject({ status: "PENDING", subject: { id: "gone" } });
+    expect((await create(MAKER(), { subjectUserId: "pending" })).status).toBe("PENDING");
+    const decided = await run(() => svc.approveHrChangeRequest(actor("checker", "HR_ADMIN"), off.id, { payloadHash: off.payloadHash }));
+    expect(decided.status).toBe("APPROVED");
+    expect(world.user.find((u) => u.id === "gone")!.designation).toBe(NEW_VALUE);
+    // The maker is never relaxed: a deactivated HR admin is not a maker.
+    addHrUser(world, { id: "offmaker", role: "HR_ADMIN", status: "INACTIVE" });
+    const notMaker = await refusedWith(create(actor("offmaker", "HR_ADMIN"), { subjectUserId: "gone" }));
+    expect([notMaker.statusCode, notMaker.code]).toEqual([403, "HR_NOT_MAKER"]);
   });
 
   it("refuses with HR_NO_CHECKER when the maker is the only HR admin and fallback is off (Review Focus 1)", async () => {

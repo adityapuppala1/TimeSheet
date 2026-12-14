@@ -3,7 +3,8 @@
  * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
-import type { HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
+import type { HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
+import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
 export type WfhStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
@@ -174,4 +175,58 @@ export const hrProfileApi = {
   changes: async (userId: "me" | string) => (await api.get<HrSubjectChangeView[]>(`${profileBase(userId)}/requests`)).data,
   directory: async (q: { search?: string; cursor?: string; includeInactive?: boolean }) =>
     (await api.get<HrDirectoryPage>("/hr/people", { params: { ...(q.search ? { search: q.search } : {}), ...(q.cursor ? { cursor: q.cursor } : {}), ...(q.includeInactive ? { includeInactive: true } : {}) } })).data
+};
+
+export const hrDocumentsKey = (userId: "me" | string, includeDeleted: boolean) => ["hr", "documents", userId, includeDeleted] as const;
+export const hrDocumentTypesKey = (includeArchived: boolean) => ["hr", "document-types", includeArchived] as const;
+
+export const hrDocumentQueueKey = ["hr", "documents", "queue"] as const;
+
+const documentsBase = (userId: "me" | string) => (userId === "me" ? "/hr/profile/me/documents" : `/hr/people/${encodeURIComponent(userId)}/documents`);
+
+/** `Content-Disposition: attachment; filename="x.pdf"` -> x.pdf; null when absent or odd. */
+function dispositionName(header: unknown): string | null {
+  if (typeof header !== "string") return null;
+  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]).replace(/[\\/]/g, "_");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * HR documents. Lists carry metadata only (safe to cache). `download` is plain async: the bytes go straight
+ * to saveBlob and are NEVER stored in a query or mutation cache, and no blob URL is navigated to (D17).
+ */
+export const hrDocumentsApi = {
+  list: async (userId: "me" | string, includeDeleted = false) =>
+    (await api.get<HrDocumentView[]>(documentsBase(userId), { params: includeDeleted ? { includeDeleted: true } : {} })).data,
+  types: async (includeArchived = false) => (await api.get<HrDocumentTypeView[]>("/hr/documents/types", { params: { includeArchived } })).data,
+  queue: async (cursor?: string) => (await api.get<HrDocumentQueuePage>("/hr/documents/queue", { params: cursor ? { cursor } : {} })).data,
+  createType: async (body: HrDocumentTypeInput) => (await api.post<HrDocumentTypeView>("/hr/documents/types", body)).data,
+  updateType: async (id: string, body: HrDocumentTypeInput) => (await api.patch<HrDocumentTypeView>(`/hr/documents/types/${encodeURIComponent(id)}`, body)).data,
+  archiveType: async (id: string, archived: boolean) => (await api.post<HrDocumentTypeView>(`/hr/documents/types/${encodeURIComponent(id)}/archive`, { archived })).data,
+  upload: async (userId: "me" | string, file: File, fields: { typeId: string; expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
+    const body = new FormData();
+    body.append("typeId", fields.typeId);
+    if (fields.expiresOn) body.append("expiresOn", fields.expiresOn);
+    if (fields.maskedCopyConfirmed) body.append("maskedCopyConfirmed", "true");
+    // A neutral name: the user's disk name (often "PAN_ABCDE1234F.pdf") must not leave the browser. The server
+    // still needs the extension, because it checks that the sniffed type agrees with it.
+    const dot = file.name.lastIndexOf(".");
+    body.append("file", file, `upload${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
+    return (await api.post<HrDocumentView>(documentsBase(userId), body, { headers: { "Content-Type": "multipart/form-data" } })).data;
+  },
+  download: async (doc: Pick<HrDocumentView, "id" | "fileName">): Promise<void> => {
+    const res = await api.get<Blob>(`/hr/documents/${encodeURIComponent(doc.id)}/download`, { responseType: "blob" });
+    saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? doc.fileName);
+  },
+  verify: async (id: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/verify`, {})).data,
+  reject: async (id: string, reason: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/reject`, { reason })).data,
+  remove: async (id: string): Promise<void> => {
+    await api.delete(`/hr/documents/${encodeURIComponent(id)}`);
+  },
+  requestPurge: async (id: string, reason: string) => (await api.post<HrChangeRequestView>(`/hr/documents/${encodeURIComponent(id)}/purge`, { reason })).data
 };

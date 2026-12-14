@@ -1,10 +1,11 @@
 /** Pure helpers for My HR profile (plan 2 Task 7). Validation reuses the shared schemas so the web and the API refuse the same input with the same fixed text. */
 import { hrSensitiveChangeSchema, type HrAddress, type HrProfileUpdate, type HrProfileView, type HrSensitiveChange } from "@timesheet/shared";
 
-export const HR_PROFILE_TABS: ReadonlyArray<{ id: "personal" | "contact" | "bank-ids"; label: string }> = [
+export const HR_PROFILE_TABS: ReadonlyArray<{ id: "personal" | "contact" | "bank-ids" | "documents"; label: string }> = [
   { id: "personal", label: "Personal" },
   { id: "contact", label: "Contact" },
-  { id: "bank-ids", label: "Bank & IDs" }
+  { id: "bank-ids", label: "Bank & IDs" },
+  { id: "documents", label: "Documents" }
 ];
 
 export const HR_REASON_MIN = 3;

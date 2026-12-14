@@ -21,6 +21,7 @@
  *   avatars   = STORAGE_AVATARS_DIR   or  <root>/avatars
  *   face      = STORAGE_FACE_DIR      or  <root>/face
  *   staging   =                           <root>/incoming   ← multer's landing zone, never served
+ *   hr        = STORAGE_HR_DIR        or  <dirname(root)>/hr-private  ← HRMS 3a, see below
  *
  * ── WHY DOCUMENTS ARE NOW NESTED UNDER AN ORG ID ────────────────────────────────────────────
  *
@@ -51,6 +52,18 @@
  * resolved target lands inside the face tree, wherever the face tree is configured to be. The
  * staging tree joined it for the same reason: a half-written multer temp file is not something
  * `/uploads` should ever be able to name, even for the instant it exists.
+ *
+ * ── WHY `hr` IS A FIFTH TREE, OUTSIDE THE ROOT (HRMS phase 3a, spec C8) ──────────────────────
+ *
+ * HR documents (ID proofs, certificates, medical letters) are encrypted at rest with per-file keys
+ * wrapped by the HR key ring, and are served ONLY by the authenticated, audited download route.
+ * No static mount serves this tree, ever. Its default is a SIBLING of the storage root, not a
+ * child, so even a static mount rooted at the root cannot name it, and the /uploads guard in
+ * app.ts claims it as a private subtree as well (`uploadsPathIsPrivate`). The module refuses to
+ * load (so the API refuses to boot) when the HR tree is equal to, inside, or contains any tree
+ * /uploads serves or the face, staging or branding tree: an operator who points
+ * STORAGE_HR_DIR inside STORAGE_ROOT gets a sentence saying why, not a silent exposure.
+ * `describeStorageLayout` deliberately does not report it (the diagnostics card is unchanged in 3a).
  *
  * WHO calls this: middleware/upload.ts, services/attachment-storage.service.ts,
  * services/email-intake.service.ts, services/face.service.ts, controllers/auth.controller.ts,
@@ -106,6 +119,12 @@ const resolvedBranding = path.join(resolvedRoot, "branding");
  * or to see it on the diagnostics card.
  */
 const resolvedStaging = path.join(resolvedRoot, "incoming");
+/**
+ * The HR documents tree (C8). A sibling of the root by default, so it sits OUTSIDE every tree a
+ * static mount serves. In Docker the root is /app/uploads, so this is /app/hr-private, its own
+ * named volume (docker-compose.yml); in a dev checkout it is apps/api/hr-private (git-ignored).
+ */
+const resolvedHr = env.STORAGE_HR_DIR ? path.resolve(env.STORAGE_HR_DIR) : path.join(path.dirname(resolvedRoot), "hr-private");
 
 export const storageRoot = (): string => resolvedRoot;
 export const documentsDir = (): string => resolvedDocuments;
@@ -113,6 +132,8 @@ export const avatarsDir = (): string => resolvedAvatars;
 export const faceDir = (): string => resolvedFace;
 export const stagingDir = (): string => resolvedStaging;
 export const brandingDir = (): string => resolvedBranding;
+/** The HR documents tree (C8): STORAGE_HR_DIR, else <dirname(storage root)>/hr-private. Never served by any static mount. */
+export const hrDocumentsDir = (): string => resolvedHr;
 
 /**
  * Organization ids are control-plane UUIDs. Matching that exact shape (rather than "any path
@@ -185,11 +206,115 @@ export function isInsideNonPublicSubtree(absolutePath: string): boolean {
   // Branding joins the list not because logos are secret but because `/uploads` must not be a
   // second door to them: they have exactly one reader, `GET /api/branding/logo`, which is where
   // the tenant scoping lives. Two paths to one file is how the two drift.
-  return [resolvedFace, resolvedStaging, resolvedBranding].some((dir) => {
-    const relative = path.relative(path.resolve(dir), target);
-    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-  });
+  // The HR tree (C8) joins it because its only reader is the authenticated, audited download route.
+  return [resolvedFace, resolvedStaging, resolvedBranding, resolvedHr].some((dir) => isSameOrInside(target, dir));
 }
+
+/**
+ * True when `target` equals `dir` or lies beneath it. Both are resolved; a prefix-named sibling is
+ * not inside. Built on path.relative, which compares case-insensitively on Windows (where NTFS
+ * paths are), so `C:\X\FACE` and `C:\x\face` are one directory there and two on Linux.
+ */
+function isSameOrInside(target: string, dir: string): boolean {
+  const relative = path.relative(path.resolve(dir), path.resolve(target));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+/** How `hr` overlaps `dir`, as the verb phrase the messages below use; null when the two trees are disjoint. */
+function overlap(hr: string, dir: string): "is the same directory as" | "is inside" | "contains" | null {
+  if (isSameOrInside(hr, dir)) return path.relative(dir, hr) === "" ? "is the same directory as" : "is inside";
+  return isSameOrInside(dir, hr) ? "contains" : null;
+}
+
+/**
+ * Pure. null when `hr` is a safe private tree; else a sentence naming the clash, e.g.
+ * "STORAGE_HR_DIR (<path>) is inside <path>, which /uploads serves. Put the HR tree outside every upload directory."
+ * A clash = hr equal to, inside, or CONTAINING any of `publicDirs` or `privateSiblings`. Both
+ * directions matter: an HR tree that contains a served dir puts /uploads inside the private tree
+ * (and the guard would then 404 every upload), and one nested with face, staging or branding mixes
+ * two private trees whose readers and retention differ.
+ *
+ * The message names the variable and the paths only; paths are configuration, not secrets.
+ */
+/** The path with symlinks followed (a symlinked STORAGE_HR_DIR, or one under a symlinked parent, pointing into a served
+ *  tree must still be caught). A directory that does not exist yet resolves through its nearest existing ancestor, with
+ *  the missing tail appended. */
+function realOrResolved(dir: string): string {
+  const resolved = path.resolve(dir);
+  const tail: string[] = [];
+  let current = resolved;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...tail);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      tail.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+export function hrDirProblem(hr: string, publicDirs: readonly string[], privateSiblings: readonly string[]): string | null {
+  // Compared with symlinks followed; named in the message as configured.
+  const resolved = path.resolve(hr);
+  const real = realOrResolved(hr);
+  for (const dir of publicDirs) {
+    const served = path.resolve(dir);
+    const where = overlap(real, realOrResolved(dir));
+    if (where) {
+      return `STORAGE_HR_DIR (${resolved}) ${where} ${served}, which /uploads serves. Put the HR tree outside every upload directory.`;
+    }
+  }
+  for (const dir of privateSiblings) {
+    const sibling = path.resolve(dir);
+    const where = overlap(real, realOrResolved(dir));
+    if (where) {
+      return `STORAGE_HR_DIR (${resolved}) ${where} ${sibling}, which holds other private files (face, staging or branding). Give the HR tree its own directory.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * C8 fix: true when `decodedPath` (no leading "/"), resolved against the storage root OR any
+ * documentReadDirs() entry, lands in a non-public subtree (face, staging, branding, hr). app.ts's
+ * first /uploads guard uses this instead of resolving against storageRoot() alone.
+ *
+ * WHY EVERY BASE: each documents directory has its own static mount, so the same request path
+ * means a different file under each. The case a root-only check missed is a private tree NESTED in a
+ * relocated documents dir (say STORAGE_FACE_DIR=<docs>/face): the documents mount serves
+ * `/uploads/face/...` straight out of it by a plain path, no climb and no encoding, while the same
+ * path resolved against the root names a harmless, non-existent `<root>/face/...`. The avatars mount
+ * (`/uploads/avatars/...` rooted at avatarsDir()) is covered the same way, for a private tree nested
+ * in the avatars dir. A `..` climb is resolved, not refused, here as defence in depth: refusing
+ * escapes is the static mount's job, but this guard still recognises a climb that lands in a private
+ * tree.
+ *
+ * The avatars prefix is matched case-insensitively because Express matches mount paths that way:
+ * `/uploads/AVATARS/x` is served by the `/uploads/avatars` mount, so it must be resolved against
+ * the avatars dir here too.
+ *
+ * Fails closed: a NUL byte is treated as private (a 404), since nothing legitimate carries one.
+ */
+export function uploadsPathIsPrivate(decodedPath: string): boolean {
+  if (decodedPath.includes("\0")) return true;
+  const bases = [resolvedRoot, ...documentReadDirs()];
+  const candidates = bases.map((base) => path.resolve(base, decodedPath));
+  const avatarsPrefix = /^avatars(?:[\\/]|$)/i;
+  if (avatarsPrefix.test(decodedPath)) {
+    candidates.push(path.resolve(resolvedAvatars, decodedPath.replace(avatarsPrefix, "")));
+  }
+  return candidates.some((candidate) => isInsideNonPublicSubtree(candidate));
+}
+
+/**
+ * Boot refusal (Review Focus 5). Checked once, at module load, so a misplaced STORAGE_HR_DIR stops
+ * the API before it serves a single request instead of writing HR files where /uploads can reach.
+ * Throwing (not logging) is the point: every importer of this module is on the boot path.
+ */
+const hrLayoutProblem = hrDirProblem(resolvedHr, [resolvedRoot, ...documentReadDirs(), resolvedAvatars], [resolvedFace, resolvedStaging, resolvedBranding]);
+if (hrLayoutProblem) throw new Error(hrLayoutProblem);
 
 /**
  * Validates a candidate directory the way the admin UI needs it validated: strictly, and with a
@@ -274,6 +399,24 @@ export function ensureStorageDirectories(): string[] {
       fs.mkdirSync(dir, { recursive: true });
     } catch (error) {
       failures.push(`${dir}: ${(error as Error).message}`);
+    }
+  }
+  // The HR tree is owner-only (C8). `mode` applies only to directories mkdir creates, so an existing
+  // tree that is looser (a fresh volume or PVC created root-owned 0755, an operator's mkdir) is
+  // tightened to 0700 below. POSIX only: Windows has no mode bits to tighten, and ACLs are the
+  // operator's. Best-effort like the rest: a failure is reported, never thrown.
+  let hrExists = false;
+  try {
+    fs.mkdirSync(resolvedHr, { recursive: true, mode: 0o700 });
+    hrExists = true;
+  } catch (error) {
+    failures.push(`${resolvedHr}: ${(error as Error).message}`);
+  }
+  if (hrExists && process.platform !== "win32") {
+    try {
+      if ((fs.statSync(resolvedHr).mode & 0o077) !== 0) fs.chmodSync(resolvedHr, 0o700);
+    } catch (error) {
+      failures.push(`${resolvedHr}: exists but could not be restricted to owner-only (mode 700): ${(error as Error).message}`);
     }
   }
   // The face tree is created lazily by face.service.ts#storeFaceImage instead: the feature is off

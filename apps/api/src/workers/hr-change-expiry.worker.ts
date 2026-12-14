@@ -15,6 +15,14 @@
  * and never throws, so it can neither stop nor be stopped by the expiry; it logs a count, never an
  * address.
  *
+ * Then, per org, the purged-file sweep (HRMS plan 3a D10, Task 7: sweepPurgedHrDocumentFiles in
+ * services/hr-documents/document-purge.handler.ts). A purge's approval shreds the document's wrapped data
+ * key in its own transaction, so the bytes are unreadable from that commit on; this unlinks the file
+ * afterwards and clears the row's storageKey (an unlink inside the transaction would lose the bytes of an
+ * approval that rolled back). Row-driven and idempotent; it never throws, and logs a count only (a
+ * failing row is logged by document id and error code by the sweep itself). It needs no module gate: the
+ * purge was already approved.
+ *
  * Outside any SLA_ENABLED gate on purpose: this is not an SLA feature. Mail goes through the normal
  * mail service, so a dev box sends real mail only when a request actually expired.
  */
@@ -23,6 +31,7 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
 import { expireDueHrChangeRequests, notifyExpiredHrChanges } from "../services/hr-change/hr-change.service.js";
 import { forgetExpiredWorkEmailSwaps } from "../services/hr-profile/email-swap.js";
+import { sweepPurgedHrDocumentFiles } from "../services/hr-documents/document-purge.handler.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { errorCodeOf } from "../utils/error-code.js";
 
@@ -52,6 +61,18 @@ export async function forgetWorkEmailSwaps(now: Date = new Date()): Promise<numb
   }
 }
 
+/** One org's purged-file sweep. Never throws (a failure is logged by code only). Exported for tests and a manual run. */
+export async function sweepPurgedDocumentFiles(): Promise<number> {
+  try {
+    const removed = await sweepPurgedHrDocumentFiles();
+    if (removed > 0) console.info(`[hr-change-expiry] ${requireTenantContext().orgSlug}: removed ${removed} purged HR document file(s).`);
+    return removed;
+  } catch (error) {
+    console.error(`[hr-change-expiry] the purged HR document file sweep failed: ${errorCodeOf(error)}`);
+    return 0;
+  }
+}
+
 export function startHrChangeExpiryWorker(): void {
   if (started) return;
   started = true;
@@ -60,6 +81,7 @@ export function startHrChangeExpiryWorker(): void {
     running = true;
     runOncePerTick("hr-change-expiry", "day", () => runForEveryOrg("hr-change-expiry", async () => {
         await forgetWorkEmailSwaps();
+        await sweepPurgedDocumentFiles();
         await runHrChangeExpiry();
       }))
       .catch((error) => console.error(`[hr-change-expiry] run failed: ${errorCodeOf(error)}`))

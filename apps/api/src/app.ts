@@ -24,7 +24,7 @@ import morgan from "morgan";
 import { isWorkspaceOrigin, originLooksLikeWorkspace } from "./config/origins.js";
 import { requestOriginAllowed, webOriginAllowList } from "./middleware/origin-check.js";
 import { env } from "./config/env.js";
-import { avatarsDir, documentReadDirs, isInsideNonPublicSubtree, isOrgSegment, resolveWithin, storageRoot } from "./config/storage-paths.js";
+import { avatarsDir, documentReadDirs, isOrgSegment, uploadsPathIsPrivate } from "./config/storage-paths.js";
 import { tenantContext } from "./config/tenant-context.js";
 import { appVersion } from "./config/version.js";
 import { decodeFileKey, signFileUrlsDeep, verifyFileGrant } from "./utils/file-url.js";
@@ -310,6 +310,13 @@ app.use(express.json({ limit: "2mb" }));
  * handler so it applies to the avatar mount, the gzip handler and the documents mount alike, and
  * expressed as containment against the RESOLVED directory rather than a "/face" string match, so
  * it keeps holding when an operator relocates the tree with STORAGE_FACE_DIR.
+ *
+ * C8 (HRMS phase 3a): the guard now resolves the request path against EVERY directory a static
+ * mount below serves (the storage root, each documents read dir, and avatars), not the root alone,
+ * and the private subtrees include the HR documents tree. A private tree nested inside a relocated
+ * documents dir (e.g. STORAGE_FACE_DIR=<docs>/face) was served by a PLAIN path, `/uploads/face/...`,
+ * that a root-only check resolved to a harmless `<root>/face/...` and let through. See
+ * storage-paths.ts#uploadsPathIsPrivate.
  */
 app.use("/uploads", (req, _res, next) => {
   let decoded: string;
@@ -320,8 +327,7 @@ app.use("/uploads", (req, _res, next) => {
     // URIError propagate would turn a bad URL into a 500 in the error log.
     return next(new AppError(404, "Not found"));
   }
-  const target = resolveWithin(storageRoot(), decoded.replace(/^\/+/, ""));
-  if (target && isInsideNonPublicSubtree(target)) return next(new AppError(404, "Not found"));
+  if (uploadsPathIsPrivate(decoded.replace(/^\/+/, ""))) return next(new AppError(404, "Not found"));
   next();
 });
 

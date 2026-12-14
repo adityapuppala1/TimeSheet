@@ -1,0 +1,177 @@
+/**
+ * The HR document allowances (plan 3a D13, Task 8): downloads and uploads per user per workspace, each its
+ * OWN bucket (never the reveal allowance of hr-reveal-rate-limit.ts: opening a file is not revealing a
+ * field, and a burst of one must not lock the other out). Plus the per-process bound on upload memory.
+ *
+ * Mount each limiter AFTER the route's permission gate, so a refused caller spends none of it.
+ *
+ * WHAT BOUNDS UPLOAD MEMORY. An upload is held whole in memory (multer memoryStorage, C8), scanned, and an
+ * image is decoded and re-encoded by sharp (up to 40 megapixels, D3). The per-minute limiter bounds how
+ * often one person uploads; it bounds neither how many bodies are being buffered at once nor twenty people
+ * uploading phone photos in the same second. So, on the upload routes (hr-documents.controller.ts), BEFORE
+ * multer reads a byte of the body:
+ *   1. A declared Content-Length over HR_DOCUMENT_MAX_BYTES + HR_DOCUMENT_MULTIPART_OVERHEAD_BYTES is 413
+ *      from the header alone. A chunked body (no length) is cut off by multer's own fileSize limit.
+ *   2. Admission (hrDocumentUploadAdmission): an upload is ADMITTED before its body is parsed and stays
+ *      counted until its response is over AND the service has let go of the bytes, whichever is later
+ *      (an aborted client included). At most HR_DOCUMENT_UPLOADS_PER_USER_IN_FLIGHT per person per
+ *      workspace (past that, 429 HR_DOCUMENT_RATE_LIMITED) and HR_DOCUMENT_UPLOADS_ADMITTED in the process
+ *      (past that, 503 HR_DOCUMENT_BUSY); both with Retry-After. So at most HR_DOCUMENT_UPLOADS_ADMITTED
+ *      bodies of at most ~10 MB each are buffered at once, whatever the callers do.
+ *   3. The running slot (hrDocumentUploadSlot): of the admitted uploads, at most HR_DOCUMENT_UPLOADS_IN_FLIGHT
+ *      run the service (sniff, scan, re-encode, encrypt, write, insert) at once, which bounds the extra
+ *      copies of the buffer the pipeline makes. The rest wait their turn in arrival order (no timer: each
+ *      waits only for an upload already running). Admission caps the queue at HR_DOCUMENT_UPLOADS_QUEUED;
+ *      the slot's own 503 is only a backstop.
+ * The cap wraps the service call at the route, so no reviewed service changes. All of this is per process.
+ */
+import type { Request, RequestHandler, Response } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { tenantContext } from "../config/tenant-context.js";
+import { AppError } from "./error.js";
+
+/** Documents one person may open per minute. Enough to review a batch; a script walking every file trips it,
+ *  and each download it did make is already in the audit log (hr.document_viewed). */
+export const HR_DOCUMENT_DOWNLOADS_PER_MINUTE = 60;
+/** Uploads one person may make per minute. */
+export const HR_DOCUMENT_UPLOADS_PER_MINUTE = 20;
+/** Uploads running at once in this process. */
+export const HR_DOCUMENT_UPLOADS_IN_FLIGHT = 4;
+/** Uploads waiting for a running one to finish, before the 503. */
+export const HR_DOCUMENT_UPLOADS_QUEUED = 8;
+/** Uploads admitted at once in this process (receiving their body, waiting or running). */
+export const HR_DOCUMENT_UPLOADS_ADMITTED = HR_DOCUMENT_UPLOADS_IN_FLIGHT + HR_DOCUMENT_UPLOADS_QUEUED;
+/** Uploads one person may have admitted at once, per workspace. */
+export const HR_DOCUMENT_UPLOADS_PER_USER_IN_FLIGHT = 2;
+/** Room in a declared Content-Length for the multipart framing around the file: boundaries, part headers and
+ *  the three short text fields (multer caps those at 64 bytes each). Generous on purpose: past it, the file
+ *  itself is over HR_DOCUMENT_MAX_BYTES whatever the framing. */
+export const HR_DOCUMENT_MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+/** The Retry-After (seconds) of a 503 HR_DOCUMENT_BUSY. */
+export const HR_DOCUMENT_BUSY_RETRY_SECONDS = 5;
+export const HR_DOCUMENT_BUSY_CODE = "HR_DOCUMENT_BUSY";
+
+/** Per user per workspace (the tenant resolved for this request), never per IP: an office behind one NAT must
+ *  not share one allowance. The IP bucket is only for a request with no user, which the gates make unreachable. */
+function keyFor(bucket: string) {
+  return (req: Request) => {
+    const org = tenantContext.getStore()?.orgId ?? "-";
+    return req.user ? `${bucket}:${org}:${req.user.id}` : `${bucket}:${org}:ip:${ipKeyGenerator(req.ip ?? "unknown", 64)}`;
+  };
+}
+
+export const hrDocumentDownloadRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: HR_DOCUMENT_DOWNLOADS_PER_MINUTE,
+  standardHeaders: true,
+  keyGenerator: keyFor("hr-doc-download"),
+  handler: (_req, _res, next) => {
+    next(new AppError(429, "Too many documents opened in a minute. Wait a moment and try again.", { code: "HR_DOCUMENT_RATE_LIMITED" }));
+  }
+});
+
+export const hrDocumentUploadRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: HR_DOCUMENT_UPLOADS_PER_MINUTE,
+  standardHeaders: true,
+  keyGenerator: keyFor("hr-doc-upload"),
+  handler: (_req, _res, next) => {
+    next(new AppError(429, "Too many uploads in a minute. Wait a moment and try again.", { code: "HR_DOCUMENT_RATE_LIMITED" }));
+  }
+});
+
+const busy = () => new AppError(503, "Many documents are being uploaded right now. Try again in a few seconds.", { code: HR_DOCUMENT_BUSY_CODE });
+
+/* ------------------------------ admission ------------------------------ */
+
+/** One admitted upload. `holds`: the response (until it is over) plus the service call (while in the slot). */
+interface Admission {
+  user: string;
+  holds: number;
+}
+
+let admitted = 0;
+const admittedPerUser = new Map<string, number>();
+const admissions = new WeakMap<Response, Admission>();
+const userKey = keyFor("hr-doc-admission");
+
+function letGo(admission: Admission): void {
+  admission.holds -= 1;
+  if (admission.holds > 0) return;
+  admitted -= 1;
+  const left = (admittedPerUser.get(admission.user) ?? 1) - 1;
+  if (left > 0) admittedPerUser.set(admission.user, left);
+  else admittedPerUser.delete(admission.user);
+}
+
+/**
+ * Admits an upload BEFORE its body is parsed (see the header): per person, then per process. The response's
+ * hold is given back once, on "finish" or "close" (an aborted client, a multer error and a service throw
+ * all end in one of the two); hrDocumentUploadSlot holds it again while the service has the bytes.
+ */
+export const hrDocumentUploadAdmission: RequestHandler = (req, res, next) => {
+  // The client already hung up (while the gates ran): "close" has fired and would never give a count back.
+  if (res.destroyed) return;
+  const user = userKey(req);
+  const mine = admittedPerUser.get(user) ?? 0;
+  if (mine >= HR_DOCUMENT_UPLOADS_PER_USER_IN_FLIGHT || admitted >= HR_DOCUMENT_UPLOADS_ADMITTED) {
+    res.setHeader("Retry-After", String(HR_DOCUMENT_BUSY_RETRY_SECONDS));
+    return next(
+      mine >= HR_DOCUMENT_UPLOADS_PER_USER_IN_FLIGHT
+        ? new AppError(429, "Wait for your other uploads to finish, then try again.", { code: "HR_DOCUMENT_RATE_LIMITED" })
+        : busy()
+    );
+  }
+  admitted += 1;
+  admittedPerUser.set(user, mine + 1);
+  const admission: Admission = { user, holds: 1 };
+  admissions.set(res, admission);
+  let responseOver = false;
+  const onResponseOver = () => {
+    if (responseOver) return;
+    responseOver = true;
+    letGo(admission);
+  };
+  res.once("finish", onResponseOver);
+  res.once("close", onResponseOver);
+  next();
+};
+
+/* ---------------------------- running slots ---------------------------- */
+
+let running = 0;
+const waiting: Array<() => void> = [];
+
+async function inSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (running < HR_DOCUMENT_UPLOADS_IN_FLIGHT) {
+    running += 1;
+  } else {
+    // A backstop: admission already keeps the queue within HR_DOCUMENT_UPLOADS_QUEUED.
+    if (waiting.length >= HR_DOCUMENT_UPLOADS_QUEUED) throw busy();
+    // The finishing upload hands its slot straight over (running stays the same), so nobody can jump the queue.
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  }
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
+  }
+}
+
+/** Runs `work` in one of the upload slots (see the header), keeping `res`'s admission counted until it is done. */
+export async function hrDocumentUploadSlot<T>(res: Response, work: () => Promise<T>): Promise<T> {
+  const admission = admissions.get(res);
+  if (admission) admission.holds += 1;
+  try {
+    return await inSlot(work);
+  } finally {
+    if (admission) letGo(admission);
+  }
+}
+
+/** What is counted right now in this process (tests and diagnostics; never a user id). */
+export function hrDocumentUploadLoad(): { admitted: number; running: number; waiting: number; users: number } {
+  return { admitted, running, waiting: waiting.length, users: admittedPerUser.size };
+}

@@ -4,7 +4,9 @@
  *
  * Tables: hrChangeRequest, user + userRole, role + rolePermission + permission, hrmsSettings,
  * auditLog, notification, employeeProfile (phase 2; primary key userId, updatedAt kept by the
- * world the way @updatedAt does, Prisma.DbNull stored as null). Relation filters and nested selects go through RELATIONS below
+ * world the way @updatedAt does, Prisma.DbNull stored as null), hrDocumentType and hrDocument (phase
+ * 3a; unique HrDocumentType.name and .code, the HrDocument omit list of TENANT_CLIENT_OMIT, both kept
+ * @updatedAt). Relation filters and nested selects go through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
  *
  * The properties the concurrency and rollback tests lean on:
@@ -32,6 +34,8 @@ export interface HrChangeWorld {
   auditLog: Row[];
   notification: Row[];
   employeeProfile: Row[];
+  hrDocumentType: Row[];
+  hrDocument: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -62,14 +66,15 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   role: ["name"],
   permission: ["key"],
   userRole: ["userId+roleId"],
-  employeeProfile: ["userId"]
+  employeeProfile: ["userId"],
+  hrDocumentType: ["name", "code"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
 const PRIMARY_KEY: Partial<Record<Table, string>> = { employeeProfile: "userId" };
 
 /** Tables with an @updatedAt column, which Prisma sets on every create and update. */
-const UPDATED_AT: ReadonlySet<Table> = new Set<Table>(["employeeProfile"]);
+const UPDATED_AT: ReadonlySet<Table> = new Set<Table>(["employeeProfile", "hrDocumentType", "hrDocument"]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
 function stored(data: Row): Row {
@@ -107,7 +112,8 @@ const OMIT: Partial<Record<Table, string[]>> = {
     "bankName",
     "accountHolderName",
     "previousWorkEmail"
-  ]
+  ],
+  hrDocument: ["dataKeyEnc", "sha256", "storageKey"]
 };
 
 const DEFAULTS: Partial<Record<Table, () => Row>> = {
@@ -137,6 +143,35 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     previousWorkEmail: null,
     workEmailChangedAt: null,
     updatedById: null
+  }),
+  hrDocumentType: () => ({
+    code: null,
+    description: null,
+    uploadNotice: null,
+    employeeCanUpload: true,
+    requiresVerification: true,
+    hasExpiry: false,
+    maskedCopyOnly: false,
+    sensitive: false,
+    retentionYearsAfterExit: 8,
+    sortOrder: 0,
+    archivedAt: null,
+    updatedById: null
+  }),
+  hrDocument: () => ({
+    userId: null,
+    preJoinerId: null,
+    sha256: null,
+    storageKey: null,
+    dataKeyEnc: null,
+    rejectReason: null,
+    expiresOn: null,
+    decidedById: null,
+    decidedAt: null,
+    deletedAt: null,
+    deletedById: null,
+    purgedAt: null,
+    purgedById: null
   })
 };
 
@@ -153,7 +188,20 @@ const cmp = (a: unknown) => (a instanceof Date ? a.getTime() : typeof a === "str
 const RANGE: Record<string, (a: number, b: number) => boolean> = { lte: (a, b) => a <= b, gte: (a, b) => a >= b, lt: (a, b) => a < b, gt: (a, b) => a > b };
 
 export function emptyHrWorld(): HrChangeWorld {
-  return { hrChangeRequest: [], user: [], userRole: [], role: [], rolePermission: [], permission: [], hrmsSettings: [], auditLog: [], notification: [], employeeProfile: [] };
+  return {
+    hrChangeRequest: [],
+    user: [],
+    userRole: [],
+    role: [],
+    rolePermission: [],
+    permission: [],
+    hrmsSettings: [],
+    auditLog: [],
+    notification: [],
+    employeeProfile: [],
+    hrDocumentType: [],
+    hrDocument: []
+  };
 }
 
 function relatedRows(world: HrChangeWorld, table: Table, row: Row, key: string): { kind: "one" | "many"; rows: Row[]; table: Table } | null {
@@ -370,9 +418,10 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   let lock: Promise<unknown> = Promise.resolve();
   const tables = Object.keys(world) as Table[];
   const client: Record<string, any> = Object.fromEntries(tables.map((t) => [t, model(world, t, calls)]));
-  // Row locks (SELECT ... FOR UPDATE) are what the serialised $transaction already models; the
-  // statements are recorded in `raw` so a test can check the lock order (D10) and the settings
-  // share lock (N6).
+  // Row locks (SELECT ... FOR UPDATE / FOR SHARE) are what the serialised $transaction already
+  // models; the statements are recorded in `raw` so a test can check the lock order (D10), the
+  // settings share lock (N6) and the HrDocumentType locks (3a: FOR UPDATE before a type edit counts
+  // documents, LOCK IN SHARE MODE on the upload path, then the upload's User-row FOR UPDATE).
   client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => (calls.push("$queryRaw"), raw.push(rawStatement(strings, values)), []);
   client.$executeRaw = async () => (calls.push("$executeRaw"), 0);
   client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {

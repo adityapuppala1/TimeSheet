@@ -77,11 +77,13 @@ data:
   {{- end }}
   {{- with .Values.storage }}
   # Empty = the default layout under UPLOAD_DIR above. A path set here must land inside a mounted
-  # volume; api-deployment.yaml mounts the uploads PVC at /app/uploads and nothing else.
+  # volume; api-deployment.yaml mounts the uploads PVC at /app/uploads and the HR PVC at hrDir only.
   STORAGE_ROOT: {{ .root | quote }}
   STORAGE_DOCUMENTS_DIR: {{ .documentsDir | quote }}
   STORAGE_AVATARS_DIR: {{ .avatarsDir | quote }}
   STORAGE_FACE_DIR: {{ .faceDir | quote }}
+  # HR documents: encrypted, never under /uploads; its own PVC (api-pvc.yaml) is mounted here.
+  STORAGE_HR_DIR: {{ .hrDir | default "/app/hr-private" | quote }}
   {{- end }}
   {{- with .Values.logging }}
   # Empty dir = console only, which is what `kubectl logs` and cluster log shippers read.

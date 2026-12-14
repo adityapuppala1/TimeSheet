@@ -11,6 +11,23 @@ spec:
   resources:
     requests:
       storage: {{ .Values.api.uploadsVolumeSize }}
+---
+# HR documents (People (HR)): encrypted at rest, served only by the authenticated download route,
+# never by /uploads. A claim of its own, not a folder of the uploads claim, so no static mount can
+# ever reach it. Back it up WITH the database: a file without its row's wrapped key is unreadable.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "timesphere.fullname" . }}-api-hr-private
+  labels:
+    {{- include "timesphere.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.api.hrVolumeSize }}
 
 {{- if and .Values.nativeAi.enabled (eq .Values.nativeAi.mode "embedded") }}
 ---

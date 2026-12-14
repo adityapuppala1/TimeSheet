@@ -14,7 +14,8 @@
  *   it, and `take`/paging never count a row the caller will not be shown.
  *
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
- * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`.
+ * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
+ * which also ANDs in `askAiAuditExclusion()` (no HR document rows for any caller, D8).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
  */
@@ -30,17 +31,74 @@ export const HR_AUDIT_PREFIX = "hr.";
  */
 export const HR_APPROVER_ONLY_AUDIT_ACTIONS: readonly string[] = ["hr.change_flagged"];
 
+/**
+ * `hr.document_*` rows (HRMS phase 3a, decision S3) need `hr:documents:sensitive` on top of `hr:view`.
+ * Their metadata is ids only (D8), but a row's very existence says a document exists, and a medical
+ * document is hidden outright from an `hr:view` holder without that key (D7: absent from every list,
+ * the queue and every count). So every document action, the type actions included, and every row
+ * written against an `HrDocument` entity are hidden from such a viewer.
+ */
+export const HR_DOCUMENT_AUDIT_PREFIX = "hr.document_";
+export const HR_DOCUMENT_AUDIT_ENTITY = "HrDocument";
+
+/** The audit entity of an HR document type's rows (document-type.service.ts writes it). */
+export const HR_DOCUMENT_TYPE_AUDIT_ENTITY = "HrDocumentType";
+
+/**
+ * Plan 3a Task 7: the maker-checker engine audits a DOCUMENT_PURGE request as `hr.change_*` rows on the
+ * request (entity HrChangeRequest) whose metadata is `{ kind: "DOCUMENT_PURGE", field: <the document
+ * id>, ... }`. Those rows say a document exists (and which one), so they are hidden exactly where the
+ * document rows are. A JSON-path filter on metadata.kind (MariaDB 10.4 and MySQL 8; pinned as real SQL by
+ * tests/integration/hr-documents.integration.test.ts), scoped to the request entity: a row of any other
+ * entity, whatever its metadata, is never dropped by the NOT around it. A request row without a `kind`
+ * compares as NULL and is hidden too, which fails closed; the engine writes `kind` on every row it audits.
+ */
+export const HR_DOCUMENT_PURGE_KIND = "DOCUMENT_PURGE";
+const HR_CHANGE_AUDIT_ENTITY = "HrChangeRequest";
+
+function documentPurgeChangeRows(): Prisma.AuditLogWhereInput {
+  return { entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: HR_DOCUMENT_PURGE_KIND } };
+}
+
+/**
+ * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8: no HR
+ * document reaches any AI feature, whoever asks): no `hr.document_*` action (the type actions
+ * included), no row written against an `HrDocument` or `HrDocumentType` entity, and no maker-checker
+ * row about a DOCUMENT_PURGE request (plan 3a Task 7). Unlike
+ * `hrAuditWhere` it ignores the caller's keys: a holder of every key still gets no document rows from
+ * the chat, and reads them on the Audit log page instead. A fresh object on every call.
+ */
+export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
+  return {
+    NOT: {
+      OR: [
+        { action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } },
+        { entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY] } },
+        documentPurgeChangeRows()
+      ]
+    }
+  };
+}
+
 /** True only when the caller's resolved permission keys include `hr:view` exactly. */
 export function canSeeHrAudit(permissionKeys: readonly string[] | null | undefined): boolean {
   return Array.isArray(permissionKeys) && permissionKeys.includes(permissions.HR_VIEW);
 }
 
 /**
- * {} when the caller holds `hr:view` and `hr:approve`; `{ NOT: { action: { in: [approver-only] } } }`
- * with `hr:view` alone; otherwise `{ NOT: { action: { startsWith: "hr." } } }`. Always combined through AND.
+ * Without `hr:view`: `{ NOT: { action: { startsWith: "hr." } } }`. With it, one clause per key it lacks:
+ * `{ NOT: { action: { in: [approver-only] } } }` without `hr:approve`, and
+ * `{ NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, <purge request rows>] } }`
+ * without `hr:documents:sensitive` (the purge request rows: plan 3a Task 7, documentPurgeChangeRows). No clause is `{}`, one is that clause, two are `{ AND: [both] }`. Always
+ * combined through AND by the caller.
  */
 export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined): Prisma.AuditLogWhereInput {
   if (!canSeeHrAudit(permissionKeys)) return { NOT: { action: { startsWith: HR_AUDIT_PREFIX } } };
-  if (permissionKeys?.includes(permissions.HR_APPROVE)) return {};
-  return { NOT: { action: { in: [...HR_APPROVER_ONLY_AUDIT_ACTIONS] } } };
+  const clauses: Prisma.AuditLogWhereInput[] = [];
+  if (!permissionKeys?.includes(permissions.HR_APPROVE)) clauses.push({ NOT: { action: { in: [...HR_APPROVER_ONLY_AUDIT_ACTIONS] } } });
+  if (!permissionKeys?.includes(permissions.HR_DOCUMENTS_SENSITIVE)) {
+    clauses.push({ NOT: { OR: [{ action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } }, { entity: HR_DOCUMENT_AUDIT_ENTITY }, documentPurgeChangeRows()] } });
+  }
+  if (clauses.length === 0) return {};
+  return clauses.length === 1 ? clauses[0] : { AND: clauses };
 }

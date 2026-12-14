@@ -1,0 +1,145 @@
+/**
+ * People > Document types. hr:view reads the list; hr:config adds "Show archived", New / Edit and Archive / Restore
+ * (the API enforces the same). While HR documents is off, every write control is hidden and a banner says why.
+ */
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { useRef, useState } from "react";
+import { HR_DOCUMENT_CATEGORY_LABELS, permissions, type HrDocumentTypeView } from "@timesheet/shared";
+import { HR_DOCUMENTS_OFF_BANNER, documentErrorMessage, typeFlagLabels } from "../../lib/hr-documents";
+import { runInBackground } from "../../lib/run-in-background";
+import { useHrmsStatus } from "../../lib/use-hrms";
+import { hrDocumentTypesKey, hrDocumentsApi } from "../../services/hr-api";
+import { useAuthStore } from "../../store/auth";
+import { Alert, AlertDescription } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Label } from "../ui/label";
+import { Skeleton } from "../ui/skeleton";
+import { toast } from "../ui/toaster";
+import { HrDocumentTypeDialog } from "./HrDocumentTypeDialog";
+
+const NO_PERMISSIONS: string[] = [];
+
+export function HrDocumentTypes() {
+  const qc = useQueryClient();
+  const status = useHrmsStatus();
+  const held = useAuthStore((s) => s.user?.permissions) ?? NO_PERMISSIONS;
+  const canConfig = held.includes(permissions.HR_CONFIG);
+  const on = status?.enabled.documents === true;
+  const canWrite = canConfig && on;
+  const [showArchived, setShowArchived] = useState(false);
+  const includeArchived = canConfig && showArchived;
+  const [dialog, setDialog] = useState<{ type: HrDocumentTypeView | null } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  const list = useQuery({ queryKey: hrDocumentTypesKey(includeArchived), queryFn: () => hrDocumentsApi.types(includeArchived), retry: false });
+  const rows = list.data ?? [];
+
+  const open = (type: HrDocumentTypeView | null) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDialog({ type });
+  };
+  const restoreFocus = (e: Event) => {
+    const el = opener.current;
+    opener.current = null;
+    if (el?.isConnected) {
+      e.preventDefault();
+      el.focus();
+    }
+  };
+  const toggleArchive = async (t: HrDocumentTypeView) => {
+    setBusy(t.id);
+    try {
+      await hrDocumentsApi.archiveType(t.id, !t.archived);
+      toast.success(t.archived ? "Document type restored." : "Document type archived.");
+      await qc.invalidateQueries({ queryKey: ["hr", "document-types"] });
+    } catch (err) {
+      toast.error(documentErrorMessage(err, "Could not update it. Try again."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="grid min-w-0 gap-4">
+      {status?.entitled.documents && !on && (
+        <Alert>
+          <AlertDescription>{HR_DOCUMENTS_OFF_BANNER}</AlertDescription>
+        </Alert>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        {canConfig ? (
+          <div className="flex min-h-[44px] items-center gap-2">
+            <Checkbox id="hr-types-archived" checked={showArchived} onCheckedChange={(v) => setShowArchived(v === true)} />
+            <Label htmlFor="hr-types-archived">Show archived</Label>
+          </div>
+        ) : (
+          <span />
+        )}
+        {canWrite && (
+          <Button type="button" className="min-h-[44px] w-full sm:w-auto" onClick={() => open(null)}>
+            <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            New document type
+          </Button>
+        )}
+      </div>
+      {list.isLoading && (
+        <div className="grid gap-3" aria-busy="true" aria-label="Loading document types">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+        </div>
+      )}
+      {list.isError && (
+        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+          <p className="text-sm text-destructive">{documentErrorMessage(list.error, "Could not load document types.")}</p>
+          <div>
+            <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(list.refetch())}>
+              Try again
+            </Button>
+          </div>
+        </div>
+      )}
+      {list.data && rows.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No document types yet.</p>}
+      {rows.length > 0 && (
+        <ul className="grid min-w-0 gap-3">
+          {rows.map((t) => (
+            <li key={t.id} className={`grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${t.archived ? "opacity-70" : ""}`}>
+              <div className="grid min-w-0 gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="min-w-0 break-words text-sm font-medium">{t.name}</span>
+                  <Badge variant="outline">{HR_DOCUMENT_CATEGORY_LABELS[t.category]}</Badge>
+                  {t.archived && <Badge variant="muted">Archived</Badge>}
+                </div>
+                <div className="flex min-w-0 flex-wrap gap-1.5">
+                  {typeFlagLabels(t).map((f) => (
+                    <Badge key={f} variant="muted">
+                      {f}
+                    </Badge>
+                  ))}
+                </div>
+                <p className="min-w-0 break-words text-xs text-muted-foreground">{`Kept ${t.retentionYearsAfterExit} ${t.retentionYearsAfterExit === 1 ? "year" : "years"} after exit`}</p>
+              </div>
+              {canWrite && t.category === "POLICY_ACK" && <p className="min-w-0 text-xs text-muted-foreground">Managed with the policy library</p>}
+              {canWrite && t.category !== "POLICY_ACK" && (
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  {!t.archived && (
+                    <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>
+                      Edit
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`${t.archived ? "Restore" : "Archive"} ${t.name}`} disabled={busy === t.id} onClick={() => runInBackground(toggleArchive(t))}>
+                    {t.archived ? "Restore" : "Archive"}
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <HrDocumentTypeDialog open={dialog !== null} type={dialog?.type ?? null} onClose={() => setDialog(null)} onCloseFocus={restoreFocus} />
+    </div>
+  );
+}

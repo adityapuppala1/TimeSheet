@@ -90,6 +90,10 @@ services:
       STORAGE_DOCUMENTS_DIR: ${STORAGE_DOCUMENTS_DIR:-}
       STORAGE_AVATARS_DIR: ${STORAGE_AVATARS_DIR:-}
       STORAGE_FACE_DIR: ${STORAGE_FACE_DIR:-}
+      # HR documents: encrypted, never under /uploads; back this volume up with the database.
+      # Defaults to the api-hr-private volume mounted below. A file without its row's wrapped key
+      # is unreadable, so the volume and the database are one backup (docs/DEPLOYMENT.md).
+      STORAGE_HR_DIR: ${STORAGE_HR_DIR:-/app/hr-private}
       LOG_DIR: ${LOG_DIR:-}
       LOG_ROTATE_HOURS: ${LOG_ROTATE_HOURS:-4}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-30}
@@ -163,6 +167,9 @@ services:
       - "4000:4000"
     volumes:
       - api-uploads:/app/uploads
+      # HR documents: encrypted, never under /uploads; back this volume up with the database.
+      # Its own named volume (not a folder of api-uploads) so no /uploads mount can ever reach it.
+      - api-hr-private:/app/hr-private
       # GGUF weights and the llama.cpp binary. Separate from uploads because the two have nothing
       # in common but a filesystem: this one is large, re-downloadable and machine-specific, and
       # somebody moving uploads to an NFS share or a backup rotation should not drag gigabytes of
@@ -197,4 +204,5 @@ services:
 
 volumes:
   api-uploads:
+  api-hr-private:
   api-models:

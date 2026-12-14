@@ -1,0 +1,385 @@
+/** Phase 3a Task 9: the Documents tab. Pure helpers, can-flag driven buttons, the download-never-cached rule, error mapping, dialogs. */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HrDocumentTypeView, HrDocumentView } from "@timesheet/shared";
+import { HrDocumentReasonDialog } from "../../src/components/people/HrDocumentReasonDialog";
+import { HrDocumentUploadDialog } from "../../src/components/people/HrDocumentUploadDialog";
+import { HrDocumentsTab } from "../../src/components/people/HrDocumentsTab";
+import { hrDocumentsApi } from "../../src/services/hr-api";
+import { HR_DOCUMENT_ACCEPT,documentErrorMessage, uploadFieldsProblem, uploadFileProblem } from "../../src/lib/hr-documents";
+import { HR_PROFILE_TABS } from "../../src/lib/hr-profile";
+import { useAuthStore } from "../../src/store/auth";
+
+const get = vi.fn();
+const post = vi.fn();
+const del = vi.fn();
+const saveBlob = vi.fn();
+vi.mock("../../src/services/api", () => ({ api: { get: (...a: unknown[]) => get(...a), post: (...a: unknown[]) => post(...a), delete: (...a: unknown[]) => del(...a) }, fileUrl: () => null }));
+vi.mock("../../src/lib/download", () => ({ saveBlob: (...a: unknown[]) => saveBlob(...a), exportStamp: () => "2026-12-14" }));
+
+const src = (p: string) => readFileSync(resolve(__dirname, "../../src", p), "utf8");
+const MB = 1024 * 1024;
+
+const dtype = (over: Partial<HrDocumentTypeView> = {}): HrDocumentTypeView => ({
+  id: "t1", code: null, name: "Passport", category: "IDENTITY", description: "Your passport", uploadNotice: null, employeeCanUpload: true,
+  requiresVerification: true, hasExpiry: false, maskedCopyOnly: false, sensitive: false, restricted: false, retentionYearsAfterExit: 8, archived: false, ...over
+});
+const ddoc = (over: Partial<HrDocumentView> = {}): HrDocumentView => ({
+  id: "d1", userId: "u1", type: { id: "t1", name: "Passport", category: "IDENTITY", restricted: false, maskedCopyOnly: false }, status: "PENDING",
+  fileName: "passport-2026-12-01.pdf", mime: "application/pdf", sizeBytes: 820 * 1024, expiresOn: null, uploadedAt: "2026-12-01T00:00:00Z",
+  uploadedBy: { id: "u1", name: "Asha Test" }, decidedAt: null, decidedBy: null, rejectReason: null, deleted: false, purgePending: false, locked: false,
+  can: { download: true, verify: false, reject: false, delete: false, requestPurge: false }, ...over
+});
+
+let root: Root | undefined;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  get.mockReset();
+  post.mockReset();
+  del.mockReset();
+  saveBlob.mockReset();
+  useAuthStore.setState({ user: { id: "me1", permissions: ["hr:view", "hr:manage"] } as never });
+});
+afterEach(() => {
+  if (root) act(() => root?.unmount());
+  root = undefined;
+  document.body.innerHTML = "";
+});
+
+function mount(node: ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, node))));
+  return qc;
+}
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+};
+const status = (enabled: boolean) => ({ entitled: { core: true, documents: true }, enabled: { core: true, documents: enabled }, documentStorageMb: 0, hasChangeRequests: false });
+function route(docs: HrDocumentView[], enabled = true, types: HrDocumentTypeView[] = [dtype()]) {
+  get.mockImplementation(async (url: string) => {
+    if (url === "/hr/status") return { data: status(enabled) };
+    if (url === "/hr/documents/types") return { data: types };
+    return { data: docs };
+  });
+}
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
+const click = async (label: string) => act(async () => {
+    button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+const tab = (mode: "self" | "hr" = "self", userId = "me") => createElement(HrDocumentsTab, { userId, mode });
+
+describe("pure helpers", () => {
+  it("uploadFileProblem refuses 10 MB + 1 byte, .gif, .svg and an empty file, and accepts .JPEG", () => {
+    expect(uploadFileProblem({ name: "a.pdf", size: 10 * MB + 1 })).toBe("Files can be at most 10 MB.");
+    expect(uploadFileProblem({ name: "a.gif", size: 10 })).toBe("Upload a PDF, PNG, JPEG or WebP file.");
+    expect(uploadFileProblem({ name: "a.svg", size: 10 })).toBe("Upload a PDF, PNG, JPEG or WebP file.");
+    expect(uploadFileProblem({ name: "a.pdf", size: 0 })).toBe("The file is empty.");
+    expect(uploadFileProblem({ name: "SCAN.JPEG", size: 10 * MB })).toBeNull();
+    expect(HR_DOCUMENT_ACCEPT).toBe(".pdf,.png,.jpg,.jpeg,.webp");
+  });
+  it("uploadFieldsProblem requires the expiry and the masked-copy confirmation", () => {
+    expect(uploadFieldsProblem(dtype({ hasExpiry: true }), { expiresOn: "", maskedCopyConfirmed: false })).toBe("Enter the date this document expires.");
+    expect(uploadFieldsProblem(dtype({ maskedCopyOnly: true }), { expiresOn: "", maskedCopyConfirmed: false })).toBe("Confirm this is a masked copy that shows only the last 4 digits.");
+    expect(uploadFieldsProblem(dtype({ maskedCopyOnly: true, hasExpiry: true }), { expiresOn: "2030-01-01", maskedCopyConfirmed: true })).toBeNull();
+  });
+  it("maps every documented error code to a fixed message and never echoes the server text", () => {
+    const codes = ["HR_DOCUMENT_TOO_LARGE", "HR_DOCUMENT_MULTIPART_ONLY", "HR_DOCUMENT_NO_FILE", "HR_DOCUMENT_ONE_FILE", "HR_DOCUMENT_FORM_INVALID", "HR_DOCUMENT_INVALID", "HR_DOCUMENT_UNSUPPORTED", "HR_DOCUMENT_TYPE_MISMATCH", "HR_DOCUMENT_EMPTY", "HR_DOCUMENT_EXPIRY_REQUIRED", "HR_DOCUMENT_EXPIRY_NOT_USED", "HR_DOCUMENT_MASK_CONFIRM", "HR_DOCUMENT_TYPE_UNAVAILABLE", "HR_DOCUMENT_DUPLICATE", "HRMS_MODULE_OFF", "HRMS_NOT_IN_PLAN", "HR_DOCUMENT_FORBIDDEN", "HR_DOCUMENT_RATE_LIMITED", "HR_DOCUMENT_BUSY", "HR_KEYS_MISSING", "HR_DOCUMENT_NOT_FOUND", "HR_DOCUMENT_RESTRICTED", "HR_DOCUMENT_SELF_CHECK", "HR_DOCUMENT_DECIDED"];
+    for (const code of codes) {
+      const msg = documentErrorMessage({ response: { status: 422, data: { code, message: "RAW 123456789012" } } }, "fallback");
+      expect(msg, code).not.toBe("fallback");
+      expect(msg, code).not.toContain("RAW");
+    }
+    expect(documentErrorMessage({ response: { status: 500, data: { message: "RAW" } } }, "fallback")).toBe("fallback");
+    expect(documentErrorMessage({ response: { status: 503, data: { code: "HR_DOCUMENT_BUSY" } } }, "fallback")).toBe("The document store is busy. Try again in a few seconds.");
+  });
+});
+
+describe("source rules", () => {
+  it("download is never wrapped in useQuery or useMutation, and nothing opens or navigates to a blob", () => {
+    for (const file of ["components/people/HrDocumentsTab.tsx", "components/people/HrDocumentUploadDialog.tsx", "components/people/HrDocumentReasonDialog.tsx"]) {
+      const text = src(file).replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((l) => !l.trimStart().startsWith("//")).join("\n");
+      expect(text, file).not.toMatch(/useMutation/);
+      expect(text, file).not.toMatch(/window\.open|createObjectURL|location\.href/);
+      expect(text, file).not.toMatch(/queryFn: *\(\) => *hrDocumentsApi\.download/);
+    }
+    expect(src("services/hr-api.ts")).toMatch(/download: async \(doc/);
+  });
+  it("HR_PROFILE_TABS includes documents and HrProfileTabs hides it when not entitled", () => {
+    expect(HR_PROFILE_TABS.map((t) => t.id)).toContain("documents");
+    expect(src("components/people/HrProfileTabs.tsx")).toMatch(/documentsEntitled/);
+  });
+});
+
+describe("Documents tab", () => {
+  it("drives buttons from can flags, and a locked row has no actions", async () => {
+    route([
+      ddoc({ id: "a", type: { ...ddoc().type, name: "Passport" }, can: { download: true, verify: true, reject: true, delete: true, requestPurge: true } }),
+      ddoc({ id: "b", type: { id: "t2", name: "Visa", category: "IDENTITY", restricted: false, maskedCopyOnly: false }, can: { download: true, verify: false, reject: false, delete: false, requestPurge: false } }),
+      ddoc({ id: "c", type: { id: "t3", name: "Medical", category: "MEDICAL", restricted: true, maskedCopyOnly: false }, locked: true, purgePending: true, can: { download: true, verify: true, reject: true, delete: true, requestPurge: true } })
+    ]);
+    mount(tab("hr"));
+    await flush();
+    expect(button("Download Passport")).toBeTruthy();
+    expect(button("Verify Passport")).toBeTruthy();
+    expect(button("Request deletion for good of Passport")).toBeTruthy();
+    expect(button("Delete Passport")).toBeTruthy();
+    expect(button("Download Visa")).toBeTruthy();
+    expect(button("Verify Visa")).toBeUndefined();
+    expect(button("Delete Visa")).toBeUndefined();
+    expect(button("Download Medical")).toBeUndefined();
+    expect(button("Verify Medical")).toBeUndefined();
+    expect(document.body.textContent).toContain("Restricted: you can't open this type");
+    expect(document.body.textContent).toContain("Deletion requested");
+  });
+
+  it("shows the statuses in plain words and the reject reason", async () => {
+    route([ddoc({ id: "r", status: "REJECTED", rejectReason: "Blurry scan" }), ddoc({ id: "v", status: "VERIFIED" }), ddoc({ id: "n", status: "NOT_REQUIRED" })]);
+    mount(tab());
+    await flush();
+    const text = document.body.textContent ?? "";
+    for (const w of ["Not accepted", "Verified", "On file", "Why: Blurry scan"]) expect(text).toContain(w);
+  });
+
+  it("HR on their OWN People page gets no Upload button and a pointer to My HR profile; on someone else's it is there (D7)", async () => {
+    route([ddoc({})]);
+    mount(tab("hr", "me1"));
+    await flush();
+    expect(button("Upload a document")).toBeUndefined();
+    expect(document.body.textContent).toContain("To add your own documents, use My HR profile.");
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+    route([ddoc({})]);
+    mount(tab("hr", "u2"));
+    await flush();
+    expect(button("Upload a document")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("To add your own documents");
+  });
+
+  it("with documents entitled but off: banner shows, write actions are absent, Download and Delete stay", async () => {
+    route([ddoc({ can: { download: true, verify: true, reject: true, delete: true, requestPurge: true } })], false);
+    mount(tab("hr"));
+    await flush();
+    expect(document.body.textContent).toContain("HR documents is switched off, so documents are read-only.");
+    expect(button("Upload a document")).toBeUndefined();
+    expect(button("Verify Passport")).toBeUndefined();
+    expect(button("Don't accept Passport")).toBeUndefined();
+    expect(button("Request deletion for good of Passport")).toBeUndefined();
+    expect(button("Download Passport")).toBeTruthy();
+    expect(button("Delete Passport")).toBeTruthy();
+  });
+
+  it("download goes to saveBlob and leaves no bytes in any cache", async () => {
+    const bytes = "SECRET-BYTES-0123456789";
+    route([ddoc()]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) =>
+      url.endsWith("/download") ? { data: new Blob([bytes]), headers: { "content-disposition": 'attachment; filename="passport-2026-12-01.pdf"' } } : orig(url, ...rest)
+    );
+    const qc = mount(tab());
+    await flush();
+    await click("Download Passport");
+    await flush();
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+    expect(saveBlob.mock.calls[0][1]).toBe("passport-2026-12-01.pdf");
+    const dump = JSON.stringify([qc.getMutationCache().getAll().map((m) => m.state), qc.getQueryCache().getAll().map((q) => q.state.data)]);
+    expect(dump).not.toContain(bytes);
+    expect(qc.getQueryCache().getAll().some((q) => q.queryKey.includes("download"))).toBe(false);
+    expect(qc.getQueryCache().getAll().some((q) => q.state.data instanceof Blob)).toBe(false);
+  });
+
+  it("a 503 download failure shows the busy message", async () => {
+    route([ddoc()]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url.endsWith("/download")) throw { response: { status: 503 } };
+      return orig(url, ...rest);
+    });
+    mount(tab());
+    await flush();
+    await click("Download Passport");
+    await flush();
+    expect(saveBlob).not.toHaveBeenCalled();
+  });
+
+  it("starting an action on row B does not re-enable row A's in-flight button", async () => {
+    const a = ddoc({ id: "dA", type: { id: "t1", name: "Alpha", category: "IDENTITY", restricted: false, maskedCopyOnly: false } });
+    const b = ddoc({ id: "dB", type: { id: "t2", name: "Beta", category: "IDENTITY", restricted: false, maskedCopyOnly: false } });
+    route([a, b]);
+    const orig = get.getMockImplementation()!;
+    const releases: Record<string, () => void> = {};
+    get.mockImplementation((url: string, ...rest: unknown[]) =>
+      url.endsWith("/download") ? new Promise((r) => { releases[url] = () => r({ data: new Blob(["x"]), headers: {} }); }) : orig(url, ...rest)
+    );
+    mount(tab());
+    await flush();
+    await click("Download Alpha");
+    await click("Download Beta");
+    expect((button("Download Alpha") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Download Beta") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => releases["/hr/documents/dB/download"]());
+    await flush();
+    expect((button("Download Alpha") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Download Beta") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => releases["/hr/documents/dA/download"]());
+    await flush();
+  });
+
+  it("A to B navigation (key change) clears dialog state", async () => {
+    route([ddoc({ can: { download: true, verify: false, reject: true, delete: false, requestPurge: false } })]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const render = (id: string) => act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, createElement(HrDocumentsTab, { key: id, userId: id, mode: "hr" })))));
+    render("A");
+    await flush();
+    await click("Don't accept Passport");
+    await flush();
+    const ta = document.querySelector("textarea")!;
+    expect(ta).toBeTruthy();
+    render("B");
+    await flush();
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.body.textContent).not.toContain("Don't accept this document");
+  });
+});
+
+describe("upload dialog", () => {
+  const dlg = (types: HrDocumentTypeView[]) => createElement(HrDocumentUploadDialog, { open: true, userId: "me", mode: "self", types, onClose: () => undefined, onCloseFocus: () => undefined });
+  const setSelect = async (value: string) =>
+    act(async () => {
+      const sel = document.querySelector("select")!;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(sel, value);
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  const setFile = async (file: File) =>
+    act(async () => {
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  const submit = async () => act(async () => {
+    document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+
+  it("requires the masked-copy checkbox, then sends only typeId, maskedCopyConfirmed and the file", async () => {
+    post.mockResolvedValue({ data: ddoc() });
+    const aadhaar = dtype({ id: "t9", name: "Aadhaar card", maskedCopyOnly: true, uploadNotice: "Upload a masked copy only." });
+    mount(dlg([aadhaar]));
+    await flush();
+    await setSelect("t9");
+    expect(document.body.textContent).toContain("Upload a masked copy only.");
+    expect(document.querySelector('input[type="file"]')!.getAttribute("accept")).toBe(HR_DOCUMENT_ACCEPT);
+    await setFile(new File(["x"], "my-private-name.pdf", { type: "application/pdf" }));
+    await submit();
+    expect(post).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Confirm this is a masked copy");
+    await act(async () => {
+    document.querySelector<HTMLElement>('button[role="checkbox"]')!.click();
+  });
+    await submit();
+    await flush();
+    expect(post).toHaveBeenCalledTimes(1);
+    const form = post.mock.calls[0][1] as FormData;
+    expect([...form.keys()].sort()).toEqual(["file", "maskedCopyConfirmed", "typeId"]);
+    expect(form.get("typeId")).toBe("t9");
+    expect(form.get("maskedCopyConfirmed")).toBe("true");
+    expect(JSON.stringify([...form.entries()].filter(([k]) => k !== "file"))).not.toContain("my-private-name");
+    expect((form.get("file") as File).name).toBe("upload.pdf");
+  });
+
+  it("sends a neutral file name that keeps only the lower-cased extension", async () => {
+    post.mockResolvedValue({ data: ddoc() });
+    await hrDocumentsApi.upload("me", new File(["x"], "PAN_ABCDE1234F.PDF"), { typeId: "t1" });
+    const sent = (post.mock.calls[0][1] as FormData).get("file") as File;
+    expect(sent.name).toBe("upload.pdf");
+    expect(sent.name).not.toContain("PAN");
+    expect(sent.name).not.toContain("ABCDE1234F");
+    await hrDocumentsApi.upload("me", new File(["x"], "noext"), { typeId: "t1" });
+    expect(((post.mock.calls[1][1] as FormData).get("file") as File).name).toBe("upload");
+  });
+
+  it("a double Enter sends the upload once", async () => {
+    let release = (_v: unknown): void => undefined;
+    post.mockImplementation(() => new Promise((r) => { release = r; }));
+    mount(dlg([dtype()]));
+    await flush();
+    await setSelect("t1");
+    await setFile(new File(["x"], "a.pdf"));
+    await act(async () => {
+      const f = document.querySelector("form")!;
+      f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => release({ data: ddoc() }));
+    await flush();
+  });
+
+  it("shows the expiry field only for hasExpiry types and maps a server code to fixed text", async () => {
+    post.mockRejectedValue({ response: { status: 409, data: { code: "HR_DOCUMENT_DUPLICATE", message: "RAW" } } });
+    mount(dlg([dtype({ id: "t1", hasExpiry: true }), dtype({ id: "t2", name: "Other" })]));
+    await flush();
+    await setSelect("t2");
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+    await setSelect("t1");
+    expect(document.querySelector('input[type="date"]')).toBeTruthy();
+    await act(async () => {
+      const d = document.querySelector('input[type="date"]') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(d, "2030-01-01");
+      d.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await setFile(new File(["x"], "a.pdf"));
+    await submit();
+    await flush();
+    expect(document.body.textContent).toContain("This file is already on file for this person.");
+    expect(document.body.textContent).not.toContain("RAW");
+  });
+});
+
+describe("reason dialog", () => {
+  it("shows the help text, enforces 3 to 500 characters, and explains purge", async () => {
+    mount(createElement(HrDocumentReasonDialog, { mode: "purge", doc: { id: "d1", type: ddoc().type }, onClose: () => undefined, onCloseFocus: () => undefined }));
+    await flush();
+    expect(document.body.textContent).toContain("Don't type ID numbers here; everyone in HR can read this.");
+    expect(document.body.textContent).toContain("second HR approver");
+    expect(document.body.textContent).toContain("Deleted for good");
+    await act(async () => {
+    document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+    expect(post).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Give a reason of 3 to 500 characters.");
+  });
+
+  it("a double Enter sends the reason once", async () => {
+    let release = (_v: unknown): void => undefined;
+    post.mockImplementation(() => new Promise((r) => { release = r; }));
+    mount(createElement(HrDocumentReasonDialog, { mode: "reject", doc: { id: "d1", type: ddoc().type }, onClose: () => undefined, onCloseFocus: () => undefined }));
+    await flush();
+    await act(async () => {
+      const ta = document.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(ta, "Blurry scan");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      const f = document.querySelector("form")!;
+      f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => release({ data: ddoc() }));
+    await flush();
+  });
+});

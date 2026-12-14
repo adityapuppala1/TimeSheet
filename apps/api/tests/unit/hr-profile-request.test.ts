@@ -137,6 +137,18 @@ describe("requestHrProfileChange", () => {
     expect(world.hrChangeRequest[0].subjectUserId).toBe("asha");
   });
 
+  it("a deactivated or unverified subject is still refused for PROFILE_SENSITIVE (allowInactiveSubject is DOCUMENT_PURGE's alone)", async () => {
+    expect(PROFILE_CHANGE_HANDLER.allowInactiveSubject).toBeUndefined();
+    addHrUser(world, { id: "olu", role: "EMPLOYEE", name: "Olu Gone", status: "INACTIVE" });
+    addHrUser(world, { id: "pim", role: "EMPLOYEE", name: "Pim Pending", status: "PENDING_VERIFICATION" });
+    for (const subject of ["olu", "pim"]) {
+      const error = await refusedWith(ask(HAL(), subject, body("uan", "100200300400")));
+      // The handler's own mayMake cannot run without an active subject: the engine's HR_NOT_MAKER.
+      expect([error.statusCode, error.code], subject).toEqual([403, "HR_NOT_MAKER"]);
+    }
+    expect(world.hrChangeRequest).toHaveLength(0);
+  });
+
   it("refuses the current value with 422 HR_SAME_VALUE for the owner only, writing nothing", async () => {
     const error = await refusedWith(ask(ASHA(), "asha", body("dateOfBirth", "1990-05-14")));
     expect(error.statusCode).toBe(422);

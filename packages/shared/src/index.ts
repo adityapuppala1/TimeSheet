@@ -20,6 +20,8 @@ export * from "./ai-preferences.js";
 export * from "./hrms.js";
 /* HRMS phase 2: the HR profile field lists, schemas and views. */
 export * from "./hrms-profile.js";
+/* HRMS phase 3a: the HR document categories, statuses, limits, schemas and views. */
+export * from "./hrms-documents.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and

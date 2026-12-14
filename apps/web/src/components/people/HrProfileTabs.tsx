@@ -29,6 +29,8 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { toast } from "../ui/toaster";
+import { useHrmsStatus } from "../../lib/use-hrms";
+import { HrDocumentsTab } from "./HrDocumentsTab";
 import { HrProfileChangeDialog } from "./HrProfileChangeDialog";
 import { HrSensitiveFieldRow } from "./HrSensitiveFieldRow";
 
@@ -113,6 +115,7 @@ const stripRid = ({ rid: _rid, ...c }: ContactRow): HrEmergencyContact => c;
 
 export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProps>) {
   const qc = useQueryClient();
+  const documentsEntitled = useHrmsStatus()?.entitled.documents === true;
   const [tab, setTab] = useState<string>("personal");
   const [requestField, setRequestField] = useState<HrProfileSensitiveField | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -240,7 +243,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
         className="min-w-0"
       >
         <TabsList className="w-full justify-start">
-          {HR_PROFILE_TABS.map((t) => (
+          {HR_PROFILE_TABS.filter((t) => t.id !== "documents" || documentsEntitled).map((t) => (
             <TabsTrigger key={t.id} value={t.id} className="min-h-[44px]">
               {t.label}
             </TabsTrigger>
@@ -327,6 +330,12 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
           {row("uan")}
           {row("bank")}
         </TabsContent>
+
+        {documentsEntitled && (
+          <TabsContent value="documents" className="min-w-0">
+            <HrDocumentsTab key={userId} userId={userId} mode={mode} />
+          </TabsContent>
+        )}
       </Tabs>
 
       <HrProfileChangeDialog

@@ -26,6 +26,13 @@ import { permissions } from "@timesheet/shared";
 const HIDE_HR = { NOT: { action: { startsWith: "hr." } } };
 /** hr:view without hr:approve: every hr.* row except the D10 flag (HRMS phase 2). */
 const HIDE_FLAGGED = { NOT: { action: { in: ["hr.change_flagged"] } } };
+/** The maker-checker engine's rows about a DOCUMENT_PURGE request (hr.change_* on the request; metadata { kind, field: the document id }). */
+const PURGE_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "DOCUMENT_PURGE" } };
+/** hr:view without hr:documents:sensitive: no hr.document_* row, no HrDocument row and no purge request row (HRMS phase 3a, S3). */
+const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, PURGE_CHANGE_ROWS] } };
+const SENS = "hr:documents:sensitive";
+/** D8: what Ask AI's audit_log tool ANDs in for EVERY caller: no document action, no row about a document or a document type, no purge request row. */
+const AI_HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: { in: ["HrDocument", "HrDocumentType"] } }, PURGE_CHANGE_ROWS] } };
 
 let currentRole = "ADMIN";
 let currentPerms: string[] = [permissions.AUDIT_VIEW];
@@ -56,7 +63,8 @@ const { auditRouter } = await import("../../src/controllers/audit.controller.js"
 const { ticketRouter } = await import("../../src/controllers/ticket.controller.js");
 const { AI_CHAT_ADMIN_TOOLS } = await import("../../src/services/ai-chat-admin-tools.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
-const { canSeeHrAudit, hrAuditWhere, HR_AUDIT_PREFIX } = await import("../../src/utils/hr-audit-visibility.js");
+const visibility = await import("../../src/utils/hr-audit-visibility.js");
+const { canSeeHrAudit, hrAuditWhere, HR_AUDIT_PREFIX } = visibility;
 
 function app() {
   const a = express();
@@ -71,8 +79,16 @@ const lastWhere = () => {
   if (!call) throw new Error("auditLog.findMany was not called");
   return call[0].where;
 };
-/** Every clause the query ANDs together, so a test does not depend on how the where is nested. */
-const andClauses = (where: Record<string, unknown>) => (Array.isArray(where.AND) ? (where.AND as unknown[]) : where.AND ? [where.AND] : []);
+/** Every clause the query ANDs together, nested ANDs flattened, so a test does not depend on how the where is nested. */
+const andClauses = (where: Record<string, unknown>): unknown[] => {
+  let direct: unknown[] = [];
+  if (Array.isArray(where.AND)) direct = where.AND as unknown[];
+  else if (where.AND) direct = [where.AND];
+  return direct.flatMap((c) => {
+    const clause = c as Record<string, unknown>;
+    return clause && typeof clause === "object" && "AND" in clause ? andClauses(clause) : [clause];
+  });
+};
 const mentionsHr = (where: Record<string, unknown>) => JSON.stringify(where).includes('"startsWith":"hr."');
 
 beforeEach(() => {
@@ -82,10 +98,11 @@ beforeEach(() => {
 });
 
 describe("hrAuditWhere", () => {
-  it("is {} exactly when hr:view and hr:approve are held, and the hiding clause without hr:view", () => {
+  it("is {} exactly when hr:view, hr:approve and hr:documents:sensitive are held, and the hiding clause without hr:view", () => {
     expect(HR_AUDIT_PREFIX).toBe("hr.");
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE])).toEqual({});
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, SENS])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW])).toEqual({ AND: [HIDE_FLAGGED, HIDE_DOCS] });
     expect(canSeeHrAudit([permissions.HR_VIEW])).toBe(true);
     for (const keys of [[], [permissions.AUDIT_VIEW], ["hr:manage", "hr:payroll"], ["hr:viewer"], ["HR:VIEW"], [" hr:view"]]) {
       expect(canSeeHrAudit(keys), JSON.stringify(keys)).toBe(false);
@@ -94,10 +111,46 @@ describe("hrAuditWhere", () => {
   });
 
   it("hr.change_flagged needs hr:approve as well as hr:view; hr:approve alone opens nothing", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, SENS])).toEqual(HIDE_FLAGGED);
     expect(hrAuditWhere([permissions.HR_APPROVE])).toEqual(HIDE_HR);
-    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE"])).toEqual(HIDE_FLAGGED);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE", SENS])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+  });
+
+  it("hr.document_* rows and HrDocument rows need hr:documents:sensitive as well as hr:view (S3); the key alone opens nothing", () => {
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE])).toEqual(HIDE_DOCS);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, "HR:DOCUMENTS:SENSITIVE"])).toEqual(HIDE_DOCS);
+    expect(hrAuditWhere([SENS])).toEqual(HIDE_HR);
+    expect(hrAuditWhere([SENS, permissions.HR_APPROVE])).toEqual(HIDE_HR);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+  });
+
+  it("the engine's rows about a DOCUMENT_PURGE request (hr.change_* with metadata.kind DOCUMENT_PURGE) are hidden with the document rows: the field is a document id", () => {
+    const { HR_DOCUMENT_PURGE_KIND } = visibility;
+    expect(HR_DOCUMENT_PURGE_KIND).toBe("DOCUMENT_PURGE");
+    for (const keys of [[permissions.HR_VIEW], [permissions.HR_VIEW, permissions.HR_APPROVE]]) {
+      expect(JSON.stringify(hrAuditWhere(keys))).toContain(JSON.stringify(PURGE_CHANGE_ROWS));
+    }
+    expect(JSON.stringify(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS]))).not.toContain("DOCUMENT_PURGE");
+    // Scoped to the request entity: a NULL metadata.kind on some other row can never make the NOT drop it.
+    expect(PURGE_CHANGE_ROWS.entity).toBe("HrChangeRequest");
+    expect(JSON.stringify(visibility.askAiAuditExclusion())).toContain(JSON.stringify(PURGE_CHANGE_ROWS));
+  });
+
+  it("every page surface hides hr.document_* rows from an hr:view holder without hr:documents:sensitive, and shows them with it (Ask AI never shows them: see its own describe)", async () => {
+    const surfaces: Array<[string, (perms: string[]) => Promise<unknown>]> = [
+      ["audit log", (perms) => ((currentPerms = [permissions.AUDIT_VIEW, ...perms]), request(app()).get("/api/audit?action=hr.document_viewed"))],
+      ["audit log by entity", (perms) => ((currentPerms = [permissions.AUDIT_VIEW, ...perms]), request(app()).get("/api/audit?entity=HrDocument"))],
+      ["ticket activity", (perms) => ((currentPerms = [permissions.TICKETS_VIEW, ...perms]), request(app()).get("/api/tickets/t-1/activity"))]
+    ];
+    for (const [name, call] of surfaces) {
+      await call([permissions.HR_VIEW, permissions.HR_APPROVE]);
+      expect(andClauses(lastWhere()), name).toContainEqual(HIDE_DOCS);
+      await call([permissions.HR_VIEW]);
+      expect(andClauses(lastWhere()), name).toContainEqual(HIDE_DOCS);
+      await call([permissions.HR_VIEW, permissions.HR_APPROVE, SENS]);
+      expect(andClauses(lastWhere()), name).not.toContainEqual(HIDE_DOCS);
+    }
   });
 
   it("every surface hides hr.change_flagged from an hr:view holder without hr:approve, and shows it with both", async () => {
@@ -184,9 +237,33 @@ describe("Ask AI audit_log tool", () => {
     expect(andClauses(lastWhere())).toContainEqual(HIDE_HR);
   });
 
-  it("does not filter for a caller with hr:view", async () => {
+  it("does not filter other hr.* rows for a caller with hr:view", async () => {
     await tool.run({ action: "hr." }, { req: { user: { id: "u-1", role: "HR_ADMIN", permissions: [permissions.AUDIT_VIEW, permissions.HR_VIEW] } } });
     expect(mentionsHr(lastWhere())).toBe(false);
+  });
+
+  it("ALWAYS excludes hr.document_* actions and HrDocument / HrDocumentType rows, whatever the caller holds and whatever it asks for (D8)", async () => {
+    const holders: string[][] = [
+      [permissions.AUDIT_VIEW],
+      [permissions.AUDIT_VIEW, permissions.HR_VIEW],
+      [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS],
+      // Every key there is, as a SUPER_ADMIN holds.
+      [...new Set([...Object.values(permissions), SENS])] as string[]
+    ];
+    const asks: Array<Record<string, unknown>> = [{}, { action: "hr.document_" }, { action: "hr.document_viewed" }, { entity: "HrDocument" }, { entity: "HrDocumentType" }, { action: "hr.", entity: "Hr" }];
+    for (const perms of holders) {
+      for (const args of asks) {
+        findMany.mockClear();
+        await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: perms } } });
+        const label = `${perms.length} keys, ${JSON.stringify(args)}`;
+        // Through AND, so the model's own action/entity filter narrows inside it and cannot replace it.
+        expect(andClauses(lastWhere()), label).toContainEqual(AI_HIDE_DOCS);
+      }
+    }
+    // The pages keep their permission rule: a full holder still sees the rows there.
+    currentPerms = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
+    await request(app()).get("/api/audit?entity=HrDocument");
+    expect(JSON.stringify(lastWhere())).not.toContain("hr.document_");
   });
 });
 

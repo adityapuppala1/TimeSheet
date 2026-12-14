@@ -27,6 +27,10 @@ import request from "supertest";
 
 const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "ts-mounts-"));
 process.env.UPLOAD_DIR = tempRoot;
+// The HR documents tree (C8). Booting the app creates it, and its default is a SIBLING of the root
+// (a shared, never-cleaned os.tmpdir()/hr-private here), so it gets a per-run sibling instead.
+const hrDir = `${tempRoot}-hr`;
+process.env.STORAGE_HR_DIR = hrDir;
 
 const { app } = await import("../../src/app.js");
 const { signFileUrl } = await import("../../src/utils/file-url.js");
@@ -56,6 +60,7 @@ beforeAll(() => {
 });
 afterAll(async () => {
   await fsp.rm(tempRoot, { recursive: true, force: true });
+  await fsp.rm(hrDir, { recursive: true, force: true });
   await fsp.rm(outsideFile, { force: true });
 });
 
@@ -144,6 +149,18 @@ describe("/uploads — what it must NOT serve", () => {
     // past the gate, containment (resolveStoredFile's key normalisation and serve-static's own
     // refusal of an encoded separator) still answers "no such file".
     expect((await request(app).get(grantFor("/uploads/..%2F..%2F..%2Fetc%2Fpasswd", ORG_A))).status).toBe(404);
+  });
+
+  it("runs the private-subtree guard for the HR tree, ahead of the grant gate (C8)", async () => {
+    // An encoded climb from the storage root into the HR tree, a sibling of the root. The guard
+    // decodes and resolves it, sees the HR tree, and answers 404. Without the guard claiming the HR
+    // tree the request would fall through to the signed-grant gate, which refuses it unsigned with
+    // 403, so the status alone says which layer answered.
+    const hrName = path.basename(hrDir);
+    const attempt = `/uploads/..%2F${hrName}%2F${ORG_A}%2Fdoc-1.bin`;
+    expect((await request(app).get(attempt)).status).toBe(404);
+    // The control: the same climb to a sibling that is NOT private reaches the gate, and gets its 403.
+    expect((await request(app).get(`/uploads/..%2F${hrName}-not-hr%2F${ORG_A}%2Fdoc-1.bin`)).status).toBe(403);
   });
 
   it("404s a file that isn't there rather than erroring", async () => {

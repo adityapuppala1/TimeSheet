@@ -54,6 +54,17 @@
  *   - A PENDING row past expiresAt that the daily sweep has not reached yet is expired (pendingKey
  *     cleared, hr.change_expired audited) by the create that needs its key (S1), so it never blocks
  *     a new request for up to a day.
+ *   - A handler's viewPermission (plan 3a Task 7; DOCUMENT_PURGE: hr:documents:sensitive) hides its
+ *     kind from a caller whose active role lacks that key, except the requests they made: no inbox
+ *     row or count (hrChangeVisibilityWhere, ANDed into every list query), the same 404 as an unknown
+ *     id on view, reveal and every decision (maySee), nothing on the subject's list or in the "any
+ *     requests" hint, and the requested notice goes only to checkers whose roles hold the key. Its
+ *     checkers are only the roles granted hr:approve AND that key (loadCheckerPool's viewKey): the
+ *     HR_NO_CHECKER refusal, every verdict (decision and view), the waiting scope and the notice all
+ *     count that pool, so a role that approves but cannot see the kind never blocks the fallback.
+ *   - A handler's allowInactiveSubject (plan 3a Task 7; DOCUMENT_PURGE) lets the SUBJECT be a
+ *     deactivated or pending-verification human (never a deleted user or an agent); the maker and the
+ *     checker are always active humans.
  *
  * pendingKey FORMAT: "<kind>:<subjectUserId>:<field>" when that fits the column (191 characters);
  * otherwise "sha256:" + the hex SHA-256 of that same text (71 characters). Neither kind nor field
@@ -93,7 +104,7 @@ import { COUNTED_PEOPLE } from "../people-visibility.service.js";
 import { checkerVerdict, sameUserId, type CheckerFacts } from "./eligibility.js";
 import { noticeChangeDecided, noticeChangeRequested, noticeSubject, type NoticeOutcome, type NoticeRow } from "./notices.js";
 import { openPayload, payloadHashMatches, sealPayload } from "./envelope.js";
-import { hrChangeHandler, type HrActor, type HrChangeHandler, type HrMatchIndex } from "./registry.js";
+import { hrChangeHandler, hrChangeKindsByViewPermission, hrChangeKindsHiddenFrom, type HrActor, type HrChangeHandler, type HrMatchIndex } from "./registry.js";
 
 export const HR_CHANGE_ENTITY = "HrChangeRequest";
 
@@ -136,7 +147,7 @@ export function hrChangeAad(id: string, field: "payload" | "before"): HrAad {
  * ------------------------------------------------------------------ */
 
 interface CheckerPool {
-  /** Roles granted hr:approve. */
+  /** Roles granted hr:approve (and the pool's view key, when it has one). */
   approveRoleNames: string[];
   /** Active humans HOLDING a non-super-admin approve role. */
   regularIds: string[];
@@ -144,11 +155,16 @@ interface CheckerPool {
   superAdminIds: string[];
 }
 
-async function loadCheckerPool(db: Db = prisma): Promise<CheckerPool> {
-  const approveRoles = await db.role.findMany({
-    where: { permissions: { some: { permission: { key: permissions.HR_APPROVE } } } },
-    select: { id: true, name: true }
-  });
+/** The roles that can approve: granted hr:approve and, with `viewKey` (a handler's viewPermission, plan
+ *  3a Task 7), that key too, so every name, id and super-admin classification in the pool means "can
+ *  see AND approve this kind". A role that approves but cannot see a kind is no checker for it. */
+function approveRoleWhere(viewKey: string | undefined): Prisma.RoleWhereInput {
+  const grants = (key: string): Prisma.RoleWhereInput => ({ permissions: { some: { permission: { key } } } });
+  return viewKey === undefined ? grants(permissions.HR_APPROVE) : { AND: [grants(permissions.HR_APPROVE), grants(viewKey)] };
+}
+
+async function loadCheckerPool(db: Db = prisma, viewKey?: string): Promise<CheckerPool> {
+  const approveRoles = await db.role.findMany({ where: approveRoleWhere(viewKey), select: { id: true, name: true } });
   const regularRoleIds = new Set(approveRoles.filter((r) => r.name !== SUPER_ADMIN).map((r) => r.id));
   // N1: super admins count for the fallback only while SUPER_ADMIN is itself granted hr:approve.
   const superAdminRole = approveRoles.find((r) => r.name === SUPER_ADMIN) ?? null;
@@ -191,10 +207,12 @@ interface ActivePerson {
   heldRoles: RoleName[];
 }
 
-async function activePerson(userId: unknown, db: Db = prisma): Promise<ActivePerson | null> {
+/** `anyStatus` (a handler's allowInactiveSubject, for the SUBJECT only, plan 3a Task 7): any status, a
+ *  deactivated or pending-verification human included; still never a deleted user or an AI agent. */
+async function activePerson(userId: unknown, db: Db = prisma, opts?: { anyStatus?: boolean }): Promise<ActivePerson | null> {
   if (typeof userId !== "string" || userId === "" || userId.length > USER_ID_MAX) return null;
   const user = await db.user.findFirst({
-    where: { id: userId, ...ACTIVE_HUMAN },
+    where: { id: userId, ...(opts?.anyStatus ? { deletedAt: null, isAgent: false } : ACTIVE_HUMAN) },
     select: { id: true, role: { select: { name: true } }, userRoles: { select: { role: { select: { name: true } } } } }
   });
   if (!user) return null;
@@ -205,17 +223,34 @@ async function activePerson(userId: unknown, db: Db = prisma): Promise<ActivePer
  * The view (pure)
  * ------------------------------------------------------------------ */
 
-/** What the view needs to know about the caller, loaded once per call (never per row). */
-export interface CallerFacts {
+/** One checker pool, as the view needs it. */
+export interface HrCheckerPoolFacts {
+  approveRoleNames: readonly string[];
+  /** Active humans holding a non-super-admin approve role (unfiltered: the view subtracts per row). */
+  regularCheckerIds: ReadonlySet<string>;
+}
+
+/** What the view needs to know about the caller, loaded once per call (never per row). Its own pool
+ *  is hr:approve's, for every kind without a viewPermission. */
+export interface CallerFacts extends HrCheckerPoolFacts {
   id: string;
   /** The ACTIVE role's permissions: hr:approve gates the buttons, hr:sensitive:view the reveal. */
   permissions: readonly string[];
   /** HELD roles, for the S2 rule. */
   heldRoles: readonly string[];
-  approveRoleNames: readonly string[];
-  /** Active humans holding a non-super-admin approve role (unfiltered: the view subtracts per row). */
-  regularCheckerIds: ReadonlySet<string>;
   fallbackOn: boolean;
+  /** Plan 3a Task 7: per registered viewPermission, the pool of roles granted hr:approve AND that key,
+   *  for the kinds it guards. A guarded kind whose pool is missing here has no checker (fail closed). */
+  byViewKey?: ReadonlyMap<string, HrCheckerPoolFacts>;
+}
+
+const NO_CHECKERS: HrCheckerPoolFacts = { approveRoleNames: [], regularCheckerIds: new Set() };
+
+/** The pool that judges a request of `kind`: the caller's own, or its viewPermission's (plan 3a Task 7). */
+function poolForKind(caller: CallerFacts, kind: HrChangeKind): HrCheckerPoolFacts {
+  const viewKey = hrChangeHandler(kind)?.viewPermission;
+  if (viewKey === undefined) return caller;
+  return caller.byViewKey?.get(viewKey) ?? NO_CHECKERS;
 }
 
 export type HrChangeRow = Pick<
@@ -274,13 +309,14 @@ export function toHrChangeView(row: HrChangeRow, names: Map<string, HrPersonRef>
   let blockedReason: string | null = null;
   if (status === "PENDING" && caller.permissions.includes(permissions.HR_APPROVE)) {
     const excluded = [row.makerId, row.subjectUserId, caller.id];
+    const pool = poolForKind(caller, row.kind);
     const verdict = checkerVerdict({
       actorId: caller.id,
       actorHeldRoles: caller.heldRoles,
       makerId: row.makerId,
       subjectUserId: row.subjectUserId,
-      approveRoleNames: caller.approveRoleNames,
-      otherCheckerCount: withoutIds([...caller.regularCheckerIds], excluded).length,
+      approveRoleNames: pool.approveRoleNames,
+      otherCheckerCount: withoutIds([...pool.regularCheckerIds], excluded).length,
       fallbackOn: caller.fallbackOn
     });
     canDecide = verdict.ok;
@@ -324,27 +360,49 @@ async function namesFor(ids: Iterable<string>): Promise<Map<string, HrPersonRef>
   return new Map(rows.map((r) => [r.id, { id: r.id, name: r.name, avatarUrl: r.avatarUrl }]));
 }
 
-function callerFactsFrom(actor: HrActor, pool: CheckerPool, heldRoles: readonly string[], fallbackOn: boolean): CallerFacts {
+const poolFacts = (pool: CheckerPool): HrCheckerPoolFacts => ({ approveRoleNames: pool.approveRoleNames, regularCheckerIds: new Set(pool.regularIds) });
+
+function callerFactsFrom(
+  actor: HrActor,
+  pool: CheckerPool,
+  heldRoles: readonly string[],
+  fallbackOn: boolean,
+  byViewKey: ReadonlyMap<string, CheckerPool> = new Map()
+): CallerFacts {
   return {
     id: actor.id,
     permissions: actor.permissions,
     heldRoles,
-    approveRoleNames: pool.approveRoleNames,
-    regularCheckerIds: new Set(pool.regularIds),
-    fallbackOn
+    ...poolFacts(pool),
+    fallbackOn,
+    byViewKey: new Map([...byViewKey].map(([key, p]) => [key, poolFacts(p)]))
   };
 }
 
-/** The caller's facts for toHrChangeView, in a fixed number of queries. The id is the canonical one
- *  from the database (B1); someone who is not an active human holds no roles (N4). */
+/** callerFactsFrom's byViewKey for one kind's own pool (create's view): keyed by the handler's
+ *  viewPermission when it has one, so toHrChangeView judges the new row on the pool create counted. */
+function kindPool(handler: Pick<HrChangeHandler, "viewPermission">, pool: CheckerPool): Map<string, CheckerPool> {
+  return handler.viewPermission === undefined ? new Map() : new Map([[handler.viewPermission, pool]]);
+}
+
+/** One checker pool per distinct registered viewPermission (plan 3a Task 7), keyed by it. */
+async function loadViewKeyPools(): Promise<Map<string, CheckerPool>> {
+  const keys = [...hrChangeKindsByViewPermission().keys()];
+  const pools = await Promise.all(keys.map((key) => loadCheckerPool(prisma, key)));
+  return new Map(keys.map((key, i) => [key, pools[i]]));
+}
+
+/** The caller's facts for toHrChangeView, in a fixed number of queries (one pool per registered
+ *  viewPermission on top). The id is the canonical one from the database (B1); someone who is not an
+ *  active human holds no roles (N4). */
 export async function loadHrCallerFacts(actor: HrActor): Promise<CallerFacts> {
-  const [pool, me, settings] = await Promise.all([loadCheckerPool(), activePerson(actor.id), getHrmsSettings()]);
+  const [pool, byViewKey, me, settings] = await Promise.all([loadCheckerPool(), loadViewKeyPools(), activePerson(actor.id), getHrmsSettings()]);
   // The raw actor.id is kept only for a caller who is not an active human, and it is harmless there:
   // they hold no roles, so checkerVerdict never answers ok for them (no canDecide, nothing in
   // "waiting"); every comparison with it is case-insensitive (sameUserId, or SQL under the column's
   // own collation), exactly as the database would compare it; and it is never written to a row or an
   // audit entry (every decision re-reads the caller's row inside its own transaction).
-  return callerFactsFrom({ ...actor, id: me?.id ?? actor.id }, pool, me?.heldRoles ?? [], settings.checkerFallbackToSuperAdmin);
+  return callerFactsFrom({ ...actor, id: me?.id ?? actor.id }, pool, me?.heldRoles ?? [], settings.checkerFallbackToSuperAdmin, byViewKey);
 }
 
 /* ------------------------------------------------------------------ *
@@ -715,7 +773,19 @@ function noticeExpiredIds(maybeIds: ReadonlyArray<string | null>): void {
  *  all without one, so a handler without a subjectLink calls the notices exactly as 1b did. */
 const linkArgs = (subjectLink: string | undefined): [] | [{ link: string }] => (subjectLink ? [{ link: subjectLink }] : []);
 
-function noticeRequested(row: HrChangeRow, checkerIds: readonly string[], handler: Pick<HrChangeHandler, "sensitive" | "subjectLink">): void {
+/** The checkers among `ids` who HOLD (active or not) a role granting `key`: a handler's viewPermission
+ *  (plan 3a Task 7), so nobody is told about a request they could not open. */
+async function holdersOf(key: string, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const grants: Prisma.RoleWhereInput = { permissions: { some: { permission: { key } } } };
+  const rows = await prisma.user.findMany({
+    where: { id: { in: [...ids] }, OR: [{ role: grants }, { userRoles: { some: { role: grants } } }] },
+    select: { id: true }
+  });
+  return ids.filter((id) => rows.some((r) => sameUserId(r.id, id)));
+}
+
+function noticeRequested(row: HrChangeRow, checkerIds: readonly string[], handler: Pick<HrChangeHandler, "sensitive" | "subjectLink" | "viewPermission">): void {
   runInBackground(
     (async () => {
       const [req] = await noticeRowsFor([row]);
@@ -724,7 +794,8 @@ function noticeRequested(row: HrChangeRow, checkerIds: readonly string[], handle
         if (handler.subjectLink) await noticeSubject(req, "requested", null, { link: handler.subjectLink });
         else await noticeSubject(req, "requested");
       }
-      await noticeChangeRequested(req, checkerIds);
+      const recipients = handler.viewPermission ? await holdersOf(handler.viewPermission, checkerIds) : checkerIds;
+      await noticeChangeRequested(req, recipients);
     })(),
     "hr-change-requested-notice"
   );
@@ -767,8 +838,13 @@ export async function createHrChangeRequest(actor: HrActor, input: CreateHrChang
 
   await assertHrmsModuleEnabled(handler.module);
 
-  // B1: canonical ids from here on. `maker` and `subject` are the database's; input ids are dead.
-  const [maker, subject] = await Promise.all([activePerson(actor.id), activePerson(input.subjectUserId)]);
+  // B1: canonical ids from here on. `maker` and `subject` are the database's; input ids are dead. The
+  // maker is always an active human; a handler's allowInactiveSubject relaxes the SUBJECT only (plan 3a
+  // Task 7: a deactivated leaver's document can still be purged), never to a deleted user or an agent.
+  const [maker, subject] = await Promise.all([
+    activePerson(actor.id),
+    activePerson(input.subjectUserId, prisma, { anyStatus: handler.allowInactiveSubject === true })
+  ]);
   const notMaker = () => new AppError(403, "You can't ask for this HR change.", { code: "HR_NOT_MAKER" });
   if (!maker) throw notMaker();
   const makerActor: HrActor = { ...actor, id: maker.id };
@@ -787,8 +863,9 @@ export async function createHrChangeRequest(actor: HrActor, input: CreateHrChang
 
   if (!subject) throw new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 
-  // D7: refuse what nobody could approve, rather than let it sit until it expires.
-  const [pool, settings] = await Promise.all([loadCheckerPool(), getHrmsSettings()]);
+  // D7: refuse what nobody could approve, rather than let it sit until it expires. A kind with a
+  // viewPermission counts only checkers whose roles can see it too (plan 3a Task 7).
+  const [pool, settings] = await Promise.all([loadCheckerPool(prisma, handler.viewPermission), getHrmsSettings()]);
   const excluded = [makerActor.id, subject.id];
   const regular = withoutIds(pool.regularIds, excluded);
   const superAdmins = withoutIds(pool.superAdminIds, excluded);
@@ -888,7 +965,7 @@ export async function createHrChangeRequest(actor: HrActor, input: CreateHrChang
   noticeRequested(row, regular.length > 0 ? regular : superAdmins, handler);
 
   const names = await namesFor([row.subjectUserId, row.makerId]);
-  return toHrChangeView(row, names, callerFactsFrom(makerActor, pool, maker.heldRoles, settings.checkerFallbackToSuperAdmin), now);
+  return toHrChangeView(row, names, callerFactsFrom(makerActor, pool, maker.heldRoles, settings.checkerFallbackToSuperAdmin, kindPool(handler, pool)), now);
 }
 
 /* ------------------------------------------------------------------ *
@@ -933,11 +1010,35 @@ const expiredError = (expiresAt: Date) =>
 
 const ipOf = (actor: HrActor): AuditProvenance | undefined => (actor.ip ? { ipAddress: actor.ip } : undefined);
 
-/** May this caller see this request at all? Holders of hr:view see every request; anyone else only
- *  the ones they made (a handler's own mayMake can let someone without hr:view ask). Anything else
- *  is answered as if the request did not exist (404). */
-function maySee(actor: HrActor, row: { makerId: string }): boolean {
-  return actor.permissions.includes(permissions.HR_VIEW) || sameUserId(actor.id, row.makerId);
+/** May this caller see this request at all? Its maker always; a holder of hr:view every request,
+ *  except one of a kind whose handler's viewPermission they lack (plan 3a Task 7); anyone else
+ *  nothing (a handler's own mayMake can let someone without hr:view ask). Anything else is answered
+ *  as if the request did not exist (404). */
+function maySee(actor: HrActor, row: { makerId: string; kind: HrChangeKind }): boolean {
+  if (sameUserId(actor.id, row.makerId)) return true;
+  if (!actor.permissions.includes(permissions.HR_VIEW)) return false;
+  const viewKey = hrChangeHandler(row.kind)?.viewPermission;
+  return viewKey === undefined || actor.permissions.includes(viewKey);
+}
+
+/**
+ * Plan 3a Task 7: the where-fragment every list ANDs in, so a request of a kind whose handler's
+ * viewPermission the caller lacks is absent from the rows AND the counts, unless the caller made it
+ * (`callerId`: the canonical id, compared by SQL under the column's collation, sameUserId semantics).
+ * Null when nothing is hidden from this caller. Combine it through AND only.
+ */
+export function hrChangeVisibilityWhere(permissionKeys: readonly string[], callerId: string): Prisma.HrChangeRequestWhereInput | null {
+  const hidden = hrChangeKindsHiddenFrom(permissionKeys);
+  if (hidden.length === 0) return null;
+  return { OR: [{ kind: { notIn: hidden } }, { makerId: callerId }] };
+}
+
+/** Is there any request this hr:view holder may see (the People nav's approvals hint, plan 2 D6)?
+ *  False without hr:view; requests of a kind hidden from them (hrChangeVisibilityWhere) never count. */
+export async function hasVisibleHrChangeRequests(actor: HrActor): Promise<boolean> {
+  if (!actor.permissions.includes(permissions.HR_VIEW)) return false;
+  const visible = hrChangeVisibilityWhere(actor.permissions, actor.id);
+  return (await prisma.hrChangeRequest.findFirst({ ...(visible ? { where: visible } : {}), select: { id: true } })) !== null;
 }
 
 /** The request as a view row, or the same 404 for "no such id" and "not yours to see". The row's own
@@ -973,7 +1074,8 @@ async function assertOpen(row: HrChangeRow, now: Date): Promise<void> {
 /** The S2 facts for one decision, read through `tx` (inside the decision transaction). */
 async function deciderFacts(tx: Prisma.TransactionClient, actorId: string, row: HrChangeRow): Promise<{ me: ActivePerson | null; facts: CheckerFacts }> {
   const me = await activePerson(actorId, tx);
-  const pool = await loadCheckerPool(tx);
+  // Plan 3a Task 7: a kind with a viewPermission is judged on the pool that can see it too.
+  const pool = await loadCheckerPool(tx, hrChangeHandler(row.kind)?.viewPermission);
   const settings = await tx.hrmsSettings.findUnique({ where: { id: HRMS_SETTINGS_ROW }, select: { checkerFallbackToSuperAdmin: true } });
   const id = me?.id ?? actorId;
   return {
@@ -1345,12 +1447,15 @@ export async function listSubjectHrChanges(actor: HrActor, subjectUserId: string
 
   const now = new Date();
   const since = new Date(now.getTime() - HR_SUBJECT_CHANGES_DAYS * DAY_MS);
+  // The subject sees every kind asked about them; anyone else not the kinds hidden from them (plan 3a Task 7).
+  const visible = sameUserId(actor.id, subject.id) ? null : hrChangeVisibilityWhere(actor.permissions, actor.id);
   const rows = await prisma.hrChangeRequest.findMany({
     where: {
       subjectUserId: subject.id,
       kind: { in: wanted },
       // PENDING: still open, or expired recently and not swept yet. Decided: within the window.
-      OR: [{ status: "PENDING", expiresAt: { gt: since } }, { decidedAt: { gte: since } }]
+      OR: [{ status: "PENDING", expiresAt: { gt: since } }, { decidedAt: { gte: since } }],
+      ...(visible ? { AND: [visible] } : {})
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: SUBJECT_LIST_MAX,
@@ -1422,6 +1527,27 @@ function afterCursor(order: Order, c: Pick<HrChangeRow, OrderKey>): Prisma.HrCha
   return { OR: branches };
 }
 
+/** "Every request" for waitingWithin: no narrowing beyond waitingWhere's base. */
+const ALL: Prisma.HrChangeRequestWhereInput = Object.freeze({});
+
+/** Within one checker pool: ALL (a regular holder, or the fallback with no other checker), the
+ *  fallback's narrowing (at most two other regular holders, who must be the maker and/or the subject),
+ *  or null (nothing). */
+function waitingWithin(f: CallerFacts, pool: HrCheckerPoolFacts): Prisma.HrChangeRequestWhereInput | null {
+  const regularRoles = new Set(pool.approveRoleNames.filter((name) => name !== SUPER_ADMIN));
+  if (f.heldRoles.some((role) => regularRoles.has(role))) return ALL;
+  const onFallback = f.heldRoles.includes(SUPER_ADMIN) && pool.approveRoleNames.includes(SUPER_ADMIN) && f.fallbackOn;
+  if (!onFallback) return null;
+  const others = withoutIds([...pool.regularCheckerIds], [f.id]);
+  if (others.length === 0) return ALL;
+  if (others.length === 1) return { OR: [{ makerId: others[0] }, { subjectUserId: others[0] }] };
+  if (others.length === 2) {
+    const [a, b] = others;
+    return { OR: [{ makerId: a, subjectUserId: b }, { makerId: b, subjectUserId: a }] };
+  }
+  return null;
+}
+
 /**
  * "Waiting for me" as SQL: the requests the S2 rule would let this caller decide. It narrows only;
  * the final word per row is still checkerVerdict (toHrChangeView's canDecide), and the tests pin
@@ -1430,22 +1556,30 @@ function afterCursor(order: Order, c: Pick<HrChangeRow, OrderKey>): Prisma.HrCha
  *   - a super admin on the fallback: only where no OTHER regular holder exists, that is where every
  *     regular holder is the request's maker or subject (so at most two of them);
  *   - anyone else: nothing.
+ * Each kind is judged on its own pool (plan 3a Task 7): a kind with a viewPermission on the pool of
+ * roles granted hr:approve AND that key (CallerFacts.byViewKey), every other kind on the caller's own.
  */
 function waitingWhere(f: CallerFacts, open: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput | null {
   if (!f.permissions.includes(permissions.HR_APPROVE)) return null;
   const base: Prisma.HrChangeRequestWhereInput = { AND: [open, { NOT: [{ makerId: f.id }, { subjectUserId: f.id }] }] };
-  const regularRoles = new Set(f.approveRoleNames.filter((name) => name !== SUPER_ADMIN));
-  if (f.heldRoles.some((role) => regularRoles.has(role))) return base;
-  const onFallback = f.heldRoles.includes(SUPER_ADMIN) && f.approveRoleNames.includes(SUPER_ADMIN) && f.fallbackOn;
-  if (!onFallback) return null;
-  const others = withoutIds([...f.regularCheckerIds], [f.id]);
-  if (others.length === 0) return base;
-  if (others.length === 1) return { AND: [base, { OR: [{ makerId: others[0] }, { subjectUserId: others[0] }] }] };
-  if (others.length === 2) {
-    const [a, b] = others;
-    return { AND: [base, { OR: [{ makerId: a, subjectUserId: b }, { makerId: b, subjectUserId: a }] }] };
+  const guarded = hrChangeKindsByViewPermission();
+  if (guarded.size === 0) return narrowed(base, waitingWithin(f, f));
+  const branches: Prisma.HrChangeRequestWhereInput[] = [];
+  const guardedKinds: HrChangeKind[] = [];
+  for (const [viewKey, kinds] of guarded) {
+    guardedKinds.push(...kinds);
+    const branch = narrowed({ kind: { in: kinds } }, waitingWithin(f, f.byViewKey?.get(viewKey) ?? NO_CHECKERS));
+    if (branch) branches.push(branch);
   }
-  return null;
+  const rest = narrowed({ kind: { notIn: guardedKinds } }, waitingWithin(f, f));
+  if (rest) branches.push(rest);
+  return branches.length === 0 ? null : { AND: [base, { OR: branches }] };
+}
+
+/** `where` narrowed by waitingWithin's answer: null stays null (nothing), ALL adds nothing. */
+function narrowed(where: Prisma.HrChangeRequestWhereInput, within: Prisma.HrChangeRequestWhereInput | null): Prisma.HrChangeRequestWhereInput | null {
+  if (within === null) return null;
+  return within === ALL ? where : { AND: [where, within] };
 }
 
 /**
@@ -1461,10 +1595,13 @@ export async function listHrChangeRequests(actor: HrActor, query: unknown): Prom
   const facts = await loadHrCallerFacts(actor);
 
   const own: Prisma.HrChangeRequestWhereInput | null = actor.permissions.includes(permissions.HR_VIEW) ? null : { makerId: facts.id };
-  const scoped = (w: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput => (own ? { AND: [w, own] } : w);
+  // Plan 3a Task 7: kinds hidden from this caller (but their own requests) leave the rows and the counts.
+  const filters = [own, hrChangeVisibilityWhere(actor.permissions, facts.id)].filter((w): w is Prisma.HrChangeRequestWhereInput => w !== null);
+  const scoped = (w: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput => (filters.length > 0 ? { AND: [w, ...filters] } : w);
   const open: Prisma.HrChangeRequestWhereInput = { status: "PENDING", expiresAt: { gt: now } };
   const waiting = waitingWhere(facts, open);
   const mine: Prisma.HrChangeRequestWhereInput = { makerId: facts.id };
+  // `mine` needs no visibility filter: a maker always sees their own requests.
   const byScope: Record<HrApprovalScope, Prisma.HrChangeRequestWhereInput | null> = { waiting, pending: open, mine, decided: { NOT: open } };
 
   const [waitingCount, pendingCount, mineCount] = await Promise.all([

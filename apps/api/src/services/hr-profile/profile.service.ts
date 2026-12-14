@@ -107,16 +107,18 @@ const SUBJECT_SELECT = {
   dateOfBirth: true
 } as const satisfies Prisma.UserSelect;
 
-type SubjectRow = Prisma.UserGetPayload<{ select: typeof SUBJECT_SELECT }>;
+/** A visible HR subject as the database has them (canonical id, B1). Exported for the HR documents service (plan 3a Task 4). */
+export type HrSubjectRow = Prisma.UserGetPayload<{ select: typeof SUBJECT_SELECT }>;
 
 /** The subject as the database has them (canonical id, B1), or null for an unknown id, an AI agent or a deleted user. */
-async function findSubject(subjectUserId: unknown): Promise<SubjectRow | null> {
+async function findSubject(subjectUserId: unknown): Promise<HrSubjectRow | null> {
   if (typeof subjectUserId !== "string" || subjectUserId === "" || subjectUserId.length > USER_ID_MAX) return null;
   return prisma.user.findFirst({ where: { id: subjectUserId, ...HR_PERSON }, select: SUBJECT_SELECT });
 }
 
-/** The owner, or a holder of hr:view. Everyone else is told the person does not exist. */
-async function visibleSubject(actor: HrActor, subjectUserId: unknown): Promise<{ subject: SubjectRow; owner: boolean }> {
+/** The owner, or a holder of hr:view. Everyone else (an unknown id, an AI agent, a deleted user) is
+ *  told the person does not exist: 404 HR_PERSON_NOT_FOUND. Exported for the HR documents service (plan 3a Task 4). */
+export async function visibleHrSubject(actor: HrActor, subjectUserId: unknown): Promise<{ subject: HrSubjectRow; owner: boolean }> {
   const subject = await findSubject(subjectUserId);
   if (!subject) throw notFound();
   const owner = sameUserId(actor.id, subject.id);
@@ -124,14 +126,19 @@ async function visibleSubject(actor: HrActor, subjectUserId: unknown): Promise<{
   return { subject, owner };
 }
 
-/** The actor's canonical id (B1), for locks and audit rows. The owner's is the subject's. */
-async function canonicalActorId(actor: HrActor, subject: SubjectRow, owner: boolean): Promise<string> {
+/** The actor's canonical id (B1), for locks and audit rows. The owner's is the subject's. An actor
+ *  the database does not know is 404 HR_PERSON_NOT_FOUND. Exported for the HR documents service (plan 3a Task 4). */
+export async function canonicalHrActorId(actor: HrActor, subject: HrSubjectRow, owner: boolean): Promise<string> {
   if (owner) return subject.id;
   if (typeof actor.id !== "string" || actor.id === "" || actor.id.length > USER_ID_MAX) throw notFound();
   const row = await prisma.user.findUnique({ where: { id: actor.id }, select: { id: true } });
   if (!row) throw notFound();
   return row.id;
 }
+
+// The names this module has always used.
+const visibleSubject = visibleHrSubject;
+const canonicalActorId = canonicalHrActorId;
 
 /**
  * The D12 rule for every EmployeeProfile write (canonical ids only). Which form to use:

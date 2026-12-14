@@ -153,6 +153,8 @@ async function evictLeastRecentlyUsed() {
  *     plain-but-sensitive fields (legal name, Aadhaar last 4, IFSC, bank name, account holder) and the
  *     previous work email (plan 2 D1). Only the profile service, which names them, reads them. And
  *     an HR change request's matchIdx (plan 2 D10), the blind index of the requested bank account.
+ *   - HRMS phase 3a: an HR document's wrapped data key, its plaintext sha256 and its storage path
+ *     (plan 3a D2, D14). Only services/hr-documents/, which names them, reads them; no view serves them.
  */
 export const TENANT_CLIENT_OMIT = {
   user: { dateOfBirth: true, gender: true },
@@ -168,7 +170,8 @@ export const TENANT_CLIENT_OMIT = {
     bankName: true,
     accountHolderName: true,
     previousWorkEmail: true
-  }
+  },
+  hrDocument: { dataKeyEnc: true, sha256: true, storageKey: true }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**

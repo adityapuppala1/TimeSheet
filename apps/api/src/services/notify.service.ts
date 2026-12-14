@@ -69,6 +69,12 @@ export type NotificationCategory =
    * (never BCC'd, not an editable template), never through `dispatchNotification`.
    */
   | "hr.change_notice"
+  /**
+   * HRMS 3a (D16): one of the person's own HR documents was verified or not accepted. Fixed copy:
+   * never the document type, the reason or a file name. Shares the leave-decided toggle like
+   * `hr.change_decided`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.document_decided"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -269,6 +275,7 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.change_decided": "emailLeaveDecided",
   // In-app only here: the subject's email is transactional (D8), outside the toggles and mutes.
   "hr.change_notice": null,
+  "hr.document_decided": "emailLeaveDecided",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",

@@ -21,6 +21,7 @@ import {
   Fingerprint,
   Plane,
   FileStack,
+  FileCog,
   FileText,
   FolderKanban,
   GanttChartSquare,
@@ -121,7 +122,7 @@ export interface NavItem {
   celebrations?: boolean;
   /** People (HR): "enabled" = core entitled AND switched on; "entitled" = core in the plan (so HR
    *  settings can switch it on). Always combined with the item's hr:* permission. */
-  hrms?: "enabled" | "entitled" | "inbox";
+  hrms?: "enabled" | "entitled" | "inbox" | "documents";
 }
 
 /** What /api/hr/status says about core. The default (both false) hides every People entry. */
@@ -130,6 +131,8 @@ export interface HrmsNavState {
   enabled: boolean;
   /** The workspace holds any HR change request, so the inbox stays reachable after a switch-off. Default false. */
   hasChangeRequests?: boolean;
+  /** HR documents is in the plan. The pages stay reachable (read-only) when it is switched off. Default false. */
+  documents?: boolean;
 }
 
 /** Exported so the product tour builds its itinerary from the SAME list and the SAME visibility
@@ -203,6 +206,8 @@ export const nav: NavItem[] = [
   // HRMS on. The labels avoid a second bare "Approvals" link next to the timesheet one.
   { to: "/app/people", label: "People directory", icon: Contact, end: true, permission: permissions.HR_VIEW, section: "People", hrms: "enabled" },
   { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "inbox" },
+  { to: "/app/people/documents", label: "HR documents", icon: FileText, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
+  { to: "/app/people/document-types", label: "Document types", icon: FileCog, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
   { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "enabled" },
   { to: "/app/people/settings", label: "HR settings", icon: SlidersHorizontal, permission: permissions.HR_CONFIG, section: "People", hrms: "entitled" },
 
@@ -241,6 +246,7 @@ function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
   if (item.hrms === "enabled") return !(hrms.entitled && hrms.enabled);
   if (item.hrms === "inbox") return !((hrms.entitled && hrms.enabled) || hrms.hasChangeRequests === true);
   if (item.hrms === "entitled") return !hrms.entitled;
+  if (item.hrms === "documents") return !(hrms.entitled && hrms.documents === true);
   return false;
 }
 
@@ -269,7 +275,7 @@ export function isVisible(
 /** People (HR) core, from /api/hr/status (any signed-in user may read it; it carries booleans only). */
 function useHrmsNav(): HrmsNavState {
   const status = useHrmsStatus();
-  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false };
+  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */
