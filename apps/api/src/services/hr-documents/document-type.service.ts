@@ -18,7 +18,9 @@
  *     "on file" is any un-purged HrDocument of the type, deleted ones included (their bytes are still
  *     there). 409 HR_DOCUMENT_TYPE_IN_USE. Raising is always allowed.
  *   - D8: audit rows carry the type id and, on an edit, the changed field NAMES only: never a name,
- *     a category or a description, so /api/audit never says a medical type was touched.
+ *     a category or a description, so /api/audit never says a medical type was touched. The one
+ *     exception (3b D14): a retention change also carries retention { from, to }, a compliance
+ *     decision in whole years with nothing personal in it.
  *
  * LOCK ORDER (the race with an upload, Task 5): a type edit runs in ONE READ COMMITTED transaction
  * (HR_TX_OPTIONS) that X-locks the HrDocumentType row FIRST (SELECT ... FOR UPDATE), then reads the
@@ -221,7 +223,8 @@ export async function createHrDocumentType(actor: HrActor, body: unknown): Promi
 
 /** Same gates. In one transaction: SELECT the type FOR UPDATE, then refuse lowering (restricted -> not, or MEDICAL -> other) while an
  *  un-purged HrDocument of the type exists: 409 HR_DOCUMENT_TYPE_IN_USE "Documents of this type are already on file, so its protection
- *  can't be lowered. Create a new type instead." Audit hr.document_type_updated { typeId, fields } (names only). The code never changes.
+ *  can't be lowered. Create a new type instead." Audit hr.document_type_updated { typeId, fields } (names only), plus retention { from, to }
+ *  when the retention changed (3b D14). The code never changes.
  *  An unknown typeId is 404 HR_DOCUMENT_TYPE_NOT_FOUND. An edit that changes nothing writes nothing (no audit row). */
 export async function updateHrDocumentType(actor: HrActor, typeId: string, body: unknown): Promise<HrDocumentTypeView> {
   await assertMayConfigure(actor);
@@ -241,7 +244,11 @@ export async function updateHrDocumentType(actor: HrActor, typeId: string, body:
     }
     if (fields.includes("name")) await assertNameFree(tx, data.name, current.id);
     const updated = await tx.hrDocumentType.update({ where: { id: current.id }, data: { ...data, updatedById: actorId } });
-    await auditTx(tx, actorId, "hr.document_type_updated", HR_DOCUMENT_TYPE_ENTITY, current.id, { typeId: current.id, fields }, ipOf(actor));
+    // 3b D14: a retention period is a compliance decision with no PII in it, so a change to it carries its values.
+    const metadata = fields.includes("retentionYearsAfterExit")
+      ? { typeId: current.id, fields, retention: { from: current.retentionYearsAfterExit, to: data.retentionYearsAfterExit } }
+      : { typeId: current.id, fields };
+    await auditTx(tx, actorId, "hr.document_type_updated", HR_DOCUMENT_TYPE_ENTITY, current.id, metadata, ipOf(actor));
     return updated;
   });
   return hrDocumentTypeView(row);

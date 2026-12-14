@@ -18,7 +18,7 @@ import { AppError } from "../../src/middleware/error.js";
 import { addHrUser, emptyHrWorld, hrWorldClient, permissionsOf, seedHrRoles, type HrChangeWorld } from "../helpers/hr-change-world.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
-const gate = vi.hoisted(() => ({ coreOn: true, docsOn: true }));
+const gate = vi.hoisted(() => ({ coreOn: true, docsOn: true, quotaMb: 100 }));
 const scan = vi.hoisted(() => ({ refuse: false, labels: [] as string[] }));
 
 vi.mock("../../src/services/hrms-settings.service.js", async () => {
@@ -26,7 +26,8 @@ vi.mock("../../src/services/hrms-settings.service.js", async () => {
   const status = () => ({
     entitled: { core: true, documents: true, onboarding: false, offboarding: false, payroll: false },
     enabled: { core: gate.coreOn, documents: gate.coreOn && gate.docsOn, onboarding: false, offboarding: false, payroll: false },
-    documentStorageMb: 0
+    // 3b D12: the plan's quota (the upload refuses everything at 0).
+    documentStorageMb: gate.quotaMb
   });
   return {
     assertHrmsModuleEnabled: vi.fn(async (module: string) => {
@@ -197,6 +198,7 @@ afterAll(async () => {
 beforeEach(async () => {
   gate.coreOn = true;
   gate.docsOn = true;
+  gate.quotaMb = 100;
   scan.refuse = false;
   scan.labels = [];
   notices.sent = [];
@@ -565,9 +567,143 @@ describe("uploadHrDocument", () => {
       });
     }
   });
+
+  describe("the workspace quota and the self-upload cap (3b Task 2: D12, D13)", () => {
+    const MB = 1024 * 1024;
+
+    it("an employee upload over the workspace quota writes no file and no row (HR_STORAGE_FULL) (Review Focus 4)", async () => {
+      const kept = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
+      const auditsBefore = world.auditLog.length;
+      // A lowered override: the workspace is now over its quota (someone else's documents fill it).
+      gate.quotaMb = 1;
+      addDoc({ userId: "eve", uploadedById: "eve", sizeBytes: MB });
+      const rowsBefore = world.hrDocument.length;
+      const full = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("two")))));
+      expect([full.statusCode, full.code]).toEqual([409, "HR_STORAGE_FULL"]);
+      expect(full.message).toContain("A deleted document frees space only once it is deleted for good.");
+      expect(world.hrDocument).toHaveLength(rowsBefore);
+      expect(world.auditLog).toHaveLength(auditsBefore);
+      expect(await storedFiles()).toEqual([`${kept.id}.bin`]);
+      // A plan with no storage refuses every upload (fails closed).
+      gate.quotaMb = 0;
+      const none = await refusedWith(run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_ON_FILE }, pdf("three")))));
+      expect([none.statusCode, none.code]).toEqual([409, "HR_STORAGE_NONE"]);
+      expect(await storedFiles()).toEqual([`${kept.id}.bin`]);
+      // Everything on file still lists and downloads.
+      expect((await run(() => svc.listHrDocuments(EMPLOYEE(), "asha", "self", {}))).map((d) => d.id)).toEqual([kept.id]);
+      expect((await run(() => svc.downloadHrDocument(EMPLOYEE(), kept.id))).bytes.equals(pdf())).toBe(true);
+    });
+
+    it("an HR upload for a person ignores the person's self cap but not the workspace quota", async () => {
+      gate.quotaMb = 10_000;
+      // Asha's own uploads to her own record are at her cap.
+      addDoc({ sizeBytes: 200 * MB - 10 });
+      const capped = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }))));
+      expect([capped.statusCode, capped.code]).toEqual([409, "HR_DOCUMENT_PERSON_CAP"]);
+      expect(await storedFiles()).toEqual([]);
+      // HR's upload to her record is not hers.
+      const byHr = await run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_DEGREE })));
+      expect(world.hrDocument.find((d) => d.id === byHr.id)).toMatchObject({ userId: "asha", uploadedById: "hal" });
+      // Her cap is still reached, and HR's upload did not count against it either way.
+      expect((await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }))))).code).toBe("HR_DOCUMENT_PERSON_CAP");
+      // The workspace quota binds HR too.
+      gate.quotaMb = 200;
+      const full = await refusedWith(run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_ON_FILE }, pdf("hr-two")))));
+      expect([full.statusCode, full.code]).toEqual([409, "HR_STORAGE_FULL"]);
+      expect(await storedFiles()).toEqual([`${byHr.id}.bin`]);
+    });
+
+    it("the in-transaction re-check runs after the subject lock and refuses when usage grew meanwhile", async () => {
+      const w = hrWorldClient(world);
+      client = w.client;
+      calls = w.calls;
+      // The ordering on a successful upload: the quota is read under the subject's lock, before the duplicate check.
+      await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
+      const userLockAt = calls.indexOf("$queryRaw", calls.indexOf("$queryRaw") + 1);
+      expect(w.raw[1].sql).toMatch(/FROM `User` .*FOR UPDATE$/);
+      const quotaAt = calls.indexOf("hrDocument.aggregate", userLockAt);
+      expect(quotaAt).toBeGreaterThan(userLockAt);
+      expect(calls.indexOf("hrDocument.findFirst", userLockAt)).toBeGreaterThan(quotaAt);
+      // An early read happened too, before the transaction.
+      expect(calls.indexOf("hrDocument.aggregate")).toBeLessThan(calls.indexOf("$transaction"));
+      const stored = await storedFiles();
+      expect(stored).toHaveLength(1);
+
+      // Another upload commits between this one's early check and its lock: the workspace is now full.
+      gate.quotaMb = 1;
+      const original = client.$queryRaw;
+      client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const result = await original(strings, ...values);
+        if (strings.join("?").includes("FROM `User`")) addDoc({ userId: "eve", uploadedById: "eve", sizeBytes: MB });
+        return result;
+      };
+      const rowsBefore = world.hrDocument.length;
+      const auditsBefore = world.auditLog.length;
+      const e = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("raced")))));
+      client.$queryRaw = original;
+      expect([e.statusCode, e.code]).toEqual([409, "HR_STORAGE_FULL"]);
+      // Rolled back (the filler was inside the same simulated transaction), and the new file is gone again.
+      expect(world.hrDocument).toHaveLength(rowsBefore);
+      expect(world.auditLog).toHaveLength(auditsBefore);
+      expect(await storedFiles()).toEqual(stored);
+    });
+
+    it("a refused upload removes nothing it did not write, and a written file is removed when the in-tx check refuses (3a D15)", async () => {
+      const first = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
+      const second = await run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_ON_FILE }, pdf("second"))));
+      const onDisk = [`${first.id}.bin`, `${second.id}.bin`].sort((a, b) => a.localeCompare(b));
+      // Refused early (no file was ever written for it): the files already on disk stay.
+      gate.quotaMb = 0;
+      await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("early")))));
+      expect((await storedFiles()).sort((a, b) => a.localeCompare(b))).toEqual(onDisk);
+      // Refused under the lock (its file WAS written): only that file is removed.
+      gate.quotaMb = 100;
+      const original = client.$queryRaw;
+      client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join("?").includes("FROM `User`")) gate.quotaMb = 0;
+        return original(strings, ...values);
+      };
+      // The re-check reuses the status read before the transaction (no control-plane call under the locks), so a
+      // quota lowered mid-flight is the next upload's business: this one passes, judged on the status it read.
+      const passed = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("mid-flight"))));
+      client.$queryRaw = original;
+      onDisk.push(`${passed.id}.bin`);
+      onDisk.sort((a, b) => a.localeCompare(b));
+      expect((await storedFiles()).sort((a, b) => a.localeCompare(b))).toEqual(onDisk);
+      // Usage that grows under the lock is what the re-check refuses on.
+      gate.quotaMb = 1;
+      client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join("?").includes("FROM `User`")) addDoc({ userId: "eve", uploadedById: "eve", sizeBytes: MB });
+        return original(strings, ...values);
+      };
+      const e = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("late")))));
+      client.$queryRaw = original;
+      expect(e.code).toBe("HR_STORAGE_FULL");
+      expect((await storedFiles()).sort((a, b) => a.localeCompare(b))).toEqual(onDisk);
+      expect(logged.join("\n")).not.toContain("bytes");
+    });
+  });
 });
 
 describe("listHrDocuments and listHrDocumentQueue", () => {
+  it("expiryState is computed from the SERVER day: none, expired, soon, ok", async () => {
+    const shift = (days: number) => {
+      const t = new Date(`${today()}T00:00:00Z`);
+      t.setUTCDate(t.getUTCDate() + days);
+      return t;
+    };
+    const none = addDoc();
+    const past = addDoc({ expiresOn: shift(-1) });
+    const todayId = addDoc({ expiresOn: shift(0) });
+    const soon = addDoc({ expiresOn: shift(30) });
+    const ok = addDoc({ expiresOn: shift(31) });
+    const list = await run(() => svc.listHrDocuments(EMPLOYEE(), "asha", "self", {}));
+    const state = (id: string) => list.find((d) => d.id === id)!.expiryState;
+    expect([state(none), state(past), state(todayId), state(soon), state(ok)]).toEqual(["none", "expired", "soon", "soon", "ok"]);
+    const days = (id: string) => list.find((d) => d.id === id)!.expiryDaysLeft;
+    expect([days(none), days(past), days(todayId), days(soon), days(ok)]).toEqual([null, -1, 0, 30, 31]);
+  });
+
   it("lists: hr:view without hr:documents:sensitive gets no MEDICAL row (not in items, not in JSON at all: no id, no type name) and a locked PAN row with can.download false", async () => {
     const medical = addDoc({ typeId: T_MEDICAL, rejectReason: null });
     const pan = addDoc({ typeId: T_PAN, status: "REJECTED", rejectReason: "Shows the full number ABCDE1234F", decidedById: "hal", decidedAt: new Date() });

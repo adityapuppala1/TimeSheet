@@ -139,6 +139,7 @@ export function HrDocumentTypes() {
           ))}
         </ul>
       )}
+      <p className="min-w-0 break-words text-sm text-muted-foreground">Retention periods are defaults. Confirm them with your counsel.</p>
       <HrDocumentTypeDialog open={dialog !== null} type={dialog?.type ?? null} onClose={() => setDialog(null)} onCloseFocus={restoreFocus} />
     </div>
   );

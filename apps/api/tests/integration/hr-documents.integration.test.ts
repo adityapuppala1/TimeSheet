@@ -30,6 +30,8 @@
  *     approval shredding the row (dataKeyEnc and sha256 NULL), the sweep unlinking the file, and the
  *     audit clause that hides the engine's purge-request rows (a JSON path on metadata.kind) running as
  *     real SQL: it drops exactly those rows and keeps every other one.
+ *   - 3b D9 (Task 3): the expiry sweep claims a reminder stage with a conditional UPDATE on
+ *     expiryRemindedDays, so two sweeps started at once (two replicas) remind a document once.
  *
  * The decided notice and the engine's notices are mocked (their own unit tests cover them): real ones
  * would send real email.
@@ -49,10 +51,14 @@ import { runInTenant } from "../helpers/tenant-context.js";
 
 const ON = { core: true, documents: true, onboarding: false, offboarding: false, payroll: false };
 
+/** The plan's HR document storage (3b D12): roomy by default; the quota-edge test lowers it. */
+const STORAGE_MB = 10_000;
+const storage = vi.hoisted(() => ({ mb: 10_000 }));
+
 vi.mock("../../src/services/hrms-settings.service.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/hrms-settings.service.js")>();
-  const status = { entitled: ON, enabled: ON, documentStorageMb: 0 };
-  return { ...real, assertHrmsModuleEnabled: vi.fn(async () => status), getHrmsStatus: vi.fn(async () => status) };
+  const status = () => ({ entitled: ON, enabled: ON, documentStorageMb: storage.mb });
+  return { ...real, assertHrmsModuleEnabled: vi.fn(async () => status()), getHrmsStatus: vi.fn(async () => status()) };
 });
 
 vi.mock("../../src/services/virus-scan.service.js", async (importOriginal) => {
@@ -87,6 +93,19 @@ vi.mock("../../src/services/hr-documents/document-notices.js", () => ({
   })
 }));
 
+/** 3b Task 3: the expiry sweep's notices are recorded, never sent (the dev box sends REAL email). */
+const expiryNotices = vi.hoisted(() => [] as Array<{ userId: string; category: string }>);
+vi.mock("../../src/services/notify.service.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/services/notify.service.js")>();
+  return {
+    ...real,
+    dispatchNotification: vi.fn(async (n: { userId: string; category: string }) => {
+      expiryNotices.push({ userId: n.userId, category: n.category });
+    })
+  };
+});
+vi.mock("../../src/services/mail.service.js", () => ({ sendMail: vi.fn(async () => ({ ok: true, status: "SENT" })) }));
+
 /** The maker-checker engine's notices (Task 7's purge goes through the engine). */
 vi.mock("../../src/services/hr-change/notices.js", () => ({
   noticeChangeRequested: vi.fn(async () => undefined),
@@ -96,6 +115,7 @@ vi.mock("../../src/services/hr-change/notices.js", () => ({
 
 const { TENANT_CLIENT_OMIT } = await import("../../src/config/prisma.js");
 const svc = await import("../../src/services/hr-documents/document.service.js");
+const quota = await import("../../src/services/hr-documents/document-quota.js");
 const types = await import("../../src/services/hr-documents/document-type.service.js");
 const { setHrDocumentsDirForTests } = await import("../../src/services/hr-documents/document-store.js");
 const { HR_FILE_MAGIC } = await import("../../src/utils/hr-crypto.js");
@@ -103,6 +123,9 @@ const { HR_FILE_MAGIC } = await import("../../src/utils/hr-crypto.js");
 const purge = await import("../../src/services/hr-documents/document-purge.handler.js");
 const engine = await import("../../src/services/hr-change/hr-change.service.js");
 const { askAiAuditExclusion, hrAuditWhere } = await import("../../src/utils/hr-audit-visibility.js");
+const expiry = await import("../../src/services/hr-documents/document-expiry.js");
+const { todayKeyFor } = await import("../../src/services/attendance-day-status.js");
+const { serverTimezone } = await import("../../src/config/env.js");
 
 const ORG = randomUUID();
 const RUN = Date.now().toString(36);
@@ -114,7 +137,7 @@ let storeDir: string;
 /** entityIds of the audit rows the purge test writes itself (the "other rows" the purge clause must keep). */
 const syntheticAuditIds: string[] = [];
 const ids = { owner: "", hr: "", hrNoSens: "", admin: "" };
-const typeIds = { pan: "", lowerRace: "", raiseRace: "", dupRace: "", decideRace: "" };
+const typeIds = { pan: "", lowerRace: "", raiseRace: "", dupRace: "", decideRace: "", expiry: "" };
 const run = <T>(fn: () => Promise<T>) => runInTenant(tenant, fn, ORG, "hr-documents-integration");
 const employee = (id: string) => ({ id, role: "EMPLOYEE", permissions: [] as string[], ip: "127.0.0.1" });
 const hrNoSens = (id: string) => ({ id, role: "HR", permissions: ["hr:view", "hr:manage"], ip: "127.0.0.1" });
@@ -209,10 +232,12 @@ beforeAll(async () => {
   await addType("raiseRace", { sensitive: false, category: "OTHER" });
   await addType("dupRace", { sensitive: false, category: "OTHER" });
   await addType("decideRace", { sensitive: false, category: "OTHER" });
+  await addType("expiry", { sensitive: false, category: "OTHER" });
 });
 
 afterEach(() => {
   auditHold.armed = null;
+  storage.mb = STORAGE_MB;
 });
 
 afterAll(async () => {
@@ -235,6 +260,41 @@ afterAll(async () => {
 });
 
 describe("HR documents: real database and disk", () => {
+  it("an upload at the quota edge on real MySQL is refused with HR_STORAGE_FULL and leaves no file behind", async () => {
+    const MB = 1024 * 1024;
+    const bytes = pdf("quota-edge");
+    const upload = () => run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "q.pdf", fields: { typeId: typeIds.pan } }));
+    // SUM over the real table (other files' rows included), as the engine computes it.
+    const used = await quota.hrDocumentUsageBytes(tenant);
+    const quotaMb = Math.ceil(used / MB) + 1;
+    // An owner-less filler (as a policy file is) brings usage to ONE byte short of room for this upload.
+    const fillerId = randomUUID();
+    const filler = quotaMb * MB - used - bytes.length + 1;
+    await tenant.hrDocument.create({
+      data: { id: fillerId, userId: null, typeId: typeIds.pan, fileName: "filler-2026-12-14.pdf", mime: "application/pdf", sizeBytes: filler, status: "NOT_REQUIRED", uploadedById: ids.admin }
+    });
+    storage.mb = quotaMb;
+    const dir = path.join(storeDir, ORG);
+    const filesNow = async () => (fs.existsSync(dir) ? (await fsp.readdir(dir)).sort((a, b) => a.localeCompare(b)) : []);
+    try {
+      const before = await filesNow();
+      const rowsBefore = await tenant.hrDocument.count({ where: { userId: ids.owner } });
+      await expect(upload()).rejects.toMatchObject({ statusCode: 409, code: "HR_STORAGE_FULL" });
+      expect(await filesNow()).toEqual(before);
+      expect(await tenant.hrDocument.count({ where: { userId: ids.owner } })).toBe(rowsBefore);
+      // One byte less and it fits exactly: usage then equals the quota.
+      await tenant.hrDocument.update({ where: { id: fillerId }, data: { sizeBytes: filler - 1 } });
+      const view = await upload();
+      expect(view.sizeBytes).toBe(bytes.length);
+      expect(await quota.hrDocumentUsageBytes(tenant)).toBe(quotaMb * MB);
+      expect(await filesNow()).toEqual([...before, `${view.id}.bin`].sort((a, b) => a.localeCompare(b)));
+      // The storage view reads the same numbers.
+      expect(await run(() => quota.getHrDocumentStorage(hrAdmin(ids.admin)))).toEqual({ usedBytes: quotaMb * MB, quotaBytes: quotaMb * MB });
+    } finally {
+      await tenant.hrDocument.delete({ where: { id: fillerId } });
+    }
+  });
+
   it("ciphertext at rest: the file on disk starts with HR_FILE_MAGIC and does not contain TS-PLAINTEXT-MARKER; the row holds no plaintext name", async () => {
     const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("at-rest"), originalName: ORIGINAL_NAME, fields: { typeId: typeIds.pan } }));
     const file = await fsp.readFile(path.join(storeDir, ORG, `${view.id}.bin`));
@@ -520,5 +580,39 @@ describe("HR documents: real database and disk", () => {
     expect(fs.existsSync(file)).toBe(false);
     expect((await tenant.hrDocument.findUniqueOrThrow({ where: { id: view.id }, select: { storageKey: true } })).storageKey).toBeNull();
     expect(await run(() => purge.sweepPurgedHrDocumentFiles())).toBe(0);
+  });
+
+  it("the sweep claims with a conditional update on real MySQL: two runs at once notify once", async () => {
+    // Ten days left in the server zone's "today": the 30-day stage is due.
+    const today = todayKeyFor(new Date(), null, serverTimezone);
+    const expiresOn = new Date(Date.parse(`${today}T00:00:00.000Z`) + 10 * 86_400_000);
+    const id = randomUUID();
+    await tenant.hrDocument.create({
+      data: { id, userId: ids.owner, typeId: typeIds.expiry, fileName: "expiry-2026-12-14.pdf", mime: "application/pdf", sizeBytes: 10, status: "VERIFIED", expiresOn, uploadedById: ids.owner }
+    });
+    // The only document in this test database's reminder window, so each run's count is about this one row.
+    const horizon = new Date(Date.parse(`${today}T00:00:00.000Z`) + 30 * 86_400_000);
+    expect(await tenant.hrDocument.count({ where: { expiresOn: { gte: new Date(`${today}T00:00:00.000Z`), lte: horizon } } })).toBe(1);
+    expiryNotices.length = 0;
+    const [a, b] = await Promise.all([run(() => expiry.runHrDocumentExpiryReminders()), run(() => expiry.runHrDocumentExpiryReminders())]);
+    expect((await tenant.hrDocument.findUniqueOrThrow({ where: { id }, select: { expiryRemindedDays: true } })).expiryRemindedDays).toBe(30);
+    // This document was claimed by exactly one of the two runs, and its owner was told once.
+    expect([a.claimed, b.claimed].sort((x, y) => x - y)).toEqual([0, 1]);
+    expect(expiryNotices.filter((n) => n.userId === ids.owner && n.category === "hr.document_expiring")).toHaveLength(1);
+    // A third run the same day claims it again for nobody.
+    expiryNotices.length = 0;
+    await run(() => expiry.runHrDocumentExpiryReminders());
+    expect(expiryNotices.filter((n) => n.userId === ids.owner)).toEqual([]);
+
+    // The Expiring view's grouped query as real SQL: listed, then gone once a renewed copy is on file.
+    const listed = async () => (await run(() => expiry.listExpiringHrDocuments(hrFull(ids.hr), {}))).items.map((i) => i.id);
+    expect(await listed()).toContain(id);
+    await tenant.hrDocument.create({
+      data: {
+        id: randomUUID(), userId: ids.owner, typeId: typeIds.expiry, fileName: "expiry-renewed-2026-12-14.pdf", mime: "application/pdf", sizeBytes: 10,
+        status: "PENDING", expiresOn: new Date(Date.parse(`${today}T00:00:00.000Z`) + 3650 * 86_400_000), uploadedById: ids.owner
+      }
+    });
+    expect(await listed()).not.toContain(id);
   });
 });

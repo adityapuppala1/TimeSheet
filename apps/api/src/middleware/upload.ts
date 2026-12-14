@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import multer from "multer";
 import type { RequestHandler } from "express";
-import { HR_DOCUMENT_MAX_BYTES } from "@timesheet/shared";
+import { HR_DOCUMENT_MAX_BYTES, HR_POLICY_TEXT_MAX } from "@timesheet/shared";
 import { tenantContext } from "../config/tenant-context.js";
 import { ensureStorageDirectories, stagingDir } from "../config/storage-paths.js";
 import { AppError } from "./error.js";
@@ -182,6 +182,17 @@ export const faceCaptureUpload = multer({
 export const hrDocumentUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 4, fieldSize: 64, parts: 5 }
+});
+
+/**
+ * A policy version (plan 3b D2): the same file rules as hrDocumentUpload, but its one text field is the change note
+ * (up to HR_POLICY_TEXT_MAX characters, so up to 4 bytes each in UTF-8), which the 64-byte document field limit would
+ * refuse. Two fields at most (the note, and room for one unknown field, which the route's strict schema then refuses
+ * with its fixed message), 3 parts in all.
+ */
+export const hrPolicyVersionUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 2, fieldSize: HR_POLICY_TEXT_MAX * 4, parts: 3 }
 });
 
 /** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */

@@ -75,6 +75,20 @@ export type NotificationCategory =
    * `hr.change_decided`; exempt from the audit BCC like every `hr.*` category.
    */
   | "hr.document_decided"
+  /**
+   * HRMS 3b (D9, D10): some HR documents expire soon, from the daily expiry sweep: one notice per
+   * person ("Some of your HR documents expire soon") and one digest per hr:manage holder ("Some HR
+   * documents expire soon"). Fixed copy: never a type, a date or a count. It asks someone to act, so
+   * it shares the leave-requested toggle like `hr.probation_reminder`; exempt from the audit BCC like
+   * every `hr.*` category.
+   */
+  | "hr.document_expiring"
+  /**
+   * HRMS 3b (D16): a new policy or privacy notice version asks the people it applies to to accept it.
+   * In-app ONLY (see the `null` in SETTINGS_FIELD): a company-wide email per version is mass mail,
+   * and the app-wide banner carries the request anyway. Fixed copy that names no policy.
+   */
+  | "hr.policy_published"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -276,6 +290,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   // In-app only here: the subject's email is transactional (D8), outside the toggles and mutes.
   "hr.change_notice": null,
   "hr.document_decided": "emailLeaveDecided",
+  // A request to act (renew a document), like hr.probation_reminder.
+  "hr.document_expiring": "emailLeaveRequested",
+  // In-app only (plan 3b D16): no email leg, so no toggle.
+  "hr.policy_published": null,
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",

@@ -24,6 +24,11 @@ const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
 const MENTIONS_HR_DOCUMENTS = /hrDocument|HrDocument|hr-documents/;
 /** A Prisma delegate read or write of either table, on any client (`prisma.`, `tx.`, `db.`, ...). */
 const READS_HR_DOCUMENT_TABLES = /\.hrDocument(?:Type)?\s*\.\s*[a-zA-Z]+\s*\(/;
+/** Plan 3b D18: the policy library (its module folder and its three tables). Never a bare `hr-policy`: the leave-policy AI
+ *  draft modules (hr-policy-ai-draft*) are unrelated and stay legal. */
+const MENTIONS_HR_POLICY_LIBRARY = /hr-policy-library|HrCompanyPolic|hrCompanyPolic|HrPolicyAcknowledg|hrPolicyAcknowledg/;
+/** A Prisma delegate read or write of a policy library table, on any client. */
+const READS_HR_POLICY_TABLES = /\.(hrCompanyPolicy(?:Version)?|hrPolicyAcknowledgement)\s*\.\s*[a-zA-Z]+\s*\(/;
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -184,9 +189,56 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
     for (const file of drafts) expect(MENTIONS_HR_DOCUMENTS.test(source(file)), rel(file)).toBe(false);
   });
 
-  it("services/hr-documents imports nothing from an ai-* module", () => {
-    const own = ALL.filter((file) => rel(file).startsWith("services/hr-documents/"));
+  it("plan 3b D18: no AI, doc-index, search, analytics, agent-run or capture module mentions the policy library or its tables", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_POLICY_LIBRARY.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_POLICY_LIBRARY.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 3b D18: no guarded module reaches services/hr-policy-library/, or any module that reads the policy tables, through its imports", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(([file]) => rel(file).startsWith("services/hr-policy-library/") || READS_HR_POLICY_TABLES.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 3b D18: the policy patterns catch the library and its tables, and not the leave-policy AI draft", () => {
+    const service = join(SRC, "services/hr-policy-library/policy.service.ts");
+    expect(READS_HR_POLICY_TABLES.test(source(service))).toBe(true);
+    expect(MENTIONS_HR_POLICY_LIBRARY.test(source(service))).toBe(true);
+    expect(resolveImport(join(SRC, "services/x.ts"), "./hr-policy-library/policy.service.js")).toBe(service);
+    for (const read of [
+      "await tx.hrCompanyPolicy.findUnique({ where })",
+      "db.hrCompanyPolicyVersion.create({ data })",
+      "prisma.hrPolicyAcknowledgement .findMany({})",
+      "import { x } from \"./hr-policy-library/acknowledgement.service.js\";"
+    ]) {
+      expect(READS_HR_POLICY_TABLES.test(read) || MENTIONS_HR_POLICY_LIBRARY.test(read), read).toBe(true);
+    }
+    for (const legal of ["services/hr-policy-ai-draft.service.ts", "hr-policy-ai-draft-prompt", "const HR_POLICY_ENTITY = \"x\";"]) {
+      expect(MENTIONS_HR_POLICY_LIBRARY.test(legal) || READS_HR_POLICY_TABLES.test(legal), legal).toBe(false);
+    }
+  });
+
+  it("plan 3b D18: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing under services/hr-policy-library/", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const graph = reachable(drafts);
+    const offenders = [...graph.entries()]
+      .filter(([file]) => rel(file).startsWith("services/hr-policy-library/") || READS_HR_POLICY_TABLES.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+    // The drafts' own text never names the library either (config/prisma.ts, which they reach, names its tables in the omit list on purpose).
+    for (const file of drafts) expect(MENTIONS_HR_POLICY_LIBRARY.test(source(file)), rel(file)).toBe(false);
+  });
+
+  it("services/hr-documents and services/hr-policy-library import nothing from an ai-* module", () => {
+    const own = ALL.filter((file) => rel(file).startsWith("services/hr-documents/") || rel(file).startsWith("services/hr-policy-library/"));
     expect(own.map(rel)).toContain("services/hr-documents/document.service.ts");
+    expect(own.map(rel)).toContain("services/hr-policy-library/policy.service.ts");
     for (const file of own) {
       const imports = [...source(file).matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
       expect(
@@ -203,5 +255,34 @@ describe("Ask AI's email analytics leaves HR notices out (plan 3a D8)", () => {
     const tool = text.slice(text.indexOf('name: "email_analytics"'));
     const groupBy = tool.slice(tool.indexOf("emailLog.groupBy"), tool.indexOf("_count"));
     expect(groupBy).toMatch(/NOT:\s*\{\s*template:\s*\{\s*startsWith:\s*"hr\."\s*\}\s*\}/);
+  });
+
+  it("the email_analytics failure-reason read excludes every hr.* template too (its SMTP text can name the recipient)", () => {
+    const text = source(join(SRC, "services", "ai-chat-admin-tools.ts"));
+    const tool = text.slice(text.indexOf('name: "email_analytics"'), text.indexOf('name: "email_templates"'));
+    const failures = tool.slice(tool.indexOf("emailLog.findMany"), tool.indexOf("select:", tool.indexOf("emailLog.findMany")));
+    expect(failures).toContain('status: "FAILED"');
+    expect(failures).toMatch(/NOT:\s*\{\s*template:\s*\{\s*startsWith:\s*"hr\."\s*\}\s*\}/);
+    // Every emailLog read in the tool carries the exclusion (a new one fails here until it does).
+    const reads = [...tool.matchAll(/emailLog\.(\w+)\(\{([\s\S]*?)(?:_count|select):/g)];
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    for (const [, method, args] of reads) expect(args, method).toMatch(/startsWith:\s*"hr\."/);
+  });
+});
+
+describe("Ask AI's own-notification read leaves hr.* notices out (plan 3b D18)", () => {
+  it("my_notifications reads the bell through one predicate that drops every hr.* category (keeping uncategorised rows), in both its list and its unread count", () => {
+    const text = source(join(SRC, "services", "ai-chat-self-tools.ts"));
+    const tool = text.slice(text.indexOf('name: "my_notifications"'));
+    const visible = tool.slice(tool.indexOf("const visible"), tool.indexOf(";", tool.indexOf("const visible")));
+    expect(visible).toMatch(/shownInBell\(/);
+    expect(visible).toMatch(/NOT_HR_NOTIFICATION/);
+    const pred = text.slice(text.indexOf("const NOT_HR_NOTIFICATION"), text.indexOf(";", text.indexOf("const NOT_HR_NOTIFICATION")));
+    expect(pred).toMatch(/NOT:\s*\{\s*category:\s*\{\s*startsWith:\s*"hr\."\s*\}\s*\}/);
+    expect(pred).toMatch(/category:\s*null/);
+    // Every notification read in the tool goes through `visible` (a new read fails here until it does).
+    const reads = [...tool.matchAll(/notification\.(\w+)\(\{([\s\S]*?)\}\)/g)];
+    expect(reads.map(([, method]) => method).sort()).toEqual(["count", "findMany"]);
+    for (const [, method, args] of reads) expect(args, method).toMatch(/where:\s*(?:unreadOnly\s*\?\s*\{\s*\.\.\.visible|\{\s*\.\.\.visible)/);
   });
 });

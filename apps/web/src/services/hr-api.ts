@@ -3,7 +3,7 @@
  * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
-import type { HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
+import type { HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumentsView, HrMyPoliciesView, HrMyPolicyItem, HrPolicyAdminView, HrPolicyDetailView, HrPolicyInput, HrPolicyPeoplePage, HrPolicyScopeOptions, HrPolicyVersionView, HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
 import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
@@ -228,5 +228,47 @@ export const hrDocumentsApi = {
   remove: async (id: string): Promise<void> => {
     await api.delete(`/hr/documents/${encodeURIComponent(id)}`);
   },
-  requestPurge: async (id: string, reason: string) => (await api.post<HrChangeRequestView>(`/hr/documents/${encodeURIComponent(id)}/purge`, { reason })).data
+  requestPurge: async (id: string, reason: string) => (await api.post<HrChangeRequestView>(`/hr/documents/${encodeURIComponent(id)}/purge`, { reason })).data,
+  storage: async () => (await api.get<HrDocumentStorageView>("/hr/documents/storage")).data,
+  expiring: async (within: HrDocumentExpiringWithin) => (await api.get<HrExpiringDocumentsView>("/hr/documents/expiring", { params: { within } })).data
+};
+
+/** React Query keys for policies. */
+export const hrMyPoliciesKey = ["hr", "policies", "me"] as const;
+export const hrPersonPoliciesKey = (userId: string) => ["hr", "policies", "person", userId] as const;
+export const hrPoliciesKey = (includeArchived: boolean) => ["hr", "policies", "list", includeArchived] as const;
+export const hrPolicyKey = (policyId: string) => ["hr", "policies", "detail", policyId] as const;
+export const hrPolicyPeopleKey = (policyId: string, status: "pending" | "acknowledged") => ["hr", "policies", "people", policyId, status] as const;
+export const hrPrivacyNoticeKey = ["hr", "privacy-notice"] as const;
+export const hrDocumentStorageKey = ["hr", "document-storage"] as const;
+export const hrExpiringDocumentsKey = (within: HrDocumentExpiringWithin) => ["hr", "documents-expiring", within] as const;
+
+const policyBase = (policyId: string) => `/hr/policies/${encodeURIComponent(policyId)}`;
+
+/** HR policies. Metadata and text only in caches; `download` is plain async straight to saveBlob (3a D17). */
+export const hrPoliciesApi = {
+  mine: async () => (await api.get<HrMyPoliciesView>("/hr/profile/me/policies")).data,
+  person: async (userId: string) => (await api.get<HrMyPolicyItem[]>(`/hr/people/${encodeURIComponent(userId)}/policies`)).data,
+  accept: async (policyId: string, versionId: string) => (await api.post<HrMyPolicyItem>(`${policyBase(policyId)}/acknowledge`, { versionId })).data,
+  download: async (policyId: string, version: Pick<HrPolicyVersionView, "id" | "file">): Promise<void> => {
+    const res = await api.get<Blob>(`${policyBase(policyId)}/versions/${encodeURIComponent(version.id)}/download`, { responseType: "blob" });
+    saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? version.file?.fileName ?? "policy");
+  },
+  list: async (includeArchived = false) => (await api.get<HrPolicyAdminView[]>("/hr/policies", { params: { includeArchived } })).data,
+  get: async (policyId: string) => (await api.get<HrPolicyDetailView>(policyBase(policyId))).data,
+  create: async (body: HrPolicyInput) => (await api.post<HrPolicyAdminView>("/hr/policies", body)).data,
+  update: async (policyId: string, body: HrPolicyInput) => (await api.patch<HrPolicyAdminView>(policyBase(policyId), body)).data,
+  setArchived: async (policyId: string, archived: boolean) => (await api.post<HrPolicyAdminView>(`${policyBase(policyId)}/archive`, { archived })).data,
+  publishVersion: async (policyId: string, file: File, changeNote: string) => {
+    const body = new FormData();
+    if (changeNote.trim()) body.append("changeNote", changeNote.trim());
+    const dot = file.name.lastIndexOf(".");
+    body.append("file", file, `policy${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
+    return (await api.post<HrPolicyDetailView>(`${policyBase(policyId)}/versions`, body, { headers: { "Content-Type": "multipart/form-data" } })).data;
+  },
+  people: async (policyId: string, status: "pending" | "acknowledged", cursor?: string) =>
+    (await api.get<HrPolicyPeoplePage>(`${policyBase(policyId)}/people`, { params: cursor ? { status, cursor } : { status } })).data,
+  scopeOptions: async () => (await api.get<HrPolicyScopeOptions>("/hr/policies/scope-options")).data,
+  privacyNotice: async () => (await api.get<{ notice: HrPolicyDetailView | null; starter: string }>("/hr/privacy-notice")).data,
+  publishPrivacyNotice: async (body: string, changeNote: string | null) => (await api.post<HrPolicyDetailView>("/hr/privacy-notice/versions", { body, changeNote })).data
 };

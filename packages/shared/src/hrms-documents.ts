@@ -198,6 +198,10 @@ export interface HrDocumentView {
   mime: HrDocumentMime;
   sizeBytes: number;
   expiresOn: string | null;
+  /** Computed by the SERVER from its own zone's day (never the browser clock), so the badge and the reminder sweep agree. */
+  expiryState: HrDocumentExpiryState;
+  /** Whole days from the server's today to `expiresOn` (negative once expired); null without a date. */
+  expiryDaysLeft: number | null;
   uploadedAt: string;
   uploadedBy: HrPersonRef | null;
   decidedAt: string | null;
@@ -218,4 +222,121 @@ export interface HrDocumentQueueItem extends HrDocumentView {
 export interface HrDocumentQueuePage {
   items: HrDocumentQueueItem[];
   nextCursor: string | null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// HRMS phase 3b: expiry, superseded copies, retention and the storage quota (spec 3.5, 3.10, 7;
+// plan 3b D9, D11-D14). Pure rules over YYYY-MM-DD strings with UTC arithmetic: the web badges,
+// the Expiring view and the daily reminder sweep all read these, so "expiring soon" means one thing.
+// ---------------------------------------------------------------------------------------------
+
+/** "Expires soon" is this many days or fewer (badges and the default Expiring window). */
+export const HR_DOCUMENT_EXPIRY_SOON_DAYS = 30;
+/** The reminder stages, in days before `expiresOn` (D9). */
+export const HR_DOCUMENT_EXPIRY_STAGES = [30, 7] as const;
+/** D13: what a person may upload to their own record (not purged, deleted ones included). HR uploads never count. */
+export const HR_DOCUMENT_SELF_UPLOAD_CAP_MB = 200;
+
+export type HrDocumentExpiryState = "none" | "ok" | "soon" | "expired";
+
+const MS_PER_DAY = 86_400_000;
+const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Milliseconds of a YYYY-MM-DD at UTC midnight. Throws a fixed message on anything else (never the
+ *  input), an impossible day such as 2026-02-30 included: Date.UTC would roll it over to 2 March. */
+function utcDay(day: string): number {
+  const match = DAY_PATTERN.exec(day);
+  if (!match) throw new RangeError("Not a calendar day.");
+  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== day) throw new RangeError("Not a calendar day.");
+  return ms;
+}
+
+/** Whole days from `today` to `day` (both YYYY-MM-DD, UTC arithmetic). */
+export function hrDaysUntil(day: string, today: string): number {
+  return Math.round((utcDay(day) - utcDay(today)) / MS_PER_DAY);
+}
+
+/** none: no date; expired: day < today; soon: 0..HR_DOCUMENT_EXPIRY_SOON_DAYS days left; else ok. */
+export function hrDocumentExpiryState(expiresOn: string | null, today: string): HrDocumentExpiryState {
+  if (expiresOn === null) return "none";
+  const daysLeft = hrDaysUntil(expiresOn, today);
+  if (daysLeft < 0) return "expired";
+  return daysLeft <= HR_DOCUMENT_EXPIRY_SOON_DAYS ? "soon" : "ok";
+}
+
+export type HrDocumentExpiryStage = (typeof HR_DOCUMENT_EXPIRY_STAGES)[number];
+
+/**
+ * D9: the reminder stage to send now, or null. `remindedDays` is the smallest stage already sent.
+ * The stage a document is in is the smallest of HR_DOCUMENT_EXPIRY_STAGES that `daysLeft` is within
+ * (with [30, 7]: within 7 days -> 7, within 30 -> 30); it is due unless that stage or a smaller one was
+ * already sent. Expired (daysLeft < 0) -> null. A document already inside 7 days gets only the 7-day
+ * reminder, and a missed day still sends the stage the document is now in.
+ */
+export function expiryReminderDue(daysLeft: number, remindedDays: number | null): HrDocumentExpiryStage | null {
+  if (daysLeft < 0) return null;
+  let stage: HrDocumentExpiryStage | null = null;
+  for (const candidate of HR_DOCUMENT_EXPIRY_STAGES) {
+    if (daysLeft <= candidate && (stage === null || candidate < stage)) stage = candidate;
+  }
+  if (stage === null) return null;
+  return remindedDays === null || remindedDays > stage ? stage : null;
+}
+
+/**
+ * D9: ids of the documents another one of the same userId + typeId outdates (a strictly later
+ * expiresOn): a renewed passport silences the old one. Undated documents neither outdate nor are
+ * outdated, and equal dates leave both. The caller passes on-file rows only.
+ */
+export function supersededHrDocumentIds(docs: readonly { id: string; userId: string; typeId: string; expiresOn: string | null }[]): Set<string> {
+  const key = (d: { userId: string; typeId: string }) => `${d.userId}\u0000${d.typeId}`;
+  const latest = new Map<string, string>();
+  for (const doc of docs) {
+    if (doc.expiresOn === null) continue;
+    const current = latest.get(key(doc));
+    if (current === undefined || doc.expiresOn > current) latest.set(key(doc), doc.expiresOn);
+  }
+  const superseded = new Set<string>();
+  for (const doc of docs) {
+    if (doc.expiresOn === null) continue;
+    const newest = latest.get(key(doc));
+    if (newest !== undefined && doc.expiresOn < newest) superseded.add(doc.id);
+  }
+  return superseded;
+}
+
+/**
+ * D14: the day a record may be deleted, `years` after `exitDay`. A 29 February that does not exist in
+ * the target year becomes 1 March, so nothing is ever kept for less than the full years. `years` is a
+ * whole number from 0 to the document types' retention maximum (50); anything else throws a fixed
+ * message. Phase 6 consumes it; 3b computes no date per person.
+ */
+export function hrRetentionUntil(exitDay: string, years: number): string {
+  if (!Number.isInteger(years) || years < 0 || years > RETENTION_MAX) throw new RangeError(`Not a whole number of years from 0 to ${RETENTION_MAX}.`);
+  const start = new Date(utcDay(exitDay));
+  // Date.UTC rolls a 29 February of a common year over to 1 March: the round-up D14 wants.
+  const until = new Date(Date.UTC(start.getUTCFullYear() + years, start.getUTCMonth(), start.getUTCDate()));
+  return until.toISOString().slice(0, 10);
+}
+
+/** D12: the workspace's HR document storage (bytes of every document not purged, policy files included). */
+export interface HrDocumentStorageView {
+  usedBytes: number;
+  quotaBytes: number;
+}
+
+export type HrDocumentExpiringWithin = 30 | 60 | 90;
+
+export interface HrExpiringDocumentItem extends HrDocumentQueueItem {
+  expiryState: "soon" | "expired";
+  daysLeft: number;
+}
+
+/** D11: on-file, non-superseded documents of active people expiring within the window (expired included). */
+export interface HrExpiringDocumentsView {
+  within: HrDocumentExpiringWithin;
+  items: HrExpiringDocumentItem[];
+  /** More than 500 rows matched; the list is not paged (D11). */
+  truncated: boolean;
 }

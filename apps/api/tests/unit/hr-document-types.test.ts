@@ -438,12 +438,32 @@ describe("setHrDocumentTypeArchived and lockHrDocumentTypeForUpload", () => {
     expect(world.auditLog).toHaveLength(before + 1);
     const row = world.auditLog.at(-1)!;
     expect(row).toMatchObject({ action: "hr.document_type_updated", entity: "HrDocumentType", entityId: "t-medical", actorId: "hana" });
-    expect(row.metadata).toEqual({ typeId: "t-medical", fields: ["description", "name", "retentionYearsAfterExit"] });
+    // 3b D14: a retention period is a compliance decision with no PII in it, so its values are audited too.
+    expect(row.metadata).toEqual({ typeId: "t-medical", fields: ["description", "name", "retentionYearsAfterExit"], retention: { from: 8, to: 10 } });
     const text = JSON.stringify(world.auditLog);
     for (const leaked of ["secret diagnosis", "Invented detail", "MEDICAL", "Test medical certificate"]) expect(text).not.toContain(leaked);
 
     // Nothing changed: no write, no audit row.
     await run(() => svc.updateHrDocumentType(HR_ADMIN(), "t-medical", inputOf("t-medical")));
     expect(world.auditLog).toHaveLength(before + 1);
+  });
+
+  it("a retention change audits retention { from, to }; other changes keep field names only", async () => {
+    const before = world.auditLog.length;
+    await run(() => svc.updateHrDocumentType(HR_ADMIN(), "t-degree", inputOf("t-degree", { retentionYearsAfterExit: 3 })));
+    // Another edit that leaves the retention alone: field names only, no retention key at all.
+    await run(() => svc.updateHrDocumentType(HR_ADMIN(), "t-degree", inputOf("t-degree", { description: "Invented note", uploadNotice: "Invented notice" })));
+    // Back to the default, together with a name change.
+    await run(() => svc.updateHrDocumentType(HR_ADMIN(), "t-degree", inputOf("t-degree", { name: "Test degree renamed", retentionYearsAfterExit: 8 })));
+    const rows = world.auditLog.slice(before);
+    expect(rows.map((r) => r.action)).toEqual(["hr.document_type_updated", "hr.document_type_updated", "hr.document_type_updated"]);
+    expect(rows.map((r) => r.metadata)).toEqual([
+      { typeId: "t-degree", fields: ["retentionYearsAfterExit"], retention: { from: 8, to: 3 } },
+      { typeId: "t-degree", fields: ["description", "uploadNotice"] },
+      { typeId: "t-degree", fields: ["name", "retentionYearsAfterExit"], retention: { from: 3, to: 8 } }
+    ]);
+    const text = JSON.stringify(rows);
+    for (const leaked of ["Invented note", "Invented notice", "Test degree renamed"]) expect(text).not.toContain(leaked);
+    expect(world.hrDocumentType.find((t) => t.id === "t-degree")!.retentionYearsAfterExit).toBe(8);
   });
 });

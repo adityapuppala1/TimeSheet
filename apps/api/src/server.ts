@@ -36,6 +36,7 @@ import { startVerificationSweepWorker } from "./workers/verification-sweep.worke
 import { startFaceRetentionWorker } from "./workers/face-retention.worker.js";
 import { startLeaveAccrualWorker } from "./workers/leave-accrual.worker.js";
 import { startHrChangeExpiryWorker } from "./workers/hr-change-expiry.worker.js";
+import { startHrDocumentExpiryWorker } from "./workers/hr-document-expiry.worker.js";
 import { startWebhookRetryWorker } from "./workers/webhook-retry.worker.js";
 import { startBugPatternDigestWorker } from "./workers/bug-pattern-digest.worker.js";
 import { startAIEvalWorker } from "./workers/ai-eval.worker.js";
@@ -253,6 +254,7 @@ server.on("listening", async () => {
   startFaceRetentionWorker();
   startLeaveAccrualWorker();
   startHrChangeExpiryWorker();
+  startHrDocumentExpiryWorker();
   startIdentityWeeklyDigestWorker();
   startWebhookRetryWorker();
   startBugPatternDigestWorker();

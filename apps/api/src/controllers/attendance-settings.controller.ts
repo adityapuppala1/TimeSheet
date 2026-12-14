@@ -28,7 +28,7 @@ import {
 } from "../services/attendance-settings.service.js";
 import { shiftAssignmentBody, shiftBody } from "../services/attendance-shift.service.js";
 import { scopeColumns } from "../utils/scope-columns.js";
-import { assertKnownScopeSites, removeSiteFromScopes } from "../services/policy-scope-sites.service.js";
+import { assertKnownScopeSites, deleteSiteAndScopes } from "../services/policy-scope-sites.service.js";
 import { publicSite, siteBody } from "../services/attendance-site.service.js";
 import { saveAttendanceSettings } from "../services/settings-save.service.js";
 
@@ -351,13 +351,11 @@ attendanceSettingsRouter.delete("/sites/:id", validate(z.object({ params: idPara
   if (settings.requireSite !== "OFF" && (await prisma.attendanceSite.count({ where: { enabled: true, id: { not: id } } })) === 0) {
     throw new AppError(409, "This is the last work site and a site is required. Turn the site rule off first.", { code: "SITE_RULE_NEEDS_SITE" });
   }
-  // 7.0.0: the site's id leaves every leave type / calendar scope in the same transaction.
-  const result = await prisma.$transaction(async (tx) => {
-    const deleted = await tx.attendanceSite.deleteMany({ where: { id } });
-    if (deleted.count > 0) await removeSiteFromScopes(id, tx);
-    return deleted;
-  });
-  if (result.count === 0) throw new AppError(404, "Site not found");
+  // 7.0.0: the site's id leaves every leave type / calendar scope in the same transaction. HRMS 3b: and every company
+  // policy scope; a policy left with no site is archived, never widened to everyone (audited with this admin as actor).
+  // 3b D15: the policy rows are locked BEFORE the site delete (whose User.siteId SET NULL locks User rows).
+  const deletedCount = await prisma.$transaction((tx) => deleteSiteAndScopes(id, tx, req.user!.id));
+  if (deletedCount === 0) throw new AppError(404, "Site not found");
   await audit(req.user!.id, "attendance.site_deleted", "AttendanceSite", id);
   res.status(204).end();
 });

@@ -155,6 +155,8 @@ async function evictLeastRecentlyUsed() {
  *     an HR change request's matchIdx (plan 2 D10), the blind index of the requested bank account.
  *   - HRMS phase 3a: an HR document's wrapped data key, its plaintext sha256 and its storage path
  *     (plan 3a D2, D14). Only services/hr-documents/, which names them, reads them; no view serves them.
+ *   - HRMS phase 3b: a policy acceptance's IP address (plan 3b D7). Evidence for the database and the
+ *     audit trail, served by no route. Policy files reuse HrDocument.dataKeyEnc: no new sealed column.
  */
 export const TENANT_CLIENT_OMIT = {
   user: { dateOfBirth: true, gender: true },
@@ -171,7 +173,8 @@ export const TENANT_CLIENT_OMIT = {
     accountHolderName: true,
     previousWorkEmail: true
   },
-  hrDocument: { dataKeyEnc: true, sha256: true, storageKey: true }
+  hrDocument: { dataKeyEnc: true, sha256: true, storageKey: true },
+  hrPolicyAcknowledgement: { ipAddress: true }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**

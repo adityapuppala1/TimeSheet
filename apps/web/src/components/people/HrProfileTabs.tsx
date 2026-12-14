@@ -7,7 +7,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   HR_EMERGENCY_CONTACTS_MAX,
   hrBloodGroups,
@@ -31,6 +31,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { toast } from "../ui/toaster";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { HrDocumentsTab } from "./HrDocumentsTab";
+import { HrPoliciesTab } from "./HrPoliciesTab";
 import { HrProfileChangeDialog } from "./HrProfileChangeDialog";
 import { HrSensitiveFieldRow } from "./HrSensitiveFieldRow";
 
@@ -115,8 +116,17 @@ const stripRid = ({ rid: _rid, ...c }: ContactRow): HrEmergencyContact => c;
 
 export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProps>) {
   const qc = useQueryClient();
-  const documentsEntitled = useHrmsStatus()?.entitled.documents === true;
-  const [tab, setTab] = useState<string>("personal");
+  const hrStatus = useHrmsStatus();
+  const documentsEntitled = hrStatus?.entitled.documents === true;
+  const policiesEntitled = hrStatus?.entitled.core === true;
+  const [params] = useSearchParams();
+  const visibleTabs = HR_PROFILE_TABS.filter((t) => (t.id !== "documents" || documentsEntitled) && (t.id !== "policies" || policiesEntitled));
+  const wanted = params.get("tab");
+  // ?tab= opens a tab only while that tab is shown (the entitlement may load a moment later).
+  const [picked, setTab] = useState<string | null>(null);
+  // A new ?tab= (the banner's Open link while already on this page) wins over an earlier click.
+  useEffect(() => setTab(null), [wanted]);
+  const tab = picked ?? (visibleTabs.some((t) => t.id === wanted) ? wanted! : "personal");
   const [requestField, setRequestField] = useState<HrProfileSensitiveField | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -243,7 +253,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
         className="min-w-0"
       >
         <TabsList className="w-full justify-start">
-          {HR_PROFILE_TABS.filter((t) => t.id !== "documents" || documentsEntitled).map((t) => (
+          {visibleTabs.map((t) => (
             <TabsTrigger key={t.id} value={t.id} className="min-h-[44px]">
               {t.label}
             </TabsTrigger>
@@ -334,6 +344,12 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
         {documentsEntitled && (
           <TabsContent value="documents" className="min-w-0">
             <HrDocumentsTab key={userId} userId={userId} mode={mode} />
+          </TabsContent>
+        )}
+
+        {policiesEntitled && (
+          <TabsContent value="policies" className="min-w-0">
+            <HrPoliciesTab key={userId} userId={userId} mode={mode} />
           </TabsContent>
         )}
       </Tabs>

@@ -15,7 +15,7 @@
  *
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
  * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
- * which also ANDs in `askAiAuditExclusion()` (no HR document rows for any caller, D8).
+ * which also ANDs in `askAiAuditExclusion()` (no HR document or policy library rows for any caller, 3a D8, 3b D18).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
  */
@@ -61,19 +61,30 @@ function documentPurgeChangeRows(): Prisma.AuditLogWhereInput {
 }
 
 /**
- * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8: no HR
- * document reaches any AI feature, whoever asks): no `hr.document_*` action (the type actions
- * included), no row written against an `HrDocument` or `HrDocumentType` entity, and no maker-checker
- * row about a DOCUMENT_PURGE request (plan 3a Task 7). Unlike
- * `hrAuditWhere` it ignores the caller's keys: a holder of every key still gets no document rows from
- * the chat, and reads them on the Audit log page instead. A fresh object on every call.
+ * Plan 3b D18: the policy library's audit rows. Every one is written against the `HrCompanyPolicy` entity
+ * (hr-policy-library/*: hr.policy_* and hr.privacy_notice_*); an acceptance row carries the person's IP in
+ * the audit IP column, and says who accepted which policy when. The version and acknowledgement table
+ * names are listed too, so a future row written against them is already out (fails closed).
+ */
+export const HR_POLICY_AUDIT_PREFIXES: readonly string[] = ["hr.policy_", "hr.privacy_notice_"];
+export const HR_POLICY_AUDIT_ENTITIES: readonly string[] = ["HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement"];
+
+/**
+ * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8 and plan
+ * 3b D18: no HR document, policy acceptance or policy library row reaches any AI feature, whoever asks):
+ * no `hr.document_*` action (the type actions included), no `hr.policy_*` or `hr.privacy_notice_*`
+ * action, no row written against an `HrDocument`, `HrDocumentType` or policy library entity, and no
+ * maker-checker row about a DOCUMENT_PURGE request (plan 3a Task 7). Unlike `hrAuditWhere` it ignores
+ * the caller's keys: a holder of every key still gets none of these rows from the chat, and reads them
+ * on the Audit log page instead. A fresh object on every call.
  */
 export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
   return {
     NOT: {
       OR: [
         { action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } },
-        { entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY] } },
+        ...HR_POLICY_AUDIT_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } })),
+        { entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY, ...HR_POLICY_AUDIT_ENTITIES] } },
         documentPurgeChangeRows()
       ]
     }

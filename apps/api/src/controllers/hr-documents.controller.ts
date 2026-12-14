@@ -9,6 +9,8 @@
  *     PATCH  /types/:typeId                   hr:config            updateHrDocumentType
  *     POST   /types/:typeId/archive           hr:config            setHrDocumentTypeArchived
  *     GET    /queue?cursor=&take=             hr:view              listHrDocumentQueue
+ *     GET    /storage                         hr:view              getHrDocumentStorage (plan 3b D12)
+ *     GET    /expiring?within=30|60|90        hr:view              listExpiringHrDocuments (plan 3b D11)
  *     HEAD   /:documentId/download            405, Allow: GET (never the GET handler)
  *     GET    /:documentId/download            signed in, download limiter   downloadHrDocument
  *     POST   /:documentId/verify              hr:manage            verifyHrDocument
@@ -63,6 +65,9 @@
  *     hrRouteErrors("hr-documents") (escaped lock contention is 409 HR_REQUEST_BUSY; anything else a generic
  *     500 HR_INTERNAL logged by code only).
  *   - D8: nothing AI, search or analytics imports this file (hr-documents-ai-boundary.test.ts).
+ *   - Plan 3b: hr-policy-library.controller.ts reuses the gate-free pieces exported here (the upload chain with its own parser,
+ *     runHrUpload, the D13 download response, the HEAD refusal, no-store and the validation tail), so a policy file is uploaded
+ *     and served exactly as a document is.
  */
 import { Router, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from "express";
 import multer from "multer";
@@ -90,7 +95,9 @@ import {
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { hrDocumentUpload, preserveTenantContext } from "../middleware/upload.js";
 import type { HrActor } from "../services/hr-change/registry.js";
+import { listExpiringHrDocuments } from "../services/hr-documents/document-expiry.js";
 import { requestHrDocumentPurge } from "../services/hr-documents/document-purge.handler.js";
+import { getHrDocumentStorage } from "../services/hr-documents/document-quota.js";
 import {
   createHrDocumentType,
   listHrDocumentTypes,
@@ -105,6 +112,7 @@ import {
   rejectHrDocument,
   uploadHrDocument,
   verifyHrDocument,
+  type HrDocumentUpload,
   type HrDocumentVia
 } from "../services/hr-documents/document.service.js";
 import { assertHrmsModuleEnabled } from "../services/hrms-settings.service.js";
@@ -150,10 +158,12 @@ const queueQuery = hrStrictObject({
  * Request helpers
  * ------------------------------------------------------------------ */
 
-function actorOf(req: Request): HrActor {
+/** The service actor: the signed-in user's id, role and resolved keys, and req.ip. Shared with hr-policy-library.controller.ts. */
+export function hrActorOf(req: Request): HrActor {
   const user = req.user!;
   return { id: user.id, role: user.role, permissions: user.permissions ?? [], ip: req.ip };
 }
+const actorOf = hrActorOf;
 
 /** The route ids, already checked to look like a UUID by the param handlers below. */
 const documentIdOf = (req: Request) => String(req.params.documentId);
@@ -165,36 +175,42 @@ function bodyOf(req: Request): unknown {
   return req.body ?? {};
 }
 
-const noStore: RequestHandler = (_req, res, next) => {
+export const hrNoStore: RequestHandler = (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Pragma", "no-cache");
   next();
 };
+const noStore = hrNoStore;
 
 /** Defence in depth: hrmsRouter runs requireAuth first, but these routers must never answer without a user. */
-const signedIn: RequestHandler = (req, _res, next) => {
+export const hrSignedIn: RequestHandler = (req, _res, next) => {
   next(req.user ? undefined : new AppError(401, "Authentication required"));
 };
+const signedIn = hrSignedIn;
 
 /* ------------------------------------------------------------------ *
  * Errors
  * ------------------------------------------------------------------ */
 
 /** One fixed 422 for every validation failure: the first issue's (fixed) message, never the issue list or a path. */
-function invalid(error: ZodError): AppError {
+function invalid(error: ZodError, code: string): AppError {
   const issue = error.issues[0];
   let message = issue?.message || INVALID_FALLBACK;
   // Whatever schema raised it, an unknown key never answers with zod's own text (which quotes the key).
   if (issue?.code === "unrecognized_keys") message = HR_UNKNOWN_KEY_MESSAGE;
-  return new AppError(422, message, { code: "HR_DOCUMENT_INVALID" });
+  return new AppError(422, message, { code });
 }
 
-/** Before hrRouteErrors: validation failures become the fixed 422, and the busy 503 carries its Retry-After. */
-const documentErrors: ErrorRequestHandler = (error, _req, res, next) => {
-  if (error instanceof ZodError) return next(invalid(error));
-  if (error instanceof AppError && error.code === HR_DOCUMENT_BUSY_CODE) res.setHeader("Retry-After", String(HR_DOCUMENT_BUSY_RETRY_SECONDS));
-  next(error);
-};
+/** Before hrRouteErrors: validation failures become the fixed 422 under `code`, and the busy 503 carries its Retry-After.
+ *  Shared with hr-policy-library.controller.ts (code HR_POLICY_INVALID). */
+export function hrFormErrors(code: string): ErrorRequestHandler {
+  return (error, _req, res, next) => {
+    if (error instanceof ZodError) return next(invalid(error, code));
+    if (error instanceof AppError && error.code === HR_DOCUMENT_BUSY_CODE) res.setHeader("Retry-After", String(HR_DOCUMENT_BUSY_RETRY_SECONDS));
+    next(error);
+  };
+}
+const documentErrors = hrFormErrors("HR_DOCUMENT_INVALID");
 
 /* ------------------------------------------------------------------ *
  * Upload
@@ -226,39 +242,45 @@ const requireDocumentsModule: RequestHandler = async (_req, _res, next) => {
   next();
 };
 
-/** hrDocumentUpload.single("file"), its errors mapped BEFORE preserveTenantContext sees them, the tenant store kept. */
-const parseUploadForm = preserveTenantContext((req, res, next) => {
-  hrDocumentUpload.single("file")(req, res, (error?: unknown) => next(error === undefined ? undefined : uploadFormError(error)));
-});
-
-/** After the route's gate: the limiter, multipart only, the declared length, the module, admission, and only then the parse. */
-const uploadChain: RequestHandler[] = [
-  hrDocumentUploadRateLimit,
-  requireMultipart,
-  refuseDeclaredOversize,
-  requireDocumentsModule,
-  hrDocumentUploadAdmission,
-  parseUploadForm
-];
+/** After the route's gate: the limiter, multipart only, the declared length, the documents module, admission, and only then
+ *  `parser`.single("file"), its errors mapped BEFORE preserveTenantContext sees them, the tenant store kept. Shared with the
+ *  policy version upload (hr-policy-library.controller.ts), which passes its own parser (a longer text field). */
+export function hrUploadChain(parser: multer.Multer): RequestHandler[] {
+  const parseUploadForm = preserveTenantContext((req, res, next) => {
+    parser.single("file")(req, res, (error?: unknown) => next(error === undefined ? undefined : uploadFormError(error)));
+  });
+  return [hrDocumentUploadRateLimit, requireMultipart, refuseDeclaredOversize, requireDocumentsModule, hrDocumentUploadAdmission, parseUploadForm];
+}
+const uploadChain = hrUploadChain(hrDocumentUpload);
 
 /** The client hung up (while the upload waited for a slot, say): nobody is left to answer. */
 const clientGone = (req: Request, res: Response) => req.socket.destroyed || res.destroyed;
 
-async function handleUpload(req: Request, res: Response, subjectUserId: string, via: HrDocumentVia): Promise<void> {
+/** After hrUploadChain: no file is 422 HR_DOCUMENT_NO_FILE; the multipart fields go through `parseFields` (strict); `run` gets the
+ *  upload inside a running slot (skipped when the client hung up while it waited) and its view is the answer. Shared with the policy
+ *  version upload. */
+export async function runHrUpload<T>(req: Request, res: Response, parseFields: (raw: unknown) => unknown, run: (upload: HrDocumentUpload) => Promise<T>): Promise<void> {
   const file = req.file;
   try {
     if (!file) throw noFile();
     // multer's field object has no prototype; a plain copy for the strict parse.
-    const fields = hrDocumentUploadFieldsSchema.parse({ ...(req.body as Record<string, unknown> | undefined) });
-    const view = await hrDocumentUploadSlot(res, async () =>
-      clientGone(req, res) ? null : uploadHrDocument(actorOf(req), subjectUserId, via, { buffer: file.buffer, originalName: file.originalname, fields })
-    );
+    const fields = parseFields({ ...(req.body as Record<string, unknown> | undefined) });
+    const view = await hrDocumentUploadSlot(res, async () => (clientGone(req, res) ? null : run({ buffer: file.buffer, originalName: file.originalname, fields })));
     if (view) res.json(view);
   } finally {
     // Best effort: this buffer is zeroed once the service has encrypted and written it, or refused it. multer's
     // chunk buffers and any partial copies made on the way are left to the garbage collector.
     file?.buffer.fill(0);
   }
+}
+
+async function handleUpload(req: Request, res: Response, subjectUserId: string, via: HrDocumentVia): Promise<void> {
+  await runHrUpload(
+    req,
+    res,
+    (raw) => hrDocumentUploadFieldsSchema.parse(raw),
+    (upload) => uploadHrDocument(actorOf(req), subjectUserId, via, upload)
+  );
 }
 
 /* ------------------------------------------------------------------ *
@@ -272,7 +294,8 @@ function attachmentDisposition(fileName: string): string {
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
-function sendHrDocument(res: Response, bytes: Buffer, mime: string, fileName: string): void {
+/** The D13 download response. Shared with the policy version download (hr-policy-library.controller.ts). */
+export function sendHrDocument(res: Response, bytes: Buffer, mime: string, fileName: string): void {
   let wiped = false;
   const wipe = () => {
     if (wiped) return;
@@ -334,11 +357,24 @@ hrDocumentsRouter.get("/queue", requireHrAccess(permissions.HR_VIEW), async (req
   res.json(await listHrDocumentQueue(actorOf(req), query));
 });
 
-// Express answers HEAD with the GET handler, which would decrypt, audit and spend the allowance for headers.
-hrDocumentsRouter.head("/:documentId/download", (_req, res) => {
+// Plan 3b D12: the workspace's storage meter. Declared before the /:documentId routes.
+hrDocumentsRouter.get("/storage", requireHrAccess(permissions.HR_VIEW), async (req, res) => {
+  noQuery.parse(req.query);
+  res.json(await getHrDocumentStorage(actorOf(req)));
+});
+
+// Plan 3b D11: the Expiring view (the service parses ?within= strictly). Declared before the /:documentId routes.
+hrDocumentsRouter.get("/expiring", requireHrAccess(permissions.HR_VIEW), async (req, res) => {
+  res.json(await listExpiringHrDocuments(actorOf(req), req.query));
+});
+
+/** Express answers HEAD with the GET handler, which would decrypt, audit and spend the allowance for headers. Shared with the
+ *  policy version download. */
+export const hrRefuseHead: RequestHandler = (_req, res) => {
   res.setHeader("Allow", "GET");
   res.status(405).end();
-});
+};
+hrDocumentsRouter.head("/:documentId/download", hrRefuseHead);
 
 hrDocumentsRouter.get("/:documentId/download", hrDocumentDownloadRateLimit, async (req, res) => {
   noQuery.parse(req.query);

@@ -51,6 +51,10 @@
  *   - D15: the id is generated, then the file is written, then the row is inserted. If the transaction
  *     fails the file is removed (best effort, logged by id and error code); a file that survives is
  *     unreadable by construction (its data key was never stored).
+ *   - 3b D12/D13: the quota and the self-upload cap (document-quota.ts#assertHrStorageRoom) are checked before the
+ *     file is written and again under the subject's lock, as a plain read. Accepted residual: uploads for DIFFERENT
+ *     people lock different User rows, so concurrent ones may overshoot the quota by their combined size (each at
+ *     most 10 MB, rate-limited); a workspace-wide lock would serialise every HR upload for a plan limit.
  *   - After the commit the upload is never turned into a 500 or a 404: if the uploader's view cannot be
  *     built (or the row is hidden from them by a type edit that committed right after), the answer is a
  *     minimal view from the row and the type as the transaction saw them, with no actions and no names
@@ -65,7 +69,8 @@
  *   2. the subject's User row, EXCLUSIVE (profile.service.ts#lockProfileSubject). An upload by someone
  *      else (HR) locks the subject's and the uploader's rows together, ascending, in ONE statement,
  *      because the insert and the audit row share-lock the uploader's row through their foreign keys
- *      (the 1b D10 / phase 2 D12 rule). Then the duplicate check, the insert and the audit row.
+ *      (the 1b D10 / phase 2 D12 rule). Then the quota re-check (3b, no lock), the duplicate check, the
+ *      insert and the audit row.
  * LOCK ORDER of verify, reject and delete (Task 6; lockActionTarget), the same shape:
  *   1. the document's HrDocumentType row, SHARED, so a type edit raising its protection either commits
  *      before the action reads the type or waits for the action;
@@ -103,6 +108,8 @@ import {
   hrStrictObject,
   isRestrictedHrDocumentType,
   permissions,
+  hrDaysUntil,
+  hrDocumentExpiryState,
   type HrDocumentCategory as SharedHrDocumentCategory,
   type HrDocumentMime,
   type HrDocumentQueueItem,
@@ -136,6 +143,7 @@ import {
 } from "./document-access.js";
 import { checkHrUpload, hrDocumentFileName, normaliseHrUpload } from "./document-file.js";
 import { noticeHrDocumentDecided } from "./document-notices.js";
+import { assertHrStorageRoom } from "./document-quota.js";
 import { HR_DOCUMENT_ENTITY, readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile } from "./document-store.js";
 import { hrDocumentTypeUnavailable, lockHrDocumentTypeForUpload, type HrDocumentTypeRow } from "./document-type.service.js";
 
@@ -214,6 +222,10 @@ const VIEW_SELECT = {
 
 type DocRow = Prisma.HrDocumentGetPayload<{ select: typeof VIEW_SELECT }>;
 
+/** 3b Task 3: what another hr-side list (document-expiry.ts, the Expiring view) reads, so it can hand its rows to
+ *  buildHrDocumentViews. Never an omitted column. */
+export const HR_DOCUMENT_VIEW_SELECT = VIEW_SELECT;
+
 const TYPE_SELECT = { id: true, name: true, category: true, sensitive: true, maskedCopyOnly: true } as const satisfies Prisma.HrDocumentTypeSelect;
 type TypeFacts = Prisma.HrDocumentTypeGetPayload<{ select: typeof TYPE_SELECT }>;
 
@@ -229,7 +241,7 @@ function accessDoc(row: DocRow, userId: string, type: TypeFacts, purgePending: b
   };
 }
 
-interface BuiltView {
+export interface BuiltView {
   view: HrDocumentView;
   subject: HrPersonRef;
 }
@@ -249,6 +261,8 @@ function peopleOf(rows: DocRow[]): string[] {
 function viewOf(viewer: HrActor, row: DocRow, doc: HrDocAccessDoc, type: TypeFacts, via: HrDocumentVia, moduleOn: boolean, ref: (id: string | null) => HrPersonRef | null): HrDocumentView {
   const locked = hrDocumentVisibility(viewer, doc, via) === "locked";
   const category = type.category as SharedHrDocumentCategory;
+  const expiresOn = row.expiresOn ? dateKey(row.expiresOn) : null;
+  const serverToday = todayKeyFor(new Date(), null, serverTimezone);
   return {
     id: row.id,
     userId: doc.userId,
@@ -257,7 +271,9 @@ function viewOf(viewer: HrActor, row: DocRow, doc: HrDocAccessDoc, type: TypeFac
     fileName: row.fileName,
     mime: row.mime as HrDocumentMime,
     sizeBytes: row.sizeBytes,
-    expiresOn: row.expiresOn ? dateKey(row.expiresOn) : null,
+    expiresOn,
+    expiryState: hrDocumentExpiryState(expiresOn, serverToday),
+    expiryDaysLeft: expiresOn === null ? null : hrDaysUntil(expiresOn, serverToday),
     uploadedAt: row.createdAt.toISOString(),
     uploadedBy: ref(row.uploadedById),
     decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
@@ -288,7 +304,7 @@ function pendingPurgeWhere(viewer: HrActor, ids: string[]): Prisma.HrChangeReque
  * behind hrDocumentListWhere: no id, no type name, nothing). A row without an owner or whose type is
  * gone is dropped too (fail closed). A locked row is type, status and dates only: no reject reason.
  */
-async function buildViews(viewer: HrActor, rows: DocRow[], via: HrDocumentVia, moduleOn: boolean): Promise<BuiltView[]> {
+export async function buildHrDocumentViews(viewer: HrActor, rows: DocRow[], via: HrDocumentVia, moduleOn: boolean): Promise<BuiltView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const [types, purges, users] = await Promise.all([
@@ -354,7 +370,7 @@ export async function listHrDocuments(actor: HrActor, subjectUserId: string, via
     prisma.hrDocument.findMany({ where: { AND: conditions }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIST_MAX, select: VIEW_SELECT }),
     documentsModuleOn()
   ]);
-  return (await buildViews(actor, rows, via, moduleOn)).map((b) => b.view);
+  return (await buildHrDocumentViews(actor, rows, via, moduleOn)).map((b) => b.view);
 }
 
 const TAKE_MESSAGE = `Enter a page size of 1 to ${QUEUE_TAKE_MAX}.`;
@@ -387,7 +403,7 @@ export async function listHrDocumentQueue(actor: HrActor, query: unknown): Promi
     prisma.hrDocument.findMany({ where: { AND: conditions }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: take + 1, select: VIEW_SELECT }),
     documentsModuleOn()
   ]);
-  const built = await buildViews(actor, rows.slice(0, take), "hr", moduleOn);
+  const built = await buildHrDocumentViews(actor, rows.slice(0, take), "hr", moduleOn);
   const items: HrDocumentQueueItem[] = built.map((b) => ({ ...b.view, subject: b.subject }));
   // The cursor is the last SERVED item, never a row the view builder dropped (its id must not leave).
   const nextCursor = rows.length > take && items.length > 0 ? items[items.length - 1].id : null;
@@ -435,8 +451,10 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
   // (employeeCanUpload, and a second person to verify), never via the HR route.
   if (via === "hr" && owner) throw uploadForbidden();
   const actorId = await canonicalHrActorId(actor, subject, owner);
-  // 3. D11.
-  await assertHrmsModuleEnabled("documents");
+  // 3. D11. The status it returns carries the plan's quota (3b D12), reused under the locks below.
+  const status = await assertHrmsModuleEnabled("documents");
+  // 3b D13: only a person uploading to their own record is held to the self-upload cap.
+  const selfUploaderId = via === "self" ? subject.id : null;
   // 4. The type, early (re-checked in full under the share lock below).
   const early = await prisma.hrDocumentType.findUnique({ where: { id: fields.typeId } });
   assertTypeAllows(actor, early, via, fields);
@@ -447,6 +465,8 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   // 6. D14.
   await assertNotDuplicate(prisma, subject.id, early.id, sha256);
+  // 6b. 3b D12/D13: the quota and the self cap, before any write.
+  await assertHrStorageRoom(prisma, status.documentStorageMb, bytes.length, selfUploaderId);
   // 7. D2/D15: the id first (the file's AAD needs it), then the file.
   const id = randomUUID();
   const sealed = await writeHrDocumentFile(id, bytes);
@@ -463,6 +483,9 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
       // HR's upload locks the uploader's row with the subject's, ascending, in one statement: its insert and audit
       // share-lock the uploader's row through the uploadedById and actorId foreign keys (the D10/D12 rule).
       await lockProfileSubject(tx, subject.id, actorId);
+      // 3b D12/D13 again, on usage as it is now (a plain read, no new lock; the status read before the transaction).
+      // A refusal throws, so the catch below removes the file this upload wrote (D15).
+      await assertHrStorageRoom(tx, status.documentStorageMb, sealed.sizeBytes, selfUploaderId);
       await assertNotDuplicate(tx, subject.id, type.id, sealed.sha256);
       const created = await tx.hrDocument.create({
         data: {
@@ -501,7 +524,7 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
 const NO_ACTIONS: HrDocumentView["can"] = { download: false, verify: false, reject: false, delete: false, requestPurge: false };
 
 /**
- * The actor's view of a document whose upload, verify or reject has just committed. Normally buildViews (the same
+ * The actor's view of a document whose upload, verify or reject has just committed. Normally buildHrDocumentViews (the same
  * view any list serves). If that throws (a failed name read), or drops the row (a type edit that was waiting on this
  * transaction's share lock committed in between and the row is now hidden from this actor), the answer is a MINIMAL
  * view built from the row and the type exactly as this transaction saw them under its lock: what the actor just did,
@@ -511,7 +534,7 @@ const NO_ACTIONS: HrDocumentView["can"] = { download: false, verify: false, reje
 async function committedView(actor: HrActor, row: DocRow, typeAtLock: TypeFacts, via: HrDocumentVia, what: "upload" | "verify" | "reject"): Promise<HrDocumentView> {
   let reason: string;
   try {
-    const [built] = await buildViews(actor, [row], via, true);
+    const [built] = await buildHrDocumentViews(actor, [row], via, true);
     if (built) return built.view;
     reason = "HIDDEN_AFTER_COMMIT";
   } catch (error) {

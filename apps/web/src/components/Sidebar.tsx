@@ -102,6 +102,8 @@ export interface NavItem {
   icon: any;
   end?: boolean;
   permission?: string;
+  /** Visible with ANY one of these (instead of `permission`): a custom role may hold hr:config without hr:view. */
+  anyPermission?: string[];
   /** An alternative label for viewers who LACK this permission — used where one route serves two
    *  audiences and calling it the same thing for both would misdescribe what they actually get.
    *  Typed as `Permission` to match `user.permissions`, so a typo is a compile error. */
@@ -208,6 +210,7 @@ export const nav: NavItem[] = [
   { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "inbox" },
   { to: "/app/people/documents", label: "HR documents", icon: FileText, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
   { to: "/app/people/document-types", label: "Document types", icon: FileCog, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
+  { to: "/app/people/policies", label: "Policy library", icon: ScrollText, anyPermission: [permissions.HR_VIEW, permissions.HR_CONFIG], section: "People", hrms: "enabled" },
   { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "enabled" },
   { to: "/app/people/settings", label: "HR settings", icon: SlidersHorizontal, permission: permissions.HR_CONFIG, section: "People", hrms: "entitled" },
 
@@ -265,6 +268,7 @@ export function isVisible(
   if (item.leave && !leaveOn) return false;
   if (item.role && user?.role !== item.role) return false;
   if (item.permission && !user?.permissions.includes(item.permission)) return false;
+  if (item.anyPermission && !item.anyPermission.some((k) => user?.permissions.includes(k))) return false;
   // A feature-gated item is hidden when `features` hasn't loaded yet, not shown. Flashing a link
   // that then vanishes is worse than a beat of absence, and it matches the layer's default: off
   // until something says otherwise.

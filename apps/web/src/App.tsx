@@ -86,6 +86,9 @@ const PeoplePersonPage = lazy(() => import("./pages/PeoplePerson").then((m) => (
 const PeopleApprovalsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleApprovalsPage })));
 const PeopleDocumentsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDocumentsPage })));
 const PeopleDocumentTypesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDocumentTypesPage })));
+const peoplePolicyPages = () => import("./pages/PeoplePolicies");
+const PeoplePoliciesPage = lazy(() => peoplePolicyPages().then((m) => ({ default: m.PeoplePoliciesPage })));
+const PeoplePolicyPage = lazy(() => peoplePolicyPages().then((m) => ({ default: m.PeoplePolicyPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
@@ -281,6 +284,9 @@ const router = createBrowserRouter([
       // Documents data stays readable when the module is off (no RequireHrms); the pages show a read-only banner. Types: hr:view reads, hr:config edits (inside).
       { path: "people/documents", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDocumentsPage /></PageShell></RequirePermission> },
       { path: "people/document-types", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDocumentTypesPage /></PageShell></RequirePermission> },
+      // Reads stay available when core is off (D8), so no RequireHrms; the pages hide write controls. Declared before people/:userId.
+      { path: "people/policies", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePoliciesPage /></PageShell></RequirePermission> },
+      { path: "people/policies/:policyId", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePolicyPage /></PageShell></RequirePermission> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
       { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><RequireHrms><PageShell><PeopleTemplatesPage /></PageShell></RequireHrms></RequirePermission> },
@@ -461,7 +467,7 @@ function RedirectIfAuthenticated({ children }: { children: ReactNode }) {
   return children;
 }
 
-function RequirePermission({ permission, children }: { permission: Permission; children: ReactNode }) {
+function RequirePermission({ permission, anyOf, children }: { permission: Permission; anyOf?: Permission[]; children: ReactNode }) {
   const user = useAuthStore((s) => s.user);
   const hydrated = useAuthStore((s) => s.hydrated);
   const location = useLocation();
@@ -471,7 +477,7 @@ function RequirePermission({ permission, children }: { permission: Permission; c
   // Carries the destination, so signing in returns them to the link they followed instead of
   // dumping them on the dashboard — see utils/return-to.ts.
   if (!user) return <Navigate to={loginUrlFor(location)} replace />;
-  if (!user.permissions.includes(permission)) return <Navigate to="/app" replace />;
+  if (!(anyOf ?? [permission]).some((p) => user.permissions.includes(p))) return <Navigate to="/app" replace />;
   return children;
 }
 

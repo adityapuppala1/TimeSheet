@@ -11,7 +11,7 @@ import { HrDocumentReasonDialog } from "../../src/components/people/HrDocumentRe
 import { HrDocumentUploadDialog } from "../../src/components/people/HrDocumentUploadDialog";
 import { HrDocumentsTab } from "../../src/components/people/HrDocumentsTab";
 import { hrDocumentsApi } from "../../src/services/hr-api";
-import { HR_DOCUMENT_ACCEPT,documentErrorMessage, uploadFieldsProblem, uploadFileProblem } from "../../src/lib/hr-documents";
+import { HR_DOCUMENT_ACCEPT, documentErrorMessage, formatDocumentSize, hrExpiryDay, uploadFieldsProblem, uploadFileProblem } from "../../src/lib/hr-documents";
 import { HR_PROFILE_TABS } from "../../src/lib/hr-profile";
 import { useAuthStore } from "../../src/store/auth";
 
@@ -31,7 +31,7 @@ const dtype = (over: Partial<HrDocumentTypeView> = {}): HrDocumentTypeView => ({
 });
 const ddoc = (over: Partial<HrDocumentView> = {}): HrDocumentView => ({
   id: "d1", userId: "u1", type: { id: "t1", name: "Passport", category: "IDENTITY", restricted: false, maskedCopyOnly: false }, status: "PENDING",
-  fileName: "passport-2026-12-01.pdf", mime: "application/pdf", sizeBytes: 820 * 1024, expiresOn: null, uploadedAt: "2026-12-01T00:00:00Z",
+  fileName: "passport-2026-12-01.pdf", mime: "application/pdf", sizeBytes: 820 * 1024, expiresOn: null, expiryState: "none", expiryDaysLeft: null, uploadedAt: "2026-12-01T00:00:00Z",
   uploadedBy: { id: "u1", name: "Asha Test" }, decidedAt: null, decidedBy: null, rejectReason: null, deleted: false, purgePending: false, locked: false,
   can: { download: true, verify: false, reject: false, delete: false, requestPurge: false }, ...over
 });
@@ -118,6 +118,41 @@ describe("source rules", () => {
   it("HR_PROFILE_TABS includes documents and HrProfileTabs hides it when not entitled", () => {
     expect(HR_PROFILE_TABS.map((t) => t.id)).toContain("documents");
     expect(src("components/people/HrProfileTabs.tsx")).toMatch(/documentsEntitled/);
+  });
+});
+
+describe("Documents tab: policy types and expiry badges", () => {
+  it("HR's upload type list never offers a POLICY_ACK type, and badges follow the server's expiry state", async () => {
+    const types = [dtype({ id: "t1", name: "Passport" }), dtype({ id: "t9", code: "COMPANY_POLICY", name: "Company policy", category: "POLICY_ACK", employeeCanUpload: false })];
+    route([
+      ddoc({ id: "old", expiresOn: "2026-12-20", expiryState: "soon", expiryDaysLeft: 5 }),
+      ddoc({ id: "new", expiresOn: "2036-12-20", expiryState: "ok", expiryDaysLeft: 3652 }),
+      ddoc({ id: "x", type: { ...ddoc().type, id: "t2", name: "Visa" }, expiresOn: "2026-12-01", expiryState: "expired", expiryDaysLeft: -14 })
+    ], true, types);
+    mount(tab("hr", "u2"));
+    await flush();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Replaced by a newer copy");
+    expect(text).toContain("Expired");
+    expect(text).not.toContain("Expires in 5 days");
+    await click("Upload a document");
+    await flush();
+    expect(document.body.textContent).not.toContain("Company policy");
+  });
+});
+
+describe("storage messages and rejected badges", () => {
+  it("maps the quota codes to the API wording", () => {
+    const m = (code: string) => documentErrorMessage({ response: { status: 409, data: { code } } }, "fb");
+    expect(m("HR_STORAGE_FULL")).toContain("Ask an HR admin.");
+    expect(m("HR_STORAGE_NONE")).toBe("This workspace's plan includes no HR document storage.");
+    expect(m("HR_DOCUMENT_PERSON_CAP")).toContain("200 MB limit");
+  });
+  it("shows no expiry badge on a REJECTED document", async () => {
+    route([ddoc({ status: "REJECTED", expiresOn: "2026-12-01", expiryState: "expired", expiryDaysLeft: -14 })]);
+    mount(tab("hr", "u2"));
+    await flush();
+    expect(document.body.textContent).not.toContain("Expired");
   });
 });
 
@@ -381,5 +416,31 @@ describe("reason dialog", () => {
     expect(post).toHaveBeenCalledTimes(1);
     await act(async () => release({ data: ddoc() }));
     await flush();
+  });
+});
+
+describe("sizes and expiry dates (3b review nits)", () => {
+  it("formatDocumentSize picks B / KB / MB / GB with at most one decimal and no trailing .0", () => {
+    expect(formatDocumentSize(0)).toBe("0 B");
+    expect(formatDocumentSize(1023)).toBe("1023 B");
+    expect(formatDocumentSize(1024)).toBe("1 KB");
+    expect(formatDocumentSize(1536)).toBe("1.5 KB");
+    expect(formatDocumentSize(820 * 1024)).toBe("820 KB");
+    expect(formatDocumentSize(MB)).toBe("1 MB");
+    expect(formatDocumentSize(12.34 * MB)).toBe("12.3 MB");
+    expect(formatDocumentSize(1023.99 * MB)).toBe("1 GB");
+    expect(formatDocumentSize(20480 * MB)).toBe("20 GB");
+    expect(formatDocumentSize(2.25 * 1024 * MB)).toBe("2.3 GB");
+  });
+
+  it("an expiry date (a calendar day) is formatted in UTC, so it never shows a day early west of UTC; the document views use it", () => {
+    expect(hrExpiryDay("2026-12-01")).toBe("1 Dec 2026");
+    expect(hrExpiryDay("2026-12-01T00:00:00.000Z")).toBe("1 Dec 2026");
+    for (const file of ["components/people/HrDocumentsTab.tsx", "components/people/HrDocumentExpiring.tsx"]) {
+      const text = src(file);
+      expect(text, file).toMatch(/hrExpiryDay\(\w+\.expiresOn\)/);
+      expect(text, file).not.toMatch(/(?<!hrExpiryDay)\(\w+\.expiresOn\)\}/);
+    }
+    expect(src("lib/hr-documents.ts")).toMatch(/timeZone: "UTC"/);
   });
 });

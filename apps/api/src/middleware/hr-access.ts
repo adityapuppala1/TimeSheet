@@ -22,3 +22,16 @@ export function requireHrAccess(key: Permission): RequestHandler {
     next(new AppError(403, "Forbidden"));
   };
 }
+
+/**
+ * Passes when ANY of the exact keys is in the caller's resolved permission list; a missing list is a refusal.
+ * Plan 3b: the policy library and the privacy notice are read by hr:view OR hr:config (who edits a policy reads
+ * it), as their services allow. The same "never the maker-checker check" note as requireHrAccess applies.
+ */
+export function requireAnyHrAccess(...keys: readonly Permission[]): RequestHandler {
+  return (req, _res, next) => {
+    const granted = req.user?.permissions;
+    if (Array.isArray(granted) && keys.some((key) => granted.includes(key))) return next();
+    next(new AppError(403, "Forbidden"));
+  };
+}

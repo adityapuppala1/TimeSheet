@@ -28,11 +28,25 @@ export function uploadFieldsProblem(type: Pick<HrDocumentTypeView, "hasExpiry" |
   return null;
 }
 
+const SIZE_UNITS = ["KB", "MB", "GB"] as const;
+
+/** "820 KB", "12.3 MB", "20 GB": the largest unit under 1024 (after rounding), at most one decimal, never a trailing ".0". */
 export function formatDocumentSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const tenths = (v: number) => Math.round(v * 10) / 10;
+  let value = bytes / 1024;
+  let unit = 0;
+  while (unit < SIZE_UNITS.length - 1 && tenths(value) >= 1024) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${tenths(value)} ${SIZE_UNITS[unit]}`;
 }
+
+const EXPIRY_DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** An expiry date is a calendar day (YYYY-MM-DD, or that day at UTC midnight): formatted in UTC, so it never shows a day early west of UTC. */
+export const hrExpiryDay = (iso: string): string => EXPIRY_DAY.format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));
 
 export function documentStatusTone(status: HrDocumentStatus): "neutral" | "success" | "danger" | "warning" {
   if (status === "VERIFIED") return "success";
@@ -74,7 +88,10 @@ const MESSAGES: Record<string, string> = {
   HR_DOCUMENT_TYPE_POLICY_ACK: "Policy acknowledgement types are managed with the policy library.",
   HR_CONFIG_FORBIDDEN: "You need the HR settings permission to change document types.",
   HR_CURSOR_INVALID: "The list is out of date. Reload the page.",
-  HR_DOCUMENT_PURGE_PENDING: "Deletion has already been requested for this document."
+  HR_DOCUMENT_PURGE_PENDING: "Deletion has already been requested for this document.",
+  HR_STORAGE_NONE: "This workspace's plan includes no HR document storage.",
+  HR_STORAGE_FULL: "This workspace has used all of its HR document storage. A deleted document frees space only once it is deleted for good. Ask an HR admin.",
+  HR_DOCUMENT_PERSON_CAP: "You've reached the 200 MB limit for documents you upload yourself. Ask HR to delete old ones for good."
 };
 
 /** A friendly FIXED message for an API failure: by `code`, then by status, never the server's own text. */

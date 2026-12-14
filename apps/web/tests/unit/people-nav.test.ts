@@ -26,9 +26,9 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
-  it("the six People entries sit in a People section rendered after Team", () => {
-    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "HR templates", "HR settings"]);
-    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/templates", "/app/people/settings"]);
+  it("the seven People entries sit in a People section rendered after Team", () => {
+    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Policy library", "HR templates", "HR settings"]);
+    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/policies", "/app/people/templates", "/app/people/settings"]);
     const src = read("../../src/components/Sidebar.tsx");
     expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
   });
@@ -67,6 +67,15 @@ describe("People nav", () => {
     }
   });
 
+  it("Policy library shows for hr:view when core is enabled", () => {
+    const item = find("Policy library");
+    expect(vis(item, HR, { entitled: true, enabled: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: false })).toBe(false);
+    expect(vis(item, ADMIN, { entitled: true, enabled: true })).toBe(false);
+    expect(vis(item, as("CUSTOM", ["hr:config"]), { entitled: true, enabled: true })).toBe(true);
+    expect(vis(item, as("CUSTOM", ["reports:view"]), { entitled: true, enabled: true })).toBe(false);
+  });
+
   it("the tour and other callers that pass no HRMS state never see People entries", () => {
     for (const item of peopleItems) expect(isVisible(item, HR_ADMIN)).toBe(false);
   });
@@ -77,6 +86,6 @@ describe("People nav", () => {
     expect(ws).toMatch(/<TabsTrigger value="people">People \(HR\)<\/TabsTrigger>/);
     expect(ws).toMatch(/<HrmsSettingsCard\b/);
     const app = read("../../src/App.tsx");
-    for (const p of ["people", "people/approvals", "people/documents", "people/document-types", "people/templates", "people/settings"]) expect(app).toContain(`path: "${p}"`);
+    for (const p of ["people", "people/approvals", "people/documents", "people/document-types", "people/policies", "people/templates", "people/settings"]) expect(app).toContain(`path: "${p}"`);
   });
 });

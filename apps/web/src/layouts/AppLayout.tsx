@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { MaintenanceBanner } from "../components/MaintenanceBanner";
 import { authApi } from "../services/api";
+import { HrPolicyBanner } from "../components/HrPolicyBanner";
 import { PasswordChangeBanner } from "../components/PasswordChangeBanner";
 import { OnboardingGate } from "../components/OnboardingGate";
 import { ForcedPasswordChange } from "../components/ForcedPasswordChange";
@@ -89,6 +90,7 @@ export function AppLayout() {
           <Topbar />
           <MaintenanceBanner />
           <PasswordChangeBanner />
+          <HrPolicyBanner />
           <PunchInBanner />
           <MissedPunchNudge />
           {/* pb-32 reserves clearance for MobileNav (fixed, ~56-60px) plus the floating AI button above it (<lg only) —

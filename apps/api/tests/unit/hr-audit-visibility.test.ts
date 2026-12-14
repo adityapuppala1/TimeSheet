@@ -31,8 +31,19 @@ const PURGE_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind
 /** hr:view without hr:documents:sensitive: no hr.document_* row, no HrDocument row and no purge request row (HRMS phase 3a, S3). */
 const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, PURGE_CHANGE_ROWS] } };
 const SENS = "hr:documents:sensitive";
-/** D8: what Ask AI's audit_log tool ANDs in for EVERY caller: no document action, no row about a document or a document type, no purge request row. */
-const AI_HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: { in: ["HrDocument", "HrDocumentType"] } }, PURGE_CHANGE_ROWS] } };
+/** D8 (plan 3a) and D18 (plan 3b): what Ask AI's audit_log tool ANDs in for EVERY caller: no document, policy or privacy notice
+ *  action, no row about a document, a document type or the policy library, no purge request row. */
+const AI_HIDE_DOCS = {
+  NOT: {
+    OR: [
+      { action: { startsWith: "hr.document_" } },
+      { action: { startsWith: "hr.policy_" } },
+      { action: { startsWith: "hr.privacy_notice_" } },
+      { entity: { in: ["HrDocument", "HrDocumentType", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement"] } },
+      PURGE_CHANGE_ROWS
+    ]
+  }
+};
 
 let currentRole = "ADMIN";
 let currentPerms: string[] = [permissions.AUDIT_VIEW];
@@ -242,7 +253,7 @@ describe("Ask AI audit_log tool", () => {
     expect(mentionsHr(lastWhere())).toBe(false);
   });
 
-  it("ALWAYS excludes hr.document_* actions and HrDocument / HrDocumentType rows, whatever the caller holds and whatever it asks for (D8)", async () => {
+  it("ALWAYS excludes hr.document_*, hr.policy_* and hr.privacy_notice_* actions and HrDocument / HrDocumentType / policy library rows, whatever the caller holds and whatever it asks for (D8, 3b D18)", async () => {
     const holders: string[][] = [
       [permissions.AUDIT_VIEW],
       [permissions.AUDIT_VIEW, permissions.HR_VIEW],
@@ -250,7 +261,18 @@ describe("Ask AI audit_log tool", () => {
       // Every key there is, as a SUPER_ADMIN holds.
       [...new Set([...Object.values(permissions), SENS])] as string[]
     ];
-    const asks: Array<Record<string, unknown>> = [{}, { action: "hr.document_" }, { action: "hr.document_viewed" }, { entity: "HrDocument" }, { entity: "HrDocumentType" }, { action: "hr.", entity: "Hr" }];
+    const asks: Array<Record<string, unknown>> = [
+      {},
+      { action: "hr.document_" },
+      { action: "hr.document_viewed" },
+      { entity: "HrDocument" },
+      { entity: "HrDocumentType" },
+      { action: "hr.", entity: "Hr" },
+      // Plan 3b D18: acceptances (whose rows carry the person's IP) and the policy library's other rows.
+      { action: "hr.policy_acknowledged" },
+      { action: "hr.privacy_notice_published" },
+      { entity: "HrCompanyPolicy" }
+    ];
     for (const perms of holders) {
       for (const args of asks) {
         findMany.mockClear();

@@ -31,6 +31,14 @@
  *                   allowance, multipart). Mounted BEFORE /profile.
  *   /people/:userId/documents   - a person's documents: list (hr:view), upload (hr:manage, upload
  *                   allowance, multipart). Mounted BEFORE /people.
+ *   /documents/storage, /documents/expiring - phase 3b: the storage meter and the Expiring view (hr:view).
+ *   /policies      - phase 3b, the company policy library (hr-policy-library.controller.ts): list, read and
+ *                   who is pending (hr:view); create, edit, archive, publish a version (multipart, upload
+ *                   allowance) and the scope's site list (hr:config); download a version (signed in,
+ *                   download allowance; the service decides) and accept one (signed in, the caller's own).
+ *   /privacy-notice - phase 3b: read (hr:view) and publish a version (hr:config).
+ *   /profile/me/policies        - the caller's own policies and privacy notice (signed in). BEFORE /profile.
+ *   /people/:userId/policies    - a person's policy statuses (hr:view). Mounted BEFORE /people.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -44,6 +52,7 @@ import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.serv
 import { getHrmsSettings, getHrmsStatusCached, saveHrmsSettings } from "../services/hrms-settings.service.js";
 import { hrApprovalsRouter } from "./hr-approvals.controller.js";
 import { hrDocumentsRouter, hrMyDocumentsRouter, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
+import { hrMyPoliciesRouter, hrPersonPoliciesRouter, hrPoliciesRouter, hrPrivacyNoticeRouter } from "./hr-policy-library.controller.js";
 import { hrPeopleRouter, hrProfileRouter } from "./hr-profile.controller.js";
 
 /** Re-exported: the gate's home is middleware/hr-access.ts. */
@@ -77,8 +86,12 @@ hrmsRouter.put("/settings", requireHrAccess(permissions.HR_CONFIG), async (req, 
 
 hrmsRouter.use("/approvals", hrApprovalsRouter);
 hrmsRouter.use("/documents", hrDocumentsRouter);
-// The two person-scoped document routers BEFORE /profile and /people, which would otherwise answer them.
+hrmsRouter.use("/policies", hrPoliciesRouter);
+hrmsRouter.use("/privacy-notice", hrPrivacyNoticeRouter);
+// The person-scoped document and policy routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
+hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);
 hrmsRouter.use("/people/:userId/documents", hrPersonDocumentsRouter);
+hrmsRouter.use("/people/:userId/policies", hrPersonPoliciesRouter);
 hrmsRouter.use("/profile", hrProfileRouter);
 hrmsRouter.use("/people", hrPeopleRouter);

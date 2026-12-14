@@ -6,7 +6,11 @@
  * auditLog, notification, employeeProfile (phase 2; primary key userId, updatedAt kept by the
  * world the way @updatedAt does, Prisma.DbNull stored as null), hrDocumentType and hrDocument (phase
  * 3a; unique HrDocumentType.name and .code, the HrDocument omit list of TENANT_CLIENT_OMIT, both kept
- * @updatedAt). Relation filters and nested selects go through RELATIONS below
+ * @updatedAt), and hrCompanyPolicy, hrCompanyPolicyVersion and hrPolicyAcknowledgement (phase 3b;
+ * unique HrCompanyPolicy.singletonKey and (kind, title), HrCompanyPolicyVersion (policyId, number) and
+ * documentId, HrPolicyAcknowledgement (versionId, userId), the acknowledgement's ipAddress omitted;
+ * the policy row kept @updatedAt), and attendanceSite (3b Task 4: the work sites a policy scope may
+ * name; id and name only). Relation filters and nested selects go through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
  *
  * The properties the concurrency and rollback tests lean on:
@@ -36,6 +40,10 @@ export interface HrChangeWorld {
   employeeProfile: Row[];
   hrDocumentType: Row[];
   hrDocument: Row[];
+  hrCompanyPolicy: Row[];
+  hrCompanyPolicyVersion: Row[];
+  hrPolicyAcknowledgement: Row[];
+  attendanceSite: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -67,14 +75,17 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   permission: ["key"],
   userRole: ["userId+roleId"],
   employeeProfile: ["userId"],
-  hrDocumentType: ["name", "code"]
+  hrDocumentType: ["name", "code"],
+  hrCompanyPolicy: ["singletonKey", "kind+title"],
+  hrCompanyPolicyVersion: ["policyId+number", "documentId"],
+  hrPolicyAcknowledgement: ["versionId+userId"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
 const PRIMARY_KEY: Partial<Record<Table, string>> = { employeeProfile: "userId" };
 
 /** Tables with an @updatedAt column, which Prisma sets on every create and update. */
-const UPDATED_AT: ReadonlySet<Table> = new Set<Table>(["employeeProfile", "hrDocumentType", "hrDocument"]);
+const UPDATED_AT: ReadonlySet<Table> = new Set<Table>(["employeeProfile", "hrDocumentType", "hrDocument", "hrCompanyPolicy"]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
 function stored(data: Row): Row {
@@ -113,7 +124,8 @@ const OMIT: Partial<Record<Table, string[]>> = {
     "accountHolderName",
     "previousWorkEmail"
   ],
-  hrDocument: ["dataKeyEnc", "sha256", "storageKey"]
+  hrDocument: ["dataKeyEnc", "sha256", "storageKey"],
+  hrPolicyAcknowledgement: ["ipAddress"]
 };
 
 const DEFAULTS: Partial<Record<Table, () => Row>> = {
@@ -166,13 +178,25 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     dataKeyEnc: null,
     rejectReason: null,
     expiresOn: null,
+    expiryRemindedDays: null,
     decidedById: null,
     decidedAt: null,
     deletedAt: null,
     deletedById: null,
     purgedAt: null,
     purgedById: null
-  })
+  }),
+  hrCompanyPolicy: () => ({
+    singletonKey: null,
+    description: null,
+    scopeEmploymentTypes: null,
+    scopeSiteIds: null,
+    currentVersionId: null,
+    archivedAt: null,
+    updatedById: null
+  }),
+  hrCompanyPolicyVersion: () => ({ documentId: null, body: null, changeNote: null, publishedAt: new Date() }),
+  hrPolicyAcknowledgement: () => ({ acknowledgedAt: new Date(), ipAddress: null })
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v);
@@ -200,7 +224,11 @@ export function emptyHrWorld(): HrChangeWorld {
     notification: [],
     employeeProfile: [],
     hrDocumentType: [],
-    hrDocument: []
+    hrDocument: [],
+    hrCompanyPolicy: [],
+    hrCompanyPolicyVersion: [],
+    hrPolicyAcknowledgement: [],
+    attendanceSite: []
   };
 }
 
@@ -341,12 +369,72 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
       return list.map((r) => shape(world, table, r, args));
     },
     count: async (args: { where?: Row } = {}) => (log("count"), find(args.where).length),
+    /** `_sum` only, the way SQL SUM answers: NULL over no rows, NULL values skipped (3b quota). */
+    aggregate: async (args: { where?: Row; _sum?: Row } = {}) => {
+      log("aggregate");
+      const hit = find(args.where);
+      const out: Row = {};
+      if (args._sum) {
+        const sums: Row = {};
+        for (const [k, on] of Object.entries(args._sum)) {
+          if (!on) continue;
+          const values = hit.map((r) => r[k]).filter((v) => v !== null && v !== undefined);
+          sums[k] = values.length === 0 ? null : values.reduce((s: number, v) => s + Number(v), 0);
+        }
+        out._sum = sums;
+      }
+      return out;
+    },
+    /** `by` + `_max` only, with `having` on a `_max` and `orderBy` on a `_max` (3b Expiring view: each person and
+     *  type's latest expiry). NULLs are skipped by MAX, as SQL does; NULL keys form their own group. */
+    groupBy: async (args: { by: string[]; where?: Row; _max?: Row; having?: Row; orderBy?: Row | Row[]; take?: number }) => {
+      log("groupBy");
+      const groups = new Map<string, Row[]>();
+      for (const r of find(args.where)) {
+        const key = args.by.map((k) => String(cmp(r[k]))).join("\u0000");
+        groups.set(key, [...(groups.get(key) ?? []), r]);
+      }
+      let out: Row[] = [...groups.values()].map((members) => {
+        const g: Row = Object.fromEntries(args.by.map((k) => [k, members[0][k]]));
+        if (args._max) {
+          g._max = {};
+          for (const [k, on] of Object.entries(args._max)) {
+            if (!on) continue;
+            const values = members.map((m) => m[k]).filter((v) => v !== null && v !== undefined);
+            g._max[k] = values.length === 0 ? null : values.reduce((a, b) => ((cmp(b) as number) > (cmp(a) as number) ? b : a));
+          }
+        }
+        return g;
+      });
+      for (const [field, cond] of Object.entries(args.having ?? {})) out = out.filter((g) => matchScalar(g._max?.[field], (cond as Row)._max));
+      const orders: Row[] = [args.orderBy ?? []].flat();
+      out.sort((a, b) => {
+        for (const o of orders) {
+          const [field, dir] = Object.entries(o._max as Row)[0];
+          const x = cmp(a._max[field]) as number;
+          const y = cmp(b._max[field]) as number;
+          if (x === y) continue;
+          return (x < y ? -1 : 1) * (dir === "desc" ? -1 : 1);
+        }
+        return 0;
+      });
+      return out.slice(0, args.take ?? 1e9).map((g) => structuredClone(g));
+    },
     create: async (args: { data: Row; select?: Row; include?: Row }) => {
       log("create");
       const row = newRow(table, args.data);
       uniqueCheck(table, rows(), row);
       rows().push(row);
       return shape(world, table, row, args);
+    },
+    /** All or nothing, as one INSERT statement is (3b Task 5: dispatchInAppToMany's notification rows). */
+    createMany: async (args: { data: Row[] }) => {
+      log("createMany");
+      const created = args.data.map((data) => newRow(table, data));
+      const all = [...rows(), ...created];
+      for (const row of created) uniqueCheck(table, all, row);
+      rows().push(...created);
+      return { count: created.length };
     },
     update: async (args: { where: Row; data: Row; select?: Row }) => {
       log("update");
@@ -421,7 +509,9 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   // Row locks (SELECT ... FOR UPDATE / FOR SHARE) are what the serialised $transaction already
   // models; the statements are recorded in `raw` so a test can check the lock order (D10), the
   // settings share lock (N6) and the HrDocumentType locks (3a: FOR UPDATE before a type edit counts
-  // documents, LOCK IN SHARE MODE on the upload path, then the upload's User-row FOR UPDATE).
+  // documents, LOCK IN SHARE MODE on the upload path, then the upload's User-row FOR UPDATE), and the
+  // 3b HrCompanyPolicy locks (D15: FOR UPDATE before a publish, edit or archive, LOCK IN SHARE MODE
+  // before an acceptance; always before any User row).
   client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => (calls.push("$queryRaw"), raw.push(rawStatement(strings, values)), []);
   client.$executeRaw = async () => (calls.push("$executeRaw"), 0);
   client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {

@@ -7,7 +7,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FileText, Lock, Plus } from "lucide-react";
 import { useRef, useState } from "react";
-import { permissions, type HrDocumentTypeView, type HrDocumentView } from "@timesheet/shared";
+import { HR_COMPANY_POLICY_TYPE_CODE, permissions, supersededHrDocumentIds, type HrDocumentTypeView, type HrDocumentView } from "@timesheet/shared";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import {
   HR_DOCUMENTS_OFF_BANNER,
@@ -16,8 +16,10 @@ import {
   documentErrorMessage,
   documentStatusTone,
   downloadErrorMessage,
-  formatDocumentSize
+  formatDocumentSize,
+  hrExpiryDay
 } from "../../lib/hr-documents";
+import { expiryBadge } from "../../lib/hr-policies";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrDocumentTypesKey, hrDocumentsApi, hrDocumentsKey } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
@@ -40,11 +42,13 @@ export interface HrDocumentsTabProps {
 const NO_PERMISSIONS: string[] = [];
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const day = (iso: string) => DAY.format(new Date(iso));
+const EXPIRY_VARIANT = { neutral: "muted", warning: "warning", danger: "destructive" } as const;
 const TONE_VARIANT = { neutral: "muted", success: "success", danger: "destructive", warning: "warning" } as const;
 
 /** Types this viewer may try to upload; the server is the backstop. */
 function uploadableTypes(types: HrDocumentTypeView[], mode: "self" | "hr", held: readonly string[]): HrDocumentTypeView[] {
-  const live = types.filter((t) => !t.archived);
+  // Policy files belong to the policy library: HR is never offered the seeded COMPANY_POLICY (nor any POLICY_ACK type), which the server would refuse.
+  const live = types.filter((t) => !t.archived && t.category !== "POLICY_ACK" && t.code !== HR_COMPANY_POLICY_TYPE_CODE);
   if (mode === "self") return live.filter((t) => t.employeeCanUpload);
   const sensitive = held.includes(permissions.HR_DOCUMENTS_SENSITIVE);
   return live.filter((t) => sensitive || !t.restricted);
@@ -133,6 +137,8 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
   };
 
   const docs = list.data ?? [];
+  // A copy is replaced when a newer one of the same type expires later (deleted and rejected copies do not count).
+  const superseded = supersededHrDocumentIds(docs.filter((d) => !d.deleted && d.status !== "REJECTED").map((d) => ({ id: d.id, userId: d.userId, typeId: d.type.id, expiresOn: d.expiresOn })));
   return (
     <div className="grid min-w-0 gap-4">
       {status?.entitled.documents && !on && (
@@ -188,7 +194,7 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
       {docs.length > 0 && (
         <ul className="grid min-w-0 gap-3">
           {docs.map((doc) => (
-            <DocumentRow key={doc.id} doc={doc} mode={mode} on={on} busy={busy} onDownload={download} onVerify={verify} onDelete={setConfirmDelete} onReason={(m, d) => {
+            <DocumentRow key={doc.id} doc={doc} superseded={superseded.has(doc.id)} mode={mode} on={on} busy={busy} onDownload={download} onVerify={verify} onDelete={setConfirmDelete} onReason={(m, d) => {
               remember();
               setReason({ mode: m, doc: d });
             }} onRemember={remember} />
@@ -220,6 +226,7 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
 
 interface RowProps {
   doc: HrDocumentView;
+  superseded: boolean;
   mode: "self" | "hr";
   on: boolean;
   busy: ReadonlySet<string>;
@@ -230,16 +237,17 @@ interface RowProps {
   onRemember: () => void;
 }
 
-function DocumentRow({ doc, mode, on, busy, onDownload, onVerify, onDelete, onReason, onRemember }: Readonly<RowProps>) {
+function DocumentRow({ doc, superseded, mode, on, busy, onDownload, onVerify, onDelete, onReason, onRemember }: Readonly<RowProps>) {
   const name = doc.type.name;
   const by = doc.uploadedBy ? ` by ${doc.uploadedBy.name}` : "";
   const meta = [
     `Uploaded ${day(doc.uploadedAt)}${by}`,
-    doc.expiresOn ? `Expires ${day(doc.expiresOn)}` : null,
+    doc.expiresOn ? `Expires ${hrExpiryDay(doc.expiresOn)}` : null,
     doc.locked ? null : formatDocumentSize(doc.sizeBytes)
   ].filter(Boolean);
   // Write actions need the module on; download and delete stay available when it is off (read-only mode).
   const can = doc.locked ? null : doc.can;
+  const expiry = doc.deleted || doc.status === "REJECTED" ? null : expiryBadge(doc, superseded);
   return (
     <li className={`grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${doc.deleted ? "opacity-70" : ""}`}>
       <div className="grid min-w-0 gap-1.5">
@@ -247,6 +255,7 @@ function DocumentRow({ doc, mode, on, busy, onDownload, onVerify, onDelete, onRe
           <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 break-words text-sm font-medium">{name}</span>
           <Badge variant={TONE_VARIANT[documentStatusTone(doc.status)]}>{HR_DOCUMENT_STATUS_TEXT[doc.status]}</Badge>
+          {expiry && <Badge variant={EXPIRY_VARIANT[expiry.tone]}>{expiry.label}</Badge>}
           {doc.purgePending && <Badge variant="warning">Deletion requested</Badge>}
           {doc.deleted && <Badge variant="muted">Deleted</Badge>}
         </div>

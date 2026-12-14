@@ -153,7 +153,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
         .slice(0, 25);
       // The failure REASONS, deduplicated — the actual question behind "what is bouncing".
       const failures = await prisma.emailLog.findMany({
-        where: { createdAt: { gte: from }, status: "FAILED", errorMessage: { not: null } },
+        // The same rule as the groupBy above: an HR notice's failure (its SMTP text can name the recipient) stays out of Ask AI.
+        where: { createdAt: { gte: from }, status: "FAILED", errorMessage: { not: null }, NOT: { template: { startsWith: "hr." } } },
         select: { errorMessage: true },
         take: 60
       });
@@ -262,7 +263,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
           ...(typeof args.entity === "string" && args.entity ? { entity: { contains: args.entity } } : {}),
           // HRMS S4, the same rule as the Audit log page: `hr.*` rows only with `hr:view`. Through AND,
           // so the model asking for `action: "hr."` narrows inside the clause rather than replacing it.
-          // Plus plan 3a D8, stricter than the page: no HR document row reaches the chat, whoever asks.
+          // Plus plan 3a D8 and 3b D18, stricter than the page: no HR document, policy or privacy notice row
+          // (acceptances carry the person's IP) reaches the chat, whoever asks.
           AND: [hrAuditWhere(ctx.req.user.permissions), askAiAuditExclusion()]
         },
         select: { action: true, entity: true, createdAt: true, actorLabel: true, actor: { select: { name: true } } },

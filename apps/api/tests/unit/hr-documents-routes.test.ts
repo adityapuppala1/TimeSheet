@@ -186,6 +186,12 @@ vi.mock("../../src/services/hr-documents/document-purge.handler.js", () => ({
   requestHrDocumentPurge: (a: unknown, id: string, b: unknown) => requestHrDocumentPurge(a, id, b)
 }));
 
+// Plan 3b Task 6: the storage meter and the Expiring view on the same router.
+const getHrDocumentStorage = vi.fn(async (_a: unknown) => ({ usedBytes: 0, quotaBytes: 2048 * 1024 * 1024 }));
+const listExpiringHrDocuments = vi.fn(async (_a: unknown, _q: unknown) => ({ within: 30, items: [], truncated: false }));
+vi.mock("../../src/services/hr-documents/document-quota.js", () => ({ getHrDocumentStorage: (a: unknown) => getHrDocumentStorage(a) }));
+vi.mock("../../src/services/hr-documents/document-expiry.js", () => ({ listExpiringHrDocuments: (a: unknown, q: unknown) => listExpiringHrDocuments(a, q) }));
+
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const {
   HR_DOCUMENT_DOWNLOADS_PER_MINUTE,
@@ -455,6 +461,41 @@ describe("/api/hr document routes: who reaches what", () => {
       }
     }
     for (const fn of MOCKS) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("plan 3b: the storage meter and the Expiring view", () => {
+  it("GET /documents/storage and /documents/expiring need hr:view and are not swallowed by /:documentId", async () => {
+    // An EMPLOYEE and an ADMIN (no hr:*) are refused at the gate; no service runs.
+    for (const [role, perms] of [["EMPLOYEE", EMPLOYEE_BASELINE], ["ADMIN", ADMIN]] as const) {
+      as(role, [...perms]);
+      for (const path of ["/api/hr/documents/storage", "/api/hr/documents/expiring"]) {
+        const res = await request(app()).get(path);
+        expect(res.status, `${role} ${path}`).toBe(403);
+        expect(res.headers["cache-control"]).toBe("no-store");
+      }
+    }
+    expect(getHrDocumentStorage).not.toHaveBeenCalled();
+    expect(listExpiringHrDocuments).not.toHaveBeenCalled();
+
+    as("VIEWER", [...EMPLOYEE_BASELINE, "hr:view"]);
+    const storage = await request(app()).get("/api/hr/documents/storage");
+    expect(storage.status).toBe(200);
+    expect(storage.body).toEqual({ usedBytes: 0, quotaBytes: 2048 * 1024 * 1024 });
+    expect(storage.headers["cache-control"]).toBe("no-store");
+    expect(getHrDocumentStorage.mock.calls[0][0]).toMatchObject({ id: currentUserId, permissions: [...EMPLOYEE_BASELINE, "hr:view"] });
+    const expiring = await request(app()).get("/api/hr/documents/expiring?within=60");
+    expect(expiring.status).toBe(200);
+    expect(expiring.body).toEqual({ within: 30, items: [], truncated: false });
+    expect(listExpiringHrDocuments.mock.calls[0][1]).toEqual({ within: "60" });
+    // A query on the storage meter is refused (strict); the Expiring view's own schema parses ?within=.
+    const strict = await request(app()).get("/api/hr/documents/storage?userId=x");
+    expect(strict.status).toBe(422);
+    expect(strict.body.code).toBe("HR_DOCUMENT_INVALID");
+    // Neither path reached a document route (no 404 HR_DOCUMENT_NOT_FOUND, no document service).
+    for (const fn of MOCKS) expect(fn).not.toHaveBeenCalled();
+    getHrDocumentStorage.mockClear();
+    listExpiringHrDocuments.mockClear();
   });
 });
 

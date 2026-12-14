@@ -24,6 +24,10 @@ const NAME = "20261214140000_hrms_documents";
 const PRISMA_DIR = path.resolve(fileURLToPath(new URL("../../prisma", import.meta.url)));
 const MIGRATIONS_DIR = path.join(PRISMA_DIR, "migrations");
 const TABLES = ["HrDocumentType", "HrDocument"] as const;
+/** A later migration that adds `HrDocument` columns and indexes with its own guarded DDL (and pins them in
+ *  its own test, hrms-policies-migration.test.ts): `expiryRemindedDays` and the `expiresOn` index (plan 3b D9).
+ *  The column check below reads the UNION of both migrations, so the model still has to match the SQL. */
+const LATER = "20261214150000_hrms_policies_expiry";
 
 /** `--` comments stripped (they describe the very SQL being matched), case kept. Read lazily so a
  *  missing file fails these tests by name rather than the whole suite at collection. */
@@ -33,6 +37,12 @@ const raw = () =>
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n");
 const code = () => raw().toLowerCase();
+const laterCode = () =>
+  readFileSync(path.join(MIGRATIONS_DIR, LATER, "migration.sql"), "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .toLowerCase();
 
 const schema = () => readFileSync(path.join(PRISMA_DIR, "schema.prisma"), "utf8");
 
@@ -71,6 +81,7 @@ function expectedSqlType(field: { name: string; type: string; attrs: string }): 
     if (kind === "Char" && size) return `char(${size})`;
     if (kind === "Text" && !size) return "text";
     if (kind === "Date" && !size) return "date";
+    if (kind === "TinyInt" && !size) return "tinyint";
     throw new Error(`${field.name}: unmapped native type @db.${kind}${size ?? ""}`);
   }
   if (field.type in ENUMS) return sqlEnum(prismaEnum(field.type));
@@ -106,6 +117,19 @@ function createBody(table: string): string {
 }
 
 const columnsOf = (body: string) => [...body.matchAll(/^\s*`(\w+)`\s+([^\n]*?),?$/gm)].map((m) => ({ name: m[1], rest: m[2] }));
+
+/** The columns `table` has once every migration ran: its CREATE TABLE here plus the later guarded ADD COLUMNs. */
+const allColumnsOf = (table: string) => [
+  ...columnsOf(createBody(table)),
+  ...[...laterCode().matchAll(new RegExp(`'alter table \`${table.toLowerCase()}\` add column \`(\\w+)\` ([^']*)'`, "g"))].map((m) => ({ name: m[1], rest: m[2] }))
+];
+/** The index lines of `table` once every migration ran: its CREATE TABLE body plus the later guarded CREATE INDEXes,
+ *  each in the CREATE TABLE form ("index `name`(`col`, ...)"). */
+const allIndexText = (table: string) =>
+  [
+    createBody(table),
+    ...[...laterCode().matchAll(new RegExp(`'create index (\`\\w+\`) on \`${table.toLowerCase()}\`(\\([^)]*\\))'`, "g"))].map((m) => `index ${m[1]}${m[2]}`)
+  ].join("\n");
 
 /** Splits a SQL value list at top-level commas, respecting '...' literals ('' escapes) and parens. */
 function splitSqlValues(list: string): string[] {
@@ -270,7 +294,7 @@ describe(`tenant migration ${NAME}`, () => {
   it("the Prisma models and the migration list the same columns, and the ENUM values match the shared lists", () => {
     for (const table of TABLES) {
       const fields = modelFields(table);
-      const columns = columnsOf(createBody(table));
+      const columns = allColumnsOf(table);
       expect(columns.map((c) => c.name).sort(), table).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
       for (const field of fields) {
         const label = `${table}.${field.name}`;
@@ -302,10 +326,10 @@ describe(`tenant migration ${NAME}`, () => {
     expect(typeBody).toContain("index `hrdocumenttype_archivedat_sortorder_idx`(`archivedat`, `sortorder`)");
     expect(typeBody.match(/\bindex `/g)).toHaveLength(3);
 
-    const docBody = createBody("HrDocument");
-    expect(docBody).toMatch(/primary key \(`id`\)/);
+    expect(createBody("HrDocument")).toMatch(/primary key \(`id`\)/);
+    const docBody = allIndexText("HrDocument");
     const docIndexes = [...prismaBlock("model", "HrDocument").matchAll(/@@index\(\[([^\]]+)\]\)/g)].map((m) => m[1].split(",").map((s) => s.trim()));
-    expect(docIndexes).toEqual([["userId", "deletedAt"], ["status", "deletedAt", "createdAt"], ["typeId"], ["userId", "typeId", "sha256"], ["purgedAt"]]);
+    expect(docIndexes).toEqual([["userId", "deletedAt"], ["status", "deletedAt", "createdAt"], ["typeId"], ["userId", "typeId", "sha256"], ["purgedAt"], ["expiresOn"]]);
     for (const cols of docIndexes) {
       const name = `hrdocument_${cols.map((c) => c.toLowerCase()).join("_")}_idx`;
       const quoted = cols.map((c) => "`" + c.toLowerCase() + "`").join(", ");

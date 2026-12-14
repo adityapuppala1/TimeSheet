@@ -92,6 +92,35 @@ vi.mock("../../src/services/hr-profile/profile.service.js", () => ({
   listHrDirectory: vi.fn()
 }));
 
+// Plan 3b Task 6: the four policy routers are mounted here too; their services are mocked (routing alone).
+const listHrPolicies = vi.fn(async () => [{ id: "policy" }]);
+const getHrPrivacyNoticeAdmin = vi.fn(async () => ({ notice: null, starter: "s" }));
+const listMyHrPolicies = vi.fn(async (a: { id: string }) => ({ privacyNotice: null, policies: [], pendingCount: 0, owner: a.id }));
+const listPersonHrPolicies = vi.fn(async (_a: unknown, id: string) => [{ owner: id }]);
+vi.mock("../../src/services/hr-policy-library/policy.service.js", () => ({
+  hrPolicyNotFound: vi.fn(),
+  listHrPolicies: () => listHrPolicies(),
+  getHrPolicy: vi.fn(),
+  createHrPolicy: vi.fn(),
+  updateHrPolicy: vi.fn(),
+  setHrPolicyArchived: vi.fn(),
+  publishHrPolicyVersion: vi.fn(),
+  listHrPolicyPeople: vi.fn(),
+  downloadHrPolicyVersion: vi.fn(),
+  hrPolicyScopeOptions: vi.fn()
+}));
+vi.mock("../../src/services/hr-policy-library/acknowledgement.service.js", () => ({
+  listMyHrPolicies: (a: { id: string }) => listMyHrPolicies(a),
+  acknowledgeHrPolicy: vi.fn(),
+  listPersonHrPolicies: (a: unknown, id: string) => listPersonHrPolicies(a, id)
+}));
+vi.mock("../../src/services/hr-policy-library/privacy-notice.service.js", () => ({
+  getHrPrivacyNoticeAdmin: () => getHrPrivacyNoticeAdmin(),
+  publishHrPrivacyNotice: vi.fn()
+}));
+vi.mock("../../src/services/hr-documents/document-quota.js", () => ({ getHrDocumentStorage: vi.fn() }));
+vi.mock("../../src/services/hr-documents/document-expiry.js", () => ({ listExpiringHrDocuments: vi.fn() }));
+
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 
@@ -284,6 +313,43 @@ describe("/api/hr", () => {
       expect(res.status, path).toBe(404);
       expect(res.body.code, path).toBe("HR_PERSON_NOT_FOUND");
     }
+  });
+
+  it("mounts the four policy routers and /profile/me and /people/:userId/profile still answer", async () => {
+    const person = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+    getHrProfileView.mockClear();
+    as("HR", HR);
+    const list = await request(app()).get("/api/hr/policies");
+    expect(list.status).toBe(200);
+    expect(list.body).toEqual([{ id: "policy" }]);
+    const notice = await request(app()).get("/api/hr/privacy-notice");
+    expect(notice.status).toBe(200);
+    expect(notice.body).toEqual({ notice: null, starter: "s" });
+    const mine = await request(app()).get("/api/hr/profile/me/policies");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toMatchObject({ owner: "u-1", pendingCount: 0 });
+    const theirs = await request(app()).get(`/api/hr/people/${person}/policies`);
+    expect(theirs.status).toBe(200);
+    expect(theirs.body).toEqual([{ owner: person }]);
+
+    // The profile routes keep their behaviour.
+    const me = await request(app()).get("/api/hr/profile/me");
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ userId: "u-1", via: "self" });
+    const profile = await request(app()).get(`/api/hr/people/${person}/profile`);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ userId: person, via: "hr" });
+    expect(getHrProfileView).toHaveBeenCalledTimes(2);
+    for (const path of ["/api/hr/people/nope/policies", "/api/hr/people/nope/profile"]) {
+      const res = await request(app()).get(path);
+      expect(res.status, path).toBe(404);
+      expect(res.body.code, path).toBe("HR_PERSON_NOT_FOUND");
+    }
+    // An ADMIN (no hr:*) still reads their own list, and nothing else of the library.
+    as("ADMIN", ADMIN);
+    expect((await request(app()).get("/api/hr/profile/me/policies")).status).toBe(200);
+    expect((await request(app()).get("/api/hr/policies")).status).toBe(403);
+    expect(listHrPolicies).toHaveBeenCalledTimes(1);
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {
