@@ -28,6 +28,8 @@ export * from "./hrms-policies.js";
 export * from "./hrms-checklists.js";
 /* HRMS phase 4b: the pre-joiner statuses, reasons, limits, schemas and views. */
 export * from "./hrms-pre-joiners.js";
+/* HRMS phase 5: the probation review recommendations, limits, schemas and views. */
+export * from "./hrms-probation.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and

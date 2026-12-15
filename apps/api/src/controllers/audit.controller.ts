@@ -40,7 +40,7 @@ auditRouter.get("/", validate(querySchema), async (req, res) => {
   const actor = (req.query.actorId as string | undefined) || undefined;
   const take = Math.min(Number(req.query.take ?? 100) || 100, 500);
   const rows = await prisma.auditLog.findMany({
-    where: { action, entity, actorId: actor, AND: [hrAuditWhere(req.user!.permissions)] },
+    where: { action, entity, actorId: actor, AND: [hrAuditWhere(req.user!.permissions, req.user!.id)] },
     orderBy: { createdAt: "desc" },
     take,
     include: { actor: { select: { id: true, name: true, email: true } } }

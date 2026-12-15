@@ -6,6 +6,7 @@
 import type { HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumentsView, HrMyPoliciesView, HrMyPolicyItem, HrPolicyAdminView, HrPolicyDetailView, HrPolicyInput, HrPolicyPeoplePage, HrPolicyScopeOptions, HrPolicyVersionView, HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
 import type { HrChecklistKind, HrChecklistRunStatus, HrChecklistRunSummary, HrChecklistRunView, HrChecklistRunsPage, HrChecklistTaskView, HrChecklistTemplateDetailView, HrChecklistTemplateInput, HrChecklistTemplateView, HrMyChecklistTasksView, HrUnassignedChecklistPage } from "@timesheet/shared";
 import type { HrPreJoinerConvertInput, HrPreJoinerConvertResult, HrPreJoinerInput, HrPreJoinerListStatus, HrPreJoinerView, HrPreJoinerWithdrawReason, HrPreJoinersPage, HrSeatHeadroomView } from "@timesheet/shared";
+import type { HrMyProbationReviews, HrProbationExtensionInput, HrProbationListExtras, HrProbationPersonView, HrProbationReviewInput } from "@timesheet/shared";
 import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
@@ -111,6 +112,8 @@ export interface ProbationPerson {
   defaultEnd: string | null;
   extended: boolean;
   status: ProbationState;
+  /** People (HR) core on only (phase 5); absent otherwise. */
+  hrms?: HrProbationListExtras | null;
 }
 
 export interface ProbationList {
@@ -349,4 +352,15 @@ export const hrPreJoinersApi = {
     body.append("file", file, `upload${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
     return (await api.post<HrDocumentView>(`${preJoinerBase(id)}/documents`, body, { headers: { "Content-Type": "multipart/form-data" } })).data;
   }
+};
+
+// Phase 5: probation reviews and extension requests (/hr/probation).
+export const hrMyProbationReviewsKey = ["hr", "probation", "my-reviews"] as const;
+export const hrProbationPersonKey = (userId: string) => ["hr", "probation", "person", userId] as const;
+const probationBase = (userId: string) => `/hr/probation/people/${encodeURIComponent(userId)}`;
+export const hrProbationApi = {
+  myReviews: async () => (await api.get<HrMyProbationReviews>("/hr/probation/my-reviews")).data,
+  person: async (userId: string) => (await api.get<HrProbationPersonView>(probationBase(userId))).data,
+  submitReview: async (userId: string, body: HrProbationReviewInput) => (await api.post<HrProbationPersonView>(`${probationBase(userId)}/reviews`, body)).data,
+  requestExtension: async (userId: string, body: HrProbationExtensionInput) => (await api.post<HrChangeRequestView>(`${probationBase(userId)}/extension-requests`, body)).data
 };

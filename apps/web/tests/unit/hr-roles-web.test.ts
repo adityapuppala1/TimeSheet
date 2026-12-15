@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { roles } from "@timesheet/shared";
 import { describe, expect, it } from "vitest";
+import { canManageProbation } from "../../src/lib/attendance-analytics";
 import { userCsvSample } from "../../src/lib/user-csv";
 import { MATRIX_ROLES } from "../../src/utils/email-matrix-roles";
 
@@ -30,7 +31,9 @@ describe("HR roles on the web", () => {
   });
 
   it("the probation views are open to HR as well as admins", () => {
-    expect(read("../../src/lib/attendance-analytics.ts")).toMatch(/PROBATION_VIEW_ROLES = new Set\(\[[^\]]*"HR"[^\]]*"HR_ADMIN"/);
-    expect(read("../../src/pages/Attendance.tsx")).toContain("PROBATION_VIEW_ROLES");
+    expect(canManageProbation({ role: "HR", permissions: ["hr:manage"] })).toBe(true);
+    expect(canManageProbation({ role: "HR_ADMIN", permissions: ["hr:manage"] })).toBe(true);
+    expect(canManageProbation({ role: "HR", permissions: ["hr:view"] })).toBe(false);
+    expect(read("../../src/pages/Attendance.tsx")).toContain("canManageProbation");
   });
 });

@@ -773,6 +773,49 @@ async function createImportedUser(
 }
 
 /**
+ * Plan 5 D9 (C12): with People (HR) core and probation on, an existing person's probation end moves only through an
+ * extension request (PROBATION_EXTEND). A changed one in an import row is skipped with a warning (the rest of the row
+ * still saves); the stored one is no change and is not written either. A new person's end date is initial data.
+ */
+async function probationEndImportWarnings(userId: string, data: { probationEndDate?: Date }, needsRequest: () => Promise<boolean>): Promise<string[]> {
+  if (data.probationEndDate === undefined || !(await needsRequest())) return [];
+  const stored = await prisma.user.findUnique({ where: { id: userId }, select: { probationEndDate: true } });
+  const changed = !sameDay(stored?.probationEndDate, data.probationEndDate);
+  delete data.probationEndDate;
+  return changed ? ["Probation end not changed: with People (HR) on, it changes through an extension request."] : [];
+}
+
+/** The import's probation switches, read lazily and once per file (plan 5 D9): does a probation end need a request, and the
+ *  join-date freeze (null while People (HR) core or probation is off). */
+interface ImportProbationGate {
+  needsRequest: () => Promise<boolean>;
+  freezer: () => Promise<ProbationEndFreezer | null>;
+}
+
+/**
+ * An existing person's import write. With a freezer (People (HR) core and probation on, a join date in the row) it runs
+ * under the subject's row lock, as the PATCH does, so the freeze reads the very row it writes (plan 5 D9, review SF1).
+ * Otherwise the plain write, as before. Returns whether the probation end was frozen.
+ */
+async function writeImportedUser(userId: string, data: ReturnType<typeof profileData>, row: UserCsvRow, freezer: ProbationEndFreezer | null): Promise<boolean> {
+  const write = (db: Prisma.TransactionClient) =>
+    db.user.update({ where: { id: userId }, data, select: { id: true } }).catch((error: unknown) => {
+      throw uniqueClash(error, row);
+    });
+  if (!freezer) {
+    await write(prisma);
+    return false;
+  }
+  return hrSubjectTransaction(async (tx) => {
+    await lockProfileSubject(tx, userId);
+    const locked = await tx.user.findUnique({ where: { id: userId }, select: PROBATION_FREEZE_SELECT });
+    const frozen = locked ? freezeProbationEnd(freezer, locked, data) : false;
+    await write(tx);
+    return frozen;
+  }, userBusy);
+}
+
+/**
  * An existing person's DETAILS from a row (job title, employee ID, phone, employment type, site,
  * join date, birthday for a super admin, GitHub, face verification; the manager in pass 2). Only
  * the cells the row fills in — an empty cell leaves the field as it is. Name, role, status and
@@ -784,7 +827,8 @@ async function updateImportedUser(
   row: UserCsvRow,
   existing: ExistingAccount,
   siteId: string | undefined,
-  dateOfBirthNeedsRequest: () => Promise<boolean>
+  dateOfBirthNeedsRequest: () => Promise<boolean>,
+  probation: ImportProbationGate
 ): Promise<string[]> {
   const refusal = actOnRefusal(actor, toAuthorityTarget({ ...existing, deletedAt: existing.deletedAt ?? null }));
   if (refusal) throw new Error(refusal);
@@ -798,6 +842,8 @@ async function updateImportedUser(
     if (!sameDay(stored?.dateOfBirth, data.dateOfBirth)) warnings.push("Date of birth not changed: with People (HR) on, it changes through an HR request.");
     delete data.dateOfBirth;
   }
+  // Plan 5 D9 (C12): the same for an existing person's probation end.
+  warnings.push(...(await probationEndImportWarnings(existing.id, data, probation.needsRequest)));
   const unchanged = [
     row.name !== existing.name ? "name" : null,
     row.role !== existing.role.name ? "role" : null,
@@ -806,11 +852,9 @@ async function updateImportedUser(
   if (unchanged.length) warnings.push(`The ${unchanged.join(", ")} in the file differ but were not changed: an import only fills in details. Use Edit for those.`);
   if (row.password) warnings.push("Password ignored for an existing person: use Reset password.");
   if (Object.keys(data).length === 0) return warnings;
-  try {
-    await prisma.user.update({ where: { id: existing.id }, data, select: { id: true } });
-  } catch (error) {
-    throw uniqueClash(error, row);
-  }
+  // Plan 5 D9 (review SF1): a corrected join date keeps the probation end in force (frozen under the row lock).
+  const frozen = await writeImportedUser(existing.id, data, row, data.joinDate === undefined ? null : await probation.freezer());
+  await auditProbationEndFrozen(actor.id, existing.id, frozen);
   // HR checklists (plan 4a D8): a moved join date re-dates the person's open checklist. After the write (its own
   // committed statement, no lock held); never throws, so the row's outcome stays the import's.
   if (data.joinDate !== undefined) await syncHrChecklistSubjectSafely(existing.id);
@@ -864,6 +908,15 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
   // a date of birth (a new row's is initial data entry, never a change).
   let coreOn: Promise<boolean> | undefined;
   const dateOfBirthNeedsRequest = () => (coreOn ??= isHrmsModuleOn("core"));
+  // Plan 5 D9: the same for a probation end (People (HR) core AND probation on), read lazily, once per file.
+  // The join-date freeze (review SF1) reads the same switch, plus the probation months, only for a row with a join date.
+  let probationOn: Promise<boolean> | undefined;
+  let freezerOn: Promise<ProbationEndFreezer | null> | undefined;
+  const needsRequest = () => (probationOn ??= probationEndNeedsRequest(true));
+  const probationGate: ImportProbationGate = {
+    needsRequest,
+    freezer: () => (freezerOn ??= needsRequest().then((on) => (on ? probationEndFreezer() : null)))
+  };
 
   // Pass 1 — create (or, when asked, update) every valid row without a manager link yet.
   await forEachInOrder(checks, async (check, i) => {
@@ -885,7 +938,7 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       if (existing) {
         if (existing.deletedAt) throw new Error("This email belongs to a deleted account (kept for audit history), so it can't be reused");
         if (!updateExisting) throw new Error("A user with this email already exists (tick “Update people who already exist” to fill in their details)");
-        warnings.push(...(await updateImportedUser(actor, row, existing, siteId, dateOfBirthNeedsRequest)));
+        warnings.push(...(await updateImportedUser(actor, row, existing, siteId, dateOfBirthNeedsRequest, probationGate)));
         emailToId.set(row.email.toLowerCase(), existing.id);
         results.push({ row: i, email, success: true, action: "updated", userId: existing.id, ...(warnings.length ? { warnings } : {}) });
         return;
@@ -1119,6 +1172,84 @@ const dateOfBirthNeedsRequestError = () =>
     code: "HR_FIELD_NEEDS_REQUEST"
   });
 
+/** Plan 5 D9 (C12): with People (HR) core and probation on (`needsRequest`), a CHANGED probation end is refused here
+ *  (compared with the value read under the row lock); it moves through a PROBATION_EXTEND request that an hr:approve
+ *  holder decides. Re-sending the stored value is no change. */
+function assertProbationEndUnchanged(needsRequest: boolean, stored: Date | null, sent: Date | null | undefined): void {
+  if (!needsRequest || sameDay(stored, sent)) return;
+  throw new AppError(409, "With People (HR) on, a probation end date changes through an extension request: Attendance > Organisation > Probation.", {
+    code: "HR_FIELD_NEEDS_REQUEST"
+  });
+}
+
+/** Plan 5 D1/D9: does a probation end that was `sent` need an extension request instead (probationNeedsRequest)? False,
+ *  with no read, when none was sent. Imported when first needed, so the probation modules load only for a PATCH or an
+ *  import that carries a probation end. A control-plane read: never call it inside a transaction. */
+async function probationEndNeedsRequest(sent: boolean): Promise<boolean> {
+  if (!sent) return false;
+  return (await import("../services/hr-probation/probation-access.js")).probationNeedsRequest();
+}
+
+/** The default probation end from a join date (YYYY-MM-DD), or null when that probation is long settled. */
+type ProbationEndFreezer = (oldJoinDate: string) => string | null;
+
+/**
+ * Plan 5 D9 (review SF1): only call it with People (HR) core and probation on. Reads the probation months (and loads the
+ * probation module, lazily, like probationEndNeedsRequest) before any transaction. The freezer gives the default end the
+ * OLD join date put in force, or null when that end passed more than SETTLED_AFTER_DAYS ago (probationState's `settled`:
+ * no probation in force to protect, and freezing it would list a long-confirmed person as overdue).
+ */
+async function probationEndFreezer(): Promise<ProbationEndFreezer> {
+  const [{ defaultProbationEnd, probationState }, { getAttendanceSettings }] = await Promise.all([
+    import("../services/probation.service.js"),
+    import("../services/attendance-settings.service.js")
+  ]);
+  const months = Number((await getAttendanceSettings()).probationMonths ?? 3);
+  const today = todayKeyFor(new Date(), null, serverTimezone);
+  return (oldJoinDate) => {
+    const state = probationState({ joinDate: oldJoinDate, probationEndDate: null, confirmedAt: null }, months, today, 0);
+    return state.settled ? null : defaultProbationEnd(oldJoinDate, months);
+  };
+}
+
+const PROBATION_FREEZE_SELECT = { joinDate: true, probationEndDate: true, probationConfirmedAt: true } as const;
+
+/**
+ * Plan 5 D9 (review SF1), under the subject's row lock: a join-date edit must not silently move a probation end. When the
+ * locked person is unconfirmed, has no explicit end and a join date that `data` changes, the end the OLD join date put in
+ * force is written with it (`data.probationEndDate`): the join date is corrected, the end stays, and moving it still needs a
+ * PROBATION_EXTEND request. Returns whether it froze one. A confirmed person, an explicit end, no stored join date or no
+ * freezer (People (HR) or probation off): unchanged, false.
+ */
+function freezeProbationEnd(
+  freezer: ProbationEndFreezer | null,
+  locked: { joinDate: Date | null; probationEndDate: Date | null; probationConfirmedAt: Date | null },
+  data: { joinDate?: Date | null; probationEndDate?: Date | null }
+): boolean {
+  if (!freezer || data.joinDate === undefined || locked.probationConfirmedAt || locked.probationEndDate || !locked.joinDate) return false;
+  if (sameDay(locked.joinDate, data.joinDate)) return false;
+  const end = freezer(locked.joinDate.toISOString().slice(0, 10));
+  if (!end) return false;
+  data.probationEndDate = new Date(`${end}T00:00:00Z`);
+  return true;
+}
+
+/** The freeze's audit row, after the commit: field names and the subject's id only, never a date (the `hr.probation_`
+ *  prefix keeps it behind hr:view and out of Ask AI, plan 5 D14). */
+async function auditProbationEndFrozen(actorId: string, userId: string, frozen: boolean): Promise<void> {
+  if (frozen) await audit(actorId, "hr.probation_end_frozen", "User", userId, { field: "probationEndDate", cause: "joinDate" });
+}
+
+/** The PATCH's probation switches, read once before its transaction: whether a sent probation end needs a request (D9), and
+ *  the join-date freezer (review SF1). No read at all when neither field was sent. */
+async function probationPatchRules(data: PatchData): Promise<{ endRequestOnly: boolean; freezer: ProbationEndFreezer | null }> {
+  const on = await probationEndNeedsRequest(data.probationEndDate !== undefined || data.joinDate !== undefined);
+  return {
+    endRequestOnly: on && data.probationEndDate !== undefined,
+    freezer: on && data.joinDate !== undefined ? await probationEndFreezer() : null
+  };
+}
+
 /** A PATCH transaction lost to lock contention (it waits on the same User row as an HR change and a
  *  profile save, D12): 409, nothing written, safe to retry; never a 500. */
 const userBusy = () => new AppError(409, "Someone else is changing this person right now. Try again.", { code: "USER_BUSY" });
@@ -1200,6 +1331,10 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
 
   // Plan 2 D9: read once, and only when a date of birth was sent (after the super-admin check above).
   const dateOfBirthNeedsRequest = data.dateOfBirth !== undefined && (await isHrmsModuleOn("core"));
+  // Plan 5 D9: likewise for a probation end date (People (HR) core AND probation on), read before the transaction, and
+  // the join-date freeze (review SF1) with it.
+  const probationRules = await probationPatchRules(data);
+  let probationEndFrozen = false;
 
   // A non-null manager is a second User row this transaction reaches: the update's
   // User_managerId_fkey check share-locks it. Taken after the subject's lock, that could deadlock
@@ -1222,7 +1357,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       await lockProfileSubject(tx, targetId, undefined, ...managerLock);
       const locked = await tx.user.findUnique({
         where: { id: targetId },
-        select: { ...AUTHORITY_TARGET_SELECT, email: true, ...(dateOfBirthNeedsRequest ? { dateOfBirth: true } : {}) }
+        select: { ...AUTHORITY_TARGET_SELECT, email: true, dateOfBirth: dateOfBirthNeedsRequest, ...PROBATION_FREEZE_SELECT }
       });
       if (!locked) throw new AppError(404, "User not found");
       if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
@@ -1232,6 +1367,10 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       if (dateOfBirthNeedsRequest && !sameDay((locked as { dateOfBirth?: Date | null }).dateOfBirth, data.dateOfBirth)) {
         throw dateOfBirthNeedsRequestError();
       }
+      // Plan 5 D9: the same compare for the probation end, so an extension approved while this waited counts as stored.
+      assertProbationEndUnchanged(probationRules.endRequestOnly, locked.probationEndDate, data.probationEndDate);
+      // Review SF1: a corrected join date keeps the default end in force (written with it, from this locked row).
+      probationEndFrozen = freezeProbationEnd(probationRules.freezer, locked, data);
       // S1 (plan 2 D8): a real change of address (not the same one in another case) is refused while
       // a sensitive HR request about the person waits, and is recorded for the bank cooling and the
       // 30-day old-address notices. Through `tx`, after the lock: a request committed before the lock
@@ -1248,6 +1387,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       return updated;
     }, userBusy);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
+  await auditProbationEndFrozen(req.user!.id, user.id, probationEndFrozen);
   // After the transaction above committed (plan 4a D8, D11); it never throws: the save stands.
   await syncChecklistsAfterPatch(req.body, user.id);
   const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);

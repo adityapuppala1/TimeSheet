@@ -7,8 +7,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UserCheck } from "lucide-react";
 import { useState } from "react";
 import { PROBATION_TEXT, PROBATION_TONE } from "../../lib/hr-ui";
+import { probationServerMessage } from "../../lib/hr-probation";
 import { runInBackground } from "../../lib/run-in-background";
-import { probationApi, type ProbationPerson } from "../../services/hr-api";
+import { useHrmsStatus } from "../../lib/use-hrms";
+import { hrProbationApi, probationApi, type ProbationPerson } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -21,13 +23,39 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, SectionCard } from "./attendance-ui";
+import { ProbationReviewsDialog } from "./ProbationReviewsDialog";
 import { useProbationEnabled } from "./WorkFromHome";
+
+const RECOMMENDS = { CONFIRM: "Confirm", EXTEND: "Extend", TERMINATE: "End employment" } as const;
+const PENDING_LINE = "An extension is waiting for approval in HR approvals.";
+
+/** "2 of 3 reviews in · Recommends: Extend" (hr:view only: the API sends reviews as null otherwise). */
+function reviewSummary(reviews: NonNullable<NonNullable<ProbationPerson["hrms"]>["reviews"]>): string {
+  const total = reviews.submitted + reviews.open + reviews.overdue;
+  const base = `${reviews.submitted} of ${total} reviews in`;
+  return reviews.latest ? `${base} · Recommends: ${RECOMMENDS[reviews.latest.recommendation]}` : base;
+}
+
+function dialogDescription(kind: "confirm" | "extend", person: ProbationPerson, hrmsOn: boolean): string {
+  if (kind === "confirm") return "They are told they are confirmed. A note is optional.";
+  const current = `Current end date: ${person.endDate ?? "not set"}.`;
+  return hrmsOn ? `${current} An HR admin decides the request.` : `${current} They are told about the new date and the reason.`;
+}
+
+/** Ids compare as the database does (case-insensitively). */
+const isSelf = (userId: string, viewerId: string | undefined) => viewerId !== undefined && userId.toLowerCase() === viewerId.toLowerCase();
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
 export function ProbationAdminView() {
   const qc = useQueryClient();
   const on = useProbationEnabled();
+  const user = useAuthStore((s) => s.user);
+  const hrmsOn = Boolean(useHrmsStatus()?.enabled.core);
+  const perms = user?.permissions ?? [];
+  const canView = hrmsOn && perms.includes("hr:view");
+  const canRequest = hrmsOn && perms.includes("hr:manage");
+  const [reviewsFor, setReviewsFor] = useState<{ userId: string; name: string } | null>(null);
   const list = useQuery({ queryKey: ["attendance", "probation", "list"], queryFn: probationApi.list, enabled: on, retry: false });
   const [dialog, setDialog] = useState<{ kind: "confirm" | "extend"; person: ProbationPerson } | null>(null);
   const [note, setNote] = useState("");
@@ -48,14 +76,15 @@ export function ProbationAdminView() {
   const confirm = useMutation({
     mutationFn: (p: ProbationPerson) => probationApi.confirm(p.userId, note.trim() || undefined),
     onSuccess: () => done("Probation confirmed"),
-    onError: (err) => setError(serverMessage(err, "Could not confirm. Try again."))
+    onError: (err) => setError(hrmsOn ? probationServerMessage(err) : serverMessage(err, "Could not confirm. Try again."))
   });
   const extend = useMutation({
-    mutationFn: (p: ProbationPerson) => probationApi.extend(p.userId, endDate, note.trim()),
-    onSuccess: () => done("Probation extended"),
-    onError: (err) => setError(serverMessage(err, "Could not extend. Try again."))
+    mutationFn: (p: ProbationPerson) => (hrmsOn ? hrProbationApi.requestExtension(p.userId, { endDate, reason: note.trim() }) : probationApi.extend(p.userId, endDate, note.trim())),
+    onSuccess: () => done(hrmsOn ? "Sent for approval. An HR admin decides it in HR approvals." : "Probation extended"),
+    onError: (err) => setError(hrmsOn ? probationServerMessage(err) : serverMessage(err, "Could not extend. Try again."))
   });
 
+  const reasonLabel = hrmsOn ? "Reason (for the approver)" : "Reason (required)";
   if (!on) return <EmptyState icon={UserCheck} title="Probation tracking is not switched on" description="Turn it on in Workspace Settings, Attendance & Leave." />;
   const data = list.data;
   const counts = data
@@ -87,6 +116,7 @@ export function ProbationAdminView() {
             </p>
           )}
           {data.people.length === 0 && <EmptyState compact icon={UserCheck} title="No one on probation" description="People with a join date appear here until they are confirmed." />}
+          {hrmsOn && !canRequest && data.people.length > 0 && <p className="text-xs text-muted-foreground">Extensions are requested by HR.</p>}
           {data.people.length > 0 && (
             <div className="min-w-0 overflow-x-auto rounded-md border border-border">
               <table className="w-full border-collapse text-sm" aria-label="Probation">
@@ -100,7 +130,10 @@ export function ProbationAdminView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.people.map((p) => (
+                  {data.people.map((p) => {
+                    // D4 (final review B1): nobody reads their own reviews here, hr:view or not (the API blanks them too).
+                    const showReviews = canView && !isSelf(p.userId, user?.id);
+                    return (
                     <tr key={p.userId} className="border-t border-border">
                       <th scope="row" className="px-3 py-2 text-left font-medium">
                         <span className="block truncate">{p.name}</span>
@@ -113,21 +146,34 @@ export function ProbationAdminView() {
                       </td>
                       <td className="px-3 py-2">
                         <Badge variant={PROBATION_TONE[p.status]}>{PROBATION_TEXT[p.status]}</Badge>
+                        {hrmsOn && p.hrms?.pendingExtension && <Badge variant="warning" className="ml-1.5">Extension waiting for approval</Badge>}
+                        {showReviews && p.hrms?.reviews && <span className="mt-1 block text-xs text-muted-foreground">{reviewSummary(p.hrms.reviews)}</span>}
                       </td>
                       <td className="px-3 py-2">
-                        {p.status !== "CONFIRMED" && (
-                          <span className="flex flex-wrap justify-end gap-1.5">
-                            <Button size="sm" className="min-h-[44px] sm:min-h-8" onClick={() => setDialog({ kind: "confirm", person: p })}>
+                        <span className="flex flex-wrap justify-end gap-1.5">
+                          {showReviews && (
+                            <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={() => setReviewsFor({ userId: p.userId, name: p.name })}>
+                              Reviews
+                            </Button>
+                          )}
+                          {p.status !== "CONFIRMED" && (
+                            <>
+                            <Button size="sm" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "confirm", person: p })}>
                               Confirm
                             </Button>
-                            <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={() => setDialog({ kind: "extend", person: p })}>
-                              Extend
-                            </Button>
-                          </span>
-                        )}
+                            {(!hrmsOn || canRequest) && (
+                              <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "extend", person: p })}>
+                                {hrmsOn ? "Request extension" : "Extend"}
+                              </Button>
+                            )}
+                            {p.hrms?.pendingExtension && <span className="w-full text-right text-xs text-muted-foreground">{PENDING_LINE}</span>}
+                            </>
+                          )}
+                        </span>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -135,6 +181,7 @@ export function ProbationAdminView() {
         </>
       )}
 
+      <ProbationReviewsDialog person={reviewsFor} onClose={() => setReviewsFor(null)} />
       <Dialog open={dialog !== null} onOpenChange={(o) => !o && close()}>
         <DialogContent data-testid="probation-dialog">
           {dialog && (
@@ -142,10 +189,13 @@ export function ProbationAdminView() {
               <DialogHeader>
                 <DialogTitle>{dialog.kind === "confirm" ? `Confirm ${dialog.person.name}` : `Extend probation for ${dialog.person.name}`}</DialogTitle>
                 <DialogDescription>
-                  {dialog.kind === "confirm" ? "They are told they are confirmed. A note is optional." : `Current end date: ${dialog.person.endDate ?? "not set"}. They are told about the new date and the reason.`}
+                  {dialogDescription(dialog.kind, dialog.person, hrmsOn)}
                 </DialogDescription>
               </DialogHeader>
               <div className="grid gap-3">
+                {dialog.kind === "confirm" && hrmsOn && dialog.person.hrms?.reviews && dialog.person.hrms.reviews.submitted === 0 && (
+                  <p className="text-sm text-warning-ink">No probation review has been submitted yet.</p>
+                )}
                 {dialog.kind === "extend" && (
                   <div className="grid gap-1.5">
                     <Label htmlFor="prob-end">New end date</Label>
@@ -153,8 +203,9 @@ export function ProbationAdminView() {
                   </div>
                 )}
                 <div className="grid gap-1.5">
-                  <Label htmlFor="prob-note">{dialog.kind === "confirm" ? "Note (optional)" : "Reason (required)"}</Label>
-                  <Textarea id="prob-note" rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <Label htmlFor="prob-note">{dialog.kind === "confirm" ? "Note (optional)" : reasonLabel}</Label>
+                  <Textarea id="prob-note" rows={3} maxLength={hrmsOn && dialog.kind === "extend" ? 500 : 1000} value={note} onChange={(e) => setNote(e.target.value)} />
+                  {dialog.kind === "extend" && hrmsOn && <p className="text-xs text-muted-foreground">The approver reads this. {dialog.person.name} doesn't.</p>}
                 </div>
                 {error && (
                   <p role="alert" className="text-sm text-destructive-ink">
@@ -172,7 +223,7 @@ export function ProbationAdminView() {
                   </Button>
                 ) : (
                   <Button disabled={extend.isPending || !endDate || note.trim().length < 3} onClick={() => extend.mutate(dialog.person)}>
-                    Extend probation
+                    {hrmsOn ? "Send for approval" : "Extend probation"}
                   </Button>
                 )}
               </DialogFooter>

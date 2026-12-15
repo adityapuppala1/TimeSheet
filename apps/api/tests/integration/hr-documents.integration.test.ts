@@ -573,7 +573,8 @@ describe("HR documents: real database and disk", () => {
       ["bareRequest:hr.change_expired", "bareUser:hr.probation_extended", "other:hr.change_requested", "purge:hr.change_approved", "purge:hr.change_requested"].sort()
     );
     expect(await actionsFor(hrAuditWhere(["hr:view", "hr:approve"]))).toEqual(["bareUser:hr.probation_extended", "other:hr.change_requested"]);
-    expect(await actionsFor({ AND: [hrAuditWhere(full), askAiAuditExclusion()] })).toEqual(["bareUser:hr.probation_extended", "other:hr.change_requested"]);
+    // Plan 5 D14: Ask AI also drops every hr.probation_* row (hr-probation.integration.test.ts pins the probation clauses as SQL).
+    expect(await actionsFor({ AND: [hrAuditWhere(full), askAiAuditExclusion()] })).toEqual(["other:hr.change_requested"]);
 
     // The daily sweep: the file goes, storageKey is cleared, and a second run finds nothing.
     expect(await run(() => purge.sweepPurgedHrDocumentFiles())).toBe(1);

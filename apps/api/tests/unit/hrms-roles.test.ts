@@ -157,20 +157,48 @@ describe("prisma enum RoleName", () => {
   });
 });
 
-describe("probation roles follow the seeded hr:manage grant", () => {
+describe("probation roles follow the seeded hr:manage grant (plan 5 D5: permission keys, not role names)", () => {
   const hrManageHolders = () =>
     Object.entries(tenantRoleGrants())
       .filter(([, keys]) => keys.includes(permissions.HR_MANAGE))
       .map(([role]) => role)
       .sort();
 
-  it("the no-manager reminder goes to exactly the roles seeded with hr:manage", async () => {
-    const { PROBATION_REMINDER_FALLBACK_ROLES } = await import("../../src/services/probation.service.js");
-    expect([...PROBATION_REMINDER_FALLBACK_ROLES].sort()).toEqual(hrManageHolders());
+  it("probation managers are the admin roles plus the hr:manage holders seeded by tenantRoleGrants", async () => {
+    const { mayManageProbation } = await import("../../src/services/hr-probation/probation-access.js");
+    const { assertProbationActor, ...rest } = await import("../../src/services/probation.service.js");
+    const grants = tenantRoleGrants();
+    const managers = Object.entries(grants)
+      .filter(([role, keys]) => mayManageProbation({ role, permissions: keys }))
+      .map(([role]) => role)
+      .sort();
+    expect(managers).toEqual([...new Set([...hrManageHolders(), "ADMIN", "SUPER_ADMIN"])].sort());
+    // The service gate is the same rule, and a role NAME alone never qualifies (a custom "HR" with no hr:manage).
+    for (const [role, keys] of Object.entries(grants)) {
+      if (managers.includes(role)) expect(() => assertProbationActor({ role, permissions: keys })).not.toThrow();
+      else expect(() => assertProbationActor({ role, permissions: keys })).toThrow(/manage probation/);
+    }
+    expect(() => assertProbationActor({ role: "HR", permissions: [] })).toThrow(/manage probation/);
+    // The role-name sets are gone.
+    expect(rest).not.toHaveProperty("PROBATION_MANAGER_ROLES");
+    expect(rest).not.toHaveProperty("assertProbationRole");
   });
 
-  it("probation is managed by those roles plus ADMIN (which keeps the access it had before HRMS)", async () => {
-    const { PROBATION_MANAGER_ROLES } = await import("../../src/services/probation.service.js");
-    expect([...PROBATION_MANAGER_ROLES].sort()).toEqual([...hrManageHolders(), "ADMIN"].sort());
+  it("the probation reminder fallback is the hr:manage + hr:view holders", async () => {
+    const { HR_DIGEST_ROLE } = await import("../../src/services/hr-recipients.js");
+    const probation = await import("../../src/services/probation.service.js");
+    expect(probation).not.toHaveProperty("PROBATION_REMINDER_FALLBACK_ROLES");
+    // The digest rule (one role granting both keys) names keys, never roles...
+    const rule = JSON.stringify(HR_DIGEST_ROLE);
+    expect(rule).toContain(`"key":"${permissions.HR_MANAGE}"`);
+    expect(rule).toContain(`"key":"${permissions.HR_VIEW}"`);
+    expect(rule).not.toMatch(/"name"/);
+    // ...and with the seeded grants it reaches exactly the hr:manage holders (each also holds hr:view), never ADMIN.
+    const both = Object.entries(tenantRoleGrants())
+      .filter(([, keys]) => keys.includes(permissions.HR_MANAGE) && keys.includes(permissions.HR_VIEW))
+      .map(([role]) => role)
+      .sort();
+    expect(both).toEqual(hrManageHolders());
+    expect(both).not.toContain("ADMIN");
   });
 });

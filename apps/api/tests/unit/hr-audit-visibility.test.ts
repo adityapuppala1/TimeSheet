@@ -33,9 +33,12 @@ const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { en
 const SENS = "hr:documents:sensitive";
 /** The checklist tables (plan 4a D16): every hr.checklist_* row is written against one of them. */
 const CHECKLIST_ENTITIES = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
-/** D8 (plan 3a), D18 (plan 3b), D16 (plan 4a) and D15 (plan 4b): what Ask AI's audit_log tool ANDs in for EVERY caller: no
- *  document, policy, privacy notice, checklist or pre-joiner action, no row about a document, a document type, the policy library,
- *  a checklist or a pre-joiner, no purge request row. */
+/** Plan 5 D14: the engine's rows about a probation extension (or, from phase 6, termination) request. */
+const PROBATION_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PROBATION_EXTEND" } };
+const PROBATION_TERMINATE_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PROBATION_TERMINATE" } };
+/** D8 (plan 3a), D18 (plan 3b), D16 (plan 4a), D15 (plan 4b) and D14 (plan 5): what Ask AI's audit_log tool ANDs in for EVERY
+ *  caller: no document, policy, privacy notice, checklist, pre-joiner or probation action, no row about a document, a document
+ *  type, the policy library, a checklist, a pre-joiner or a probation review, no purge or probation request row. */
 const AI_HIDE_DOCS = {
   NOT: {
     OR: [
@@ -44,12 +47,24 @@ const AI_HIDE_DOCS = {
       { action: { startsWith: "hr.privacy_notice_" } },
       { action: { startsWith: "hr.checklist_" } },
       { action: { startsWith: "hr.pre_joiner_" } },
+      { action: { startsWith: "hr.probation_" } },
       {
         entity: {
-          in: ["HrDocument", "HrDocumentType", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement", ...CHECKLIST_ENTITIES, "HrPreJoiner"]
+          in: [
+            "HrDocument",
+            "HrDocumentType",
+            "HrCompanyPolicy",
+            "HrCompanyPolicyVersion",
+            "HrPolicyAcknowledgement",
+            ...CHECKLIST_ENTITIES,
+            "HrPreJoiner",
+            "HrProbationReview"
+          ]
         }
       },
-      PURGE_CHANGE_ROWS
+      PURGE_CHANGE_ROWS,
+      PROBATION_CHANGE_ROWS,
+      PROBATION_TERMINATE_CHANGE_ROWS
     ]
   }
 };
@@ -329,8 +344,9 @@ describe("askAiAuditExclusion and the checklists (plan 4a D16)", () => {
     }
     // And a row written against a checklist table is dropped whatever its action says.
     for (const entity of CHECKLIST_ENTITIES) expect(dropped({ action: "hr.something_else", entity }), entity).toBe(true);
-    // Not every hr.* row: the exclusion is narrow (Ask AI's hr:view callers still read probation and transfer rows).
-    expect(dropped({ action: "hr.probation_extended", entity: "User" })).toBe(false);
+    // Not every hr.* row: the exclusion is narrow (Ask AI's hr:view callers still read transfer rows; probation rows are out
+    // since plan 5 D14, pinned in their own describe).
+    expect(dropped({ action: "hr.transfer_exported", entity: "Workspace" })).toBe(false);
     expect(dropped({ action: "hr.checklists", entity: "User" })).toBe(false);
   });
 
@@ -376,9 +392,9 @@ describe("askAiAuditExclusion and the pre-joiners (plan 4b D15)", () => {
     expect(dropped({ action: "hr.checklist_moved", entity: "User" })).toBe(true);
     // A row written against the pre-joiner table is dropped whatever its action says.
     expect(dropped({ action: "hr.something_else", entity: "HrPreJoiner" })).toBe(true);
-    // Still narrow: user.created (conversion's account row, shown on the Audit log page to ADMIN) and probation rows stay.
+    // Still narrow: user.created (conversion's account row, shown on the Audit log page to ADMIN) stays. (Probation rows are out
+    // since plan 5 D14: see their own describe.)
     expect(dropped({ action: "user.created", entity: "User" })).toBe(false);
-    expect(dropped({ action: "hr.probation_extended", entity: "User" })).toBe(false);
     expect(dropped({ action: "hr.pre_joiners", entity: "User" })).toBe(false);
   });
 
@@ -390,6 +406,186 @@ describe("askAiAuditExclusion and the pre-joiners (plan 4b D15)", () => {
       await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
       expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
     }
+  });
+});
+
+describe("askAiAuditExclusion and probation (plan 5 D14)", () => {
+  /** Evaluates the exclusion on one audit row, the way the database would (prefix, entity list, the metadata.kind path). */
+  const dropped = (row: { action: string; entity: string; kind?: string }) => {
+    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
+    return clauses.some((c) => {
+      const action = c.action as { startsWith?: string } | undefined;
+      const entity = c.entity as string | { in?: string[] } | undefined;
+      const metadata = c.metadata as { path?: string; equals?: string } | undefined;
+      if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
+      if (typeof entity === "object" && entity.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
+      if (typeof entity === "string" && metadata?.path === "$.kind") return row.entity === entity && row.kind === metadata.equals;
+      return false;
+    });
+  };
+
+  it("askAiAuditExclusion drops hr.probation_* actions, the HrProbationReview entity and PROBATION_EXTEND/TERMINATE change rows", () => {
+    expect(visibility.askAiAuditExclusion()).toEqual(AI_HIDE_DOCS);
+    expect(visibility.HR_PROBATION_AUDIT_PREFIX).toBe("hr.probation_");
+    expect(visibility.HR_PROBATION_AUDIT_ENTITY).toBe("HrProbationReview");
+    // Every probation audit action the services write, read from their source: a prefix rule, so a new one is out too.
+    const actions = new Set<string>();
+    const files = [
+      fileURLToPath(new URL("../../src/services/probation.service.ts", import.meta.url)),
+      ...readdirSync(fileURLToPath(new URL("../../src/services/hr-probation/", import.meta.url))).map((name) =>
+        fileURLToPath(new URL(`../../src/services/hr-probation/${name}`, import.meta.url))
+      )
+    ];
+    for (const file of files) {
+      for (const m of readFileSync(file, "utf8").matchAll(/"(hr\.probation_[a-z_]+)"/g)) actions.add(m[1]);
+    }
+    // The confirm note and the legacy extend reason live in these rows' metadata (D4): out for every caller.
+    for (const expected of ["hr.probation_confirmed", "hr.probation_extended", "hr.probation_review_submitted"]) {
+      expect(actions.has(expected), expected).toBe(true);
+    }
+    for (const action of actions) expect(dropped({ action, entity: "User" }), action).toBe(true);
+    expect(dropped({ action: "hr.probation_review_submitted", entity: "HrProbationReview" })).toBe(true);
+    // A row written against the review table is dropped whatever its action says.
+    expect(dropped({ action: "hr.something_else", entity: "HrProbationReview" })).toBe(true);
+    // The engine's hr.change_* rows about an extension request (its masks, its reason length) and, from phase 6, a termination.
+    for (const action of ["hr.change_requested", "hr.change_approved", "hr.change_rejected", "hr.change_cancelled", "hr.change_expired"]) {
+      expect(dropped({ action, entity: "HrChangeRequest", kind: "PROBATION_EXTEND" }), action).toBe(true);
+      expect(dropped({ action, entity: "HrChangeRequest", kind: "PROBATION_TERMINATE" }), action).toBe(true);
+    }
+    // Still narrow: another kind's request rows, the same kind on another entity, and the 7.6 reminder's non-hr rows stay.
+    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(false);
+    expect(dropped({ action: "hr.change_requested", entity: "User", kind: "PROBATION_EXTEND" })).toBe(false);
+    expect(dropped({ action: "hr.probation", entity: "User" })).toBe(false);
+    expect(dropped({ action: "user.updated", entity: "User" })).toBe(false);
+  });
+
+  it("Ask AI's audit_log tool ANDs it in for a full key holder asking for probation rows", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
+    for (const args of [{ action: "hr.probation_extended" }, { action: "hr.probation_" }, { entity: "HrProbationReview" }, { entity: "HrChangeRequest" }]) {
+      findMany.mockClear();
+      await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
+      expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
+    }
+  });
+
+  it("the Audit log page still shows probation rows to an hr:view holder (S4): the blanket exclusion is Ask AI's alone (the caller's own rows: plan 5 D4, below)", () => {
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+    expect(JSON.stringify(hrAuditWhere([permissions.HR_VIEW]))).not.toContain("hr.probation_");
+    expect(hrAuditWhere([])).toEqual(HIDE_HR);
+  });
+});
+
+describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final review fix 2)", () => {
+  type Tri = boolean | null;
+  type AuditRow = { action: string; entity: string; entityId: string | null; metadata: Record<string, unknown> | null };
+  const and = (xs: Tri[]): Tri => (xs.includes(false) ? false : xs.includes(null) ? null : true);
+  const or = (xs: Tri[]): Tri => (xs.includes(true) ? true : xs.includes(null) ? null : false);
+  /** One scalar condition the way MySQL compares it: a NULL column (or a JSON path the row lacks) is NULL, not false. */
+  const scalar = (value: unknown, cond: unknown): Tri => {
+    if (value === null || value === undefined) return null;
+    if (typeof cond === "string") return value === cond;
+    const c = cond as { startsWith?: string; not?: string; in?: string[]; equals?: string };
+    const checks: Tri[] = [];
+    if (c.startsWith !== undefined) checks.push(String(value).startsWith(c.startsWith));
+    if (c.not !== undefined) checks.push(value !== c.not);
+    if (c.in !== undefined) checks.push(c.in.includes(String(value)));
+    if (c.equals !== undefined) checks.push(value === c.equals);
+    return and(checks);
+  };
+  /** Evaluates a Prisma AuditLog where on one row with SQL's three-valued logic; the row is returned only when it is TRUE. */
+  const evaluate = (row: AuditRow, where: Record<string, unknown>): Tri =>
+    and(
+      Object.entries(where).map(([key, cond]): Tri => {
+        if (key === "AND") return and((Array.isArray(cond) ? cond : [cond]).map((w) => evaluate(row, w as Record<string, unknown>)));
+        if (key === "OR") return or((cond as Array<Record<string, unknown>>).map((w) => evaluate(row, w)));
+        if (key === "NOT") {
+          const inner = and((Array.isArray(cond) ? cond : [cond]).map((w) => evaluate(row, w as Record<string, unknown>)));
+          return inner === null ? null : !inner;
+        }
+        if (key === "metadata") {
+          const { path, equals } = cond as { path: string; equals: string };
+          return scalar(row.metadata?.[path.replace(/^\$\./, "")], { equals });
+        }
+        return scalar((row as Record<string, unknown>)[key], cond);
+      })
+    );
+  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
+  const shown = (row: AuditRow, callerId: string, keys: string[] = FULL) => evaluate(row, hrAuditWhere(keys, callerId) as Record<string, unknown>) === true;
+  const user = (action: string, entityId: string | null, metadata: Record<string, unknown> | null = null): AuditRow => ({ action, entity: "User", entityId, metadata });
+  const change = (action: string, kind: string, subjectUserId?: string): AuditRow => ({
+    action,
+    entity: "HrChangeRequest",
+    entityId: "req-1",
+    metadata: { kind, field: "probationEndDate", ...(subjectUserId ? { subjectUserId } : {}) }
+  });
+  const review = (subjectUserId: string): AuditRow => ({ action: "hr.probation_review_submitted", entity: "HrProbationReview", entityId: "rev-1", metadata: { reviewId: "rev-1", subjectUserId, checkpointDays: 90 } });
+
+  it("hides from the subject every hr.probation_* row about them and every hr.change_* row about their probation request; shows them to another hr:view holder", () => {
+    const aboutHira = [
+      user("hr.probation_confirmed", "hira", { note: "Doing well" }),
+      user("hr.probation_extended", "hira", { from: "2026-12-31", to: "2027-03-31", requestId: "req-1" }),
+      user("hr.probation_end_frozen", "hira", { field: "probationEndDate", cause: "joinDate" }),
+      review("hira"),
+      ...["hr.change_requested", "hr.change_approved", "hr.change_rejected", "hr.change_cancelled", "hr.change_expired", "hr.change_revealed"].flatMap((action) => [
+        change(action, "PROBATION_EXTEND", "hira"),
+        change(action, "PROBATION_TERMINATE", "hira")
+      ])
+    ];
+    for (const row of aboutHira) {
+      expect(shown(row, "hira"), JSON.stringify(row)).toBe(false);
+      expect(shown(row, "hope"), JSON.stringify(row)).toBe(true);
+      // Without hr:approve or hr:documents:sensitive the rule is the same.
+      expect(shown(row, "hira", [permissions.HR_VIEW]), JSON.stringify(row)).toBe(false);
+    }
+  });
+
+  it("keeps every other row the subject saw: other people's probation rows, her other HR rows, and non-HR rows about her", () => {
+    const kept = [
+      user("hr.probation_confirmed", "asha", { note: "Doing well" }),
+      user("hr.probation_extended", "asha", null),
+      review("asha"),
+      change("hr.change_requested", "PROBATION_EXTEND", "asha"),
+      change("hr.change_requested", "PROFILE_SENSITIVE", "hira"),
+      change("hr.change_approved", "PROFILE_SENSITIVE", "hira"),
+      user("hr.transfer_completed", "hira"),
+      user("user.updated", "hira", { kind: "PROBATION_EXTEND", subjectUserId: "hira" }),
+      user("user.updated", "hira", null),
+      { action: "hr.change_requested", entity: "User", entityId: "hira", metadata: { kind: "PROBATION_EXTEND", subjectUserId: "hira" } }
+    ];
+    for (const row of kept) expect(shown(row, "hira"), JSON.stringify(row)).toBe(true);
+  });
+
+  it("fails closed, never open: a probation row of the JSON-keyed shapes without a subjectUserId is hidden from every hr:view holder", () => {
+    // hr.change_flagged carries no subject (its keys are pinned); PROBATION_EXTEND never flags (no flag or matchIndex hook).
+    for (const row of [change("hr.change_flagged", "PROBATION_EXTEND"), { ...review("x"), metadata: { reviewId: "rev-1" } }]) {
+      expect(shown(row, "hira"), JSON.stringify(row)).toBe(false);
+      expect(shown(row, "hope"), JSON.stringify(row)).toBe(false);
+    }
+    // A User-entity probation row is keyed by entityId, so its metadata shape never matters.
+    expect(shown(user("hr.probation_confirmed", "asha", null), "hira")).toBe(true);
+  });
+
+  it("is absent without a caller id, and without hr:view every hr.* row is hidden anyway", () => {
+    expect(hrAuditWhere(FULL)).toEqual({});
+    expect(JSON.stringify(hrAuditWhere(FULL, ""))).toBe("{}");
+    expect(hrAuditWhere([permissions.AUDIT_VIEW], "hira")).toEqual(HIDE_HR);
+  });
+
+  it("the Audit log page, the ticket feed and Ask AI pass the signed-in user's id", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const surfaces: Array<[string, () => Promise<unknown>]> = [
+      ["audit log", () => ((currentPerms = FULL), request(app()).get("/api/audit?action=hr.probation_"))],
+      ["ticket activity", () => ((currentPerms = [permissions.TICKETS_VIEW, ...FULL]), request(app()).get("/api/tickets/t-1/activity"))],
+      ["Ask AI", () => tool.run({ action: "hr.probation_" }, { req: { user: { id: "u-1", role: "HR", permissions: FULL } } })]
+    ];
+    for (const [name, call] of surfaces) {
+      findMany.mockClear();
+      await call();
+      expect(andClauses(lastWhere()), name).toContainEqual(hrAuditWhere(FULL, "u-1"));
+    }
+    // A user-1 row about themselves is out; the same row about someone else stays.
+    expect(shown(user("hr.probation_confirmed", "u-1"), "u-1")).toBe(false);
   });
 });
 

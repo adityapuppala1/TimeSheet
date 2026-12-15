@@ -6830,6 +6830,48 @@ model HrPreJoiner {
   @@index([personalEmail])
 }
 
+/// HRMS phase 5 (plan 5 D3, D12): PENDING when the reminder worker claims a due review, SUBMITTED by the review.
+enum HrProbationReviewStatus {
+  PENDING
+  SUBMITTED
+}
+
+/// Plan 5 D3: the reviewer's advisory recommendation. HR decides. Clashes by name with @timesheet/shared's
+/// HrProbationRecommendation: import the shared one under an alias.
+enum HrProbationRecommendation {
+  CONFIRM
+  EXTEND
+  TERMINATE
+}
+
+/// A manager's probation review at one checkpoint (spec 3.7; plan 5 D2-D4). One row per (person, checkpoint): created
+/// PENDING when the reminder worker claims a due review (D12), or SUBMITTED by the review itself. No FKs (1b D6).
+/// strengths and improvements are HR free text: omitted by default (TENANT_CLIENT_OMIT), never logged, audited, mailed or
+/// sent to AI (D4, D14). checkpointDays = days from joinDate to dueOn; the final review's is days(joinDate, endDate).
+/// Migration 20261215140000_hrms_probation_reviews.
+model HrProbationReview {
+  id             String                     @id @default(uuid()) @db.VarChar(191)
+  userId         String                     @db.VarChar(191)
+  checkpointDays Int
+  dueOn          DateTime                   @db.Date
+  final          Boolean                    @default(false)
+  status         HrProbationReviewStatus    @default(PENDING)
+  reviewerId     String?                    @db.VarChar(191)
+  rating         Int?
+  recommendation HrProbationRecommendation?
+  /// D4: omitted; only the review views name it.
+  strengths      String?                    @db.Text
+  /// D4: omitted; only the review views name it. Required for EXTEND and TERMINATE (D3).
+  improvements   String?                    @db.Text
+  remindedAt     DateTime?
+  submittedAt    DateTime?
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+
+  /// One review per person and checkpoint (D3), and the worker's claim (D12).
+  @@unique([userId, checkpointDays])
+}
+
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring
 /// GlobalChangeSettings and GlobalPlanningSettings.
 model GlobalAttendanceSettings {

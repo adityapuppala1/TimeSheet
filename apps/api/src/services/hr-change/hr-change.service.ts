@@ -62,9 +62,20 @@
  *     checkers are only the roles granted hr:approve AND that key (loadCheckerPool's viewKey): the
  *     HR_NO_CHECKER refusal, every verdict (decision and view), the waiting scope and the notice all
  *     count that pool, so a role that approves but cannot see the kind never blocks the fallback.
+ *   - Plan 5 D4: a PROBATION_EXTEND / PROBATION_TERMINATE request about the caller that they did not
+ *     make is hidden from them whatever their keys, exactly as a hidden kind is: no inbox row or count
+ *     (hrOwnProbationHiddenWhere), the same 404 on view, reveal and every decision (maySee), and not in
+ *     the "any requests" hint.
  *   - A handler's allowInactiveSubject (plan 3a Task 7; DOCUMENT_PURGE) lets the SUBJECT be a
  *     deactivated or pending-verification human (never a deleted user or an agent); the maker and the
  *     checker are always active humans.
+ *   - A handler's assertAvailable (plan 5 D7; PROBATION_EXTEND) runs on create and approve right after
+ *     the module gate, before any transaction or lock: an AppError refuses, anything else is 500
+ *     HR_APPLY_FAILED, logged by code. Reject, cancel, reveal and the expiry sweep never call it, so a
+ *     request stays closable. A handler's afterApproved runs once after an approval COMMITS, through
+ *     runInBackground, with the canonical ids, the payload parsed in the decision transaction and the
+ *     value it replaced; a throw is logged by request id and code and never reaches the caller. Never
+ *     for a rejected, flagged or failed approval. Without either hook a handler behaves as in 1b.
  *
  * pendingKey FORMAT: "<kind>:<subjectUserId>:<field>" when that fits the column (191 characters);
  * otherwise "sha256:" + the hex SHA-256 of that same text (71 characters). Neither kind nor field
@@ -96,6 +107,7 @@ import { prisma } from "../../config/prisma.js";
 import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
 import { decryptHrField, encryptHrField, getHrKeyRing, type HrAad } from "../../utils/hr-crypto.js";
+import { HR_PROBATION_CHANGE_KINDS } from "../../utils/hr-audit-visibility.js";
 import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { runInBackground } from "../../utils/run-in-background.js";
 import { errorCodeOf } from "../../utils/error-code.js";
@@ -104,7 +116,15 @@ import { COUNTED_PEOPLE } from "../people-visibility.service.js";
 import { checkerVerdict, sameUserId, type CheckerFacts } from "./eligibility.js";
 import { noticeChangeDecided, noticeChangeRequested, noticeSubject, type NoticeOutcome, type NoticeRow } from "./notices.js";
 import { openPayload, payloadHashMatches, sealPayload } from "./envelope.js";
-import { hrChangeHandler, hrChangeKindsByViewPermission, hrChangeKindsHiddenFrom, type HrActor, type HrChangeHandler, type HrMatchIndex } from "./registry.js";
+import {
+  hrChangeHandler,
+  hrChangeKindsByViewPermission,
+  hrChangeKindsHiddenFrom,
+  type HrActor,
+  type HrAfterApprovedContext,
+  type HrChangeHandler,
+  type HrMatchIndex
+} from "./registry.js";
 
 export const HR_CHANGE_ENTITY = "HrChangeRequest";
 
@@ -501,6 +521,40 @@ async function runHandlerStep<T>(handler: HrChangeHandler, step: "readBefore" | 
   }
 }
 
+/**
+ * Plan 5 D7: a handler's optional assertAvailable, run before create's and approve's transaction (never
+ * under a lock). An AppError is the handler refusing and passes through; anything else is 500
+ * HR_APPLY_FAILED, logged by kind and code only.
+ */
+async function runAssertAvailable(handler: HrChangeHandler): Promise<void> {
+  if (!handler.assertAvailable) return;
+  try {
+    await handler.assertAvailable();
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    console.error(`[hr-change] ${handler.kind} assertAvailable failed (${errorTag(error)})`);
+    throw new AppError(500, "The HR change could not be applied.", { code: "HR_APPLY_FAILED" });
+  }
+}
+
+/**
+ * Plan 5 D7: a handler's optional afterApproved, after the approval committed, in the background. A
+ * throw is logged by request id and code only, and never reaches the caller.
+ */
+function runAfterApproved(handler: HrChangeHandler, ctx: HrAfterApprovedContext<unknown>): void {
+  if (!handler.afterApproved) return;
+  runInBackground(
+    (async () => {
+      try {
+        await handler.afterApproved?.(ctx);
+      } catch (error) {
+        console.error(`[hr-change] ${handler.kind} afterApproved failed for request ${ctx.requestId}: ${errorTag(error)}`);
+      }
+    })(),
+    "hr-change-after-approved"
+  );
+}
+
 /** A handler's own output, checked: a bad one is a programming error (500), and the message never
  *  carries the value. */
 function checkedField(handler: HrChangeHandler, payload: unknown): { field: string; fieldLabel: string } {
@@ -823,7 +877,8 @@ function noticeDecision(
 
 /**
  * Asks for an HR change. Called by a module's own route (there is no generic create route, D1).
- * Refusals, in order: 422 HR_KIND_UNAVAILABLE, the module gate (403 HRMS_*), 403 HR_NOT_MAKER,
+ * Refusals, in order: 422 HR_KIND_UNAVAILABLE, the module gate (403 HRMS_*), the handler's
+ * assertAvailable (plan 5 D7), 403 HR_NOT_MAKER,
  * 422 HR_REASON_INVALID, 422 (ZodError) on the payload, 404 for the subject, 409 HR_NO_CHECKER,
  * 503 HR_KEYS_MISSING, and 409 HR_REQUEST_PENDING when one is already waiting.
  *
@@ -837,6 +892,8 @@ export async function createHrChangeRequest(actor: HrActor, input: CreateHrChang
   if (!handler) throw new AppError(422, "This kind of HR change isn't available yet.", { code: "HR_KIND_UNAVAILABLE" });
 
   await assertHrmsModuleEnabled(handler.module);
+  // Plan 5 D7: the handler's own gate, after the module's and before anything is read or locked.
+  await runAssertAvailable(handler);
 
   // B1: canonical ids from here on. `maker` and `subject` are the database's; input ids are dead. The
   // maker is always an active human; a handler's allowInactiveSubject relaxes the SUBJECT only (plan 3a
@@ -1011,12 +1068,14 @@ const expiredError = (expiresAt: Date) =>
 const ipOf = (actor: HrActor): AuditProvenance | undefined => (actor.ip ? { ipAddress: actor.ip } : undefined);
 
 /** May this caller see this request at all? Its maker always; a holder of hr:view every request,
- *  except one of a kind whose handler's viewPermission they lack (plan 3a Task 7); anyone else
- *  nothing (a handler's own mayMake can let someone without hr:view ask). Anything else is answered
- *  as if the request did not exist (404). */
-function maySee(actor: HrActor, row: { makerId: string; kind: HrChangeKind }): boolean {
+ *  except one of a kind whose handler's viewPermission they lack (plan 3a Task 7) and a probation
+ *  request about themselves (plan 5 D4, isOwnProbationRequest); anyone else nothing (a handler's own
+ *  mayMake can let someone without hr:view ask). Anything else is answered as if the request did not
+ *  exist (404). */
+function maySee(actor: HrActor, row: { makerId: string; subjectUserId: string; kind: HrChangeKind }): boolean {
   if (sameUserId(actor.id, row.makerId)) return true;
   if (!actor.permissions.includes(permissions.HR_VIEW)) return false;
+  if (isOwnProbationRequest(actor.id, row)) return false;
   const viewKey = hrChangeHandler(row.kind)?.viewPermission;
   return viewKey === undefined || actor.permissions.includes(viewKey);
 }
@@ -1033,12 +1092,31 @@ export function hrChangeVisibilityWhere(permissionKeys: readonly string[], calle
   return { OR: [{ kind: { notIn: hidden } }, { makerId: callerId }] };
 }
 
+/**
+ * Plan 5 D4: a person never reads their own probation reviews or a probation request about themselves (its dates, its status,
+ * and the reason the maker wrote for the checker), even holding hr:view. True for a PROBATION_EXTEND / PROBATION_TERMINATE
+ * request whose subject is the caller and whose maker is not (the maker always sees what they asked; the extend handler's
+ * mayMake never lets the subject ask). Other kinds are untouched: a subject sees their own PROFILE_SENSITIVE requests on My HR
+ * profile (listSubjectHrChanges, which serves only the kinds its route names).
+ */
+function isOwnProbationRequest(callerId: string, row: { makerId: string; subjectUserId: string; kind: HrChangeKind }): boolean {
+  return HR_PROBATION_CHANGE_KINDS.includes(row.kind) && sameUserId(callerId, row.subjectUserId) && !sameUserId(callerId, row.makerId);
+}
+
+/** isOwnProbationRequest as the where-fragment every inbox query and count ANDs in (`callerId`: the canonical id, compared by
+ *  SQL under the columns' collation, sameUserId semantics). Combine it through AND only. */
+export function hrOwnProbationHiddenWhere(callerId: string): Prisma.HrChangeRequestWhereInput {
+  return { NOT: { kind: { in: [...HR_PROBATION_CHANGE_KINDS] }, subjectUserId: callerId, NOT: { makerId: callerId } } };
+}
+
 /** Is there any request this hr:view holder may see (the People nav's approvals hint, plan 2 D6)?
  *  False without hr:view; requests of a kind hidden from them (hrChangeVisibilityWhere) never count. */
 export async function hasVisibleHrChangeRequests(actor: HrActor): Promise<boolean> {
   if (!actor.permissions.includes(permissions.HR_VIEW)) return false;
   const visible = hrChangeVisibilityWhere(actor.permissions, actor.id);
-  return (await prisma.hrChangeRequest.findFirst({ ...(visible ? { where: visible } : {}), select: { id: true } })) !== null;
+  // Plan 5 D4: a probation request about the caller is not one they may see.
+  const where: Prisma.HrChangeRequestWhereInput = { AND: [hrOwnProbationHiddenWhere(actor.id), ...(visible ? [visible] : [])] };
+  return (await prisma.hrChangeRequest.findFirst({ where, select: { id: true } })) !== null;
 }
 
 /** The request as a view row, or the same 404 for "no such id" and "not yours to see". The row's own
@@ -1200,7 +1278,8 @@ const cancelBody = z.object({ reason: optionalNote });
  * Before the transaction (cheap refusals, nothing written but an expiry): 422 on the body, 404,
  * 409 HR_REQUEST_DECIDED, 409 HR_REQUEST_EXPIRED (the row is expired on the way), 409
  * HR_PAYLOAD_CHANGED when the hash the checker saw is not the request's, 409 HR_KIND_UNAVAILABLE
- * (no handler, D1), the module gate (D9) and 503 HR_KEYS_MISSING.
+ * (no handler, D1), the module gate (D9), the handler's assertAvailable (plan 5 D7) and 503
+ * HR_KEYS_MISSING. After the commit: the notices, then the handler's afterApproved (plan 5 D7).
  *
  * Inside it (lockAndJudge): the row locks, the S2 verdict on facts read under the locks (403 with
  * its code), the stored payload decrypted and its salted hash recomputed (500 HR_PAYLOAD_INTEGRITY
@@ -1226,11 +1305,14 @@ export async function approveHrChangeRequest(actor: HrActor, id: string, body: u
   if (!handler) throw new AppError(409, "This kind of HR change isn't available yet.", { code: "HR_KIND_UNAVAILABLE" });
   // The plan is read here, once, before any lock: the in-transaction re-check below reuses it.
   const plan = await assertHrmsModuleEnabled(handler.module);
+  // Plan 5 D7: the handler's own gate (a plan downgrade, a feature switched off), before any lock.
+  await runAssertAvailable(handler);
   // Fails closed (D2) before anything is written; one ring for the whole decision.
   const ring = getHrKeyRing();
   const actorId = await canonicalUserId(actor.id);
 
-  const outcome = await hrTransaction(async (tx): Promise<{ flagged: true } | { flagged: false; row: HrChangeRow }> => {
+  type Approved = { flagged: false; row: HrChangeRow; after: HrAfterApprovedContext<unknown> };
+  const outcome = await hrTransaction(async (tx): Promise<{ flagged: true } | Approved> => {
     const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now);
     if (!payloadHashMatches(input.payloadHash, current.payloadHash)) throw payloadChanged();
     // NIT 8: the module gate again, its switches read in this transaction after the locks: a module
@@ -1299,11 +1381,15 @@ export async function approveHrChangeRequest(actor: HrActor, id: string, body: u
       },
       ipOf(actor)
     );
-    return { flagged: false, row: await reread(tx, current.id) };
+    // Plan 5 D7: what afterApproved gets once this commits (canonical ids, the payload parsed here).
+    const after = { requestId: current.id, subjectUserId: current.subjectUserId, makerId: current.makerId, checkerId, payload, before };
+    return { flagged: false, row: await reread(tx, current.id), after };
   });
   if (outcome.flagged) throw flagChanged();
   const decided = outcome.row;
   noticeDecision(decided, "APPROVED", handler.sensitive, handler.subjectLink);
+  // After the commit, in the background; never throws (plan 5 D7).
+  runAfterApproved(handler, outcome.after);
   return viewFor(actor, decided, now);
 }
 
@@ -1378,8 +1464,8 @@ export async function cancelHrChangeRequest(actor: HrActor, id: string, body: un
 
 /**
  * The decrypted before and after values, for a caller who holds hr:sensitive:view and may see the
- * request (S3), in any status. Audited as hr.change_revealed with the request, kind and field only,
- * never a value, and written BEFORE the values are returned: a reveal that cannot be recorded does
+ * request (S3), in any status. Audited as hr.change_revealed with the request, kind, field and subject
+ * (so the Audit log can keep a probation reveal from its subject, plan 5 D4) only, never a value, and written BEFORE the values are returned: a reveal that cannot be recorded does
  * not happen. With no handler registered (D1) the new value is the stored masked copy.
  */
 export async function revealHrChangeRequest(actor: HrActor, id: string): Promise<HrRevealedValues> {
@@ -1399,7 +1485,7 @@ export async function revealHrChangeRequest(actor: HrActor, id: string): Promise
   const parsed = handler?.payloadSchema.safeParse(opened.payload);
   const after = handler && parsed?.success ? handler.after(parsed.data) : (row.afterMasked ?? "XXXX");
   const before = sealed.beforeEnc === null ? null : decryptHrField(sealed.beforeEnc, hrChangeAad(row.id, "before"), ring);
-  await auditTx(prisma, actorId, "hr.change_revealed", HR_CHANGE_ENTITY, row.id, { requestId: row.id, kind: row.kind, field: row.field }, ipOf(actor));
+  await auditTx(prisma, actorId, "hr.change_revealed", HR_CHANGE_ENTITY, row.id, { requestId: row.id, kind: row.kind, field: row.field, subjectUserId: row.subjectUserId }, ipOf(actor));
   return { before, after };
 }
 
@@ -1583,7 +1669,8 @@ function narrowed(where: Prisma.HrChangeRequestWhereInput, within: Prisma.HrChan
 }
 
 /**
- * The approvals inbox. Holders of hr:view see every request; anyone else only the ones they made.
+ * The approvals inbox. Holders of hr:view see every request (but a kind hidden from them, and a probation request about
+ * themselves, plan 5 D4); anyone else only the ones they made.
  * Scopes: waiting (PENDING, unexpired, and this caller may decide it), pending (PENDING, unexpired),
  * mine (made by the caller, any status), decided (everything else: an unswept expired row lives here
  * and reads EXPIRED). Masked values only; the caller's facts are loaded once per call, never per row.
@@ -1595,13 +1682,16 @@ export async function listHrChangeRequests(actor: HrActor, query: unknown): Prom
   const facts = await loadHrCallerFacts(actor);
 
   const own: Prisma.HrChangeRequestWhereInput | null = actor.permissions.includes(permissions.HR_VIEW) ? null : { makerId: facts.id };
-  // Plan 3a Task 7: kinds hidden from this caller (but their own requests) leave the rows and the counts.
-  const filters = [own, hrChangeVisibilityWhere(actor.permissions, facts.id)].filter((w): w is Prisma.HrChangeRequestWhereInput => w !== null);
+  // Plan 3a Task 7: kinds hidden from this caller (but their own requests) leave the rows and the counts. Plan 5 D4: so does a
+  // probation request about the caller, whatever their keys.
+  const filters = [own, hrChangeVisibilityWhere(actor.permissions, facts.id), hrOwnProbationHiddenWhere(facts.id)].filter(
+    (w): w is Prisma.HrChangeRequestWhereInput => w !== null
+  );
   const scoped = (w: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput => (filters.length > 0 ? { AND: [w, ...filters] } : w);
   const open: Prisma.HrChangeRequestWhereInput = { status: "PENDING", expiresAt: { gt: now } };
   const waiting = waitingWhere(facts, open);
   const mine: Prisma.HrChangeRequestWhereInput = { makerId: facts.id };
-  // `mine` needs no visibility filter: a maker always sees their own requests.
+  // `mine` needs no visibility filter: a maker always sees their own requests (D4 hides only requests the caller did not make).
   const byScope: Record<HrApprovalScope, Prisma.HrChangeRequestWhereInput | null> = { waiting, pending: open, mine, decided: { NOT: open } };
 
   const [waitingCount, pendingCount, mineCount] = await Promise.all([

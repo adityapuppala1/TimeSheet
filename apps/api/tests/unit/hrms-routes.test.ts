@@ -171,6 +171,15 @@ vi.mock("../../src/services/hr-pre-joiners/pre-joiner.service.js", () => ({
   withdrawHrPreJoiner: vi.fn()
 }));
 vi.mock("../../src/services/hr-pre-joiners/pre-joiner-convert.js", () => ({ convertHrPreJoiner: vi.fn() }));
+// Plan 5 Task 5: the probation router.
+const listMyProbationReviews = vi.fn(async () => ({ items: [{ id: "review" }] }));
+const getHrProbationPerson = vi.fn(async (_a: unknown, id: string) => ({ subject: { id } }));
+vi.mock("../../src/services/hr-probation/review.service.js", () => ({
+  listMyProbationReviews: () => listMyProbationReviews(),
+  getHrProbationPerson: (a: unknown, id: string) => getHrProbationPerson(a, id),
+  submitHrProbationReview: vi.fn()
+}));
+vi.mock("../../src/services/hr-probation/probation-extend.handler.js", () => ({ requestProbationExtension: vi.fn() }));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
@@ -488,6 +497,36 @@ describe("/api/hr", () => {
       expect((await request(app()).get(path)).status, path).toBe(403);
     }
     expect(listHrPreJoiners).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts /probation, and /people/:userId and /checklists still answer", async () => {
+    const person = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+    getHrProfileView.mockClear();
+    listMyProbationReviews.mockClear();
+    getHrProbationPerson.mockClear();
+    // Signed in is the gate of the reads: an EMPLOYEE (a manager, say) reaches both; the service decides what they see.
+    as("EMPLOYEE", EMPLOYEE_BASELINE);
+    const mine = await request(app()).get("/api/hr/probation/my-reviews");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toEqual({ items: [{ id: "review" }] });
+    expect(mine.headers["cache-control"]).toBe("no-store");
+    const one = await request(app()).get(`/api/hr/probation/people/${person}`);
+    expect(one.status).toBe(200);
+    expect(one.body).toEqual({ subject: { id: person } });
+    expect(getHrProbationPerson).toHaveBeenCalledTimes(1);
+    // The extension request needs hr:manage, which an ADMIN does not hold.
+    as("ADMIN", ADMIN);
+    expect((await request(app()).post(`/api/hr/probation/people/${person}/extension-requests`).send({ endDate: "2027-06-01", reason: "More time" })).status).toBe(403);
+
+    // The neighbours keep their behaviour: /probation/people is not /people.
+    as("HR", HR);
+    const profile = await request(app()).get(`/api/hr/people/${person}/profile`);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ userId: person, via: "hr" });
+    const runs = await request(app()).get("/api/hr/checklists");
+    expect(runs.status).toBe(200);
+    expect(runs.body).toEqual({ items: [{ id: "run" }], nextCursor: null });
+    expect(getHrProbationPerson).toHaveBeenCalledTimes(1);
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {

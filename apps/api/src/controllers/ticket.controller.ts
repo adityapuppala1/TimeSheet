@@ -1048,7 +1048,7 @@ ticketRouter.get("/:id/activity", requirePermission(permissions.TICKETS_VIEW), a
   // today; this keeps the one other route that returns raw audit rows from becoming the side door
   // the day something does.
   const activity = await prisma.auditLog.findMany({
-    where: { entity: "Ticket", entityId: ticket.id, AND: [hrAuditWhere(req.user!.permissions)] },
+    where: { entity: "Ticket", entityId: ticket.id, AND: [hrAuditWhere(req.user!.permissions, req.user!.id)] },
     orderBy: { createdAt: "desc" },
     take: 100,
     include: { actor: { select: { id: true, name: true, email: true } } }

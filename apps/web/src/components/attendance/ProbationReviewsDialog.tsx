@@ -1,0 +1,93 @@
+/**
+ * One person's probation checkpoints and reviews (HR's view, Organisation > Probation > Reviews). A submitted
+ * review shows in full; "Write review" opens the manager's review dialog when the server says the caller may.
+ * A manager's "end their employment" recommendation is shown to HR only; nothing here ends employment (D10).
+ */
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { HR_PROBATION_RECOMMENDATION_LABELS } from "@timesheet/shared";
+import { hrExpiryDay } from "../../lib/hr-documents";
+import { ratingText, reviewDueText, reviewTitle } from "../../lib/hr-probation";
+import { runInBackground } from "../../lib/run-in-background";
+import { hrProbationApi, hrProbationPersonKey } from "../../services/hr-api";
+import { HrProbationReviewDialog, type HrProbationReviewTarget } from "../people/HrProbationReviewDialog";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Skeleton } from "../ui/skeleton";
+import { CardError } from "./attendance-ui";
+
+const TONE = { neutral: "outline", warning: "warning", danger: "destructive", success: "success", muted: "muted" } as const;
+const SHEET = "min-w-0 max-md:left-0 max-md:top-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-xl";
+
+export function ProbationReviewsDialog({ person, onClose }: Readonly<{ person: { userId: string; name: string } | null; onClose: () => void }>) {
+  return (
+    <Dialog open={person !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className={SHEET} data-testid="probation-reviews-dialog">
+        {person && <ReviewsBody person={person} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReviewsBody({ person }: Readonly<{ person: { userId: string; name: string } }>) {
+  const query = useQuery({ queryKey: hrProbationPersonKey(person.userId), queryFn: () => hrProbationApi.person(person.userId), retry: false });
+  const [target, setTarget] = useState<HrProbationReviewTarget | null>(null);
+  const data = query.data;
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="break-words">Probation reviews for {person.name}</DialogTitle>
+        <DialogDescription>Reviews are written by the manager. The recommendation is advice: HR decides.</DialogDescription>
+      </DialogHeader>
+      {query.isLoading && <Skeleton className="h-32 w-full" aria-busy="true" />}
+      {query.isError && <CardError message="Reviews could not be loaded." onRetry={() => runInBackground(query.refetch())} />}
+      {data && data.checkpoints.length === 0 && <p className="text-sm text-muted-foreground">No reviews are scheduled for this person.</p>}
+      {data && (
+        <ul className="grid min-w-0 gap-3">
+          {data.checkpoints.map((c) => {
+            const due = reviewDueText(c);
+            const review = c.review;
+            return (
+              <li key={c.checkpointDays} className="min-w-0 rounded-md border border-border p-3">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <p className="min-w-0 break-words text-sm font-medium">{reviewTitle(c.checkpointDays, c.final)}</p>
+                  <Badge variant={TONE[due.tone]}>{due.text}</Badge>
+                </div>
+                {review && (
+                  <div className="mt-2 grid min-w-0 gap-1 text-sm">
+                    <p>
+                      {ratingText(review.rating)} · {HR_PROBATION_RECOMMENDATION_LABELS[review.recommendation]}
+                    </p>
+                    {review.strengths && (
+                      <p className="whitespace-pre-wrap break-words">
+                        <span className="font-medium">What went well: </span>
+                        {review.strengths}
+                      </p>
+                    )}
+                    {review.improvements && (
+                      <p className="whitespace-pre-wrap break-words">
+                        <span className="font-medium">What needs to improve: </span>
+                        {review.improvements}
+                      </p>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      By {review.reviewer?.name ?? "a former manager"}, {hrExpiryDay(review.submittedAt)}
+                    </p>
+                    {review.recommendation === "TERMINATE" && <p className="text-xs text-muted-foreground">Ending employment isn't available in TimeSphere yet. Handle it with the person's manager.</p>}
+                  </div>
+                )}
+                {!review && data.can.submit && c.state !== "upcoming" && (
+                  <Button size="sm" className="mt-2 min-h-[44px] sm:min-h-8" onClick={() => setTarget({ subject: data.subject, checkpointDays: c.checkpointDays, final: c.final })}>
+                    Write review
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <HrProbationReviewDialog target={target} onClose={() => setTarget(null)} />
+    </>
+  );
+}

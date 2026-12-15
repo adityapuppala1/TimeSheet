@@ -13,12 +13,34 @@
  * WHAT IT NEVER DOES: change leave accrual, deactivate anyone, or decide anything by itself. The
  * policy leaves "leave accrual during probation" unconfirmed, so confirmation is a record and a notice.
  *
- * NOTICES go through the `hr.probation` category, which shares the `leave.decided` email toggle (so one
- * switch still governs them) but is exempt from the audit BCC (every `hr.*` category is). The reminder
- * goes through `hr.probation_reminder` (the leave-requested toggle), also BCC-exempt. The extension's REASON stays in the app
- * (an email is copied to the super-admin BCC and outlives the decision).
+ * WHO MANAGES IT (plan 5 D5, spec C5): SUPER_ADMIN and ADMIN by role, as before; everyone else only through the
+ * hr:manage permission KEY (mayManageProbation), never a role name. assertProbationActor gates the list, confirm
+ * and the legacy extend.
+ *
+ * CONFIRM (plan 5 D8, D13) runs in one READ COMMITTED transaction: the subject's and the actor's User rows FOR
+ * UPDATE in one ascending statement (the HR engine's order), the re-read, then the refusals (already confirmed;
+ * a PROBATION_EXTEND request waiting) and the write with its audit row. The engine's create and approve lock the
+ * same subject row first, so a confirm and an extension serialise: exactly one outcome lands. Contention is a
+ * 409 HR_REQUEST_BUSY, never a 500.
+ *
+ * EXTEND, the legacy direct route (plan 5 D9, C12): while People (HR) core and probation are on
+ * (probationNeedsRequest), an extension needs a second person's approval, so this route refuses with 409
+ * PROBATION_EXTEND_NEEDS_REQUEST and writes nothing; HR asks through PROBATION_EXTEND (hr-probation/). With People
+ * (HR) off it behaves as before.
+ *
+ * NOTICES (plan 5 D11) go out after the commit, in the background (hr-probation/probation-notices.ts), through the
+ * `hr.probation` category, which shares the `leave.decided` email toggle (so one switch still governs them) but
+ * is exempt from the audit BCC (every `hr.*` category is). Every outcome EMAIL says only that an update is
+ * waiting; the in-app notice carries the outcome, and the legacy extension's REASON stays in the app. The
+ * reminder goes through `hr.probation_reminder` (the leave-requested toggle), also BCC-exempt; with no active
+ * manager it goes to the HR digest recipients (hr:manage AND hr:view, hr-recipients.ts).
+ *
+ * IMPORT CYCLE: hr-probation/probation-access.ts imports isProbationOn from here, and this module imports
+ * mayManageProbation, probationNeedsRequest and pendingProbationExtensionUserIds back. Safe as ESM because both
+ * sides use the other's exports only inside functions: keep it that way (no top-level use).
  */
 import { z } from "zod";
+import type { HrProbationListExtras } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -31,6 +53,15 @@ import { templates } from "./mail-templates.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
+import { isHrmsModuleOn } from "./hrms-settings.service.js";
+import { loadHrDigestRecipients } from "./hr-recipients.js";
+import { auditTx } from "./audit.service.js";
+import { hrSubjectTransaction, lockProfileSubject } from "./hr-profile/profile.service.js";
+import { sameUserId } from "./hr-change/eligibility.js";
+import { mayManageProbation, pendingProbationExtensionUserIds, probationNeedsRequest, type ProbationActor } from "./hr-probation/probation-access.js";
+import { noticeProbationConfirmed, noticeProbationExtended } from "./hr-probation/probation-notices.js";
+import { hrProbationListExtras } from "./hr-probation/review-summary.js";
+import { runInBackground } from "../utils/run-in-background.js";
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const dayStart = (k: string) => new Date(`${k}T00:00:00.000Z`);
@@ -95,19 +126,19 @@ export async function isProbationOn(): Promise<boolean> {
 
 export async function assertProbationOn(): Promise<void> {
   if (!(await isPlanningCapabilityAllowed(requireTenantContext().orgId, "hrPoliciesEnabled"))) {
-    throw new AppError(403, "Probation tracking is part of HR policies, which are not included in this plan.");
+    throw new AppError(403, "Probation tracking is part of HR policies, which are not included in this plan.", { code: "PROBATION_NOT_IN_PLAN" });
   }
   if (!(await getAttendanceSettings()).probationEnabled) {
-    throw new AppError(403, "Probation tracking is off for this workspace. A super admin can enable it in Workspace Settings → Attendance & Leave.");
+    throw new AppError(403, "Probation tracking is off for this workspace. A super admin can enable it in Workspace Settings → Attendance & Leave.", {
+      code: "PROBATION_OFF"
+    });
   }
 }
 
-/** HR and HR_ADMIN (who get the no-manager reminder) act on probation too; ADMIN keeps the access it had.
- *  Pinned in tests/unit/hrms-roles.test.ts: the hr:manage holders seeded by tenantRoleGrants, plus ADMIN. */
-export const PROBATION_MANAGER_ROLES: ReadonlySet<string> = new Set(["SUPER_ADMIN", "ADMIN", "HR", "HR_ADMIN"]);
-
-export function assertProbationRole(role: string): void {
-  if (!PROBATION_MANAGER_ROLES.has(role)) throw new AppError(403, "Only administrators and HR can manage probation.");
+/** Plan 5 D5 (C5): SUPER_ADMIN and ADMIN by role, as before; HR and HR_ADMIN, and anyone else, only through the
+ *  hr:manage key. Pinned in tests/unit/hrms-roles.test.ts against the seeded grants. */
+export function assertProbationActor(actor: Pick<ProbationActor, "role" | "permissions">): void {
+  if (!mayManageProbation(actor)) throw new AppError(403, "Only administrators and HR can manage probation.", { code: "PROBATION_FORBIDDEN" });
 }
 
 /* ------------------------------------------------------------------ *
@@ -175,12 +206,36 @@ function publicProbation(p: PersonRow, months: number, today: string, reminderDa
   };
 }
 
+type ProbationView = ReturnType<typeof publicProbation>;
+
+/** One row of the list: the 7.6 view, plus the plan 5 extras (D17), null unless People (HR) core is on. */
+export type ProbationListRow = ProbationView & { hrms: HrProbationListExtras | null };
+
+export interface ProbationListResult {
+  months: number;
+  reminderDays: number;
+  counts: { overdue: number; due: number; onProbation: number; unknown: number; settled: number };
+  people: ProbationListRow[];
+}
+
+/** What a row without extras shows while People (HR) core is on: nothing waiting, reviews not shown. */
+const NO_EXTRAS: HrProbationListExtras = { pendingExtension: false, reviews: null };
+
+/** Plan 5 D17: the extras per row, only with People (HR) core on (a control-plane read, outside any transaction). */
+async function listExtras(actor: ProbationActor, rows: readonly ProbationView[], today: string): Promise<Map<string, HrProbationListExtras> | null> {
+  if (!(await isHrmsModuleOn("core"))) return null;
+  const people = rows.map((r) => ({ userId: r.userId, joinDate: r.joinDate, endDate: r.endDate, confirmed: r.status === "CONFIRMED", settled: r.settled }));
+  return hrProbationListExtras(actor, people, today);
+}
+
 /**
  * Everyone whose probation is tracked: not confirmed, plus people confirmed in the last 90 days so a
- * confirmation does not vanish from the list the moment it is made. Admins only (the route checks).
+ * confirmation does not vanish from the list the moment it is made. Probation managers only (D5; the route
+ * checks too). With People (HR) core on, each row gains `hrms` (D17).
  */
-export async function listProbation(now: Date = new Date()) {
+export async function listProbation(actor: ProbationActor, now: Date = new Date()): Promise<ProbationListResult> {
   await assertProbationOn();
+  assertProbationActor(actor);
   const { months, reminderDays } = await settingsOf();
   const since = new Date(now.getTime() - 90 * 86_400_000);
   const people = await prisma.user.findMany({
@@ -202,6 +257,7 @@ export async function listProbation(now: Date = new Date()) {
   // Overdue first, then due, then the rest by end date: the order things need deciding in.
   const rank: Record<ProbationStatus, number> = { OVERDUE: 0, DUE: 1, ON_PROBATION: 2, UNKNOWN: 3, CONFIRMED: 4 };
   rows.sort((a, b) => rank[a.status] - rank[b.status] || (a.endDate ?? "9999").localeCompare(b.endDate ?? "9999"));
+  const extras = await listExtras(actor, rows, today);
   return {
     months,
     reminderDays,
@@ -213,7 +269,7 @@ export async function listProbation(now: Date = new Date()) {
       // Joined before probation was tracked: not listed (see probationState).
       settled: all.length - rows.length
     },
-    people: rows
+    people: rows.map((r) => ({ ...r, hrms: extras ? (extras.get(r.userId) ?? NO_EXTRAS) : null }))
   };
 }
 
@@ -237,54 +293,70 @@ async function loadPerson(userId: string): Promise<PersonRow> {
   return p;
 }
 
-/** Nobody signs off their own probation; a super admin (the workspace owner) may, as with leave. */
-function assertNotSelf(actor: { id: string; role: string }, userId: string): void {
-  if (actor.id === userId && actor.role !== "SUPER_ADMIN") {
+/** Nobody signs off their own probation; a super admin (the workspace owner) may, as with leave, unless `strict` (plan 5
+ *  review SF2: with People (HR) core and probation on, nobody confirms their own, a super admin included, matching the
+ *  person view's can.confirm and the extension request's maker rule). Ids compare as the database does
+ *  (case-insensitively), so a re-cased id is still yourself. */
+function assertNotSelf(actor: { id: string; role: string }, userId: string, strict = false): void {
+  if (sameUserId(actor.id, userId) && (actor.role !== "SUPER_ADMIN" || strict)) {
     throw new AppError(403, "You cannot confirm or extend your own probation. Ask another administrator.", { code: "PROBATION_SELF_DECISION" });
   }
 }
 
-async function noticeRecipients(p: PersonRow): Promise<Array<{ id: string; name: string; isPerson: boolean }>> {
-  const out = [{ id: p.id, name: p.name, isPerson: true }];
-  if (p.managerId) {
-    const m = await prisma.user.findFirst({ where: { id: p.managerId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } });
-    if (m) out.push({ ...m, isPerson: false });
-  }
-  return out;
-}
+/** Plan 5 D8: confirm lost to lock contention (it waits on the same User row as an extension request or its
+ *  decision): nothing was written, and trying again is safe. */
+const probationBusy = () => new AppError(409, "Someone else is changing this person's probation. Try again.", { code: "HR_REQUEST_BUSY" });
 
-export async function confirmProbation(actor: { id: string; role: string }, userId: string, note: string | null, now: Date = new Date()) {
+const noticePerson = (p: PersonRow) => ({ id: p.id, name: p.name, managerId: p.managerId });
+
+/**
+ * Plan 5 D8. The gate, the actor and the self rule first; then ONE READ COMMITTED transaction: the subject's and
+ * the actor's User rows FOR UPDATE in one ascending statement (D13: the actor's row too, because the audit insert
+ * share-locks it), the re-read, the already-confirmed and pending-extension refusals, the write and its audit row.
+ * The notices go after the commit.
+ */
+export async function confirmProbation(actor: ProbationActor, userId: string, note: string | null, now: Date = new Date()) {
   await assertProbationOn();
-  assertProbationRole(actor.role);
-  assertNotSelf(actor, userId);
-  const p = await loadPerson(userId);
-  if (p.probationConfirmedAt) throw new AppError(409, `${p.name}'s employment is already confirmed.`, { code: "PROBATION_ALREADY_CONFIRMED" });
-  const claimed = await prisma.user.updateMany({ where: { id: p.id, probationConfirmedAt: null }, data: { probationConfirmedAt: now } });
-  if (claimed.count !== 1) throw new AppError(409, "This person's probation changed while you were confirming it. Refresh and try again.");
-  await audit(actor.id, "hr.probation_confirmed", "User", p.id, { note: note?.trim() || null });
+  assertProbationActor(actor);
+  // Control plane: read before the transaction, never under the lock (D1). With probation asserted on above, it is
+  // People (HR) core's switch.
+  const strict = await probationNeedsRequest();
+  assertNotSelf(actor, userId, strict);
+  const found = await loadPerson(userId);
+  const p = await hrSubjectTransaction(async (tx) => {
+    await lockProfileSubject(tx, found.id, actor.id);
+    const locked = await tx.user.findFirst({ where: { id: found.id, ...COUNTED_PEOPLE }, select: PERSON_SELECT });
+    if (!locked) throw new AppError(404, "User not found");
+    if (locked.probationConfirmedAt) throw new AppError(409, `${locked.name}'s employment is already confirmed.`, { code: "PROBATION_ALREADY_CONFIRMED" });
+    // With People (HR) core off no PROBATION_EXTEND can be approved (the engine's module gate), so a leftover PENDING
+    // one blocks nothing and is not read.
+    if (strict && (await pendingProbationExtensionUserIds([locked.id], tx, now)).size > 0) {
+      throw new AppError(409, "An extension is waiting for approval. Reject or cancel it in HR approvals before confirming.", { code: "PROBATION_EXTENSION_PENDING" });
+    }
+    // The row is locked FOR UPDATE and was just read unconfirmed, so this conditional update always lands (the old
+    // "changed while you were confirming" 409 was unreachable and is gone).
+    await tx.user.updateMany({ where: { id: locked.id, probationConfirmedAt: null }, data: { probationConfirmedAt: now } });
+    await auditTx(tx, actor.id, "hr.probation_confirmed", "User", locked.id, { note: note?.trim() || null });
+    return locked;
+  }, probationBusy);
   const dateLabel = todayKeyFor(now, p.timezone, serverTimezone);
-  for (const r of await noticeRecipients(p)) {
-    const subject = r.isPerson ? "Your employment has been confirmed" : `${p.name}'s employment has been confirmed`;
-    const message = r.isPerson
-      ? `Your probation is complete and your employment is confirmed with effect from ${dateLabel}.`
-      : `${p.name}'s probation is complete and their employment is confirmed with effect from ${dateLabel}.`;
-    await dispatchNotification({
-      userId: r.id,
-      category: "hr.probation",
-      title: subject,
-      body: message,
-      link: r.isPerson ? "/app/profile" : "/app/attendance/org?view=probation",
-      email: { templateKey: "hr.probation", vars: { name: r.name, subject, message }, fallback: { subject, html: templates.hrNotice({ name: r.name, subject, message }) } },
-      metadata: { probationUserId: p.id }
-    });
-  }
-  return publicProbation({ ...p, probationConfirmedAt: now }, (await settingsOf()).months, dateLabel, (await settingsOf()).reminderDays, null);
+  runInBackground(noticeProbationConfirmed(noticePerson(p), dateLabel), "hr.probation");
+  const { months, reminderDays } = await settingsOf();
+  return publicProbation({ ...p, probationConfirmedAt: now }, months, dateLabel, reminderDays, null);
 }
 
-export async function extendProbation(actor: { id: string; role: string }, userId: string, endDate: string, reason: string, now: Date = new Date()) {
+/**
+ * The legacy direct extension. Plan 5 D9: while People (HR) core and probation are on, 409
+ * PROBATION_EXTEND_NEEDS_REQUEST and nothing is written (HR asks through PROBATION_EXTEND instead). Otherwise as
+ * before; the notices (with the reason, in the app only) go after the write.
+ */
+export async function extendProbation(actor: ProbationActor, userId: string, endDate: string, reason: string, now: Date = new Date()) {
   await assertProbationOn();
-  assertProbationRole(actor.role);
+  assertProbationActor(actor);
   assertNotSelf(actor, userId);
+  if (await probationNeedsRequest()) {
+    throw new AppError(409, "With People (HR) on, an extension needs a second person's approval. Use Request extension.", { code: "PROBATION_EXTEND_NEEDS_REQUEST" });
+  }
   const p = await loadPerson(userId);
   const { months, reminderDays } = await settingsOf();
   const today = todayKeyFor(now, p.timezone, serverTimezone);
@@ -295,22 +367,8 @@ export async function extendProbation(actor: { id: string; role: string }, userI
   if (endDate > addDaysKey(today, 366)) throw new AppError(422, "A probation can be extended by at most a year at a time.", { code: "PROBATION_END_TOO_FAR" });
   await prisma.user.update({ where: { id: p.id }, data: { probationEndDate: dayStart(endDate), probationReminderFor: null } });
   await audit(actor.id, "hr.probation_extended", "User", p.id, { from: current.endDate, to: endDate, reason: reason.trim() });
-  for (const r of await noticeRecipients(p)) {
-    const subject = r.isPerson ? "Your probation has been extended" : `${p.name}'s probation has been extended`;
-    const message = r.isPerson
-      ? `Your probation has been extended to ${endDate}. Your manager or HR will discuss the reasons and what is expected with you.`
-      : `${p.name}'s probation has been extended from ${current.endDate} to ${endDate}.`;
-    await dispatchNotification({
-      userId: r.id,
-      category: "hr.probation",
-      title: subject,
-      // The in-app notice carries the reason (it is the written record the policy asks for); the email does not.
-      body: `${message} Reason: ${reason.trim()}`,
-      link: r.isPerson ? "/app/profile" : "/app/attendance/org?view=probation",
-      email: { templateKey: "hr.probation", vars: { name: r.name, subject, message }, fallback: { subject, html: templates.hrNotice({ name: r.name, subject, message }) } },
-      metadata: { probationUserId: p.id }
-    });
-  }
+  // The in-app notice carries the reason (it is the written record the policy asks for); the email does not (D11).
+  runInBackground(noticeProbationExtended(noticePerson(p), { from: current.endDate, to: endDate, reason: reason.trim() }), "hr.probation");
   const updated = await loadPerson(p.id);
   return publicProbation(updated, months, today, reminderDays, null);
 }
@@ -320,15 +378,9 @@ export async function extendProbation(actor: { id: string; role: string }, userI
  * ------------------------------------------------------------------ */
 
 /**
- * Who hears about a probation ending when the person has no active manager: the roles seeded with
- * hr:manage (`tenantRoleGrants` in prisma/seed.ts). Plain ADMIN holds no hr:* key (spec C3), so it is
- * not here. Matched on the primary role or a held UserRole.
- */
-export const PROBATION_REMINDER_FALLBACK_ROLES = ["SUPER_ADMIN", "HR", "HR_ADMIN"] as const;
-
-/**
- * Once per person per end date: "X's probation ends on D" to the manager, else to the hr:manage
- * holders. Sent as `hr.probation_reminder`, so it never reaches the audit BCC. Claimed with a
+ * Once per person per end date: "X's probation ends on D" to the manager, else to the HR digest recipients
+ * (plan 5 D5: active humans holding one role granting hr:manage AND hr:view, by permission key, never a role
+ * name; plain ADMIN holds no hr:* key, spec C3). Sent as `hr.probation_reminder`, so it never reaches the audit BCC. Claimed with a
  * conditional update on User.probationReminderFor, so overlapping runs remind once.
  */
 export async function runProbationReminders(now: Date = new Date()): Promise<number> {
@@ -351,21 +403,8 @@ export async function runProbationReminders(now: Date = new Date()): Promise<num
     });
     if (claimed.count !== 1) continue;
     const manager = p.managerId ? await prisma.user.findFirst({ where: { id: p.managerId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } }) : null;
-    const recipients = manager
-      ? [manager]
-      : await prisma.user.findMany({
-          where: {
-            status: "ACTIVE",
-            deletedAt: null,
-            isAgent: false,
-            OR: [
-              { role: { name: { in: [...PROBATION_REMINDER_FALLBACK_ROLES] as never } } },
-              { userRoles: { some: { role: { name: { in: [...PROBATION_REMINDER_FALLBACK_ROLES] as never } } } } }
-            ]
-          },
-          select: { id: true, name: true },
-          take: 25
-        });
+    // Final review N3: an HR holder with no manager is never reminded about their own probation.
+    const recipients = manager ? [manager] : (await loadHrDigestRecipients()).filter((r) => !sameUserId(r.id, p.id));
     for (const r of recipients) {
       const subject = `${p.name}'s probation ends on ${state.endDate}`;
       const message = `${p.name}'s probation ends on ${state.endDate}. Confirm their employment, or extend the probation in writing, before then.`;

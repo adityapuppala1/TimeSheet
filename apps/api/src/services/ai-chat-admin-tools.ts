@@ -265,7 +265,7 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
           // so the model asking for `action: "hr."` narrows inside the clause rather than replacing it.
           // Plus plan 3a D8 and 3b D18, stricter than the page: no HR document, policy or privacy notice row
           // (acceptances carry the person's IP) reaches the chat, whoever asks.
-          AND: [hrAuditWhere(ctx.req.user.permissions), askAiAuditExclusion()]
+          AND: [hrAuditWhere(ctx.req.user.permissions, ctx.req.user.id), askAiAuditExclusion()]
         },
         select: { action: true, entity: true, createdAt: true, actorLabel: true, actor: { select: { name: true } } },
         orderBy: { createdAt: "desc" },

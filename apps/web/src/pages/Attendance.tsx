@@ -36,7 +36,7 @@ import { ProbationAdminView } from "../components/attendance/Probation";
 import { MyWfh, WfhInbox, WfhReportView, useProbationEnabled, useWfhEnabled } from "../components/attendance/WorkFromHome";
 import { useMyToday } from "../components/PunchIn";
 import { EmptyState } from "../components/ui/empty-state";
-import { ORG_VIEW_ROLES, PROBATION_VIEW_ROLES } from "../lib/attendance-analytics";
+import { ORG_VIEW_ROLES, canManageProbation } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useMediaQuery } from "../lib/use-media-query";
 import { useTeamFilters } from "../lib/team-filters";
@@ -61,7 +61,8 @@ export function AttendancePage() {
   const canSeeTeam = TEAM_VIEW_ROLES.has(role);
   const probationOn = useProbationEnabled();
   // HR roles reach Organisation only for the Probation view, so the tab shows once that is on.
-  const canSeeOrg = ORG_VIEW_ROLES.has(role) || (PROBATION_VIEW_ROLES.has(role) && probationOn);
+  const authUser = useAuthStore((s) => s.user);
+  const canSeeOrg = ORG_VIEW_ROLES.has(role) || (Boolean(authUser) && canManageProbation({ role, permissions: authUser?.permissions ?? [] }) && probationOn);
   const onTeam = pathname.startsWith("/app/attendance/team");
   const onOrg = pathname.startsWith("/app/attendance/org");
   const onLeave = pathname.startsWith("/app/attendance/leave");

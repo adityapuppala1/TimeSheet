@@ -10,7 +10,9 @@
  *     documents in its own text;
  *   - plan 3b D18 and plan 4a D16 add the policy library and the checklist engine (services/hr-checklists/, its
  *     routes and its four tables) to both layers; plan 4b D15 adds the pre-joiners (services/hr-pre-joiners/, their
- *     routes and the HrPreJoiner table) to both layers, and keeps services/user-create.service.ts out of the graph;
+ *     routes and the HrPreJoiner table) to both layers, and keeps services/user-create.service.ts out of the graph; plan 5 D14
+ *     adds probation (services/hr-probation/, services/probation.service.ts, the probation routes and the HrProbationReview
+ *     table) to both layers;
  *   - by import graph: starting from every guarded file, the RELATIVE imports inside src/ are
  *     followed transitively (static, re-export and dynamic `import("...")`, type-only ones included,
  *     to stay conservative), and no file reached may live under services/hr-documents/ or read the
@@ -40,6 +42,17 @@ const READS_HR_CHECKLIST_TABLES = /\.(hrChecklist(?:Template(?:Task)?|Run|Task))
 const MENTIONS_HR_PRE_JOINERS = /hr-pre-joiners|HrPreJoiner|hrPreJoiner/;
 /** A Prisma delegate read or write of the pre-joiner table, on any client. */
 const READS_HR_PRE_JOINER_TABLE = /\.(hrPreJoiner)\s*\.\s*[a-zA-Z]+\s*\(/;
+/** Plan 5 D14: probation reviews and extension requests (the module folder, its routes and the review table). Review text,
+ *  ratings, recommendations and extension reasons are HR-confidential (D4). */
+const MENTIONS_HR_PROBATION = /hr-probation|HrProbationReview|hrProbationReview/;
+/** A Prisma delegate read or write of the review table, on any client. */
+const READS_HR_PROBATION_TABLE = /\.(hrProbationReview)\s*\.\s*[a-zA-Z]+\s*\(/;
+/** The probation modules no guarded module may reach: the 7.6 service (confirm note, extend reason, outcomes) and phase 5's. */
+/** Task 5 review SF1: the extension reason (D4) lives in HrChangeRequest.reason, so no guarded module may read that table
+ *  or reach the 1b engine. */
+const READS_HR_CHANGE_TABLE = /\.(hrChangeRequest)\s*\.\s*[a-zA-Z]+\s*\(/;
+const isProbationModule = (path: string) =>
+  path.startsWith("services/hr-probation/") || path === "services/probation.service.ts" || path === "controllers/hr-probation.controller.ts";
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -348,6 +361,78 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
       .filter(([file]) => rel(file).startsWith("services/hr-pre-joiners/") || rel(file) === "services/user-create.service.ts" || READS_HR_PRE_JOINER_TABLE.test(source(file)))
       .map(([, path]) => path.join(" -> "));
     expect(offenders).toEqual([]);
+  });
+
+  it("plan 5 D14: no AI, doc-index, search, analytics, agent-run or capture module mentions probation reviews or their table", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_PROBATION.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_PROBATION.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 5 D14: no guarded module reaches services/probation.service.ts, services/hr-probation/, the probation routes, or any module that reads the review table, through its imports", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(([file]) => isProbationModule(rel(file)) || READS_HR_PROBATION_TABLE.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 5 D14 (Task 5 review SF1): no guarded module reaches services/hr-change/ or reads HrChangeRequest, where extension reasons live", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(([file]) => rel(file).startsWith("services/hr-change/") || READS_HR_CHANGE_TABLE.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+    expect(READS_HR_CHANGE_TABLE.test("await tx.hrChangeRequest.findMany({")).toBe(true);
+    expect(READS_HR_CHANGE_TABLE.test("hrChangeRequestCount")).toBe(false);
+  });
+
+  it("plan 5 D14: the probation patterns catch the module, the 7.6 service, the routes and the table, and not unrelated words", () => {
+    const review = join(SRC, "services/hr-probation/review.service.ts");
+    expect(READS_HR_PROBATION_TABLE.test(source(review))).toBe(true);
+    expect(MENTIONS_HR_PROBATION.test(source(join(SRC, "controllers/hr-probation.controller.ts")))).toBe(true);
+    // review.service.ts imports the 7.6 service: the graph walk reaches it from there, and the 7.6 service reaches hr-probation/.
+    expect(reachable([review]).has(join(SRC, "services/probation.service.ts"))).toBe(true);
+    expect(reachable([join(SRC, "services/probation.service.ts")]).has(join(SRC, "services/hr-probation/review-summary.ts"))).toBe(true);
+    for (const path of ["services/probation.service.ts", "services/hr-probation/review.service.ts", "services/hr-probation/probation-extend.handler.ts", "controllers/hr-probation.controller.ts"]) {
+      expect(isProbationModule(path), path).toBe(true);
+    }
+    expect(resolveImport(join(SRC, "services/x.ts"), "./hr-probation/review.service.js")).toBe(review);
+    for (const read of ["await tx.hrProbationReview.updateMany({ where })", "prisma.hrProbationReview .findMany({})", "db.hrProbationReview.create({ data })"]) {
+      expect(READS_HR_PROBATION_TABLE.test(read), read).toBe(true);
+    }
+    for (const mention of ['import { x } from "./hr-probation/review.service.js";', "type HrProbationReviewView", "hrProbationReviewSubmitSchema"]) {
+      expect(MENTIONS_HR_PROBATION.test(mention), mention).toBe(true);
+    }
+    for (const legal of ["const probation = 1;", "prisma.user.findMany({})", "hr.probation_extended", "probationEndDate", "services/probation-reminder.ts"]) {
+      expect(MENTIONS_HR_PROBATION.test(legal) || READS_HR_PROBATION_TABLE.test(legal) || isProbationModule(legal), legal).toBe(false);
+    }
+  });
+
+  it("plan 5 D14: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing of probation", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const graph = reachable(drafts);
+    const offenders = [...graph.entries()]
+      .filter(([file]) => isProbationModule(rel(file)) || READS_HR_PROBATION_TABLE.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("services/hr-probation, services/probation.service.ts and the probation routes import nothing from an ai-* module", () => {
+    const own = ALL.filter((file) => isProbationModule(rel(file)));
+    expect(own.map(rel)).toContain("services/hr-probation/review.service.ts");
+    expect(own.map(rel)).toContain("services/probation.service.ts");
+    expect(own.map(rel)).toContain("controllers/hr-probation.controller.ts");
+    for (const file of own) {
+      const imports = [...source(file).matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      expect(
+        imports.filter((spec) => /(^|[-/._])ai[-/._]/.test(spec)),
+        rel(file)
+      ).toEqual([]);
+    }
   });
 
   it("services/hr-pre-joiners and the pre-joiner routes import nothing from an ai-* module", () => {

@@ -5,7 +5,7 @@
  * Every route needs a signed-in person; the services check the plan capability, the workspace
  * switch and who may decide. Admin-only routes check the role here AND in the service.
  */
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
@@ -26,7 +26,7 @@ import {
   wfhQuarterReport,
   wfhRequestBody
 } from "../services/work-from-home.service.js";
-import { assertProbationRole, confirmBody, confirmProbation, extendBody, extendProbation, isProbationOn, listProbation, myProbation } from "../services/probation.service.js";
+import { assertProbationActor, confirmBody, confirmProbation, extendBody, extendProbation, isProbationOn, listProbation, myProbation } from "../services/probation.service.js";
 import { quarterOf } from "../services/wfh-calc.js";
 
 const ADMIN_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
@@ -118,21 +118,25 @@ wfhRouter.get("/report", validate(z.object({ query: reportQuery })), async (req,
 export const probationRouter = Router();
 probationRouter.use(requireAuth);
 
+/** Plan 5 D5: who acts, as the probation gate reads it (role for the two admin roles, the hr:manage key for the rest). */
+const probationActor = (req: Request) => ({ id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions });
+
 probationRouter.get("/me", async (req, res) => {
   res.json({ probation: await myProbation(req.user!.id) });
 });
 
 probationRouter.get("/", async (req, res) => {
-  assertProbationRole(req.user!.role);
-  res.json(await listProbation());
+  const actor = probationActor(req);
+  assertProbationActor(actor);
+  res.json(await listProbation(actor));
 });
 
 probationRouter.post("/:userId/confirm", validate(z.object({ params: userParams, body: confirmBody })), async (req, res) => {
   const body = confirmBody.parse(req.body);
-  res.json(await confirmProbation({ id: req.user!.id, role: req.user!.role }, String(req.params.userId), body.note ?? null));
+  res.json(await confirmProbation(probationActor(req), String(req.params.userId), body.note ?? null));
 });
 
 probationRouter.post("/:userId/extend", validate(z.object({ params: userParams, body: extendBody })), async (req, res) => {
   const body = extendBody.parse(req.body);
-  res.json(await extendProbation({ id: req.user!.id, role: req.user!.role }, String(req.params.userId), body.endDate, body.reason));
+  res.json(await extendProbation(probationActor(req), String(req.params.userId), body.endDate, body.reason));
 });

@@ -1,7 +1,8 @@
 /**
  * HRMS (People (HR)) routes, mounted at /api/hr. Phase 1a: the workspace settings and the status.
  * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Phases 3a, 3b,
- * 4a and 4b: documents, the policy library, checklists and pre-joiners. Later phases add their routes here.
+ * 4a and 4b: documents, the policy library, checklists and pre-joiners. Phase 5: probation reviews and
+ * extension requests. Later phases add their routes here.
  *
  *   GET /status   - any signed-in user. The web gates the People nav from it, so it answers
  *                   booleans (HrmsStatusView); the document storage quota is zeroed, and
@@ -51,6 +52,11 @@
  *                   EMPLOYEE account (hr:manage, its own allowance). The checklist start for a pre-joiner is POST /checklists.
  *   /pre-joiners/:preJoinerId/documents - a pre-joiner's documents: list (hr:view), upload (hr:manage, upload allowance,
  *                   multipart). Mounted BEFORE /pre-joiners.
+ *   /probation    - phase 5, probation reviews and extension requests (hr-probation.controller.ts): the caller's reviews to
+ *                   write and a person's probation view (signed in; the service lets hr:view or the current manager read),
+ *                   submit a review (signed in; the service decides, D3), request an extension (hr:manage; the maker-checker
+ *                   PROBATION_EXTEND, decided in /approvals). Writes spend the checklist write allowance. The 7.6 list,
+ *                   confirm and legacy extend stay at /api/attendance/probation.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -73,6 +79,7 @@ import {
 import { hrDocumentsRouter, hrMyDocumentsRouter, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
 import { hrPreJoinerDocumentsRouter, hrPreJoinersRouter } from "./hr-pre-joiners.controller.js";
 import { hrMyPoliciesRouter, hrPersonPoliciesRouter, hrPoliciesRouter, hrPrivacyNoticeRouter } from "./hr-policy-library.controller.js";
+import { hrProbationRouter } from "./hr-probation.controller.js";
 import { hrPeopleRouter, hrProfileRouter } from "./hr-profile.controller.js";
 
 /** Re-exported: the gate's home is middleware/hr-access.ts. */
@@ -114,6 +121,8 @@ hrmsRouter.use("/checklist-tasks", hrChecklistTasksRouter);
 // The pre-joiner document router BEFORE /pre-joiners, which would otherwise answer it.
 hrmsRouter.use("/pre-joiners/:preJoinerId/documents", hrPreJoinerDocumentsRouter);
 hrmsRouter.use("/pre-joiners", hrPreJoinersRouter);
+// Its own prefix: /probation/people/:userId never reaches /people.
+hrmsRouter.use("/probation", hrProbationRouter);
 // The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);

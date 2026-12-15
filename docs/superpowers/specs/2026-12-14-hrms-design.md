@@ -397,6 +397,11 @@ Added to the build order:
   conversion (the personal email moves to `EmployeeProfile.personalEmail`). A WITHDRAWN pre-joiner shows a 180-day
   `retainUntil` ('confirm with counsel'). Pre-joiner documents follow the 3a rules and cannot be purged by request
   (plan 4b D2, D12).
+- 5: probation reviews (rating, strengths, improvements, recommendation) are HR data: shown to hr:view holders and
+  the person's current manager only, not to the subject in v1 (also not on the subject's own row of the probation
+  list); strengths and improvements are omitted from default reads, never in audits, logs, mails, notices or AI.
+  Probation outcome emails say only that an update is waiting; the date stays in-app. An extension's reason lives
+  on the PROBATION_EXTEND request only (plan 5 D4, D11, D14).
 - 6: (1) the retention clock starts at the exit date; (2) a daily worker lists records past retention for
   HR_ADMIN review, then anonymises the HR profile (encrypted columns nulled, names replaced, blind indexes
   removed) and purges documents through the DOCUMENT_PURGE request (maker-checker), keeping a minimal audit
@@ -414,6 +419,11 @@ Added to the build order:
   retention, and 'Download my data' includes it (plan 4b D2).
   TODO (phase 6): Audit rows written before joining carry only preJoinerId; the user's audit history and
   'Download my data' must join through HrPreJoiner.userId (plan 4b).
+  TODO (phase 6): the PROBATION_TERMINATE handler (module offboarding; refused without it): an approved request
+  creates the HrExit of type TERMINATION, started from the probation view where a review recommends ending
+  employment (spec C5; deferred by plan 5 D10). The anonymiser nulls HrProbationReview.strengths and improvements and
+  the confirm note / legacy extend reason in hr.probation_* audit metadata; 'Download my data' includes the person's
+  probation reviews (plan 5 D4).
 - 8: (1) a PII access report for HR_ADMIN (who revealed or exported whose data, when, from where; filterable,
   CSV export, itself audited); (2) docs/PRIVACY_AND_COMPLIANCE.md for the owner and their counsel: what the
   app does per DPDP/GDPR duty, what the organisation must do, and the unverified retention defaults.
@@ -424,5 +434,8 @@ Added to the build order:
   - PRIVACY_AND_COMPLIANCE.md: the pre-joiner data categories, the 180-day default for people who never join, that
     the product never emails a pre-joiner, and the ghost-employee residual: HR converts without a checker; the
     control is phase 7's payroll export and its maker-checker lock (plan 4b D14).
+  - PRIVACY_AND_COMPLIANCE.md: probation reviews are not shown to the subject in TimeSphere in v1 (the manager
+    discusses them; the access right is met by phase 6's 'Download my data'); the owner and counsel decide whether
+    to share them sooner (plan 5 D4).
 - Every phase: no PII in logs, AI prompts, analytics or error messages; new personal fields go through the
   masking rules and the TENANT_CLIENT_OMIT list when sensitive.

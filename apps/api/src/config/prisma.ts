@@ -159,6 +159,8 @@ async function evictLeastRecentlyUsed() {
  *     audit trail, served by no route. Policy files reuse HrDocument.dataKeyEnc: no new sealed column.
  *   - HRMS phase 4b: a pre-joiner's personal email and phone, personal data of a non-user (plan 4b D2).
  *     Only the pre-joiner detail view and conversion name them; lists, checklist views, audits and logs never do.
+ *   - HRMS phase 5: a probation review's strengths and improvements, HR free text (plan 5 D4). Only the review
+ *     views name them; the list extras, the reminder worker, audits, notices, logs and Ask AI never do.
  */
 export const TENANT_CLIENT_OMIT = {
   user: { dateOfBirth: true, gender: true },
@@ -177,7 +179,8 @@ export const TENANT_CLIENT_OMIT = {
   },
   hrDocument: { dataKeyEnc: true, sha256: true, storageKey: true },
   hrPolicyAcknowledgement: { ipAddress: true },
-  hrPreJoiner: { personalEmail: true, phone: true }
+  hrPreJoiner: { personalEmail: true, phone: true },
+  hrProbationReview: { strengths: true, improvements: true }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**

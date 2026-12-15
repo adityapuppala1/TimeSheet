@@ -16,6 +16,15 @@
  * around every readBefore and apply, so a write to the field elsewhere that locks the same row cannot
  * slip between "the value being replaced" and the apply. A handler's other writes must keep the
  * engine's lock order (D10): User rows in ascending id order, then anything else.
+ *
+ * TWO OPTIONAL HOOKS (plan 5 D7; PROBATION_EXTEND is the first to use them). Without them a handler
+ * behaves exactly as in 1b.
+ *   - assertAvailable: a gate the engine runs before create's and approve's transaction (after the
+ *     module gate), never under a lock, so it may read the control plane. An AppError refuses; any
+ *     other error is 500 HR_APPLY_FAILED, logged by code. Reject, cancel, reveal and the expiry sweep
+ *     never call it: a request stays closable when its feature is switched off.
+ *   - afterApproved: a side effect after the approval COMMITTED (a notice), handed to runInBackground.
+ *     A throw is logged by request id and code and never reaches the caller or undoes the approval.
  */
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
@@ -38,6 +47,18 @@ export interface HrApplyContext<P> {
   checkerId: string;
   field: string;
   payload: P;
+}
+
+/** What afterApproved gets (plan 5 D7): the canonical ids, the payload as parsed inside the decision
+ *  transaction, and `before`, the value the approval replaced as readBefore returned it under the locks
+ *  (equal to the one sealed at creation). Plaintext: never log it. */
+export interface HrAfterApprovedContext<P> {
+  requestId: string;
+  subjectUserId: string;
+  makerId: string;
+  checkerId: string;
+  payload: P;
+  before: string | null;
 }
 
 export interface HrMatchIndex {
@@ -99,6 +120,13 @@ export interface HrChangeHandler<P = unknown> {
   /** Runs inside the decision transaction, the subject's User row locked; throw an AppError to
    *  refuse. Any other error is reported as 500 HR_APPLY_FAILED and logged by code only. */
   apply(ctx: HrApplyContext<P>): Promise<void>;
+  /** Optional (plan 5 D7): a gate run before create's and approve's transaction, never under a lock.
+   *  Throw an AppError to refuse; anything else is 500 HR_APPLY_FAILED. Never run by reject, cancel,
+   *  reveal or the expiry sweep. */
+  assertAvailable?(): Promise<void>;
+  /** Optional (plan 5 D7): runs once after an approval commits, in the background. Never runs for a
+   *  rejected, flagged or failed approval. A throw is logged by request id and code only. */
+  afterApproved?(ctx: HrAfterApprovedContext<P>): Promise<void>;
 }
 
 /** An in-app path under /app/: letters, digits, "_" and "-" between slashes (no query, no host, no ".."). */
@@ -119,6 +147,9 @@ export function registerHrChangeHandler<P>(handler: HrChangeHandler<P>): void {
   }
   if (h.allowInactiveSubject !== undefined && typeof h.allowInactiveSubject !== "boolean") {
     throw new Error(`The ${h.kind} handler's allowInactiveSubject must be true or false.`);
+  }
+  for (const hook of ["assertAvailable", "afterApproved"] as const) {
+    if (h[hook] !== undefined && typeof h[hook] !== "function") throw new Error(`The ${h.kind} handler's ${hook} must be a function.`);
   }
   if (handlers.has(h.kind)) throw new Error(`An HR change handler for ${h.kind} is already registered.`);
   handlers.set(h.kind, h as unknown as HrChangeHandler);

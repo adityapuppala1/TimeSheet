@@ -15,7 +15,9 @@
  * HrChecklistRun.openKey, the one-OPEN-run key; the template, run and task rows kept @updatedAt; no
  * relations, as the tables have no FKs), and hrPreJoiner (phase 4b; unique HrPreJoiner.userId, the D2
  * omit list of TENANT_CLIENT_OMIT (personalEmail, phone), kept @updatedAt) with HrChecklistRun.preJoinerId
- * (4b D10: a run's second subject, null by default). `update`/`updateMany`/`upsert` apply Prisma's atomic
+ * (4b D10: a run's second subject, null by default), and hrProbationReview (phase 5; unique (userId,
+ * checkpointDays), the worker's claim and the one-review rule, plan 5 D3/D12; the D4 omit list of
+ * TENANT_CLIENT_OMIT (strengths, improvements); kept @updatedAt). `update`/`updateMany`/`upsert` apply Prisma's atomic
  * `{ increment }` / `{ decrement }` (4a: the template version). Relation filters and nested selects go
  * through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
@@ -56,6 +58,7 @@ export interface HrChangeWorld {
   hrChecklistRun: Row[];
   hrChecklistTask: Row[];
   hrPreJoiner: Row[];
+  hrProbationReview: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -95,7 +98,9 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrChecklistTemplate: ["code", "kind+name"],
   hrChecklistRun: ["openKey"],
   // 4b: one account per pre-joiner (D9); NULLs (not yet joined) never clash.
-  hrPreJoiner: ["userId"]
+  hrPreJoiner: ["userId"],
+  // Phase 5: one review per person and checkpoint (D3), and the reminder worker's claim (D12).
+  hrProbationReview: ["userId+checkpointDays"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
@@ -110,7 +115,8 @@ const UPDATED_AT: ReadonlySet<Table> = new Set<Table>([
   "hrChecklistTemplate",
   "hrChecklistRun",
   "hrChecklistTask",
-  "hrPreJoiner"
+  "hrPreJoiner",
+  "hrProbationReview"
 ]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
@@ -177,7 +183,9 @@ const OMIT: Partial<Record<Table, string[]>> = {
   hrDocument: ["dataKeyEnc", "sha256", "storageKey"],
   hrPolicyAcknowledgement: ["ipAddress"],
   // 4b D2: a pre-joiner's personal email and phone come back only when a select names them.
-  hrPreJoiner: ["personalEmail", "phone"]
+  hrPreJoiner: ["personalEmail", "phone"],
+  // Plan 5 D4: a review's free text comes back only when a select names it.
+  hrProbationReview: ["strengths", "improvements"]
 };
 
 const DEFAULTS: Partial<Record<Table, () => Row>> = {
@@ -290,6 +298,17 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     withdrawReason: null,
     updatedById: null,
     convertedById: null
+  }),
+  hrProbationReview: () => ({
+    final: false,
+    status: "PENDING",
+    reviewerId: null,
+    rating: null,
+    recommendation: null,
+    strengths: null,
+    improvements: null,
+    remindedAt: null,
+    submittedAt: null
   })
 };
 
@@ -327,7 +346,8 @@ export function emptyHrWorld(): HrChangeWorld {
     hrChecklistTemplateTask: [],
     hrChecklistRun: [],
     hrChecklistTask: [],
-    hrPreJoiner: []
+    hrPreJoiner: [],
+    hrProbationReview: []
   };
 }
 
