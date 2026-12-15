@@ -19,6 +19,8 @@
  *     by the database's case-insensitive collation: 409 HR_CHECKLIST_TEMPLATE_EXISTS (P2002 too).
  *   - D4: a named owner (HR, IT, FINANCE, ADMIN tasks only; the shared schema refuses the rest) must be an
  *     active human: 422 HR_CHECKLIST_OWNER_INVALID. The canonical id from the database is stored.
+ *   - Plan 7 D12: a kind with an ownerRule (PAYROLL: a month has no employee or manager) accepts only its owner roles,
+ *     on create and on edit, before anything is read or written: 422 HR_CHECKLIST_OWNER_INVALID with the kind's text.
  *   - D9: a required document type must exist and be neither MEDICAL (isHealthHrDocumentType) nor
  *     POLICY_ACK: 422 HR_CHECKLIST_DOCUMENT_TYPE. A health document's existence must never reach a
  *     manager or an IT assignee through a checklist (3a D7). A type that became MEDICAL after the
@@ -63,7 +65,7 @@ import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { assertHrmsModuleEnabled, getHrmsStatus } from "../hrms-settings.service.js";
-import { hrChecklistKindSpec, liveHrChecklistKindSpecs, requireHrChecklistKind, type HrChecklistKindSpec } from "./checklist-kinds.js";
+import { hrChecklistKindSpec, isHrChecklistMonthKind, liveHrChecklistKindSpecs, requireHrChecklistKind, type HrChecklistKindSpec } from "./checklist-kinds.js";
 import { HR_CHECKLIST_ACTIVE_HUMAN_WHERE } from "./checklist-rules.js";
 
 /** The audit entity of every hr.checklist_template_* row (entityId = the template id). */
@@ -75,7 +77,11 @@ const ID_MAX = 191;
 const LIST_MAX = 200;
 
 const holds = (actor: HrActor, key: string) => actor.permissions.includes(key);
-const readsTemplates = (actor: HrActor) => holds(actor, permissions.HR_VIEW) || holds(actor, permissions.HR_CONFIG);
+const readsAllTemplates = (actor: HrActor) => holds(actor, permissions.HR_VIEW) || holds(actor, permissions.HR_CONFIG);
+/** Plan 7 D12 (Task 4 review): an hr:payroll holder reads the month kinds' templates (PAYROLL), so they can pick one to start a
+ *  month's checklist; with hr:view or hr:config every live kind's. */
+const readsTemplates = (actor: HrActor) => readsAllTemplates(actor) || holds(actor, permissions.HR_PAYROLL);
+const readsKind = (actor: HrActor, spec: HrChecklistKindSpec) => readsAllTemplates(actor) || (isHrChecklistMonthKind(spec) && holds(actor, permissions.HR_PAYROLL));
 const ipOf = (actor: HrActor): AuditProvenance | undefined => (actor.ip ? { ipAddress: actor.ip } : undefined);
 const validId = (id: unknown): id is string => typeof id === "string" && id !== "" && id.length <= ID_MAX;
 const lower = (id: string) => id.toLowerCase();
@@ -92,6 +98,13 @@ const notFound = hrChecklistTemplateNotFound;
 const nameTaken = () => new AppError(409, "A checklist template with this name already exists.", { code: "HR_CHECKLIST_TEMPLATE_EXISTS" });
 const kindChanged = () => new AppError(422, "A template's kind can't change.", { code: "HR_CHECKLIST_TEMPLATE_KIND" });
 const ownerInvalid = () => new AppError(422, "Choose an active person as the owner.", { code: "HR_CHECKLIST_OWNER_INVALID" });
+/** Plan 7 D12: the kind's owner rule (PAYROLL: HR, FINANCE or ADMIN only). Fixed text from the kind; never quotes input. */
+function assertOwnerRoles(spec: HrChecklistKindSpec, input: HrChecklistTemplateInput): void {
+  const rule = spec.ownerRule;
+  if (rule && input.tasks.some((t) => !rule.roles.includes(t.ownerRole))) {
+    throw new AppError(422, rule.message, { code: "HR_CHECKLIST_OWNER_INVALID" });
+  }
+}
 const documentTypeInvalid = () => new AppError(422, "Choose a document type from the list.", { code: "HR_CHECKLIST_DOCUMENT_TYPE" });
 const busy = () => new AppError(409, "Someone else is changing this checklist template. Try again.", { code: "HR_REQUEST_BUSY" });
 
@@ -205,12 +218,15 @@ const listQuery = hrStrictObject({
   includeArchived: z.enum(["true", "false"], "Choose whether to include archived templates.").optional()
 });
 
-/** hr:view or hr:config. query { kind?, includeArchived?: "true" } strict; live kinds only; ordered by kind, name. No module gate.
- *  The task counts come from ONE grouped count (no N+1). */
+/** hr:view or hr:config (plan 7: hr:payroll alone reads the PAYROLL templates only). query { kind?, includeArchived?: "true" } strict;
+ *  live kinds only; ordered by kind, name. No module gate. The task counts come from ONE grouped count (no N+1). */
 export async function listHrChecklistTemplates(actor: HrActor, query: unknown): Promise<HrChecklistTemplateView[]> {
   if (!readsTemplates(actor)) throw readForbidden();
   const q = listQuery.parse(query ?? {});
-  const kinds = q.kind === undefined ? liveHrChecklistKindSpecs().map((s) => s.kind) : [requireHrChecklistKind(q.kind).kind];
+  const wanted = q.kind === undefined ? liveHrChecklistKindSpecs() : [requireHrChecklistKind(q.kind)];
+  // A kind this caller does not read lists nothing, as if it had no templates.
+  const kinds = wanted.filter((spec) => readsKind(actor, spec)).map((spec) => spec.kind);
+  if (kinds.length === 0) return [];
   const where: Prisma.HrChecklistTemplateWhereInput = { kind: { in: kinds } };
   if (q.includeArchived !== "true") where.archivedAt = null;
   const [rows, status] = await Promise.all([
@@ -233,6 +249,7 @@ export async function getHrChecklistTemplate(actor: HrActor, templateId: string)
   if (!validId(templateId)) throw notFound();
   const [found, status] = await Promise.all([prisma.hrChecklistTemplate.findUnique({ where: { id: templateId }, select: TEMPLATE_SELECT }), getHrmsStatus()]);
   const { row, spec } = liveRow(found);
+  if (!readsKind(actor, spec)) throw notFound();
   return detailView(prisma, actor, row, spec, status.enabled);
 }
 
@@ -360,6 +377,7 @@ export async function createHrChecklistTemplate(actor: HrActor, body: unknown): 
   // validate() discards its parse: parse here (strict, fixed messages).
   const input = hrChecklistTemplateInputSchema.parse(body);
   const spec = requireHrChecklistKind(input.kind);
+  assertOwnerRoles(spec, input);
   const status = await moduleGate(spec.module);
   const actorId = await canonicalActorId(actor);
   const id = randomUUID();
@@ -387,6 +405,7 @@ export async function updateHrChecklistTemplate(actor: HrActor, templateId: stri
   // The same order as archive: 404 (a plain read; checked again under the lock), then the module, then the actor.
   if (!validId(templateId)) throw notFound();
   if (liveRow(await prisma.hrChecklistTemplate.findUnique({ where: { id: templateId }, select: TEMPLATE_SELECT })).row.kind !== spec.kind) throw kindChanged();
+  assertOwnerRoles(spec, input);
   const status = await moduleGate(spec.module);
   const actorId = await canonicalActorId(actor);
   return templateTransaction(async (tx) => {

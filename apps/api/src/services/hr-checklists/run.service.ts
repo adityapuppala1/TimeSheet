@@ -57,6 +57,15 @@
  * accept, withdraw or convert takes the pre-joiner FOR UPDATE first, so a start never runs half before one. Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY
  * (isHrLockContention), never a 500; so is a unique collision on anything but the open key.
  *
+ * THE THIRD SUBJECT (plan 7 D12). A PAYROLL run belongs to a payroll month (payrollMonth "YYYY-MM"). HR starts one with
+ * POST /checklists { templateId, payrollMonth }, which needs hr:payroll (not hr:manage; 403 HR_CHECKLIST_FORBIDDEN) and a
+ * PAYROLL template (any other kind, or a PAYROLL template for a person: 422 HR_CHECKLIST_KIND_UNAVAILABLE). The anchor is
+ * the month's last day; the month is not in the future and its last day is at most 62 days ago (422
+ * HR_CHECKLIST_START_WINDOW). There is no own-run rule and no subject lock: the start share-locks the template, then the
+ * actor's User row (none for a system start), as a pre-joiner's does. The open key is "PAYROLL:month:<YYYY-MM>". A system
+ * start (the daily payroll worker) stores startedById HR_CHECKLIST_SYSTEM_STARTER and audits with actorType SYSTEM. Cancel
+ * on a month run needs hr:payroll too; to anyone else it is the not-found 404.
+ *
  * Every view a write returns is built inside its transaction, so nothing after the commit can fail the
  * request. After a start COMMITS, the in-app assigned notice goes through runInBackground (D10): never
  * awaited, and nothing it does fails or delays the request. Every refusal is fixed text that never quotes
@@ -84,7 +93,7 @@ import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
 import { hrPreJoinerClosed, hrPreJoinerHasChecklist, hrPreJoinerNotFound, lockHrPreJoiner } from "../hr-pre-joiners/pre-joiner-lock.js";
 import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
 import { hrChecklistSubjectOpenKey, type HrChecklistSubject } from "./checklist-keys.js";
-import { hrChecklistKindSpec, type HrChecklistKindSpec } from "./checklist-kinds.js";
+import { hrChecklistKindSpec, hrChecklistMonthAnchor, isHrChecklistMonthKind, type HrChecklistKindSpec } from "./checklist-kinds.js";
 import { noticeHrChecklistAssigned } from "./checklist-notices.js";
 import {
   HR_CHECKLIST_ACTIVE_HUMAN_WHERE,
@@ -93,7 +102,7 @@ import {
   isHrChecklistActiveHuman,
   resolveHrChecklistAssignee
 } from "./checklist-rules.js";
-import { hrChecklistRunNotFound, hrChecklistRunViewOf, hrChecklistToday } from "./run-views.js";
+import { hrChecklistRunNotFound, hrChecklistRunPower, hrChecklistRunReadable, hrChecklistRunViewOf, hrChecklistToday } from "./run-views.js";
 import { hrChecklistTemplateNotFound } from "./template.service.js";
 
 /** The audit entity of every hr.checklist_* run row (entityId = the run id). */
@@ -101,6 +110,9 @@ export const HR_CHECKLIST_RUN_ENTITY = "HrChecklistRun";
 /** The audit entity of every hr.checklist_task_* row (entityId = the task id). Here, not in task.service, so the subject sync
  *  (which task.service calls after a reopen) does not import task.service back. */
 export const HR_CHECKLIST_TASK_ENTITY = "HrChecklistTask";
+/** Plan 7 D12: HrChecklistRun.startedById of a run the system started (the daily payroll worker). Never a User id (ids are
+ *  UUIDs); the audit row of such a start has no actor and actorType SYSTEM. */
+export const HR_CHECKLIST_SYSTEM_STARTER = "system";
 
 /** Ids are VARCHAR(191): a longer "id" names nothing, so it is never looked up. */
 const ID_MAX = 191;
@@ -145,6 +157,7 @@ const noAnchor = () => new AppError(422, "Add this person's join date first.", {
 const anchorPast = () => new AppError(422, "A joining checklist can start up to 30 days after the join date.", { code: "HR_CHECKLIST_ANCHOR_PAST" });
 const subjectInactive = () => new AppError(422, "Checklists can only start for an active person.", { code: "HR_CHECKLIST_SUBJECT_INACTIVE" });
 const personNotFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
+const startWindow = () => new AppError(422, "A payroll checklist can start for this month or a recent one.", { code: "HR_CHECKLIST_START_WINDOW" });
 
 /**
  * A checklist write's transaction: READ COMMITTED (HR_TX_OPTIONS); contention is 409 HR_REQUEST_BUSY, a lost open-key race
@@ -215,9 +228,12 @@ type StartInput = {
   templateId: string;
   kind: SharedHrChecklistKind;
   anchorDate: string;
+  /** The starter's canonical id, or HR_CHECKLIST_SYSTEM_STARTER with `system` (plan 7 D12). */
   actorId: string;
   ip?: string;
   recheck?: { today: string };
+  /** Plan 7 D12: a system start (no actor row is locked; the audit row is actorType SYSTEM with this label). */
+  system?: { label: string };
 } & ({ subject: HrChecklistSubject; subjectUserId?: undefined } | { subjectUserId: string; subject?: undefined });
 
 /** D11: the subject's and the actor's User rows LOCK IN SHARE MODE in one statement, ascending by id, then the subject read under it. */
@@ -245,6 +261,34 @@ async function lockedPreJoinerSubject(tx: Prisma.TransactionClient, spec: HrChec
     anchorDate = checkedAnchor(spec, await spec.currentAnchor(tx, { subjectUserId: null, preJoinerId: preJoiner.id }), input.recheck.today);
   }
   return { subject: { kind: "preJoiner", id: preJoiner.id }, assigneeId: null, managerId: preJoiner.managerId ?? null, anchorDate };
+}
+
+/** Plan 7 D12: a month run's anchor (its last day) and window: not a future month (its first day after today), and the last
+ *  day at most the kind's window before today. Else 422 HR_CHECKLIST_START_WINDOW. */
+function checkedMonthAnchor(spec: HrChecklistKindSpec, month: string, today: string): string {
+  const anchor = hrChecklistMonthAnchor(month);
+  if (anchor === null || `${month}-01` > today || hrChecklistAnchorTooOld(anchor, today, spec.startWindowPastDays)) throw startWindow();
+  return anchor;
+}
+
+/** Plan 7 D12: a month subject. No subject row to lock; the actor's User row LOCK IN SHARE MODE (auditTx's foreign key), none for a
+ *  system start. `recheck` runs the window check again. */
+async function lockedMonthSubject(tx: Prisma.TransactionClient, spec: HrChecklistKindSpec, month: string, input: StartInput): Promise<StartSubject> {
+  if (!input.system) await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${input.actorId} LOCK IN SHARE MODE`;
+  const anchorDate = input.recheck ? checkedMonthAnchor(spec, month, input.recheck.today) : input.anchorDate;
+  return { subject: { kind: "month", id: month }, assigneeId: null, managerId: null, anchorDate };
+}
+
+/** The subject's lock and read, by its kind: a user, a pre-joiner (4b D10) or a month (plan 7 D12). */
+function lockedSubject(tx: Prisma.TransactionClient, spec: HrChecklistKindSpec, wanted: HrChecklistSubject, input: StartInput): Promise<StartSubject> {
+  switch (wanted.kind) {
+    case "user":
+      return lockedUserSubject(tx, spec, wanted.id, input);
+    case "preJoiner":
+      return lockedPreJoinerSubject(tx, spec, wanted.id, input);
+    case "month":
+      return lockedMonthSubject(tx, spec, wanted.id, input);
+  }
 }
 
 /**
@@ -278,9 +322,11 @@ export async function startHrChecklistRunTx(tx: Prisma.TransactionClient, input:
   });
   const spec = template ? hrChecklistKindSpec(template.kind) : null;
   if (!template || !spec || template.kind !== input.kind) throw hrChecklistTemplateNotFound();
+  // Plan 7 D12: a month kind takes only a month subject, and a month only a month kind.
+  if (isHrChecklistMonthKind(spec) !== (wanted.kind === "month")) throw kindUnavailable();
   if (template.archivedAt !== null) throw templateArchived();
   // D11: then the subject's row, shared, and everything about them read under it.
-  const facts = wanted.kind === "user" ? await lockedUserSubject(tx, spec, wanted.id, input) : await lockedPreJoinerSubject(tx, spec, wanted.id, input);
+  const facts = await lockedSubject(tx, spec, wanted, input);
   const { anchorDate, managerId } = facts;
   const tasks = await tx.hrChecklistTemplateTask.findMany({ where: { templateId: template.id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
   const active = await activeHumans(tx, [managerId, ...tasks.map((t) => t.ownerUserId)]);
@@ -297,6 +343,7 @@ export async function startHrChecklistRunTx(tx: Prisma.TransactionClient, input:
         kind: template.kind,
         subjectUserId: facts.subject.kind === "user" ? facts.subject.id : null,
         preJoinerId: facts.subject.kind === "preJoiner" ? facts.subject.id : null,
+        payrollMonth: facts.subject.kind === "month" ? facts.subject.id : null,
         anchorDate: new Date(`${anchorDate}T00:00:00Z`),
         status: "OPEN",
         openKey: hrChecklistSubjectOpenKey(input.kind, facts.subject),
@@ -334,12 +381,12 @@ export async function startHrChecklistRunTx(tx: Prisma.TransactionClient, input:
   if (rows.length > 0) await tx.hrChecklistTask.createMany({ data: rows });
   await auditTx(
     tx,
-    input.actorId,
+    input.system ? undefined : input.actorId,
     "hr.checklist_started",
     HR_CHECKLIST_RUN_ENTITY,
     runId,
     { runId, templateId: template.id, templateVersion: template.version },
-    ipOf(input.ip)
+    input.system ? { actorType: "SYSTEM", actorLabel: input.system.label } : ipOf(input.ip)
   );
   const assigneeIds = [...new Map(rows.flatMap((r) => (r.assigneeId === null ? [] : [[lower(r.assigneeId), r.assigneeId] as const]))).values()];
   return { runId, assigneeIds };
@@ -410,18 +457,42 @@ async function startForPreJoiner(actor: HrActor, templateId: string, preJoinerId
   );
 }
 
-/** hr:manage (403 HR_CHECKLIST_FORBIDDEN "You can't change HR checklists."); hrChecklistStartSchema (exactly one of subjectUserId and
+/** Plan 7 D12: an hr:payroll holder starts a PAYROLL template for a month (any other kind: 422 HR_CHECKLIST_KIND_UNAVAILABLE). The
+ *  payroll module on; the month inside the window (422 HR_CHECKLIST_START_WINDOW) on a plain check, then again in the transaction. */
+async function startForMonth(actor: HrActor, templateId: string, month: string): Promise<HrChecklistRunView> {
+  if (!holds(actor, permissions.HR_PAYROLL)) throw hrChecklistForbidden();
+  const { template, spec, moduleOn } = await startableTemplate(templateId);
+  if (!isHrChecklistMonthKind(spec)) throw kindUnavailable();
+  const today = hrChecklistToday();
+  const anchor = checkedMonthAnchor(spec, month, today);
+  const actorId = await canonicalWriterId(actor);
+  return startAndView(actor, spec, moduleOn, today, {
+    templateId: template.id,
+    kind: spec.kind,
+    subject: { kind: "month", id: month },
+    anchorDate: anchor,
+    actorId,
+    ip: actor.ip,
+    recheck: { today }
+  });
+}
+
+/** hr:manage (403 HR_CHECKLIST_FORBIDDEN "You can't change HR checklists."); plan 7: hr:payroll for a month; hrChecklistStartSchema (exactly one of subjectUserId and
  *  preJoinerId, 4b D10); template kind live and startableByHr; module on.
  *  A user subject: via visibleHrSubject, an active human, not the actor (403 HR_CHECKLIST_OWN_RUN); anchor from the kind spec
  *  (null -> 422 HR_CHECKLIST_NO_ANCHOR; hrChecklistAnchorTooOld(anchor, today, startWindowPastDays) -> 422 HR_CHECKLIST_ANCHOR_PAST).
  *  A pre-joiner subject: startForPreJoiner above.
  *  hrSubjectTransaction-style READ COMMITTED tx around startHrChecklistRunTx; after commit runInBackground(noticeHrChecklistAssigned(ids)). */
 export async function startHrChecklistRun(actor: HrActor, body: unknown): Promise<HrChecklistRunView> {
-  if (!managesChecklists(actor)) throw hrChecklistForbidden();
+  if (!managesChecklists(actor) && !holds(actor, permissions.HR_PAYROLL)) throw hrChecklistForbidden();
   // validate() discards its parse: parse here (strict, fixed messages).
   const input = hrChecklistStartSchema.parse(body);
+  if (input.payrollMonth !== undefined) return startForMonth(actor, input.templateId, input.payrollMonth);
+  if (!managesChecklists(actor)) throw hrChecklistForbidden();
   if (input.preJoinerId !== undefined) return startForPreJoiner(actor, input.templateId, input.preJoinerId);
   const { template, spec, moduleOn } = await startableTemplate(input.templateId);
+  // Plan 7 D12: a month kind's template never starts for a person.
+  if (isHrChecklistMonthKind(spec)) throw kindUnavailable();
 
   const { subject, owner } = await visibleHrSubject(actor, input.subjectUserId);
   if (owner) throw hrChecklistOwnRun();
@@ -450,12 +521,15 @@ export async function startHrChecklistRun(actor: HrActor, body: unknown): Promis
 /** hr:manage; hrChecklistCancelSchema; module on; not your own run (403 HR_CHECKLIST_OWN_RUN). tx: run FOR UPDATE; not OPEN -> 409 HR_CHECKLIST_RUN_CLOSED;
  *  CANCELLED, cancelledAt, cancelledById, cancelReason, openKey null; auditTx hr.checklist_cancelled { runId } (never the reason). */
 export async function cancelHrChecklistRun(actor: HrActor, runId: string, body: unknown): Promise<HrChecklistRunView> {
-  if (!managesChecklists(actor)) throw hrChecklistForbidden();
+  if (!managesChecklists(actor) && !holds(actor, permissions.HR_PAYROLL)) throw hrChecklistForbidden();
   const { reason } = hrChecklistCancelSchema.parse(body);
   if (!validId(runId)) throw hrChecklistRunNotFound();
-  const found = await prisma.hrChecklistRun.findUnique({ where: { id: runId }, select: { id: true, kind: true, subjectUserId: true } });
+  const found = await prisma.hrChecklistRun.findUnique({ where: { id: runId }, select: { id: true, kind: true, subjectUserId: true, payrollMonth: true } });
   const spec = found ? hrChecklistKindSpec(found.kind) : null;
   if (!found || !spec) throw hrChecklistRunNotFound();
+  // Plan 7 D12: a run this caller does not read (a month run without hr:payroll) is not there; one it reads but has no power over is 403.
+  if (!hrChecklistRunReadable(actor, spec)) throw hrChecklistRunNotFound();
+  if (!hrChecklistRunPower(actor, found)) throw hrChecklistForbidden();
   const status = await assertHrmsModuleEnabled(spec.module);
   if (found.subjectUserId !== null && sameUserId(actor.id, found.subjectUserId)) throw hrChecklistOwnRun();
   const actorId = await canonicalWriterId(actor);

@@ -51,7 +51,11 @@ const KEY_LABELS: Record<string, string> = {
   fnfStatus: "Full and final settlement",
   checkpointDays: "Checkpoint (days)",
   confirmedOn: "Confirmed",
-  endDate: "Ends"
+  endDate: "Ends",
+  lockedOn: "Locked on",
+  lockedBy: "Locked by",
+  lopDays: "Loss of pay days",
+  wfhDays: "Work from home days"
 };
 
 export function hrExportKeyLabel(key: string): string {

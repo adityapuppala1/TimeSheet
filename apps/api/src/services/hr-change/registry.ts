@@ -17,6 +17,14 @@
  * slip between "the value being replaced" and the apply. A handler's other writes must keep the
  * engine's lock order (D10): User rows in ascending id order, then anything else.
  *
+ * WORKSPACE SCOPE (plan 7 D5; PAYROLL_REOPEN is the first). A handler with `scope: "workspace"` has no
+ * person subject: its requests store subjectUserId = HR_WORKSPACE_SUBJECT_ID ("workspace", never a User
+ * id). The engine skips the subject lookup and the subject lock (it locks only the maker and checker
+ * rows), sends no subject or fraud notice, and never lists the request for a person. Registration
+ * refuses it together with allowInactiveSubject, allowDeletedSubject, sensitive: true or a subjectLink
+ * (all four are about a person). `refuseChecker` is a handler's own refusal of a would-be checker,
+ * after the engine's rules, in both the view (canDecide) and approve (403 with its code).
+ *
  * TWO OPTIONAL HOOKS (plan 5 D7; PROBATION_EXTEND is the first to use them). Without them a handler
  * behaves exactly as in 1b.
  *   - assertAvailable: a gate the engine runs before create's and approve's transaction (after the
@@ -28,7 +36,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
-import { hrChangeKinds, hrmsModules, type HrChangeFlag, type HrChangeKind, type HrmsModule } from "@timesheet/shared";
+import { hrChangeKinds, hrChangeScopes, hrmsModules, type HrChangeFlag, type HrChangeKind, type HrChangeScope, type HrmsModule } from "@timesheet/shared";
 
 export interface HrActor {
   id: string;
@@ -131,6 +139,18 @@ export interface HrChangeHandler<P = unknown> {
   /** Optional (plan 5 D7): runs once after an approval commits, in the background. Never runs for a
    *  rejected, flagged or failed approval. A throw is logged by request id and code only. */
   afterApproved?(ctx: HrAfterApprovedContext<P>): Promise<void>;
+  /** Optional (plan 7 D5): "workspace" = no person subject; subjectUserId is HR_WORKSPACE_SUBJECT_ID.
+   *  Default "person". readBefore and apply get HR_WORKSPACE_SUBJECT_ID as the subject id. */
+  scope?: HrChangeScope;
+  /** Optional (plan 7 D5): a handler-specific refusal of a would-be checker, after the engine's own rules
+   *  (self, eligibility). Pure and synchronous: no I/O. A fixed code and message, never a value or a name.
+   *  The view sets canDecide false with this message; approve refuses 403 with this code. */
+  refuseChecker?(checkerId: string, payload: P): HrCheckerRefusal | null;
+}
+
+export interface HrCheckerRefusal {
+  code: string;
+  message: string;
 }
 
 /** An in-app path under /app/: letters, digits, "_" and "-" between slashes (no query, no host, no ".."). */
@@ -149,6 +169,17 @@ function assertSubjectFlags(h: Pick<HrChangeHandler, "kind" | "allowInactiveSubj
   }
 }
 
+/** A workspace-scope handler (plan 7 D5) has no person, so none of the person-only options may be set. */
+function assertScope(h: Pick<HrChangeHandler, "kind" | "scope" | "allowInactiveSubject" | "allowDeletedSubject" | "sensitive" | "subjectLink">): void {
+  if (h.scope === undefined) return;
+  if (!(hrChangeScopes as readonly string[]).includes(h.scope)) throw new Error(`The ${h.kind} handler's scope must be "person" or "workspace".`);
+  if (h.scope !== "workspace") return;
+  const personOnly = [h.allowInactiveSubject === true, h.allowDeletedSubject === true, h.sensitive === true, h.subjectLink !== undefined];
+  if (personOnly.some(Boolean)) {
+    throw new Error(`The ${h.kind} handler's workspace scope cannot take allowInactiveSubject, allowDeletedSubject, sensitive or a subjectLink.`);
+  }
+}
+
 /** Registers a FROZEN SHALLOW COPY of the handler, validated after copying: a later mutation of the
  *  caller's object (a subjectLink swapped for an outside URL, a method replaced) can never reach the
  *  engine or slip past the checks below, and the stored copy itself cannot be changed. */
@@ -161,7 +192,8 @@ export function registerHrChangeHandler<P>(handler: HrChangeHandler<P>): void {
     throw new Error(`The ${h.kind} handler's viewPermission must be a permission key.`);
   }
   assertSubjectFlags(h);
-  for (const hook of ["assertAvailable", "afterApproved"] as const) {
+  assertScope(h);
+  for (const hook of ["assertAvailable", "afterApproved", "refuseChecker"] as const) {
     if (h[hook] !== undefined && typeof h[hook] !== "function") throw new Error(`The ${h.kind} handler's ${hook} must be a function.`);
   }
   if (handlers.has(h.kind)) throw new Error(`An HR change handler for ${h.kind} is already registered.`);

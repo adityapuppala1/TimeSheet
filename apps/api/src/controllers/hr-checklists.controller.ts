@@ -3,12 +3,14 @@
  * router-wide requireAuth runs first); the two person-scoped ones BEFORE /profile and /people:
  *
  *   hrChecklistTemplatesRouter at /checklist-templates
- *     GET    /?kind=&includeArchived=                  hr:view or hr:config   listHrChecklistTemplates
- *     GET    /:templateId                              hr:view or hr:config   getHrChecklistTemplate
+ *     GET    /?kind=&includeArchived=                  hr:view or hr:config   listHrChecklistTemplates (plan 7: or hr:payroll,
+ *                                                                            which lists only the PAYROLL templates)
+ *     GET    /:templateId                              hr:view or hr:config   getHrChecklistTemplate (plan 7: or hr:payroll, PAYROLL only)
  *     POST   /                                         hr:config              createHrChecklistTemplate
  *     PUT    /:templateId                              hr:config              updateHrChecklistTemplate
  *     POST   /:templateId/archive                      hr:config              setHrChecklistTemplateArchived
- *   hrChecklistsRouter at /checklists
+ *   hrChecklistsRouter at /checklists (plan 7 D12: every gate below also admits hr:payroll, for the month runs; the
+ *   services judge each run; POST / also takes { templateId, payrollMonth } for a PAYROLL template, hr:payroll only)
  *     GET    /?status=&kind=&cursor=&take=             hr:view                listHrChecklistRuns
  *     GET    /unassigned?cursor=&take=                 hr:view                listUnassignedHrChecklistTasks (before /:runId)
  *     GET    /:runId                                   hr:view                getHrChecklistRun
@@ -118,10 +120,16 @@ const runIdOf = (req: Request) => String(req.params.runId);
 const taskIdOf = (req: Request) => String(req.params.taskId);
 
 /** Templates: hr:view or hr:config (HR, who holds hr:manage but not hr:config, must pick one when starting; D3). */
-const readsTemplates = requireAnyHrAccess(permissions.HR_VIEW, permissions.HR_CONFIG);
+/** Plan 7 D12 (Task 4 review): hr:payroll too, so a payroll person can pick a PAYROLL template to start a month's checklist; the
+ *  service shows them only the PAYROLL templates. */
+const readsTemplates = requireAnyHrAccess(permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAYROLL);
 const configures = requireHrAccess(permissions.HR_CONFIG);
-const views = requireHrAccess(permissions.HR_VIEW);
-const manages = requireHrAccess(permissions.HR_MANAGE);
+/** Plan 7 D12: the runs routes also admit hr:payroll (the month runs are read and run by payroll people); the services then
+ *  decide per run: hr:view for a person's run, hr:payroll for a month's, and hr:manage or hr:payroll for the writes. */
+const views = requireAnyHrAccess(permissions.HR_VIEW, permissions.HR_PAYROLL);
+const manages = requireAnyHrAccess(permissions.HR_MANAGE, permissions.HR_PAYROLL);
+/** A person's checklists: hr:view only (a month run is no person's). */
+const viewsPeople = requireHrAccess(permissions.HR_VIEW);
 /** The checklist task allowance (its own bucket): always after the gate, so a refused caller spends none. */
 const taskLimiter = hrChecklistTaskRateLimit;
 
@@ -261,7 +269,7 @@ const checkPerson: RequestHandler = (req, _res, next) => {
 };
 hrPersonChecklistsRouter.use(checkPerson);
 
-hrPersonChecklistsRouter.get("/", views, async (req, res) => {
+hrPersonChecklistsRouter.get("/", viewsPeople, async (req, res) => {
   noQuery.parse(req.query);
   res.json(await listPersonHrChecklists(hrActorOf(req), String(req.params.userId)));
 });

@@ -7,6 +7,7 @@
  * be a cycle. The permission strings below are checked against `Permission` by `satisfies`.
  */
 import type { Permission } from "./index.js";
+import type { HrPayrollProfile } from "./hrms-payroll.js";
 
 /** core = roles, profiles, maker-checker. The others each need core (and payroll also attendance). */
 export const hrmsModules = ["core", "documents", "onboarding", "offboarding", "payroll"] as const;
@@ -45,15 +46,19 @@ export interface HrmsSettingsView {
   checkerFallbackToSuperAdmin: boolean;
   /** Plan 6 D10: years an HR record is kept after someone leaves (1-50, default 8). Document types keep their own periods. */
   hrRecordRetentionYears: number;
+  /** Plan 7 D9: the provider profile the payroll export dialog pre-selects (default GENERIC). */
+  payrollExportProfile: HrPayrollProfile;
   /** ISO time of the last save; null while the settings have never been saved. */
   updatedAt: string | null;
   /** Server-derived: is the HR_DATA_KEYS ring configured? Never part of a save. Core cannot be switched on without it. */
   encryptionKeysConfigured: boolean;
 }
 
-/** A save. `hrRecordRetentionYears` (plan 6) is optional: a client that does not send it keeps the stored value. */
-export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears"> & {
+/** A save. `hrRecordRetentionYears` (plan 6) and `payrollExportProfile` (plan 7) are optional: a client that does not
+ *  send one keeps the stored value. */
+export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile"> & {
   hrRecordRetentionYears?: number;
+  payrollExportProfile?: HrPayrollProfile;
 };
 
 export const HRMS_DEFAULT_CHECKPOINTS = [30, 60, 90] as const;
@@ -116,10 +121,19 @@ export interface HrPersonRef {
   avatarUrl: string | null;
 }
 
+/** Plan 7 D5: a request's subject is a person, or (PAYROLL_REOPEN) the whole workspace. */
+export const hrChangeScopes = ["person", "workspace"] as const;
+export type HrChangeScope = (typeof hrChangeScopes)[number];
+
+/** Plan 7 D5: the subject of a workspace-scope request in every view. The empty id is never a link target. */
+export const HR_WORKSPACE_SUBJECT_REF: Readonly<HrPersonRef> = Object.freeze({ id: "", name: "Whole workspace", avatarUrl: null });
+
 /** One request as the approvals inbox sees it. Values are masked; the real ones come only from reveal. */
 export interface HrChangeRequestView {
   id: string;
   kind: HrChangeKind;
+  /** Plan 7 D5: "workspace" has no person subject (subject is HR_WORKSPACE_SUBJECT_REF; the web never links it). */
+  scope: HrChangeScope;
   /** A PENDING row past `expiresAt` is served as "EXPIRED". */
   status: HrChangeStatus;
   /** "-" when the kind has no field. */

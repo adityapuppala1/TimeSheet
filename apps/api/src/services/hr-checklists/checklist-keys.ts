@@ -14,6 +14,11 @@
  * reopen): a row with neither or both fails loudly with a fixed Error. It lives here, in this leaf, so
  * every engine module can import it without an import cycle; pre-joiner-subject.ts re-exports it.
  * checklist-kinds.ts re-exports the user key for the engine.
+ *
+ * THE THIRD SUBJECT (plan 7 D12): a PAYROLL run belongs to a payroll month (HrChecklistRun.payrollMonth, "YYYY-MM"),
+ * with subjectUserId and preJoinerId both null. Its open key is "<kind>:month:<YYYY-MM>": the middle segment differs
+ * from "user" and "prejoiner", so it never collides with a person's key, and it is short enough never to be hashed.
+ * hrChecklistSubjectOf now accepts exactly ONE of the three columns.
  */
 import { createHash } from "node:crypto";
 import type { HrChecklistKind as SharedHrChecklistKind } from "@timesheet/shared";
@@ -37,19 +42,29 @@ export function hrChecklistPreJoinerOpenKey(kind: SharedHrChecklistKind, preJoin
   return fitted(`${kind}:prejoiner:${preJoinerId}`);
 }
 
-/** A run's subject (4b D10): a user or a pre-joiner. */
-export type HrChecklistSubject = { kind: "user"; id: string } | { kind: "preJoiner"; id: string };
-
-/** Exactly one of subjectUserId and preJoinerId, else throws a fixed Error("HR_CHECKLIST_SUBJECT_INVALID") (4b D10): a
- *  half-converted row fails loudly instead of being read as either subject. */
-export function hrChecklistSubjectOf(run: { subjectUserId: string | null; preJoinerId: string | null }): HrChecklistSubject {
-  const user = run.subjectUserId !== null && run.subjectUserId !== "";
-  const preJoiner = run.preJoinerId !== null && run.preJoinerId !== "";
-  if (user === preJoiner) throw new Error("HR_CHECKLIST_SUBJECT_INVALID");
-  return user ? { kind: "user", id: run.subjectUserId as string } : { kind: "preJoiner", id: run.preJoinerId as string };
+/** "<kind>:month:<YYYY-MM>" (plan 7 D12), or "sha256:<hex>" of it past 191 characters (a real month never is). */
+export function hrChecklistMonthOpenKey(kind: SharedHrChecklistKind, month: string): string {
+  return fitted(`${kind}:month:${month}`);
 }
 
-/** The open key of a subject: the user form or the pre-joiner form. */
+/** A run's subject (4b D10, plan 7 D12): a user, a pre-joiner or a payroll month ("YYYY-MM"). */
+export type HrChecklistSubject = { kind: "user"; id: string } | { kind: "preJoiner"; id: string } | { kind: "month"; id: string };
+
+const present = (v: string | null | undefined): v is string => v !== null && v !== undefined && v !== "";
+
+/** Exactly one of subjectUserId, preJoinerId and (plan 7) payrollMonth, else throws a fixed Error("HR_CHECKLIST_SUBJECT_INVALID")
+ *  (4b D10): a half-converted or mixed row fails loudly instead of being read as either subject. */
+export function hrChecklistSubjectOf(run: { subjectUserId: string | null; preJoinerId: string | null; payrollMonth?: string | null }): HrChecklistSubject {
+  const set = [present(run.subjectUserId), present(run.preJoinerId), present(run.payrollMonth)].filter(Boolean).length;
+  if (set !== 1) throw new Error("HR_CHECKLIST_SUBJECT_INVALID");
+  if (present(run.subjectUserId)) return { kind: "user", id: run.subjectUserId };
+  if (present(run.preJoinerId)) return { kind: "preJoiner", id: run.preJoinerId };
+  return { kind: "month", id: run.payrollMonth as string };
+}
+
+/** The open key of a subject: the user, pre-joiner or month form. */
 export function hrChecklistSubjectOpenKey(kind: SharedHrChecklistKind, subject: HrChecklistSubject): string {
-  return subject.kind === "user" ? hrChecklistOpenKey(kind, subject.id) : hrChecklistPreJoinerOpenKey(kind, subject.id);
+  if (subject.kind === "user") return hrChecklistOpenKey(kind, subject.id);
+  if (subject.kind === "preJoiner") return hrChecklistPreJoinerOpenKey(kind, subject.id);
+  return hrChecklistMonthOpenKey(kind, subject.id);
 }

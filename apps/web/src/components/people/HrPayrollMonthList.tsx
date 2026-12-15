@@ -1,0 +1,121 @@
+/**
+ * People > Payroll: the last 12 months. Cards below md, a table from md (the HrExitList pattern). Every state carries
+ * text, never colour alone. "Waiting for you" marks a lock request that needs the caller as the checker.
+ */
+import { useQuery } from "@tanstack/react-query";
+import { CalendarDays } from "lucide-react";
+import { Link } from "react-router";
+import type { HrPayrollMonthSummary } from "@timesheet/shared";
+import { HR_PAYROLL_EMPTY_DESCRIPTION, HR_PAYROLL_EMPTY_TITLE, checklistLine, lockedLine, monthStateText, monthStateTone, monthTitle, payrollMonthPath, payrollServerMessage, peopleChangeLine, peopleCountLine } from "../../lib/hr-payroll";
+import { runInBackground } from "../../lib/run-in-background";
+import { hrPayrollApi, hrPayrollMonthsKey } from "../../services/hr-api";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { EmptyState } from "../ui/empty-state";
+import { Skeleton } from "../ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+
+export function PayrollLoadError({ error, onRetry }: Readonly<{ error: unknown; onRetry: () => void }>) {
+  return (
+    <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+      <p className="text-sm text-destructive">{payrollServerMessage(error)}</p>
+      <div>
+        <Button variant="outline" className="min-h-[44px]" onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Badges({ m }: Readonly<{ m: HrPayrollMonthSummary }>) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <Badge variant={monthStateTone(m.state)}>{monthStateText(m)}</Badge>
+      {m.waitingForCaller && <Badge variant="warning">Waiting for you</Badge>}
+    </div>
+  );
+}
+
+function detailLine(m: HrPayrollMonthSummary): string {
+  return [lockedLine(m), peopleChangeLine(m), m.checklist ? checklistLine(m.checklist) : ""].filter((x) => x !== "").join(" · ");
+}
+
+function MonthCard({ m }: Readonly<{ m: HrPayrollMonthSummary }>) {
+  return (
+    <li className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
+      <Link to={payrollMonthPath(m.month)} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
+        {monthTitle(m.month)}
+      </Link>
+      <p className="text-xs text-muted-foreground">{peopleCountLine(m.people)}</p>
+      {detailLine(m) !== "" && <p className="break-words text-xs text-muted-foreground">{detailLine(m)}</p>}
+      <Badges m={m} />
+    </li>
+  );
+}
+
+function MonthTable({ rows }: Readonly<{ rows: HrPayrollMonthSummary[] }>) {
+  return (
+    <Table>
+      <caption className="sr-only">Payroll months</caption>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">Month</TableHead>
+          <TableHead scope="col">Status</TableHead>
+          <TableHead scope="col">People</TableHead>
+          <TableHead scope="col">Locked</TableHead>
+          <TableHead scope="col">Checklist</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((m) => (
+          <TableRow key={m.month}>
+            <TableCell className="min-w-0">
+              <Link to={payrollMonthPath(m.month)} className="focus-ring min-w-0 break-words rounded font-medium hover:underline">
+                {monthTitle(m.month)}
+              </Link>
+            </TableCell>
+            <TableCell>
+              <Badges m={m} />
+            </TableCell>
+            <TableCell className="text-sm text-muted-foreground">
+              {peopleCountLine(m.people)}
+              {peopleChangeLine(m) !== "" && <span className="block text-xs">{peopleChangeLine(m)}</span>}
+            </TableCell>
+            <TableCell className="text-sm text-muted-foreground">{lockedLine(m) || "Not locked"}</TableCell>
+            <TableCell className="text-sm text-muted-foreground">{checklistLine(m.checklist)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+export function HrPayrollMonthList() {
+  const q = useQuery({ queryKey: hrPayrollMonthsKey, queryFn: hrPayrollApi.months, retry: false });
+  const rows = q.data ?? [];
+  return (
+    <div className="grid min-w-0 gap-3">
+      {q.isLoading && (
+        <div className="grid gap-2" aria-busy="true" aria-label="Loading payroll months">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+        </div>
+      )}
+      {q.isError && <PayrollLoadError error={q.error} onRetry={() => runInBackground(q.refetch())} />}
+      {q.data && rows.length === 0 && <EmptyState icon={CalendarDays} title={HR_PAYROLL_EMPTY_TITLE} description={HR_PAYROLL_EMPTY_DESCRIPTION} />}
+      {rows.length > 0 && (
+        <>
+          <ul className="grid min-w-0 gap-2 md:hidden" aria-label="Payroll months">
+            {rows.map((m) => (
+              <MonthCard key={m.month} m={m} />
+            ))}
+          </ul>
+          <div className="hidden min-w-0 md:block">
+            <MonthTable rows={rows} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

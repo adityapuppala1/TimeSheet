@@ -18,6 +18,7 @@ import {
   HR_CHECKLIST_TASKS_MAX,
   HR_CHECKLIST_TASK_DESCRIPTION_MAX,
   HR_CHECKLIST_TASK_TITLE_MAX,
+  HR_CHECKLIST_MONTH_OWNER_ROLES,
   hrChecklistOwnerRoles,
   hrChecklistTemplateInputSchema,
   type HrChecklistKind,
@@ -46,6 +47,8 @@ export interface HrChecklistTemplateDialogProps {
   onCloseFocus: (e: Event) => void;
 }
 
+/** Plan 7 D12: a payroll checklist has no employee or manager, so only HR, Finance and Admin may own its tasks. */
+const ownerRolesFor = (kind: HrChecklistKind): readonly HrChecklistOwnerRole[] => (kind === "PAYROLL" ? HR_CHECKLIST_MONTH_OWNER_ROLES : hrChecklistOwnerRoles);
 const selectClass = "focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm";
 const EDIT_CONFIRM = "Checklists already started keep their tasks. New checklists use this version.";
 
@@ -188,6 +191,8 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
   ];
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+  const changeKind = (kind: HrChecklistKind) =>
+    setDraft((d) => ({ ...d, kind, tasks: d.tasks.map((t) => (ownerRolesFor(kind).includes(t.ownerRole) ? t : { ...t, ownerRole: "HR", ownerUserId: null, ownerName: null })) }));
   const patchTask = (key: number, p: Partial<TaskDraft>) => setDraft((d) => ({ ...d, tasks: d.tasks.map((t) => (t.key === key ? { ...t, ...p } : t)) }));
   const removeTask = (key: number) => setDraft((d) => ({ ...d, tasks: d.tasks.filter((x) => x.key !== key) }));
   const move = (index: number, by: -1 | 1) =>
@@ -238,7 +243,7 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
       {kinds.length > 1 && !template && (
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${base}-kind`}>Kind of checklist</Label>
-          <select id={`${base}-kind`} className={selectClass} value={draft.kind} onChange={(e) => patch({ kind: e.target.value as HrChecklistKind })}>
+          <select id={`${base}-kind`} className={selectClass} value={draft.kind} onChange={(e) => changeKind(e.target.value as HrChecklistKind)}>
             {kinds.map((k) => (
               <option key={k} value={k}>
                 {HR_CHECKLIST_KIND_LABELS[k]}
@@ -284,7 +289,7 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
                       patchTask(t.key, HR_CHECKLIST_NAMED_OWNER_ROLES.includes(role) ? { ownerRole: role } : { ownerRole: role, ownerUserId: null, ownerName: null });
                     }}
                   >
-                    {hrChecklistOwnerRoles.map((r) => (
+                    {ownerRolesFor(draft.kind).map((r) => (
                       <option key={r} value={r}>
                         {HR_CHECKLIST_OWNER_LABELS[r]}
                       </option>

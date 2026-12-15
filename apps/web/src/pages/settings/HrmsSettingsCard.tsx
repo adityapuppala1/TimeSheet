@@ -11,7 +11,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Save, ShieldCheck, SlidersHorizontal, UserCheck } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { EmploymentTypeKey, HrmsSettingsInput, HrmsSettingsView } from "@timesheet/shared";
+import type { EmploymentTypeKey, HrPayrollProfile, HrmsSettingsInput, HrmsSettingsView } from "@timesheet/shared";
+import { HR_PAYROLL_PROFILE_LABELS, hrPayrollProfiles } from "@timesheet/shared";
 import { HR_RETENTION_DEFAULT_YEARS, HR_RETENTION_MAX_YEARS, HR_RETENTION_MIN_YEARS, HR_RETENTION_YEARS_MESSAGE, canConfigureHrms } from "@timesheet/shared";
 import { SectionBoard, SettingsSection, useOpenSections, type BoardEntry } from "../../components/settings/settings-sections";
 import { Badge } from "../../components/ui/badge";
@@ -24,6 +25,7 @@ import { toast } from "../../components/ui/toaster";
 import { hrmsSwitchRows, parseCheckpoints, type HrmsSwitchKey } from "../../lib/hrms-settings-rows";
 import { HR_KEYS_WARNING } from "../../lib/hr-approvals";
 import { HR_RETENTION_SETTING_HELP } from "../../lib/hr-offboarding";
+import { HR_PAYROLL_BANK_HELP, HR_PAYROLL_EXPORT_PROFILE_LABEL, HR_PAYROLL_PROFILE_HELP, HR_PAYROLL_SWITCH_HELP } from "../../lib/hr-payroll";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { HR_SETTINGS_KEY, HR_STATUS_KEY, hrApi } from "../../services/hr-api";
@@ -42,6 +44,7 @@ const TYPES: Array<{ key: EmploymentTypeKey; label: string }> = [
 interface Draft {
   switches: Record<HrmsSwitchKey, boolean>;
   includeBankInPayrollExport: boolean;
+  payrollExportProfile: HrPayrollProfile;
   checkerFallbackToSuperAdmin: boolean;
   notice: Record<EmploymentTypeKey, string>;
   checkpoints: string;
@@ -52,6 +55,7 @@ function toDraft(s: HrmsSettingsView): Draft {
   return {
     switches: { enabled: s.enabled, documentsEnabled: s.documentsEnabled, onboardingEnabled: s.onboardingEnabled, offboardingEnabled: s.offboardingEnabled, payrollEnabled: s.payrollEnabled },
     includeBankInPayrollExport: s.includeBankInPayrollExport,
+    payrollExportProfile: s.payrollExportProfile,
     checkerFallbackToSuperAdmin: s.checkerFallbackToSuperAdmin,
     notice: Object.fromEntries(TYPES.map((t) => [t.key, s.noticeDaysByType[t.key] === undefined ? "" : String(s.noticeDaysByType[t.key])])) as Draft["notice"],
     checkpoints: s.probationReviewCheckpoints.join(", "),
@@ -75,7 +79,7 @@ function toInput(d: Draft): { ok: true; input: HrmsSettingsInput } | { ok: false
   if (!/^\d+$/.test(years) || yearsNumber < HR_RETENTION_MIN_YEARS || yearsNumber > HR_RETENTION_MAX_YEARS) return { ok: false, message: HR_RETENTION_YEARS_MESSAGE };
   return {
     ok: true,
-    input: { ...d.switches, noticeDaysByType, probationReviewCheckpoints: cp.days, includeBankInPayrollExport: d.includeBankInPayrollExport, checkerFallbackToSuperAdmin: d.checkerFallbackToSuperAdmin, hrRecordRetentionYears: yearsNumber }
+    input: { ...d.switches, noticeDaysByType, probationReviewCheckpoints: cp.days, includeBankInPayrollExport: d.includeBankInPayrollExport, payrollExportProfile: d.payrollExportProfile, checkerFallbackToSuperAdmin: d.checkerFallbackToSuperAdmin, hrRecordRetentionYears: yearsNumber }
   };
 }
 
@@ -220,6 +224,7 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
                     )}
                   </div>
                   <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{row.description}</p>
+                  {row.key === "payrollEnabled" && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{HR_PAYROLL_SWITCH_HELP}</p>}
                   {row.disabledReason === "Switch on People (HR) first" && <p id={`${id}-reason`} className="mt-1 text-xs font-medium text-warning-ink">Switch on People (HR) first.</p>}
                 </div>
                 <Toggle id={id} describedBy={row.disabledReason ? `${id}-reason` : undefined} checked={row.checked} disabled={locked || row.disabledReason !== null} onChange={(v) => setSwitch(row.key, v)} />
@@ -234,9 +239,27 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
           <div className="flex min-w-0 items-start gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
             <div className="min-w-0 flex-1">
               <Label htmlFor="hrms-bank">Include bank details in the payroll export</Label>
-              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Off keeps bank details out of the file. On adds them, so the export file needs the same care as the HR record.</p>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{HR_PAYROLL_BANK_HELP}</p>
             </div>
             <Toggle id="hrms-bank" checked={draft.includeBankInPayrollExport} disabled={locked} onChange={(v) => set({ includeBankInPayrollExport: v })} />
+          </div>
+          <div className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+            <Label htmlFor="hrms-payroll-profile">{HR_PAYROLL_EXPORT_PROFILE_LABEL}</Label>
+            <select
+              id="hrms-payroll-profile"
+              className="min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm sm:min-h-9 sm:max-w-xs"
+              disabled={locked}
+              value={draft.payrollExportProfile}
+              aria-describedby="hrms-payroll-profile-hint"
+              onChange={(e) => set({ payrollExportProfile: e.target.value as HrPayrollProfile })}
+            >
+              {hrPayrollProfiles.map((p) => (
+                <option key={p} value={p}>
+                  {HR_PAYROLL_PROFILE_LABELS[p]}
+                </option>
+              ))}
+            </select>
+            <p id="hrms-payroll-profile-hint" className="text-xs leading-5 text-muted-foreground">{`Pre-selected when someone exports a month. ${HR_PAYROLL_PROFILE_HELP}`}</p>
           </div>
           <div className="flex min-w-0 items-start gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
             <div className="min-w-0 flex-1">

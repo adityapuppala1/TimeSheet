@@ -135,9 +135,9 @@ beforeEach(() => {
     tasks: [{ title: "Test eve open", ownerRole: "HR", assigneeId: null, dueDate: "2026-11-25" }]
   });
   R.e = ids.runId;
-  // A hand-inserted PAYROLL run (a kind that is not live; OFFBOARDING went live in phase 6): invisible everywhere.
+  // A hand-inserted run of a retired kind (not live; every enum kind is live since phase 7): invisible everywhere.
   ids = addRun(world, {
-    kind: "PAYROLL",
+    kind: "RETIRED",
     subjectUserId: "bea",
     anchorDate: "2026-12-30",
     createdAt: new Date("2026-12-12T09:00:00Z"),
@@ -197,7 +197,7 @@ describe("HR lists", () => {
     for (const foreign of [R.d, R.x, "no-such-run"]) {
       expect(await refusedWith(run(() => views.listHrChecklistRuns(HR(), { cursor: foreign })))).toMatchObject({ statusCode: 422, code: "HR_CURSOR_INVALID" });
     }
-    expect(await refusedWith(run(() => views.listHrChecklistRuns(HR(), { kind: "PAYROLL" })))).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
+    expect(await refusedWith(run(() => views.listHrChecklistRuns(HR(), { kind: "RETIRED" })))).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
     expect(await refusedWith(run(() => views.listHrChecklistRuns(actor("asha", "EMPLOYEE"), {})))).toMatchObject({ statusCode: 403, code: "HR_CHECKLIST_FORBIDDEN" });
     for (const bad of [{ take: "51" }, { take: "0" }, { status: "open", extra: "1" }, { status: "all" }]) {
       await expect(run(() => views.listHrChecklistRuns(HR(), bad))).rejects.toThrow();
@@ -416,7 +416,7 @@ describe("My tasks", () => {
 });
 
 describe("kinds that are not live", () => {
-  it("runs and tasks of a not-live kind (a hand-inserted PAYROLL row) are invisible everywhere", async () => {
+  it("runs and tasks of a not-live kind (a hand-inserted row of a retired kind) are invisible everywhere", async () => {
     const lists = await Promise.all(
       (["open", "done", "cancelled"] as const).map((status) => run(() => views.listHrChecklistRuns(HR(), { status })))
     );

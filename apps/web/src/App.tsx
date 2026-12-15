@@ -98,6 +98,9 @@ const PeopleOnboardingPersonPage = lazy(() => peopleOnboardingPages().then((m) =
 const peopleExitPages = () => import("./pages/PeopleExits");
 const PeopleExitsPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitsPage })));
 const PeopleExitPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitPage })));
+const peoplePayrollPages = () => import("./pages/PeoplePayroll");
+const PeoplePayrollPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollPage })));
+const PeoplePayrollMonthPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollMonthPage })));
 const PeopleRetentionPage = lazy(() => import("./pages/PeopleRetention").then((m) => ({ default: m.PeopleRetentionPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
@@ -305,6 +308,9 @@ const router = createBrowserRouter([
       // Reads stay available with offboarding off, so no RequireHrms. Declared before people/:userId.
       { path: "people/exits", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleExitsPage /></PageShell></RequirePermission> },
       { path: "people/exits/:exitId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleExitPage /></PageShell></RequirePermission> },
+      // The month page also opens for an hr:approve holder (a lock or re-open waiting on them); the server decides what it shows. Reads stay available with payroll off, so no RequireHrms; the pages hide write controls. Declared before people/:userId.
+      { path: "people/payroll", element: <RequirePermission permission={permissions.HR_PAYROLL}><PageShell><PeoplePayrollPage /></PageShell></RequirePermission> },
+      { path: "people/payroll/:month", element: <RequirePermission permission={permissions.HR_PAYROLL} anyOf={[permissions.HR_PAYROLL, permissions.HR_APPROVE]}><PageShell><PeoplePayrollMonthPage /></PageShell></RequirePermission> },
       { path: "people/retention", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleRetentionPage /></PageShell></RequirePermission> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },

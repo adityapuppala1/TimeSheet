@@ -23,13 +23,30 @@ export const HR_CHECKLIST_NOTE_HELP = "Don't type personal details here.";
 export const HR_CHECKLISTS_OFF_BANNER = "Onboarding is switched off, so checklists are read-only.";
 export const HR_OFFBOARDING_CHECKLISTS_OFF_BANNER = "Offboarding is switched off, so exit checklists are read-only.";
 
-/** Each checklist kind follows its own module switch (plan 6 Task 1 review SF1). PAYROLL has no screens yet. */
-export function checklistKindOn(status: { enabled: { onboarding: boolean; offboarding: boolean } } | undefined, kind: string): boolean {
-  if (kind === "ONBOARDING") return status?.enabled.onboarding === true;
-  if (kind === "OFFBOARDING") return status?.enabled.offboarding === true;
-  return false;
+export const HR_PAYROLL_CHECKLISTS_OFF_BANNER = "Payroll is switched off, so payroll checklists are read-only.";
+
+type ChecklistModule = "onboarding" | "offboarding" | "payroll";
+
+/** The HRMS module a checklist kind follows (plan 6 Task 1 review SF1; plan 7 D12: PAYROLL follows payroll). Null for an unknown kind. */
+export function checklistKindModule(kind: string): ChecklistModule | null {
+  if (kind === "ONBOARDING") return "onboarding";
+  if (kind === "OFFBOARDING") return "offboarding";
+  if (kind === "PAYROLL") return "payroll";
+  return null;
 }
-export const checklistKindOffBanner = (kind: string): string => (kind === "OFFBOARDING" ? HR_OFFBOARDING_CHECKLISTS_OFF_BANNER : HR_CHECKLISTS_OFF_BANNER);
+
+/** Each checklist kind follows its own module switch. An unknown kind is never on. */
+export function checklistKindOn(status: { enabled: { onboarding: boolean; offboarding: boolean; payroll?: boolean } } | undefined, kind: string): boolean {
+  const mod = checklistKindModule(kind);
+  return mod !== null && status?.enabled[mod] === true;
+}
+
+const OFF_BANNERS: Record<ChecklistModule, string> = {
+  onboarding: HR_CHECKLISTS_OFF_BANNER,
+  offboarding: HR_OFFBOARDING_CHECKLISTS_OFF_BANNER,
+  payroll: HR_PAYROLL_CHECKLISTS_OFF_BANNER
+};
+export const checklistKindOffBanner = (kind: string): string => OFF_BANNERS[checklistKindModule(kind) ?? "onboarding"];
 export const HR_CHECKLIST_STALE_MESSAGE = "This task was changed by someone else. We reloaded it. Check it, then try again.";
 
 export function dueLabel(task: Pick<HrChecklistTaskView, "dueDate" | "dueState" | "overdueDays">): { text: string; tone: DueTone } {

@@ -2,7 +2,7 @@
  * HRMS (People (HR)) routes, mounted at /api/hr. Phase 1a: the workspace settings and the status.
  * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Phases 3a, 3b,
  * 4a and 4b: documents, the policy library, checklists and pre-joiners. Phase 5: probation reviews and
- * extension requests. Phase 6: exits, retention and Download my data. Later phases add their routes here.
+ * extension requests. Phase 6: exits, retention and Download my data. Phase 7: payroll. Later phases add their routes here.
  *
  *   GET /status   - any signed-in user. The web gates the People nav from it, so it answers
  *                   booleans (HrmsStatusView); the document storage quota is zeroed, and
@@ -62,6 +62,10 @@
  *   /retention    - phase 6: the retention queue, preview, hold and both erase paths (hr-retention.controller.ts, Task 5).
  *   /exports      - phase 6: Download my data and HR's edition of a person's data (hr-export.controller.ts, Task 6).
  *                   All four routers are mounted (Task 1) BEFORE /people; each task fills its own.
+ *   /payroll      - phase 7, People > Payroll: the month list and page, the two-person lock and the re-open request
+ *                   (hr-payroll.controller.ts, Task 3) and the exports (hr-payroll-export.controller.ts, Task 2), both
+ *                   mounted here (Task 1) BEFORE /people. Gated by hr:payroll (assertPayrollAccess).
+ *   /profile/me/payroll - phase 7: My payroll days (hr-my-payroll.controller.ts, Task 5; signed in). BEFORE /profile.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -77,6 +81,9 @@ import { hrApprovalsRouter } from "./hr-approvals.controller.js";
 import { hrExitRequestsRouter } from "./hr-exit-requests.controller.js";
 import { hrExitsRouter } from "./hr-exits.controller.js";
 import { hrExportRouter } from "./hr-export.controller.js";
+import { hrMyPayrollRouter } from "./hr-my-payroll.controller.js";
+import { hrPayrollExportRouter } from "./hr-payroll-export.controller.js";
+import { hrPayrollRouter } from "./hr-payroll.controller.js";
 import { hrRetentionRouter } from "./hr-retention.controller.js";
 import {
   hrChecklistsRouter,
@@ -137,10 +144,14 @@ hrmsRouter.use("/exits", hrExitsRouter);
 hrmsRouter.use("/exits", hrExitRequestsRouter);
 hrmsRouter.use("/retention", hrRetentionRouter);
 hrmsRouter.use("/exports", hrExportRouter);
+// Phase 7: payroll (two routers on one prefix), before /people.
+hrmsRouter.use("/payroll", hrPayrollRouter);
+hrmsRouter.use("/payroll", hrPayrollExportRouter);
 // The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);
 hrmsRouter.use("/profile/me/checklist-tasks", hrMyChecklistTasksRouter);
+hrmsRouter.use("/profile/me/payroll", hrMyPayrollRouter);
 hrmsRouter.use("/people/:userId/documents", hrPersonDocumentsRouter);
 hrmsRouter.use("/people/:userId/policies", hrPersonPoliciesRouter);
 hrmsRouter.use("/people/:userId/checklists", hrPersonChecklistsRouter);

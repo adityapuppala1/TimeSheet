@@ -28,6 +28,12 @@
  *     preJoiner true }; the web links it to the pre-joiner page. Its task's document state (D9) is read from
  *     the pre-joiner's on-file documents (HrDocument.preJoinerId). A WITHDRAWN (or JOINED) pre-joiner's run
  *     counts as an inactive subject: its tasks leave My tasks and the HR queue, as a deactivated joiner's do.
+ *   - THE THIRD SUBJECT (plan 7 D12): a PAYROLL run's subject is a month (payrollMonth). It is named
+ *     HrChecklistSubjectRef { id "", name "November 2026 payroll", avatarUrl null, active true, preJoiner false,
+ *     month "2026-11" }. WHO SEES IT: hr:payroll holders (in every HR list, the queue and by id) and its task
+ *     assignees (My tasks), never hr:view alone: to anyone else it is absent from every list and 404 by id. HR's
+ *     power over it (skip, reopen, edit, cancel) is hr:payroll too, not hr:manage (hrChecklistRunPower). The HR
+ *     reads take hr:view OR hr:payroll; each then sees only the kinds it may read (hrChecklistRunReadable).
  */
 import type { Prisma } from "@prisma/client";
 import {
@@ -61,7 +67,8 @@ import type { HrActor } from "../hr-change/registry.js";
 import { visibleHrSubject } from "../hr-profile/profile.service.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
 import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
-import { hrChecklistKindSpec, liveHrChecklistKindSpecs, requireHrChecklistKind, type HrChecklistKindSpec } from "./checklist-kinds.js";
+import { payrollMonthLabel } from "../payroll-month-guard.service.js";
+import { hrChecklistKindSpec, isHrChecklistMonthKind, liveHrChecklistKindSpecs, requireHrChecklistKind, type HrChecklistKindSpec } from "./checklist-kinds.js";
 import {
   HR_CHECKLIST_ACTIVE_HUMAN_WHERE,
   hrChecklistDocumentState,
@@ -142,6 +149,7 @@ export const HR_CHECKLIST_RUN_SELECT = {
   kind: true,
   subjectUserId: true,
   preJoinerId: true,
+  payrollMonth: true,
   anchorDate: true,
   status: true,
   cancelReason: true,
@@ -159,11 +167,37 @@ interface Person {
   active: boolean;
 }
 
-/** A run's subject columns (4b D10): a user's run has subjectUserId, a pre-joiner's preJoinerId (absent reads as null). */
+/** A run's subject columns (4b D10): a user's run has subjectUserId, a pre-joiner's preJoinerId (absent reads as null); plan 7 D12
+ *  a payroll month's run payrollMonth. `kind` (optional) is the run's kind, which also marks a month run. */
 export interface RunSubjectIds {
   subjectUserId: string | null;
   preJoinerId?: string | null;
+  payrollMonth?: string | null;
+  kind?: string;
 }
+
+/** Plan 7 D12: a run whose subject is a payroll month (its payrollMonth is set, or its kind's subject is a month). */
+export function isHrChecklistMonthRun(run: { payrollMonth?: string | null; kind?: string }): boolean {
+  if (run.payrollMonth !== undefined && run.payrollMonth !== null && run.payrollMonth !== "") return true;
+  const spec = run.kind === undefined ? null : hrChecklistKindSpec(run.kind);
+  return spec !== null && isHrChecklistMonthKind(spec);
+}
+
+/** Plan 7 D12: who reads runs of this kind as HR. A month kind: hr:payroll. Every other kind: hr:view. */
+export function hrChecklistRunReadable(actor: HrActor, spec: Pick<HrChecklistKindSpec, "subjectKind">): boolean {
+  return isHrChecklistMonthKind(spec) ? actor.permissions.includes(permissions.HR_PAYROLL) : actor.permissions.includes(permissions.HR_VIEW);
+}
+
+/** HR power over a run (skip, reopen, edit, cancel): hr:manage AND hr:view (HR acts on what it can read); for a month run
+ *  (plan 7 D12) hr:payroll. Exported for the run and task services. */
+export function hrChecklistRunPower(actor: HrActor, run: { payrollMonth?: string | null; kind?: string }): boolean {
+  if (isHrChecklistMonthRun(run)) return actor.permissions.includes(permissions.HR_PAYROLL);
+  return actor.permissions.includes(permissions.HR_MANAGE) && actor.permissions.includes(permissions.HR_VIEW);
+}
+
+/** Sees every person on a run's tasks: hr:view, or hr:payroll on a month run (D15 otherwise). */
+const seesEveryone = (actor: HrActor, run: { payrollMonth?: string | null; kind?: string }): boolean =>
+  isHrChecklistMonthRun(run) ? actor.permissions.includes(permissions.HR_PAYROLL) : actor.permissions.includes(permissions.HR_VIEW);
 
 /** The lookups a task view reads from: built by ONE batched read each (loadHrChecklistLookups). */
 export interface HrChecklistLookups {
@@ -277,14 +311,14 @@ export async function loadHrChecklistLookups(
  * Views
  * ------------------------------------------------------------------ */
 
-/** HR power over a checklist needs hr:manage AND hr:view (HR acts on what it can read), as start and cancel require. */
-const holdsHrPower = (actor: HrActor) => holds(actor, permissions.HR_MANAGE) && holds(actor, permissions.HR_VIEW);
+/** HR power over a checklist: hrChecklistRunPower (hr:manage AND hr:view; hr:payroll for a month run). */
+const holdsHrPower = (actor: HrActor, run: { payrollMonth?: string | null; kind?: string }) => hrChecklistRunPower(actor, run);
 
 /**
  * D15: a viewer without hr:view (an assignee on My work, or answered by their own task action) learns no other person through a
  * task: the assignee and doneBy are shown only when they are the viewer themselves. HR (hr:view) sees them all.
  */
-const shownTo = (id: string | null, ctx: TaskViewContext): id is string => id !== null && (holds(ctx.actor, permissions.HR_VIEW) || sameUserId(ctx.actor.id, id));
+const shownTo = (id: string | null, ctx: TaskViewContext): id is string => id !== null && (seesEveryone(ctx.actor, ctx.run) || sameUserId(ctx.actor.id, id));
 const personFor = (id: string | null, ctx: TaskViewContext): Person | undefined => (shownTo(id, ctx) ? ctx.people.get(lower(id)) : undefined);
 
 const NO_POWERS: HrChecklistTaskView["can"] = Object.freeze({ complete: false, block: false, unblock: false, skip: false, reopen: false, edit: false });
@@ -302,7 +336,7 @@ function taskPowers(row: TaskRow, ctx: TaskViewContext): HrChecklistTaskView["ca
   const pending = isOpenHrChecklistTask(status);
   const assignee = row.assigneeId !== null && sameUserId(ctx.actor.id, row.assigneeId) && (ctx.people.get(lower(row.assigneeId))?.active ?? false);
   const ownRun = ctx.run.subjectUserId !== null && sameUserId(ctx.actor.id, ctx.run.subjectUserId);
-  const hr = holdsHrPower(ctx.actor) && !ownRun;
+  const hr = holdsHrPower(ctx.actor, ctx.run) && !ownRun;
   const acts = open && (assignee || hr);
   // 4b: a closed task of a WITHDRAWN or JOINED pre-joiner's run is never reopened (409 HR_PRE_JOINER_CLOSED; task.service).
   const preJoinerId = preJoinerOfRun(ctx.run);
@@ -359,6 +393,8 @@ type Subjects = Pick<HrChecklistLookups, "people" | "preJoiners">;
 /** A subject as the views name them. A run whose subject row is gone still lists (a fixed name, never an id in text).
  *  A user subject has `preJoiner` false; a pre-joiner subject (4b D10) the pre-joiner id, its name, no avatar and `preJoiner` true. */
 function subjectOf(subjects: Subjects, run: RunSubjectIds): HrChecklistSubjectRef {
+  // Plan 7 D12: a month, never a person (no id, no avatar, never inactive).
+  if (run.payrollMonth) return { id: "", name: `${payrollMonthLabel(run.payrollMonth)} payroll`, avatarUrl: null, active: true, preJoiner: false, month: run.payrollMonth };
   const preJoinerId = preJoinerOfRun(run);
   if (preJoinerId !== null) {
     const preJoiner = subjects.preJoiners?.get(lower(preJoinerId));
@@ -422,13 +458,19 @@ export async function hrChecklistRunViewOf(db: Prisma.TransactionClient, actor: 
     [preJoinerOfRun(row)]
   );
   const status = row.status as SharedHrChecklistRunStatus;
-  const ctx: TaskViewContext = { ...lookups, actor, today, run: { status, subjectUserId: row.subjectUserId, preJoinerId: row.preJoinerId }, moduleOn };
+  const ctx: TaskViewContext = {
+    ...lookups,
+    actor,
+    today,
+    run: { status, subjectUserId: row.subjectUserId, preJoinerId: row.preJoinerId, payrollMonth: row.payrollMonth, kind: row.kind },
+    moduleOn
+  };
   const ownRun = row.subjectUserId !== null && sameUserId(actor.id, row.subjectUserId);
   return {
     ...runSummary(row, lookups, progressOf(tasks, today)),
     tasks: tasks.map((t) => hrChecklistTaskView(t, ctx)),
     cancelReason: row.cancelReason,
-    can: { cancel: moduleOn && status === "OPEN" && holdsHrPower(actor) && !ownRun }
+    can: { cancel: moduleOn && status === "OPEN" && holdsHrPower(actor, row) && !ownRun }
   };
 }
 
@@ -455,11 +497,13 @@ const runsQuery = hrStrictObject({
 
 const pageQuery = hrStrictObject({ cursor, take });
 
+/** HR reads take hr:view, or (plan 7 D12) hr:payroll for the month runs; readableKinds says which kinds each one sees. */
 function assertReadsChecklists(actor: HrActor): void {
-  if (!holds(actor, permissions.HR_VIEW)) throw readForbidden();
+  if (!holds(actor, permissions.HR_VIEW) && !holds(actor, permissions.HR_PAYROLL)) throw readForbidden();
 }
 
-const liveKinds = () => liveHrChecklistKindSpecs().map((s) => s.kind);
+/** The live kinds this actor reads as HR (plan 7 D12: a month kind needs hr:payroll, every other kind hr:view). */
+const readableKinds = (actor: HrActor) => liveHrChecklistKindSpecs().filter((s) => hrChecklistRunReadable(actor, s)).map((s) => s.kind);
 
 /**
  * Plan 6 D5 (final review SF2): an hr:view holder never reads their OWN exit checklist (its HR task notes and cancel reason
@@ -483,7 +527,13 @@ const notOwnHiddenRunWhere = (actor: HrActor): Prisma.HrChecklistRunWhereInput =
 export async function listHrChecklistRuns(actor: HrActor, query: unknown): Promise<HrChecklistRunsPage> {
   assertReadsChecklists(actor);
   const q = runsQuery.parse(query ?? {});
-  const kinds = q.kind === undefined ? liveKinds() : [requireHrChecklistKind(q.kind).kind];
+  const readable = readableKinds(actor);
+  // A live kind this caller does not read (plan 7 D12: PAYROLL without hr:payroll) lists nothing, as if it had no runs.
+  const kinds = q.kind === undefined ? readable : [requireHrChecklistKind(q.kind).kind].filter((k) => readable.includes(k));
+  if (kinds.length === 0) {
+    if (q.cursor !== undefined) throw cursorInvalid();
+    return { items: [], nextCursor: null };
+  }
   const limit = q.take ?? TAKE_DEFAULT;
   const where: Prisma.HrChecklistRunWhereInput = { status: RUN_STATUS_OF[q.status ?? "open"], kind: { in: kinds }, ...notOwnHiddenRunWhere(actor) };
   const filters: Prisma.HrChecklistRunWhereInput[] = [where];
@@ -509,16 +559,16 @@ export async function getHrChecklistRun(actor: HrActor, runId: string): Promise<
   if (!validId(runId)) throw hrChecklistRunNotFound();
   const [row, status] = await Promise.all([prisma.hrChecklistRun.findUnique({ where: { id: runId }, select: { id: true, kind: true, subjectUserId: true } }), getHrmsStatus()]);
   const spec = row ? hrChecklistKindSpec(row.kind) : null;
-  if (!row || !spec || isOwnHiddenRun(actor, row)) throw hrChecklistRunNotFound();
+  if (!row || !spec || isOwnHiddenRun(actor, row) || !hrChecklistRunReadable(actor, spec)) throw hrChecklistRunNotFound();
   return hrChecklistRunViewOf(prisma, actor, row.id, moduleOnFor(spec, status.enabled), hrChecklistToday());
 }
 
 /** hr:view + visibleHrSubject (404 HR_PERSON_NOT_FOUND). That person's runs, newest first, at most 20. */
 export async function listPersonHrChecklists(actor: HrActor, subjectUserId: string): Promise<HrChecklistRunSummary[]> {
-  assertReadsChecklists(actor);
+  if (!holds(actor, permissions.HR_VIEW)) throw readForbidden();
   const { subject } = await visibleHrSubject(actor, subjectUserId);
   const rows = await prisma.hrChecklistRun.findMany({
-    where: { subjectUserId: subject.id, kind: { in: liveKinds() }, ...notOwnHiddenRunWhere(actor) },
+    where: { subjectUserId: subject.id, kind: { in: readableKinds(actor) }, ...notOwnHiddenRunWhere(actor) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: PERSON_RUNS_MAX,
     select: HR_CHECKLIST_RUN_SELECT
@@ -577,7 +627,7 @@ export async function listUnassignedHrChecklistTasks(actor: HrActor, query: unkn
   assertReadsChecklists(actor);
   const q = pageQuery.parse(query ?? {});
   const limit = q.take ?? TAKE_DEFAULT;
-  const [allRuns, status] = await Promise.all([openLiveRuns(liveKinds()), getHrmsStatus()]);
+  const [allRuns, status] = await Promise.all([openLiveRuns(readableKinds(actor)), getHrmsStatus()]);
   // D5 (SF2): the caller's own exit checklist is not in their queue either.
   const runs = new Map([...allRuns].filter(([, run]) => !isOwnHiddenRun(actor, run)));
   if (runs.size === 0) {
@@ -604,7 +654,7 @@ export async function listUnassignedHrChecklistTasks(actor: HrActor, query: unkn
   const lookups = await loadHrChecklistLookups(
     prisma,
     actor,
-    page.map((task) => ({ task, subjectUserId: runOf(task).subjectUserId, preJoinerId: runOf(task).preJoinerId }))
+    page.map((task) => ({ task, subjectUserId: runOf(task).subjectUserId, preJoinerId: runOf(task).preJoinerId, payrollMonth: runOf(task).payrollMonth }))
   );
   const today = hrChecklistToday();
   const items = page.map((task) => {
@@ -614,7 +664,7 @@ export async function listUnassignedHrChecklistTasks(actor: HrActor, query: unkn
       ...lookups,
       actor,
       today,
-      run: { status: run.status as SharedHrChecklistRunStatus, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId },
+      run: { status: run.status as SharedHrChecklistRunStatus, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId, payrollMonth: run.payrollMonth, kind: run.kind },
       moduleOn: moduleOnFor(spec, status.enabled)
     };
     return { runId: run.id, kind: spec.kind, subject: subjectOf(lookups, run), task: hrChecklistTaskView(task, ctx) };
@@ -668,7 +718,13 @@ export async function listMyHrChecklistTasks(actor: HrActor): Promise<HrMyCheckl
   const items = tasks.map((task) => {
     const run = runOf(task);
     const subject = subjectOf(lookups, run);
-    const ctx: TaskViewContext = { ...lookups, actor, today, run: { status: "OPEN", subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId }, moduleOn: true };
+    const ctx: TaskViewContext = {
+      ...lookups,
+      actor,
+      today,
+      run: { status: "OPEN", subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId, payrollMonth: run.payrollMonth, kind: run.kind },
+      moduleOn: true
+    };
     return { kind: run.kind as SharedHrChecklistKind, subject: { id: subject.id, name: subject.name, avatarUrl: subject.avatarUrl }, task: hrChecklistTaskView(task, ctx) };
   });
   return { items };

@@ -23,13 +23,23 @@
  * update commits, then the audit row is written and a failure there is NOT swallowed, so the
  * caller sees a 500 rather than a silent unaudited change. The status cache is dropped between the
  * two, so a failed audit cannot leave the old status served for the TTL.
+ *
+ * Plan 7 D2: a save that leaves the payroll MODULE on (plan, core and payroll) also turns the payroll
+ * month lock on (GlobalAttendanceSettings.payrollLockEnabled), after the HR settings update commits, and
+ * the same audit row records it as switches.payrollLockEnabled {from, to}; if that write fails the audit
+ * is still written and the error rethrown. Switching payroll OFF never turns the lock off, and the
+ * attendance settings save refuses turning it off while the module is on (settings-save.service.ts). Plan 7 D9: payrollExportProfile, optional on a save (an
+ * older client keeps the stored one); a stored value outside the list reads as GENERIC.
  */
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import {
+  HR_PAYROLL_DEFAULT_PROFILE,
   HR_RETENTION_DEFAULT_YEARS,
   HRMS_DEFAULT_CHECKPOINTS,
   hrmsModules,
+  hrPayrollProfiles,
+  isHrPayrollProfile,
   hrRetentionYearsSchema,
   type EmploymentTypeKey,
   type HrmsModule,
@@ -92,7 +102,9 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
     includeBankInPayrollExport: z.boolean(),
     checkerFallbackToSuperAdmin: z.boolean(),
     // Plan 6 D10: optional on a save, so an older client that does not send it keeps the stored value.
-    hrRecordRetentionYears: hrRetentionYearsSchema.optional()
+    hrRecordRetentionYears: hrRetentionYearsSchema.optional(),
+    // Plan 7 D9: optional on a save, like the retention period.
+    payrollExportProfile: z.enum(hrPayrollProfiles, "Choose one of the export formats.").optional()
   })
   .strict();
 
@@ -157,6 +169,8 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
     checkerFallbackToSuperAdmin: row.checkerFallbackToSuperAdmin,
     // Plan 6 D10: a value outside 1-50 (never written by this service) reads as the default, like the JSON columns.
     hrRecordRetentionYears: retention.success ? retention.data : HR_RETENTION_DEFAULT_YEARS,
+    // Plan 7 D9: anything outside the list (never written by this service) reads as the default.
+    payrollExportProfile: isHrPayrollProfile(row.payrollExportProfile) ? row.payrollExportProfile : HR_PAYROLL_DEFAULT_PROFILE,
     // Never saved = null, so the screen can say "not configured yet" rather than a creation time.
     updatedAt: row.updatedById ? row.updatedAt.toISOString() : null,
     encryptionKeysConfigured: hrKeyRingConfigured()
@@ -198,7 +212,8 @@ const INPUT_KEYS = [
   "probationReviewCheckpoints",
   "includeBankInPayrollExport",
   "checkerFallbackToSuperAdmin",
-  "hrRecordRetentionYears"
+  "hrRecordRetentionYears",
+  "payrollExportProfile"
 ] as const satisfies readonly (keyof HrmsSettingsInput)[];
 
 /** Order-insensitive for the notice map ({FULL_TIME, INTERN} equals {INTERN, FULL_TIME}). */
@@ -209,12 +224,39 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/**
+ * Plan 7 D2: turns GlobalAttendanceSettings.payrollLockEnabled on, creating the row if there is none. Returns the switch
+ * as {from, to} when it changed, or null when the lock was already on. Never turns it off.
+ */
+async function ensurePayrollLockOn(): Promise<{ from: boolean; to: boolean } | null> {
+  const row = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { payrollLockEnabled: true } });
+  if (row?.payrollLockEnabled) return null;
+  await prisma.globalAttendanceSettings.upsert({ where: { id: "global" }, update: { payrollLockEnabled: true }, create: { id: "global", payrollLockEnabled: true } });
+  return { from: false, to: true };
+}
+
+/**
+ * Plan 7 D2 (Task 1 review SF1): the payroll MODULE on after this save (plan, core and payroll switch together, so core
+ * switched on with payroll already on counts) turns the month lock on. `entitled` is null when nothing was switched on:
+ * the plan was not read, and then the module cannot have turned on in this save.
+ */
+async function lockForPayrollModule(entitled: Record<HrmsModule, boolean> | null, after: HrmsSwitches) {
+  if (!entitled || !statusFrom({ entitled, documentStorageMb: 0 }, after).enabled.payroll) return null;
+  return ensurePayrollLockOn();
+}
+
+type LockOutcome = { value: { from: boolean; to: boolean } | null; error: unknown };
+
 export async function saveHrmsSettings(actor: { id: string; ip?: string }, body: unknown): Promise<HrmsSettingsView> {
   // A ZodError here is a 422 with the field names (middleware/error.ts).
   const parsed = hrmsSettingsInputSchema.parse(body);
   const current = toView(await readRow());
-  // Plan 6 D10: a save without the retention period keeps the stored one.
-  const input = { ...parsed, hrRecordRetentionYears: parsed.hrRecordRetentionYears ?? current.hrRecordRetentionYears };
+  // Plan 6 D10 and plan 7 D9: a save without the retention period or the export profile keeps the stored one.
+  const input = {
+    ...parsed,
+    hrRecordRetentionYears: parsed.hrRecordRetentionYears ?? current.hrRecordRetentionYears,
+    payrollExportProfile: parsed.payrollExportProfile ?? current.payrollExportProfile
+  };
 
   const switchedOn = hrmsModules.filter((m) => input[MODULE_SWITCH[m]] && !current[MODULE_SWITCH[m]]);
 
@@ -230,10 +272,12 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
     throw new AppError(409, `Set HR_DATA_KEYS on the server before switching on ${MODULE_LABEL[switchedOn[0]]}.`, { code: "HR_KEYS_MISSING" });
   }
 
+  let entitled: Record<HrmsModule, boolean> | null = null;
   if (switchedOn.length > 0) {
     // Only now does the plan matter. A control-plane error propagates: never read as "entitled".
-    const entitled = entitledModules(await getPlanningEntitlements(requireTenantContext().orgId));
-    const refused = switchedOn.find((m) => !entitled[m]);
+    const plan = entitledModules(await getPlanningEntitlements(requireTenantContext().orgId));
+    entitled = plan;
+    const refused = switchedOn.find((m) => !plan[m]);
     if (refused) {
       throw new AppError(403, `${MODULE_LABEL[refused]} is not included in this plan.`, { code: "HRMS_NOT_IN_PLAN" });
     }
@@ -255,18 +299,27 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
       includeBankInPayrollExport: input.includeBankInPayrollExport,
       checkerFallbackToSuperAdmin: input.checkerFallbackToSuperAdmin,
       hrRecordRetentionYears: input.hrRecordRetentionYears,
+      payrollExportProfile: input.payrollExportProfile,
       updatedById: actor.id
     }
   });
 
   forgetHrmsStatus(requireTenantContext().orgId);
+  // Plan 7 D2: the payroll module on turns the month lock on (never off). After the HR settings commit, so a failure
+  // here is held, audited with the committed change, and then rethrown (Task 1 review SF2).
+  const lock: LockOutcome = await lockForPayrollModule(entitled, input).then(
+    (value) => ({ value, error: null }),
+    (error: unknown) => ({ value: null, error })
+  );
+  const lockSwitch = lock.value;
 
   // {from, to} for the on/off switches, so "who turned payroll on" is answerable from the log. Key
   // names only for the notice days and checkpoints: HR policy values, and audit metadata is read
   // more widely than the settings themselves.
-  const switches = Object.fromEntries(
-    SWITCH_KEYS.filter((k) => changed.includes(k)).map((k) => [k, { from: current[k], to: input[k] }])
-  );
+  const switches = {
+    ...Object.fromEntries(SWITCH_KEYS.filter((k) => changed.includes(k)).map((k) => [k, { from: current[k], to: input[k] }])),
+    ...(lockSwitch ? { payrollLockEnabled: lockSwitch } : {})
+  };
   await audit(
     actor.id,
     "hr.settings_updated",
@@ -275,6 +328,7 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
     { changed, switches },
     actor.ip ? { ipAddress: actor.ip } : undefined
   );
+  if (lock.error) throw lock.error;
 
   return toView(row);
 }

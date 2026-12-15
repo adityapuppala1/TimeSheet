@@ -122,6 +122,10 @@ describe("pure helpers", () => {
     expect(checklistKindOn(status({ onboarding: true, offboarding: false }), "OFFBOARDING")).toBe(false);
     expect(checklistKindOn(status({ onboarding: false, offboarding: true }), "OFFBOARDING")).toBe(true);
     expect(checklistKindOn(undefined, "ONBOARDING")).toBe(false);
+    // Plan 7 D12: PAYROLL follows the payroll switch; an unknown kind is never on.
+    expect(checklistKindOn({ enabled: { onboarding: true, offboarding: true, payroll: false } }, "PAYROLL")).toBe(false);
+    expect(checklistKindOn({ enabled: { onboarding: false, offboarding: false, payroll: true } }, "PAYROLL")).toBe(true);
+    expect(checklistKindOn({ enabled: { onboarding: true, offboarding: true, payroll: true } }, "OTHER")).toBe(false);
   });
 });
 

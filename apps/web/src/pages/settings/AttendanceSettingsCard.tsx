@@ -532,7 +532,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               <StagedToggle
                 id="att-payroll-lock"
                 label="Lock payroll months"
-                hint="Off by default. On: an admin who runs the payroll export can lock a month after review (Attendance, Organisation). A locked month keeps its exported figures exactly, and punches, corrections, leave decisions and late-mark decisions for it are refused until it is unlocked with a reason. Admins are told when a month is locked or unlocked."
+                hint="Off by default. On: an admin who runs the payroll export can lock a month after review (Attendance, Organisation). A locked month keeps its exported figures exactly, and punches, corrections, leave decisions and late-mark decisions for it are refused until it is unlocked with a reason. Admins are told when a month is locked or unlocked. It stays on, and cannot be turned off here, while HR payroll is switched on in People settings."
                 checked={values.payrollLockEnabled}
                 disabled={disabled}
                 changed={changed("payrollLockEnabled")}

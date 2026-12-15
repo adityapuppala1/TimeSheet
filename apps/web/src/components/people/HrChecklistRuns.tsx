@@ -1,11 +1,13 @@
 /** People > Checklists lists: In progress, Unassigned and Finished, each paged by cursor with "Load more". */
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { CalendarDays } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrChecklistRunSummary, HrChecklistTaskView } from "@timesheet/shared";
 import { checklistKindOn, checklistServerMessage, dueLabel, ownerLabel, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { formatDate } from "../../lib/format";
 import { hrExpiryDay } from "../../lib/hr-documents";
+import { checklistRunMonth } from "../../lib/hr-payroll";
 import { anchorLabel, subjectPath } from "../../lib/hr-pre-joiners";
 import { useChecklistTaskActions } from "../../lib/use-checklist-actions";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -55,17 +57,19 @@ function LoadMore({ show, busy, onClick }: Readonly<{ show: boolean; busy: boole
 function RunCard({ run }: Readonly<{ run: HrChecklistRunSummary }>) {
   const finished = run.status !== "OPEN";
   const when = run.status === "DONE" ? run.completedAt : run.cancelledAt;
+  const month = checklistRunMonth(run.subject);
   return (
     <li className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
       <div className="flex min-w-0 items-center gap-3">
-        <PersonAvatar name={run.subject.name} avatarUrl={run.subject.avatarUrl} />
+        {month === null && <PersonAvatar name={run.subject.name} avatarUrl={run.subject.avatarUrl} />}
+        {month !== null && <CalendarDays className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
         <Link to={`/app/people/checklists/${encodeURIComponent(run.id)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
           {run.subject.name}
         </Link>
       </div>
       <p className="break-words text-xs text-muted-foreground">{run.templateName}</p>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>
+        {month === null && <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
         <span>{progressLabel(run.progress)}</span>
         {run.progress.overdue > 0 && <Badge variant="destructive">Overdue</Badge>}
         {finished && <Badge variant={run.status === "DONE" ? "success" : "muted"}>{runStatusLabel(run.status)}</Badge>}

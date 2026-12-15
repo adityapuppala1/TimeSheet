@@ -21,13 +21,14 @@ import { z } from "zod";
 import type { HrPersonRef } from "./hrms.js";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
+import { HR_PAYROLL_MONTH_PATTERN } from "./hrms-payroll.js";
 
 export const hrChecklistKinds = ["ONBOARDING", "OFFBOARDING", "PAYROLL"] as const;
 export type HrChecklistKind = (typeof hrChecklistKinds)[number];
 /** D1: the kinds the engine serves now. Phases 6 and 7 widen it (and register their kind in the API's
- *  checklist-kinds.ts); the enum above never changes. Phase 6 adds OFFBOARDING (plan 6 D9); the API serves a kind only
- *  once it is ALSO registered there. */
-export const HR_CHECKLIST_LIVE_KINDS: readonly HrChecklistKind[] = ["ONBOARDING", "OFFBOARDING"];
+ *  checklist-kinds.ts); the enum above never changes. Phase 6 adds OFFBOARDING (plan 6 D9), phase 7 PAYROLL (plan 7
+ *  D12); the API serves a kind only once it is ALSO registered there. */
+export const HR_CHECKLIST_LIVE_KINDS: readonly HrChecklistKind[] = ["ONBOARDING", "OFFBOARDING", "PAYROLL"];
 export const HR_CHECKLIST_KIND_LABELS: Record<HrChecklistKind, string> = { ONBOARDING: "Joining", OFFBOARDING: "Exit", PAYROLL: "Monthly payroll" };
 
 /** Who does the work (spec 3.3). Labels, not RoleName values and not permissions (D4). */
@@ -43,6 +44,9 @@ export const HR_CHECKLIST_OWNER_LABELS: Record<HrChecklistOwnerRole, string> = {
 };
 /** D4: the owners a template may name a person for. The manager and the person are found at start. */
 export const HR_CHECKLIST_NAMED_OWNER_ROLES: readonly HrChecklistOwnerRole[] = ["HR", "IT", "FINANCE", "ADMIN"];
+/** Plan 7 D12: a PAYROLL run's subject is a month, not a person, so its tasks have no manager or employee to give work
+ *  to. Its templates accept only these owners (else 422 HR_CHECKLIST_OWNER_INVALID). */
+export const HR_CHECKLIST_MONTH_OWNER_ROLES: readonly HrChecklistOwnerRole[] = ["HR", "FINANCE", "ADMIN"];
 
 export const hrChecklistRunStatuses = ["OPEN", "DONE", "CANCELLED"] as const;
 export type HrChecklistRunStatus = (typeof hrChecklistRunStatuses)[number];
@@ -165,24 +169,33 @@ export const hrChecklistArchiveSchema: z.ZodType<{ archived: boolean }> = hrStri
   archived: z.boolean(ARCHIVE_MESSAGE)
 });
 
-/** 4a D6 / 4b D10: a start names exactly one subject, a user or a pre-joiner. */
+/** 4a D6 / 4b D10 / plan 7 D12: a start names exactly one subject, a user, a pre-joiner or a payroll month. */
 export type HrChecklistStartInput =
-  | { templateId: string; subjectUserId: string; preJoinerId?: undefined }
-  | { templateId: string; preJoinerId: string; subjectUserId?: undefined };
+  | { templateId: string; subjectUserId: string; preJoinerId?: undefined; payrollMonth?: undefined }
+  | { templateId: string; preJoinerId: string; subjectUserId?: undefined; payrollMonth?: undefined }
+  | { templateId: string; payrollMonth: string; subjectUserId?: undefined; preJoinerId?: undefined };
+
+/** Plan 7 D12: a payroll month as "YYYY-MM". */
+const MONTH_MESSAGE = "Choose a month from the list.";
+const payrollMonth = z.string(MONTH_MESSAGE).regex(HR_PAYROLL_MONTH_PATTERN, MONTH_MESSAGE);
 
 /** D6: HR starts a checklist from a template for a person: a user (`subjectUserId`) or, from 4b, a pre-joiner
- *  (`preJoinerId`, plan 4b D10). Exactly one of the two; neither or both is PERSON_MESSAGE. */
+ *  (`preJoinerId`, plan 4b D10); from phase 7 a PAYROLL template for a month (`payrollMonth`, plan 7 D12). Exactly one of
+ *  the three; neither or more than one is PERSON_MESSAGE. */
 export const hrChecklistStartSchema: z.ZodType<HrChecklistStartInput> = hrStrictObject({
   templateId: z.uuid(TEMPLATE_MESSAGE),
   subjectUserId: personId.optional(),
-  preJoinerId: personId.optional()
+  preJoinerId: personId.optional(),
+  payrollMonth: payrollMonth.optional()
 })
   .superRefine((value, ctx) => {
-    if ((value.subjectUserId === undefined) === (value.preJoinerId === undefined)) ctx.addIssue({ code: "custom", message: PERSON_MESSAGE });
+    const named = [value.subjectUserId, value.preJoinerId, value.payrollMonth].filter((v) => v !== undefined).length;
+    if (named !== 1) ctx.addIssue({ code: "custom", message: PERSON_MESSAGE });
   })
-  .transform(({ templateId, subjectUserId, preJoinerId }): HrChecklistStartInput =>
-    subjectUserId === undefined ? { templateId, preJoinerId: preJoinerId ?? "" } : { templateId, subjectUserId }
-  );
+  .transform(({ templateId, subjectUserId, preJoinerId, payrollMonth: month }): HrChecklistStartInput => {
+    if (month !== undefined) return { templateId, payrollMonth: month };
+    return subjectUserId === undefined ? { templateId, preJoinerId: preJoinerId ?? "" } : { templateId, subjectUserId };
+  });
 
 /** D7: cancelling a run needs a reason (free text, D14: never audited or mailed). */
 export const hrChecklistCancelSchema: z.ZodType<{ reason: string }> = hrStrictObject({
@@ -283,7 +296,13 @@ export interface HrChecklistProgress {
  * /app/people/onboarding/<id>, never to /app/people/<id>. `active`: an active human user, or a pre-joiner
  * who is OFFERED or ACCEPTED.
  */
-export type HrChecklistSubjectRef = HrPersonRef & { active: boolean; preJoiner: boolean };
+export type HrChecklistSubjectRef = HrPersonRef & {
+  active: boolean;
+  preJoiner: boolean;
+  /** Plan 7 D12: set only on a PAYROLL run, whose subject is a month ("YYYY-MM"), not a person. Then the id is "", the
+   *  name reads "November 2026 payroll", `active` is true and `preJoiner` false; the web links it to the month page. */
+  month?: string;
+};
 
 export interface HrChecklistRunSummary {
   id: string;

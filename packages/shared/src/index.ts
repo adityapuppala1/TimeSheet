@@ -32,6 +32,8 @@ export * from "./hrms-pre-joiners.js";
 export * from "./hrms-probation.js";
 /* HRMS phase 6: exits, retention and Download my data: the lists, labels, limits, schemas and views. */
 export * from "./hrms-offboarding.js";
+/* HRMS phase 7: the payroll hand-off: profiles, month states, export columns, limits, schemas and views. */
+export * from "./hrms-payroll.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and

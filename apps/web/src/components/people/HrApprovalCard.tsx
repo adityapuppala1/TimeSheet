@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { HR_CHANGE_FLAG_LABELS, HR_CHANGE_KIND_LABELS, permissions, type HrChangeRequestView, type HrRevealedValues } from "@timesheet/shared";
 import { HR_CHANGE_STATUS_TEXT, HR_CHANGE_STATUS_TONE, HR_REASON_HELP, NOTE_MAX, expiryLabel, isValidRejectNote } from "../../lib/hr-approvals";
+import { monthTitle, payrollMonthPath, workspaceRequestMonth } from "../../lib/hr-payroll";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { cn } from "../../lib/utils";
@@ -42,6 +43,30 @@ type Dialog = null | "approve" | "reject" | "cancel";
 const WHEN_FORMAT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 function when(iso: string): string {
   return WHEN_FORMAT.format(new Date(iso));
+}
+
+const approveText = (workspace: boolean): string =>
+  workspace ? "The month re-opens straight away so its attendance and leave can be corrected. A decision cannot be undone from here." : "It is applied straight away and the person is told. A decision cannot be undone from here.";
+
+/** A person is a link to their page; a workspace request ("Whole workspace") is plain text, never a link. */
+function SubjectName({ request }: Readonly<{ request: HrChangeRequestView }>) {
+  if (request.scope === "workspace") return <>{request.subject.name}</>;
+  return (
+    <Link to={`/app/people/${encodeURIComponent(request.subject.id)}`} className="focus-ring rounded hover:underline">
+      {request.subject.name}
+    </Link>
+  );
+}
+
+const fieldText = (label: string, month: string | null): string => (month === null ? label : monthTitle(month));
+
+function MonthLink({ month, show }: Readonly<{ month: string | null; show: boolean }>) {
+  if (month === null || !show) return null;
+  return (
+    <Link to={payrollMonthPath(month)} className="focus-ring inline-flex min-h-[44px] items-center rounded text-xs text-primary underline-offset-2 hover:underline">
+      {`Open ${monthTitle(month)} payroll`}
+    </Link>
+  );
 }
 
 function ValueBox({ label, value }: Readonly<{ label: string; value: string | null }>) {
@@ -97,6 +122,10 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
   const mayApprove = held.includes(permissions.HR_APPROVE);
   const mayReveal = held.includes(permissions.HR_SENSITIVE_VIEW) && request.canReveal;
   const canDecide = pending && mayApprove && request.canDecide;
+  const workspace = request.scope === "workspace";
+  const workspaceMonth = workspaceRequestMonth(request);
+  // D-rule (plan 7 D13): an hr:approve holder reaches the month page through this link; the page's own `can` flags decide the rest.
+  const mayOpenMonth = mayApprove || held.includes(permissions.HR_PAYROLL);
   const blocked = pending && mayApprove && !request.canDecide ? request.blockedReason : null;
   // The dialog is opened from state, not an AlertDialogTrigger, so Radix has no trigger to give focus
   // back to on close; keep the button that opened it and return focus there (keyboard users).
@@ -112,7 +141,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
   };
   const confirmDisabled = busy || deciding || (dialog === "reject" && !isValidRejectNote(note)) || note.length > NOTE_MAX;
   const dialogCopy: Record<Exclude<Dialog, null>, { title: string; text: string; action: string; label: string }> = {
-    approve: { title: "Approve this change?", text: "It is applied straight away and the person is told. A decision cannot be undone from here.", action: "Approve", label: "Note (optional)" },
+    approve: { title: "Approve this change?", text: approveText(workspace), action: "Approve", label: "Note (optional)" },
     reject: { title: "Reject this change?", text: "The request is closed and the person who asked is told. A note is required.", action: "Reject", label: "Why are you rejecting it?" },
     cancel: { title: "Cancel your request?", text: "Nobody will be able to approve it afterwards.", action: "Cancel request", label: "Reason (optional)" }
   };
@@ -137,17 +166,14 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
   return (
     <li id={`hr-request-${request.id}`} className={cn("grid min-w-0 gap-3 rounded-lg border bg-card p-3 sm:p-4", highlighted ? "border-primary ring-2 ring-primary/40" : "border-border")} aria-label={`${HR_CHANGE_KIND_LABELS[request.kind]} for ${request.subject.name}`}>
       <div className="flex min-w-0 items-start gap-3">
-        <PersonAvatar name={request.subject.name} avatarUrl={request.subject.avatarUrl} className="h-9 w-9" />
+        {!workspace && <PersonAvatar name={request.subject.name} avatarUrl={request.subject.avatarUrl} className="h-9 w-9" />}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">
-            <Link to={`/app/people/${encodeURIComponent(request.subject.id)}`} className="focus-ring rounded hover:underline">
-              {request.subject.name}
-            </Link>
-          </p>
+          <p className="truncate text-sm font-semibold"><SubjectName request={request} /></p>
           <p className="text-xs text-muted-foreground">
             {HR_CHANGE_KIND_LABELS[request.kind]}
-            {request.field !== "-" && <span>{`: ${request.fieldLabel}`}</span>}
+            {request.field !== "-" && <span>{`: ${fieldText(request.fieldLabel, workspaceMonth)}`}</span>}
           </p>
+          <MonthLink month={workspaceMonth} show={mayOpenMonth} />
         </div>
         <Badge variant={HR_CHANGE_STATUS_TONE[request.status]}>{HR_CHANGE_STATUS_TEXT[request.status]}</Badge>
       </div>

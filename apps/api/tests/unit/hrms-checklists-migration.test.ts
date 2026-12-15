@@ -50,12 +50,14 @@ const header = () => file().split("\n").filter((line) => line.startsWith("--")).
 
 const schema = () => readFileSync(path.join(PRISMA_DIR, "schema.prisma"), "utf8");
 
-/** A later migration that adds an `HrChecklistRun` column with its own guarded DDL (and pins it in its own test,
- *  hrms-pre-joiners-migration.test.ts): `preJoinerId`, the run's second subject (plan 4b D10). The column check
- *  below reads the UNION of both migrations, so the model still has to match the SQL. */
-const LATER = "20261215120000_hrms_pre_joiners";
+/** Later migrations that add an `HrChecklistRun` column with their own guarded DDL (and pin it in their own tests):
+ *  `preJoinerId`, the run's second subject (plan 4b D10, hrms-pre-joiners-migration.test.ts), and `payrollMonth`, the
+ *  third (plan 7 D12, hrms-payroll-migration.test.ts). The column check below reads the UNION of the migrations, so the
+ *  model still has to match the SQL. */
+const LATER = ["20261215120000_hrms_pre_joiners", "20261215180000_hrms_payroll"];
 const laterCode = () =>
-  readFileSync(path.join(MIGRATIONS_DIR, LATER, "migration.sql"), "utf8")
+  LATER.map((name) => readFileSync(path.join(MIGRATIONS_DIR, name, "migration.sql"), "utf8"))
+    .join("\n")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n")

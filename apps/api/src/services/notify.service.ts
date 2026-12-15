@@ -123,6 +123,21 @@ export type NotificationCategory =
    * exempt from the audit BCC like every `hr.*` category.
    */
   | "hr.retention_due"
+  /**
+   * HRMS 7 (D17): a payroll outcome (a month locked, a lock request sent back, a month re-opened), to the requester and
+   * the hr:payroll holders but the actor. The email is fixed copy with no figures, no names of the people in the month
+   * and no reasons ("Payroll for November 2026 was locked. Open TimeSphere to see it."); the in-app row may name the
+   * actor and the month. Shares the leave-decided toggle like `hr.probation`; exempt from the audit BCC like every
+   * `hr.*` category.
+   */
+  | "hr.payroll"
+  /**
+   * HRMS 7 (D17): payroll asks someone to act: a month waits for lock approval or a re-open waits (to the eligible
+   * checkers), or last month is ready (to the hr:payroll holders, with the module on). Same fixed-copy rule as
+   * `hr.payroll`. Shares the leave-requested toggle like `hr.probation_reminder`; exempt from the audit BCC like every
+   * `hr.*` category.
+   */
+  | "hr.payroll_action"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -336,6 +351,9 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.exit": "emailLeaveDecided",
   "hr.exit_action": "emailLeaveRequested",
   "hr.retention_due": "emailLeaveRequested",
+  // Plan 7 D17: outcomes like hr.probation; requests to act like hr.probation_reminder.
+  "hr.payroll": "emailLeaveDecided",
+  "hr.payroll_action": "emailLeaveRequested",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",

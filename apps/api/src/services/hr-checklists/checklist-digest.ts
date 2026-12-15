@@ -19,7 +19,9 @@
  *     run whose subject is not an active human is skipped whole unless its kind says remindWhenSubjectInactive
  *     (ONBOARDING: a deactivated joiner's tasks are nobody's work). A pre-joiner's run (plan 4b D10) counts
  *     while the pre-joiner is OFFERED or ACCEPTED (one batched read); a WITHDRAWN one's tasks are nobody's
- *     work. Runs are read first, so DONE and CANCELLED runs' leftover open tasks never use up the cap.
+ *     work. Runs are read first, so DONE and CANCELLED runs' leftover open tasks never use up the cap. A payroll
+ *     month's run (plan 7 D12, PAYROLL) has no person subject and its kind says remindWhenSubjectInactive, so it always
+ *     counts while payroll is on; its queue tasks go to the HR digest recipients like any other (no new mail, D12).
  *   - THE CLAIM (D10): each candidate that hrChecklistReminderDue says is due is claimed by ONE conditional
  *     updateMany: its id AND still TODO/BLOCKED AND still due before today AND (lastRemindedOn IS NULL OR
  *     <= today - 7), SET lastRemindedOn = today. Only a count-1 claim is notified, so two digests at once

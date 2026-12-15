@@ -29,18 +29,37 @@
  *     remindWhenSubjectInactive: true (spec 3.8: deactivation happens "even if tasks are still open"),
  *     startWindowPastDays: null }. "Standard exit" is seeded by 20261215160000_hrms_offboarding. An LWD_CHANGE
  *     calls syncHrChecklistSubjectSafely after its commit, which re-dates the run from this anchor.
- *   - 7 (payroll): adds PAYROLL the same way, with module "payroll" and its period-end anchor.
+ *   - 7 (payroll, as built; plan 7 D12): PAYROLL is registered here as { module: "payroll", subjectKind: "month",
+ *     currentAnchor: the last day of the run's payrollMonth (fixed, so a month run never re-dates; the reconcile skips
+ *     runs with no person subject), startableByHr: true (HR starts one with POST /checklists { templateId, payrollMonth },
+ *     gated on hr:payroll, not hr:manage), remindWhenSubjectInactive: true (a month is never "inactive"),
+ *     startWindowPastDays: 62 (and never a future month: 422 HR_CHECKLIST_START_WINDOW), ownerRule: only HR, FINANCE and
+ *     ADMIN owners (422 HR_CHECKLIST_OWNER_INVALID) }. A month run's third subject is HrChecklistRun.payrollMonth
+ *     (checklist-keys.ts, the open key "PAYROLL:month:<YYYY-MM>"). Who reads and acts on it is hr:payroll plus the task
+ *     assignees, never hr:view or hr:manage alone (run-views.ts hrChecklistRunReadable / hrChecklistRunPower). The daily
+ *     auto-start is hr-payroll/payroll-checklist.ts ("Monthly payroll inputs", STANDARD_PAYROLL, seeded by
+ *     20261215180000_hrms_payroll).
  */
 import type { Prisma } from "@prisma/client";
-import { HR_CHECKLIST_LIVE_KINDS, HR_CHECKLIST_START_PAST_DAYS, type HrChecklistKind as SharedHrChecklistKind, type HrmsModule } from "@timesheet/shared";
+import {
+  HR_CHECKLIST_LIVE_KINDS,
+  HR_CHECKLIST_MONTH_OWNER_ROLES,
+  HR_CHECKLIST_START_PAST_DAYS,
+  isHrPayrollMonth,
+  type HrChecklistKind as SharedHrChecklistKind,
+  type HrChecklistOwnerRole as SharedHrChecklistOwnerRole,
+  type HrmsModule
+} from "@timesheet/shared";
 import { AppError } from "../../middleware/error.js";
 
 export { hrChecklistOpenKey } from "./checklist-keys.js";
 
-/** A run's subject columns (4b D10): a user's run has subjectUserId, a pre-joiner's preJoinerId (absent reads as null). */
+/** A run's subject columns (4b D10, plan 7 D12): a user's run has subjectUserId, a pre-joiner's preJoinerId, a payroll month's
+ *  payrollMonth (absent reads as null). */
 export interface HrChecklistRunSubjectIds {
   subjectUserId: string | null;
   preJoinerId?: string | null;
+  payrollMonth?: string | null;
 }
 
 export interface HrChecklistKindSpec {
@@ -54,6 +73,21 @@ export interface HrChecklistKindSpec {
   startableByHr: boolean;
   remindWhenSubjectInactive: boolean;
   startWindowPastDays: number | null;
+  /** Plan 7 D12: what a run of this kind is about. "person" (absent): a user or a pre-joiner. "month": a payroll month. */
+  subjectKind?: "person" | "month";
+  /** Plan 7 D12: the only owner roles its templates accept (absent: any), with the fixed refusal text. */
+  ownerRule?: { roles: readonly SharedHrChecklistOwnerRole[]; message: string };
+}
+
+/** A kind whose runs are about a payroll month, not a person (plan 7 D12). */
+export const isHrChecklistMonthKind = (spec: Pick<HrChecklistKindSpec, "subjectKind">): boolean => spec.subjectKind === "month";
+
+/** Plan 7 D12: a month run's anchor, the month's last day ("2026-11" -> "2026-11-30"; "2028-02" -> "2028-02-29"). Pure.
+ *  A value that is not a "YYYY-MM" month is null. */
+export function hrChecklistMonthAnchor(month: string | null | undefined): string | null {
+  if (!isHrPayrollMonth(month)) return null;
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 }
 
 /** A @db.Date column as its day key (Prisma returns it at UTC midnight). */
@@ -136,10 +170,35 @@ const OFFBOARDING: HrChecklistKindSpec = Object.freeze({
   startWindowPastDays: null
 } satisfies HrChecklistKindSpec);
 
+/** Plan 7 D12: how far back HR may still start a month's checklist, counted from the month's last day. */
+export const HR_PAYROLL_CHECKLIST_START_PAST_DAYS = 62;
+
+const PAYROLL: HrChecklistKindSpec = Object.freeze({
+  kind: "PAYROLL",
+  module: "payroll",
+  // D12: the month's last day, fixed: a month run never re-dates.
+  currentAnchor(_db: Prisma.TransactionClient, run: HrChecklistRunSubjectIds) {
+    return Promise.resolve(hrChecklistMonthAnchor(run.payrollMonth));
+  },
+  currentAnchors(_db: Prisma.TransactionClient, runs: readonly ({ id: string } & HrChecklistRunSubjectIds)[]) {
+    return Promise.resolve(new Map(runs.map((r) => [r.id, hrChecklistMonthAnchor(r.payrollMonth)] as const)));
+  },
+  startableByHr: true,
+  // A month is never "inactive": its tasks always count.
+  remindWhenSubjectInactive: true,
+  startWindowPastDays: HR_PAYROLL_CHECKLIST_START_PAST_DAYS,
+  subjectKind: "month",
+  ownerRule: Object.freeze({
+    roles: HR_CHECKLIST_MONTH_OWNER_ROLES,
+    message: "Payroll checklists have no employee or manager. Pick HR, Finance or Admin."
+  })
+} satisfies HrChecklistKindSpec);
+
 /** The registered kinds. A kind is served only when it is ALSO in HR_CHECKLIST_LIVE_KINDS (D1). */
 const REGISTRY: ReadonlyMap<SharedHrChecklistKind, HrChecklistKindSpec> = new Map([
   ["ONBOARDING", ONBOARDING],
-  ["OFFBOARDING", OFFBOARDING]
+  ["OFFBOARDING", OFFBOARDING],
+  ["PAYROLL", PAYROLL]
 ]);
 
 const LIVE: readonly HrChecklistKindSpec[] = Object.freeze(

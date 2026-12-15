@@ -6327,6 +6327,9 @@ model HrmsSettings {
   /// Plan 6 D10: years an HR record is kept after someone leaves (1-50). Document types keep their own periods
   /// (HrDocumentType.retentionYearsAfterExit). Migration 20261215160000_hrms_offboarding.
   hrRecordRetentionYears      Int      @default(8)
+  /// Plan 7 D9: the provider profile the payroll export pre-selects (GENERIC, KEKA, GREYTHR, ZOHO, RAZORPAYX; the
+  /// service reads anything else as GENERIC). Migration 20261215180000_hrms_payroll.
+  payrollExportProfile        String   @default("GENERIC") @db.VarChar(16)
   /// Who saved last. A plain id, not a relation: the row must outlive the account.
   updatedById                 String?  @db.VarChar(191)
   createdAt                   DateTime @default(now())
@@ -6730,6 +6733,9 @@ model HrChecklistRun {
   subjectUserId   String?              @db.VarChar(191)
   /// 4b: the pre-joiner subject (spec 3.3 `preJoinerId?`); null once conversion moves the run to the user (D10).
   preJoinerId     String?              @db.VarChar(191)
+  /// Plan 7 D12: the third subject, a payroll month ("YYYY-MM"), for a PAYROLL run (subjectUserId and preJoinerId
+  /// null). Spec 3.3's payrollPeriodId (there is no period table, C1).
+  payrollMonth    String?              @db.VarChar(7)
   anchorDate      DateTime             @db.Date
   status          HrChecklistRunStatus @default(OPEN)
   /// "<kind>:user:<subjectId>" (or 4b's "<kind>:prejoiner:<preJoinerId>") while OPEN; null otherwise (S7 pattern:
@@ -6751,6 +6757,8 @@ model HrChecklistRun {
   @@index([status, createdAt])
   /// 4b: a pre-joiner's runs (D10).
   @@index([preJoinerId])
+  /// Plan 7 D12: a month's payroll runs.
+  @@index([payrollMonth])
 }
 
 /// A COPY of a template task inside a run (versioning by copy, spec 3.3), with its resolved assignee.
@@ -7724,19 +7732,38 @@ enum PayrollMonthLockStatus {
 /// snapshot of a lock is the PayrollMonthSnapshot with the same (month, version). LOCKED with no
 /// snapshotId is a lock being taken (or one whose snapshot write failed): it still refuses changes.
 model PayrollMonthLock {
-  id           String                 @id @default(uuid())
+  id                 String                 @id @default(uuid())
   /// YYYY-MM: work dates and leave dates are already each person's own local calendar days.
-  month        String                 @unique @db.VarChar(7)
-  status       PayrollMonthLockStatus @default(LOCKED)
-  version      Int                    @default(1)
-  snapshotId   String?                @db.VarChar(191)
-  lockedById   String?                @db.VarChar(64)
-  lockedAt     DateTime?
-  unlockedById String?                @db.VarChar(64)
-  unlockedAt   DateTime?
-  unlockReason String?                @db.VarChar(500)
-  createdAt    DateTime               @default(now())
-  updatedAt    DateTime               @updatedAt
+  month              String                 @unique @db.VarChar(7)
+  status             PayrollMonthLockStatus @default(LOCKED)
+  version            Int                    @default(1)
+  snapshotId         String?                @db.VarChar(191)
+  lockedById         String?                @db.VarChar(64)
+  lockedAt           DateTime?
+  unlockedById       String?                @db.VarChar(64)
+  unlockedAt         DateTime?
+  unlockReason       String?                @db.VarChar(500)
+  /// HRMS plan 7 D4 (the two-person lock, with the payroll module on): the request to lock this month. Set by an
+  /// hr:payroll holder's "Send for lock approval"; cleared when an hr:approve holder locks it, sends it back or the
+  /// requester cancels. A row at version 0 was never locked (it exists only to carry a first request).
+  lockRequestedById  String?                @db.VarChar(191)
+  lockRequestedAt    DateTime?
+  /// D4: payrollRowsHash of the month the requester reviewed; the approver's body must match, and the settled month
+  /// must still hash to it when it is locked.
+  lockReviewHash     String?                @db.Char(64)
+  /// D4: "lock even though items are pending", as the requester chose it.
+  lockForce          Boolean                @default(false)
+  /// D4: free text for the approver. Never logged, audited or mailed.
+  lockNote           String?                @db.VarChar(500)
+  /// D4: set when the figures changed after the request (the approval refused); "Send again" clears it.
+  lockReviewStaleAt  DateTime?
+  /// D4: the last send-back (who, when and why), shown to the requester in-app.
+  lockSentBackAt     DateTime?
+  lockSentBackById   String?                @db.VarChar(191)
+  /// D4: free text, shown to the requester in-app only. Never logged, audited or mailed.
+  lockSentBackReason String?                @db.VarChar(500)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 }
 
 /// The immutable record of one lock: the summary report (JSON) and the two CSVs exactly as they were
@@ -7757,6 +7784,9 @@ model PayrollMonthSnapshot {
   forced       Boolean  @default(false)
   lockedById   String   @db.VarChar(64)
   lockedAt     DateTime
+  /// HRMS plan 7 D4: who sent this version for lock approval (the maker); lockedById is the approver. Null for a
+  /// single-person lock (payroll module off).
+  preparedById String?  @db.VarChar(191)
   createdAt    DateTime @default(now())
 
   @@unique([month, version])

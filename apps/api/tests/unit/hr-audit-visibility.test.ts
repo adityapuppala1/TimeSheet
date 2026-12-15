@@ -37,6 +37,10 @@ const CHECKLIST_ENTITIES = ["HrChecklistTemplate", "HrChecklistTemplateTask", "H
  *  Ask AI drops the engine's rows about each. */
 const HIDDEN_KINDS = ["PROBATION_EXTEND", "PROBATION_TERMINATE", "EXIT_INITIATE", "NOTICE_WAIVE", "LWD_CHANGE", "FNF_SIGNOFF", "RETENTION_ERASE"];
 const HIDDEN_KIND_CHANGE_ROWS = HIDDEN_KINDS.map((kind) => ({ entity: "HrChangeRequest", metadata: { path: "$.kind", equals: kind } }));
+/** Plan 7 D16: the engine's rows about a PAYROLL_REOPEN request (a workspace-scope request; metadata { kind, field: the month }). */
+const PAYROLL_REOPEN_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PAYROLL_REOPEN" } };
+/** Plan 7 D16: the payroll audit entities (the lock row, the snapshot, the legacy export's report). */
+const PAYROLL_ENTITIES = ["PayrollMonthLock", "PayrollMonthSnapshot", "PayrollReport"];
 /** D8 (plan 3a), D18 (plan 3b), D16 (plan 4a), D15 (plan 4b) and D14 (plan 5): what Ask AI's audit_log tool ANDs in for EVERY
  *  caller: no document, policy, privacy notice, checklist, pre-joiner or probation action, no row about a document, a document
  *  type, the policy library, a checklist, a pre-joiner or a probation review, no purge or probation request row. */
@@ -52,6 +56,8 @@ const AI_HIDE_DOCS = {
       { action: { startsWith: "hr.exit_" } },
       { action: { startsWith: "hr.retention_" } },
       { action: { startsWith: "hr.data_exported" } },
+      { action: { startsWith: "hr.payroll_" } },
+      { action: { startsWith: "attendance.payroll_" } },
       {
         entity: {
           in: [
@@ -64,12 +70,14 @@ const AI_HIDE_DOCS = {
             "HrPreJoiner",
             "HrProbationReview",
             "HrExit",
-            "HrRetentionCase"
+            "HrRetentionCase",
+            ...PAYROLL_ENTITIES
           ]
         }
       },
       PURGE_CHANGE_ROWS,
-      ...HIDDEN_KIND_CHANGE_ROWS
+      ...HIDDEN_KIND_CHANGE_ROWS,
+      PAYROLL_REOPEN_CHANGE_ROWS
     ]
   }
 };
@@ -710,6 +718,66 @@ describe("askAiAuditExclusion and offboarding (plan 6 D15)", () => {
     const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
     const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
     for (const args of [{ action: "hr.exit_accepted" }, { action: "hr.retention_" }, { action: "hr.data_exported" }, { entity: "HrExit" }, { entity: "HrRetentionCase" }]) {
+      findMany.mockClear();
+      await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
+      expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
+    }
+  });
+});
+
+describe("askAiAuditExclusion and payroll (plan 7 D16)", () => {
+  const dropped = droppedByAskAi;
+
+  /** Every payroll audit action the services and routes write, read from their source (a prefix rule, so none is missed). */
+  function payrollActions(): Set<string> {
+    const actions = new Set<string>();
+    const base = fileURLToPath(new URL("../../src/", import.meta.url));
+    const files = [
+      ...readdirSync(join(base, "services/hr-payroll")).map((n) => join(base, "services/hr-payroll", n)),
+      join(base, "services/payroll-lock.service.ts"),
+      join(base, "services/hrms-settings.service.ts"),
+      join(base, "controllers/leave.controller.ts")
+    ];
+    for (const file of files) {
+      for (const m of readFileSync(file, "utf8").matchAll(/"((?:hr|attendance)\.payroll_[a-z_]+)"/g)) actions.add(m[1]);
+    }
+    return actions;
+  }
+
+  it("askAiAuditExclusion drops hr.payroll_*, attendance.payroll_*, the payroll entities and the PAYROLL_REOPEN change rows", () => {
+    expect(visibility.HR_PAYROLL_AUDIT_PREFIX).toBe("hr.payroll_");
+    expect(visibility.ATTENDANCE_PAYROLL_AUDIT_PREFIX).toBe("attendance.payroll_");
+    expect([...visibility.HR_PAYROLL_AUDIT_ENTITIES]).toEqual(PAYROLL_ENTITIES);
+    const actions = payrollActions();
+    for (const expected of [
+      "hr.payroll_lock_requested",
+      "hr.payroll_lock_sent_back",
+      "hr.payroll_lock_cancelled",
+      "hr.payroll_month_locked",
+      "hr.payroll_exported",
+      "hr.payroll_sensitive_exported",
+      "hr.payroll_fnf_exported",
+      "hr.payroll_changes_viewed",
+      "attendance.payroll_exported",
+      "attendance.payroll_month_locked"
+    ]) {
+      expect(actions.has(expected), expected).toBe(true);
+    }
+    for (const action of actions) expect(dropped({ action, entity: "User" }), action).toBe(true);
+    for (const entity of PAYROLL_ENTITIES) expect(dropped({ action: "anything.else", entity }), entity).toBe(true);
+    for (const action of ["hr.change_requested", "hr.change_approved", "hr.change_rejected", "hr.change_cancelled", "hr.change_expired"]) {
+      expect(dropped({ action, entity: "HrChangeRequest", kind: "PAYROLL_REOPEN" }), action).toBe(true);
+    }
+    // Still narrow: other attendance rows and other request kinds stay.
+    expect(dropped({ action: "attendance.punched_in", entity: "AttendanceRecord" })).toBe(false);
+    expect(dropped({ action: "attendance.settings_updated", entity: "GlobalAttendanceSettings" })).toBe(false);
+    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(false);
+  });
+
+  it("Ask AI's audit_log tool ANDs it in for a full key holder asking for payroll rows", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
+    for (const args of [{ action: "hr.payroll_" }, { action: "attendance.payroll_month_locked" }, { entity: "PayrollMonthSnapshot" }, { entity: "PayrollMonthLock" }]) {
       findMany.mockClear();
       await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
       expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);

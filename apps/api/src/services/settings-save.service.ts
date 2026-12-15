@@ -18,6 +18,8 @@ import {
   turnsOnHrPolicy,
   type AttendanceSettingsInput
 } from "./attendance-settings.service.js";
+import { isHrmsModuleOn } from "./hrms-settings.service.js";
+import { payrollModuleSwitchedOn } from "./payroll-month-guard.service.js";
 import { lapseLeadProblem, type leaveSettingsBody } from "./leave.service.js";
 
 /** The punch-out settings that are checked together (punchOutSettingsProblem). */
@@ -122,6 +124,14 @@ export async function saveAttendanceSettings(actorId: string, body: AttendanceSe
  */
 export async function validateAttendanceSettings(body: AttendanceSettingsInput) {
   await assertPlanAllowsSettings(body);
+  // Plan 7 D2: the two-person payroll lock rests on the month lock, so it stays on while HR payroll is on. Read only
+  // for a turn-off (a control-plane read), never inside a transaction.
+  // The stored switch counts too (isPayrollLockOn keeps the lock enforced after a lapsed plan), so the screen and the guard agree.
+  if (body.payrollLockEnabled === false && ((await payrollModuleSwitchedOn()) || (await isHrmsModuleOn("payroll")))) {
+    throw new AppError(409, "The payroll month lock stays on while HR payroll is on. Switch payroll off in People settings first.", {
+      code: "PAYROLL_LOCK_REQUIRED"
+    });
+  }
   if (body.missedDayReasonEnabled === true && (await prisma.missedReasonOption.count({ where: { enabled: true } })) === 0) {
     throw new AppError(409, "Enable at least one missed-day reason before turning on the missed-day reason rule.");
   }

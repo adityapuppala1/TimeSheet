@@ -61,7 +61,21 @@ const SAFE_KEYS = new Set([
   "sessionsEnded",
   "linkSent",
   "documents",
-  "cause"
+  "cause",
+  // Plan 7 D16 (payroll): a month (YYYY-MM), counts, flags, ids and hashes; never a figure, a name, a note or a reason.
+  "month",
+  "rows",
+  "newPeople",
+  "leavers",
+  "force",
+  "forced",
+  "corrections",
+  "snapshotId",
+  "preparedById",
+  "contentHash",
+  "exportSha256",
+  // hr.payroll_lock_enforced: the switch { from, to } as the settings audit writes it.
+  "payrollLockEnabled"
 ]);
 
 /** Keys whose value is a closed code list (an enum parsed by zod), per action. */
@@ -69,7 +83,10 @@ const CODE_KEYS: Record<string, string[]> = {
   "hr.pre_joiner_withdrawn": ["reason"],
   "hr.retention_held": ["reason"],
   // Plan 6 D12: "json" or "pdf", parsed against z.enum(hrExportFormats) before the service runs.
-  "hr.data_exported": ["format"]
+  "hr.data_exported": ["format"],
+  // Plan 7 D9: the export format, checked against the provider profile list before the service runs (422 otherwise).
+  "hr.payroll_exported": ["profile"],
+  "hr.payroll_sensitive_exported": ["profile"]
 };
 
 /** Non-literal metadata, each read and found safe. Key: "<file>|<expression>". */
@@ -227,8 +244,11 @@ describe("every hr.* audit call writes ids, codes, counts, days and field names,
 
   it("no hr.* call passes AuditLog.before / after (the provenance is an IP, a system actor or nothing), so the scrub has nothing there to clear", () => {
     // ipOf(...), a constant (SWEEP_ACTOR, ...), `x.ip ? { ipAddress: x.ip } : undefined`, or a literal of actorType /
-    // actorLabel / ipAddress; `provenance` is hr.change_flagged's own pass-through of ipOf(actor).
-    const allowed = /^(|provenance|ipOf\([\w.]+\)|[A-Z][A-Z0-9_]*|[\w.]+\.ip \? \{ ipAddress: [\w.]+\.ip \} : undefined|\{( ?(actorType|actorLabel|ipAddress): [^,}]+,?)+ ?\})$/;
+    // actorLabel / ipAddress; `provenance` is hr.change_flagged's own pass-through of ipOf(actor). Plan 7: payroll-render.ts's
+    // provenanceOf(actor) is `actor.ip ? { ipAddress: actor.ip } : undefined`; plan 4 D12's system checklist start writes
+    // `{ actorType: "SYSTEM", actorLabel }` or ipOf(input.ip).
+    const allowed =
+      /^(|provenance|provenanceOf\(actor\)|input\.system \? \{ actorType: "SYSTEM", actorLabel: input\.system\.label \} : ipOf\(input\.ip\)|ipOf\([\w.]+\)|[A-Z][A-Z0-9_]*|[\w.]+\.ip \? \{ ipAddress: [\w.]+\.ip \} : undefined|\{( ?(actorType|actorLabel|ipAddress): [^,}]+,?)+ ?\})$/;
     const bad = calls.filter((c) => /\b(before|after)\b/.test(c.provenance ?? "") || !allowed.test(c.provenance ?? ""));
     expect(bad.map((c) => `${c.where}: ${c.provenance}`)).toEqual([]);
   });

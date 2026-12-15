@@ -668,7 +668,7 @@ describe("locks and gates", () => {
   });
 
   it("a task of a run of a kind that is not live is not there (D1)", async () => {
-    const offboarding = addRun(world, { kind: "PAYROLL", subjectUserId: "asha", anchorDate: "2026-12-18", tasks: [{ ownerRole: "IT", assigneeId: "itty", dueDate: "2026-12-16" }] });
+    const offboarding = addRun(world, { kind: "RETIRED", subjectUserId: "asha", anchorDate: "2026-12-18", tasks: [{ ownerRole: "IT", assigneeId: "itty", dueDate: "2026-12-16" }] });
     expect(await refusedWith(complete(ITTY(), offboarding.taskIds[0]))).toMatchObject({ statusCode: 404, code: "HR_CHECKLIST_TASK_NOT_FOUND" });
     expect(await refusedWith(skip(HR(), offboarding.taskIds[0]))).toMatchObject({ statusCode: 404, code: "HR_CHECKLIST_TASK_NOT_FOUND" });
   });

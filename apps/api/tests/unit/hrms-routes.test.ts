@@ -192,6 +192,16 @@ vi.mock("../../src/services/hr-offboarding/exit-handlers.js", async (orig) => ({
 }));
 vi.mock("../../src/services/hr-retention/retention-cases.js", async (orig) => ({ ...(await orig<object>()), listHrRetentionQueue: () => listHrRetentionQueue() }));
 vi.mock("../../src/services/hr-export/export.service.js", async (orig) => ({ ...(await orig<object>()), exportMyHrData: () => exportMyHrData() }));
+// Plan 7 Task 5: "My payroll days" (the real query parse runs; the read is mocked).
+const getMyPayrollView = vi.fn(async (a: { id: string }, query: unknown) => {
+  const { parsePayrollSelfQuery } = await vi.importActual<typeof import("../../src/services/hr-payroll/payroll-self.js")>("../../src/services/hr-payroll/payroll-self.js");
+  parsePayrollSelfQuery(query);
+  return { enabled: true, months: [], owner: a.id };
+});
+vi.mock("../../src/services/hr-payroll/payroll-self.js", async (orig) => ({
+  ...(await orig<object>()),
+  getMyPayrollView: (a: { id: string }, q: unknown) => getMyPayrollView(a, q)
+}));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
@@ -587,6 +597,65 @@ describe("/api/hr", () => {
     const reviews = await request(app()).get("/api/hr/probation/my-reviews");
     expect(reviews.status).toBe(200);
     expect(getHrProfileView).toHaveBeenCalledTimes(1);
+  });
+
+  it("plan 7 D13, D19: every /api/hr/payroll route refuses an ADMIN without hr:payroll, a manager and an hr:view-only person, before any read", async () => {
+    const month = "2026-11";
+    const routes = [
+      ["get", "/api/hr/payroll/months"],
+      ["get", `/api/hr/payroll/${month}`],
+      ["post", `/api/hr/payroll/${month}/lock-request`],
+      ["post", `/api/hr/payroll/${month}/lock-request/resend`],
+      ["delete", `/api/hr/payroll/${month}/lock-request`],
+      ["post", `/api/hr/payroll/${month}/lock-approval`],
+      ["post", `/api/hr/payroll/${month}/lock-sent-back`],
+      ["post", `/api/hr/payroll/${month}/reopen-requests`],
+      ["get", `/api/hr/payroll/${month}/changes`],
+      ["get", `/api/hr/payroll/${month}/export.csv?profile=generic`],
+      ["get", `/api/hr/payroll/${month}/export.csv?profile=generic&bank=1`],
+      ["get", `/api/hr/payroll/${month}/fnf.csv`],
+      ["get", `/api/hr/payroll/${month}/register.csv`]
+    ] as const;
+    for (const [role, perms] of [
+      ["ADMIN", ADMIN],
+      ["MANAGER", EMPLOYEE_BASELINE],
+      ["HR", [...EMPLOYEE_BASELINE, "hr:view", "hr:manage"]]
+    ] as const) {
+      as(role, [...perms]);
+      for (const [method, path] of routes) {
+        const res = await request(app())[method](path).send({});
+        expect(res.status, `${role} ${method} ${path}`).toBe(403);
+        expect(res.headers["cache-control"], path).toBe("no-store");
+      }
+    }
+    // A month that is not YYYY-MM is a 404 before any gate (no oracle).
+    as("ADMIN", ADMIN);
+    expect((await request(app()).get("/api/hr/payroll/2026-13")).status).toBe(404);
+  });
+
+  it("plan 7 D13: /profile/me/payroll answers any signed-in human (no hr:* key), with the caller's own id, never cached; a bad query is 422", async () => {
+    getMyPayrollView.mockClear();
+    for (const [role, perms] of [
+      ["EMPLOYEE", EMPLOYEE_BASELINE],
+      ["MANAGER", EMPLOYEE_BASELINE],
+      ["ADMIN", ADMIN],
+      ["HR", HR]
+    ] as const) {
+      as(role, [...perms]);
+      const res = await request(app()).get("/api/hr/profile/me/payroll?months=24");
+      expect(res.status, role).toBe(200);
+      expect(res.body).toEqual({ enabled: true, months: [], owner: "u-1" });
+      expect(res.headers["cache-control"]).toBe("no-store");
+    }
+    expect(getMyPayrollView).toHaveBeenCalledTimes(4);
+    expect(getMyPayrollView.mock.calls[0][1]).toEqual({ months: "24" });
+    const bad = await request(app()).get("/api/hr/profile/me/payroll?months=99");
+    expect(bad.status).toBe(422);
+    expect(bad.body).toMatchObject({ code: "HR_PAYROLL_SELF_INVALID", message: "Choose between 1 and 24 months." });
+    // It is not read as a profile route: /profile/me still answers.
+    expect((await request(app()).get("/api/hr/profile/me")).status).toBe(200);
+    signedIn = false;
+    expect((await request(app()).get("/api/hr/profile/me/payroll")).status).toBe(401);
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {

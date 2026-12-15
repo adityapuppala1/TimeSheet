@@ -26,8 +26,13 @@
  * Rejections and anything else that leaves the month's figures alone (rejecting a request, cancelling
  * a PENDING one) stay allowed, so the pending items of a locked month can still be cleared.
  *
- * OFF = NO GUARD: while GlobalAttendanceSettings.payrollLockEnabled is off nothing here touches the
- * lock table, so every existing path behaves exactly as before.
+ * OFF = NO GUARD: while the lock is not required nothing here touches the lock table, so every existing path
+ * behaves exactly as before. HRMS plan 7: the lock is REQUIRED when GlobalAttendanceSettings.payrollLockEnabled is on
+ * OR the payroll module is switched on (HrmsSettings.enabled && payrollEnabled, the stored switches: a tenant-local
+ * read, no control plane, and only while the stored flag is off). isPayrollLockOn is that one rule, and every reader
+ * of the flag goes through it (these guards, timesheet.controller.ts, payroll-lock.service.ts). The stored switch
+ * over-enforces on purpose: a lapsed plan entitlement still honours a month that was locked. A failed switch read
+ * throws, like every other read here.
  *
  * FAILS CLOSED: a lock row in any LOCKED state (including one whose snapshot is still being written)
  * refuses, and a failed read throws rather than allowing the change.
@@ -65,10 +70,27 @@ export function monthsBetweenKeys(fromKey: string, toKey: string): string[] {
   return out;
 }
 
-/** The lock feature is on for this workspace. */
+/**
+ * The lock is required for this workspace: the stored flag, or the payroll module switched on (plan 7: the two-person
+ * lock can never be skipped while the module is on, whatever the stored flag says). `settings` is the caller's
+ * already-read attendance settings; the module switch is read only when its flag is off.
+ */
 export async function isPayrollLockOn(settings?: { payrollLockEnabled?: boolean | null } | null): Promise<boolean> {
   const s = settings ?? (await getAttendanceSettings());
-  return Boolean(s?.payrollLockEnabled);
+  if (s?.payrollLockEnabled) return true;
+  return payrollModuleSwitchedOn();
+}
+
+/**
+ * The stored HRMS switches say payroll is on. A plain read by primary key; never creates the row. A failed read throws
+ * (fails closed). A client with no HrmsSettings model at all (the unit-test doubles of suites older than HRMS) answers
+ * false: there is no module to honour.
+ */
+export async function payrollModuleSwitchedOn(): Promise<boolean> {
+  const settings = (prisma as unknown as { hrmsSettings?: { findUnique?: unknown } }).hrmsSettings;
+  if (typeof settings?.findUnique !== "function") return false;
+  const row = await prisma.hrmsSettings.findUnique({ where: { id: "global" }, select: { enabled: true, payrollEnabled: true } });
+  return Boolean(row?.enabled && row.payrollEnabled);
 }
 
 /** Which of `months` are locked. Empty while the feature is off (no query at all). */

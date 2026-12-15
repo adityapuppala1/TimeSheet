@@ -22,7 +22,8 @@ import {
 } from "../../lib/hr-offboarding";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
-import { hrChecklistRunKey, hrChecklistsApi, hrExitsApi } from "../../services/hr-api";
+import { HR_FNF_FILE_LABEL, fnfMonthOf, payrollServerMessage } from "../../lib/hr-payroll";
+import { hrChecklistRunKey, hrChecklistsApi, hrExitsApi, hrPayrollApi } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
@@ -79,6 +80,15 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
   const blocked = deactivationLine(exit);
   const canStartChecklist = on && held.includes(permissions.HR_MANAGE) && exit.checklistRunId === null && (exit.status === "ACCEPTED" || exit.status === "COMPLETED");
   const lastDayMode: LastDayMode = dialog === "waiver" ? "waiver" : "change";
+  const fnfMonth = fnfMonthOf(exit.lastWorkingDate);
+  const downloadFnf = async () => {
+    if (fnfMonth === null) return;
+    try {
+      await hrPayrollApi.downloadFnf(fnfMonth);
+    } catch (e) {
+      toast.error("Could not download the file", { description: payrollServerMessage(e) });
+    }
+  };
   const anyAction = Object.values(can).some(Boolean) || canStartChecklist;
 
   const act = (fn: () => Promise<unknown>, success: string) => async (): Promise<string | null> => {
@@ -117,7 +127,14 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
             <Fact label="Last working day">{exit.lastWorkingDate ? exitDayText(exit.lastWorkingDate) : "Not set yet"}</Fact>
             <Fact label="Notice period">{noticeText(exit)}</Fact>
             <Fact label="Manager">{exit.manager ? exit.manager.name : "No manager"}{manager ? ` · ${manager}` : ""}</Fact>
-            <Fact label="Final settlement (F&F)">{HR_EXIT_FNF_STATUS_LABELS[exit.fnfStatus]}</Fact>
+            <Fact label="Final settlement (F&F)">
+              <span className="block">{HR_EXIT_FNF_STATUS_LABELS[exit.fnfStatus]}</span>
+              {fnfMonth !== null && held.includes(permissions.HR_PAYROLL) && (
+                <Button type="button" variant="link" className="h-auto min-h-[44px] justify-start p-0" onClick={() => runInBackground(downloadFnf())}>
+                  {HR_FNF_FILE_LABEL}
+                </Button>
+              )}
+            </Fact>
             <Fact label="Can be hired again">{rehireText(exit.rehireEligible)}</Fact>
           </dl>
           {blocked && (

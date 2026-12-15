@@ -12,7 +12,8 @@
  *     routes and its four tables) to both layers; plan 4b D15 adds the pre-joiners (services/hr-pre-joiners/, their
  *     routes and the HrPreJoiner table) to both layers, and keeps services/user-create.service.ts out of the graph; plan 5 D14
  *     adds probation (services/hr-probation/, services/probation.service.ts, the probation routes and the HrProbationReview
- *     table) to both layers;
+ *     table) to both layers; plan 7 D16 adds payroll (services/hr-payroll/, payroll-export.service.ts, payroll-lock.service.ts,
+ *     the payroll routes and worker, and the PayrollMonthLock / PayrollMonthSnapshot tables) to both layers;
  *   - by import graph: starting from every guarded file, the RELATIVE imports inside src/ are
  *     followed transitively (static, re-export and dynamic `import("...")`, type-only ones included,
  *     to stay conservative), and no file reached may live under services/hr-documents/ or read the
@@ -68,6 +69,25 @@ const OFFBOARDING_FILES = new Set([
   // D15: the access revocation at deactivation (sessions, the feed token, delegations).
   "services/user-access.service.ts"
 ]);
+/** Plan 7 D16: payroll (the HRMS payroll folder, the month computation and the lock, their tables). A month's figures are
+ *  every person's day counts, and the lock rows carry the requester's note and the send-back reason (D4). */
+const MENTIONS_HR_PAYROLL = /hr-payroll|payroll-export|payroll-lock|PayrollMonthSnapshot|PayrollMonthLock/;
+/** A Prisma delegate read or write of a payroll table, on any client. */
+const READS_HR_PAYROLL_TABLES = /\.(payrollMonthSnapshot|payrollMonthLock)\s*\.\s*[a-zA-Z]+\s*\(/;
+const PAYROLL_FILES = new Set([
+  "services/payroll-export.service.ts",
+  "services/payroll-lock.service.ts",
+  "controllers/hr-payroll.controller.ts",
+  "controllers/hr-payroll-export.controller.ts",
+  "controllers/hr-my-payroll.controller.ts",
+  "workers/hr-payroll.worker.ts"
+]);
+const isPayrollModule = (path: string) => path.startsWith("services/hr-payroll/") || PAYROLL_FILES.has(path);
+/** The ONE allowed reader of a payroll table outside payroll: the month write guard every attendance, leave and timesheet
+ *  write runs (an AI action that writes a timesheet must be refused on a locked month). It reads only which months are
+ *  LOCKED (`select: { month: true }`), never a figure, a note or a reason; the test below pins that. */
+const PAYROLL_MONTH_GUARD = "services/payroll-month-guard.service.ts";
+const readsPayroll = (file: string) => rel(file) !== PAYROLL_MONTH_GUARD && READS_HR_PAYROLL_TABLES.test(source(file));
 const isOffboardingModule = (path: string) =>
   path.startsWith("services/hr-offboarding/") || path.startsWith("services/hr-retention/") || path.startsWith("services/hr-export/") || OFFBOARDING_FILES.has(path);
 
@@ -482,6 +502,79 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
     }
     for (const legal of ["const exit = 1;", "process.exit(1)", "hr.exit_submitted", "dataRetentionDays", "prisma.user.findMany({})", "services/exit-intent.ts"]) {
       expect(MENTIONS_HR_OFFBOARDING.test(legal) || READS_HR_OFFBOARDING_TABLES.test(legal) || isOffboardingModule(legal), legal).toBe(false);
+    }
+  });
+
+  it("plan 7 D16: no AI, doc-index, search, analytics, agent-run or capture module mentions payroll's modules or tables", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_PAYROLL.test(source(file)) || READS_HR_PAYROLL_TABLES.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_PAYROLL.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 7 D16: no guarded module reaches services/hr-payroll/, payroll-export.service.ts, payroll-lock.service.ts, the payroll routes or worker, or any module that reads the payroll tables, through its imports", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(([file]) => isPayrollModule(rel(file)) || readsPayroll(file))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 7 D16: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing of payroll", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const offenders = [...reachable(drafts).entries()]
+      .filter(([file]) => isPayrollModule(rel(file)) || readsPayroll(file))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 7 D16: the month write guard, the one payroll-table reader guarded modules may reach, reads only which months are locked", () => {
+    const guard = source(join(SRC, PAYROLL_MONTH_GUARD));
+    const reads = [...guard.matchAll(/\.(payrollMonthSnapshot|payrollMonthLock)\s*\.\s*([a-zA-Z]+)\s*\(([^;]*)/g)];
+    expect(reads.length).toBeGreaterThan(0);
+    for (const [, table, method, args] of reads) {
+      expect(table, args).toBe("payrollMonthLock");
+      expect(["findMany", "findFirst", "findUnique", "count"], method).toContain(method);
+      expect(args, args).toMatch(/select:\s*\{\s*month:\s*true\s*\}/);
+    }
+    // Nothing it imports, directly or not, is a payroll module or reads a payroll table.
+    const reached = [...reachable([join(SRC, PAYROLL_MONTH_GUARD)]).keys()].filter((f) => rel(f) !== PAYROLL_MONTH_GUARD);
+    expect(reached.filter((f) => isPayrollModule(rel(f)) || readsPayroll(f)).map(rel)).toEqual([]);
+  });
+
+  it("plan 7 D16: the payroll patterns catch the modules, the routes, the worker and the tables, and not unrelated words", () => {
+    const self = join(SRC, "services/hr-payroll/payroll-self.ts");
+    expect(READS_HR_PAYROLL_TABLES.test(source(self))).toBe(true);
+    expect(READS_HR_PAYROLL_TABLES.test(source(join(SRC, "services/payroll-lock.service.ts")))).toBe(true);
+    for (const path of [...PAYROLL_FILES, "services/hr-payroll/payroll-self.ts", "services/hr-payroll/payroll-lock-flow.ts", "services/hr-payroll/payroll-render.ts"]) {
+      expect(isPayrollModule(path), path).toBe(true);
+      expect(existsSync(join(SRC, path)), path).toBe(true);
+    }
+    // The self route reaches the self view, which reads the snapshots; Download my data reaches it too.
+    expect(reachable([join(SRC, "controllers/hr-my-payroll.controller.ts")]).has(self)).toBe(true);
+    expect(reachable([join(SRC, "controllers/hr-export.controller.ts")]).has(self)).toBe(true);
+    for (const read of ["await tx.payrollMonthLock.findUnique({ where })", "prisma.payrollMonthSnapshot .findMany({})", "db.payrollMonthLock.updateMany({ data })"]) {
+      expect(READS_HR_PAYROLL_TABLES.test(read), read).toBe(true);
+    }
+    for (const mention of ['import { x } from "../payroll-lock.service.js";', 'from "./hr-payroll/payroll-self.js"', "type PayrollMonthSnapshot", "PayrollMonthLock", "payroll-export.service"]) {
+      expect(MENTIONS_HR_PAYROLL.test(mention), mention).toBe(true);
+    }
+    for (const legal of ["const payroll = 1;", "payrollLockEnabled", "hr.payroll_exported", "attendance-payroll-ready", "prisma.user.findMany({})", "services/payroll-month-guard.service.ts"]) {
+      expect(MENTIONS_HR_PAYROLL.test(legal) || READS_HR_PAYROLL_TABLES.test(legal) || isPayrollModule(legal), legal).toBe(false);
+    }
+  });
+
+  it("services/hr-payroll, payroll-export.service.ts, payroll-lock.service.ts and the payroll routes and worker import nothing from an ai-* module", () => {
+    const own = ALL.filter((file) => isPayrollModule(rel(file)));
+    expect(own.map(rel)).toEqual(expect.arrayContaining(["services/hr-payroll/payroll-self.ts", "services/hr-payroll/payroll-lock-flow.ts", ...PAYROLL_FILES]));
+    for (const file of own) {
+      const imports = [...source(file).matchAll(/(?:from\s+|import\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
+      expect(
+        imports.filter((spec) => /(^|[-/._])ai[-/._]/.test(spec)),
+        rel(file)
+      ).toEqual([]);
     }
   });
 

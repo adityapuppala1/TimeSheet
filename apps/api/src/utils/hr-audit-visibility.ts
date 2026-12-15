@@ -16,7 +16,7 @@
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
  * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
  * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library, checklist, pre-joiner, probation, exit,
- * retention or export rows for any caller, 3a D8, 3b D18, 4a D16, 4b D15, 5 D14, 6 D15). Download my data
+ * retention, export or payroll rows for any caller, 3a D8, 3b D18, 4a D16, 4b D15, 5 D14, 6 D15, 7 D16). Download my data
  * (services/hr-export/subject-audit.ts) reuses the caller's-own-rows rule for the person's own HR history (6 D12).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
@@ -140,6 +140,20 @@ export const HR_RETENTION_AUDIT_ENTITY = "HrRetentionCase";
 export const HR_EXPORT_AUDIT_ACTION = "hr.data_exported";
 
 /**
+ * Plan 7 D16: payroll. Every HRMS payroll action is `hr.payroll_*` (lock_requested, lock_sent_back, lock_cancelled,
+ * month_locked, exported, sensitive_exported, fnf_exported, changes_viewed, lock_enforced), with months, versions, counts,
+ * codes and hashes only. The legacy single-person path's `attendance.payroll_*` rows (exported, register_exported,
+ * month_locked, month_unlocked) are payroll too once HRMS exists, so Ask AI drops them as well (harmless while the module is
+ * off). PREFIXES, so a new payroll action is out the day it is written; the entities are listed too (fails closed): the lock
+ * row, the snapshot, and the legacy export's `PayrollReport`. And the engine's `hr.change_*` rows about a PAYROLL_REOPEN
+ * request (a workspace-scope request whose field is the month). The Audit log page keeps showing them to hr:view holders (S4).
+ */
+export const HR_PAYROLL_AUDIT_PREFIX = "hr.payroll_";
+export const ATTENDANCE_PAYROLL_AUDIT_PREFIX = "attendance.payroll_";
+export const HR_PAYROLL_AUDIT_ENTITIES: readonly string[] = ["PayrollMonthLock", "PayrollMonthSnapshot", "PayrollReport"];
+const HR_PAYROLL_REOPEN_KIND: HrChangeKind = "PAYROLL_REOPEN";
+
+/**
  * Plan 6 D5: the caller's own exits and retention cases, by id. The exit and retention rows name their subject only through
  * their entity id (the worker's hr.exit_completed and every hr.retention_* row carry no subjectUserId), so the Audit log page
  * loads these ids first (services/hr-export/subject-audit.ts#loadHrOwnAuditRefs: plain reads, never from input) and passes them
@@ -193,7 +207,9 @@ export function hrOwnSubjectRows(callerId: string, own?: HrOwnAuditRefs): Prisma
  * `hr.exit_*`, `hr.retention_*` or `hr.data_exported` action, no row written against an `HrDocument`, `HrDocumentType`, policy
  * library, checklist, `HrPreJoiner`, `HrProbationReview`, `HrExit` or `HrRetentionCase` entity, and no maker-checker row about a
  * DOCUMENT_PURGE (plan 3a Task 7) request or a request of a hidden kind (HR_SUBJECT_HIDDEN_KINDS: PROBATION_EXTEND,
- * PROBATION_TERMINATE, plan 5 D14; EXIT_INITIATE, NOTICE_WAIVE, LWD_CHANGE, FNF_SIGNOFF, RETENTION_ERASE, plan 6 D15). Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
+ * PROBATION_TERMINATE, plan 5 D14; EXIT_INITIATE, NOTICE_WAIVE, LWD_CHANGE, FNF_SIGNOFF, RETENTION_ERASE, plan 6 D15). Plan 7 D16 adds
+ * payroll: no `hr.payroll_*` or `attendance.payroll_*` action, no PayrollMonthLock / PayrollMonthSnapshot / PayrollReport row, and
+ * no row about a PAYROLL_REOPEN request. Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
  * still gets none of these rows from the chat, and reads them on the Audit log page instead. A fresh
  * object on every call.
  */
@@ -209,6 +225,8 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
         { action: { startsWith: HR_EXIT_AUDIT_PREFIX } },
         { action: { startsWith: HR_RETENTION_AUDIT_PREFIX } },
         { action: { startsWith: HR_EXPORT_AUDIT_ACTION } },
+        { action: { startsWith: HR_PAYROLL_AUDIT_PREFIX } },
+        { action: { startsWith: ATTENDANCE_PAYROLL_AUDIT_PREFIX } },
         {
           entity: {
             in: [
@@ -219,12 +237,14 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
               HR_PRE_JOINER_AUDIT_ENTITY,
               HR_PROBATION_AUDIT_ENTITY,
               HR_EXIT_AUDIT_ENTITY,
-              HR_RETENTION_AUDIT_ENTITY
+              HR_RETENTION_AUDIT_ENTITY,
+              ...HR_PAYROLL_AUDIT_ENTITIES
             ]
           }
         },
         documentPurgeChangeRows(),
-        ...hiddenKindChangeRows()
+        ...hiddenKindChangeRows(),
+        { entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: HR_PAYROLL_REOPEN_KIND } }
       ]
     }
   };

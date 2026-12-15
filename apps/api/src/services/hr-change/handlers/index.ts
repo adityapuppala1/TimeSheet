@@ -12,7 +12,8 @@
  *     also imports PROBATION_TERMINATE's services/hr-probation/probation-terminate.handler.ts; plan 5 D10), and
  *     RETENTION_ERASE (services/hr-retention/retention-erase.handler.ts). Both modules are Task 1 stubs that register
  *     nothing until Tasks 3 and 5 fill them.
- *   - later: PAYROLL_REOPEN in 7.
+ *   - phase 7: PAYROLL_REOPEN (services/hr-payroll/payroll-reopen.handler.ts), the first workspace-scope handler
+ *     (plan 7 D5). A Task 1 stub whose apply refuses until Task 3 fills it; no route creates one before then.
  * Tests register handlers themselves after resetHrChangeHandlersForTests(); the test-only handler
  * (tests/helpers/hr-test-handler.ts) must never be imported from here.
  */
@@ -21,3 +22,4 @@ import "../../hr-documents/document-purge.handler.js";
 import "../../hr-probation/probation-extend.handler.js";
 import "../../hr-offboarding/exit-handlers.js";
 import "../../hr-retention/retention-erase.handler.js";
+import "../../hr-payroll/payroll-reopen.handler.js";

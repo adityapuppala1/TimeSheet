@@ -36,13 +36,33 @@
  * actor (attendance.payroll_lock, emailed by default), and "last month is ready to review, N pending"
  * on the first working day (attendance.payroll_ready, email ON by default). Employees are NOT told when their
  * month is locked (not built). A failed notification never undoes a lock or an unlock.
+ *
+ * HRMS PLAN 7 (D4, D15, D17; the payroll module on). The two-person lock reuses this claim, settle and bind protocol
+ * through lockMonth's `request` option (hr-payroll/payroll-lock-flow.ts is its only caller, after its own S2 checker
+ * judgement, so the ADMIN role rule is not applied on that path):
+ *   - the claim is conditional on the lock REQUEST too (the requester and the review hash), so an approval can never
+ *     lock a month whose request was cancelled, sent back or re-sent meanwhile; a row at version 0 was never locked
+ *     (it carries only a first request) and the first lock claims version 1; after a re-open (which bumped the
+ *     version) the next lock claims that version, so the snapshots read 1, 2, 3...;
+ *   - after the settle the month is hashed (payrollRowsHash) and compared with the hash the checker approved: a
+ *     mismatch RELEASES the claim back to exactly the row it was (status, version, locker), marks the request stale
+ *     and refuses 409 PAYROLL_CHANGED_SINCE_REVIEW;
+ *   - the bind also clears the request columns and stores preparedById (the requester); the audit row is
+ *     hr.payroll_month_locked and the notices are hr-payroll/payroll-notices.ts's (D17), never tellAdmins.
+ *   - runPayrollReadyNotice goes to the hr:payroll holders (category hr.payroll_action, fixed-copy email) while the
+ *     module is on; payroll-notices.ts and the module read are imported lazily, so the module-off path loads and runs
+ *     exactly as before.
  */
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { zonedParts } from "../utils/recipient-time.js";
+import { errorCodeOf } from "../utils/error-code.js";
+import { runInBackground } from "../utils/run-in-background.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
+import { payrollRowsHash } from "./hr-payroll/payroll-diff.js";
 import { withTeamFilters, type TeamFilters } from "./attendance-team-filters.service.js";
 import { audit } from "./audit.service.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
@@ -194,11 +214,18 @@ async function lockedSnapshot(month: string) {
   return snap;
 }
 
-export async function payrollExport(month: string, opts: { now?: Date; filters?: TeamFilters | null; employee?: string } = {}): Promise<PayrollExport> {
+/** HRMS plan 7 D8, D9: how the month is computed (payroll-options.ts); both false, or absent, is the build as before. */
+type ComputeFlags = { leavers?: boolean; hrColumns?: boolean };
+
+export async function payrollExport(
+  month: string,
+  opts: { now?: Date; filters?: TeamFilters | null; employee?: string } & ComputeFlags = {}
+): Promise<PayrollExport> {
   monthRange(month);
   const snap = await lockedSnapshot(month);
   if (!snap) {
-    const { report, register } = await computePayrollMonth(month, opts);
+    const { leavers, hrColumns, ...base } = opts;
+    const { report, register } = await computePayrollMonth(month, { ...base, ...computeFlagsOf({ leavers, hrColumns }) });
     return { report, register, lock: null, summaryCsv: payrollSummaryCsv(report), registerCsv: payrollRegisterCsv(register, report) };
   }
   const stored = JSON.parse(snap.report) as StoredSnapshot;
@@ -239,15 +266,122 @@ async function assertLockFeature(): Promise<void> {
   }
 }
 
+/**
+ * Plan 7 D2 (runtime rule): while the HRMS payroll module is on the month lock is REQUIRED, whatever the stored
+ * GlobalAttendanceSettings.payrollLockEnabled says (a tenant whose module was on before the settings save that turns the
+ * flag on, or one re-upgraded, may still hold false). The one rule is payroll-month-guard.service.ts#isPayrollLockOn
+ * (the stored flag OR the stored payroll switch); this name is kept for the HRMS callers.
+ */
+export async function isPayrollLockRequired(): Promise<boolean> {
+  return isPayrollLockOn();
+}
+
+/**
+ * Plan 7 D2 (self-heal): the STORED flag on, when it is still off. Called with the module on (payrollModeOf, the daily
+ * hr-payroll worker, the lock flow), so the stored value catches up with the rule. Never turns it off. Audited
+ * hr.payroll_lock_enforced { payrollLockEnabled: { from, to } } (actor undefined for a system run). True when it changed.
+ */
+export async function healPayrollLockFlag(actorId?: string): Promise<boolean> {
+  if ((await getAttendanceSettings())?.payrollLockEnabled) return false;
+  await prisma.globalAttendanceSettings.upsert({ where: { id: "global" }, update: { payrollLockEnabled: true }, create: { id: "global", payrollLockEnabled: true } });
+  await audit(actorId, "hr.payroll_lock_enforced", "GlobalAttendanceSettings", "global", { payrollLockEnabled: { from: false, to: true } });
+  return true;
+}
+
+/**
+ * Plan 7 D2, D4: the HRMS lock flow's switch check. The caller has already gated the module (so the lock is required);
+ * attendance or leave must be on, and when the stored flag is still off it is turned on here, before anything is sent or
+ * claimed (the guards already honour the module through isPayrollLockOn; this keeps the stored value in step). Never turns the flag off. Audited hr.payroll_lock_enforced { payrollLockEnabled: { from, to } }.
+ */
+export async function assertLockRequiredForHrms(actorId: string): Promise<void> {
+  if (!(await attendanceOrLeaveOn())) throw new AppError(403, "Attendance & Leave is off for this workspace.");
+  await healPayrollLockFlag(actorId);
+}
+
 const alreadyLocked = (month: string) => new AppError(409, `${payrollMonthLabel(month)} is already locked.`, { code: "PAYROLL_MONTH_ALREADY_LOCKED" });
 
+/** Plan 7 D4: the lock request an approval claims against (the requester and the hash the checker approved). */
+export interface LockRequestClaim {
+  requestedById: string;
+  reviewHash: string;
+  /** The checker lacks hr:payroll (an approver-only checker, D13): a pending-items refusal carries counts only. */
+  pendingCountsOnly?: boolean;
+}
+
+/** Plan 7 D4: the request columns, cleared when the month locks, is sent back or the request is cancelled. */
+export const CLEARED_LOCK_REQUEST = {
+  lockRequestedById: null,
+  lockRequestedAt: null,
+  lockReviewHash: null,
+  lockForce: false,
+  lockNote: null,
+  lockReviewStaleAt: null
+} as const satisfies Prisma.PayrollMonthLockUpdateManyMutationInput;
+
+/** Plan 7 D4: the last send-back, cleared when a month locks or is sent again. */
+export const CLEARED_SENT_BACK = {
+  lockSentBackAt: null,
+  lockSentBackById: null,
+  lockSentBackReason: null
+} as const satisfies Prisma.PayrollMonthLockUpdateManyMutationInput;
+
+/** A LOCKED row with no snapshot, claimed longer ago than STALE_CLAIM_MS: a claim a crash left behind. Pure. */
+export function isStaleClaim(row: { status: string; snapshotId: string | null; lockedAt: Date | null }, now: Date): boolean {
+  return row.status === "LOCKED" && !row.snapshotId && Boolean(row.lockedAt) && now.getTime() - (row.lockedAt as Date).getTime() > STALE_CLAIM_MS;
+}
+
+const lockRequestChanged = () =>
+  new AppError(409, "The request changed. Refresh and check it again.", { code: "PAYROLL_LOCK_REQUEST_CHANGED" });
+
+/** A claim: the version it took, and what releasing it writes back (null: the legacy release, status only). */
+interface Claim {
+  version: number;
+  wasNew: boolean;
+  restore: Prisma.PayrollMonthLockUpdateManyMutationInput | null;
+}
+
+/**
+ * Plan 7 D4: the claim of an APPROVED lock request. Conditional on the request as the checker approved it (requester and
+ * review hash), so a cancel, a send-back or a re-send that landed first leaves nothing to claim (409). Version: never
+ * below 1 (a version-0 row was never locked), never below a stored snapshot + 1, and otherwise the row's own version (a
+ * re-open already bumped it). A stale crashed claim of the same request is taken over as before (version + 1).
+ */
+async function claimRequested(month: string, actor: Actor, now: Date, request: LockRequestClaim): Promise<Claim> {
+  const existing = await prisma.payrollMonthLock.findUnique({ where: { month } });
+  if (!existing) throw lockRequestChanged();
+  const ofRequest = { lockRequestedById: request.requestedById, lockReviewHash: request.reviewHash };
+  if (existing.status === "LOCKED") {
+    if (!isStaleClaim(existing, now)) throw alreadyLocked(month);
+    const next = existing.version + 1;
+    const { count } = await prisma.payrollMonthLock.updateMany({
+      where: { month, status: "LOCKED", version: existing.version, snapshotId: null, ...ofRequest },
+      data: { version: next, lockedById: actor.id, lockedAt: now }
+    });
+    if (count !== 1) throw alreadyLocked(month);
+    return { version: next, wasNew: false, restore: null };
+  }
+  const newest = await prisma.payrollMonthSnapshot.findFirst({ where: { month }, orderBy: { version: "desc" }, select: { version: true } });
+  const next = Math.max(1, existing.version, (newest?.version ?? 0) + 1);
+  const { count } = await prisma.payrollMonthLock.updateMany({
+    where: { month, status: "UNLOCKED", version: existing.version, ...ofRequest },
+    data: { status: "LOCKED", version: next, lockedById: actor.id, lockedAt: now, snapshotId: null }
+  });
+  if (count !== 1) {
+    const now2 = await prisma.payrollMonthLock.findUnique({ where: { month }, select: { status: true } });
+    throw now2?.status === "LOCKED" ? alreadyLocked(month) : lockRequestChanged();
+  }
+  // A release puts the row back exactly as it was, so the request can still be approved (or re-sent).
+  return { version: next, wasNew: false, restore: { status: "UNLOCKED", version: existing.version, lockedById: existing.lockedById, lockedAt: existing.lockedAt } };
+}
+
 /** Of two admins locking at once, exactly one gets the claim; the other gets 409. Returns the claimed version. */
-async function claimLock(month: string, actor: Actor, now: Date): Promise<{ version: number; wasNew: boolean }> {
+async function claimLock(month: string, actor: Actor, now: Date, request?: LockRequestClaim): Promise<Claim> {
+  if (request) return claimRequested(month, actor, now, request);
   const existing = await prisma.payrollMonthLock.findUnique({ where: { month } });
   if (!existing) {
     try {
       await prisma.payrollMonthLock.create({ data: { month, status: "LOCKED", version: 1, lockedById: actor.id, lockedAt: now } });
-      return { version: 1, wasNew: true };
+      return { version: 1, wasNew: true, restore: null };
     } catch (error) {
       if (isUnique(error)) throw alreadyLocked(month);
       throw error;
@@ -262,19 +396,20 @@ async function claimLock(month: string, actor: Actor, now: Date): Promise<{ vers
       data: { version: next, lockedById: actor.id, lockedAt: now }
     });
     if (count !== 1) throw alreadyLocked(month);
-    return { version: next, wasNew: false };
+    return { version: next, wasNew: false, restore: null };
   }
   const { count } = await prisma.payrollMonthLock.updateMany({
     where: { month, status: "UNLOCKED", version: existing.version },
     data: { status: "LOCKED", version: next, lockedById: actor.id, lockedAt: now, snapshotId: null }
   });
   if (count !== 1) throw alreadyLocked(month);
-  return { version: next, wasNew: false };
+  return { version: next, wasNew: false, restore: null };
 }
 
-/** Undo a claim whose snapshot was never stored, so the month is open again. */
-async function releaseClaim(month: string, version: number): Promise<void> {
-  await prisma.payrollMonthLock.updateMany({ where: { month, version, status: "LOCKED", snapshotId: null }, data: { status: "UNLOCKED" } });
+/** Undo a claim whose snapshot was never stored, so the month is open again (plan 7 D4: an approval's claim is put
+ *  back exactly as the row was, `restore`). */
+async function releaseClaim(month: string, version: number, restore: Prisma.PayrollMonthLockUpdateManyMutationInput | null = null): Promise<void> {
+  await prisma.payrollMonthLock.updateMany({ where: { month, version, status: "LOCKED", snapshotId: null }, data: restore ?? { status: "UNLOCKED" } });
 }
 
 export interface LockResult {
@@ -284,24 +419,37 @@ export interface LockResult {
   forced: boolean;
 }
 
-function pendingRefusal(month: string, pending: PayrollReport["pending"]): AppError {
+/** `countsOnly`: the items (names and days) left out, for a caller who may not see the month's rows (D13). */
+export function pendingRefusal(month: string, pending: PayrollReport["pending"], countsOnly = false): AppError {
+  const counts = { leave: pending.leave, corrections: pending.corrections, lateMarks: pending.lateMarks, openPunches: pending.openPunches, total: pending.total };
   return new AppError(
     409,
     `${payrollMonthLabel(month)} has ${pending.total} pending item(s). Clear them, or lock anyway.`,
-    { code: "PAYROLL_PENDING_ITEMS", details: { pending: { leave: pending.leave, corrections: pending.corrections, lateMarks: pending.lateMarks, openPunches: pending.openPunches, total: pending.total }, items: pending.items } }
+    { code: "PAYROLL_PENDING_ITEMS", details: countsOnly ? { pending: counts } : { pending: counts, items: pending.items } }
   );
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Only the two compute flags, and only when true: a false or absent flag is not passed at all, so the module-off
+ *  computation is called exactly as before. */
+function computeFlagsOf(opts: ComputeFlags): ComputeFlags {
+  return { ...(opts.leavers === true ? { leavers: true } : {}), ...(opts.hrColumns === true ? { hrColumns: true } : {}) };
+}
 
 /**
  * The month as it stands once writes that passed their guard before the claim have committed: computed
  * until two passes, `settleMs` apart, are identical. Called only with the claim in place, so no new
  * write can start; only one already past its guard can still land.
  */
-async function settledMonth(month: string, now: Date, settleMs: number): Promise<{ report: PayrollReport; register: PayrollRegister; reportJson: string }> {
+async function settledMonth(
+  month: string,
+  now: Date,
+  settleMs: number,
+  flags: ComputeFlags = {}
+): Promise<{ report: PayrollReport; register: PayrollRegister; reportJson: string }> {
   const pass = async () => {
-    const { report, register } = await computePayrollMonth(month, { now });
+    const { report, register } = await computePayrollMonth(month, { now, ...computeFlagsOf(flags) });
     return { report, register, reportJson: JSON.stringify({ report, register } satisfies StoredSnapshot) };
   };
   let previous = await pass();
@@ -314,49 +462,142 @@ async function settledMonth(month: string, now: Date, settleMs: number): Promise
   throw new AppError(409, `${payrollMonthLabel(month)} kept changing while it was being locked. Try again in a moment.`, { code: "PAYROLL_LOCK_CHANGED" });
 }
 
+const CHANGED_SINCE_REVIEW = "PAYROLL_CHANGED_SINCE_REVIEW";
+const changedSinceReview = () =>
+  new AppError(409, "The figures changed after this was sent for approval. Ask for it to be sent again.", { code: CHANGED_SINCE_REVIEW });
+
+/** Plan 7 D4: the request whose figures moved is marked stale ("Send again" clears it). Conditional on the request as
+ *  approved, so a re-send that landed meanwhile is never marked. Never throws (logged by code): the 409 stands anyway. */
+async function markRequestStale(month: string, request: LockRequestClaim, now: Date): Promise<void> {
+  try {
+    await prisma.payrollMonthLock.updateMany({
+      where: { month, status: "UNLOCKED", lockRequestedById: request.requestedById, lockReviewHash: request.reviewHash },
+      data: { lockReviewStaleAt: now }
+    });
+  } catch (error) {
+    console.error(`[payroll-lock] marking ${month} stale failed: ${errorCodeOf(error)}`);
+  }
+}
+
+async function assertMayLock(actor: Actor, month: string, request: LockRequestClaim | null, now: Date): Promise<void> {
+  if (!request) assertPayrollRole(actor);
+  monthRange(month);
+  if (request) await assertLockRequiredForHrms(actor.id);
+  else await assertLockFeature();
+  if (!monthIsOver(month, now)) throw new AppError(422, `${payrollMonthLabel(month)} is not over in every timezone yet, so it cannot be locked.`, { code: "PAYROLL_MONTH_NOT_OVER" });
+}
+
+interface SnapshotContent {
+  reportJson: string;
+  summaryCsv: string;
+  registerCsv: string;
+  contentHash: string;
+  rows: number;
+  pending: number;
+}
+
+/** The snapshot insert and the conditional bind, in one transaction. The HRMS path also clears the request. */
+async function bindSnapshot(
+  month: string,
+  version: number,
+  c: SnapshotContent,
+  who: { force: boolean; actorId: string; preparedById: string | null; now: Date }
+): Promise<{ id: string; contentHash: string; pendingItems: number }> {
+  return prisma.$transaction(async (tx) => {
+    const snap = await tx.payrollMonthSnapshot.create({
+      data: {
+        month,
+        version,
+        report: c.reportJson,
+        summaryCsv: c.summaryCsv,
+        registerCsv: c.registerCsv,
+        contentHash: c.contentHash,
+        rowCount: c.rows,
+        pendingItems: c.pending,
+        forced: who.force && c.pending > 0,
+        lockedById: who.actorId,
+        lockedAt: who.now,
+        ...(who.preparedById ? { preparedById: who.preparedById } : {})
+      }
+    });
+    const bound = await tx.payrollMonthLock.updateMany({
+      where: { month, version, status: "LOCKED", snapshotId: null },
+      data: { snapshotId: snap.id, ...(who.preparedById ? { ...CLEARED_LOCK_REQUEST, ...CLEARED_SENT_BACK } : {}) }
+    });
+    if (bound.count !== 1) throw new AppError(409, "The month changed while it was being locked. Refresh and try again.", { code: "PAYROLL_LOCK_CHANGED" });
+    return { id: snap.id, contentHash: c.contentHash, pendingItems: c.pending };
+  });
+}
+
+/** Plan 7 D16, D17: ids, versions and hashes only; the outcome notices after the commit, in the background. */
+async function announceHrmsLock(
+  actorId: string,
+  month: string,
+  version: number,
+  stored: { id: string; contentHash: string },
+  preparedById: string,
+  forced: boolean
+): Promise<void> {
+  await audit(actorId, "hr.payroll_month_locked", "PayrollMonthLock", month, { month, version, snapshotId: stored.id, contentHash: stored.contentHash, preparedById, forced });
+  runInBackground(
+    import("./hr-payroll/payroll-notices.js").then((n) => n.noticeLockOutcome(month, "locked", actorId, preparedById)),
+    "hr-payroll-locked-notice"
+  );
+}
+
+/**
+ * Locks a month. `request` (plan 7 D4) is the two-person path: an APPROVED lock request, passed only by
+ * hr-payroll/payroll-lock-flow.ts after its S2 checker judgement (the checker is an hr:approve holder, not an ADMIN, so
+ * the ADMIN role rule is not applied there). It claims only the row carrying that request, refuses when the settled
+ * month no longer hashes to `request.reviewHash` (the claim is released back as it was and the request marked stale),
+ * stores the requester as preparedById, clears the request in the bind, and audits and notifies the HRMS way.
+ */
 export async function lockMonth(
   actor: Actor,
   month: string,
-  opts: { force?: boolean; settleMs?: number } = {},
+  opts: { force?: boolean; settleMs?: number; request?: LockRequestClaim } & ComputeFlags = {},
   now: Date = new Date()
 ): Promise<LockResult> {
-  assertPayrollRole(actor);
-  monthRange(month);
-  await assertLockFeature();
-  if (!monthIsOver(month, now)) throw new AppError(422, `${payrollMonthLabel(month)} is not over in every timezone yet, so it cannot be locked.`, { code: "PAYROLL_MONTH_NOT_OVER" });
+  const request = opts.request ?? null;
+  await assertMayLock(actor, month, request, now);
   const force = opts.force === true;
   // A cheap refusal before anything is claimed: the admin sees what is waiting.
   if (!force) {
-    const pre = await computePayrollMonth(month, { now });
-    if (pre.report.pending.total > 0) throw pendingRefusal(month, pre.report.pending);
+    const pre = await computePayrollMonth(month, { now, ...computeFlagsOf(opts) });
+    if (pre.report.pending.total > 0) throw pendingRefusal(month, pre.report.pending, request?.pendingCountsOnly === true);
   }
 
-  const { version } = await claimLock(month, actor, now);
+  const { version, restore } = await claimLock(month, actor, now, request ?? undefined);
   let stored: { id: string; contentHash: string; pendingItems: number };
   try {
     // The claim is in place: every guard refuses changes from here. What is still in flight settles
     // before the month is taken as locked (see IN-FLIGHT WRITES in the header).
-    const { report, register, reportJson } = await settledMonth(month, now, opts.settleMs ?? SETTLE_MS);
-    if (!force && report.pending.total > 0) throw pendingRefusal(month, report.pending);
+    const { report, register, reportJson } = await settledMonth(month, now, opts.settleMs ?? SETTLE_MS, opts);
+    // Plan 7 D4: the checker approved these exact figures; anything else is refused, never locked.
+    if (request && payrollRowsHash(report, register) !== request.reviewHash) throw changedSinceReview();
+    if (!force && report.pending.total > 0) throw pendingRefusal(month, report.pending, request?.pendingCountsOnly === true);
     const actorName = actor.name?.trim() || (await namesOf([actor.id])).get(actor.id) || "An administrator";
     const stamp: LockStamp = { version, lockedByName: actorName, lockedAt: now.toISOString() };
     const summaryCsv = payrollSummaryCsv(report, stamp);
     const registerCsv = payrollRegisterCsv(register, report, stamp);
     const contentHash = snapshotHash(reportJson, summaryCsv, registerCsv);
-    stored = await prisma.$transaction(async (tx) => {
-      const snap = await tx.payrollMonthSnapshot.create({
-        data: { month, version, report: reportJson, summaryCsv, registerCsv, contentHash, rowCount: report.rows.length, pendingItems: report.pending.total, forced: force && report.pending.total > 0, lockedById: actor.id, lockedAt: now }
-      });
-      const bound = await tx.payrollMonthLock.updateMany({ where: { month, version, status: "LOCKED", snapshotId: null }, data: { snapshotId: snap.id } });
-      if (bound.count !== 1) throw new AppError(409, "The month changed while it was being locked. Refresh and try again.", { code: "PAYROLL_LOCK_CHANGED" });
-      return { id: snap.id, contentHash, pendingItems: report.pending.total };
+    stored = await bindSnapshot(month, version, { reportJson, summaryCsv, registerCsv, contentHash, rows: report.rows.length, pending: report.pending.total }, {
+      force,
+      actorId: actor.id,
+      preparedById: request?.requestedById ?? null,
+      now
     });
   } catch (error) {
-    await releaseClaim(month, version).catch((e) => console.error("[payroll-lock] release failed:", (e as Error).message));
+    await releaseClaim(month, version, restore).catch((e) => console.error("[payroll-lock] release failed:", errorCodeOf(e)));
+    if (request && (error as { code?: string } | null)?.code === CHANGED_SINCE_REVIEW) await markRequestStale(month, request, now);
     throw error;
   }
 
   const forced = force && stored.pendingItems > 0;
+  if (request) {
+    await announceHrmsLock(actor.id, month, version, stored, request.requestedById, forced);
+    return { state: await getLockState(month, now), contentHash: stored.contentHash, version, forced };
+  }
   await audit(actor.id, "attendance.payroll_month_locked", "PayrollMonthLock", month, {
     month,
     version,
@@ -491,50 +732,82 @@ async function claimReady(userId: string, period: string): Promise<boolean> {
  */
 export async function runPayrollReadyNotice(now: Date = new Date()): Promise<number> {
   const settings = await getAttendanceSettings();
-  if (!settings?.payrollLockEnabled || !(await attendanceOrLeaveOn())) return 0;
-  const admins = await payrollAdmins();
+  // Plan 7 D17: with the payroll module on, the lock is required and the payroll team (hr:payroll holders) hears it,
+  // never ADMIN.
+  const hrms = await hrPayrollModuleOn();
+  if (!(await isPayrollLockOn(settings)) || !(await attendanceOrLeaveOn())) return 0;
+  const notices = hrms ? await import("./hr-payroll/payroll-notices.js") : null;
+  const admins = notices ? await notices.payrollTeam() : await payrollAdmins();
   if (admins.length === 0) return 0;
   const planning = await getPlanningSettings();
   const defaultCal = await prisma.holidayCalendar.findFirst({ where: { isDefault: true }, select: { id: true } });
   const pendingFor = new Map<string, Promise<PayrollReport["pending"] | null>>();
   let sent = 0;
   for (const a of admins) {
-    const parts = zonedParts(now, a.timezone, serverTimezone);
-    if (parts.hour < READY_FROM_HOUR) continue;
-    const thisMonth = parts.dateKey.slice(0, 7);
-    const holidays = defaultCal
-      ? new Set((await prisma.holiday.findMany({ where: { calendarId: defaultCal.id, isOptional: false, date: { gte: new Date(`${thisMonth}-01T00:00:00Z`), lte: new Date(`${thisMonth}-15T00:00:00Z`) } }, select: { date: true } })).map((h) => h.date.toISOString().slice(0, 10)))
-      : new Set<string>();
-    if (parts.dateKey < firstWorkingDay(thisMonth, planning.workingDays, (d) => holidays.has(d))) continue;
-    const month = previousMonthOf(thisMonth);
+    const month = await readyMonthFor(a.timezone, now, planning.workingDays, defaultCal?.id ?? null);
+    if (!month) continue;
     if (!pendingFor.has(month)) pendingFor.set(month, readyPending(month, now));
     const pending = await pendingFor.get(month);
     if (!pending || !(await claimReady(a.id, month))) continue;
-    const label = payrollMonthLabel(month);
     const text = pendingText(pending);
-    const title = `${label} is ready for payroll review`;
-    const name = a.name ?? "";
-    try {
-      await dispatchNotification({
-        userId: a.id,
-        category: "attendance.payroll_ready",
-        title,
-        body: text,
-        link: LINK_PAYROLL,
-        metadata: { month, pending: pending.total },
-        email: {
-          templateKey: "attendance.payroll_ready",
-          vars: { name, month: label, pendingCount: pending.total, pendingText: text },
-          fallback: { subject: title, html: templates.payrollReady({ name, month: label, pendingText: text }) },
-          text: `${title}\n\n${text}\n\n{{appUrl}}${LINK_PAYROLL}\n`
-        }
-      });
-      sent += 1;
-    } catch (error) {
-      console.error("[payroll-ready] notice failed:", (error as Error).message);
-    }
+    const ok = notices ? await notices.noticeMonthReady(a, month, text) : await legacyReadyNotice(a, month, pending.total, text);
+    if (ok) sent += 1;
   }
   return sent;
+}
+
+/** The month to review for a person, once it is past READY_FROM_HOUR of this month's first working day in their zone. */
+async function readyMonthFor(timezone: string | null, now: Date, workingDays: readonly number[], calendarId: string | null): Promise<string | null> {
+  const parts = zonedParts(now, timezone, serverTimezone);
+  if (parts.hour < READY_FROM_HOUR) return null;
+  const thisMonth = parts.dateKey.slice(0, 7);
+  const holidays = calendarId
+    ? new Set((await prisma.holiday.findMany({ where: { calendarId, isOptional: false, date: { gte: new Date(`${thisMonth}-01T00:00:00Z`), lte: new Date(`${thisMonth}-15T00:00:00Z`) } }, select: { date: true } })).map((h) => h.date.toISOString().slice(0, 10)))
+    : new Set<string>();
+  if (parts.dateKey < firstWorkingDay(thisMonth, workingDays, (d) => holidays.has(d))) return null;
+  return previousMonthOf(thisMonth);
+}
+
+/** The ready notice as it was before the payroll module (ADMIN and SUPER_ADMIN). True when it went out. */
+async function legacyReadyNotice(a: { id: string; name: string | null }, month: string, pendingTotal: number, text: string): Promise<boolean> {
+  const label = payrollMonthLabel(month);
+  const title = `${label} is ready for payroll review`;
+  const name = a.name ?? "";
+  try {
+    await dispatchNotification({
+      userId: a.id,
+      category: "attendance.payroll_ready",
+      title,
+      body: text,
+      link: LINK_PAYROLL,
+      metadata: { month, pending: pendingTotal },
+      email: {
+        templateKey: "attendance.payroll_ready",
+        vars: { name, month: label, pendingCount: pendingTotal, pendingText: text },
+        fallback: { subject: title, html: templates.payrollReady({ name, month: label, pendingText: text }) },
+        text: `${title}\n\n${text}\n\n{{appUrl}}${LINK_PAYROLL}\n`
+      }
+    });
+    return true;
+  } catch (error) {
+    console.error("[payroll-ready] notice failed:", (error as Error).message);
+    return false;
+  }
+}
+
+/**
+ * Plan 7 D17: is the HRMS payroll module on? A control-plane read, made once per run, never inside a transaction. A
+ * failed read (logged by code) answers false: the notice then goes to the audience it always had, as before the module
+ * existed. It is a pending-items reminder, never a figure.
+ */
+async function hrPayrollModuleOn(): Promise<boolean> {
+  try {
+    const { isHrmsModuleOn } = await import("./hrms-settings.service.js");
+    return await isHrmsModuleOn("payroll");
+  } catch (error) {
+    console.error(`[payroll-ready] payroll module read failed: ${errorCodeOf(error)}`);
+    return false;
+  }
 }
 
 /** Pending counts for the notice, or null when the month is already locked (nothing to review). */

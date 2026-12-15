@@ -230,7 +230,7 @@ describe("re-dating (D8, Review Focus 1)", () => {
   it("only OPEN runs of a live kind move: a DONE, a cancelled and a not-yet-live kind's run keep their dates", async () => {
     const done = addRun(world, { subjectUserId: "asha", anchorDate: "2026-12-05", status: "DONE", tasks: [{ offsetDays: 0, dueDate: "2026-12-05", status: "DONE" }] });
     const cancelled = addRun(world, { subjectUserId: "asha", anchorDate: "2026-12-05", status: "CANCELLED", tasks: [{ offsetDays: 0, dueDate: "2026-12-05" }] });
-    const exit = addRun(world, { subjectUserId: "asha", kind: "PAYROLL", anchorDate: "2026-12-05", tasks: [{ offsetDays: 0, dueDate: "2026-12-05" }] });
+    const exit = addRun(world, { subjectUserId: "asha", kind: "RETIRED", anchorDate: "2026-12-05", tasks: [{ offsetDays: 0, dueDate: "2026-12-05" }] });
     user("asha").joinDate = day("2026-12-19");
     const before = snapshot();
 

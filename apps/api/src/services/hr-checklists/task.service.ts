@@ -46,13 +46,16 @@
  * (409 HR_PRE_JOINER_CLOSED, a plain read of the pre-joiner under the run lock). Reopening a task of its DONE run restores the pre-joiner open key, and the
  * post-commit resync is the pre-joiner sync (syncHrPreJoinerChecklistSafely). No action locks the pre-joiner
  * row: the D13 order (pre-joiner -> run) is never reversed.
+ *
+ * A MONTH'S RUN (plan 7 D12, a PAYROLL run): HR's power over it is hr:payroll, not hr:manage (hrChecklistRunPower), so an
+ * hr:manage holder without hr:payroll gets the not-found 404 unless the task is theirs. Reopening a task of its DONE run
+ * restores the month open key ("PAYROLL:month:<YYYY-MM>"); there is nothing to resync (its anchor is fixed).
  */
 import type { Prisma } from "@prisma/client";
 import {
   hrChecklistDoneSchema,
   hrChecklistNoteSchema,
   hrChecklistTaskEditSchema,
-  permissions,
   type HrChecklistKind as SharedHrChecklistKind,
   type HrChecklistRunStatus as SharedHrChecklistRunStatus,
   type HrChecklistTaskStatus as SharedHrChecklistTaskStatus,
@@ -73,7 +76,7 @@ import { noticeHrChecklistAssigned } from "./checklist-notices.js";
 import { HR_CHECKLIST_ACTIVE_HUMAN_WHERE, hrChecklistOffsetFor, hrChecklistRunComplete, isHrChecklistActiveHuman } from "./checklist-rules.js";
 import { HR_CHECKLIST_RUN_ENTITY, HR_CHECKLIST_TASK_ENTITY, hrChecklistOwnRun, hrChecklistRunClosed, hrChecklistTransaction } from "./run.service.js";
 import { syncHrChecklistSubjectSafely, syncHrPreJoinerChecklistSafely } from "./checklist-sync.js";
-import { HR_CHECKLIST_TASK_SELECT, hrChecklistTaskView, hrChecklistToday, loadHrChecklistLookups, type TaskRow } from "./run-views.js";
+import { HR_CHECKLIST_TASK_SELECT, hrChecklistRunPower, hrChecklistTaskView, hrChecklistToday, loadHrChecklistLookups, type TaskRow } from "./run-views.js";
 
 /** The audit entity of every hr.checklist_task_* row (entityId = the task id); defined in run.service.ts. */
 export { HR_CHECKLIST_TASK_ENTITY };
@@ -128,10 +131,11 @@ interface Who {
   assignee: boolean;
 }
 
-function whoOf(actor: HrActor, me: Me, assigneeId: string | null, subjectUserId: string | null): Who {
+function whoOf(actor: HrActor, me: Me, assigneeId: string | null, run: { subjectUserId: string | null; payrollMonth: string | null; kind: string }): Who {
+  const subjectUserId = run.subjectUserId;
   return {
-    // HR power needs BOTH keys, as start and cancel do: HR acts on a checklist it can read.
-    hrHolder: actor.permissions.includes(permissions.HR_MANAGE) && actor.permissions.includes(permissions.HR_VIEW),
+    // HR power needs BOTH keys, as start and cancel do: HR acts on a checklist it can read. A month's run (plan 7 D12): hr:payroll.
+    hrHolder: hrChecklistRunPower(actor, run),
     ownRun: subjectUserId !== null && sameUserId(me.id, subjectUserId),
     assignee: me.active && assigneeId !== null && sameUserId(me.id, assigneeId)
   };
@@ -165,14 +169,17 @@ interface LockedRun {
   subjectUserId: string | null;
   /** 4b D10: set on a pre-joiner's run (subjectUserId null). */
   preJoinerId: string | null;
+  /** Plan 7 D12: set on a payroll month's run (subjectUserId and preJoinerId null). */
+  payrollMonth: string | null;
   anchorDate: Date;
 }
 
 /** The run's subject as the reopen and the resync need it: a user, a pre-joiner (4b D10), or none. Never throws (an action on a
  *  malformed row must still answer); a row with both is read as the user's, as the 4a paths read it. */
-function subjectOfRun(run: { subjectUserId: string | null; preJoinerId: string | null }): HrChecklistSubject | null {
+function subjectOfRun(run: { subjectUserId: string | null; preJoinerId: string | null; payrollMonth: string | null }): HrChecklistSubject | null {
   if (run.subjectUserId !== null) return { kind: "user", id: run.subjectUserId };
-  return run.preJoinerId === null ? null : { kind: "preJoiner", id: run.preJoinerId };
+  if (run.preJoinerId !== null) return { kind: "preJoiner", id: run.preJoinerId };
+  return run.payrollMonth === null ? null : { kind: "month", id: run.payrollMonth };
 }
 
 interface Locked {
@@ -203,12 +210,12 @@ type Step = (locked: Locked) => Promise<StepResult>;
 async function withRunLock(actor: HrActor, taskId: string, need: (status: SharedHrChecklistTaskStatus) => Need, step: Step): Promise<HrChecklistTaskResult> {
   if (!validId(taskId)) throw taskNotFound();
   const found = await prisma.hrChecklistTask.findUnique({ where: { id: taskId }, select: { id: true, runId: true, assigneeId: true, status: true } });
-  const owner = found ? await prisma.hrChecklistRun.findUnique({ where: { id: found.runId }, select: { id: true, kind: true, subjectUserId: true } }) : null;
+  const owner = found ? await prisma.hrChecklistRun.findUnique({ where: { id: found.runId }, select: { id: true, kind: true, subjectUserId: true, payrollMonth: true } }) : null;
   const spec = owner ? hrChecklistKindSpec(owner.kind) : null;
   if (!found || !owner || !spec) throw taskNotFound();
   const me = await meOf(actor);
   const needBefore = need(found.status as SharedHrChecklistTaskStatus);
-  authorize(needBefore, whoOf(actor, me, found.assigneeId, owner.subjectUserId));
+  authorize(needBefore, whoOf(actor, me, found.assigneeId, owner));
   const status = await assertHrmsModuleEnabled(spec.module);
   const today = hrChecklistToday();
 
@@ -217,11 +224,11 @@ async function withRunLock(actor: HrActor, taskId: string, need: (status: Shared
     await tx.$queryRaw`SELECT id FROM \`HrChecklistRun\` WHERE id = ${owner.id} FOR UPDATE`;
     const run = await tx.hrChecklistRun.findUnique({
       where: { id: owner.id },
-      select: { id: true, kind: true, status: true, subjectUserId: true, preJoinerId: true, anchorDate: true }
+      select: { id: true, kind: true, status: true, subjectUserId: true, preJoinerId: true, payrollMonth: true, anchorDate: true }
     });
     const task = await tx.hrChecklistTask.findUnique({ where: { id: found.id }, select: HR_CHECKLIST_TASK_SELECT });
     if (!run || !task || task.runId !== run.id) throw taskNotFound();
-    const who = whoOf(actor, me, task.assigneeId, run.subjectUserId);
+    const who = whoOf(actor, me, task.assigneeId, run);
     const needNow = need(task.status as SharedHrChecklistTaskStatus);
     // The task moved under us from a state its assignee may act on to one only HR may (a reopen after someone closed it):
     // they know the task, so the honest answer is that it changed, not that it is not there.
@@ -237,7 +244,7 @@ async function withRunLock(actor: HrActor, taskId: string, need: (status: Shared
       ...lookups,
       actor,
       today,
-      run: { status: result.runStatus, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId },
+      run: { status: result.runStatus, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId, payrollMonth: run.payrollMonth, kind: run.kind },
       moduleOn: true
     });
     return { view, runStatus: result.runStatus, notify: result.notify ?? null, resync: result.reopened === true ? subjectOfRun(run) : null };
@@ -327,7 +334,7 @@ async function requireDocumentVerified(l: Locked): Promise<void> {
     ...lookups,
     actor: l.actor,
     today: l.today,
-    run: { status: l.run.status, subjectUserId: l.run.subjectUserId, preJoinerId: l.run.preJoinerId },
+    run: { status: l.run.status, subjectUserId: l.run.subjectUserId, preJoinerId: l.run.preJoinerId, payrollMonth: l.run.payrollMonth, kind: l.run.kind },
     moduleOn: true
   });
   if (view.documentRequirement !== null && view.documentRequirement.state !== "verified") throw documentMissing();

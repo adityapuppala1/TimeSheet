@@ -13,6 +13,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addHrUser, emptyHrWorld, hrWorldClient, matchWhere, permissionsOf, seedHrRoles, type HrChangeWorld } from "../helpers/hr-change-world.js";
+import { buildMonth, payrollRow } from "../helpers/hr-payroll-lock-fixtures.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 vi.mock("../../src/services/hrms-settings.service.js", async () => {
@@ -305,6 +306,24 @@ async function seed(): Promise<void> {
     createdAt: day("2026-09-01")
   });
   world.hrRetentionCase.push({ id: CASE, subjectKind: "USER", subjectUserId: ASHA, status: "CLOSED" });
+  // Plan 7 D14: one locked payroll month with Asha's row, for the "Payroll days" section (hr-payroll-self.test.ts pins its figures).
+  world.payrollMonthSnapshot.push({
+    id: "snap-1",
+    month: "2026-11",
+    version: 1,
+    report: JSON.stringify(buildMonth("2026-11", [payrollRow(ASHA, "Asha Test", "E-100")])),
+    summaryCsv: "",
+    registerCsv: "",
+    contentHash: "0".repeat(64),
+    rowCount: 1,
+    lockedById: "hal",
+    lockedAt: day("2026-12-03"),
+    preparedById: null,
+    forced: false,
+    pendingItems: 0,
+    createdAt: day("2026-12-03")
+  });
+  world.payrollMonthLock.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1", lockedById: "hal", lockedAt: day("2026-12-03"), lockRequestedById: null });
   // The HR history: rows about Asha (before and after joining), rows D5 hides from her, and someone else's row.
   auditRow("hr.pre_joiner_created", "HrPreJoiner", PJ, { preJoinerId: PJ }, "hal");
   auditRow("hr.profile_updated", "User", ASHA, { fields: ["personalEmail"] }, ASHA);

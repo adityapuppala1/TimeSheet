@@ -26,6 +26,11 @@
  *     sees their own) and the decrypted interview (HR edition only) as fields of the exit section.
  *
  * HR_INVENTORY_NON_SUBJECT_MODELS: the HR models that hold no person's data (configuration and the policy library).
+ *
+ * NOT HR MODELS, AND NEVER ANONYMISED (plan 7 D14): the payroll snapshots (PayrollMonthSnapshot) and the month lock rows
+ * (PayrollMonthLock). They are wage records with their own legal retention: the anonymiser never touches them, and they
+ * are not in this table. A snapshot holds names, work emails, employee codes and day counts (no bank or PAN). Download
+ * my data carries a person's own rows from them (plan 7 D14, Task 5), read from the snapshots, not through this table.
  */
 
 export type HrEraseAction = "delete_row" | "null" | "crypto_shred" | "replace_text" | "remove_audit_keys" | "keep";
@@ -180,6 +185,8 @@ export const HR_SUBJECT_INVENTORY: readonly HrInventoryColumn[] = Object.freeze(
       kind: KEEP_BOTH,
       subjectUserId: KEEP_HIDDEN,
       preJoinerId: KEEP_HIDDEN,
+      // Plan 7 D12, D14: a payroll run's month (a month, not a person); a person's runs never carry one.
+      payrollMonth: KEEP_HIDDEN,
       anchorDate: KEEP_BOTH,
       status: KEEP_BOTH,
       openKey: KEEP_HIDDEN,

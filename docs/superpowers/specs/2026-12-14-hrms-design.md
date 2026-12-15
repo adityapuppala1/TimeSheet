@@ -451,5 +451,11 @@ Added to the build order:
   deactivated even with offboarding off. Residuals for phase 8: HrPersonExitLink searches only the first page of
   open exits (needs a per-person exit read); HR can still start an offboarding run or F&F sign-off on an erased
   person; the export limiter is per replica (in-memory); ADMIN gets 403 not 404 on HR exit/retention routes.
+- 7 (built 2026-12-16, plan 7): payroll hand-off only (no salary). Two-person month lock and PAYROLL_REOPEN (workspace-
+  scope maker-checker; a checker whose own figures changed since the lock is refused); locked snapshots are immutable
+  wage records kept, not anonymised; bank/PAN only in the permitted provider export, never in snapshots, logs, emails or
+  Ask AI; My payroll days shows the person's own locked figures; Download my data carries every snapshot version.
+- 8 (from plan 7): PRIVACY_AND_COMPLIANCE.md: payroll snapshots are kept as wage records (statutory retention, counsel
+  confirms the period); bank/PAN export rules; the provider export profiles are unverified starting points.
 - Every phase: no PII in logs, AI prompts, analytics or error messages; new personal fields go through the
   masking rules and the TENANT_CLIENT_OMIT list when sensitive.

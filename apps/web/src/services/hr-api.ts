@@ -27,6 +27,8 @@ import type {
   HrRetentionHoldReason,
   HrTeamExitItem
 } from "@timesheet/shared";
+import type { HrMyPayrollView, HrPayrollChangesView, HrPayrollLockRequestInput, HrPayrollMonthSummary, HrPayrollMonthView, HrPayrollProfile } from "@timesheet/shared";
+import type { PayrollReportDto } from "../lib/payroll";
 import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
@@ -458,4 +460,54 @@ export const hrExportApi = {
     const res = await api.get<Blob>(`/hr/exports/people/${encodeURIComponent(userId)}`, { params: { format }, responseType: "blob" }).catch(unwrapBlobError);
     saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? `hr-record.${format}`);
   }
+};
+
+// ---------------------------------------------------------------------------------------------
+// Phase 7: People > Payroll. The month's state, the two-person lock, the re-open request and the provider files.
+// A note or a reason is sent in the body only and never kept in a cache key. Files are fetch + blob (never a link).
+// ---------------------------------------------------------------------------------------------
+export const hrPayrollMonthsKey = ["hr", "payroll", "months"] as const;
+export const hrPayrollMonthKey = (month: string) => ["hr", "payroll", "month", month] as const;
+export const hrPayrollPreviewKey = (month: string) => ["hr", "payroll", "preview", month] as const;
+export const hrPayrollChangesKey = (month: string) => ["hr", "payroll", "changes", month] as const;
+
+const payrollBase = (month: string) => `/hr/payroll/${encodeURIComponent(month)}`;
+
+export interface HrPayrollFileOptions {
+  profile: HrPayrollProfile;
+  bank: boolean;
+  corrections: boolean;
+  version: number | null;
+}
+
+async function saveFile(url: string, params: Record<string, string> | undefined, fallbackName: string): Promise<void> {
+  const res = await api.get<Blob>(url, { params, responseType: "blob" }).catch(unwrapBlobError);
+  saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? fallbackName);
+}
+
+export const hrPayrollApi = {
+  months: async () => (await api.get<HrPayrollMonthSummary[]>("/hr/payroll/months")).data,
+  month: async (month: string) => (await api.get<HrPayrollMonthView>(payrollBase(month))).data,
+  /** The preview rows come from the existing, now HR-gated, JSON report. */
+  preview: async (month: string) => (await api.get<PayrollReportDto>("/leave/payroll", { params: { month } })).data,
+  requestLock: async (month: string, body: HrPayrollLockRequestInput) => (await api.post<HrPayrollMonthView>(`${payrollBase(month)}/lock-request`, body)).data,
+  resendLock: async (month: string) => (await api.post<HrPayrollMonthView>(`${payrollBase(month)}/lock-request/resend`, {})).data,
+  cancelLock: async (month: string) => (await api.delete<HrPayrollMonthView>(`${payrollBase(month)}/lock-request`)).data,
+  approveLock: async (month: string, body: { reviewHash: string }) => (await api.post<HrPayrollMonthView>(`${payrollBase(month)}/lock-approval`, body)).data,
+  sendBack: async (month: string, reason: string) => (await api.post<HrPayrollMonthView>(`${payrollBase(month)}/lock-sent-back`, { reason })).data,
+  requestReopen: async (month: string, body: { version: number; reason: string }) => (await api.post<HrChangeRequestView>(`${payrollBase(month)}/reopen-requests`, body)).data,
+  changes: async (month: string) => (await api.get<HrPayrollChangesView>(`${payrollBase(month)}/changes`)).data,
+  downloadExport: async (month: string, o: HrPayrollFileOptions): Promise<void> => {
+    const params: Record<string, string> = { profile: o.profile.toLowerCase(), bank: o.bank ? "1" : "0", corrections: o.corrections ? "1" : "0" };
+    if (o.version !== null) params.version = String(o.version);
+    await saveFile(`${payrollBase(month)}/export.csv`, params, `payroll-${month}.csv`);
+  },
+  downloadFnf: (month: string) => saveFile(`${payrollBase(month)}/fnf.csv`, undefined, `payroll-${month}-fnf.csv`),
+  downloadRegister: (month: string) => saveFile(`${payrollBase(month)}/register.csv`, undefined, `payroll-${month}-register.csv`)
+};
+
+/** D13: the caller's own locked months (never live, never bank or PAN). `{ enabled: false }` with payroll off. */
+export const hrMyPayrollKey = ["hr", "payroll", "mine"] as const;
+export const hrMyPayrollApi = {
+  mine: async () => (await api.get<HrMyPayrollView>("/hr/profile/me/payroll", { params: { months: 24 } })).data
 };

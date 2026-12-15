@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { HR_CHECKLIST_KIND_LABELS, HR_CHECKLIST_LIVE_KINDS, permissions, type HrChecklistTemplateView } from "@timesheet/shared";
-import { checklistKindOffBanner, checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
+import { checklistKindModule, checklistKindOffBanner, checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { hrChecklistTemplatesKey, hrChecklistsApi } from "../../services/hr-api";
@@ -67,7 +67,7 @@ export function HrChecklistTemplates() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      {HR_CHECKLIST_LIVE_KINDS.filter((k) => status?.entitled[k === "OFFBOARDING" ? "offboarding" : "onboarding"] && !kindOn(k)).map((k) => (
+      {HR_CHECKLIST_LIVE_KINDS.filter((k) => status?.entitled[checklistKindModule(k) ?? "onboarding"] && !kindOn(k)).map((k) => (
         <Alert key={k}>
           <AlertDescription>{checklistKindOffBanner(k)}</AlertDescription>
         </Alert>

@@ -55,7 +55,8 @@ import {
   ListChecks,
   UserPlus,
   DoorOpen,
-  Archive
+  Archive,
+  Banknote
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
@@ -128,7 +129,7 @@ export interface NavItem {
   celebrations?: boolean;
   /** People (HR): "enabled" = core entitled AND switched on; "entitled" = core in the plan (so HR
    *  settings can switch it on). Always combined with the item's hr:* permission. */
-  hrms?: "enabled" | "entitled" | "inbox" | "documents" | "onboarding" | "offboarding";
+  hrms?: "enabled" | "entitled" | "inbox" | "documents" | "onboarding" | "offboarding" | "payroll";
 }
 
 /** What /api/hr/status says about core. The default (both false) hides every People entry. */
@@ -143,6 +144,8 @@ export interface HrmsNavState {
   onboarding?: boolean;
   /** Offboarding (exits) is in the plan. The page stays reachable (read-only) when it is switched off. Default false. */
   offboarding?: boolean;
+  /** Payroll is in the plan. The page stays reachable (read-only) when it is switched off. Default false. */
+  payroll?: boolean;
 }
 
 /** Exported so the product tour builds its itinerary from the SAME list and the SAME visibility
@@ -220,6 +223,7 @@ export const nav: NavItem[] = [
   { to: "/app/people/document-types", label: "Document types", icon: FileCog, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
   { to: "/app/people/onboarding", label: "Onboarding", icon: UserPlus, permission: permissions.HR_VIEW, section: "People", hrms: "onboarding" },
   { to: "/app/people/exits", label: "Exits", icon: DoorOpen, permission: permissions.HR_VIEW, section: "People", hrms: "offboarding" },
+  { to: "/app/people/payroll", label: "Payroll", icon: Banknote, permission: permissions.HR_PAYROLL, section: "People", hrms: "payroll" },
   { to: "/app/people/checklists", label: "Checklists", icon: ListChecks, permission: permissions.HR_VIEW, section: "People", hrms: "onboarding" },
   { to: "/app/people/policies", label: "Policy library", icon: ScrollText, anyPermission: [permissions.HR_VIEW, permissions.HR_CONFIG], section: "People", hrms: "enabled" },
   { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "onboarding" },
@@ -264,6 +268,7 @@ function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
   if (item.hrms === "documents") return !(hrms.entitled && hrms.documents === true);
   if (item.hrms === "onboarding") return !(hrms.entitled && hrms.onboarding === true);
   if (item.hrms === "offboarding") return !(hrms.entitled && hrms.offboarding === true);
+  if (item.hrms === "payroll") return !(hrms.entitled && hrms.payroll === true);
   return false;
 }
 
@@ -293,7 +298,7 @@ export function isVisible(
 /** People (HR) core, from /api/hr/status (any signed-in user may read it; it carries booleans only). */
 function useHrmsNav(): HrmsNavState {
   const status = useHrmsStatus();
-  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false, offboarding: status?.entitled.offboarding ?? false };
+  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false, offboarding: status?.entitled.offboarding ?? false, payroll: status?.entitled.payroll ?? false };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */

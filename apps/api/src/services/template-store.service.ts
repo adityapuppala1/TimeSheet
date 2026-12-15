@@ -64,6 +64,9 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // HRMS 6 (D16): fixed copy; the exit and retention notices never hand them a name, a type, a date or a reason.
   "hr.exit": ["name", "subject", "message", "appUrl"],
   "hr.retention_due": ["name", "subject", "message", "appUrl"],
+  // HRMS 7 (D17): fixed copy; the payroll notices never hand them a figure, a name of someone in the month or a reason.
+  "hr.payroll": ["name", "subject", "message", "appUrl"],
+  "hr.payroll_action": ["name", "subject", "message", "appUrl"],
   "hr.change_requested": ["name", "subject", "message", "appUrl"],
   "hr.change_decided": ["name", "subject", "message", "appUrl"],
   // HRMS 3a (D16): fixed copy; the service never hands it a document type, a reason or a file name.
@@ -151,6 +154,10 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "hr.checklist_overdue": "HR checklists: a person or HR is told some checklist tasks are overdue. Never a person, a task or a count.",
   "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else HR: super admins, HR and HR admins).",
   "hr.exit": "Exit notices: a resignation to accept, an exit accepted, withdrawn or rescinded, a last working day changed, and a blocked deactivation. Never a name, a type, a date or a reason.",
+  "hr.payroll":
+    "Payroll outcomes: a month locked, a lock request sent back, or a month re-opened (to whoever asked and the payroll team). Never a figure, a name of someone in the month or a reason.",
+  "hr.payroll_action":
+    "Payroll requests: a month waiting for lock approval or a re-open waiting (to the HR approvers), and last month ready to export (to the payroll team). Never a figure, a name of someone in the month or a reason.",
   "hr.retention_due": "HR record retention: the weekly note to HR that some former employees' or candidates' records are due for review, with how many (plan 6 D10). Never a name, a date or a reason.",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
@@ -473,6 +480,14 @@ export function sampleVariables(key: string): Record<string, string> {
     "hr.retention_due": {
       name: "Aanya Sharma", subject: "Some HR records are due for review",
       message: "Open People > Retention to review them.", appUrl: "https://timesphere.local"
+    },
+    "hr.payroll": {
+      name: "Aanya Sharma", subject: "Payroll for November 2026 was locked",
+      message: "Open TimeSphere to see it.", appUrl: "https://timesphere.local"
+    },
+    "hr.payroll_action": {
+      name: "Aanya Sharma", subject: "Payroll for November 2026 is waiting for your approval",
+      message: "Open TimeSphere to check it.", appUrl: "https://timesphere.local"
     },
     "reminder.escalation.manager": {
       managerName: "Mira Kapoor", employeeName: "Aanya Sharma",
@@ -851,6 +866,15 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },
   "hr.retention_due": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // HRMS 7 (D17): fixed copy from the service, like hr.exit.
+  "hr.payroll": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.payroll_action": {
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },

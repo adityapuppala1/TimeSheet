@@ -62,7 +62,9 @@ import {
 import { adminCancelLeave } from "../services/admin-revoke.service.js";
 import { runLeaveAccrual } from "../workers/leave-accrual.worker.js";
 import { payrollCsv } from "../services/payroll-export.service.js";
-import { assertPayrollRole, getLockState, lockMonth, payrollExport, unlockMonth } from "../services/payroll-lock.service.js";
+import { getLockState, lockMonth, payrollExport, unlockMonth } from "../services/payroll-lock.service.js";
+import { assertLegacyLockAllowed, assertLegacyUnlockAllowed, assertPayrollAccess, payrollModeOf } from "../services/hr-payroll/payroll-access.js";
+import { payrollComputeOptions } from "../services/hr-payroll/payroll-options.js";
 import { parseTeamFilters } from "../services/attendance-team-filters.service.js";
 import { coverageForApplicant, coverageForRequests, teamCalendarCoverage } from "../services/leave-coverage.service.js";
 import { createDelegation, delegateCandidates, delegationBody, listDelegations, revokeDelegation } from "../services/approval-delegation.service.js";
@@ -518,15 +520,21 @@ function sendCsv(res: { setHeader: (k: string, v: string) => void; send: (b: str
 }
 
 /**
+ * Every /payroll* route (HRMS plan 7 D2): with the payroll module off, ADMIN and SUPER_ADMIN as before; with it on, the
+ * hr:payroll key (assertPayrollAccess), the month computed with leavers and the HR columns (payrollComputeOptions), and
+ * the direct lock and unlock refused (409): a lock needs a second person and a re-open is a request, in People > Payroll.
+ * The mode is read once per request, before anything else.
+ *
  * ADMIN and SUPER_ADMIN: the monthly per-person report. JSON (the preview, with the lock state),
  * `format=csv` (the original 7.0.0 columns, unchanged for anyone parsing them) or `format=summary`
  * (the payroll-ready summary with totals and Notes). A LOCKED month answers from its snapshot.
  * Every export is audited with its filters.
  */
 leaveRouter.get("/payroll", requireAuth, async (req, res) => {
-  assertPayrollRole(req.user!);
+  const mode = await payrollModeOf();
+  assertPayrollAccess(req.user!, mode);
   const { month, format, filters } = payrollQuery(req);
-  const out = await payrollExport(month, { filters });
+  const out = await payrollExport(month, { filters, ...payrollComputeOptions(mode) });
   await audit(req.user!.id, "attendance.payroll_exported", "PayrollReport", month, {
     month,
     rows: out.report.rows.length,
@@ -542,9 +550,10 @@ leaveRouter.get("/payroll", requireAuth, async (req, res) => {
 
 /** ADMIN and SUPER_ADMIN: the daily attendance register (muster roll) as CSV, one column per day. */
 leaveRouter.get("/payroll/register", requireAuth, async (req, res) => {
-  assertPayrollRole(req.user!);
+  const mode = await payrollModeOf();
+  assertPayrollAccess(req.user!, mode);
   const { month, filters } = payrollQuery(req);
-  const out = await payrollExport(month, { filters });
+  const out = await payrollExport(month, { filters, ...payrollComputeOptions(mode) });
   await audit(req.user!.id, "attendance.payroll_register_exported", "PayrollReport", month, {
     month,
     rows: out.register.rows.length,
@@ -558,7 +567,7 @@ leaveRouter.get("/payroll/register", requireAuth, async (req, res) => {
 
 /** The lock state of a month (who, when, the snapshot hash and the version history). */
 leaveRouter.get("/payroll/lock", requireAuth, async (req, res) => {
-  assertPayrollRole(req.user!);
+  assertPayrollAccess(req.user!, await payrollModeOf());
   const month = typeof req.query.month === "string" ? req.query.month : "";
   res.json(await getLockState(month));
 });
@@ -568,14 +577,18 @@ const payrollUnlockBody = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0
 
 /** Lock a reviewed month. 409 PAYROLL_PENDING_ITEMS lists what is waiting unless `force` ("lock anyway"). */
 leaveRouter.post("/payroll/lock", requireAuth, validate(z.object({ body: payrollLockBody })), async (req, res) => {
-  assertPayrollRole(req.user!);
+  const mode = await payrollModeOf();
+  assertPayrollAccess(req.user!, mode);
+  assertLegacyLockAllowed(mode);
   const body = payrollLockBody.parse(req.body);
-  res.json(await lockMonth(actorOf(req), body.month, { force: body.force }));
+  res.json(await lockMonth(actorOf(req), body.month, { force: body.force, ...payrollComputeOptions(mode) }));
 });
 
 /** Unlock a month: a reason (5-500 characters) is required and audited; the old snapshot is kept. */
 leaveRouter.post("/payroll/unlock", requireAuth, validate(z.object({ body: payrollUnlockBody })), async (req, res) => {
-  assertPayrollRole(req.user!);
+  const mode = await payrollModeOf();
+  assertPayrollAccess(req.user!, mode);
+  assertLegacyUnlockAllowed(mode);
   const body = payrollUnlockBody.parse(req.body);
   res.json(await unlockMonth(actorOf(req), body.month, body.reason));
 });

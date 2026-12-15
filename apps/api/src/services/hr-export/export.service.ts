@@ -32,6 +32,15 @@
  *      PAN in a Downloads folder is a bigger risk than one click per field; the audited in-app reveal stays the way to see one.
  *   2. Reviews only in the HR edition (see above).
  *
+ * PAYROLL DAYS (plan 7 D14): both editions carry "Payroll days", the person's own row from every payroll SNAPSHOT held
+ * (hr-payroll/payroll-self.ts#payrollDaysOf: snapshot figures, never live ones, never another person's row, never a lock note
+ * or a send-back reason; no module gate, as above). Older versions and re-opened months are personal data still held, so they
+ * are listed too, each row's "Version status" saying Current, Superseded version or Re-opened (final review SF2). The HR edition adds "Payroll versions" (every snapshot version
+ * of those months: the version, the day it was locked and who locked it). The snapshots are not an HR inventory model (they
+ * are wage records, kept and never anonymised: hr-retention/subject-inventory.ts), so both sections are DERIVED keys only.
+ * In the HR edition both need hr:payroll on top of hr:view and hr:manage (plan 7 D13: hr:view alone sees no payroll
+ * figure); without it each is an empty section with a note line, as restricted documents are.
+ *
  * EVERY EXPORT IS AUDITED hr.data_exported { subjectUserId, edition, format } (an export is a PII access, for phase 8's access
  * report): ids and codes only. Plain reads, no locks (D14). Nothing AI, search or analytics imports this folder (D15).
  */
@@ -47,6 +56,7 @@ import {
   HR_EXIT_TYPE_LABELS,
   HR_EXIT_WOULD_RETURN_LABELS,
   HR_PRE_JOINER_STATUS_LABELS,
+  HR_PAYROLL_PERSON_STATUS_LABELS,
   HR_PRE_JOINER_WITHDRAW_REASON_LABELS,
   HR_PROBATION_RATING_LABELS,
   HR_PROBATION_RECOMMENDATION_LABELS,
@@ -68,7 +78,9 @@ import { hrChangeVisibilityWhere } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { readExitSealed, hrExitToday } from "../hr-offboarding/exit-views.js";
 import { maskSensitive } from "../hr-profile/profile-fields.js";
+import { payrollDaysOf, payrollVersionHistory, type HrPayrollHeldMonth, type HrPayrollHeldVersion } from "../hr-payroll/payroll-self.js";
 import { HR_SUBJECT_INVENTORY } from "../hr-retention/subject-inventory.js";
+import { payrollMonthLabel } from "../payroll-month-guard.service.js";
 import { renderHrExportPdf } from "./export-pdf.js";
 import {
   HR_EXPORT_HISTORY_MAX,
@@ -100,6 +112,24 @@ export interface HrExportSectionDef {
 }
 
 const ACCOUNT_KEYS = ["name", "workEmail", "employeeCode", "designation", "department", "joinDate", "lastWorkingDate", "manager"] as const;
+/** Plan 7 D14: one locked month of the person's own figures (payroll-self.ts), and one snapshot version (HR edition). */
+const PAYROLL_KEYS = [
+  "month",
+  "version",
+  "versionStatus",
+  "lockedOn",
+  "status",
+  "calendarDays",
+  "workingDays",
+  "paidDays",
+  "lopDays",
+  "leave",
+  "halfDays",
+  "wfhDays",
+  "lateMarks",
+  "overtimeHours"
+] as const;
+const PAYROLL_VERSION_KEYS = ["month", "version", "lockedOn", "lockedBy"] as const;
 const INTERVIEW_KEYS = ["interviewMainReason", "interviewWentWell", "interviewImprove", "interviewManagerSupport", "interviewWouldReturn"] as const;
 
 export const HR_EXPORT_SECTIONS: readonly HrExportSectionDef[] = Object.freeze([
@@ -115,6 +145,8 @@ export const HR_EXPORT_SECTIONS: readonly HrExportSectionDef[] = Object.freeze([
   { key: "probation", title: "Probation", model: null, derived: { self: ["status", "endDate", "confirmedOn"], hr: ["status", "endDate", "confirmedOn"] } },
   { key: "probationReviews", title: "Probation reviews", model: "HrProbationReview", hrOnly: true },
   { key: "preJoiner", title: "Before joining", model: "HrPreJoiner" },
+  { key: "payroll", title: "Payroll days", model: null, derived: { self: PAYROLL_KEYS, hr: PAYROLL_KEYS } },
+  { key: "payrollVersions", title: "Payroll versions", model: null, hrOnly: true, derived: { hr: PAYROLL_VERSION_KEYS } },
   { key: "history", title: "HR history", model: "AuditLog", derived: { self: ["actor"] } }
 ]);
 
@@ -312,6 +344,9 @@ interface Loaded {
   exits: Row[];
   reviews: Row[];
   preJoiner: Row | null;
+  /** Plan 7 D14: null when the viewer may not see payroll figures (the HR edition without hr:payroll). */
+  payroll: HrPayrollHeldMonth[] | null;
+  payrollVersions: Array<{ month: string; version: number; lockedAt: Date; lockedById: string }>;
 }
 
 const asRows = (v: unknown) => v as Row[];
@@ -398,9 +433,13 @@ async function loadRequests(subjectId: string, edition: HrExportEdition, viewer:
   );
 }
 
+/** Plan 7 D13, D14: the self edition always; the HR edition only for an hr:payroll holder. */
+const showsPayroll = (edition: HrExportEdition, viewer: HrActor) => edition === "self" || viewer.permissions.includes(permissions.HR_PAYROLL);
+
 async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrActor, names: Names): Promise<Loaded> {
   const id = subject.id;
-  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner] = await Promise.all([
+  const withPayroll = showsPayroll(edition, viewer);
+  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll] = await Promise.all([
     prisma.employeeProfile.findUnique({ where: { userId: id }, select: selectOf(hrExportColumns("EmployeeProfile", edition)) as Prisma.EmployeeProfileSelect }),
     loadDocuments(id, edition, viewer, names),
     loadPolicies(id, edition, names),
@@ -414,8 +453,10 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
           orderBy: { checkpointDays: "asc" }
         })
       : [],
-    prisma.hrPreJoiner.findFirst({ where: { userId: id }, select: selectOf(hrExportColumns("HrPreJoiner", edition), ["id"]) as Prisma.HrPreJoinerSelect })
+    prisma.hrPreJoiner.findFirst({ where: { userId: id }, select: selectOf(hrExportColumns("HrPreJoiner", edition), ["id"]) as Prisma.HrPreJoinerSelect }),
+    withPayroll ? payrollDaysOf(id) : null
   ]);
+  const payrollVersions = edition === "hr" && payroll ? await payrollVersionHistory([...new Set(payroll.map((m) => m.month))]) : [];
   return {
     profile: asRow(profile),
     documents: documents.rows,
@@ -426,7 +467,9 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
     requests,
     exits: asRows(exits),
     reviews: asRows(reviews),
-    preJoiner: asRow(preJoiner)
+    preJoiner: asRow(preJoiner),
+    payroll,
+    payrollVersions
   };
 }
 
@@ -439,6 +482,7 @@ async function loadPeople(subject: Subject, loaded: Loaded, history: readonly Hr
   collect([...loaded.requests, ...loaded.runs, ...loaded.tasks, ...loaded.exits, ...loaded.reviews]);
   if (loaded.preJoiner) collect([loaded.preJoiner]);
   for (const h of history) if (h.actorId) ids.add(lower(h.actorId));
+  for (const v of loaded.payrollVersions) if (v.lockedById) ids.add(lower(v.lockedById));
   if (subject.managerId) ids.add(lower(subject.managerId));
   if (ids.size === 0) return;
   const users = await prisma.user.findMany({ where: { id: { in: [...ids] } }, select: { id: true, name: true } });
@@ -489,6 +533,48 @@ function probationDerived(subject: Subject, today: string): Record<string, Cell>
   if (confirmed) status = "Confirmed";
   else if (end && end >= today) status = "On probation";
   return { status, endDate: end, confirmedOn: confirmed };
+}
+
+/** Final review SF2: every snapshot held is listed, so each row says which one it is. */
+const HELD_LABELS: Record<HrPayrollHeldVersion, string> = { CURRENT: "Current", SUPERSEDED: "Superseded version", REOPENED: "Re-opened" };
+
+/** Plan 7 D14: one snapshot's row as the app shows it ("November 2026", "Active", "Casual leave 1; Sick leave 0.5"). */
+function payrollDerived(m: HrPayrollHeldMonth): Record<string, Cell> {
+  return {
+    month: payrollMonthLabel(m.month),
+    version: m.version,
+    versionStatus: HELD_LABELS[m.held],
+    lockedOn: m.lockedAt.slice(0, 10),
+    status: HR_PAYROLL_PERSON_STATUS_LABELS[m.status] ?? m.status,
+    calendarDays: m.calendarDays,
+    workingDays: m.workingDays,
+    paidDays: m.paidDays,
+    lopDays: m.lopDays,
+    leave: m.leave.length > 0 ? m.leave.map((l) => `${l.name} ${l.days}`).join("; ") : null,
+    halfDays: m.halfDays,
+    wfhDays: m.wfhDays,
+    lateMarks: m.lateMarks,
+    overtimeHours: m.overtimeHours
+  };
+}
+
+const PAYROLL_HIDDEN = (what: string) => `${what} are not listed: that needs payroll access.`;
+
+function payrollSections(loaded: Loaded, edition: HrExportEdition, names: Names): Record<"payroll" | "payrollVersions", HrExportSection> {
+  const days = defOf("payroll");
+  const versions = defOf("payrollVersions");
+  if (loaded.payroll === null) {
+    return { payroll: section(days, [], PAYROLL_HIDDEN("Payroll days")), payrollVersions: section(versions, [], PAYROLL_HIDDEN("Payroll versions")) };
+  }
+  return {
+    payroll: section(days, loaded.payroll.map((m) => rowOf(days, edition, {}, names, payrollDerived(m)))),
+    payrollVersions: section(
+      versions,
+      loaded.payrollVersions.map((v) =>
+        rowOf(versions, edition, {}, names, { month: payrollMonthLabel(v.month), version: v.version, lockedOn: dayKey(v.lockedAt), lockedBy: personName(names, v.lockedById) })
+      )
+    )
+  };
 }
 
 /** "hr.document_uploaded" -> "Document uploaded". */
@@ -576,6 +662,7 @@ async function sectionsOf(subject: Subject, loaded: Loaded, history: readonly Hr
     probation: section(defOf("probation"), probation ? [rowOf(defOf("probation"), edition, {}, names, probation)] : []),
     probationReviews: section(defOf("probationReviews"), rows("probationReviews", loaded.reviews)),
     preJoiner: section(defOf("preJoiner"), rows("preJoiner", loaded.preJoiner ? [loaded.preJoiner] : [])),
+    ...payrollSections(loaded, edition, names),
     history: historySection(defOf("history"), history, subject.id, edition, names)
   };
   return HR_EXPORT_SECTIONS.filter((d) => edition === "hr" || !d.hrOnly).map((d) => built[d.key]);

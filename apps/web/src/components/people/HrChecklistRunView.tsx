@@ -8,13 +8,13 @@ import { Link } from "react-router";
 import type { HrChecklistRunView as RunView, HrChecklistTaskView } from "@timesheet/shared";
 import { HR_CHECKLIST_NOTE_HELP, checklistKindOffBanner, checklistKindOn, checklistServerMessage, noteValid, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { hrExpiryDay } from "../../lib/hr-documents";
-import { anchorLabel, subjectDocumentsPath, subjectPath } from "../../lib/hr-pre-joiners";
+import { checklistRunMonth } from "../../lib/hr-payroll";
+import { anchorLabel, subjectDocumentsPath } from "../../lib/hr-pre-joiners";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { useChecklistTaskActions, type ChecklistNoteMode, type ChecklistRowAction } from "../../lib/use-checklist-actions";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistsApi } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
-import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -24,6 +24,7 @@ import { toast } from "../ui/toaster";
 import { HrChecklistAssignDialog } from "./HrChecklistAssignDialog";
 import { HrChecklistDueDialog } from "./HrChecklistDueDialog";
 import { HrChecklistNoteDialog } from "./HrChecklistNoteDialog";
+import { HrChecklistSubject } from "./HrChecklistSubject";
 import { HrChecklistTaskRow } from "./HrChecklistTaskRow";
 
 const NOTE_ACTION = { done: "complete", block: "block", skip: "skip" } as const;
@@ -32,6 +33,7 @@ const RUN_BADGE = { OPEN: "default", DONE: "success", CANCELLED: "muted" } as co
 export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
   const status = useHrmsStatus();
   const selfId = useAuthStore((s) => s.user?.id);
+  const month = checklistRunMonth(run.subject);
   const writable = checklistKindOn(status, run.kind) && selfId !== run.subject.id;
   const { run: act, busyTaskId, refresh } = useChecklistTaskActions();
   const [note, setNote] = useState<{ mode: ChecklistNoteMode; task: HrChecklistTaskView } | null>(null);
@@ -64,16 +66,13 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
     <div className="grid min-w-0 gap-4">
       <section aria-label="Checklist" className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3">
         <div className="flex min-w-0 items-center gap-3">
-          <PersonAvatar name={run.subject.name} avatarUrl={run.subject.avatarUrl} className="h-10 w-10" />
-          <Link to={subjectPath(run.subject)} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-base font-semibold hover:underline">
-            {run.subject.name}
-          </Link>
+          <HrChecklistSubject subject={run.subject} className="h-10 w-10" linkClassName="text-base font-semibold" />
         </div>
-        <p className="text-sm">Joining checklist</p>
+        <p className="text-sm">{month === null ? "Joining checklist" : "Payroll checklist"}</p>
         <p className="break-words text-xs text-muted-foreground">{`${run.templateName} · version ${run.templateVersion}`}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Badge variant={RUN_BADGE[run.status]}>{runStatusLabel(run.status)}</Badge>
-          <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>
+          {month === null && <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
           <span>{progressLabel(run.progress)}</span>
         </div>
         {run.status === "CANCELLED" && run.cancelReason && <p className="whitespace-pre-line break-words text-sm">{`Cancelled: ${run.cancelReason}`}</p>}

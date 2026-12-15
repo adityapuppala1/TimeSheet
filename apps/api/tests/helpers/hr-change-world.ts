@@ -21,7 +21,10 @@
  * unique openKey on each, one open exit per person and one open case per subject, plan 6 D2/D10; the HrExit
  * omit list of TENANT_CLIENT_OMIT (reasonEnc, interviewEnc); both kept @updatedAt), with the phase 6 columns
  * HrChangeRequest.erasedAt and HrPreJoiner.erasedAt (null by default) and HrmsSettings.hrRecordRetentionYears
- * (8 by default). `update`/`updateMany`/`upsert` apply Prisma's atomic
+ * (8 by default), and payrollMonthLock and payrollMonthSnapshot (phase 7; unique PayrollMonthLock.month and
+ * PayrollMonthSnapshot (month, version); the lock row kept @updatedAt, its D4 request columns null and lockForce false
+ * by default), with HrChecklistRun.payrollMonth (7 D12: a run's third subject, null by default) and
+ * HrmsSettings.payrollExportProfile ("GENERIC" by default). `update`/`updateMany`/`upsert` apply Prisma's atomic
  * `{ increment }` / `{ decrement }` (4a: the template version). Relation filters and nested selects go
  * through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
@@ -65,6 +68,8 @@ export interface HrChangeWorld {
   hrProbationReview: Row[];
   hrExit: Row[];
   hrRetentionCase: Row[];
+  payrollMonthLock: Row[];
+  payrollMonthSnapshot: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -109,7 +114,10 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrProbationReview: ["userId+checkpointDays"],
   // Phase 6: one open exit per person (D2) and one open retention case per subject (D10); NULLs never clash.
   hrExit: ["openKey"],
-  hrRetentionCase: ["openKey"]
+  hrRetentionCase: ["openKey"],
+  // Phase 7: one lock row per month (D3), one snapshot per (month, version).
+  payrollMonthLock: ["month"],
+  payrollMonthSnapshot: ["month+version"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
@@ -127,7 +135,8 @@ const UPDATED_AT: ReadonlySet<Table> = new Set<Table>([
   "hrPreJoiner",
   "hrProbationReview",
   "hrExit",
-  "hrRetentionCase"
+  "hrRetentionCase",
+  "payrollMonthLock"
 ]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
@@ -206,7 +215,8 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
   user: () => ({ deletedAt: null, isAgent: false, avatarUrl: null }),
   hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, flag: null, matchIdx: null, pendingKey: null, decidedAt: null, erasedAt: null }),
   // Phase 6 D10: the retention period's column default.
-  hrmsSettings: () => ({ hrRecordRetentionYears: 8 }),
+  // Phase 7 D9: the export profile's column default.
+  hrmsSettings: () => ({ hrRecordRetentionYears: 8, payrollExportProfile: "GENERIC" }),
   auditLog: () => ({ actorId: null, entityId: null, metadata: null, actorType: "USER", actorLabel: null, ipAddress: null }),
   employeeProfile: () => ({
     personalEmail: null,
@@ -279,6 +289,7 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
   hrChecklistRun: () => ({
     subjectUserId: null,
     preJoinerId: null,
+    payrollMonth: null,
     status: "OPEN",
     openKey: null,
     cancelledById: null,
@@ -366,7 +377,29 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     heldAt: null,
     lastErasedAt: null,
     closedAt: null
-  })
+  }),
+  // Phase 7 D4: the lock row's columns as Prisma returns them (status and version keep the schema defaults).
+  payrollMonthLock: () => ({
+    status: "LOCKED",
+    version: 1,
+    snapshotId: null,
+    lockedById: null,
+    lockedAt: null,
+    unlockedById: null,
+    unlockedAt: null,
+    unlockReason: null,
+    lockRequestedById: null,
+    lockRequestedAt: null,
+    lockReviewHash: null,
+    lockForce: false,
+    lockNote: null,
+    lockReviewStaleAt: null,
+    lockSentBackAt: null,
+    lockSentBackById: null,
+    lockSentBackReason: null,
+    createdAt: new Date()
+  }),
+  payrollMonthSnapshot: () => ({ forced: false, pendingItems: 0, preparedById: null, createdAt: new Date() })
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v);
@@ -406,7 +439,9 @@ export function emptyHrWorld(): HrChangeWorld {
     hrPreJoiner: [],
     hrProbationReview: [],
     hrExit: [],
-    hrRetentionCase: []
+    hrRetentionCase: [],
+    payrollMonthLock: [],
+    payrollMonthSnapshot: []
   };
 }
 
@@ -747,7 +782,7 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
 export const HR_GRANTS: Record<string, string[]> = {
   SUPER_ADMIN: ["hr:view", "hr:manage", "hr:approve", "hr:sensitive:view", "hr:documents:sensitive", "hr:config", "hr:payroll"],
   HR_ADMIN: ["hr:view", "hr:manage", "hr:approve", "hr:sensitive:view", "hr:documents:sensitive", "hr:config", "hr:payroll"],
-  HR: ["hr:view", "hr:manage", "hr:documents:sensitive"],
+  HR: ["hr:view", "hr:manage", "hr:documents:sensitive", "hr:payroll"],
   ADMIN: [],
   MANAGER: [],
   TEAM_LEAD: [],

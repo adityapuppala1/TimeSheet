@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { HrDownloadMyDataMenu } from "../components/people/HrDownloadMyDataMenu";
 import { HrMyExitCard } from "../components/people/HrMyExitCard";
+import { HrMyPayrollCard } from "../components/people/HrMyPayrollCard";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
 import { PageHeader } from "../components/PageHeader";
@@ -44,6 +45,7 @@ export function MyHrProfilePage() {
             </Alert>
           )}
           <HrMyExitCard />
+          <HrMyPayrollCard />
           <HrSubjectChanges userId="me" />
           <HrProfileTabs userId="me" view={view} mode="self" />
         </>

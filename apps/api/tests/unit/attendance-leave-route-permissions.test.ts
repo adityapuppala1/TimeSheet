@@ -89,6 +89,10 @@ function clientFor(w: LeaveWorld): Record<string, any> {
     findUnique: async () => ({ id: "global" })
   };
   c.emailTemplate = { findUnique: async () => null };
+  // HRMS plan 7 D2: every /api/leave/payroll* route reads the payroll module once; a fresh workspace has it off, so the
+  // routes keep the ADMIN gate these tests pin.
+  const hrmsRow = { id: "global", enabled: false, documentsEnabled: false, onboardingEnabled: false, offboardingEnabled: false, payrollEnabled: false, updatedById: null, updatedAt: new Date() };
+  c.hrmsSettings = { upsert: async () => hrmsRow, findUnique: async () => hrmsRow };
   c.attendanceShiftAssignment = { findMany: async () => [] };
   c.absenceScoreAlert = { create: async ({ data }: { data: Row }) => data, updateMany: async () => ({ count: 0 }) };
   c.attendanceAiSummary = {

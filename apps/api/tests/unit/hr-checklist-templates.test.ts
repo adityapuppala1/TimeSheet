@@ -240,11 +240,12 @@ describe("template writes", () => {
     expect(v2).toMatchObject({ version: 2, description: null });
     expect(audits().at(-1)!.metadata).toEqual({ templateId: created.id, version: 2, fields: ["description"] });
 
-    const offboarding = await refusedWith(run(() => svc.updateHrChecklistTemplate(HR_ADMIN(), created.id, body({ kind: "PAYROLL" }))));
-    expect(offboarding).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
+    // Every kind is live since phase 7: turning a joining template into a payroll one is the kind-change refusal.
+    const payroll = await refusedWith(run(() => svc.updateHrChecklistTemplate(HR_ADMIN(), created.id, body({ kind: "PAYROLL" }))));
+    expect(payroll).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_TEMPLATE_KIND" });
 
-    // A template of another (not live) kind cannot be turned into a joining one either: it is not found.
-    world.hrChecklistTemplate.push({ id: "tpl-exit", code: null, kind: "PAYROLL", name: "Test exit", description: null, version: 1, archivedAt: null, createdById: null, updatedById: null, createdAt: new Date(), updatedAt: new Date() });
+    // A template of a kind that is not live (a hand-inserted retired kind) cannot be turned into a joining one either: it is not found.
+    world.hrChecklistTemplate.push({ id: "tpl-exit", code: null, kind: "RETIRED", name: "Test exit", description: null, version: 1, archivedAt: null, createdById: null, updatedById: null, createdAt: new Date(), updatedAt: new Date() });
     const exit = await refusedWith(run(() => svc.updateHrChecklistTemplate(HR_ADMIN(), "tpl-exit", body({ name: "Test exit" }))));
     expect(exit).toMatchObject({ statusCode: 404, code: "HR_CHECKLIST_TEMPLATE_NOT_FOUND" });
   });
@@ -305,20 +306,17 @@ describe("template writes", () => {
     expect(world.hrChecklistTemplate[0].archivedAt).toBeNull();
   });
 
-  it("a PAYROLL template (OFFBOARDING went live in phase 6) is refused with HR_CHECKLIST_KIND_UNAVAILABLE on create and the list filter, and is invisible to list and read (D1)", async () => {
-    for (const kind of ["PAYROLL"]) {
-      expect(await refusedWith(run(() => svc.createHrChecklistTemplate(HR_ADMIN(), body({ kind }))))).toMatchObject({
-        statusCode: 422,
-        code: "HR_CHECKLIST_KIND_UNAVAILABLE",
-        message: "This kind of checklist isn't available yet."
-      });
-      expect(await refusedWith(run(() => svc.listHrChecklistTemplates(HR(), { kind })))).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
-    }
+  it("a kind that is not live is refused with HR_CHECKLIST_KIND_UNAVAILABLE on the list filter, and is invisible to list and read (D1; every enum kind is live since phase 7)", async () => {
+    expect(await refusedWith(run(() => svc.listHrChecklistTemplates(HR(), { kind: "RETIRED" })))).toMatchObject({
+      statusCode: 422,
+      code: "HR_CHECKLIST_KIND_UNAVAILABLE",
+      message: "This kind of checklist isn't available yet."
+    });
     expect(await refusedWith(run(() => svc.listHrChecklistTemplates(HR(), { kind: "SOMETHING" })))).toMatchObject({ code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
     expect((await run(() => svc.listHrChecklistTemplates(HR(), { kind: "ONBOARDING" }))).map((t) => t.id)).toEqual([SEED_ID]);
 
-    // A hand-inserted template of a kind that is not live (PAYROLL; OFFBOARDING went live in phase 6) is nowhere to be seen.
-    world.hrChecklistTemplate.push({ id: "tpl-exit", code: null, kind: "PAYROLL", name: "Test exit", description: null, version: 1, archivedAt: null, createdById: null, updatedById: null, createdAt: new Date(), updatedAt: new Date() });
+    // A hand-inserted template of a kind that is not live (a retired kind; every enum kind is live since phase 7) is nowhere to be seen.
+    world.hrChecklistTemplate.push({ id: "tpl-exit", code: null, kind: "RETIRED", name: "Test exit", description: null, version: 1, archivedAt: null, createdById: null, updatedById: null, createdAt: new Date(), updatedAt: new Date() });
     expect((await run(() => svc.listHrChecklistTemplates(HR_ADMIN(), { includeArchived: "true" }))).map((t) => t.id)).toEqual([SEED_ID]);
     expect(await refusedWith(run(() => svc.getHrChecklistTemplate(HR_ADMIN(), "tpl-exit")))).toMatchObject({ statusCode: 404, code: "HR_CHECKLIST_TEMPLATE_NOT_FOUND" });
     expect(await refusedWith(run(() => svc.setHrChecklistTemplateArchived(HR_ADMIN(), "tpl-exit", { archived: true })))).toMatchObject({ statusCode: 404 });

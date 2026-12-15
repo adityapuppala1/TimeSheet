@@ -304,6 +304,16 @@ describe("exporting a locked month", () => {
     expect(one.summaryCsv).toContain("snapshot version 1");
   });
 
+  it("flag off but the stored payroll switch on: the lock is still required (getLockState.enabled, the guard)", async () => {
+    world.settings.payrollLockEnabled = false;
+    client.hrmsSettings = { findUnique: async () => ({ enabled: true, payrollEnabled: true }) };
+    expect((await svc.getLockState(MONTH, NOW)).enabled).toBe(true);
+    world.payrollMonthLock!.push({ id: "l", month: MONTH, status: "LOCKED", version: 1, snapshotId: null });
+    await expect(guard.assertMonthOpen("emp", "2026-11-10")).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    client.hrmsSettings = { findUnique: async () => ({ enabled: true, payrollEnabled: false }) };
+    expect((await svc.getLockState(MONTH, NOW)).enabled).toBe(false);
+  });
+
   it("feature off: a LOCKED row is ignored and the export is live, as before", async () => {
     await svc.lockMonth(ADMIN, MONTH, {}, NOW);
     world.settings.payrollLockEnabled = false;
@@ -372,6 +382,12 @@ describe("the 'last month is ready' notice", () => {
     });
     expect(await svc.runPayrollReadyNotice(at("2026-12-01T11:00:00Z"))).toBe(0);
     expect(sent).toHaveLength(2);
+  });
+
+  it("flag off but the stored payroll switch on: the ready notice still goes out", async () => {
+    world.settings.payrollLockEnabled = false;
+    client.hrmsSettings = { findUnique: async () => ({ enabled: true, payrollEnabled: true }) };
+    expect(await svc.runPayrollReadyNotice(DEC1)).toBe(2);
   });
 
   it("waits for the first working day after a holiday", async () => {
