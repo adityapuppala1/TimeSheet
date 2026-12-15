@@ -145,7 +145,8 @@ describe("computeHrmsStatus", () => {
 describe("getHrmsSettings", () => {
   it("returns defaults (off, {} notice days, [30,60,90]) when the row is new", async () => {
     const view = await getHrmsSettings();
-    expect(view).toEqual({ ...ALL_OFF, updatedAt: null, encryptionKeysConfigured: true });
+    // Plan 6 D10: the retention period reads 8 (the column default) for a row that has none.
+    expect(view).toEqual({ ...ALL_OFF, hrRecordRetentionYears: 8, updatedAt: null, encryptionKeysConfigured: true });
     // The single-row upsert on the fixed id: two first reads can never make two rows.
     expect(upsert).toHaveBeenCalledWith({ where: { id: HRMS_SETTINGS_ID }, update: {}, create: { id: HRMS_SETTINGS_ID } });
     expect(HRMS_SETTINGS_ID).toBe("global");

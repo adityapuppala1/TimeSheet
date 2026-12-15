@@ -208,13 +208,14 @@ describe("hrChecklistRunComplete / hrChecklistProgress", () => {
 });
 
 describe("the kind registry (D1, D2)", () => {
-  it("only ONBOARDING is live: its spec gates on onboarding, anchors on the join date, starts from HR, never reminds for an inactive joiner", () => {
+  it("ONBOARDING (and, since phase 6, OFFBOARDING) are live: ONBOARDING's spec gates on onboarding, anchors on the join date, starts from HR, never reminds for an inactive joiner", () => {
     const spec = hrChecklistKindSpec("ONBOARDING");
     expect(spec).toMatchObject({ kind: "ONBOARDING", module: "onboarding", startableByHr: true, remindWhenSubjectInactive: false, startWindowPastDays: 30 });
-    expect(liveHrChecklistKindSpecs().map((s) => s.kind)).toEqual(["ONBOARDING"]);
-    for (const kind of ["OFFBOARDING", "PAYROLL", "onboarding", "", "__proto__", "toString", 7, null, undefined]) expect(hrChecklistKindSpec(kind)).toBeNull();
+    // Phase 6 (plan 6 D9) registers OFFBOARDING; its own spec is pinned in hr-exit-checklist.test.ts.
+    expect(liveHrChecklistKindSpecs().map((s) => s.kind)).toEqual(["ONBOARDING", "OFFBOARDING"]);
+    for (const kind of ["PAYROLL", "onboarding", "", "__proto__", "toString", 7, null, undefined]) expect(hrChecklistKindSpec(kind)).toBeNull();
     expect(requireHrChecklistKind("ONBOARDING")).toBe(spec);
-    for (const kind of ["OFFBOARDING", "PAYROLL", "FOO"]) {
+    for (const kind of ["PAYROLL", "FOO"]) {
       let caught: unknown;
       try {
         requireHrChecklistKind(kind);

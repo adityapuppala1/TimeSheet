@@ -15,8 +15,9 @@
  *
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
  * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
- * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library, checklist, pre-joiner or probation rows for any
- * caller, 3a D8, 3b D18, 4a D16, 4b D15, 5 D14).
+ * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library, checklist, pre-joiner, probation, exit,
+ * retention or export rows for any caller, 3a D8, 3b D18, 4a D16, 4b D15, 5 D14, 6 D15). Download my data
+ * (services/hr-export/subject-audit.ts) reuses the caller's-own-rows rule for the person's own HR history (6 D12).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
  */
@@ -96,7 +97,7 @@ export const HR_PRE_JOINER_AUDIT_ENTITY = "HrPreJoiner";
  * probation action is out the day it is written. The review table is listed too (fails closed), and so are the engine's
  * `hr.change_*` rows about a PROBATION_EXTEND request (their masks name the dates; the reason lives on the request) and, so phase 6
  * needs no change here, a PROBATION_TERMINATE one. The Audit log page shows these rows to hr:view holders (S4),
- * except, to each, the ones about themselves (plan 5 D4, ownProbationRows below).
+ * except, to each, the ones about themselves (plan 5 D4, hrOwnSubjectRows below).
  */
 export const HR_PROBATION_AUDIT_PREFIX = "hr.probation_";
 export const HR_PROBATION_AUDIT_ENTITY = "HrProbationReview";
@@ -105,30 +106,81 @@ export const HR_PROBATION_AUDIT_ENTITY = "HrProbationReview";
  *  audit tool imports this file and must never reach that folder (hr-documents-ai-boundary.test.ts). */
 export const HR_PROBATION_CHANGE_KINDS: readonly HrChangeKind[] = ["PROBATION_EXTEND", "PROBATION_TERMINATE"];
 
-/** The engine's rows about a probation request: the documentPurgeChangeRows JSON-path pattern, one clause per kind. */
-function probationChangeRows(): Prisma.AuditLogWhereInput[] {
-  return HR_PROBATION_CHANGE_KINDS.map((kind) => ({ entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: kind } }));
+/** Plan 6 D5: every kind a person never reads about themselves (unless they made it): the probation kinds and the exit and
+ *  retention kinds. Defined once, here for the same reason as HR_PROBATION_CHANGE_KINDS; the engine's hrOwnHiddenWhere and
+ *  maySee read it. The audit rules below (Ask AI and the caller's own rows) read it too. */
+export const HR_SUBJECT_HIDDEN_KINDS: readonly HrChangeKind[] = [
+  ...HR_PROBATION_CHANGE_KINDS,
+  "EXIT_INITIATE",
+  "NOTICE_WAIVE",
+  "LWD_CHANGE",
+  "FNF_SIGNOFF",
+  "RETENTION_ERASE"
+];
+
+/** The engine's rows about a request of a hidden kind (probation, exit, retention): the documentPurgeChangeRows JSON-path
+ *  pattern, one clause per kind. */
+function hiddenKindChangeRows(): Prisma.AuditLogWhereInput[] {
+  return HR_SUBJECT_HIDDEN_KINDS.map((kind) => ({ entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: kind } }));
 }
 
 /**
- * Plan 5 D4 on the Audit log page: the probation rows ABOUT the caller, which an hr:view holder must not read about themselves
+ * Plan 6 D15: the exit rows. Every one is `hr.exit_*` (submitted, recorded, manager_accepted, accepted, withdrawn, rescinded,
+ * interview_recorded, fnf_handed_off, fnf_signed_off, last_day_changed, completed, deactivation_blocked), written against the
+ * `HrExit` entity with the exit's id; ids, codes and days only (never a reason or an answer, D6). A PREFIX, so a new exit action
+ * is out the day it is written; the entity is listed too (fails closed).
+ */
+export const HR_EXIT_AUDIT_PREFIX = "hr.exit_";
+export const HR_EXIT_AUDIT_ENTITY = "HrExit";
+/** Plan 6 D15: the retention rows (`hr.retention_*`: case_opened, held, released, previewed, erased), written against the
+ *  `HrRetentionCase` entity with the case's id; ids, codes and counts only. */
+export const HR_RETENTION_AUDIT_PREFIX = "hr.retention_";
+export const HR_RETENTION_AUDIT_ENTITY = "HrRetentionCase";
+/** Plan 6 D12: Download my data's row, `hr.data_exported { subjectUserId, edition, format }` (an export is a PII access). */
+export const HR_EXPORT_AUDIT_ACTION = "hr.data_exported";
+
+/**
+ * Plan 6 D5: the caller's own exits and retention cases, by id. The exit and retention rows name their subject only through
+ * their entity id (the worker's hr.exit_completed and every hr.retention_* row carry no subjectUserId), so the Audit log page
+ * loads these ids first (services/hr-export/subject-audit.ts#loadHrOwnAuditRefs: plain reads, never from input) and passes them
+ * to hrAuditWhere. Without them every exit and retention row is hidden from the caller (fails closed).
+ */
+export interface HrOwnAuditRefs {
+  exitIds: readonly string[];
+  retentionCaseIds: readonly string[];
+}
+
+/** The `prefix` rows about the caller's own `entity` rows: entity = `entity` and entityId among `ids`. A row of that prefix on
+ *  another entity is hidden too (fails closed), and so is every row of the prefix when `ids` is absent. A NULL entityId compares
+ *  as NULL, which NOT turns into hidden: never open. */
+function ownEntityRows(prefix: string, entity: string, ids: readonly string[] | undefined): Prisma.AuditLogWhereInput {
+  if (!ids) return { action: { startsWith: prefix } };
+  return { action: { startsWith: prefix }, OR: [{ entity: { not: entity } }, { entityId: { in: [...ids] } }] };
+}
+
+/**
+ * Plan 5 D4 and plan 6 D5 on the Audit log page (and in the person's own Download my data): the rows ABOUT the caller which an hr:view holder must not read about themselves
  * (their reviews, their confirm note, the dates and decisions of an extension asked about them). How each names its subject:
  *   - an `hr.probation_*` row on the `User` entity (confirmed, extended, end_frozen): `entityId`;
  *   - an `hr.probation_*` row on any other entity (`hr.probation_review_submitted` on HrProbationReview): `metadata.subjectUserId`;
- *   - the engine's `hr.change_*` rows about a PROBATION_EXTEND / PROBATION_TERMINATE request: `metadata.subjectUserId` (requested,
- *     approved, rejected, cancelled, expired and revealed write it).
+ *   - the engine's `hr.change_*` rows about a request of a HIDDEN kind (HR_SUBJECT_HIDDEN_KINDS: the probation, exit and retention
+ *     kinds, plan 6 D5): `metadata.subjectUserId` (requested, approved, rejected, cancelled, expired and revealed write it);
+ *   - plan 6 D5: an `hr.exit_*` row on one of the caller's exits, an `hr.retention_*` row on one of the caller's retention cases
+ *     (by entity id, `own`; ownEntityRows). Without `own`, every exit and retention row (fails closed).
  * NULL, AND FAILING CLOSED: a JSON path missing from a row compares as NULL, and NOT(NULL) drops the row for EVERY caller. So each
  * JSON comparison sits beside a scalar one that is FALSE for the rows it must leave alone (entity not User for the second branch,
  * the request entity and a probation kind for the third): a row of those shapes WITHOUT a subjectUserId is hidden from every hr:view
  * holder, never shown to its subject. `callerId` is the canonical User id (req.user.id); the JSON comparison is exact.
  */
-function ownProbationRows(callerId: string): Prisma.AuditLogWhereInput {
+export function hrOwnSubjectRows(callerId: string, own?: HrOwnAuditRefs): Prisma.AuditLogWhereInput {
   const aboutCaller: Prisma.AuditLogWhereInput = { metadata: { path: "$.subjectUserId", equals: callerId } };
   return {
     OR: [
       { action: { startsWith: HR_PROBATION_AUDIT_PREFIX }, entity: "User", entityId: callerId },
       { AND: [{ action: { startsWith: HR_PROBATION_AUDIT_PREFIX }, entity: { not: "User" } }, aboutCaller] },
-      ...probationChangeRows().map((rows) => ({ AND: [rows, aboutCaller] }))
+      ...hiddenKindChangeRows().map((rows) => ({ AND: [rows, aboutCaller] })),
+      ownEntityRows(HR_EXIT_AUDIT_PREFIX, HR_EXIT_AUDIT_ENTITY, own?.exitIds),
+      ownEntityRows(HR_RETENTION_AUDIT_PREFIX, HR_RETENTION_AUDIT_ENTITY, own?.retentionCaseIds)
     ]
   };
 }
@@ -136,10 +188,12 @@ function ownProbationRows(callerId: string): Prisma.AuditLogWhereInput {
 /**
  * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8, plan 3b
  * D18, plan 4a D16, plan 4b D15 and plan 5 D14: no HR document, policy acceptance, policy library, checklist, pre-joiner
- * or probation row reaches any AI feature, whoever asks): no `hr.document_*` action (the type actions included), no `hr.policy_*`,
- * `hr.privacy_notice_*`, `hr.checklist_*`, `hr.pre_joiner_*` or `hr.probation_*` action, no row written against an `HrDocument`,
- * `HrDocumentType`, policy library, checklist, `HrPreJoiner` or `HrProbationReview` entity, and no maker-checker row about a
- * DOCUMENT_PURGE (plan 3a Task 7), PROBATION_EXTEND or PROBATION_TERMINATE request (plan 5 D14). Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
+ * or probation row reaches any AI feature, whoever asks; plan 6 D15 adds exits, retention and exports): no `hr.document_*` action
+ * (the type actions included), no `hr.policy_*`, `hr.privacy_notice_*`, `hr.checklist_*`, `hr.pre_joiner_*`, `hr.probation_*`,
+ * `hr.exit_*`, `hr.retention_*` or `hr.data_exported` action, no row written against an `HrDocument`, `HrDocumentType`, policy
+ * library, checklist, `HrPreJoiner`, `HrProbationReview`, `HrExit` or `HrRetentionCase` entity, and no maker-checker row about a
+ * DOCUMENT_PURGE (plan 3a Task 7) request or a request of a hidden kind (HR_SUBJECT_HIDDEN_KINDS: PROBATION_EXTEND,
+ * PROBATION_TERMINATE, plan 5 D14; EXIT_INITIATE, NOTICE_WAIVE, LWD_CHANGE, FNF_SIGNOFF, RETENTION_ERASE, plan 6 D15). Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
  * still gets none of these rows from the chat, and reads them on the Audit log page instead. A fresh
  * object on every call.
  */
@@ -152,6 +206,9 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
         { action: { startsWith: HR_CHECKLIST_AUDIT_PREFIX } },
         { action: { startsWith: HR_PRE_JOINER_AUDIT_PREFIX } },
         { action: { startsWith: HR_PROBATION_AUDIT_PREFIX } },
+        { action: { startsWith: HR_EXIT_AUDIT_PREFIX } },
+        { action: { startsWith: HR_RETENTION_AUDIT_PREFIX } },
+        { action: { startsWith: HR_EXPORT_AUDIT_ACTION } },
         {
           entity: {
             in: [
@@ -160,12 +217,14 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
               ...HR_POLICY_AUDIT_ENTITIES,
               ...HR_CHECKLIST_AUDIT_ENTITIES,
               HR_PRE_JOINER_AUDIT_ENTITY,
-              HR_PROBATION_AUDIT_ENTITY
+              HR_PROBATION_AUDIT_ENTITY,
+              HR_EXIT_AUDIT_ENTITY,
+              HR_RETENTION_AUDIT_ENTITY
             ]
           }
         },
         documentPurgeChangeRows(),
-        ...probationChangeRows()
+        ...hiddenKindChangeRows()
       ]
     }
   };
@@ -177,18 +236,20 @@ export function canSeeHrAudit(permissionKeys: readonly string[] | null | undefin
 }
 
 /**
- * Without `hr:view`: `{ NOT: { action: { startsWith: "hr." } } }`. With it, `{ NOT: <ownProbationRows> }` when `callerId` is given
- * (plan 5 D4: the caller's own probation rows; every route that hands audit rows to a person passes req.user.id), and one clause
+ * Without `hr:view`: `{ NOT: { action: { startsWith: "hr." } } }`. With it, `{ NOT: <hrOwnSubjectRows> }` when `callerId` is given
+ * (plan 5 D4, plan 6 D5: the caller's own probation, hidden-kind request, exit and retention rows; every route that hands audit
+ * rows to a person passes req.user.id; `own` are the caller's exit and retention case ids, without which every exit and
+ * retention row is hidden), and one clause
  * per key it lacks:
  * `{ NOT: { action: { in: [approver-only] } } }` without `hr:approve`, and
  * `{ NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, <purge request rows>] } }`
  * without `hr:documents:sensitive` (the purge request rows: plan 3a Task 7, documentPurgeChangeRows). No clause is `{}`, one is that clause, two are `{ AND: [both] }`. Always
  * combined through AND by the caller.
  */
-export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined, callerId?: string | null): Prisma.AuditLogWhereInput {
+export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined, callerId?: string | null, own?: HrOwnAuditRefs): Prisma.AuditLogWhereInput {
   if (!canSeeHrAudit(permissionKeys)) return { NOT: { action: { startsWith: HR_AUDIT_PREFIX } } };
   const clauses: Prisma.AuditLogWhereInput[] = [];
-  if (callerId) clauses.push({ NOT: ownProbationRows(callerId) });
+  if (callerId) clauses.push({ NOT: hrOwnSubjectRows(callerId, own) });
   if (!permissionKeys?.includes(permissions.HR_APPROVE)) clauses.push({ NOT: { action: { in: [...HR_APPROVER_ONLY_AUDIT_ACTIONS] } } });
   if (!permissionKeys?.includes(permissions.HR_DOCUMENTS_SENSITIVE)) {
     clauses.push({ NOT: { OR: [{ action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } }, { entity: HR_DOCUMENT_AUDIT_ENTITY }, documentPurgeChangeRows()] } });

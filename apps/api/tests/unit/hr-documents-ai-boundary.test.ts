@@ -53,6 +53,23 @@ const READS_HR_PROBATION_TABLE = /\.(hrProbationReview)\s*\.\s*[a-zA-Z]+\s*\(/;
 const READS_HR_CHANGE_TABLE = /\.(hrChangeRequest)\s*\.\s*[a-zA-Z]+\s*\(/;
 const isProbationModule = (path: string) =>
   path.startsWith("services/hr-probation/") || path === "services/probation.service.ts" || path === "controllers/hr-probation.controller.ts";
+/** Plan 6 D15: offboarding (exits and their interview, retention and erasure, Download my data): the module folders, their
+ *  routes and workers, and the HrExit / HrRetentionCase tables. Exit reasons and interview answers are sealed HR data (D6). */
+const MENTIONS_HR_OFFBOARDING = /hr-offboarding|hr-retention|hr-export|HrExit|hrExit\b|HrRetentionCase|hrRetentionCase/;
+/** A Prisma delegate read or write of an exit or retention table, on any client. */
+const READS_HR_OFFBOARDING_TABLES = /\.(hrExit|hrRetentionCase)\s*\.\s*[a-zA-Z]+\s*\(/;
+const OFFBOARDING_FILES = new Set([
+  "controllers/hr-exits.controller.ts",
+  "controllers/hr-exit-requests.controller.ts",
+  "controllers/hr-retention.controller.ts",
+  "controllers/hr-export.controller.ts",
+  "workers/hr-exit.worker.ts",
+  "workers/hr-retention.worker.ts",
+  // D15: the access revocation at deactivation (sessions, the feed token, delegations).
+  "services/user-access.service.ts"
+]);
+const isOffboardingModule = (path: string) =>
+  path.startsWith("services/hr-offboarding/") || path.startsWith("services/hr-retention/") || path.startsWith("services/hr-export/") || OFFBOARDING_FILES.has(path);
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -419,6 +436,65 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
       .filter(([file]) => isProbationModule(rel(file)) || READS_HR_PROBATION_TABLE.test(source(file)))
       .map(([, path]) => path.join(" -> "));
     expect(offenders).toEqual([]);
+  });
+
+  it("plan 6 D15: no AI, doc-index, search, analytics, agent-run or capture module mentions exits, retention, the export or their tables", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_OFFBOARDING.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_OFFBOARDING.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 6 D15: no guarded module reaches services/hr-offboarding/, hr-retention/, hr-export/, their routes or workers, or any module that reads HrExit or HrRetentionCase, through its imports", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(([file]) => isOffboardingModule(rel(file)) || READS_HR_OFFBOARDING_TABLES.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 6 D15: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing of offboarding", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const offenders = [...reachable(drafts).entries()]
+      .filter(([file]) => isOffboardingModule(rel(file)) || READS_HR_OFFBOARDING_TABLES.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 6 D15: the offboarding patterns catch the modules, the routes, the workers and the tables, and not unrelated words", () => {
+    const views = join(SRC, "services/hr-offboarding/exit-views.ts");
+    expect(READS_HR_OFFBOARDING_TABLES.test(source(views))).toBe(true);
+    expect(READS_HR_OFFBOARDING_TABLES.test(source(join(SRC, "services/hr-retention/retention-cases.ts")))).toBe(true);
+    for (const path of [...OFFBOARDING_FILES, "services/hr-offboarding/exit.service.ts", "services/hr-retention/anonymiser.ts", "services/hr-export/export.service.ts"]) {
+      expect(isOffboardingModule(path), path).toBe(true);
+      expect(existsSync(join(SRC, path)), path).toBe(true);
+    }
+    // The export controller reaches the export service, which reaches the sealed exit reader.
+    expect(reachable([join(SRC, "controllers/hr-export.controller.ts")]).has(views)).toBe(true);
+    expect(resolveImport(join(SRC, "services/x.ts"), "./hr-export/export.service.js")).toBe(join(SRC, "services/hr-export/export.service.ts"));
+    for (const read of ["await tx.hrExit.findFirst({ where })", "prisma.hrRetentionCase .updateMany({})", "db.hrExit.create({ data })"]) {
+      expect(READS_HR_OFFBOARDING_TABLES.test(read), read).toBe(true);
+    }
+    for (const mention of ['import { x } from "../hr-export/export.service.js";', "type HrExitView", "HrRetentionCase", "hr-retention.worker"]) {
+      expect(MENTIONS_HR_OFFBOARDING.test(mention), mention).toBe(true);
+    }
+    for (const legal of ["const exit = 1;", "process.exit(1)", "hr.exit_submitted", "dataRetentionDays", "prisma.user.findMany({})", "services/exit-intent.ts"]) {
+      expect(MENTIONS_HR_OFFBOARDING.test(legal) || READS_HR_OFFBOARDING_TABLES.test(legal) || isOffboardingModule(legal), legal).toBe(false);
+    }
+  });
+
+  it("services/hr-offboarding, hr-retention, hr-export and their routes and workers import nothing from an ai-* module", () => {
+    const own = ALL.filter((file) => isOffboardingModule(rel(file)));
+    expect(own.map(rel)).toEqual(expect.arrayContaining(["services/hr-offboarding/exit.service.ts", "services/hr-retention/anonymiser.ts", "services/hr-export/export.service.ts", ...OFFBOARDING_FILES]));
+    for (const file of own) {
+      const imports = [...source(file).matchAll(/(?:from\s+|import\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
+      expect(
+        imports.filter((spec) => /(^|[-/._])ai[-/._]/.test(spec)),
+        rel(file)
+      ).toEqual([]);
+    }
   });
 
   it("services/hr-probation, services/probation.service.ts and the probation routes import nothing from an ai-* module", () => {

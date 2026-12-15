@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Save, ShieldCheck, SlidersHorizontal, UserCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { EmploymentTypeKey, HrmsSettingsInput, HrmsSettingsView } from "@timesheet/shared";
-import { canConfigureHrms } from "@timesheet/shared";
+import { HR_RETENTION_DEFAULT_YEARS, HR_RETENTION_MAX_YEARS, HR_RETENTION_MIN_YEARS, HR_RETENTION_YEARS_MESSAGE, canConfigureHrms } from "@timesheet/shared";
 import { SectionBoard, SettingsSection, useOpenSections, type BoardEntry } from "../../components/settings/settings-sections";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -23,6 +23,7 @@ import { Switch } from "../../components/ui/switch";
 import { toast } from "../../components/ui/toaster";
 import { hrmsSwitchRows, parseCheckpoints, type HrmsSwitchKey } from "../../lib/hrms-settings-rows";
 import { HR_KEYS_WARNING } from "../../lib/hr-approvals";
+import { HR_RETENTION_SETTING_HELP } from "../../lib/hr-offboarding";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { HR_SETTINGS_KEY, HR_STATUS_KEY, hrApi } from "../../services/hr-api";
@@ -44,6 +45,7 @@ interface Draft {
   checkerFallbackToSuperAdmin: boolean;
   notice: Record<EmploymentTypeKey, string>;
   checkpoints: string;
+  retentionYears: string;
 }
 
 function toDraft(s: HrmsSettingsView): Draft {
@@ -52,7 +54,8 @@ function toDraft(s: HrmsSettingsView): Draft {
     includeBankInPayrollExport: s.includeBankInPayrollExport,
     checkerFallbackToSuperAdmin: s.checkerFallbackToSuperAdmin,
     notice: Object.fromEntries(TYPES.map((t) => [t.key, s.noticeDaysByType[t.key] === undefined ? "" : String(s.noticeDaysByType[t.key])])) as Draft["notice"],
-    checkpoints: s.probationReviewCheckpoints.join(", ")
+    checkpoints: s.probationReviewCheckpoints.join(", "),
+    retentionYears: String(s.hrRecordRetentionYears ?? HR_RETENTION_DEFAULT_YEARS)
   };
 }
 
@@ -67,9 +70,12 @@ function toInput(d: Draft): { ok: true; input: HrmsSettingsInput } | { ok: false
   }
   const cp = parseCheckpoints(d.checkpoints);
   if (!cp.ok) return { ok: false, message: cp.message };
+  const years = d.retentionYears.trim();
+  const yearsNumber = Number(years);
+  if (!/^\d+$/.test(years) || yearsNumber < HR_RETENTION_MIN_YEARS || yearsNumber > HR_RETENTION_MAX_YEARS) return { ok: false, message: HR_RETENTION_YEARS_MESSAGE };
   return {
     ok: true,
-    input: { ...d.switches, noticeDaysByType, probationReviewCheckpoints: cp.days, includeBankInPayrollExport: d.includeBankInPayrollExport, checkerFallbackToSuperAdmin: d.checkerFallbackToSuperAdmin }
+    input: { ...d.switches, noticeDaysByType, probationReviewCheckpoints: cp.days, includeBankInPayrollExport: d.includeBankInPayrollExport, checkerFallbackToSuperAdmin: d.checkerFallbackToSuperAdmin, hrRecordRetentionYears: yearsNumber }
   };
 }
 
@@ -156,8 +162,8 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
     { id: "policies", name: "Approval and payroll policy", blurb: "Bank details in the payroll export, and who may approve when no HR checker exists.", Icon: UserCheck, state: "ready", stateLabel: "Policy" },
     {
       id: "periods",
-      name: "Notice and probation",
-      blurb: "Notice days per employment type, and the days at which a probation review falls due.",
+      name: "Notice, probation and retention",
+      blurb: "Notice days per employment type, the days at which a probation review falls due, and how long HR records are kept.",
       Icon: SlidersHorizontal,
       value: `${reviewDays} review days`,
       state: "ready",
@@ -266,6 +272,11 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
           <Label htmlFor="hrms-checkpoints">Probation review days</Label>
           <Input id="hrms-checkpoints" className="min-h-11 sm:min-h-9" inputMode="numeric" disabled={locked} value={draft.checkpoints} onChange={(e) => set({ checkpoints: e.target.value })} aria-describedby="hrms-checkpoints-hint" />
           <p id="hrms-checkpoints-hint" className="text-xs text-muted-foreground">Days after joining, separated by commas, for example 30, 60, 90. Up to 6 days, between 1 and 730, each later than the last.</p>
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="hrms-retention">Keep HR records for this many years after someone leaves</Label>
+          <Input id="hrms-retention" className="min-h-11 sm:min-h-9 sm:max-w-40" inputMode="numeric" disabled={locked} value={draft.retentionYears} onChange={(e) => set({ retentionYears: e.target.value })} aria-describedby="hrms-retention-hint" />
+          <p id="hrms-retention-hint" className="text-xs text-muted-foreground">{`${HR_RETENTION_SETTING_HELP} Whole years from ${HR_RETENTION_MIN_YEARS} to ${HR_RETENTION_MAX_YEARS}.`}</p>
         </div>
       </SettingsSection>
 

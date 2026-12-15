@@ -392,7 +392,7 @@ describe("PROBATION_EXTEND: the decision (D6, D7)", () => {
 });
 
 describe("registration (D6, D10)", () => {
-  it("handlers/index.ts registers PROBATION_EXTEND once; PROBATION_TERMINATE stays unregistered", async () => {
+  it("handlers/index.ts registers PROBATION_EXTEND once; outside this file's registry (reset), PROBATION_TERMINATE is the engine's 422 (phase 6 registers it: hr-probation-terminate.test.ts)", async () => {
     expect(registeredAtLoad).toMatchObject({ kind: "PROBATION_EXTEND", module: "core", sensitive: false });
     expect(registeredAtLoad?.viewPermission).toBeUndefined();
     expect(registeredAtLoad?.allowInactiveSubject).toBeUndefined();
@@ -406,7 +406,7 @@ describe("registration (D6, D10)", () => {
     const index = readFileSync(path.resolve(here, "../../src/services/hr-change/handlers/index.ts"), "utf8");
     expect(index.match(/^import "\.\.\/\.\.\/hr-probation\/probation-extend\.handler\.js";$/gm)).toHaveLength(1);
     expect(() => registry.registerHrChangeHandler(ext.PROBATION_EXTEND_HANDLER)).toThrow(/already registered/);
-    // The terminate kind is the engine's 422 (D10).
+    // With only PROBATION_EXTEND registered here, the terminate kind is the engine's 422 (phase 6 registers it for real).
     expect(
       await refusedWith(run(() => engine.createHrChangeRequest(HR(), { kind: "PROBATION_TERMINATE", subjectUserId: "asha", payload: {}, reason: REASON })))
     ).toMatchObject({ statusCode: 422, code: "HR_KIND_UNAVAILABLE" });

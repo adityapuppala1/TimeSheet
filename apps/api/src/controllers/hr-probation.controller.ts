@@ -8,6 +8,9 @@
  *   POST   /people/:userId/reviews                   signed in, write limiter    submitHrProbationReview (the service: D3)
  *   POST   /people/:userId/extension-requests        hr:manage, write limiter    requestProbationExtension (the PROBATION_EXTEND
  *                                                                                maker-checker request; HR approvals decides it)
+ *   POST   /people/:userId/termination-requests      hr:manage, write limiter    requestProbationTermination (the PROBATION_TERMINATE
+ *                                                                                request, plan 6 D7: "End employment"; needs
+ *                                                                                offboarding and probation on, the engine's gates)
  *   The 7.6 list, confirm and the legacy direct extend stay at /api/attendance/probation (hr-policies.controller.ts).
  *
  * THE RULES (the 3a-4b HR route rules; the pieces are reused from hr-documents.controller.ts):
@@ -32,23 +35,28 @@
  *   - D14: nothing AI, search or analytics imports this file (hr-documents-ai-boundary.test.ts).
  */
 import { Router, type Request } from "express";
-import { hrProbationExtensionRequestSchema, hrProbationReviewSubmitSchema, hrStrictObject, permissions } from "@timesheet/shared";
+import {
+  hrProbationExtensionRequestSchema,
+  hrProbationReviewSubmitSchema,
+  hrProbationTerminationRequestSchema,
+  hrStrictObject,
+  permissions
+} from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
 import { hrChecklistTaskRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { requestProbationExtension } from "../services/hr-probation/probation-extend.handler.js";
+import { requestProbationTermination } from "../services/hr-probation/probation-terminate.handler.js";
 import { getHrProbationPerson, listMyProbationReviews, submitHrProbationReview } from "../services/hr-probation/review.service.js";
-import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn } from "./hr-documents.controller.js";
+import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, isHrRouteId } from "./hr-documents.controller.js";
 
 const ROUTE_TAG = "hr-probation";
-/** User.id is VARCHAR(191). */
-const ID_MAX = 191;
 
 const noQuery = hrStrictObject({});
 /** No body at all reads as {} (the strict schemas then say what is missing). */
 const bodyOf = (req: Request): unknown => req.body ?? {};
-/** The route id, already checked to be 1-191 characters by the param check below. */
+/** The route id, already checked by the param check below (isHrRouteId). */
 const personOf = (req: Request) => String(req.params.userId);
 const personNotFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 
@@ -59,7 +67,7 @@ const writeLimiter = hrChecklistTaskRateLimit;
 export const hrProbationRouter = Router();
 hrProbationRouter.use(hrNoStore, hrSignedIn);
 hrProbationRouter.param("userId", (_req, _res, next, id: unknown) => {
-  next(typeof id === "string" && id.length >= 1 && id.length <= ID_MAX ? undefined : personNotFound());
+  next(isHrRouteId(id) ? undefined : personNotFound());
 });
 
 hrProbationRouter.get("/my-reviews", async (req, res) => {
@@ -80,6 +88,11 @@ hrProbationRouter.post("/people/:userId/reviews", writeLimiter, async (req, res)
 hrProbationRouter.post("/people/:userId/extension-requests", manages, writeLimiter, async (req, res) => {
   const body = hrProbationExtensionRequestSchema.parse(bodyOf(req));
   res.json(await requestProbationExtension(hrActorOf(req), personOf(req), body));
+});
+
+hrProbationRouter.post("/people/:userId/termination-requests", manages, writeLimiter, async (req, res) => {
+  const body = hrProbationTerminationRequestSchema.parse(bodyOf(req));
+  res.json(await requestProbationTermination(hrActorOf(req), personOf(req), body));
 });
 
 hrProbationRouter.use(hrFormErrors("HR_PROBATION_INVALID"), hrRouteErrors(ROUTE_TAG));

@@ -63,10 +63,10 @@ const flush = async () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
   }
 };
-const status = (onboarding = true) => ({ entitled: { core: true, onboarding: true }, enabled: { core: true, onboarding }, documentStorageMb: 0, hasChangeRequests: false });
-const serve = (routes: Record<string, unknown>, onboarding = true) =>
+const status = (onboarding = true, offboarding = false) => ({ entitled: { core: true, onboarding: true, offboarding: true }, enabled: { core: true, onboarding, offboarding }, documentStorageMb: 0, hasChangeRequests: false });
+const serve = (routes: Record<string, unknown>, onboarding = true, offboarding = false) =>
   get.mockImplementation(async (url: string) => {
-    if (url.endsWith("/hr/status")) return { data: status(onboarding) };
+    if (url.endsWith("/hr/status")) return { data: status(onboarding, offboarding) };
     for (const [k, v] of Object.entries(routes)) {
       if (!url.endsWith(k)) continue;
       if (v instanceof Error) throw v;
@@ -125,6 +125,18 @@ describe("People > Checklists", () => {
     await click("Assign to me");
     expect(document.querySelector("[role=dialog] [role=alert]")?.textContent).toBe("Only the person's own tasks can be given to them.");
     expect(patch).toHaveBeenCalledWith(expect.stringContaining("/hr/checklist-tasks/"), { assigneeId: "me1" });
+  });
+
+  it("Assign follows each row's own kind: onboarding on and offboarding off hides it on the exit row only, and the exit banner shows", async () => {
+    serve({ "/hr/checklists/unassigned": { items: [
+      { runId: ID.run, kind: "ONBOARDING", subject: person, task: task() },
+      { runId: "run-2", kind: "OFFBOARDING", subject: person, task: task({ id: "t-off", title: "Return laptop" }) }
+    ], nextCursor: null } }, true, false);
+    mount(createElement(PeopleChecklistsPage), "/?view=unassigned");
+    await flush();
+    expect(document.querySelectorAll("button").length).toBeGreaterThan(0);
+    expect([...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Assign").length).toBe(1);
+    expect(text()).toContain("Offboarding is switched off, so exit checklists are read-only.");
   });
 
   it("onboarding off: the banner shows, lists still render, and Assign is hidden", async () => {

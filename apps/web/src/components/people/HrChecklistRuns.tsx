@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrChecklistRunSummary, HrChecklistTaskView } from "@timesheet/shared";
-import { checklistServerMessage, dueLabel, ownerLabel, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
+import { checklistKindOn, checklistServerMessage, dueLabel, ownerLabel, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { formatDate } from "../../lib/format";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { anchorLabel, subjectPath } from "../../lib/hr-pre-joiners";
@@ -145,7 +145,6 @@ export function HrChecklistFinished() {
 
 export function HrChecklistUnassigned() {
   const status = useHrmsStatus();
-  const writable = Boolean(status?.enabled.onboarding);
   const selfId = useAuthStore((s) => s.user?.id);
   const { refresh } = useChecklistTaskActions();
   const [assign, setAssign] = useState<HrChecklistTaskView | null>(null);
@@ -185,7 +184,7 @@ export function HrChecklistUnassigned() {
                   <span>{`Owner: ${ownerLabel(r.task)}`}</span>
                   <Badge variant={DUE_BADGE[due.tone]}>{due.text}</Badge>
                 </div>
-                {writable && r.task.can.edit && r.task.ownerRole !== "EMPLOYEE" && r.subject.id !== selfId && (
+                {checklistKindOn(status, r.kind) && r.task.can.edit && r.task.ownerRole !== "EMPLOYEE" && r.subject.id !== selfId && (
                   <div>
                     <Button type="button" variant="outline" size="sm" className="min-h-[44px]" onClick={() => {
                         setAssignSubject(r.subject.id);

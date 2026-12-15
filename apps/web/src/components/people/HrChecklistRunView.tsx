@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrChecklistRunView as RunView, HrChecklistTaskView } from "@timesheet/shared";
-import { HR_CHECKLIST_NOTE_HELP, HR_CHECKLISTS_OFF_BANNER, checklistServerMessage, noteValid, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
+import { HR_CHECKLIST_NOTE_HELP, checklistKindOffBanner, checklistKindOn, checklistServerMessage, noteValid, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { anchorLabel, subjectDocumentsPath, subjectPath } from "../../lib/hr-pre-joiners";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -32,7 +32,7 @@ const RUN_BADGE = { OPEN: "default", DONE: "success", CANCELLED: "muted" } as co
 export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
   const status = useHrmsStatus();
   const selfId = useAuthStore((s) => s.user?.id);
-  const writable = Boolean(status?.enabled.onboarding) && selfId !== run.subject.id;
+  const writable = checklistKindOn(status, run.kind) && selfId !== run.subject.id;
   const { run: act, busyTaskId, refresh } = useChecklistTaskActions();
   const [note, setNote] = useState<{ mode: ChecklistNoteMode; task: HrChecklistTaskView } | null>(null);
   const [assign, setAssign] = useState<HrChecklistTaskView | null>(null);
@@ -77,7 +77,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
           <span>{progressLabel(run.progress)}</span>
         </div>
         {run.status === "CANCELLED" && run.cancelReason && <p className="whitespace-pre-line break-words text-sm">{`Cancelled: ${run.cancelReason}`}</p>}
-        {!status?.enabled.onboarding && status && <p className="text-sm text-muted-foreground">{HR_CHECKLISTS_OFF_BANNER}</p>}
+        {!checklistKindOn(status, run.kind) && status && <p className="text-sm text-muted-foreground">{checklistKindOffBanner(run.kind)}</p>}
         {writable && run.can.cancel && run.status === "OPEN" && (
           <div>
             <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setCancelling(true)}>

@@ -239,7 +239,8 @@ describe(`tenant migration ${NAME}`, () => {
   });
 
   it("Prisma models and the migration list the same columns", () => {
-    const fields = modelFields("HrPreJoiner");
+    // `erasedAt` is added by 20261215160000_hrms_offboarding (plan 6 D11), which pins it in its own test.
+    const fields = modelFields("HrPreJoiner").filter((f) => f.name !== "erasedAt");
     const columns = columnsOf(createBody("HrPreJoiner"));
     expect(columns.map((c) => c.name).sort()).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
     for (const field of fields) {

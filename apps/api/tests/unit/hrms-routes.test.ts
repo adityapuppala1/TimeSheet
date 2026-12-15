@@ -180,6 +180,18 @@ vi.mock("../../src/services/hr-probation/review.service.js", () => ({
   submitHrProbationReview: vi.fn()
 }));
 vi.mock("../../src/services/hr-probation/probation-extend.handler.js", () => ({ requestProbationExtension: vi.fn() }));
+// Plan 6: the exit, exit request, retention and export routers (partial mocks: the rest of each module stays real).
+const getMyExitState = vi.fn(async () => ({ exit: null, canResign: true }));
+const requestExitInitiate = vi.fn(async (_a: unknown, userId: string) => ({ id: "req-exit", userId }));
+const listHrRetentionQueue = vi.fn(async () => ({ items: [{ id: "case" }], nextCursor: null }));
+const exportMyHrData = vi.fn(async () => ({ fileName: "my-hr-data-2026-12-15.json", contentType: "application/json", body: Buffer.from("{}") }));
+vi.mock("../../src/services/hr-offboarding/exit.service.js", async (orig) => ({ ...(await orig<object>()), getMyExitState: () => getMyExitState() }));
+vi.mock("../../src/services/hr-offboarding/exit-handlers.js", async (orig) => ({
+  ...(await orig<object>()),
+  requestExitInitiate: (a: unknown, userId: string) => requestExitInitiate(a, userId)
+}));
+vi.mock("../../src/services/hr-retention/retention-cases.js", async (orig) => ({ ...(await orig<object>()), listHrRetentionQueue: () => listHrRetentionQueue() }));
+vi.mock("../../src/services/hr-export/export.service.js", async (orig) => ({ ...(await orig<object>()), exportMyHrData: () => exportMyHrData() }));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
@@ -266,7 +278,8 @@ describe("/api/hr", () => {
     expect((await request(app()).get("/api/hr/status")).body.hasChangeRequests).toBe(true);
     // Per caller, after the cache: the cached status is shared, the answer is not.
     expect(getHrmsStatusCached).toHaveBeenCalled();
-    expect(findFirstChangeRequest).toHaveBeenCalledWith({ select: { id: true } });
+    // The where carries the own-hidden kinds rule (plan 5 D4, plan 6 D5); hr-change-phase6-engine.test.ts pins it.
+    expect(findFirstChangeRequest).toHaveBeenCalledWith(expect.objectContaining({ select: { id: true } }));
     changeRequestRows = [];
     expect((await request(app()).get("/api/hr/status")).body.hasChangeRequests).toBe(false);
     // Still true after a switch-off: HR must reach and close what is waiting (D6).
@@ -527,6 +540,53 @@ describe("/api/hr", () => {
     expect(runs.status).toBe(200);
     expect(runs.body).toEqual({ items: [{ id: "run" }], nextCursor: null });
     expect(getHrProbationPerson).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts /exits (both routers), /retention and /exports before /people, and every earlier prefix still answers", async () => {
+    const person = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+    getHrProfileView.mockClear();
+    getMyExitState.mockClear();
+    requestExitInitiate.mockClear();
+    listHrRetentionQueue.mockClear();
+    exportMyHrData.mockClear();
+    // /exits/me is the person's own (signed in), and never read as an :exitId.
+    as("EMPLOYEE", EMPLOYEE_BASELINE);
+    const mine = await request(app()).get("/api/hr/exits/me");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toEqual({ exit: null, canResign: true });
+    expect(mine.headers["cache-control"]).toBe("no-store");
+    // The second /exits router answers what the first does not match.
+    as("HR_ADMIN", HR_ADMIN);
+    const initiate = await request(app())
+      .post(`/api/hr/exits/people/${person}/initiate-requests`)
+      .send({ type: "END_OF_CONTRACT", lastWorkingDate: "2027-01-31", rehireEligible: null, reason: "Contract ends" });
+    expect(initiate.status).toBe(200);
+    expect(initiate.body).toEqual({ id: "req-exit", userId: person });
+    expect(requestExitInitiate).toHaveBeenCalledTimes(1);
+    // /retention needs hr:config: HR_ADMIN yes, HR no.
+    const queue = await request(app()).get("/api/hr/retention/cases");
+    expect(queue.status).toBe(200);
+    expect(queue.body).toEqual({ items: [{ id: "case" }], nextCursor: null });
+    as("HR", HR);
+    expect((await request(app()).get("/api/hr/retention/cases")).status).toBe(403);
+    expect(listHrRetentionQueue).toHaveBeenCalledTimes(1);
+    // /exports/me is Download my data (D1: signed in, no module gate).
+    as("EMPLOYEE", EMPLOYEE_BASELINE);
+    const file = await request(app()).get("/api/hr/exports/me?format=json");
+    expect(file.status).toBe(200);
+    expect(file.headers["content-disposition"]).toBe('attachment; filename="my-hr-data-2026-12-15.json"');
+    expect(exportMyHrData).toHaveBeenCalledTimes(1);
+
+    // The neighbours keep their behaviour: /exits/people and /exports/people are not /people.
+    as("HR", HR);
+    const profile = await request(app()).get(`/api/hr/people/${person}/profile`);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ userId: person, via: "hr" });
+    const runs = await request(app()).get("/api/hr/checklists");
+    expect(runs.status).toBe(200);
+    const reviews = await request(app()).get("/api/hr/probation/my-reviews");
+    expect(reviews.status).toBe(200);
+    expect(getHrProfileView).toHaveBeenCalledTimes(1);
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {

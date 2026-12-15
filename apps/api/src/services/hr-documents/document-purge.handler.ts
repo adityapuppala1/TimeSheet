@@ -82,18 +82,37 @@ async function readBefore(tx: Prisma.TransactionClient, subjectUserId: string, p
   return `${BEFORE_PREFIX}${row.id}`;
 }
 
+/**
+ * D10, THE CRYPTO-SHRED, shared by this handler's apply and the plan 6 retention erase (hr-retention/anonymiser.ts, D11):
+ * the wrapped data key and the hash set to NULL, the free-text reject reason cleared, purgedAt / purgedById set, and
+ * deletedAt / deletedById set only when the document was not deleted already (COALESCE: an earlier delete keeps who and
+ * when). Only an un-purged row moves; `owner`, when given, must match too. True when this call purged the row; false when
+ * it was already purged (or is not the owner's). The caller holds its path's locks (the subject's User row for a purge,
+ * the D14 order for an erase); this writes the document row only, and audits nothing (each caller audits its own action).
+ * The file itself is unlinked after the commit (removePurgedHrDocumentFiles) or by the daily sweep.
+ */
+export async function purgeHrDocumentTx(
+  tx: Prisma.TransactionClient,
+  documentId: string,
+  actorId: string,
+  owner?: { userId: string } | { preJoinerId: string }
+): Promise<boolean> {
+  const now = new Date();
+  const { count } = await tx.hrDocument.updateMany({
+    where: { id: documentId, ...owner, purgedAt: null },
+    // The reject reason is free text HR may have typed an ID number into: "Deleted for good" clears it too.
+    data: { dataKeyEnc: null, sha256: null, rejectReason: null, purgedAt: now, purgedById: actorId }
+  });
+  if (count !== 1) return false;
+  // deletedAt = COALESCE(deletedAt, now): a document deleted before keeps who deleted it and when.
+  await tx.hrDocument.updateMany({ where: { id: documentId, ...owner, deletedAt: null }, data: { deletedAt: now, deletedById: actorId } });
+  return true;
+}
+
 /** D10: shred the wrapped key (and the hash), mark the row purged and deleted, audit ids only. */
 async function apply(ctx: HrApplyContext<HrDocumentPurgePayload>): Promise<void> {
   const { tx, requestId, subjectUserId, checkerId, payload } = ctx;
-  const now = new Date();
-  const { count } = await tx.hrDocument.updateMany({
-    where: { id: payload.documentId, userId: subjectUserId, purgedAt: null },
-    // The reject reason is free text HR may have typed an ID number into: "Deleted for good" clears it too.
-    data: { dataKeyEnc: null, sha256: null, rejectReason: null, purgedAt: now, purgedById: checkerId }
-  });
-  if (count !== 1) throw decided();
-  // deletedAt = COALESCE(deletedAt, now): a document deleted before keeps who deleted it and when.
-  await tx.hrDocument.updateMany({ where: { id: payload.documentId, userId: subjectUserId, deletedAt: null }, data: { deletedAt: now, deletedById: checkerId } });
+  if (!(await purgeHrDocumentTx(tx, payload.documentId, checkerId, { userId: subjectUserId }))) throw decided();
   // The checker's User row is locked by the engine, so the audit insert's foreign-key share lock is already held.
   await auditTx(tx, checkerId, "hr.document_purged", HR_DOCUMENT_ENTITY, payload.documentId, { subjectUserId, documentId: payload.documentId, requestId });
 }
@@ -142,13 +161,14 @@ export async function requestHrDocumentPurge(actor: HrActor, documentId: string,
 }
 
 /** Per org: rows with purgedAt set and storageKey not null, keyset by id in batches of 100: removeHrDocumentFile, then
- *  updateMany WHERE id AND storageKey = <read> SET storageKey null. One failing row is logged by id and code and skipped. Returns the count removed. */
-export async function sweepPurgedHrDocumentFiles(): Promise<number> {
+ *  updateMany WHERE id AND storageKey = <read> SET storageKey null. One failing row is logged by id and code and skipped. Returns the count removed.
+ *  `owner` narrows it to one person's documents (plan 6: the retention erase unlinks at once, after its commit). */
+export async function sweepPurgedHrDocumentFiles(owner?: { userId: string } | { preJoinerId: string }): Promise<number> {
   let removed = 0;
   let afterId: string | null = null;
   for (;;) {
     const rows: Array<{ id: string; storageKey: string | null }> = await prisma.hrDocument.findMany({
-      where: { purgedAt: { not: null }, storageKey: { not: null }, ...(afterId === null ? {} : { id: { gt: afterId } }) },
+      where: { ...owner, purgedAt: { not: null }, storageKey: { not: null }, ...(afterId === null ? {} : { id: { gt: afterId } }) },
       orderBy: { id: "asc" },
       take: SWEEP_BATCH,
       // storageKey is omitted by the tenant client: asked for by name.

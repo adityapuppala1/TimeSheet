@@ -99,6 +99,7 @@ import {
   hrPreJoinerManagerInvalid,
   hrPreJoinerNotFound,
   hrPreJoinerSiteInvalid,
+  assertHrPreJoinerNotErased,
   lockHrPreJoiner,
   type HrPreJoinerRow
 } from "./pre-joiner-lock.js";
@@ -140,6 +141,8 @@ async function acceptedPreJoiner(preJoinerId: string): Promise<HrPreJoinerRow> {
   if (!validId(preJoinerId)) throw hrPreJoinerNotFound();
   const row = await prisma.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: HR_PRE_JOINER_SELECT });
   if (!row) throw hrPreJoinerNotFound();
+  // Plan 6 D20 first: an erased candidate is read-only (409 HR_PERSON_ERASED), checked again under the lock.
+  assertHrPreJoinerNotErased(row);
   const status = row.status as SharedHrPreJoinerStatus;
   if (status === "JOINED" || status === "WITHDRAWN") throw hrPreJoinerClosed();
   if (status !== "ACCEPTED") throw notAccepted();
@@ -298,6 +301,7 @@ async function joiningRunTx(tx: Prisma.TransactionClient, plan: ConvertPlan): Pr
 async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
   const { early, input, actorId } = plan;
   const current = await lockHrPreJoiner(tx, early.id, "update");
+  assertHrPreJoinerNotErased(current);
   assertUnchanged(current, early);
   const personal = await tx.hrPreJoiner.findUnique({ where: { id: current.id }, select: { personalEmail: true } });
 

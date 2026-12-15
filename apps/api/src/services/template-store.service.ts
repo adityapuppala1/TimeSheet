@@ -61,6 +61,9 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "attendance.requested": ["approverName", "employeeName", "requestKind", "summary", "appUrl"],
   "attendance.decided": ["name", "requestKind", "decision", "decidedBy", "summary", "note", "appUrl"],
   "hr.probation": ["name", "subject", "message", "appUrl"],
+  // HRMS 6 (D16): fixed copy; the exit and retention notices never hand them a name, a type, a date or a reason.
+  "hr.exit": ["name", "subject", "message", "appUrl"],
+  "hr.retention_due": ["name", "subject", "message", "appUrl"],
   "hr.change_requested": ["name", "subject", "message", "appUrl"],
   "hr.change_decided": ["name", "subject", "message", "appUrl"],
   // HRMS 3a (D16): fixed copy; the service never hands it a document type, a reason or a file name.
@@ -147,6 +150,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "hr.document_expiring": "HR documents: a person or HR is told some documents expire soon. Never a type, a date or a count.",
   "hr.checklist_overdue": "HR checklists: a person or HR is told some checklist tasks are overdue. Never a person, a task or a count.",
   "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else HR: super admins, HR and HR admins).",
+  "hr.exit": "Exit notices: a resignation to accept, an exit accepted, withdrawn or rescinded, a last working day changed, and a blocked deactivation. Never a name, a type, a date or a reason.",
+  "hr.retention_due": "HR record retention: the weekly note to HR that some former employees' or candidates' records are due for review, with how many (plan 6 D10). Never a name, a date or a reason.",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
   "reminder.punch_out":
@@ -460,6 +465,14 @@ export function sampleVariables(key: string): Record<string, string> {
     "hr.probation": {
       name: "Aanya Sharma", subject: "Your employment has been confirmed",
       message: "Your probation is complete and your employment is confirmed with effect from 2026-06-30.", appUrl: "https://timesphere.local"
+    },
+    "hr.exit": {
+      name: "Aanya Sharma", subject: "There's an update about your employment",
+      message: "Open TimeSphere to read it.", appUrl: "https://timesphere.local"
+    },
+    "hr.retention_due": {
+      name: "Aanya Sharma", subject: "Some HR records are due for review",
+      message: "Open People > Retention to review them.", appUrl: "https://timesphere.local"
     },
     "reminder.escalation.manager": {
       managerName: "Mira Kapoor", employeeName: "Aanya Sharma",
@@ -829,6 +842,15 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },
   "hr.probation": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // HRMS 6 (D16): fixed copy from the service, like hr.probation.
+  "hr.exit": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.retention_due": {
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },

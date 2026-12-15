@@ -27,8 +27,10 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import {
+  HR_RETENTION_DEFAULT_YEARS,
   HRMS_DEFAULT_CHECKPOINTS,
   hrmsModules,
+  hrRetentionYearsSchema,
   type EmploymentTypeKey,
   type HrmsModule,
   type HrmsSettingsInput,
@@ -88,7 +90,9 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
     noticeDaysByType: noticeDaysSchema,
     probationReviewCheckpoints: checkpointsSchema,
     includeBankInPayrollExport: z.boolean(),
-    checkerFallbackToSuperAdmin: z.boolean()
+    checkerFallbackToSuperAdmin: z.boolean(),
+    // Plan 6 D10: optional on a save, so an older client that does not send it keeps the stored value.
+    hrRecordRetentionYears: hrRetentionYearsSchema.optional()
   })
   .strict();
 
@@ -140,6 +144,7 @@ type HrmsSettingsRow = NonNullable<Awaited<ReturnType<typeof prisma.hrmsSettings
 function toView(row: HrmsSettingsRow): HrmsSettingsView {
   const notice = noticeDaysSchema.safeParse(row.noticeDaysByType);
   const checkpoints = checkpointsSchema.safeParse(row.probationReviewCheckpoints);
+  const retention = hrRetentionYearsSchema.safeParse(row.hrRecordRetentionYears);
   return {
     enabled: row.enabled,
     documentsEnabled: row.documentsEnabled,
@@ -150,6 +155,8 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
     probationReviewCheckpoints: checkpoints.success ? checkpoints.data : [...HRMS_DEFAULT_CHECKPOINTS],
     includeBankInPayrollExport: row.includeBankInPayrollExport,
     checkerFallbackToSuperAdmin: row.checkerFallbackToSuperAdmin,
+    // Plan 6 D10: a value outside 1-50 (never written by this service) reads as the default, like the JSON columns.
+    hrRecordRetentionYears: retention.success ? retention.data : HR_RETENTION_DEFAULT_YEARS,
     // Never saved = null, so the screen can say "not configured yet" rather than a creation time.
     updatedAt: row.updatedById ? row.updatedAt.toISOString() : null,
     encryptionKeysConfigured: hrKeyRingConfigured()
@@ -169,8 +176,8 @@ export async function getHrmsSettings(): Promise<HrmsSettingsView> {
   return toView(await readRow());
 }
 
-/** Plain on/off switches: their audit row records {from, to}. Everything else (the notice days and
- *  the probation checkpoints) is HR policy and is audited by key name only. */
+/** Plain on/off switches: their audit row records {from, to}. Everything else (the notice days, the
+ *  probation checkpoints and the retention period) is HR policy and is audited by key name only. */
 const SWITCH_KEYS = [
   "enabled",
   "documentsEnabled",
@@ -190,7 +197,8 @@ const INPUT_KEYS = [
   "noticeDaysByType",
   "probationReviewCheckpoints",
   "includeBankInPayrollExport",
-  "checkerFallbackToSuperAdmin"
+  "checkerFallbackToSuperAdmin",
+  "hrRecordRetentionYears"
 ] as const satisfies readonly (keyof HrmsSettingsInput)[];
 
 /** Order-insensitive for the notice map ({FULL_TIME, INTERN} equals {INTERN, FULL_TIME}). */
@@ -203,8 +211,10 @@ function canonical(value: unknown): string {
 
 export async function saveHrmsSettings(actor: { id: string; ip?: string }, body: unknown): Promise<HrmsSettingsView> {
   // A ZodError here is a 422 with the field names (middleware/error.ts).
-  const input = hrmsSettingsInputSchema.parse(body);
+  const parsed = hrmsSettingsInputSchema.parse(body);
   const current = toView(await readRow());
+  // Plan 6 D10: a save without the retention period keeps the stored one.
+  const input = { ...parsed, hrRecordRetentionYears: parsed.hrRecordRetentionYears ?? current.hrRecordRetentionYears };
 
   const switchedOn = hrmsModules.filter((m) => input[MODULE_SWITCH[m]] && !current[MODULE_SWITCH[m]]);
 
@@ -244,6 +254,7 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
       probationReviewCheckpoints: input.probationReviewCheckpoints,
       includeBankInPayrollExport: input.includeBankInPayrollExport,
       checkerFallbackToSuperAdmin: input.checkerFallbackToSuperAdmin,
+      hrRecordRetentionYears: input.hrRecordRetentionYears,
       updatedById: actor.id
     }
   });

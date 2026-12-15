@@ -8,11 +8,16 @@
  *   - phase 2: PROFILE_SENSITIVE (services/hr-profile/profile-change.handler.ts)
  *   - phase 3a: DOCUMENT_PURGE (services/hr-documents/document-purge.handler.ts)
  *   - phase 5: PROBATION_EXTEND (services/hr-probation/probation-extend.handler.ts)
- *   - later: PROBATION_TERMINATE moved to 6 (plan 5 D10: it creates an HrExit, the offboarding module's), with
- *     NOTICE_WAIVE / LWD_CHANGE / FNF_SIGNOFF in 6, PAYROLL_REOPEN in 7.
+ *   - phase 6: EXIT_INITIATE, NOTICE_WAIVE, LWD_CHANGE and FNF_SIGNOFF (services/hr-offboarding/exit-handlers.ts, which
+ *     also imports PROBATION_TERMINATE's services/hr-probation/probation-terminate.handler.ts; plan 5 D10), and
+ *     RETENTION_ERASE (services/hr-retention/retention-erase.handler.ts). Both modules are Task 1 stubs that register
+ *     nothing until Tasks 3 and 5 fill them.
+ *   - later: PAYROLL_REOPEN in 7.
  * Tests register handlers themselves after resetHrChangeHandlersForTests(); the test-only handler
  * (tests/helpers/hr-test-handler.ts) must never be imported from here.
  */
 import "../../hr-profile/profile-change.handler.js";
 import "../../hr-documents/document-purge.handler.js";
 import "../../hr-probation/probation-extend.handler.js";
+import "../../hr-offboarding/exit-handlers.js";
+import "../../hr-retention/retention-erase.handler.js";

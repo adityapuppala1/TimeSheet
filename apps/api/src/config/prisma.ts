@@ -161,6 +161,8 @@ async function evictLeastRecentlyUsed() {
  *     Only the pre-joiner detail view and conversion name them; lists, checklist views, audits and logs never do.
  *   - HRMS phase 5: a probation review's strengths and improvements, HR free text (plan 5 D4). Only the review
  *     views name them; the list extras, the reminder worker, audits, notices, logs and Ask AI never do.
+ *   - HRMS phase 6: an exit's resignation reason and exit interview answers, both ciphertext (plan 6 D2, D6).
+ *     Only the exit detail view decrypts them; lists, the workers, audits, notices, logs and Ask AI never do.
  */
 export const TENANT_CLIENT_OMIT = {
   user: { dateOfBirth: true, gender: true },
@@ -180,7 +182,8 @@ export const TENANT_CLIENT_OMIT = {
   hrDocument: { dataKeyEnc: true, sha256: true, storageKey: true },
   hrPolicyAcknowledgement: { ipAddress: true },
   hrPreJoiner: { personalEmail: true, phone: true },
-  hrProbationReview: { strengths: true, improvements: true }
+  hrProbationReview: { strengths: true, improvements: true },
+  hrExit: { reasonEnc: true, interviewEnc: true }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**

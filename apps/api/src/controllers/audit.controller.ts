@@ -7,7 +7,9 @@
  *
  * HR ROWS (HRMS S4): `audit:view` is not enough to read `hr.*` actions. ADMIN holds `audit:view` but no
  * HR data, so unless the caller also holds `hr:view` the query ANDs in `hrAuditWhere` — in the database,
- * so an exact `?action=hr.…` cannot step around it and `take` never counts a hidden row.
+ * so an exact `?action=hr.…` cannot step around it and `take` never counts a hidden row. An `hr:view` holder never reads
+ * the rows about themselves (plan 5 D4, plan 6 D5): their exit and retention rows are found by their own exit and case ids,
+ * loaded first (hrOwnAuditRefsFor; nothing is read for a caller without `hr:view`).
  */
 import { Router } from "express";
 import { z } from "zod";
@@ -15,6 +17,7 @@ import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
+import { hrOwnAuditRefsFor } from "../services/hr-export/subject-audit.js";
 import { hrAuditWhere } from "../utils/hr-audit-visibility.js";
 
 export const auditRouter = Router();
@@ -39,8 +42,9 @@ auditRouter.get("/", validate(querySchema), async (req, res) => {
   const entity = (req.query.entity as string | undefined) || undefined;
   const actor = (req.query.actorId as string | undefined) || undefined;
   const take = Math.min(Number(req.query.take ?? 100) || 100, 500);
+  const own = await hrOwnAuditRefsFor(req.user!);
   const rows = await prisma.auditLog.findMany({
-    where: { action, entity, actorId: actor, AND: [hrAuditWhere(req.user!.permissions, req.user!.id)] },
+    where: { action, entity, actorId: actor, AND: [hrAuditWhere(req.user!.permissions, req.user!.id, own)] },
     orderBy: { createdAt: "desc" },
     take,
     include: { actor: { select: { id: true, name: true, email: true } } }

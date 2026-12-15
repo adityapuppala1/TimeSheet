@@ -5,10 +5,12 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { HR_PROBATION_RECOMMENDATION_LABELS } from "@timesheet/shared";
+import { HR_PROBATION_RECOMMENDATION_LABELS, permissions } from "@timesheet/shared";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { ratingText, reviewDueText, reviewTitle } from "../../lib/hr-probation";
 import { runInBackground } from "../../lib/run-in-background";
+import { useHrmsStatus } from "../../lib/use-hrms";
+import { useAuthStore } from "../../store/auth";
 import { hrProbationApi, hrProbationPersonKey } from "../../services/hr-api";
 import { HrProbationReviewDialog, type HrProbationReviewTarget } from "../people/HrProbationReviewDialog";
 import { Badge } from "../ui/badge";
@@ -16,6 +18,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
 import { CardError } from "./attendance-ui";
+import { HrProbationTerminateDialog, type HrProbationTerminateTarget } from "./HrProbationTerminateDialog";
 
 const TONE = { neutral: "outline", warning: "warning", danger: "destructive", success: "success", muted: "muted" } as const;
 const SHEET = "min-w-0 max-md:left-0 max-md:top-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-xl";
@@ -33,7 +36,14 @@ export function ProbationReviewsDialog({ person, onClose }: Readonly<{ person: {
 function ReviewsBody({ person }: Readonly<{ person: { userId: string; name: string } }>) {
   const query = useQuery({ queryKey: hrProbationPersonKey(person.userId), queryFn: () => hrProbationApi.person(person.userId), retry: false });
   const [target, setTarget] = useState<HrProbationReviewTarget | null>(null);
+  const [ending, setEnding] = useState<HrProbationTerminateTarget | null>(null);
+  const status = useHrmsStatus();
+  const held = useAuthStore((s) => s.user?.permissions);
   const data = query.data;
+  const selfId = useAuthStore((s) => s.user?.id);
+  const isSelf = selfId !== undefined && person.userId.toLowerCase() === selfId.toLowerCase();
+  const canEnd = !isSelf && status?.enabled.offboarding === true && held?.includes(permissions.HR_MANAGE) === true;
+  const recommended = data?.checkpoints.some((c) => c.review?.recommendation === "TERMINATE") === true;
   return (
     <>
       <DialogHeader>
@@ -74,7 +84,6 @@ function ReviewsBody({ person }: Readonly<{ person: { userId: string; name: stri
                     <p className="text-xs text-muted-foreground">
                       By {review.reviewer?.name ?? "a former manager"}, {hrExpiryDay(review.submittedAt)}
                     </p>
-                    {review.recommendation === "TERMINATE" && <p className="text-xs text-muted-foreground">Ending employment isn't available in TimeSphere yet. Handle it with the person's manager.</p>}
                   </div>
                 )}
                 {!review && data.can.submit && c.state !== "upcoming" && (
@@ -87,7 +96,22 @@ function ReviewsBody({ person }: Readonly<{ person: { userId: string; name: stri
           })}
         </ul>
       )}
+      {data && canEnd && (
+        <div className="grid min-w-0 gap-1 border-t border-border pt-3">
+          <div>
+            <Button
+              variant={recommended ? "destructive" : "outline"}
+              className="min-h-[44px]"
+              onClick={() => setEnding({ userId: person.userId, name: person.name, recommended })}
+            >
+              End employment
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">{recommended ? "A review recommends ending employment. An HR admin decides." : "No review recommends this. An HR admin decides."}</p>
+        </div>
+      )}
       <HrProbationReviewDialog target={target} onClose={() => setTarget(null)} />
+      <HrProbationTerminateDialog target={ending} onClose={() => setEnding(null)} />
     </>
   );
 }

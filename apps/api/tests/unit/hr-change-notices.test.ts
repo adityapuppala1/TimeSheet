@@ -341,6 +341,42 @@ describe("no value ever leaves", () => {
   });
 });
 
+describe("hidden kinds (plan 6 D16, final review SF1)", () => {
+  // Words that would tell a mailbox reader who, or what kind of request: names, labels, kind names.
+  const LEAKS = ["Sam", "Subject", "Mira", "Maker", "Chen", "Exit", "exit", "Employment", "Probation", "probation", "terminat", "Terminat", "Retention", "retention", "erase", "Erase", "HR record"];
+
+  it("every hidden kind's checker and maker emails are fixed copy with no name or kind; the in-app keeps the names", async () => {
+    const { HR_SUBJECT_HIDDEN_KINDS } = await import("../../src/utils/hr-audit-visibility.js");
+    for (const kind of HR_SUBJECT_HIDDEN_KINDS) {
+      state.inApp = [];
+      const req = { ...REQ, kind, fieldLabel: kind.startsWith("PROBATION") ? "Employment" : "Exit" };
+      await notices.noticeChangeRequested(req, ["c1"]);
+      await notices.noticeChangeDecided(req, "APPROVED", "Chen Checker");
+      await notices.noticeChangeDecided(req, "REJECTED", "Chen Checker");
+      await notices.noticeChangeDecided(req, "EXPIRED", null);
+      expect(state.inApp, kind).toHaveLength(4);
+      const [requested, ...decided] = state.inApp;
+      expect(requested.email.vars.subject).toBe("An HR request is waiting for your approval");
+      expect(requested.email.vars.message).toBe("An HR request is waiting for your approval. Open TimeSphere to review it.");
+      expect(requested.email.fallback.subject).toBe("An HR request is waiting for your approval");
+      expect(requested.email.fallback.html).toMatch(/href="[^"]*\/app\/people\/approvals"/);
+      for (const n of decided) expect(n.email.vars.message, kind).toBe("There's an update on an HR request you made. Open TimeSphere to read it.");
+      for (const n of state.inApp) {
+        // The recipient's own name (vars.name and the "Hi <first name>" greeting) is not a leak.
+        const mail = JSON.stringify([n.email.vars.subject, n.email.vars.message, n.email.fallback.subject, n.email.fallback.html.replace(/Hi [^<,]*/g, "")]);
+        for (const word of LEAKS) expect(mail, `${kind}: ${word}`).not.toContain(word);
+      }
+      // In-app (behind sign-in) still names them.
+      expect(requested.body).toBe(`Mira Maker asked to change ${req.fieldLabel} for Sam Subject.`);
+    }
+  });
+
+  it("a kind that is not hidden (PROFILE_SENSITIVE) keeps the named email", async () => {
+    await notices.noticeChangeRequested({ ...REQ, kind: "PROFILE_SENSITIVE" }, ["c1"]);
+    expect(state.inApp[0].email.vars.message).toBe("Mira Maker asked to change Bank account number for Sam Subject.");
+  });
+});
+
 describe("templates", () => {
   it("hr.change_notice is not an editable template: in no template map, so no super admin can override it", () => {
     expect(TEMPLATE_KEYS).not.toContain("hr.change_notice");

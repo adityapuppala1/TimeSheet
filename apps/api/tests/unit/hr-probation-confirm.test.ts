@@ -245,6 +245,12 @@ describe("confirm", () => {
   it("still refuses your own probation (a super admin excepted) and an unknown person, before any lock", async () => {
     expect(await refusedWith(run(() => svc.confirmProbation(actor("hal", "HR"), "hal", null, NOW)))).toMatchObject({ statusCode: 403, code: "PROBATION_SELF_DECISION" });
     expect(await refusedWith(run(() => svc.confirmProbation(actor("hal", "HR"), "HAL", null, NOW)))).toMatchObject({ statusCode: 403, code: "PROBATION_SELF_DECISION" });
+    // Task 6 review: judged on the loaded row's id too: the collation pads a trailing space, so "hal " finds Hal's own row.
+    expect(await refusedWith(run(() => svc.confirmProbation(actor("hal", "HR"), "hal ", null, NOW)))).toMatchObject({ statusCode: 403, code: "PROBATION_SELF_DECISION" });
+    // The direct extend (People (HR) core off: with it on, an extension is a request and the engine judges the maker).
+    gate.coreOn = false;
+    expect(await refusedWith(run(() => svc.extendProbation(actor("hal", "HR"), "hal  ", "2027-06-01", "More time", NOW)))).toMatchObject({ statusCode: 403, code: "PROBATION_SELF_DECISION" });
+    gate.coreOn = true;
     expect(await refusedWith(run(() => svc.confirmProbation(HR(), "nobody", null, NOW)))).toMatchObject({ statusCode: 404 });
     expect(raw).toHaveLength(0);
   });

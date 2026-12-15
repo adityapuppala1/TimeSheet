@@ -69,7 +69,7 @@ describe("create", () => {
     expect(gate.events.every((e) => !e.inTx)).toBe(true);
     const [subject, requested] = gate.events;
     expect(requested.args[1]).toEqual(["checker"]);
-    expect(requested.args[0]).toEqual({ id: view.id, fieldLabel: "Designation", subjectUserId: "subject", subjectName: "Sam Subject", makerId: "maker", makerName: "Mira Maker" });
+    expect(requested.args[0]).toEqual({ id: view.id, kind: "PROFILE_SENSITIVE", fieldLabel: "Designation", subjectUserId: "subject", subjectName: "Sam Subject", makerId: "maker", makerName: "Mira Maker" });
     expect(subject.args[1]).toBe("requested");
     expect(JSON.stringify(gate.events)).not.toMatch(/Senior Engineer|Staff Accountant|Promoted in the/);
   });
@@ -98,7 +98,7 @@ describe("create", () => {
     const view = await create();
     await vi.waitFor(() => expect(names()).toEqual(["subject", "requested"]));
     expect(failed).toBe(true);
-    expect(gate.events[0].args[0]).toEqual({ id: view.id, fieldLabel: "Designation", subjectUserId: "subject", subjectName: "a colleague", makerId: "maker", makerName: "Someone" });
+    expect(gate.events[0].args[0]).toEqual({ id: view.id, kind: "PROFILE_SENSITIVE", fieldLabel: "Designation", subjectUserId: "subject", subjectName: "a colleague", makerId: "maker", makerName: "Someone" });
     expect(gate.events[0].args[1]).toBe("requested");
     const logged = err.mock.calls.flat().map(String).join(" ");
     expect(logged).toContain(view.id);

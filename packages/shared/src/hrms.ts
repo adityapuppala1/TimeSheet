@@ -43,13 +43,18 @@ export interface HrmsSettingsView {
   includeBankInPayrollExport: boolean;
   /** A super admin may approve an HR change only when no other hr:approve holder exists. */
   checkerFallbackToSuperAdmin: boolean;
+  /** Plan 6 D10: years an HR record is kept after someone leaves (1-50, default 8). Document types keep their own periods. */
+  hrRecordRetentionYears: number;
   /** ISO time of the last save; null while the settings have never been saved. */
   updatedAt: string | null;
   /** Server-derived: is the HR_DATA_KEYS ring configured? Never part of a save. Core cannot be switched on without it. */
   encryptionKeysConfigured: boolean;
 }
 
-export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt" | "encryptionKeysConfigured">;
+/** A save. `hrRecordRetentionYears` (plan 6) is optional: a client that does not send it keeps the stored value. */
+export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears"> & {
+  hrRecordRetentionYears?: number;
+};
 
 export const HRMS_DEFAULT_CHECKPOINTS = [30, 60, 90] as const;
 
@@ -66,7 +71,10 @@ export const hrChangeKinds = [
   "LWD_CHANGE",
   "PAYROLL_REOPEN",
   "DOCUMENT_PURGE",
-  "FNF_SIGNOFF"
+  "FNF_SIGNOFF",
+  // Phase 6 (plan 6): appended LAST by 20261215160000_hrms_offboarding (an ENUM append is metadata-only).
+  "EXIT_INITIATE",
+  "RETENTION_ERASE"
 ] as const;
 export type HrChangeKind = (typeof hrChangeKinds)[number];
 
@@ -84,7 +92,9 @@ export const HR_CHANGE_KIND_LABELS: Record<HrChangeKind, string> = {
   LWD_CHANGE: "Last working day change",
   PAYROLL_REOPEN: "Payroll month re-open",
   DOCUMENT_PURGE: "Document purge",
-  FNF_SIGNOFF: "Full and final sign-off"
+  FNF_SIGNOFF: "Full and final sign-off",
+  EXIT_INITIATE: "Exit started by HR",
+  RETENTION_ERASE: "HR record erasure"
 };
 
 /** The fixed warnings a handler may put on a request for the checker (plan 2 D10). The row stores

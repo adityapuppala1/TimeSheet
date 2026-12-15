@@ -13,6 +13,11 @@
  *   - pendingProbationExtensionUserIds (D8, D17): the people among a list with a PENDING, unexpired
  *     PROBATION_EXTEND request. One query. Confirm reads it through its transaction client, under the
  *     subject's lock; the list and the person view read it plainly.
+ *   - pendingProbationDecisionUserIds (plan 6 D7, Task 3): the same over PROBATION_EXTEND AND PROBATION_TERMINATE, the
+ *     two decisions that block a confirm.
+ *   - hasOpenHrExit (plan 6 D7, D8): has the person a SUBMITTED or ACCEPTED exit? Someone on their way out is never confirmed
+ *     or extended, whatever the module switches say (an accepted exit outlives a switch-off, D1). Here, beside the other
+ *     probation reads, so the probation files need nothing from services/hr-offboarding/ but the 409 itself.
  */
 import type { Prisma } from "@prisma/client";
 import { permissions } from "@timesheet/shared";
@@ -57,4 +62,31 @@ export async function pendingProbationExtensionUserIds(
     select: { subjectUserId: true }
   });
   return new Set(rows.map((r) => r.subjectUserId));
+}
+
+/** The probation decisions a confirm waits on (plan 6 D7). */
+const PROBATION_DECISION_KINDS = ["PROBATION_EXTEND", "PROBATION_TERMINATE"] as const;
+
+/**
+ * The subjects among `userIds` with a PENDING, unexpired PROBATION_EXTEND or PROBATION_TERMINATE request (plan 6 D7). One query;
+ * none at all for an empty list. The same `db` and id rules as pendingProbationExtensionUserIds.
+ */
+export async function pendingProbationDecisionUserIds(
+  userIds: readonly string[],
+  db: Prisma.TransactionClient = prisma,
+  now: Date = new Date()
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const rows = await db.hrChangeRequest.findMany({
+    where: { kind: { in: [...PROBATION_DECISION_KINDS] }, status: "PENDING", expiresAt: { gt: now }, subjectUserId: { in: [...new Set(userIds)] } },
+    select: { subjectUserId: true }
+  });
+  return new Set(rows.map((r) => r.subjectUserId));
+}
+
+/** Plan 6 D7, D8: a SUBMITTED or ACCEPTED exit for this person, read plainly through `db` (confirm passes its transaction client,
+ *  under the subject's lock). Not gated on any switch. */
+export async function hasOpenHrExit(userId: string, db: Prisma.TransactionClient = prisma): Promise<boolean> {
+  const open = await db.hrExit.findFirst({ where: { userId, status: { in: ["SUBMITTED", "ACCEPTED"] } }, select: { id: true } });
+  return open !== null;
 }

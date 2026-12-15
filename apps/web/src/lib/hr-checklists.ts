@@ -21,6 +21,15 @@ export type DueTone = "neutral" | "warning" | "danger" | "success";
 
 export const HR_CHECKLIST_NOTE_HELP = "Don't type personal details here.";
 export const HR_CHECKLISTS_OFF_BANNER = "Onboarding is switched off, so checklists are read-only.";
+export const HR_OFFBOARDING_CHECKLISTS_OFF_BANNER = "Offboarding is switched off, so exit checklists are read-only.";
+
+/** Each checklist kind follows its own module switch (plan 6 Task 1 review SF1). PAYROLL has no screens yet. */
+export function checklistKindOn(status: { enabled: { onboarding: boolean; offboarding: boolean } } | undefined, kind: string): boolean {
+  if (kind === "ONBOARDING") return status?.enabled.onboarding === true;
+  if (kind === "OFFBOARDING") return status?.enabled.offboarding === true;
+  return false;
+}
+export const checklistKindOffBanner = (kind: string): string => (kind === "OFFBOARDING" ? HR_OFFBOARDING_CHECKLISTS_OFF_BANNER : HR_CHECKLISTS_OFF_BANNER);
 export const HR_CHECKLIST_STALE_MESSAGE = "This task was changed by someone else. We reloaded it. Check it, then try again.";
 
 export function dueLabel(task: Pick<HrChecklistTaskView, "dueDate" | "dueState" | "overdueDays">): { text: string; tone: DueTone } {

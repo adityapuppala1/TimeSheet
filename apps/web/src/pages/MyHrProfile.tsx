@@ -1,6 +1,8 @@
 /** My HR profile (/app/profile/hr): the signed-in person's own HR record. No permission gate (S8): everyone has one. */
 import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
+import { HrDownloadMyDataMenu } from "../components/people/HrDownloadMyDataMenu";
+import { HrMyExitCard } from "../components/people/HrMyExitCard";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
 import { PageHeader } from "../components/PageHeader";
@@ -17,7 +19,7 @@ export function MyHrProfilePage() {
   const view = profile.data;
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="My HR profile" description="Your HR record. Some details need HR's approval before they change." icon={UserRound} />
+      <PageHeader title="My HR profile" description="Your HR record. Some details need HR's approval before they change." icon={UserRound} actions={<HrDownloadMyDataMenu />} />
       {profile.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading your HR profile">
           <Skeleton className="h-16 w-full" />
@@ -41,6 +43,7 @@ export function MyHrProfilePage() {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
+          <HrMyExitCard />
           <HrSubjectChanges userId="me" />
           <HrProfileTabs userId="me" view={view} mode="self" />
         </>

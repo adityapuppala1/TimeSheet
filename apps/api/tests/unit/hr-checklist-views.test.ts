@@ -135,9 +135,9 @@ beforeEach(() => {
     tasks: [{ title: "Test eve open", ownerRole: "HR", assigneeId: null, dueDate: "2026-11-25" }]
   });
   R.e = ids.runId;
-  // A hand-inserted OFFBOARDING run (a kind that is not live in 4a): invisible everywhere.
+  // A hand-inserted PAYROLL run (a kind that is not live; OFFBOARDING went live in phase 6): invisible everywhere.
   ids = addRun(world, {
-    kind: "OFFBOARDING",
+    kind: "PAYROLL",
     subjectUserId: "bea",
     anchorDate: "2026-12-30",
     createdAt: new Date("2026-12-12T09:00:00Z"),
@@ -197,7 +197,7 @@ describe("HR lists", () => {
     for (const foreign of [R.d, R.x, "no-such-run"]) {
       expect(await refusedWith(run(() => views.listHrChecklistRuns(HR(), { cursor: foreign })))).toMatchObject({ statusCode: 422, code: "HR_CURSOR_INVALID" });
     }
-    expect(await refusedWith(run(() => views.listHrChecklistRuns(HR(), { kind: "OFFBOARDING" })))).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
+    expect(await refusedWith(run(() => views.listHrChecklistRuns(HR(), { kind: "PAYROLL" })))).toMatchObject({ statusCode: 422, code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
     expect(await refusedWith(run(() => views.listHrChecklistRuns(actor("asha", "EMPLOYEE"), {})))).toMatchObject({ statusCode: 403, code: "HR_CHECKLIST_FORBIDDEN" });
     for (const bad of [{ take: "51" }, { take: "0" }, { status: "open", extra: "1" }, { status: "all" }]) {
       await expect(run(() => views.listHrChecklistRuns(HR(), bad))).rejects.toThrow();
@@ -416,7 +416,7 @@ describe("My tasks", () => {
 });
 
 describe("kinds that are not live", () => {
-  it("runs and tasks of a not-live kind (a hand-inserted OFFBOARDING row) are invisible everywhere", async () => {
+  it("runs and tasks of a not-live kind (a hand-inserted PAYROLL row) are invisible everywhere", async () => {
     const lists = await Promise.all(
       (["open", "done", "cancelled"] as const).map((status) => run(() => views.listHrChecklistRuns(HR(), { status })))
     );
@@ -427,5 +427,70 @@ describe("kinds that are not live", () => {
     const mine = await run(() => views.listMyHrChecklistTasks(actor("ivan", "EMPLOYEE")));
     expect(JSON.stringify(mine)).not.toContain("Test exit");
     expect((await run(() => views.listPersonHrChecklists(HR(), "bea"))).map((r) => r.id)).toEqual([R.b]);
+  });
+});
+
+describe("an hr:view holder's own exit checklist (plan 6 D5, final review SF2)", () => {
+  it("their own OFFBOARDING runs leave every HR list and queue and are 404 by id (any id case); others' stay; own ONBOARDING unchanged", async () => {
+    const own = addRun(world, {
+      kind: "OFFBOARDING",
+      subjectUserId: "hal",
+      anchorDate: "2026-12-31",
+      templateName: "Standard exit",
+      createdAt: new Date("2026-12-14T09:00:00Z"),
+      tasks: [{ title: "Test hal exit access", ownerRole: "HR", assigneeId: null, dueDate: "2026-12-14", note: "Test hal secret note" }]
+    });
+    const ownCancelled = addRun(world, {
+      kind: "OFFBOARDING",
+      status: "CANCELLED",
+      subjectUserId: "hal",
+      anchorDate: "2026-11-30",
+      templateName: "Standard exit",
+      cancelReason: "Test hal cancel reason",
+      createdAt: new Date("2026-11-01T09:00:00Z"),
+      tasks: [{ title: "Test hal old exit", ownerRole: "HR", assigneeId: null, dueDate: "2026-11-30" }]
+    });
+    const peer = addRun(world, {
+      kind: "OFFBOARDING",
+      subjectUserId: "bea",
+      anchorDate: "2026-12-31",
+      templateName: "Standard exit",
+      createdAt: new Date("2026-12-14T10:00:00Z"),
+      tasks: [{ title: "Test bea exit access", ownerRole: "HR", assigneeId: null, dueDate: "2026-12-14" }]
+    });
+    const halOnboarding = addRun(world, {
+      subjectUserId: "hal",
+      anchorDate: "2026-12-20",
+      createdAt: new Date("2026-12-13T09:00:00Z"),
+      tasks: [{ title: "Test hal joining", ownerRole: "IT", assigneeId: "ivan", dueDate: "2026-12-20" }]
+    });
+
+    const asHal = [HR(), actor("HAL", "HR")];
+    for (const hal of asHal) {
+      const lists = await Promise.all((["open", "done", "cancelled"] as const).map((status) => run(() => views.listHrChecklistRuns(hal, { status }))));
+      const listed = lists.flatMap((l) => l.items.map((r) => r.id));
+      expect(listed).not.toContain(own.runId);
+      expect(listed).not.toContain(ownCancelled.runId);
+      expect(listed).toEqual(expect.arrayContaining([peer.runId, halOnboarding.runId]));
+      for (const id of [own.runId, ownCancelled.runId, own.runId.toUpperCase()]) {
+        expect(await refusedWith(run(() => views.getHrChecklistRun(hal, id)))).toMatchObject({ statusCode: 404, code: "HR_CHECKLIST_RUN_NOT_FOUND" });
+      }
+      expect((await run(() => views.getHrChecklistRun(hal, halOnboarding.runId))).id).toBe(halOnboarding.runId);
+      const queue = JSON.stringify(await run(() => views.listUnassignedHrChecklistTasks(hal, {})));
+      expect(queue).not.toContain("Test hal exit access");
+      expect(queue).not.toContain("Test hal secret note");
+      expect(queue).toContain("Test bea exit access");
+      const person = await run(() => views.listPersonHrChecklists(hal, "hal"));
+      expect(person.map((r) => r.id)).toEqual([halOnboarding.runId]);
+    }
+
+    // Another HR person still sees Hal's exit checklist, with its note and reason.
+    addHrUser(world, { id: "hana", role: "HR", name: "Hana Test" });
+    const hana = actor("hana", "HR");
+    const view = await run(() => views.getHrChecklistRun(hana, own.runId));
+    expect(view.tasks[0].note).toBe("Test hal secret note");
+    expect((await run(() => views.getHrChecklistRun(hana, ownCancelled.runId))).cancelReason).toBe("Test hal cancel reason");
+    expect((await run(() => views.listPersonHrChecklists(hana, "hal"))).map((r) => r.id)).toEqual([own.runId, halOnboarding.runId, ownCancelled.runId]);
+    expect(JSON.stringify(await run(() => views.listUnassignedHrChecklistTasks(hana, {})))).toContain("Test hal exit access");
   });
 });

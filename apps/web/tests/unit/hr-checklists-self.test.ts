@@ -49,11 +49,11 @@ function mount(node: ReactElement) {
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
 };
-const status = (core: boolean, onboarding = true) => ({ entitled: { core: true, onboarding: true }, enabled: { core, onboarding }, documentStorageMb: 0, hasChangeRequests: false });
+const status = (core: boolean, onboarding = true, offboarding = false) => ({ entitled: { core: true, onboarding: true, offboarding: true }, enabled: { core, onboarding, offboarding }, documentStorageMb: 0, hasChangeRequests: false });
 /** /hr/status plus the tasks. */
-const serve = (items: HrMyChecklistTask[] | Error, core = true, onboarding = true) =>
+const serve = (items: HrMyChecklistTask[] | Error, core = true, onboarding = true, offboarding = false) =>
   get.mockImplementation(async (url: string) => {
-    if (url.endsWith("/hr/status")) return { data: status(core, onboarding) };
+    if (url.endsWith("/hr/status")) return { data: status(core, onboarding, offboarding) };
     if (items instanceof Error) throw items;
     return { data: { items } };
   });
@@ -221,6 +221,28 @@ describe("the My tasks card", () => {
     const card = document.querySelector("#hr-tasks")!;
     expect(card.querySelectorAll("button").length).toBe(0);
     expect(card.textContent).toContain("Onboarding is switched off, so checklists are read-only.");
+  });
+
+  it("each kind follows its own switch: onboarding on and offboarding off leaves only the exit row read-only, with the exit banner", async () => {
+    serve([mine(), { ...mine(), kind: "OFFBOARDING", task: { ...mine().task, id: "t-off", title: "Return the laptop" } }], true, true, false);
+    mount(createElement(HrMyTasksCard));
+    await flush();
+    const rows = [...document.querySelectorAll("#hr-tasks li")];
+    expect(rows.length).toBe(2);
+    expect(rows[0]!.querySelectorAll("button").length).toBeGreaterThan(0);
+    expect(rows[1]!.querySelectorAll("button").length).toBe(0);
+    const card = document.querySelector("#hr-tasks")!.textContent ?? "";
+    expect(card).toContain("Offboarding is switched off, so exit checklists are read-only.");
+    expect(card).not.toContain("Onboarding is switched off");
+  });
+
+  it("with onboarding off and offboarding on, the exit row stays writable", async () => {
+    serve([{ ...mine(), kind: "OFFBOARDING" }], true, false, true);
+    mount(createElement(HrMyTasksCard));
+    await flush();
+    const card = document.querySelector("#hr-tasks")!;
+    expect(card.querySelectorAll("button").length).toBeGreaterThan(0);
+    expect(card.textContent).not.toContain("switched off");
   });
 
   it("a 409 HR_CHECKLIST_TASK_CHANGED shows a plain message and refetches", async () => {

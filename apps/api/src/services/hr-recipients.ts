@@ -41,3 +41,14 @@ export async function loadHrDigestRecipients(): Promise<{ id: string; name: stri
     take: HR_RECIPIENTS_MAX
   });
 }
+
+/** Plan 6 D10: the retention digest's recipients: active humans holding a role granted hr:config (primary or held),
+ *  ordered by id, at most HR_RECIPIENTS_MAX. They are the ones who can open People > Retention and act on it. */
+export async function loadHrConfigRecipients(): Promise<{ id: string; name: string }[]> {
+  return prisma.user.findMany({
+    where: { AND: [ACTIVE_HUMAN, holdsRoleWhere(grants(permissions.HR_CONFIG))] },
+    select: { id: true, name: true },
+    orderBy: { id: "asc" },
+    take: HR_RECIPIENTS_MAX
+  });
+}

@@ -21,11 +21,14 @@
  *   - 4b (pre-joiners, as built): keeps ONBOARDING. A run's subject is a user OR a pre-joiner (checklist-keys.ts
  *     hrChecklistSubjectOf, and the pre-joiner open-key form there); ONBOARDING's anchor for a pre-joiner run is
  *     the pre-joiner's plannedJoinDate. Conversion calls startHrChecklistRunTx and moveHrChecklistRunToUserTx.
- *   - 6 (exits): adds OFFBOARDING to HR_CHECKLIST_LIVE_KINDS and registers { module: "offboarding",
- *     currentAnchor: the accepted last working day (never User.lastWorkingDate, spec C11), startableByHr:
- *     false (accepting an exit starts it), remindWhenSubjectInactive: true (spec 3.8: deactivation happens
- *     "even if tasks are still open") }, seeds "Standard exit" by its own migration, and calls
- *     syncHrChecklistSubject after its LWD change commits.
+ *   - 6 (exits, as built; plan 6 D9): OFFBOARDING is in HR_CHECKLIST_LIVE_KINDS and registered here as
+ *     { module: "offboarding", currentAnchor: the lastWorkingDate of the person's newest ACCEPTED or COMPLETED
+ *     exit (by acceptedAt; never User.lastWorkingDate, spec C11; a pre-joiner run has none), startableByHr: TRUE
+ *     (accepting an exit starts "Standard exit" itself, hr-offboarding/exit-checklist.ts; HR may start a different
+ *     exit template by hand, which needs an accepted exit: no anchor is 422 HR_CHECKLIST_NO_ANCHOR),
+ *     remindWhenSubjectInactive: true (spec 3.8: deactivation happens "even if tasks are still open"),
+ *     startWindowPastDays: null }. "Standard exit" is seeded by 20261215160000_hrms_offboarding. An LWD_CHANGE
+ *     calls syncHrChecklistSubjectSafely after its commit, which re-dates the run from this anchor.
  *   - 7 (payroll): adds PAYROLL the same way, with module "payroll" and its period-end anchor.
  */
 import type { Prisma } from "@prisma/client";
@@ -96,8 +99,48 @@ const ONBOARDING: HrChecklistKindSpec = Object.freeze({
   startWindowPastDays: HR_CHECKLIST_START_PAST_DAYS
 } satisfies HrChecklistKindSpec);
 
+/** Plan 6 D9: an exit anchors on its accepted last working day. */
+const EXIT_ANCHOR_STATUSES = ["ACCEPTED", "COMPLETED"] as const;
+
+/** userId (lower-cased) -> the lastWorkingDate of their newest ACCEPTED or COMPLETED exit (by acceptedAt). One read. */
+async function exitLastDays(db: Prisma.TransactionClient, userIds: readonly string[]): Promise<Map<string, string | null>> {
+  if (userIds.length === 0) return new Map();
+  const exits = await db.hrExit.findMany({
+    where: { userId: { in: [...userIds] }, status: { in: [...EXIT_ANCHOR_STATUSES] } },
+    select: { userId: true, lastWorkingDate: true, acceptedAt: true },
+    orderBy: [{ acceptedAt: "desc" }, { id: "desc" }]
+  });
+  const out = new Map<string, string | null>();
+  for (const e of exits) if (!out.has(e.userId.toLowerCase())) out.set(e.userId.toLowerCase(), dayKeyOf(e.lastWorkingDate));
+  return out;
+}
+
+const OFFBOARDING: HrChecklistKindSpec = Object.freeze({
+  kind: "OFFBOARDING",
+  module: "offboarding",
+  async currentAnchor(db: Prisma.TransactionClient, run: HrChecklistRunSubjectIds) {
+    const userId = userOf(run);
+    if (userId === null) return null;
+    return (await exitLastDays(db, [userId])).get(userId.toLowerCase()) ?? null;
+  },
+  async currentAnchors(db: Prisma.TransactionClient, runs: readonly ({ id: string } & HrChecklistRunSubjectIds)[]) {
+    const byUser = await exitLastDays(db, distinct(runs.map(userOf)));
+    return new Map(runs.map((r) => {
+      const userId = userOf(r);
+      return [r.id, userId === null ? null : (byUser.get(userId.toLowerCase()) ?? null)] as const;
+    }));
+  },
+  startableByHr: true,
+  // Spec 3.8: the leaver is deactivated on schedule "even if tasks are still open"; those tasks still count.
+  remindWhenSubjectInactive: true,
+  startWindowPastDays: null
+} satisfies HrChecklistKindSpec);
+
 /** The registered kinds. A kind is served only when it is ALSO in HR_CHECKLIST_LIVE_KINDS (D1). */
-const REGISTRY: ReadonlyMap<SharedHrChecklistKind, HrChecklistKindSpec> = new Map([["ONBOARDING", ONBOARDING]]);
+const REGISTRY: ReadonlyMap<SharedHrChecklistKind, HrChecklistKindSpec> = new Map([
+  ["ONBOARDING", ONBOARDING],
+  ["OFFBOARDING", OFFBOARDING]
+]);
 
 const LIVE: readonly HrChecklistKindSpec[] = Object.freeze(
   HR_CHECKLIST_LIVE_KINDS.map((kind) => REGISTRY.get(kind)).filter((spec): spec is HrChecklistKindSpec => spec !== undefined)

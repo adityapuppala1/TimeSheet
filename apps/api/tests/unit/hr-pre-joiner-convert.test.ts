@@ -510,6 +510,24 @@ describe("refusals", () => {
     expect(world.user.filter((u) => u.email === WORK_EMAIL)).toHaveLength(0);
   });
 
+  it("plan 6 D20: an erased candidate is never converted: 409 HR_PERSON_ERASED, early and under the lock, and nothing is written", async () => {
+    const erased = addPreJoiner({ id: "pj-erased", erasedAt: new Date(), personalEmail: null });
+    expect(await refusedWith(doConvert(erased))).toMatchObject({ statusCode: 409, code: "HR_PERSON_ERASED" });
+    const late = addPreJoiner({ id: "pj-erased-late", personalEmail: null });
+    const original = client.$transaction;
+    let before = "";
+    client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {
+      client.$transaction = original;
+      // The erase committed after this caller's early read.
+      preJoinerRow(late).erasedAt = new Date();
+      before = snapshot();
+      return original(fn);
+    };
+    expect(await refusedWith(doConvert(late))).toMatchObject({ statusCode: 409, code: "HR_PERSON_ERASED" });
+    expect(snapshot()).toBe(before);
+    expect(world.user.filter((u) => u.email === WORK_EMAIL)).toHaveLength(0);
+  });
+
   it("a status or record changed between the early read and the lock is 409 HR_PRE_JOINER_CHANGED, never CLOSED, and writes nothing", async () => {
     for (const change of [
       (row: Record<string, any>) => Object.assign(row, { status: "JOINED", userId: "ravi" }),

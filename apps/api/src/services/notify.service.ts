@@ -103,6 +103,26 @@ export type NotificationCategory =
    * `hr.document_expiring`; exempt from the audit BCC like every `hr.*` category.
    */
   | "hr.checklist_overdue"
+  /**
+   * HRMS 6 (D16): an exit's outcome (accepted, withdrawn, rescinded, the last day changed, access ended), to the
+   * person, their manager and the HR set. The email is fixed copy with no name, type, date or reason ("There's an
+   * update about your employment."); the in-app row carries the name and the days, never a reason. Shares the
+   * leave-decided toggle like `hr.probation`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.exit"
+  /**
+   * HRMS 6 (D16): an exit asks someone to act: a resignation for the manager (or the HR set) to accept, or a
+   * deactivation that was blocked. Same fixed-copy rule as `hr.exit`. Shares the leave-requested toggle like
+   * `hr.probation_reminder`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.exit_action"
+  /**
+   * HRMS 6 (D10, D16): the weekly retention digest to the hr:config holders ("Some HR records are due for review").
+   * Fixed copy with one count (plan 6 D10: "<n> HR records are past their retention date."): never a name, a date or
+   * a reason. It asks someone to act, so it shares the leave-requested toggle;
+   * exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.retention_due"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -312,6 +332,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.checklist_assigned": null,
   // A request to act (overdue tasks), like hr.document_expiring.
   "hr.checklist_overdue": "emailLeaveRequested",
+  // Plan 6 D16: outcomes like hr.probation; requests to act (and the retention digest) like hr.probation_reminder.
+  "hr.exit": "emailLeaveDecided",
+  "hr.exit_action": "emailLeaveRequested",
+  "hr.retention_due": "emailLeaveRequested",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",

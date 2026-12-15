@@ -25,8 +25,9 @@ import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-polici
 export const hrChecklistKinds = ["ONBOARDING", "OFFBOARDING", "PAYROLL"] as const;
 export type HrChecklistKind = (typeof hrChecklistKinds)[number];
 /** D1: the kinds the engine serves now. Phases 6 and 7 widen it (and register their kind in the API's
- *  checklist-kinds.ts); the enum above never changes. */
-export const HR_CHECKLIST_LIVE_KINDS: readonly HrChecklistKind[] = ["ONBOARDING"];
+ *  checklist-kinds.ts); the enum above never changes. Phase 6 adds OFFBOARDING (plan 6 D9); the API serves a kind only
+ *  once it is ALSO registered there. */
+export const HR_CHECKLIST_LIVE_KINDS: readonly HrChecklistKind[] = ["ONBOARDING", "OFFBOARDING"];
 export const HR_CHECKLIST_KIND_LABELS: Record<HrChecklistKind, string> = { ONBOARDING: "Joining", OFFBOARDING: "Exit", PAYROLL: "Monthly payroll" };
 
 /** Who does the work (spec 3.3). Labels, not RoleName values and not permissions (D4). */

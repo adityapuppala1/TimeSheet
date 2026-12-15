@@ -26,14 +26,28 @@ import { sendMail } from "../mail.service.js";
 import { templates } from "../mail-templates.js";
 import { errorCodeOf } from "../../utils/error-code.js";
 import { sameUserId } from "./eligibility.js";
+import { HR_SUBJECT_HIDDEN_KINDS } from "../../utils/hr-audit-visibility.js";
+import type { HrChangeKind } from "@timesheet/shared";
 
-export type NoticeRow = { id: string; fieldLabel: string; subjectUserId: string; subjectName: string; makerId: string; makerName: string };
+/** `kind` is the request's kind: a hidden kind (HR_SUBJECT_HIDDEN_KINDS) gets the fixed email copy below. */
+export type NoticeRow = { id: string; kind?: HrChangeKind; fieldLabel: string; subjectUserId: string; subjectName: string; makerId: string; makerName: string };
 export type NoticeOutcome = "APPROVED" | "REJECTED" | "EXPIRED";
 /** A handler's subjectLink (plan 2 D7), passed by the engine only when the handler declares one. */
 export type NoticeLinkOptions = { link?: string };
 
 const APPROVALS_PATH = "/app/people/approvals";
 const link = (id: string) => `${APPROVALS_PATH}?id=${encodeURIComponent(id)}`;
+
+/**
+ * Plan 6 D16 (final review SF1): an email about a request of a hidden kind (probation, exit,
+ * retention) names nobody and no kind, so a pending termination never sits in a mailbox. Fixed copy
+ * for the checkers' and the maker's emails; the in-app notice (behind sign-in) keeps the names.
+ */
+const isHiddenKind = (req: NoticeRow): boolean => req.kind !== undefined && HR_SUBJECT_HIDDEN_KINDS.includes(req.kind);
+const HIDDEN_REQUESTED_SUBJECT = "An HR request is waiting for your approval";
+const HIDDEN_REQUESTED_MESSAGE = "An HR request is waiting for your approval. Open TimeSphere to review it.";
+const HIDDEN_DECIDED_SUBJECT = "There's an update on your HR request";
+const HIDDEN_DECIDED_MESSAGE = "There's an update on an HR request you made. Open TimeSphere to read it.";
 
 /** Never throws: the reason is logged by request id and error code only (no names, no values, no message). */
 async function safely(requestId: string, what: string, fn: () => Promise<unknown>): Promise<void> {
@@ -54,13 +68,16 @@ async function namesOf(ids: readonly string[]): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
-/** To each checker: "<maker> asked to change <field> for <subject>." (toggle and role mutes apply). */
+/** To each checker: "<maker> asked to change <field> for <subject>." (toggle and role mutes apply). A hidden kind's email is the fixed D16 copy. */
 export async function noticeChangeRequested(req: NoticeRow, checkerIds: readonly string[]): Promise<void> {
   await safely(req.id, "requested notice", async () => {
     const unique = [...new Set(checkerIds)];
     const names = await namesOf(unique);
     const subject = "HR change waiting for approval";
     const message = `${req.makerName} asked to change ${req.fieldLabel} for ${req.subjectName}.`;
+    const hidden = isHiddenKind(req);
+    const mailSubject = hidden ? HIDDEN_REQUESTED_SUBJECT : subject;
+    const mailMessage = hidden ? HIDDEN_REQUESTED_MESSAGE : message;
     for (const userId of unique) {
       await safely(req.id, "checker notice", () =>
         dispatchNotification({
@@ -71,14 +88,14 @@ export async function noticeChangeRequested(req: NoticeRow, checkerIds: readonly
           link: link(req.id),
           metadata: { hrChangeRequestId: req.id },
           // The email button opens the inbox itself (the mail path allows no query string).
-          email: emailPayload("hr.change_requested", names.get(userId) ?? "there", subject, message, APPROVALS_PATH)
+          email: emailPayload("hr.change_requested", names.get(userId) ?? "there", mailSubject, mailMessage, APPROVALS_PATH)
         })
       );
     }
   });
 }
 
-/** To the maker: approved / rejected / expired. The caller does not call this for a maker who decided it themselves. */
+/** To the maker: approved / rejected / expired. The caller does not call this for a maker who decided it themselves. A hidden kind's email is fixed copy (D16). */
 export async function noticeChangeDecided(req: NoticeRow, outcome: NoticeOutcome, checkerName: string | null, opts?: NoticeLinkOptions): Promise<void> {
   await safely(req.id, "decided notice", async () => {
     const word = outcome === "APPROVED" ? "approved" : "rejected";
@@ -89,6 +106,7 @@ export async function noticeChangeDecided(req: NoticeRow, outcome: NoticeOutcome
     // D7: a maker who is the subject (self-service) cannot open the approvals inbox; their own page
     // can. Canonical ids, compared as the database does (B1).
     const subjectLink = opts?.link && sameUserId(req.makerId, req.subjectUserId) ? opts.link : undefined;
+    const hidden = isHiddenKind(req);
     await dispatchNotification({
       userId: req.makerId,
       category: "hr.change_decided",
@@ -96,7 +114,9 @@ export async function noticeChangeDecided(req: NoticeRow, outcome: NoticeOutcome
       body: message,
       link: subjectLink ?? link(req.id),
       metadata: { hrChangeRequestId: req.id, outcome },
-      email: emailPayload("hr.change_decided", req.makerName, subject, message, subjectLink ?? APPROVALS_PATH)
+      email: hidden
+        ? emailPayload("hr.change_decided", req.makerName, HIDDEN_DECIDED_SUBJECT, HIDDEN_DECIDED_MESSAGE, subjectLink ?? APPROVALS_PATH)
+        : emailPayload("hr.change_decided", req.makerName, subject, message, subjectLink ?? APPROVALS_PATH)
     });
   });
 }

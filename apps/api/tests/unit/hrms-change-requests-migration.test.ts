@@ -24,8 +24,12 @@ const PRISMA_DIR = path.resolve(fileURLToPath(new URL("../../prisma", import.met
 const MIGRATIONS_DIR = path.join(PRISMA_DIR, "migrations");
 
 /** Model fields and indexes a later migration adds with its own guarded DDL (and pins in its own
- *  test): `flag`, `matchIdx` and the matchIdx index by 20261214130000_hrms_employee_profile (plan 2 D10). */
-const ADDED_LATER = new Set(["flag", "matchIdx"]);
+ *  test): `flag`, `matchIdx` and the matchIdx index by 20261214130000_hrms_employee_profile (plan 2 D10);
+ *  `erasedAt` by 20261215160000_hrms_offboarding (plan 6 D11). */
+const ADDED_LATER = new Set(["flag", "matchIdx", "erasedAt"]);
+/** The kinds this migration created; 20261215160000_hrms_offboarding appends EXIT_INITIATE and RETENTION_ERASE
+ *  (hrms-offboarding-migration.test.ts pins that MODIFY). */
+const KINDS_CREATED_HERE = 8;
 const INDEXES_ADDED_LATER = new Set(["matchIdx"]);
 
 /** Lower-cased, `--` comments stripped (they describe the very SQL being matched). Read lazily so a
@@ -81,7 +85,7 @@ describe(`tenant migration ${NAME}`, () => {
   });
 
   it("declares the kind and status enums with exactly the shared lists, in order", () => {
-    expect(sqlEnum("kind")).toEqual([...hrChangeKinds]);
+    expect(sqlEnum("kind")).toEqual(hrChangeKinds.slice(0, KINDS_CREATED_HERE));
     expect(sqlEnum("status")).toEqual([...hrChangeStatuses]);
     expect(createBody()).toMatch(/`status` enum\([^)]*\) not null default ''pending''/);
   });

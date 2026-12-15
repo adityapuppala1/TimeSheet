@@ -187,6 +187,9 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
       })
     },
     session: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    /** Phase 6: nobody in this directory has been erased or is leaving (assertNotReactivatingErased, the lastWorkingDate guard). */
+    hrRetentionCase: { findFirst: vi.fn(async () => null) },
+    hrExit: { count: vi.fn(async () => 0), findFirst: vi.fn(async () => null) },
     /** Row locks (`SELECT ... FOR UPDATE`) only: there is no concurrency to serialise in memory. */
     $queryRaw: vi.fn(async () => []),
     $transaction: vi.fn(async (arg: unknown) =>

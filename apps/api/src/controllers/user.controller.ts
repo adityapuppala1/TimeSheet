@@ -39,6 +39,8 @@ import { isHrmsModuleOn } from "../services/hrms-settings.service.js";
 import { hrSubjectTransaction, lockProfileSubject } from "../services/hr-profile/profile.service.js";
 import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
 import { syncHrChecklistSubjectSafely } from "../services/hr-checklists/checklist-sync.js";
+import { deactivateUserTx, revokeUserAccess, type UserAccessCause } from "../services/user-access.service.js";
+import { assertNotReactivatingErased } from "../services/hr-erased.js";
 import {
   ANY_ROLE,
   checkedProfileFields,
@@ -476,14 +478,22 @@ async function endSessionsOf(userId: string): Promise<void> {
  *  batch started, and a 409 from the lock lands in `skipped`, named, like any other refusal. */
 const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) => Promise<string | null>> = {
   ACTIVATE: async (target, { actor }) => {
-    await writeUnderActOnLock(actor, target.id, (tx) => tx.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } }));
+    // Review SF1: no credential from before the deactivation comes back with the account.
+    await revokeBeforeReactivation(target.status, "ACTIVE", target.id, "bulk");
+    await writeUnderActOnLock(actor, target.id, async (tx) => {
+      // Plan 6 D20: never an erased former employee (under the row lock writeUnderActOnLock took; the status re-read with it).
+      const current = await tx.user.findUnique({ where: { id: target.id }, select: { status: true } });
+      await assertNotReactivatingErased(tx, target.id, current?.status ?? target.status, "ACTIVE");
+      return tx.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } });
+    });
     return null;
   },
   DEACTIVATE: async (target, { actor }) => {
-    await writeUnderActOnLock(actor, target.id, (tx) => tx.user.update({ where: { id: target.id }, data: { status: "INACTIVE" } }));
-    // Deactivating without ending sessions leaves the person working until their token
-    // expires, which is not what "deactivate" means to the person who clicked it.
-    await endSessionsOf(target.id);
+    await writeUnderActOnLock(actor, target.id, (tx) => deactivateUserTx(tx, target.id));
+    // Deactivating without ending access leaves the person working until their token expires, which
+    // is not what "deactivate" means to the person who clicked it. After the commit (plan 6 D8, C6):
+    // sessions, the calendar feed, reset links, MCP credentials and approval delegations.
+    await revokeUserAccess(target.id, "bulk");
     return null;
   },
   RESET_PASSWORD: async (target, { actor, password, generatedPasswords }) => {
@@ -521,7 +531,7 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     await writeUnderActOnLock(actor, target.id, (tx) =>
       tx.user.update({ where: { id: target.id }, data: { deletedAt: new Date(), status: "INACTIVE" } })
     );
-    await endSessionsOf(target.id);
+    await revokeUserAccess(target.id, "delete");
     // Out of the workspace finder too — see the single DELETE route below.
     await forgetWorkspaceMembership(requireTenantContext().orgId, target.email);
     return null;
@@ -785,11 +795,26 @@ async function probationEndImportWarnings(userId: string, data: { probationEndDa
   return changed ? ["Probation end not changed: with People (HR) on, it changes through an extension request."] : [];
 }
 
+/**
+ * Plan 6 C12: with People (HR) offboarding on, an existing person's last working day moves only through People > Exits. A
+ * changed one in an import row is skipped with a warning (the rest of the row still saves); the stored one is no change and
+ * is not written either. A new person's last working day is initial data.
+ */
+async function lastDayImportWarnings(userId: string, data: { lastWorkingDate?: Date | null }, needsExit: () => Promise<boolean>): Promise<string[]> {
+  if (data.lastWorkingDate === undefined || !(await needsExit())) return [];
+  const stored = await prisma.user.findUnique({ where: { id: userId }, select: { lastWorkingDate: true } });
+  const changed = !sameDay(stored?.lastWorkingDate, data.lastWorkingDate);
+  delete data.lastWorkingDate;
+  return changed ? ["Last working day not changed: with People (HR) offboarding on, it changes through People > Exits."] : [];
+}
+
 /** The import's probation switches, read lazily and once per file (plan 5 D9): does a probation end need a request, and the
  *  join-date freeze (null while People (HR) core or probation is off). */
 interface ImportProbationGate {
   needsRequest: () => Promise<boolean>;
   freezer: () => Promise<ProbationEndFreezer | null>;
+  /** Plan 6 C12: is People (HR) offboarding on (a last working day then moves only through People > Exits)? */
+  lastDayNeedsExit: () => Promise<boolean>;
 }
 
 /**
@@ -844,6 +869,8 @@ async function updateImportedUser(
   }
   // Plan 5 D9 (C12): the same for an existing person's probation end.
   warnings.push(...(await probationEndImportWarnings(existing.id, data, probation.needsRequest)));
+  // Plan 6 C12: the same for an existing person's last working day.
+  warnings.push(...(await lastDayImportWarnings(existing.id, data, probation.lastDayNeedsExit)));
   const unchanged = [
     row.name !== existing.name ? "name" : null,
     row.role !== existing.role.name ? "role" : null,
@@ -913,9 +940,12 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
   let probationOn: Promise<boolean> | undefined;
   let freezerOn: Promise<ProbationEndFreezer | null> | undefined;
   const needsRequest = () => (probationOn ??= probationEndNeedsRequest(true));
+  // Plan 6 C12: the offboarding switch, likewise lazily and once per file, only for an updated row with a last working day.
+  let offboardingOn: Promise<boolean> | undefined;
   const probationGate: ImportProbationGate = {
     needsRequest,
-    freezer: () => (freezerOn ??= needsRequest().then((on) => (on ? probationEndFreezer() : null)))
+    freezer: () => (freezerOn ??= needsRequest().then((on) => (on ? probationEndFreezer() : null))),
+    lastDayNeedsExit: () => (offboardingOn ??= lastDayNeedsExit(true))
   };
 
   // Pass 1 — create (or, when asked, update) every valid row without a manager link yet.
@@ -1240,6 +1270,44 @@ async function auditProbationEndFrozen(actorId: string, userId: string, frozen: 
   if (frozen) await audit(actorId, "hr.probation_end_frozen", "User", userId, { field: "probationEndDate", cause: "joinDate" });
 }
 
+/** Plan 6 C12: is People (HR) offboarding on, for a last working day that was `sent`? False, with no read, when none was
+ *  sent. A control-plane read: never call it inside a transaction. */
+async function lastDayNeedsExit(sent: boolean): Promise<boolean> {
+  return sent && isHrmsModuleOn("offboarding");
+}
+
+/** Plan 6 C12: with offboarding on (`exitOnly`), a CHANGED last working day is refused (compared with the value read under
+ *  the row lock); it moves through People > Exits (an accepted exit or an LWD_CHANGE request). Re-sending the stored value
+ *  is no change. Clearing it is allowed while the person has no open exit (review SF2: a stale day left from before
+ *  offboarding, or from a withdrawn exit), read through `tx` after the User lock (D14: a plain read). */
+async function assertLastDayUnchanged(
+  tx: Prisma.TransactionClient,
+  exitOnly: boolean,
+  userId: string,
+  stored: Date | null | undefined,
+  sent: Date | null | undefined
+): Promise<void> {
+  if (!exitOnly || sameDay(stored, sent)) return;
+  if (sent === null && (await tx.hrExit.count({ where: { userId, status: { in: ["SUBMITTED", "ACCEPTED"] } } })) === 0) return;
+  throw new AppError(409, "With People (HR) offboarding on, a last working day changes through People > Exits.", { code: "HR_FIELD_NEEDS_REQUEST" });
+}
+
+/** Plan 6 D8: a PATCH that leaves the person not ACTIVE (INACTIVE, or PENDING_VERIFICATION) revokes their access, after its
+ *  commit (revokeUserAccess never throws). */
+async function revokeAccessAfterPatch(status: PatchData["status"], userId: string): Promise<void> {
+  if (status !== undefined && status !== "ACTIVE") await revokeUserAccess(userId, "admin");
+}
+
+/**
+ * Plan 6 D8 (review SF1): bringing a person back to ACTIVE first revokes every credential they held, BEFORE the write. The
+ * deactivation already revoked them after its commit, but that step never throws: had it failed, the old sessions, feed URL,
+ * reset links and MCP tokens would come back to life with the account. Before the write, while the account is not ACTIVE,
+ * nobody can sign in or refresh, so no credential slips through between the revocation and the reactivation.
+ */
+async function revokeBeforeReactivation(before: string, next: string | undefined, userId: string, cause: UserAccessCause): Promise<void> {
+  if (next === "ACTIVE" && before !== "ACTIVE") await revokeUserAccess(userId, cause);
+}
+
 /** The PATCH's probation switches, read once before its transaction: whether a sent probation end needs a request (D9), and
  *  the join-date freezer (review SF1). No read at all when neither field was sent. */
 async function probationPatchRules(data: PatchData): Promise<{ endRequestOnly: boolean; freezer: ProbationEndFreezer | null }> {
@@ -1335,6 +1403,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // the join-date freeze (review SF1) with it.
   const probationRules = await probationPatchRules(data);
   let probationEndFrozen = false;
+  // Plan 6 C12: likewise for a last working day (People (HR) offboarding on), read before the transaction.
+  const lastDayExitOnly = await lastDayNeedsExit(data.lastWorkingDate !== undefined);
 
   // A non-null manager is a second User row this transaction reaches: the update's
   // User_managerId_fkey check share-locks it. Taken after the subject's lock, that could deadlock
@@ -1342,6 +1412,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // it is locked WITH the subject, in one ascending statement (D12). Locked whenever one is sent, not
   // only when it differs from the row read above: that read is outside the lock and may be stale.
   const managerLock = [data.managerId].filter((id): id is string => typeof id === "string");
+  // Review SF1: a reactivation revokes the old credentials before the write.
+  await revokeBeforeReactivation(row.status, data.status, targetId, "admin");
 
   // READ COMMITTED (hrSubjectTransaction, HR_TX_OPTIONS): every read below runs after the lock and
   // sees what committed before it was granted, whatever is read first, so the S1 guard always sees a
@@ -1357,18 +1429,22 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       await lockProfileSubject(tx, targetId, undefined, ...managerLock);
       const locked = await tx.user.findUnique({
         where: { id: targetId },
-        select: { ...AUTHORITY_TARGET_SELECT, email: true, dateOfBirth: dateOfBirthNeedsRequest, ...PROBATION_FREEZE_SELECT }
+        select: { ...AUTHORITY_TARGET_SELECT, email: true, dateOfBirth: dateOfBirthNeedsRequest, lastWorkingDate: lastDayExitOnly, ...PROBATION_FREEZE_SELECT }
       });
       if (!locked) throw new AppError(404, "User not found");
       if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
         throw new AppError(409, "This person's roles changed while you were editing. Reload and try again.");
       }
+      // Plan 6 D20: an erased former employee is never reactivated (under this lock, which the erase's apply also takes).
+      await assertNotReactivatingErased(tx, targetId, locked.status, data.status);
       // D9: compared under the lock, so an approved change that landed meanwhile counts as stored.
       if (dateOfBirthNeedsRequest && !sameDay((locked as { dateOfBirth?: Date | null }).dateOfBirth, data.dateOfBirth)) {
         throw dateOfBirthNeedsRequestError();
       }
       // Plan 5 D9: the same compare for the probation end, so an extension approved while this waited counts as stored.
       assertProbationEndUnchanged(probationRules.endRequestOnly, locked.probationEndDate, data.probationEndDate);
+      // Plan 6 C12: the same compare for the last working day, so an LWD_CHANGE approved while this waited counts as stored.
+      await assertLastDayUnchanged(tx, lastDayExitOnly, targetId, (locked as { lastWorkingDate?: Date | null }).lastWorkingDate, data.lastWorkingDate);
       // Review SF1: a corrected join date keeps the default end in force (written with it, from this locked row).
       probationEndFrozen = freezeProbationEnd(probationRules.freezer, locked, data);
       // S1 (plan 2 D8): a real change of address (not the same one in another case) is refused while
@@ -1390,6 +1466,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   await auditProbationEndFrozen(req.user!.id, user.id, probationEndFrozen);
   // After the transaction above committed (plan 4a D8, D11); it never throws: the save stands.
   await syncChecklistsAfterPatch(req.body, user.id);
+  // Plan 6 D8: a PATCH that deactivates ends the person's access too, after the commit (it used to leave sessions alive).
+  await revokeAccessAfterPatch(data.status, user.id);
   const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();
 
@@ -1430,8 +1508,9 @@ userRouter.delete("/:id", async (req, res) => {
   // workspace to whoever holds that mailbox next. Deactivation keeps it: they may come back.
   await forgetWorkspaceMembership(requireTenantContext().orgId, deleted.email);
   // The bulk DELETE path (POST /bulk) already does this; the single-user route didn't, which
-  // left the deleted person's Session rows alive and refreshable.
-  await prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+  // left the deleted person's Session rows alive and refreshable. Every credential, after the commit
+  // (plan 6 D8, C6).
+  await revokeUserAccess(id, "delete");
   await audit(req.user!.id, "user.deleted", "User", id);
   res.status(204).send();
 });

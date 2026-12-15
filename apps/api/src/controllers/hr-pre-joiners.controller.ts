@@ -60,7 +60,7 @@ import { hrPreJoinerNotFound } from "../services/hr-pre-joiners/pre-joiner-lock.
 import { acceptHrPreJoiner, createHrPreJoiner, updateHrPreJoiner, withdrawHrPreJoiner } from "../services/hr-pre-joiners/pre-joiner.service.js";
 import { getHrPreJoiner, getHrSeatHeadroom, listHrPreJoiners } from "../services/hr-pre-joiners/pre-joiner-views.js";
 import { assertHrmsModuleEnabled } from "../services/hrms-settings.service.js";
-import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, hrUploadChain, runHrUpload } from "./hr-documents.controller.js";
+import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, hrUploadChain, isHrRouteId, runHrUpload } from "./hr-documents.controller.js";
 
 const ROUTE_TAG = "hr-pre-joiners";
 /** HrPreJoiner.id is VARCHAR(191). */
@@ -80,10 +80,8 @@ const documentsQuery = hrStrictObject({ includeDeleted: z.enum(["true", "false"]
 
 /** No body at all reads as {} (the strict schemas then say what is missing). */
 const bodyOf = (req: Request): unknown => req.body ?? {};
-/** The route id, already checked to be 1-191 characters by the param checks below. */
+/** The route id, already checked by the param check below (isHrRouteId). */
 const preJoinerIdOf = (req: Request) => String(req.params.preJoinerId);
-
-const isPreJoinerId = (id: unknown): boolean => typeof id === "string" && id.length >= 1 && id.length <= ID_MAX;
 
 const views = requireHrAccess(permissions.HR_VIEW);
 const manages = requireHrAccess(permissions.HR_MANAGE);
@@ -96,7 +94,7 @@ const uploadChain = hrUploadChain(hrDocumentUpload);
 export const hrPreJoinersRouter = Router();
 hrPreJoinersRouter.use(hrNoStore, hrSignedIn);
 hrPreJoinersRouter.param("preJoinerId", (_req, _res, next, id: unknown) => {
-  next(isPreJoinerId(id) ? undefined : hrPreJoinerNotFound());
+  next(isHrRouteId(id) ? undefined : hrPreJoinerNotFound());
 });
 
 hrPreJoinersRouter.get("/", views, async (req, res) => {
@@ -149,7 +147,7 @@ hrPreJoinerDocumentsRouter.use(hrNoStore, hrSignedIn);
 
 // A param of the mount path (mergeParams), so router.param never sees it: checked here, before any gate.
 const checkPreJoiner: RequestHandler = (req, _res, next) => {
-  next(isPreJoinerId(req.params.preJoinerId) ? undefined : hrPreJoinerNotFound());
+  next(isHrRouteId(req.params.preJoinerId) ? undefined : hrPreJoinerNotFound());
 };
 hrPreJoinerDocumentsRouter.use(checkPreJoiner);
 

@@ -39,6 +39,7 @@
  * mayManageProbation, probationNeedsRequest and pendingProbationExtensionUserIds back. Safe as ESM because both
  * sides use the other's exports only inside functions: keep it that way (no top-level use).
  */
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import type { HrProbationListExtras } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
@@ -58,7 +59,15 @@ import { loadHrDigestRecipients } from "./hr-recipients.js";
 import { auditTx } from "./audit.service.js";
 import { hrSubjectTransaction, lockProfileSubject } from "./hr-profile/profile.service.js";
 import { sameUserId } from "./hr-change/eligibility.js";
-import { mayManageProbation, pendingProbationExtensionUserIds, probationNeedsRequest, type ProbationActor } from "./hr-probation/probation-access.js";
+import {
+  hasOpenHrExit,
+  mayManageProbation,
+  pendingProbationDecisionUserIds,
+  pendingProbationExtensionUserIds,
+  probationNeedsRequest,
+  type ProbationActor
+} from "./hr-probation/probation-access.js";
+import { hrExitOpen } from "./hr-offboarding/exit-writes.js";
 import { noticeProbationConfirmed, noticeProbationExtended } from "./hr-probation/probation-notices.js";
 import { hrProbationListExtras } from "./hr-probation/review-summary.js";
 import { runInBackground } from "../utils/run-in-background.js";
@@ -310,6 +319,22 @@ const probationBusy = () => new AppError(409, "Someone else is changing this per
 const noticePerson = (p: PersonRow) => ({ id: p.id, name: p.name, managerId: p.managerId });
 
 /**
+ * Plan 5 D8, plan 6 D7, under the subject's lock, People (HR) core on: a waiting extension is 409 PROBATION_EXTENSION_PENDING (as
+ * before), a waiting PROBATION_TERMINATE is 409 PROBATION_DECISION_PENDING. (With core off no such request can be approved, the
+ * engine's module gate, so a leftover one blocks nothing and is not read.)
+ */
+async function assertNoProbationDecisionPending(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<void> {
+  if ((await pendingProbationExtensionUserIds([userId], tx, now)).size > 0) {
+    throw new AppError(409, "An extension is waiting for approval. Reject or cancel it in HR approvals before confirming.", { code: "PROBATION_EXTENSION_PENDING" });
+  }
+  if ((await pendingProbationDecisionUserIds([userId], tx, now)).size > 0) {
+    throw new AppError(409, "A decision about this probation is waiting for approval. Reject or cancel it in HR approvals before confirming.", {
+      code: "PROBATION_DECISION_PENDING"
+    });
+  }
+}
+
+/**
  * Plan 5 D8. The gate, the actor and the self rule first; then ONE READ COMMITTED transaction: the subject's and
  * the actor's User rows FOR UPDATE in one ascending statement (D13: the actor's row too, because the audit insert
  * share-locks it), the re-read, the already-confirmed and pending-extension refusals, the write and its audit row.
@@ -323,6 +348,8 @@ export async function confirmProbation(actor: ProbationActor, userId: string, no
   const strict = await probationNeedsRequest();
   assertNotSelf(actor, userId, strict);
   const found = await loadPerson(userId);
+  // Again on the LOADED row's id (Task 6 review): a route id the collation pads or folds can find your own row.
+  assertNotSelf(actor, found.id, strict);
   const p = await hrSubjectTransaction(async (tx) => {
     await lockProfileSubject(tx, found.id, actor.id);
     const locked = await tx.user.findFirst({ where: { id: found.id, ...COUNTED_PEOPLE }, select: PERSON_SELECT });
@@ -330,9 +357,9 @@ export async function confirmProbation(actor: ProbationActor, userId: string, no
     if (locked.probationConfirmedAt) throw new AppError(409, `${locked.name}'s employment is already confirmed.`, { code: "PROBATION_ALREADY_CONFIRMED" });
     // With People (HR) core off no PROBATION_EXTEND can be approved (the engine's module gate), so a leftover PENDING
     // one blocks nothing and is not read.
-    if (strict && (await pendingProbationExtensionUserIds([locked.id], tx, now)).size > 0) {
-      throw new AppError(409, "An extension is waiting for approval. Reject or cancel it in HR approvals before confirming.", { code: "PROBATION_EXTENSION_PENDING" });
-    }
+    if (strict) await assertNoProbationDecisionPending(tx, locked.id, now);
+    // Plan 6 D7, D8: an open exit refuses a confirm whatever the switches (an accepted exit outlives a switch-off, D1).
+    if (await hasOpenHrExit(locked.id, tx)) throw hrExitOpen();
     // The row is locked FOR UPDATE and was just read unconfirmed, so this conditional update always lands (the old
     // "changed while you were confirming" 409 was unreachable and is gone).
     await tx.user.updateMany({ where: { id: locked.id, probationConfirmedAt: null }, data: { probationConfirmedAt: now } });
@@ -358,6 +385,8 @@ export async function extendProbation(actor: ProbationActor, userId: string, end
     throw new AppError(409, "With People (HR) on, an extension needs a second person's approval. Use Request extension.", { code: "PROBATION_EXTEND_NEEDS_REQUEST" });
   }
   const p = await loadPerson(userId);
+  // Again on the LOADED row's id (Task 6 review), as confirmProbation does.
+  assertNotSelf(actor, p.id);
   const { months, reminderDays } = await settingsOf();
   const today = todayKeyFor(now, p.timezone, serverTimezone);
   const current = probationState(factsOf(p), months, today, reminderDays);
@@ -365,6 +394,8 @@ export async function extendProbation(actor: ProbationActor, userId: string, end
   if (!current.endDate) throw new AppError(422, `Set ${p.name}'s join date first, so the probation has a start.`, { code: "PROBATION_NO_JOIN_DATE" });
   if (endDate <= current.endDate) throw new AppError(422, `The new end date must be after the current one (${current.endDate}).`, { code: "PROBATION_END_NOT_LATER" });
   if (endDate > addDaysKey(today, 366)) throw new AppError(422, "A probation can be extended by at most a year at a time.", { code: "PROBATION_END_TOO_FAR" });
+  // Plan 6 D7, D8: someone with an open exit is leaving; their probation is not extended (whatever the switches).
+  if (await hasOpenHrExit(p.id)) throw hrExitOpen();
   await prisma.user.update({ where: { id: p.id }, data: { probationEndDate: dayStart(endDate), probationReminderFor: null } });
   await audit(actor.id, "hr.probation_extended", "User", p.id, { from: current.endDate, to: endDate, reason: reason.trim() });
   // The in-app notice carries the reason (it is the written record the policy asks for); the email does not (D11).

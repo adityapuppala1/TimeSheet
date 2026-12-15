@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { HR_CHECKLIST_KIND_LABELS, HR_CHECKLIST_LIVE_KINDS, permissions, type HrChecklistTemplateView } from "@timesheet/shared";
-import { HR_CHECKLISTS_OFF_BANNER, checklistServerMessage } from "../../lib/hr-checklists";
+import { checklistKindOffBanner, checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { hrChecklistTemplatesKey, hrChecklistsApi } from "../../services/hr-api";
@@ -28,8 +28,9 @@ export function HrChecklistTemplates() {
   const status = useHrmsStatus();
   const held = useAuthStore((s) => s.user?.permissions) ?? NO_PERMISSIONS;
   const canConfig = held.includes(permissions.HR_CONFIG);
-  const on = status?.enabled.onboarding === true;
-  const canWrite = canConfig && on;
+  // Each kind follows its own module switch: Joining needs onboarding, Exit needs offboarding (plan 6 SF1).
+  const kindOn = (kind: string) => checklistKindOn(status, kind);
+  const canWrite = canConfig && HR_CHECKLIST_LIVE_KINDS.some(kindOn);
   const [showArchived, setShowArchived] = useState(false);
   const includeArchived = canConfig && showArchived;
   const [dialog, setDialog] = useState<{ template: HrChecklistTemplateView | null } | null>(null);
@@ -66,11 +67,11 @@ export function HrChecklistTemplates() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      {status?.entitled.onboarding && !on && (
-        <Alert>
-          <AlertDescription>{HR_CHECKLISTS_OFF_BANNER}</AlertDescription>
+      {HR_CHECKLIST_LIVE_KINDS.filter((k) => status?.entitled[k === "OFFBOARDING" ? "offboarding" : "onboarding"] && !kindOn(k)).map((k) => (
+        <Alert key={k}>
+          <AlertDescription>{checklistKindOffBanner(k)}</AlertDescription>
         </Alert>
-      )}
+      ))}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         {canConfig ? (
           <div className="flex min-h-[44px] items-center gap-2">
@@ -122,7 +123,7 @@ export function HrChecklistTemplates() {
                     <p className="min-w-0 break-words text-xs text-muted-foreground">{`Version ${t.version} · ${t.taskCount} ${t.taskCount === 1 ? "task" : "tasks"}`}</p>
                     {t.description && <p className="min-w-0 break-words text-xs text-muted-foreground">{t.description}</p>}
                   </div>
-                  {on && (t.can.edit || t.can.archive) && (
+                  {kindOn(t.kind) && (t.can.edit || t.can.archive) && (
                     <div className="flex min-w-0 flex-wrap gap-2">
                       {t.can.edit && !t.archived && (
                         <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>

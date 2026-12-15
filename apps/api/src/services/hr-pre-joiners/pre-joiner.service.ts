@@ -82,6 +82,7 @@ import {
   hrPreJoinerManagerInvalid,
   hrPreJoinerNotFound,
   hrPreJoinerSiteInvalid,
+  assertHrPreJoinerNotErased,
   lockHrPreJoiner,
   type HrPreJoinerRow
 } from "./pre-joiner-lock.js";
@@ -291,6 +292,7 @@ export async function updateHrPreJoiner(actor: HrActor, preJoinerId: string, bod
   const seats = await seatsBefore(found.status);
   const result = await preJoinerTransaction(async (tx) => {
     const current = await lockHrPreJoiner(tx, found.id, "update");
+    assertHrPreJoinerNotErased(current);
     const status = current.status as SharedHrPreJoinerStatus;
     // An edit does not depend on the status, only on the record being open.
     transitionUnderLock(status, status, "edit");
@@ -324,6 +326,7 @@ export async function acceptHrPreJoiner(actor: HrActor, preJoinerId: string): Pr
   const seats = await seatsBefore(found.status);
   return preJoinerTransaction(async (tx) => {
     const current = await lockHrPreJoiner(tx, found.id, "update");
+    assertHrPreJoinerNotErased(current);
     const step = transitionUnderLock(current.status as SharedHrPreJoinerStatus, found.status, "accept");
     if (step === "ok") {
       await tx.hrPreJoiner.update({ where: { id: current.id }, data: { status: "ACCEPTED", acceptedAt: new Date(), updatedById: actorId }, select: { id: true } });
@@ -345,6 +348,7 @@ export async function withdrawHrPreJoiner(actor: HrActor, preJoinerId: string, b
   const today = hrChecklistToday();
   return preJoinerTransaction(async (tx) => {
     const current = await lockHrPreJoiner(tx, found.id, "update");
+    assertHrPreJoinerNotErased(current);
     const step = transitionUnderLock(current.status as SharedHrPreJoinerStatus, found.status, "withdraw");
     if (step === "repeat") {
       if (current.withdrawReason !== reason) throw hrPreJoinerClosed();

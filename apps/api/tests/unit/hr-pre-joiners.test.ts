@@ -433,6 +433,21 @@ describe("accept and withdraw (D3, D5)", () => {
     expect(hooks.cancel).toHaveLength(0);
   });
 
+  it("plan 6 D20: an erased candidate is read-only: edit, accept and withdraw are 409 HR_PERSON_ERASED, also when the erase lands under the lock", async () => {
+    const erased = addPreJoiner({ name: "Former candidate", erasedAt: new Date("2026-12-12T00:00:00Z") });
+    const ERASED = { statusCode: 409, code: "HR_PERSON_ERASED", message: "This candidate's details were erased under the retention policy, so the record can't be changed." };
+    expect(await refusedWith(update(erased, { designation: "Analyst" }))).toMatchObject(ERASED);
+    expect(await refusedWith(accept(erased))).toMatchObject(ERASED);
+    expect(await refusedWith(withdraw(erased, "OTHER"))).toMatchObject(ERASED);
+    // The erase committed after the caller's early read: refused under the pre-joiner lock all the same.
+    const late = addPreJoiner();
+    changeBeforeNextTransaction(() => Object.assign(rowOf(late), { name: "Former candidate", erasedAt: new Date() }));
+    expect(await refusedWith(update(late, { designation: "Analyst" }))).toMatchObject(ERASED);
+    expect(rowOf(erased)).toMatchObject({ status: "OFFERED", designation: null });
+    expect(rowOf(late).designation ?? null).toBeNull();
+    expect(audits()).toHaveLength(0);
+  });
+
   it("a status that moved after the caller's read is 409 HR_PRE_JOINER_CHANGED; one that reached the asked-for status is a repeat", async () => {
     // Withdraw read OFFERED; someone accepted meanwhile: reload and try again.
     const a = addPreJoiner();

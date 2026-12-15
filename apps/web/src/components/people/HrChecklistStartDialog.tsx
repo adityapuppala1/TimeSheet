@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import type { HrChecklistKind } from "@timesheet/shared";
 import { checklistServerMessage } from "../../lib/hr-checklists";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistsApi, hrChecklistTemplatesKey } from "../../services/hr-api";
@@ -15,10 +16,17 @@ export interface HrChecklistStartDialogProps {
   /** Who the checklist is for: a user, or (phase 4b) a pre-joiner, whose due dates count from the planned join date. */
   subject: { kind: "user"; userId: string } | { kind: "preJoiner"; preJoinerId: string };
   name: string;
+  /** Which kind to start: Joining (default) or Exit. */
+  kind?: HrChecklistKind;
   onClose: () => void;
 }
 
-export function HrChecklistStartDialog({ open, subject, name, onClose }: Readonly<HrChecklistStartDialogProps>) {
+function subjectDescription(subject: HrChecklistStartDialogProps["subject"], name: string): string {
+  if (subject.kind === "preJoiner") return `Due dates count from ${name}'s planned join date. Tasks for ${name} wait in HR's Unassigned list until they join.`;
+  return `Due dates count from ${name}'s join date. You can change any of them later.`;
+}
+
+export function HrChecklistStartDialog({ open, subject, name, kind = "ONBOARDING", onClose }: Readonly<HrChecklistStartDialogProps>) {
   const base = useId();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -26,8 +34,8 @@ export function HrChecklistStartDialog({ open, subject, name, onClose }: Readonl
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
-  const templates = useQuery({ queryKey: hrChecklistTemplatesKey("ONBOARDING", false), queryFn: () => hrChecklistsApi.templates("ONBOARDING", false), enabled: open, retry: false });
-  const startable = (templates.data ?? []).filter((t) => t.can.start && !t.archived && t.kind === "ONBOARDING");
+  const templates = useQuery({ queryKey: hrChecklistTemplatesKey(kind, false), queryFn: () => hrChecklistsApi.templates(kind, false), enabled: open, retry: false });
+  const startable = (templates.data ?? []).filter((t) => t.can.start && !t.archived && t.kind === kind);
   const templateId = startable.some((t) => t.id === chosen) ? chosen : (startable[0]?.id ?? "");
 
   const close = () => {
@@ -60,11 +68,11 @@ export function HrChecklistStartDialog({ open, subject, name, onClose }: Readonl
     <Dialog open={open} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Start joining checklist</DialogTitle>
+          <DialogTitle>{kind === "OFFBOARDING" ? "Start exit checklist" : "Start joining checklist"}</DialogTitle>
           <DialogDescription className="break-words">
-            {subject.kind === "preJoiner"
-              ? `Due dates count from ${name}'s planned join date. Tasks for ${name} wait in HR's Unassigned list until they join.`
-              : `Due dates count from ${name}'s join date. You can change any of them later.`}
+            {kind === "OFFBOARDING"
+              ? `Due dates count from ${name}'s last working day. You can change any of them later.`
+              : subjectDescription(subject, name)}
           </DialogDescription>
         </DialogHeader>
         <form

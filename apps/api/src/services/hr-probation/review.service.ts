@@ -68,7 +68,7 @@ import { templates } from "../mail-templates.js";
 import { dispatchNotification, type NotificationCategory } from "../notify.service.js";
 import { COUNTED_PEOPLE } from "../people-visibility.service.js";
 import { assertProbationOn, isProbationOn, probationState } from "../probation.service.js";
-import { mayManageProbation, pendingProbationExtensionUserIds, probationNeedsRequest } from "./probation-access.js";
+import { hasOpenHrExit, mayManageProbation, pendingProbationDecisionUserIds, pendingProbationExtensionUserIds, probationNeedsRequest } from "./probation-access.js";
 import { hrProbationCheckpointState, hrProbationDaysToDue, hrProbationSchedule, type HrProbationScheduledReview } from "./review-rules.js";
 
 const LOG = "[hr-probation-review]";
@@ -279,8 +279,11 @@ async function personViewOf(actor: HrActor, person: ProbationPersonRow, access: 
   const pendingExtension = [...(await pendingProbationExtensionUserIds([person.id]))].some((id) => sameUserId(id, person.id));
   const needsRequest = await probationNeedsRequest();
   const probationOn = needsRequest || (await isProbationOn());
+  // Plan 6 D7: a waiting PROBATION_TERMINATE, or an open exit, blocks a confirm too (as confirmProbation refuses).
+  const pendingDecision = [...(await pendingProbationDecisionUserIds([person.id]))].some((id) => sameUserId(id, person.id));
+  const leaving = await hasOpenHrExit(person.id);
   const confirmed = person.probationConfirmedAt !== null;
-  const extendable = !confirmed && !pendingExtension && !access.self;
+  const extendable = !confirmed && !pendingExtension && !leaving && !access.self;
   return {
     subject: { id: person.id, name: person.name, avatarUrl: person.avatarUrl },
     manager: access.manager,
@@ -294,7 +297,7 @@ async function personViewOf(actor: HrActor, person: ProbationPersonRow, access: 
       submit: needsRequest && !confirmed && access.reviewer !== null && checkpoints.some((c) => WRITABLE.has(c.state)),
       requestExtension: needsRequest && extendable && holds(actor, permissions.HR_MANAGE) && state.endDate !== null,
       // Never self: the subject never reads this view (D4), and with People (HR) on confirm refuses a super admin's own too.
-      confirm: probationOn && mayManageProbation(actor) && !confirmed && !pendingExtension && !access.self
+      confirm: probationOn && mayManageProbation(actor) && !confirmed && !pendingDecision && !leaving && !access.self
     }
   };
 }

@@ -188,6 +188,13 @@ export const hrSignedIn: RequestHandler = (req, _res, next) => {
 };
 const signedIn = hrSignedIn;
 
+/** The HR route id check (plan 6 final review NIT), shared by the exits, exit requests, probation, retention, pre-joiner and export
+ *  routers. Every id they take is a uuid (or a seeded slug) in VARCHAR(191): ASCII letters, digits, "-" and "_". Anything else (a
+ *  trailing space, a full-width digit) is that router's 404 before any read: the id column's collation would pad or fold it into
+ *  someone's real id. */
+const HR_ROUTE_ID_PATTERN = /^[A-Za-z0-9_-]{1,191}$/;
+export const isHrRouteId = (id: unknown): id is string => typeof id === "string" && HR_ROUTE_ID_PATTERN.test(id);
+
 /* ------------------------------------------------------------------ *
  * Errors
  * ------------------------------------------------------------------ */

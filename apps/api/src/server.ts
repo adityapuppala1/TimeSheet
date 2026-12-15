@@ -39,6 +39,8 @@ import { startHrChangeExpiryWorker } from "./workers/hr-change-expiry.worker.js"
 import { startHrDocumentExpiryWorker } from "./workers/hr-document-expiry.worker.js";
 import { startHrChecklistDigestWorker } from "./workers/hr-checklist-digest.worker.js";
 import { startHrProbationReviewWorker } from "./workers/hr-probation-review.worker.js";
+import { startHrExitWorker } from "./workers/hr-exit.worker.js";
+import { startHrRetentionWorker } from "./workers/hr-retention.worker.js";
 import { startWebhookRetryWorker } from "./workers/webhook-retry.worker.js";
 import { startBugPatternDigestWorker } from "./workers/bug-pattern-digest.worker.js";
 import { startAIEvalWorker } from "./workers/ai-eval.worker.js";
@@ -259,6 +261,8 @@ server.on("listening", async () => {
   startHrDocumentExpiryWorker();
   startHrChecklistDigestWorker();
   startHrProbationReviewWorker();
+  startHrExitWorker();
+  startHrRetentionWorker();
   startIdentityWeeklyDigestWorker();
   startWebhookRetryWorker();
   startBugPatternDigestWorker();

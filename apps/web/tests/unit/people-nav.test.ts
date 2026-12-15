@@ -26,9 +26,9 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
-  it("the nine People entries sit in a People section rendered after Team", () => {
-    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Onboarding", "Checklists", "Policy library", "HR templates", "HR settings"]);
-    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/onboarding", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/settings"]);
+  it("the eleven People entries sit in a People section rendered after Team", () => {
+    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Onboarding", "Exits", "Checklists", "Policy library", "HR templates", "Retention", "HR settings"]);
+    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/onboarding", "/app/people/exits", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/retention", "/app/people/settings"]);
     const src = read("../../src/components/Sidebar.tsx");
     expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
   });

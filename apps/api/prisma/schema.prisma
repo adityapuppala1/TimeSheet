@@ -6324,6 +6324,9 @@ model HrmsSettings {
   probationReviewCheckpoints  Json?
   includeBankInPayrollExport  Boolean  @default(false)
   checkerFallbackToSuperAdmin Boolean  @default(false)
+  /// Plan 6 D10: years an HR record is kept after someone leaves (1-50). Document types keep their own periods
+  /// (HrDocumentType.retentionYearsAfterExit). Migration 20261215160000_hrms_offboarding.
+  hrRecordRetentionYears      Int      @default(8)
   /// Who saved last. A plain id, not a relation: the row must outlive the account.
   updatedById                 String?  @db.VarChar(191)
   createdAt                   DateTime @default(now())
@@ -6342,6 +6345,9 @@ enum HrChangeKind {
   PAYROLL_REOPEN
   DOCUMENT_PURGE
   FNF_SIGNOFF
+  /// Phase 6 (plan 6 D7, D10), appended last by 20261215160000_hrms_offboarding.
+  EXIT_INITIATE
+  RETENTION_ERASE
 }
 
 enum HrChangeStatus {
@@ -6395,6 +6401,9 @@ model HrChangeRequest {
   createdAt     DateTime       @default(now())
   decidedAt     DateTime?
   expiresAt     DateTime
+  /// Plan 6 D11: the retention erase removed this request's details (reason "Erased", payload and masks cleared).
+  /// The engine then answers a view or a reveal with 409 HR_REQUEST_ERASED. Migration 20261215160000_hrms_offboarding.
+  erasedAt      DateTime?
 
   /// The expiry sweep and the pending counts.
   @@index([status, expiresAt])
@@ -6823,6 +6832,9 @@ model HrPreJoiner {
   convertedById   String?                    @db.VarChar(191)
   createdAt       DateTime                   @default(now())
   updatedAt       DateTime                   @updatedAt
+  /// Plan 6 D10, D11: a candidate's record (or a JOINED one with its user's) was erased under the retention policy:
+  /// name "Former candidate", contact and role details cleared. Migration 20261215160000_hrms_offboarding.
+  erasedAt        DateTime?
 
   /// The Upcoming list, by planned date (D18).
   @@index([status, plannedJoinDate])
@@ -6870,6 +6882,141 @@ model HrProbationReview {
 
   /// One review per person and checkpoint (D3), and the worker's claim (D12).
   @@unique([userId, checkpointDays])
+}
+
+/// HRMS phase 6 (spec 3.8; plan 6 D2). Pinned to the shared `hrExitTypes`, `hrExitStatuses` and `hrExitFnfStatuses` lists
+/// and the migration's ENUMs by tests/unit/hrms-offboarding-migration.test.ts. These names clash with @timesheet/shared's
+/// types: import the shared ones under an alias where both are in scope.
+enum HrExitType {
+  RESIGNATION
+  TERMINATION
+  PROBATION_TERMINATION
+  END_OF_CONTRACT
+  OTHER
+}
+
+/// D2: SUBMITTED -> ACCEPTED -> COMPLETED (written by the deactivation worker, final), and WITHDRAWN from SUBMITTED or ACCEPTED.
+enum HrExitStatus {
+  SUBMITTED
+  ACCEPTED
+  WITHDRAWN
+  COMPLETED
+}
+
+/// D7: HR hands off the F&F inputs, then a FNF_SIGNOFF request signs them off.
+enum HrExitFnfStatus {
+  PENDING
+  HANDED_OFF
+  SIGNED_OFF
+}
+
+/// Plan 6 D10: whose retention case it is.
+enum HrRetentionSubjectKind {
+  USER
+  PRE_JOINER
+}
+
+enum HrRetentionCaseStatus {
+  OPEN
+  HELD
+  CLOSED
+}
+
+/// D10: a legal hold is a reason CODE, never free text.
+enum HrRetentionHoldReason {
+  LEGAL_CLAIM
+  INVESTIGATION
+  STATUTORY
+  OTHER
+}
+
+/// An exit (spec 3.8; plan 6 D2-D9). No FKs (1b D6). reasonEnc/interviewEnc: hr-crypto, AAD {orgId, "HrExit", id, "reason"/"interview"};
+/// TENANT_CLIENT_OMIT; never listed, logged, audited, mailed or sent to AI (D5, D6, D15). Re-keyed by hr:rekey.
+/// Migration 20261215160000_hrms_offboarding.
+model HrExit {
+  id                    String          @id @default(uuid()) @db.VarChar(191)
+  userId                String          @db.VarChar(191)
+  type                  HrExitType
+  status                HrExitStatus    @default(SUBMITTED)
+  /// "exit:<userId>" while SUBMITTED or ACCEPTED, else NULL (D2; S7 pattern): one open exit per person.
+  openKey               String?         @unique @db.VarChar(191)
+  /// D3: the day the notice was handed in (HR recording one may date it up to 30 days back).
+  submittedOn           DateTime        @db.Date
+  submittedById         String          @db.VarChar(191)
+  /// Set when HR recorded a resignation on the person's behalf (D2).
+  recordedById          String?         @db.VarChar(191)
+  /// D3: the notice in force at submit (profile override, else the type rule); null with no rule.
+  noticeDays            Int?
+  /// D3: noticeStart + noticeDays, stored at submit so a later policy change does not move a pending exit.
+  policyLastDay         DateTime?       @db.Date
+  proposedLastDay       DateTime        @db.Date
+  /// The accepted last working day (mirrored to User.lastWorkingDate in the same transaction, D3).
+  lastWorkingDate       DateTime?       @db.Date
+  managerAcceptedAt     DateTime?
+  managerAcceptedById   String?         @db.VarChar(191)
+  acceptedAt            DateTime?
+  acceptedById          String?         @db.VarChar(191)
+  /// The approved request that created or accepted it (EXIT_INITIATE, PROBATION_TERMINATE, NOTICE_WAIVE).
+  requestId             String?         @db.VarChar(191)
+  makerId               String?         @db.VarChar(191)
+  withdrawnAt           DateTime?
+  withdrawnById         String?         @db.VarChar(191)
+  /// D8: the deactivation worker completed it (the person's access ended).
+  completedAt           DateTime?
+  /// D8: the deactivation was refused once because they were the only active super admin.
+  deactivationBlockedAt DateTime?
+  /// D2: the resignation's own reason, ciphertext. Omitted (TENANT_CLIENT_OMIT).
+  reasonEnc             String?         @db.Text
+  /// D6: the exit interview's answers as one encrypted JSON. Omitted (TENANT_CLIENT_OMIT).
+  interviewEnc          String?         @db.Text
+  interviewAt           DateTime?
+  interviewById         String?         @db.VarChar(191)
+  /// D6: HR's rehire answer; hr:view only.
+  rehireEligible        Boolean?
+  fnfStatus             HrExitFnfStatus @default(PENDING)
+  fnfHandedOffAt        DateTime?
+  fnfHandedOffById      String?         @db.VarChar(191)
+  fnfSignedOffAt        DateTime?
+  fnfSignedOffById      String?         @db.VarChar(191)
+  /// D11: the retention erase cleared the reason, the interview and the rehire answer.
+  erasedAt              DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  /// D8: the deactivation worker's scan (ACCEPTED, lastWorkingDate < today).
+  @@index([status, lastWorkingDate])
+  /// Every per-person read (my exit, the open-exit checks).
+  @@index([userId, status])
+}
+
+/// A retention review case (section 7; plan 6 D10). Exactly one of subjectUserId / preJoinerId. No FKs (1b D6).
+/// Ids, days and codes only: no free text. Migration 20261215160000_hrms_offboarding.
+model HrRetentionCase {
+  id            String                 @id @default(uuid()) @db.VarChar(191)
+  subjectKind   HrRetentionSubjectKind
+  subjectUserId String?                @db.VarChar(191)
+  preJoinerId   String?                @db.VarChar(191)
+  /// "retention:user:<id>" / "retention:prejoiner:<id>" while OPEN or HELD, else NULL: one open case per subject.
+  openKey       String?                @unique @db.VarChar(191)
+  status        HrRetentionCaseStatus  @default(OPEN)
+  /// D10: the clock's start (the latest COMPLETED exit's last day, else User.lastWorkingDate).
+  exitDay       DateTime               @db.Date
+  /// The earliest due day among what remains.
+  nextDueOn     DateTime               @db.Date
+  holdReason    HrRetentionHoldReason?
+  holdUntil     DateTime?              @db.Date
+  heldById      String?                @db.VarChar(191)
+  heldAt        DateTime?
+  lastErasedAt  DateTime?
+  closedAt      DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  /// The queue (Due / Coming up / On hold) and the daily sweep.
+  @@index([status, nextDueOn])
+  /// The lookups by subject (the own-row audit rule, Download my data, the erase paths): migration 20261215170000.
+  @@index([subjectUserId])
+  @@index([preJoinerId])
 }
 
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring

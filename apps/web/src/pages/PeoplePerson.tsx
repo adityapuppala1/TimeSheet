@@ -2,6 +2,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router";
+import { HrExportRecordMenu } from "../components/people/HrExportRecordMenu";
+import { HrPersonExitLink } from "../components/people/HrExitList";
 import { HrPersonChecklists } from "../components/people/HrPersonChecklists";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
@@ -41,7 +43,19 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
   const description = view ? [view.workEmail, view.employeeCode].filter(Boolean).join(" · ") : undefined;
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title={view?.name ?? "Person"} description={description} icon={UserRound} />
+      <PageHeader
+        title={view?.name ?? "Person"}
+        description={description}
+        icon={UserRound}
+        actions={
+          view ? (
+            <div className="flex min-w-0 flex-wrap gap-2">
+              <HrPersonExitLink userId={userId} />
+              <HrExportRecordMenu userId={userId} />
+            </div>
+          ) : undefined
+        }
+      />
       <div>
         <Link to="/app/people" className="focus-ring inline-flex min-h-[44px] items-center rounded text-sm font-medium text-primary hover:underline">
           Back to People directory

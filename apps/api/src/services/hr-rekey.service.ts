@@ -25,7 +25,8 @@
  * Mid-rotation, lookups already match across versions (hrBlindIndexCandidates: every ring version);
  * re-keying the indexes is what keeps them matching once the old key is removed.
  * Later phases add their columns HERE and nowhere else (phase 3a: HrDocument wrapped keys; the files are
- * never touched: a re-wrapped data key opens the same file, and a purged row's NULL key is never read);
+ * never touched: a re-wrapped data key opens the same file, and a purged row's NULL key is never read;
+ * phase 6: HrExit.reasonEnc and interviewEnc, plain `field` columns keyed by `id`);
  * hr-rekey.test.ts fails while an `*Enc` or `*Idx` column of an `Hr*` model or of EmployeeProfile is
  * missing from it. Table, column and id-column names reach SQL only from this list (the very entries,
  * each checked by assertHrCipherColumnShape: plain identifiers, an id column of "id" or "userId"),
@@ -151,7 +152,7 @@ export function assertHrCipherColumnShape(column: HrCipherColumn): void {
   }
 }
 
-/** Every encrypted HR column and blind index (phase 3a: HrDocument wrapped data keys). A blind index
+/** Every encrypted HR column and blind index (phase 3a: HrDocument wrapped data keys; phase 6: HrExit). A blind index
  *  follows its source in this order (not required: a source decrypts under any ring version). */
 export const HR_CIPHER_COLUMNS: ReadonlyArray<HrCipherColumn> = Object.freeze(
   (
@@ -183,7 +184,10 @@ export const HR_CIPHER_COLUMNS: ReadonlyArray<HrCipherColumn> = Object.freeze(
       },
       // HRMS phase 3a (plan 3a D2): each document's per-file data key, wrapped by the ring. Rotation
       // re-wraps the key and never touches the encrypted file.
-      { table: "HrDocument", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrDocument", aadField: "dataKey", kind: "dataKey" }
+      { table: "HrDocument", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrDocument", aadField: "dataKey", kind: "dataKey" },
+      // HRMS phase 6 (plan 6 D2, D6): an exit's resignation reason and its exit interview answers (one JSON).
+      { table: "HrExit", column: "reasonEnc", idColumn: "id", aadEntity: "HrExit", aadField: "reason", kind: "field" },
+      { table: "HrExit", column: "interviewEnc", idColumn: "id", aadEntity: "HrExit", aadField: "interview", kind: "field" }
     ] satisfies HrCipherColumn[]
   ).map((column: HrCipherColumn) => {
     assertHrCipherColumnShape(column);

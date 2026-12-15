@@ -2,7 +2,7 @@
  * HRMS (People (HR)) routes, mounted at /api/hr. Phase 1a: the workspace settings and the status.
  * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Phases 3a, 3b,
  * 4a and 4b: documents, the policy library, checklists and pre-joiners. Phase 5: probation reviews and
- * extension requests. Later phases add their routes here.
+ * extension requests. Phase 6: exits, retention and Download my data. Later phases add their routes here.
  *
  *   GET /status   - any signed-in user. The web gates the People nav from it, so it answers
  *                   booleans (HrmsStatusView); the document storage quota is zeroed, and
@@ -57,6 +57,11 @@
  *                   submit a review (signed in; the service decides, D3), request an extension (hr:manage; the maker-checker
  *                   PROBATION_EXTEND, decided in /approvals). Writes spend the checklist write allowance. The 7.6 list,
  *                   confirm and legacy extend stay at /api/attendance/probation.
+ *   /exits        - phase 6, offboarding: the exit lifecycle, My exit and My team's exits (hr-exits.controller.ts, Task 2)
+ *                   and the exit maker-checker requests (hr-exit-requests.controller.ts, Task 3), both mounted here.
+ *   /retention    - phase 6: the retention queue, preview, hold and both erase paths (hr-retention.controller.ts, Task 5).
+ *   /exports      - phase 6: Download my data and HR's edition of a person's data (hr-export.controller.ts, Task 6).
+ *                   All four routers are mounted (Task 1) BEFORE /people; each task fills its own.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -69,6 +74,10 @@ import { requireHrAccess } from "../middleware/hr-access.js";
 import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.service.js";
 import { getHrmsSettings, getHrmsStatusCached, saveHrmsSettings } from "../services/hrms-settings.service.js";
 import { hrApprovalsRouter } from "./hr-approvals.controller.js";
+import { hrExitRequestsRouter } from "./hr-exit-requests.controller.js";
+import { hrExitsRouter } from "./hr-exits.controller.js";
+import { hrExportRouter } from "./hr-export.controller.js";
+import { hrRetentionRouter } from "./hr-retention.controller.js";
 import {
   hrChecklistsRouter,
   hrChecklistTasksRouter,
@@ -123,6 +132,11 @@ hrmsRouter.use("/pre-joiners/:preJoinerId/documents", hrPreJoinerDocumentsRouter
 hrmsRouter.use("/pre-joiners", hrPreJoinersRouter);
 // Its own prefix: /probation/people/:userId never reaches /people.
 hrmsRouter.use("/probation", hrProbationRouter);
+// Phase 6: exits (two routers on one prefix), retention and exports, each under its own prefix, before /people.
+hrmsRouter.use("/exits", hrExitsRouter);
+hrmsRouter.use("/exits", hrExitRequestsRouter);
+hrmsRouter.use("/retention", hrRetentionRouter);
+hrmsRouter.use("/exports", hrExportRouter);
 // The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);

@@ -15,6 +15,7 @@
  *   - WHO IS TOLD (D11): the person's active manager; with none, the HR digest recipients (hr:manage + hr:view in
  *     one role), never the person themselves. A checkpoint with nobody to tell is not claimed, so it is reminded
  *     once someone can act.
+ *   - LEAVERS (plan 6 D7): a person with an open exit (SUBMITTED or ACCEPTED) is skipped: nothing is claimed or sent.
  *   - BOUNDED: at most NOTICES_MAX notice ATTEMPTS per org per run (a failed send still counts: the cap bounds the
  *     work and the mail volume, not the successes); the rest wait for the next day. The run's first claim always goes
  *     through, even when its recipients alone pass the cap, so a large HR fallback set cannot stall every run. A
@@ -134,10 +135,19 @@ async function remindPerson(person: ProbationPersonRow, run: RunState): Promise<
   });
 }
 
+/** Plan 6 D7: people with an open exit (SUBMITTED or ACCEPTED) are leaving, so their reviews are not chased. One query. */
+async function withoutLeavers(people: ProbationPersonRow[]): Promise<ProbationPersonRow[]> {
+  if (people.length === 0) return people;
+  const open = await prisma.hrExit.findMany({ where: { userId: { in: people.map((p) => p.id) }, status: { in: ["SUBMITTED", "ACCEPTED"] } }, select: { userId: true } });
+  const leaving = new Set(open.map((e) => lower(e.userId)));
+  return people.filter((p) => !leaving.has(lower(p.id)));
+}
+
 /** D12. Per org: a no-op unless probationNeedsRequest(). Returns counts; never throws for one person. */
 export async function runHrProbationReviewReminders(now: Date = new Date()): Promise<HrProbationReminderCounts> {
   if (!(await probationNeedsRequest())) return { claimed: 0, notices: 0 };
-  const people = await prisma.user.findMany({ where: TRACKED_PROBATION_WHERE, select: PROBATION_PERSON_SELECT, orderBy: { id: "asc" }, take: PEOPLE_MAX });
+  const tracked = await prisma.user.findMany({ where: TRACKED_PROBATION_WHERE, select: PROBATION_PERSON_SELECT, orderBy: { id: "asc" }, take: PEOPLE_MAX });
+  const people = await withoutLeavers(tracked);
   if (people.length === 0) return { claimed: 0, notices: 0 };
 
   const settings = await loadProbationReviewSettings();

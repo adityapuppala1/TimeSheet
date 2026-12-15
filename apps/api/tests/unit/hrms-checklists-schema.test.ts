@@ -290,8 +290,8 @@ describe("the shared checklist contract", () => {
     }
   });
 
-  it("HR_CHECKLIST_LIVE_KINDS is exactly ONBOARDING in 4a", () => {
-    expect([...HR_CHECKLIST_LIVE_KINDS]).toEqual(["ONBOARDING"]);
+  it("HR_CHECKLIST_LIVE_KINDS is ONBOARDING (4a) and OFFBOARDING (phase 6)", () => {
+    expect([...HR_CHECKLIST_LIVE_KINDS]).toEqual(["ONBOARDING", "OFFBOARDING"]);
     // The schema carries all three kinds (D1); phases 6 and 7 widen the live list, not the enum.
     expect([...hrChecklistKinds]).toEqual(["ONBOARDING", "OFFBOARDING", "PAYROLL"]);
     expect(HR_CHECKLIST_KIND_LABELS).toEqual({ ONBOARDING: "Joining", OFFBOARDING: "Exit", PAYROLL: "Monthly payroll" });

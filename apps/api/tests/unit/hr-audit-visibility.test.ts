@@ -33,9 +33,10 @@ const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { en
 const SENS = "hr:documents:sensitive";
 /** The checklist tables (plan 4a D16): every hr.checklist_* row is written against one of them. */
 const CHECKLIST_ENTITIES = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
-/** Plan 5 D14: the engine's rows about a probation extension (or, from phase 6, termination) request. */
-const PROBATION_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PROBATION_EXTEND" } };
-const PROBATION_TERMINATE_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PROBATION_TERMINATE" } };
+/** Plan 5 D14 and plan 6 D5/D15: every kind a person never reads about themselves (the probation, exit and retention kinds);
+ *  Ask AI drops the engine's rows about each. */
+const HIDDEN_KINDS = ["PROBATION_EXTEND", "PROBATION_TERMINATE", "EXIT_INITIATE", "NOTICE_WAIVE", "LWD_CHANGE", "FNF_SIGNOFF", "RETENTION_ERASE"];
+const HIDDEN_KIND_CHANGE_ROWS = HIDDEN_KINDS.map((kind) => ({ entity: "HrChangeRequest", metadata: { path: "$.kind", equals: kind } }));
 /** D8 (plan 3a), D18 (plan 3b), D16 (plan 4a), D15 (plan 4b) and D14 (plan 5): what Ask AI's audit_log tool ANDs in for EVERY
  *  caller: no document, policy, privacy notice, checklist, pre-joiner or probation action, no row about a document, a document
  *  type, the policy library, a checklist, a pre-joiner or a probation review, no purge or probation request row. */
@@ -48,6 +49,9 @@ const AI_HIDE_DOCS = {
       { action: { startsWith: "hr.checklist_" } },
       { action: { startsWith: "hr.pre_joiner_" } },
       { action: { startsWith: "hr.probation_" } },
+      { action: { startsWith: "hr.exit_" } },
+      { action: { startsWith: "hr.retention_" } },
+      { action: { startsWith: "hr.data_exported" } },
       {
         entity: {
           in: [
@@ -58,16 +62,31 @@ const AI_HIDE_DOCS = {
             "HrPolicyAcknowledgement",
             ...CHECKLIST_ENTITIES,
             "HrPreJoiner",
-            "HrProbationReview"
+            "HrProbationReview",
+            "HrExit",
+            "HrRetentionCase"
           ]
         }
       },
       PURGE_CHANGE_ROWS,
-      PROBATION_CHANGE_ROWS,
-      PROBATION_TERMINATE_CHANGE_ROWS
+      ...HIDDEN_KIND_CHANGE_ROWS
     ]
   }
 };
+
+/** Evaluates askAiAuditExclusion on one audit row, the way the database would (prefix, entity list, the metadata.kind path). */
+function droppedByAskAi(row: { action: string; entity: string; kind?: string }): boolean {
+  const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
+  return clauses.some((c) => {
+    const action = c.action as { startsWith?: string } | undefined;
+    const entity = c.entity as string | { in?: string[] } | undefined;
+    const metadata = c.metadata as { path?: string; equals?: string } | undefined;
+    if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
+    if (typeof entity === "object" && entity.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
+    if (typeof entity === "string" && metadata?.path === "$.kind") return row.entity === entity && row.kind === metadata.equals;
+    return false;
+  });
+}
 
 let currentRole = "ADMIN";
 let currentPerms: string[] = [permissions.AUDIT_VIEW];
@@ -85,10 +104,15 @@ vi.mock("../../src/middleware/auth.js", async () => {
 
 const findMany = vi.fn(async (_args: { where: Record<string, unknown> }) => [] as unknown[]);
 const ticketFindFirst = vi.fn(async () => ({ id: "t-1", projectId: "p-1", deletedAt: null }));
+/** Plan 6 D5: the Audit log page loads the caller's own exit and retention case ids before it reads audit rows. */
+const exitFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
+const retentionFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     auditLog: { findMany: (args: { where: Record<string, unknown> }) => findMany(args) },
     ticket: { findFirst: () => ticketFindFirst() },
+    hrExit: { findMany: (args: unknown) => exitFindMany(args) },
+    hrRetentionCase: { findMany: (args: unknown) => retentionFindMany(args) },
     user: { findMany: async () => [] },
     userProjectAssignment: { findMany: async () => [{ projectId: "p-1" }] }
   }
@@ -411,18 +435,7 @@ describe("askAiAuditExclusion and the pre-joiners (plan 4b D15)", () => {
 
 describe("askAiAuditExclusion and probation (plan 5 D14)", () => {
   /** Evaluates the exclusion on one audit row, the way the database would (prefix, entity list, the metadata.kind path). */
-  const dropped = (row: { action: string; entity: string; kind?: string }) => {
-    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
-    return clauses.some((c) => {
-      const action = c.action as { startsWith?: string } | undefined;
-      const entity = c.entity as string | { in?: string[] } | undefined;
-      const metadata = c.metadata as { path?: string; equals?: string } | undefined;
-      if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
-      if (typeof entity === "object" && entity.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
-      if (typeof entity === "string" && metadata?.path === "$.kind") return row.entity === entity && row.kind === metadata.equals;
-      return false;
-    });
-  };
+  const dropped = droppedByAskAi;
 
   it("askAiAuditExclusion drops hr.probation_* actions, the HrProbationReview entity and PROBATION_EXTEND/TERMINATE change rows", () => {
     expect(visibility.askAiAuditExclusion()).toEqual(AI_HIDE_DOCS);
@@ -582,10 +595,125 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
     for (const [name, call] of surfaces) {
       findMany.mockClear();
       await call();
-      expect(andClauses(lastWhere()), name).toContainEqual(hrAuditWhere(FULL, "u-1"));
+      // The Audit log page also passes the caller's own exit and retention case ids (plan 6 D5; none here).
+      const own = name === "audit log" ? { exitIds: [], retentionCaseIds: [] } : undefined;
+      expect(andClauses(lastWhere()), name).toContainEqual(hrAuditWhere(FULL, "u-1", own));
     }
     // A user-1 row about themselves is out; the same row about someone else stays.
     expect(shown(user("hr.probation_confirmed", "u-1"), "u-1")).toBe(false);
+  });
+
+  // Plan 6 D5: the exit and retention kinds, and the exit and retention rows on the caller's own exits and cases.
+  const shownWith = (row: AuditRow, callerId: string, own?: { exitIds: string[]; retentionCaseIds: string[] }) =>
+    evaluate(row, hrAuditWhere(FULL, callerId, own) as Record<string, unknown>) === true;
+  const entityRow = (action: string, entity: string, entityId: string | null): AuditRow => ({ action, entity, entityId, metadata: { status: "ACCEPTED" } });
+  const KIRAN = { exitIds: ["exit-k"], retentionCaseIds: ["case-k"] };
+  const MEERA = { exitIds: ["exit-m"], retentionCaseIds: ["case-m"] };
+
+  it("hrAuditWhere hides from an hr:view caller the hidden-kind change rows about them (exit, retention, termination), and shows them to another hr:view holder", () => {
+    for (const kind of HIDDEN_KINDS) {
+      for (const action of ["hr.change_requested", "hr.change_approved", "hr.change_rejected", "hr.change_cancelled", "hr.change_expired", "hr.change_revealed"]) {
+        const row = change(action, kind, "kiran");
+        expect(shownWith(row, "kiran", KIRAN), `${kind} ${action}`).toBe(false);
+        expect(shownWith(row, "meera", MEERA), `${kind} ${action}`).toBe(true);
+      }
+      // Fails closed, never open: such a row without a subjectUserId is hidden from every hr:view holder.
+      expect(shownWith(change("hr.change_flagged", kind), "meera", MEERA), kind).toBe(false);
+    }
+    // Another kind about the caller stays.
+    expect(shownWith(change("hr.change_requested", "PROFILE_SENSITIVE", "kiran"), "kiran", KIRAN)).toBe(true);
+  });
+
+  it("hrAuditWhere hides from an hr:view caller the hr.exit_* and hr.retention_* rows on their own exit and retention case, failing closed without the ids", () => {
+    const exitActions = ["hr.exit_submitted", "hr.exit_accepted", "hr.exit_interview_recorded", "hr.exit_completed", "hr.exit_deactivation_blocked"];
+    const retentionActions = ["hr.retention_case_opened", "hr.retention_held", "hr.retention_previewed", "hr.retention_erased"];
+    for (const action of exitActions) {
+      expect(shownWith(entityRow(action, "HrExit", "exit-k"), "kiran", KIRAN), action).toBe(false);
+      expect(shownWith(entityRow(action, "HrExit", "exit-k"), "meera", MEERA), action).toBe(true);
+      // Without the caller's ids (a surface that did not load them) every exit row is hidden: fails closed.
+      expect(shownWith(entityRow(action, "HrExit", "exit-k"), "meera"), action).toBe(false);
+      // An exit row on another entity, or with no entity id, is hidden from everyone.
+      expect(shownWith(entityRow(action, "User", "kiran"), "meera", MEERA), action).toBe(false);
+      expect(shownWith(entityRow(action, "HrExit", null), "meera", MEERA), action).toBe(false);
+    }
+    for (const action of retentionActions) {
+      expect(shownWith(entityRow(action, "HrRetentionCase", "case-k"), "kiran", KIRAN), action).toBe(false);
+      expect(shownWith(entityRow(action, "HrRetentionCase", "case-k"), "meera", MEERA), action).toBe(true);
+      expect(shownWith(entityRow(action, "HrRetentionCase", "case-k"), "meera"), action).toBe(false);
+    }
+    // Someone else's exit id in the caller's list never hides a third person's exit, and other HR rows stay.
+    expect(shownWith(entityRow("hr.transfer_completed", "User", "kiran"), "kiran", KIRAN)).toBe(true);
+    expect(shownWith(entityRow("hr.data_exported", "User", "kiran"), "kiran", KIRAN)).toBe(true);
+  });
+
+  it("the Audit log page loads the caller's own exit and case ids and hides those rows in the query (plan 6 D5)", async () => {
+    currentPerms = FULL;
+    exitFindMany.mockResolvedValueOnce([{ id: "exit-u1" }]);
+    retentionFindMany.mockResolvedValueOnce([{ id: "case-u1" }]);
+    exitFindMany.mockClear();
+    retentionFindMany.mockClear();
+    const res = await request(app()).get("/api/audit?action=hr.exit_");
+    expect(res.status).toBe(200);
+    expect(exitFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "u-1" } }));
+    expect(retentionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { subjectUserId: "u-1" } }));
+    const where = { AND: andClauses(lastWhere()) } as Record<string, unknown>;
+    const rowShown = (row: AuditRow) => evaluate(row, where) === true;
+    expect(rowShown(entityRow("hr.exit_accepted", "HrExit", "exit-u1"))).toBe(false);
+    expect(rowShown(entityRow("hr.retention_erased", "HrRetentionCase", "case-u1"))).toBe(false);
+    expect(rowShown(change("hr.change_approved", "EXIT_INITIATE", "u-1"))).toBe(false);
+    expect(rowShown(change("hr.change_approved", "RETENTION_ERASE", "u-1"))).toBe(false);
+    expect(rowShown(entityRow("hr.exit_accepted", "HrExit", "exit-other"))).toBe(true);
+    expect(rowShown(change("hr.change_approved", "EXIT_INITIATE", "someone-else"))).toBe(true);
+    // Without hr:view nothing is loaded: every hr.* row is hidden anyway.
+    exitFindMany.mockClear();
+    retentionFindMany.mockClear();
+    currentPerms = [permissions.AUDIT_VIEW];
+    await request(app()).get("/api/audit");
+    expect(exitFindMany).not.toHaveBeenCalled();
+    expect(retentionFindMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("askAiAuditExclusion and offboarding (plan 6 D15)", () => {
+  const dropped = droppedByAskAi;
+
+  it("askAiAuditExclusion drops hr.exit_*, hr.retention_*, hr.data_exported, the HrExit and HrRetentionCase entities and every hidden-kind change row", () => {
+    expect(visibility.HR_EXIT_AUDIT_PREFIX).toBe("hr.exit_");
+    expect(visibility.HR_RETENTION_AUDIT_PREFIX).toBe("hr.retention_");
+    expect(visibility.HR_EXPORT_AUDIT_ACTION).toBe("hr.data_exported");
+    expect([...visibility.HR_SUBJECT_HIDDEN_KINDS]).toEqual(HIDDEN_KINDS);
+    // Every exit, retention and export audit action the services write, read from their source: a prefix rule.
+    const actions = new Set<string>();
+    const dirs = ["hr-offboarding", "hr-retention", "hr-export"];
+    for (const dir of dirs) {
+      const base = fileURLToPath(new URL(`../../src/services/${dir}/`, import.meta.url));
+      for (const name of readdirSync(base)) {
+        for (const m of readFileSync(join(base, name), "utf8").matchAll(/"(hr\.(?:exit|retention)_[a-z_]+|hr\.data_exported)"/g)) actions.add(m[1]);
+      }
+    }
+    for (const expected of ["hr.exit_submitted", "hr.exit_completed", "hr.retention_erased", "hr.data_exported"]) expect(actions.has(expected), expected).toBe(true);
+    for (const action of actions) expect(dropped({ action, entity: "User" }), action).toBe(true);
+    // A row on the exit or retention table is dropped whatever its action says.
+    expect(dropped({ action: "hr.something_else", entity: "HrExit" })).toBe(true);
+    expect(dropped({ action: "hr.something_else", entity: "HrRetentionCase" })).toBe(true);
+    for (const kind of HIDDEN_KINDS) {
+      for (const action of ["hr.change_requested", "hr.change_approved", "hr.change_rejected", "hr.change_cancelled", "hr.change_expired"]) {
+        expect(dropped({ action, entity: "HrChangeRequest", kind }), `${kind} ${action}`).toBe(true);
+      }
+    }
+    // Still narrow: other kinds' request rows and non-hr rows stay.
+    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(false);
+    expect(dropped({ action: "user.deactivated", entity: "User" })).toBe(false);
+  });
+
+  it("Ask AI's audit_log tool ANDs it in for a full key holder asking for exit, retention or export rows", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
+    for (const args of [{ action: "hr.exit_accepted" }, { action: "hr.retention_" }, { action: "hr.data_exported" }, { entity: "HrExit" }, { entity: "HrRetentionCase" }]) {
+      findMany.mockClear();
+      await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
+      expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
+    }
   });
 });
 
@@ -617,13 +745,19 @@ describe("GET /api/tickets/:id/activity (entity history)", () => {
  *
  * A new read path fails this test until it is added to one list or the other, which is the point.
  */
-const FILTERED = ["controllers/audit.controller.ts", "controllers/ticket.controller.ts", "services/ai-chat-admin-tools.ts"];
+const FILTERED = [
+  "controllers/audit.controller.ts",
+  "controllers/ticket.controller.ts",
+  "services/ai-chat-admin-tools.ts",
+  "services/hr-export/subject-audit.ts" // plan 6 D12: the export's history; the subject-only where AND hrOwnSubjectRows / hrAuditWhere
+];
 const SAFE = [
   "controllers/settings.controller.ts", // action: "auth.sso_login", own rows, metadata only
   "services/approval-signals.service.ts", // entity: "Ticket", actorId/createdAt only
   "services/attendance-analytics.service.ts", // action in LOGIN_ACTIONS
   "services/attendance-team.service.ts", // LOGIN_ACTIONS, and TIMESHEET_ACTIONS on entity Timesheet
   "services/email-intake.service.ts", // action: email_intake.automated_dropped
+  "services/hr-retention/audit-scrub.ts", // plan 6 erasure: reads rows only to rewrite their metadata/IP, never returns one to a person
   "services/practice-analytics.service.ts", // ticket.status_changed
   "services/security-report.service.ts", // ticket.status_changed on one ticket
   "services/sprint-burndown.service.ts", // ticket.sprint_changed / ticket.status_changed

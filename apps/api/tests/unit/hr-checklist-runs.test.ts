@@ -338,8 +338,8 @@ describe("starting a joining checklist", () => {
     expect(view.tasks.filter((t) => t.ownerRole === "MANAGER").map((t) => t.assignee?.id)).toEqual(["ivan", "ivan"]);
   });
 
-  it("a template of a kind that is not live (a hand-inserted OFFBOARDING row) is 404, never started", async () => {
-    world.hrChecklistTemplate[0].kind = "OFFBOARDING";
+  it("a template of a kind that is not live (a hand-inserted PAYROLL row) is 404, never started", async () => {
+    world.hrChecklistTemplate[0].kind = "PAYROLL";
     expect(await refusedWith(start())).toMatchObject({ statusCode: 404, code: "HR_CHECKLIST_TEMPLATE_NOT_FOUND" });
     expect(world.hrChecklistRun).toHaveLength(0);
   });

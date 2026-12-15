@@ -461,6 +461,19 @@ function assertReadsChecklists(actor: HrActor): void {
 
 const liveKinds = () => liveHrChecklistKindSpecs().map((s) => s.kind);
 
+/**
+ * Plan 6 D5 (final review SF2): an hr:view holder never reads their OWN exit checklist (its HR task notes and cancel reason
+ * are HR's), as they never read their own exit: the run is absent from every HR list and queue, and 404 by id, like an
+ * unknown one. Their own ONBOARDING run is unchanged. Canonical ids compared as the database does (sameUserId).
+ */
+const OWN_HIDDEN_KIND = "OFFBOARDING";
+const isOwnHiddenRun = (actor: HrActor, run: { kind: string; subjectUserId: string | null }): boolean =>
+  run.kind === OWN_HIDDEN_KIND && run.subjectUserId !== null && sameUserId(actor.id, run.subjectUserId);
+/** The same rule as a where clause (the DB compares ids case-insensitively, as sameUserId does). A pre-joiner's run (no subjectUserId) always stays. */
+const notOwnHiddenRunWhere = (actor: HrActor): Prisma.HrChecklistRunWhereInput => ({
+  OR: [{ kind: { not: OWN_HIDDEN_KIND } }, { subjectUserId: null }, { subjectUserId: { not: actor.id } }]
+});
+
 /* ------------------------------------------------------------------ *
  * HR reads (hr:view; no module gate: D12)
  * ------------------------------------------------------------------ */
@@ -472,7 +485,7 @@ export async function listHrChecklistRuns(actor: HrActor, query: unknown): Promi
   const q = runsQuery.parse(query ?? {});
   const kinds = q.kind === undefined ? liveKinds() : [requireHrChecklistKind(q.kind).kind];
   const limit = q.take ?? TAKE_DEFAULT;
-  const where: Prisma.HrChecklistRunWhereInput = { status: RUN_STATUS_OF[q.status ?? "open"], kind: { in: kinds } };
+  const where: Prisma.HrChecklistRunWhereInput = { status: RUN_STATUS_OF[q.status ?? "open"], kind: { in: kinds }, ...notOwnHiddenRunWhere(actor) };
   const filters: Prisma.HrChecklistRunWhereInput[] = [where];
   if (q.cursor !== undefined) {
     const at = await prisma.hrChecklistRun.findFirst({ where: { AND: [where, { id: q.cursor }] }, select: { id: true, createdAt: true } });
@@ -494,9 +507,9 @@ export async function listHrChecklistRuns(actor: HrActor, query: unknown): Promi
 export async function getHrChecklistRun(actor: HrActor, runId: string): Promise<HrChecklistRunView> {
   assertReadsChecklists(actor);
   if (!validId(runId)) throw hrChecklistRunNotFound();
-  const [row, status] = await Promise.all([prisma.hrChecklistRun.findUnique({ where: { id: runId }, select: { id: true, kind: true } }), getHrmsStatus()]);
+  const [row, status] = await Promise.all([prisma.hrChecklistRun.findUnique({ where: { id: runId }, select: { id: true, kind: true, subjectUserId: true } }), getHrmsStatus()]);
   const spec = row ? hrChecklistKindSpec(row.kind) : null;
-  if (!row || !spec) throw hrChecklistRunNotFound();
+  if (!row || !spec || isOwnHiddenRun(actor, row)) throw hrChecklistRunNotFound();
   return hrChecklistRunViewOf(prisma, actor, row.id, moduleOnFor(spec, status.enabled), hrChecklistToday());
 }
 
@@ -505,7 +518,7 @@ export async function listPersonHrChecklists(actor: HrActor, subjectUserId: stri
   assertReadsChecklists(actor);
   const { subject } = await visibleHrSubject(actor, subjectUserId);
   const rows = await prisma.hrChecklistRun.findMany({
-    where: { subjectUserId: subject.id, kind: { in: liveKinds() } },
+    where: { subjectUserId: subject.id, kind: { in: liveKinds() }, ...notOwnHiddenRunWhere(actor) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: PERSON_RUNS_MAX,
     select: HR_CHECKLIST_RUN_SELECT
@@ -564,7 +577,9 @@ export async function listUnassignedHrChecklistTasks(actor: HrActor, query: unkn
   assertReadsChecklists(actor);
   const q = pageQuery.parse(query ?? {});
   const limit = q.take ?? TAKE_DEFAULT;
-  const [runs, status] = await Promise.all([openLiveRuns(liveKinds()), getHrmsStatus()]);
+  const [allRuns, status] = await Promise.all([openLiveRuns(liveKinds()), getHrmsStatus()]);
+  // D5 (SF2): the caller's own exit checklist is not in their queue either.
+  const runs = new Map([...allRuns].filter(([, run]) => !isOwnHiddenRun(actor, run)));
   if (runs.size === 0) {
     if (q.cursor !== undefined) throw cursorInvalid();
     return { items: [], nextCursor: null };

@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { HrChecklistTaskView } from "@timesheet/shared";
-import { HR_CHECKLISTS_OFF_BANNER } from "../../lib/hr-checklists";
+import { checklistKindOffBanner, checklistKindOn } from "../../lib/hr-checklists";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { useChecklistTaskActions, type ChecklistNoteMode, type ChecklistRowAction } from "../../lib/use-checklist-actions";
 import { hrChecklistsApi, hrMyChecklistTasksKey } from "../../services/hr-api";
@@ -19,13 +19,13 @@ import { HrChecklistTaskRow } from "./HrChecklistTaskRow";
 export function HrMyTasksCard() {
   const status = useHrmsStatus();
   const enabled = Boolean(status?.enabled.core);
-  const writable = Boolean(status?.enabled.onboarding);
   const query = useQuery({ queryKey: hrMyChecklistTasksKey, queryFn: hrChecklistsApi.myTasks, enabled });
   const { run, busyTaskId } = useChecklistTaskActions();
   const [note, setNote] = useState<{ mode: ChecklistNoteMode; task: HrChecklistTaskView } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const items = query.data?.items ?? [];
   const visible = enabled && items.length > 0;
+  const offBanners = [...new Set(items.filter((i) => !checklistKindOn(status, i.kind)).map((i) => i.kind))].map(checklistKindOffBanner);
   const scrolled = useRef(false);
 
   useEffect(() => {
@@ -58,10 +58,14 @@ export function HrMyTasksCard() {
         <CardDescription>Tasks from HR checklists that are yours to do.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2">
-        {!writable && <p className="text-sm text-muted-foreground">{HR_CHECKLISTS_OFF_BANNER}</p>}
+        {offBanners.map((banner) => (
+          <p key={banner} className="text-sm text-muted-foreground">
+            {banner}
+          </p>
+        ))}
         <ul className="grid min-w-0 gap-2">
           {items.map((item) => (
-            <HrChecklistTaskRow key={item.task.id} task={item.task} mode="mine" subject={item.subject} kind={item.kind} busy={busyTaskId !== null} readOnly={!writable} onAction={onAction} />
+            <HrChecklistTaskRow key={item.task.id} task={item.task} mode="mine" subject={item.subject} kind={item.kind} busy={busyTaskId !== null} readOnly={!checklistKindOn(status, item.kind)} onAction={onAction} />
           ))}
         </ul>
       </CardContent>

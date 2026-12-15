@@ -155,7 +155,14 @@ import { sameUserId } from "../hr-change/eligibility.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { canonicalHrActorId, lockProfileSubject, visibleHrSubject, type HrSubjectRow } from "../hr-profile/profile.service.js";
-import { hrPreJoinerClosed, hrPreJoinerForbidden, hrPreJoinerNotFound, lockHrPreJoiner, type HrPreJoinerRow } from "../hr-pre-joiners/pre-joiner-lock.js";
+import {
+  assertHrPreJoinerNotErased,
+  hrPreJoinerClosed,
+  hrPreJoinerForbidden,
+  hrPreJoinerNotFound,
+  lockHrPreJoiner,
+  type HrPreJoinerRow
+} from "../hr-pre-joiners/pre-joiner-lock.js";
 import { hrPreJoinerTransition } from "../hr-pre-joiners/pre-joiner-rules.js";
 import { assertHrmsModuleEnabled, getHrmsStatus } from "../hrms-settings.service.js";
 import { assertUploadIsClean } from "../virus-scan.service.js";
@@ -594,18 +601,23 @@ export async function uploadHrPreJoinerDocument(actor: HrActor, preJoinerId: str
     storageMb: status.documentStorageMb,
     selfUploaderId: null,
     lockOwner: async (tx) => {
-      assertPreJoinerOpen((await lockHrPreJoiner(tx, joiner.id, "update")).status);
+      const locked = await lockHrPreJoiner(tx, joiner.id, "update");
+      assertHrPreJoinerNotErased(locked);
+      assertPreJoinerOpen(locked.status);
       await lockProfileSubject(tx, actorId);
     }
   });
 }
 
 /** A pre-joiner a document may be filed on or decided for: known (404 HR_PRE_JOINER_NOT_FOUND) and OFFERED or ACCEPTED (409
- *  HR_PRE_JOINER_CLOSED). A plain read (no lock): the transaction checks again under lockHrPreJoiner. */
+ *  HR_PRE_JOINER_CLOSED; an erased one 409 HR_PERSON_ERASED, plan 6 D20). A plain read (no lock): the transaction checks again
+ *  under lockHrPreJoiner. */
 async function openPreJoiner(db: Prisma.TransactionClient, preJoinerId: unknown): Promise<{ id: string }> {
   if (!validId(preJoinerId)) throw hrPreJoinerNotFound();
-  const row = await db.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { id: true, status: true } });
+  const row = await db.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { id: true, status: true, erasedAt: true } });
   if (!row) throw hrPreJoinerNotFound();
+  // Plan 6 D20 first: an erased candidate is read-only, whatever its status.
+  assertHrPreJoinerNotErased(row);
   assertPreJoinerOpen(row.status);
   return { id: row.id };
 }
@@ -845,7 +857,11 @@ async function lockActionTarget(tx: Prisma.TransactionClient, early: ActionTarge
   if (early.owner.kind === "user") {
     await lockProfileSubject(tx, early.owner.id, actorId);
   } else {
-    if (requireOpenJoiner) joinerStatus = (await lockHrPreJoiner(tx, early.owner.id, "update")).status;
+    if (requireOpenJoiner) {
+      const locked = await lockHrPreJoiner(tx, early.owner.id, "update");
+      assertHrPreJoinerNotErased(locked);
+      joinerStatus = locked.status;
+    }
     else await tx.$queryRaw`SELECT id FROM \`HrPreJoiner\` WHERE id = ${early.owner.id} FOR UPDATE`;
     await lockProfileSubject(tx, actorId);
   }

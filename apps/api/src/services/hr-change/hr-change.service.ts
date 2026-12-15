@@ -62,13 +62,17 @@
  *     checkers are only the roles granted hr:approve AND that key (loadCheckerPool's viewKey): the
  *     HR_NO_CHECKER refusal, every verdict (decision and view), the waiting scope and the notice all
  *     count that pool, so a role that approves but cannot see the kind never blocks the fallback.
- *   - Plan 5 D4: a PROBATION_EXTEND / PROBATION_TERMINATE request about the caller that they did not
- *     make is hidden from them whatever their keys, exactly as a hidden kind is: no inbox row or count
- *     (hrOwnProbationHiddenWhere), the same 404 on view, reveal and every decision (maySee), and not in
- *     the "any requests" hint.
+ *   - Plan 5 D4, generalised by plan 6 D5: a request of an HR_SUBJECT_HIDDEN_KINDS kind (the two
+ *     probation kinds and EXIT_INITIATE, NOTICE_WAIVE, LWD_CHANGE, FNF_SIGNOFF, RETENTION_ERASE) about
+ *     the caller that they did not make is hidden from them whatever their keys, exactly as a hidden
+ *     kind is: no inbox row or count (hrOwnHiddenWhere), the same 404 on view, reveal and every decision
+ *     (maySee), and not in the "any requests" hint.
  *   - A handler's allowInactiveSubject (plan 3a Task 7; DOCUMENT_PURGE) lets the SUBJECT be a
  *     deactivated or pending-verification human (never a deleted user or an agent); the maker and the
- *     checker are always active humans.
+ *     checker are always active humans. allowDeletedSubject (plan 6 D10; RETENTION_ERASE), only with
+ *     allowInactiveSubject, also lets the subject be a DELETED human: never an agent.
+ *   - Plan 6 D11: a request whose details the retention erase removed (erasedAt set) answers 409
+ *     HR_REQUEST_ERASED on view and reveal, and its list row shows "Erased" for both masks.
  *   - A handler's assertAvailable (plan 5 D7; PROBATION_EXTEND) runs on create and approve right after
  *     the module gate, before any transaction or lock: an AppError refuses, anything else is 500
  *     HR_APPLY_FAILED, logged by code. Reject, cancel, reveal and the expiry sweep never call it, so a
@@ -107,7 +111,7 @@ import { prisma } from "../../config/prisma.js";
 import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
 import { decryptHrField, encryptHrField, getHrKeyRing, type HrAad } from "../../utils/hr-crypto.js";
-import { HR_PROBATION_CHANGE_KINDS } from "../../utils/hr-audit-visibility.js";
+import { HR_SUBJECT_HIDDEN_KINDS } from "../../utils/hr-audit-visibility.js";
 import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { runInBackground } from "../../utils/run-in-background.js";
 import { errorCodeOf } from "../../utils/error-code.js";
@@ -228,11 +232,18 @@ interface ActivePerson {
 }
 
 /** `anyStatus` (a handler's allowInactiveSubject, for the SUBJECT only, plan 3a Task 7): any status, a
- *  deactivated or pending-verification human included; still never a deleted user or an AI agent. */
-async function activePerson(userId: unknown, db: Db = prisma, opts?: { anyStatus?: boolean }): Promise<ActivePerson | null> {
+ *  deactivated or pending-verification human included; still never a deleted user or an AI agent.
+ *  `includeDeleted` (a handler's allowDeletedSubject, plan 6 D10; only with anyStatus): a deleted human
+ *  too. Never an AI agent. */
+function personWhere(opts?: { anyStatus?: boolean; includeDeleted?: boolean }): Prisma.UserWhereInput {
+  if (!opts?.anyStatus) return ACTIVE_HUMAN;
+  return opts.includeDeleted ? { isAgent: false } : { deletedAt: null, isAgent: false };
+}
+
+async function activePerson(userId: unknown, db: Db = prisma, opts?: { anyStatus?: boolean; includeDeleted?: boolean }): Promise<ActivePerson | null> {
   if (typeof userId !== "string" || userId === "" || userId.length > USER_ID_MAX) return null;
   const user = await db.user.findFirst({
-    where: { id: userId, ...(opts?.anyStatus ? { deletedAt: null, isAgent: false } : ACTIVE_HUMAN) },
+    where: { id: userId, ...personWhere(opts) },
     select: { id: true, role: { select: { name: true } }, userRoles: { select: { role: { select: { name: true } } } } }
   });
   if (!user) return null;
@@ -293,6 +304,7 @@ export type HrChangeRow = Pick<
   | "createdAt"
   | "decidedAt"
   | "expiresAt"
+  | "erasedAt"
 >;
 
 /** The columns a view needs. Never the sealed ones (N3): those are read only by approve and reveal;
@@ -315,8 +327,12 @@ const VIEW_SELECT = {
   flag: true,
   createdAt: true,
   decidedAt: true,
-  expiresAt: true
+  expiresAt: true,
+  erasedAt: true
 } as const satisfies Prisma.HrChangeRequestSelect;
+
+/** Plan 6 D11: what a list row shows for a mask the retention erase removed. */
+const ERASED_MASK = "Erased";
 
 function personRef(id: string, names: Map<string, HrPersonRef>): HrPersonRef {
   // The request outlives accounts (D6): a removed person still reads as someone.
@@ -353,8 +369,8 @@ export function toHrChangeView(row: HrChangeRow, names: Map<string, HrPersonRef>
     checker: row.checkerId ? personRef(row.checkerId, names) : null,
     reason: row.reason,
     decisionNote: row.decisionNote,
-    beforeMasked: row.beforeMasked,
-    afterMasked: row.afterMasked,
+    beforeMasked: row.erasedAt ? ERASED_MASK : row.beforeMasked,
+    afterMasked: row.erasedAt ? ERASED_MASK : row.afterMasked,
     payloadHash: row.payloadHash,
     viaFallback: row.viaFallback,
     // Only a known code reaches the view: a stored value outside the list (free text, a stale code)
@@ -776,6 +792,7 @@ const MAKER_PLACEHOLDER = "Someone";
 function noticeRow(r: NoticeSource, names: ReadonlyMap<string, HrPersonRef>): NoticeRow {
   return {
     id: r.id,
+    kind: r.kind,
     fieldLabel: r.fieldLabel,
     subjectUserId: r.subjectUserId,
     subjectName: names.get(r.subjectUserId)?.name ?? SUBJECT_PLACEHOLDER,
@@ -897,10 +914,12 @@ export async function createHrChangeRequest(actor: HrActor, input: CreateHrChang
 
   // B1: canonical ids from here on. `maker` and `subject` are the database's; input ids are dead. The
   // maker is always an active human; a handler's allowInactiveSubject relaxes the SUBJECT only (plan 3a
-  // Task 7: a deactivated leaver's document can still be purged), never to a deleted user or an agent.
+  // Task 7: a deactivated leaver's document can still be purged), never to a deleted user or an agent;
+  // allowDeletedSubject (plan 6 D10: a deleted former employee's HR record can still be erased) also
+  // admits a deleted human, never an agent.
   const [maker, subject] = await Promise.all([
     activePerson(actor.id),
-    activePerson(input.subjectUserId, prisma, { anyStatus: handler.allowInactiveSubject === true })
+    activePerson(input.subjectUserId, prisma, { anyStatus: handler.allowInactiveSubject === true, includeDeleted: handler.allowDeletedSubject === true })
   ]);
   const notMaker = () => new AppError(403, "You can't ask for this HR change.", { code: "HR_NOT_MAKER" });
   if (!maker) throw notMaker();
@@ -1068,14 +1087,14 @@ const expiredError = (expiresAt: Date) =>
 const ipOf = (actor: HrActor): AuditProvenance | undefined => (actor.ip ? { ipAddress: actor.ip } : undefined);
 
 /** May this caller see this request at all? Its maker always; a holder of hr:view every request,
- *  except one of a kind whose handler's viewPermission they lack (plan 3a Task 7) and a probation
- *  request about themselves (plan 5 D4, isOwnProbationRequest); anyone else nothing (a handler's own
+ *  except one of a kind whose handler's viewPermission they lack (plan 3a Task 7) and a request of an
+ *  HR_SUBJECT_HIDDEN_KINDS kind about themselves (plan 5 D4, plan 6 D5, isOwnHiddenRequest); anyone else nothing (a handler's own
  *  mayMake can let someone without hr:view ask). Anything else is answered as if the request did not
  *  exist (404). */
 function maySee(actor: HrActor, row: { makerId: string; subjectUserId: string; kind: HrChangeKind }): boolean {
   if (sameUserId(actor.id, row.makerId)) return true;
   if (!actor.permissions.includes(permissions.HR_VIEW)) return false;
-  if (isOwnProbationRequest(actor.id, row)) return false;
+  if (isOwnHiddenRequest(actor.id, row)) return false;
   const viewKey = hrChangeHandler(row.kind)?.viewPermission;
   return viewKey === undefined || actor.permissions.includes(viewKey);
 }
@@ -1093,20 +1112,20 @@ export function hrChangeVisibilityWhere(permissionKeys: readonly string[], calle
 }
 
 /**
- * Plan 5 D4: a person never reads their own probation reviews or a probation request about themselves (its dates, its status,
- * and the reason the maker wrote for the checker), even holding hr:view. True for a PROBATION_EXTEND / PROBATION_TERMINATE
- * request whose subject is the caller and whose maker is not (the maker always sees what they asked; the extend handler's
- * mayMake never lets the subject ask). Other kinds are untouched: a subject sees their own PROFILE_SENSITIVE requests on My HR
- * profile (listSubjectHrChanges, which serves only the kinds its route names).
+ * Plan 5 D4, generalised by plan 6 D5: a person never reads a request about themselves of an HR_SUBJECT_HIDDEN_KINDS kind (the
+ * probation kinds, and the exit and retention kinds: its dates, its status, and the reason the maker wrote for the checker),
+ * even holding hr:view. True for such a request whose subject is the caller and whose maker is not (the maker always sees what
+ * they asked). Other kinds are untouched: a subject sees their own PROFILE_SENSITIVE requests on My HR profile
+ * (listSubjectHrChanges, which serves only the kinds its route names).
  */
-function isOwnProbationRequest(callerId: string, row: { makerId: string; subjectUserId: string; kind: HrChangeKind }): boolean {
-  return HR_PROBATION_CHANGE_KINDS.includes(row.kind) && sameUserId(callerId, row.subjectUserId) && !sameUserId(callerId, row.makerId);
+function isOwnHiddenRequest(callerId: string, row: { makerId: string; subjectUserId: string; kind: HrChangeKind }): boolean {
+  return HR_SUBJECT_HIDDEN_KINDS.includes(row.kind) && sameUserId(callerId, row.subjectUserId) && !sameUserId(callerId, row.makerId);
 }
 
-/** isOwnProbationRequest as the where-fragment every inbox query and count ANDs in (`callerId`: the canonical id, compared by
+/** isOwnHiddenRequest as the where-fragment every inbox query and count ANDs in (`callerId`: the canonical id, compared by
  *  SQL under the columns' collation, sameUserId semantics). Combine it through AND only. */
-export function hrOwnProbationHiddenWhere(callerId: string): Prisma.HrChangeRequestWhereInput {
-  return { NOT: { kind: { in: [...HR_PROBATION_CHANGE_KINDS] }, subjectUserId: callerId, NOT: { makerId: callerId } } };
+export function hrOwnHiddenWhere(callerId: string): Prisma.HrChangeRequestWhereInput {
+  return { NOT: { kind: { in: [...HR_SUBJECT_HIDDEN_KINDS] }, subjectUserId: callerId, NOT: { makerId: callerId } } };
 }
 
 /** Is there any request this hr:view holder may see (the People nav's approvals hint, plan 2 D6)?
@@ -1114,9 +1133,15 @@ export function hrOwnProbationHiddenWhere(callerId: string): Prisma.HrChangeRequ
 export async function hasVisibleHrChangeRequests(actor: HrActor): Promise<boolean> {
   if (!actor.permissions.includes(permissions.HR_VIEW)) return false;
   const visible = hrChangeVisibilityWhere(actor.permissions, actor.id);
-  // Plan 5 D4: a probation request about the caller is not one they may see.
-  const where: Prisma.HrChangeRequestWhereInput = { AND: [hrOwnProbationHiddenWhere(actor.id), ...(visible ? [visible] : [])] };
+  // Plan 5 D4, plan 6 D5: a hidden-kind request about the caller is not one they may see.
+  const where: Prisma.HrChangeRequestWhereInput = { AND: [hrOwnHiddenWhere(actor.id), ...(visible ? [visible] : [])] };
   return (await prisma.hrChangeRequest.findFirst({ where, select: { id: true } })) !== null;
+}
+
+/** Plan 6 D11: the retention erase removed this request's details (its reason, masks and sealed values). Checked after
+ *  visibleRequest, so a caller who may not see it still gets the 404; before any reveal audit, so nothing is recorded. */
+function assertNotErased(row: Pick<HrChangeRow, "erasedAt">): void {
+  if (row.erasedAt) throw new AppError(409, "This request's details were erased under the retention policy.", { code: "HR_REQUEST_ERASED" });
 }
 
 /** The request as a view row, or the same 404 for "no such id" and "not yours to see". The row's own
@@ -1470,6 +1495,7 @@ export async function cancelHrChangeRequest(actor: HrActor, id: string, body: un
  */
 export async function revealHrChangeRequest(actor: HrActor, id: string): Promise<HrRevealedValues> {
   const row = await visibleRequest(actor, id);
+  assertNotErased(row);
   if (!actor.permissions.includes(permissions.HR_SENSITIVE_VIEW)) {
     throw new AppError(403, "You can't view HR values.", { code: "HR_REVEAL_FORBIDDEN" });
   }
@@ -1489,9 +1515,11 @@ export async function revealHrChangeRequest(actor: HrActor, id: string): Promise
   return { before, after };
 }
 
-/** One request as the caller sees it (404 when they may not). */
+/** One request as the caller sees it (404 when they may not; 409 HR_REQUEST_ERASED once erased, plan 6 D11). */
 export async function getHrChangeRequestView(actor: HrActor, id: string): Promise<HrChangeRequestView> {
-  return viewFor(actor, await visibleRequest(actor, id), new Date());
+  const row = await visibleRequest(actor, id);
+  assertNotErased(row);
+  return viewFor(actor, row, new Date());
 }
 
 /* ------------------------- the subject's own ------------------------- */
@@ -1684,7 +1712,7 @@ export async function listHrChangeRequests(actor: HrActor, query: unknown): Prom
   const own: Prisma.HrChangeRequestWhereInput | null = actor.permissions.includes(permissions.HR_VIEW) ? null : { makerId: facts.id };
   // Plan 3a Task 7: kinds hidden from this caller (but their own requests) leave the rows and the counts. Plan 5 D4: so does a
   // probation request about the caller, whatever their keys.
-  const filters = [own, hrChangeVisibilityWhere(actor.permissions, facts.id), hrOwnProbationHiddenWhere(facts.id)].filter(
+  const filters = [own, hrChangeVisibilityWhere(actor.permissions, facts.id), hrOwnHiddenWhere(facts.id)].filter(
     (w): w is Prisma.HrChangeRequestWhereInput => w !== null
   );
   const scoped = (w: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput => (filters.length > 0 ? { AND: [w, ...filters] } : w);

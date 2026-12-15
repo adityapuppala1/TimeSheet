@@ -227,6 +227,8 @@ describe("PATCH /:orgSlug/v2/Users/:id — deprovision/reactivate", () => {
 
     expect(res.status).toBe(200);
     expect(client.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "INACTIVE" } }));
+    // Plan 6 D8 (C6): deprovisioning ends the person's sessions (and every other credential), so a reactivation brings none back.
+    expect(client.session.updateMany).toHaveBeenCalledWith({ where: { userId: "user-1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
   });
 
   it("replace active:true reactivates the user", async () => {
@@ -241,6 +243,29 @@ describe("PATCH /:orgSlug/v2/Users/:id — deprovision/reactivate", () => {
 
     expect(res.status).toBe(200);
     expect(client.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "ACTIVE" } }));
+    // Plan 6 review SF1: the old credentials are revoked BEFORE the reactivation is written, so none comes back with it.
+    expect(client.session.updateMany).toHaveBeenCalledWith({ where: { userId: "user-1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(vi.mocked(client.session.updateMany).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.user.update).mock.invocationCallOrder[0]);
+  });
+
+  it("plan 6 D20: active:true for a person whose HR data was erased is 409, revokes and writes nothing; checked again under the row lock", async () => {
+    vi.mocked(client.user.findFirst).mockResolvedValue({ ...existingUser, status: "INACTIVE" } as never);
+    vi.mocked(client.user.count).mockResolvedValue(3);
+    vi.mocked(client.hrRetentionCase.findFirst).mockResolvedValue({ id: "case-1" } as never);
+    const body = { Operations: [{ op: "replace", path: "active", value: true }] };
+    const res = await request(buildScimApp()).patch(`/api/scim/${ORG_SLUG}/v2/Users/user-1`).set(scimAuthHeader()).send(body);
+    expect(res.status).toBe(409);
+    expect(res.body.detail).toBe("This person's HR data was erased under the retention policy, so the account can't be reactivated.");
+    expect(client.hrRetentionCase.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { subjectUserId: "user-1", lastErasedAt: { not: null } } }));
+    expect(client.user.update).not.toHaveBeenCalled();
+    expect(client.session.updateMany).not.toHaveBeenCalled();
+
+    // An erase that committed between the plain read and the lock: refused under the lock, nothing written.
+    vi.mocked(client.hrRetentionCase.findFirst).mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "case-1" } as never);
+    const late = await request(buildScimApp()).patch(`/api/scim/${ORG_SLUG}/v2/Users/user-1`).set(scimAuthHeader()).send(body);
+    expect(late.status).toBe(409);
+    expect(client.$queryRaw).toHaveBeenCalled();
+    expect(client.user.update).not.toHaveBeenCalled();
   });
 
   /**
@@ -378,6 +403,8 @@ describe("DELETE /:orgSlug/v2/Users/:id — soft-deactivate", () => {
     expect(res.status).toBe(204);
     expect(client.user.update).toHaveBeenCalledWith({ where: { id: "user-1" }, data: { status: "INACTIVE" } });
     expect(mockSyncSubscriptionSeats).toHaveBeenCalledWith("org-1");
+    // Plan 6 D8 (C6): the same revocation as the PATCH deprovision.
+    expect(client.session.updateMany).toHaveBeenCalledWith({ where: { userId: "user-1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
   });
 
   it("404s when the target user doesn't exist", async () => {

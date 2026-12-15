@@ -17,7 +17,11 @@
  * omit list of TENANT_CLIENT_OMIT (personalEmail, phone), kept @updatedAt) with HrChecklistRun.preJoinerId
  * (4b D10: a run's second subject, null by default), and hrProbationReview (phase 5; unique (userId,
  * checkpointDays), the worker's claim and the one-review rule, plan 5 D3/D12; the D4 omit list of
- * TENANT_CLIENT_OMIT (strengths, improvements); kept @updatedAt). `update`/`updateMany`/`upsert` apply Prisma's atomic
+ * TENANT_CLIENT_OMIT (strengths, improvements); kept @updatedAt), and hrExit and hrRetentionCase (phase 6;
+ * unique openKey on each, one open exit per person and one open case per subject, plan 6 D2/D10; the HrExit
+ * omit list of TENANT_CLIENT_OMIT (reasonEnc, interviewEnc); both kept @updatedAt), with the phase 6 columns
+ * HrChangeRequest.erasedAt and HrPreJoiner.erasedAt (null by default) and HrmsSettings.hrRecordRetentionYears
+ * (8 by default). `update`/`updateMany`/`upsert` apply Prisma's atomic
  * `{ increment }` / `{ decrement }` (4a: the template version). Relation filters and nested selects go
  * through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
@@ -59,6 +63,8 @@ export interface HrChangeWorld {
   hrChecklistTask: Row[];
   hrPreJoiner: Row[];
   hrProbationReview: Row[];
+  hrExit: Row[];
+  hrRetentionCase: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -100,7 +106,10 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   // 4b: one account per pre-joiner (D9); NULLs (not yet joined) never clash.
   hrPreJoiner: ["userId"],
   // Phase 5: one review per person and checkpoint (D3), and the reminder worker's claim (D12).
-  hrProbationReview: ["userId+checkpointDays"]
+  hrProbationReview: ["userId+checkpointDays"],
+  // Phase 6: one open exit per person (D2) and one open retention case per subject (D10); NULLs never clash.
+  hrExit: ["openKey"],
+  hrRetentionCase: ["openKey"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
@@ -116,7 +125,9 @@ const UPDATED_AT: ReadonlySet<Table> = new Set<Table>([
   "hrChecklistRun",
   "hrChecklistTask",
   "hrPreJoiner",
-  "hrProbationReview"
+  "hrProbationReview",
+  "hrExit",
+  "hrRetentionCase"
 ]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
@@ -185,13 +196,17 @@ const OMIT: Partial<Record<Table, string[]>> = {
   // 4b D2: a pre-joiner's personal email and phone come back only when a select names them.
   hrPreJoiner: ["personalEmail", "phone"],
   // Plan 5 D4: a review's free text comes back only when a select names it.
-  hrProbationReview: ["strengths", "improvements"]
+  hrProbationReview: ["strengths", "improvements"],
+  // Plan 6 D2/D6: an exit's sealed reason and interview come back only when a select names them.
+  hrExit: ["reasonEnc", "interviewEnc"]
 };
 
 const DEFAULTS: Partial<Record<Table, () => Row>> = {
   // 4b Task 6: an account created through insertUserTx (conversion) reads back with the columns' defaults, as Prisma returns it.
   user: () => ({ deletedAt: null, isAgent: false, avatarUrl: null }),
-  hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, flag: null, matchIdx: null, pendingKey: null, decidedAt: null }),
+  hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, flag: null, matchIdx: null, pendingKey: null, decidedAt: null, erasedAt: null }),
+  // Phase 6 D10: the retention period's column default.
+  hrmsSettings: () => ({ hrRecordRetentionYears: 8 }),
   auditLog: () => ({ actorId: null, entityId: null, metadata: null, actorType: "USER", actorLabel: null, ipAddress: null }),
   employeeProfile: () => ({
     personalEmail: null,
@@ -297,7 +312,8 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     withdrawnAt: null,
     withdrawReason: null,
     updatedById: null,
-    convertedById: null
+    convertedById: null,
+    erasedAt: null
   }),
   hrProbationReview: () => ({
     final: false,
@@ -309,6 +325,47 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     improvements: null,
     remindedAt: null,
     submittedAt: null
+  }),
+  hrExit: () => ({
+    status: "SUBMITTED",
+    openKey: null,
+    recordedById: null,
+    noticeDays: null,
+    policyLastDay: null,
+    lastWorkingDate: null,
+    managerAcceptedAt: null,
+    managerAcceptedById: null,
+    acceptedAt: null,
+    acceptedById: null,
+    requestId: null,
+    makerId: null,
+    withdrawnAt: null,
+    withdrawnById: null,
+    completedAt: null,
+    deactivationBlockedAt: null,
+    reasonEnc: null,
+    interviewEnc: null,
+    interviewAt: null,
+    interviewById: null,
+    rehireEligible: null,
+    fnfStatus: "PENDING",
+    fnfHandedOffAt: null,
+    fnfHandedOffById: null,
+    fnfSignedOffAt: null,
+    fnfSignedOffById: null,
+    erasedAt: null
+  }),
+  hrRetentionCase: () => ({
+    subjectUserId: null,
+    preJoinerId: null,
+    openKey: null,
+    status: "OPEN",
+    holdReason: null,
+    holdUntil: null,
+    heldById: null,
+    heldAt: null,
+    lastErasedAt: null,
+    closedAt: null
   })
 };
 
@@ -347,7 +404,9 @@ export function emptyHrWorld(): HrChangeWorld {
     hrChecklistRun: [],
     hrChecklistTask: [],
     hrPreJoiner: [],
-    hrProbationReview: []
+    hrProbationReview: [],
+    hrExit: [],
+    hrRetentionCase: []
   };
 }
 

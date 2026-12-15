@@ -7,6 +7,26 @@ import type { HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumen
 import type { HrChecklistKind, HrChecklistRunStatus, HrChecklistRunSummary, HrChecklistRunView, HrChecklistRunsPage, HrChecklistTaskView, HrChecklistTemplateDetailView, HrChecklistTemplateInput, HrChecklistTemplateView, HrMyChecklistTasksView, HrUnassignedChecklistPage } from "@timesheet/shared";
 import type { HrPreJoinerConvertInput, HrPreJoinerConvertResult, HrPreJoinerInput, HrPreJoinerListStatus, HrPreJoinerView, HrPreJoinerWithdrawReason, HrPreJoinersPage, HrSeatHeadroomView } from "@timesheet/shared";
 import type { HrMyProbationReviews, HrProbationExtensionInput, HrProbationListExtras, HrProbationPersonView, HrProbationReviewInput } from "@timesheet/shared";
+import type {
+  HrExitAcceptInput,
+  HrExitInitiateInput,
+  HrExitInterviewAnswers,
+  HrExitLastDayRequestInput,
+  HrExitListView,
+  HrExitRecordInput,
+  HrExitsPage,
+  HrExitView,
+  HrExportFormat,
+  HrMyExitState,
+  HrMyExitView,
+  HrProbationTerminationInput,
+  HrResignInput,
+  HrRetentionCaseView,
+  HrRetentionPreview,
+  HrRetentionQueue,
+  HrRetentionHoldReason,
+  HrTeamExitItem
+} from "@timesheet/shared";
 import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
@@ -362,5 +382,80 @@ export const hrProbationApi = {
   myReviews: async () => (await api.get<HrMyProbationReviews>("/hr/probation/my-reviews")).data,
   person: async (userId: string) => (await api.get<HrProbationPersonView>(probationBase(userId))).data,
   submitReview: async (userId: string, body: HrProbationReviewInput) => (await api.post<HrProbationPersonView>(`${probationBase(userId)}/reviews`, body)).data,
-  requestExtension: async (userId: string, body: HrProbationExtensionInput) => (await api.post<HrChangeRequestView>(`${probationBase(userId)}/extension-requests`, body)).data
+  requestExtension: async (userId: string, body: HrProbationExtensionInput) => (await api.post<HrChangeRequestView>(`${probationBase(userId)}/extension-requests`, body)).data,
+  /** Phase 6: "End employment" (PROBATION_TERMINATE). A request: an HR admin decides it in HR approvals. */
+  requestTermination: async (userId: string, body: HrProbationTerminationInput) => (await api.post<HrChangeRequestView>(`${probationBase(userId)}/termination-requests`, body)).data
+};
+
+// ---------------------------------------------------------------------------------------------
+// Phase 6: exits, retention and Download my data. Free text (reasons, interview answers) is returned to a component
+// and shown; it is never put in a cache the plan keeps beyond the query. Downloads are fetch + blob, never a link.
+// ---------------------------------------------------------------------------------------------
+export const hrMyExitKey = ["hr", "exits", "me"] as const;
+export const hrTeamExitsKey = ["hr", "exits", "team"] as const;
+export const hrExitsKey = (view: HrExitListView) => ["hr", "exits", "list", view] as const;
+export const hrExitKey = (id: string) => ["hr", "exits", "detail", id] as const;
+export const hrRetentionKey = (view: "due" | "coming_up" | "held") => ["hr", "retention", "queue", view] as const;
+export const hrRetentionPreviewKey = (caseId: string) => ["hr", "retention", "preview", caseId] as const;
+
+const exitBase = (id: string) => `/hr/exits/${encodeURIComponent(id)}`;
+
+export const hrExitsApi = {
+  // Everyone
+  mine: async () => (await api.get<HrMyExitState>("/hr/exits/me")).data,
+  resign: async (body: HrResignInput) => (await api.post<HrMyExitView>("/hr/exits/me", body)).data,
+  withdrawMine: async () => (await api.post<HrMyExitView>("/hr/exits/me/withdraw", {})).data,
+  // The current manager
+  team: async () => (await api.get<{ items: HrTeamExitItem[] }>("/hr/exits/team")).data,
+  managerAccept: async (exitId: string) => (await api.post<HrTeamExitItem>(`${exitBase(exitId)}/manager-accept`, {})).data,
+  // HR
+  list: async (view: HrExitListView, cursor?: string) => (await api.get<HrExitsPage>("/hr/exits", { params: cursor ? { view, cursor } : { view } })).data,
+  get: async (exitId: string) => (await api.get<HrExitView>(exitBase(exitId))).data,
+  record: async (userId: string, body: HrExitRecordInput) => (await api.post<HrExitView>(`/hr/exits/people/${encodeURIComponent(userId)}`, body)).data,
+  accept: async (exitId: string, body: HrExitAcceptInput) => (await api.post<HrExitView>(`${exitBase(exitId)}/accept`, body)).data,
+  withdraw: async (exitId: string) => (await api.post<HrExitView>(`${exitBase(exitId)}/withdraw`, {})).data,
+  rescind: async (exitId: string) => (await api.post<HrExitView>(`${exitBase(exitId)}/rescind`, {})).data,
+  saveInterview: async (exitId: string, body: HrExitInterviewAnswers) => (await api.post<HrExitView>(`${exitBase(exitId)}/interview`, body)).data,
+  handOffFnf: async (exitId: string) => (await api.post<HrExitView>(`${exitBase(exitId)}/fnf-handoff`, {})).data,
+  // Maker-checker requests (an HR admin decides them in HR approvals)
+  requestInitiate: async (userId: string, body: HrExitInitiateInput) => (await api.post<HrChangeRequestView>(`/hr/exits/people/${encodeURIComponent(userId)}/initiate-requests`, body)).data,
+  requestNoticeWaiver: async (exitId: string, body: HrExitLastDayRequestInput) => (await api.post<HrChangeRequestView>(`${exitBase(exitId)}/notice-waiver-requests`, body)).data,
+  requestLastDayChange: async (exitId: string, body: HrExitLastDayRequestInput) => (await api.post<HrChangeRequestView>(`${exitBase(exitId)}/last-day-requests`, body)).data,
+  requestFnfSignoff: async (exitId: string, reason: string) => (await api.post<HrChangeRequestView>(`${exitBase(exitId)}/fnf-signoff-requests`, { reason })).data
+};
+
+const caseBase = (id: string) => `/hr/retention/cases/${encodeURIComponent(id)}`;
+
+export const hrRetentionApi = {
+  queue: async (view: "due" | "coming_up" | "held") => (await api.get<HrRetentionQueue>("/hr/retention/cases", { params: { view } })).data,
+  preview: async (caseId: string) => (await api.get<HrRetentionPreview>(`${caseBase(caseId)}/preview`)).data,
+  hold: async (caseId: string, body: { reason: HrRetentionHoldReason; until: string | null }) => (await api.post<HrRetentionCaseView>(`${caseBase(caseId)}/hold`, body)).data,
+  release: async (caseId: string) => (await api.post<HrRetentionCaseView>(`${caseBase(caseId)}/release`, {})).data,
+  requestErase: async (caseId: string, body: { previewHash: string; reason: string }) => (await api.post<HrChangeRequestView>(`${caseBase(caseId)}/erase-requests`, body)).data,
+  eraseNow: async (caseId: string, body: { previewHash: string; confirm: "ERASE" }) => (await api.post<HrRetentionCaseView>(`${caseBase(caseId)}/erase-now`, body)).data
+};
+
+/** Download my data / an HR export: the bytes go straight to saveBlob and are never cached (D12). */
+/** A blob request that fails carries its JSON error body as a Blob: read it so the caller sees { code, message } as for any other call. */
+async function unwrapBlobError(err: unknown): Promise<never> {
+  const response = (err as { response?: { data?: unknown } } | null)?.response;
+  if (response?.data instanceof Blob) {
+    try {
+      response.data = JSON.parse(await response.data.text());
+    } catch {
+      response.data = {};
+    }
+  }
+  throw err;
+}
+
+export const hrExportApi = {
+  mine: async (format: HrExportFormat): Promise<void> => {
+    const res = await api.get<Blob>("/hr/exports/me", { params: { format }, responseType: "blob" }).catch(unwrapBlobError);
+    saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? `my-hr-data.${format}`);
+  },
+  person: async (userId: string, format: HrExportFormat): Promise<void> => {
+    const res = await api.get<Blob>(`/hr/exports/people/${encodeURIComponent(userId)}`, { params: { format }, responseType: "blob" }).catch(unwrapBlobError);
+    saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? `hr-record.${format}`);
+  }
 };

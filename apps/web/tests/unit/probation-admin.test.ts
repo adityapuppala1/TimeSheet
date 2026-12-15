@@ -166,7 +166,7 @@ describe("the Probation view with People (HR) on", () => {
     await click(button("Confirm probation"));
     expect(post.mock.calls[0][0]).toBe("/attendance/probation/u-asha/confirm");
   });
-  it("the Reviews dialog lists checkpoints, a submitted review in full, and the D10 line under End their employment", async () => {
+  it("the Reviews dialog lists checkpoints, a submitted review in full, and the phase 6 End employment note (the old D10 line is gone)", async () => {
     await mount();
     await click(button("Reviews"));
     const t = document.querySelector("[role=dialog]")!.textContent!;
@@ -176,7 +176,7 @@ describe("the Probation view with People (HR) on", () => {
     expect(t).toContain("End their employment");
     expect(t).toContain("Be punctual");
     expect(t).toContain("By Ravi Test, 2 Nov 2026");
-    expect(t).toContain("Ending employment isn't available in TimeSphere yet.");
+    expect(t).not.toContain("Ending employment isn't available in TimeSphere yet.");
     expect(t).toContain("Submitted");
     expect(t).not.toMatch(/u-asha|"r1"/);
   });

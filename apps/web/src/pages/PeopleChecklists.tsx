@@ -11,7 +11,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { HR_CHECKLISTS_OFF_BANNER, checklistServerMessage } from "../lib/hr-checklists";
+import { HR_CHECKLISTS_OFF_BANNER, HR_OFFBOARDING_CHECKLISTS_OFF_BANNER, checklistServerMessage } from "../lib/hr-checklists";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
 import { hrChecklistRunKey, hrChecklistsApi } from "../services/hr-api";
@@ -34,6 +34,7 @@ export function PeopleChecklistsPage() {
     <div className="grid min-w-0 gap-5">
       <PageHeader title="Checklists" icon={ListChecks} description="Joining checklists in progress, and tasks that need an owner." />
       {status && !status.enabled.onboarding && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_CHECKLISTS_OFF_BANNER}</p>}
+      {status && status.entitled.offboarding && !status.enabled.offboarding && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_OFFBOARDING_CHECKLISTS_OFF_BANNER}</p>}
       <Tabs value={view} onValueChange={setView}>
         <TabsList>
           <TabsTrigger value="open" className="min-h-[44px]">

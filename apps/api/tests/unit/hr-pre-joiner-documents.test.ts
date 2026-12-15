@@ -361,6 +361,27 @@ describe("pre-joiner documents (plan 4b D12)", () => {
     }
   });
 
+  it("plan 6 D20: an erased candidate is read-only: upload, verify and reject are 409 HR_PERSON_ERASED, before any file is written; an erase under the lock too", async () => {
+    const pj = addPreJoiner();
+    const { id } = await uploadFor(pj, { typeId: T_DEGREE }, HAL(), pdf("before-erase"));
+    joinerRow(pj).erasedAt = new Date();
+    const filesBefore = await fsp.readdir(path.join(storeDir, ORG));
+    const up = await refusedWith(uploadFor(pj, { typeId: T_PAN }, HAL(), pdf("after-erase")));
+    expect([up.statusCode, up.code]).toEqual([409, "HR_PERSON_ERASED"]);
+    expect(await fsp.readdir(path.join(storeDir, ORG))).toEqual(filesBefore);
+    for (const decide of [() => svc.verifyHrDocument(HANA(), id), () => svc.rejectHrDocument(HANA(), id, { reason: "Upload a clearer copy." })]) {
+      const refused = await refusedWith(run(decide));
+      expect([refused.statusCode, refused.code]).toEqual([409, "HR_PERSON_ERASED"]);
+    }
+    expect(docRow(id).status).toBe("PENDING");
+    // The erase committed after the early read: refused under the pre-joiner lock, and the file goes.
+    const other = addPreJoiner();
+    changeBeforeNextTransaction(() => (joinerRow(other).erasedAt = new Date()));
+    const late = await refusedWith(uploadFor(other, { typeId: T_PAN }, HAL(), pdf("late-erase")));
+    expect([late.statusCode, late.code]).toEqual([409, "HR_PERSON_ERASED"]);
+    expect(await fsp.readdir(path.join(storeDir, ORG))).toEqual(filesBefore);
+  });
+
   it("the status is checked again under the pre-joiner's lock: a withdraw that commits after the early read refuses the upload and the verify, and the file goes", async () => {
     const pj = addPreJoiner();
     const { id } = await uploadFor(pj, { typeId: T_DEGREE });

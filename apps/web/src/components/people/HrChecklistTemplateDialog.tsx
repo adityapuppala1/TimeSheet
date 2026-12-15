@@ -25,7 +25,8 @@ import {
   type HrChecklistTemplateDetailView,
   type HrChecklistTemplateView
 } from "@timesheet/shared";
-import { checklistServerMessage } from "../../lib/hr-checklists";
+import { checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
+import { useHrmsStatus } from "../../lib/use-hrms";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistTemplateKey, hrChecklistsApi, hrDocumentTypesKey, hrDocumentsApi, hrProfileApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
@@ -70,8 +71,8 @@ interface Draft {
 let nextKey = 1;
 const blankTask = (): TaskDraft => ({ key: nextKey++, title: "", description: "", ownerRole: "HR", ownerUserId: null, ownerName: null, offsetDays: "0", required: true, docTypeId: "" });
 
-function draftOf(detail: HrChecklistTemplateDetailView | null): Draft {
-  if (!detail) return { kind: HR_CHECKLIST_LIVE_KINDS[0] ?? "ONBOARDING", name: "", description: "", tasks: [blankTask()] };
+function draftOf(detail: HrChecklistTemplateDetailView | null, firstKind: HrChecklistKind): Draft {
+  if (!detail) return { kind: firstKind, name: "", description: "", tasks: [blankTask()] };
   return {
     kind: detail.kind,
     name: detail.name,
@@ -169,7 +170,10 @@ export function HrChecklistTemplateDialog({ open, template, onClose, onCloseFocu
 function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChecklistTemplateView | null; detail: HrChecklistTemplateDetailView | null; onClose: () => void }>) {
   const qc = useQueryClient();
   const base = useId();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(detail));
+  const hrmsStatus = useHrmsStatus();
+  // A new template may only be of a kind whose own module is on (Joining: onboarding; Exit: offboarding).
+  const kinds = HR_CHECKLIST_LIVE_KINDS.filter((k) => checklistKindOn(hrmsStatus, k));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(detail, kinds[0] ?? HR_CHECKLIST_LIVE_KINDS[0] ?? "ONBOARDING"));
   const [problems, setProblems] = useState<Problems | null>(null);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -231,11 +235,11 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
         runInBackground(save());
       }}
     >
-      {HR_CHECKLIST_LIVE_KINDS.length > 1 && !template && (
+      {kinds.length > 1 && !template && (
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${base}-kind`}>Kind of checklist</Label>
           <select id={`${base}-kind`} className={selectClass} value={draft.kind} onChange={(e) => patch({ kind: e.target.value as HrChecklistKind })}>
-            {HR_CHECKLIST_LIVE_KINDS.map((k) => (
+            {kinds.map((k) => (
               <option key={k} value={k}>
                 {HR_CHECKLIST_KIND_LABELS[k]}
               </option>

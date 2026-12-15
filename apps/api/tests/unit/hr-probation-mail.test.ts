@@ -55,6 +55,8 @@ vi.mock("../../src/config/prisma.js", () => {
       update: vi.fn(async () => ({}))
     },
     hrChangeRequest: { findMany: vi.fn(async () => []) },
+    // Plan 6 D7, D8: confirm and the legacy extend look for an open exit (none here).
+    hrExit: { findFirst: vi.fn(async () => null) },
     $queryRaw: vi.fn(async () => []),
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma))
   };

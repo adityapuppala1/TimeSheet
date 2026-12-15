@@ -28,6 +28,13 @@ export const hrPreJoinerNotFound = () => new AppError(404, "Joiner not found.", 
 /** 403: a write without hr:manage AND hr:view (D4). */
 export const hrPreJoinerForbidden = () => new AppError(403, "You can't change joiners.", { code: "HR_PRE_JOINER_FORBIDDEN" });
 /** 409: a write on a JOINED or WITHDRAWN pre-joiner, other than the one repeat (D3). */
+/** Plan 6 D20: an erased candidate is read-only (409 HR_PERSON_ERASED). Call on the row read under lockHrPreJoiner. */
+export function assertHrPreJoinerNotErased(row: { erasedAt?: Date | null }): void {
+  if (row.erasedAt) throw hrCandidateErased();
+}
+/** 409 HR_PERSON_ERASED for a candidate (plan 6 D20; the user-side twin is services/hr-erased.ts, not imported: this file is a leaf). */
+export const hrCandidateErased = () =>
+  new AppError(409, "This candidate's details were erased under the retention policy, so the record can't be changed.", { code: "HR_PERSON_ERASED" });
 export const hrPreJoinerClosed = () => new AppError(409, "This joiner has already joined or withdrawn.", { code: "HR_PRE_JOINER_CLOSED" });
 /** 409: the status under the lock is not the one the caller read before its transaction (D3). */
 export const hrPreJoinerChanged = () => new AppError(409, "This joiner changed. Reload and try again.", { code: "HR_PRE_JOINER_CHANGED" });
@@ -61,7 +68,8 @@ export const HR_PRE_JOINER_SELECT = {
   joinedAt: true,
   withdrawnAt: true,
   withdrawReason: true,
-  createdAt: true
+  createdAt: true,
+  erasedAt: true
 } as const satisfies Prisma.HrPreJoinerSelect;
 
 export type HrPreJoinerRow = Prisma.HrPreJoinerGetPayload<{ select: typeof HR_PRE_JOINER_SELECT }>;

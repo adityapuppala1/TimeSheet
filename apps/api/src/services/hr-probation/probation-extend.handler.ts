@@ -14,7 +14,7 @@
  *
  * D6, THE RULES (readBefore, at create and again at approve, and re-checked by the apply): probation off in
  * the settings row 403 PROBATION_OFF; already confirmed 409 PROBATION_ALREADY_CONFIRMED; no end in force 422
- * PROBATION_NO_JOIN_DATE; not after the current end 422 PROBATION_END_NOT_LATER; more than
+ * PROBATION_NO_JOIN_DATE; an open exit 409 HR_EXIT_OPEN (plan 6 D7); not after the current end 422 PROBATION_END_NOT_LATER; more than
  * HR_PROBATION_EXTEND_MAX_DAYS after the server's today 422 PROBATION_END_TOO_FAR. The texts are 7.6's without
  * the name or the date they quoted (Global Constraints: new texts quote neither). readBefore returns the end in
  * force; the engine compares it at approval with the one sealed at creation, so a join-date edit, a months
@@ -29,11 +29,8 @@
  * (noticeProbationExtended, D11) with `reason: null` (the reason was written for the checker, never the
  * subject), `from` being the engine's `before` (the end in force the approval replaced).
  *
- * D10, NO PROBATION_TERMINATE HERE. An approved termination creates an HrExit (type TERMINATION), whose status
- * machine, last working day, notice rules and exit checklist are phase 6's design; a row written now would
- * either trigger C11's deactivation before any of that exists or bind phase 6 to a half-flow. The kind stays
- * unregistered (the engine's 422 HR_KIND_UNAVAILABLE); a manager's TERMINATE recommendation is recorded on the
- * review and shown to HR.
+ * D10, NO PROBATION_TERMINATE HERE. Phase 6 built it: hr-probation/probation-terminate.handler.ts (plan 6 D7), an
+ * approved termination creating an ACCEPTED HrExit of type PROBATION_TERMINATION.
  *
  * LOCKS (D13): the engine holds the subject's (and the maker's or checker's) User row FOR UPDATE around
  * readBefore and apply. The apply reads the GlobalAttendanceSettings row PLAINLY (never locked: a lock on it
@@ -59,7 +56,9 @@ import { registerHrChangeHandler, type HrActor, type HrAfterApprovedContext, typ
 import { addDaysKey } from "../leave-calc.js";
 import { assertProbationOn, probationState } from "../probation.service.js";
 import { noticeProbationExtended } from "./probation-notices.js";
+import { hasOpenHrExit } from "./probation-access.js";
 import { COUNTED_PEOPLE } from "../people-visibility.service.js";
+import { hrExitOpen } from "../hr-offboarding/exit-writes.js";
 
 export interface HrProbationExtendPayload {
   endDate: string;
@@ -125,6 +124,8 @@ async function currentEnd(tx: Prisma.TransactionClient, subjectUserId: string, p
   };
   const { endDate } = probationState(facts, Number(settings.probationMonths ?? DEFAULT_MONTHS), today, 0);
   if (!endDate) throw new AppError(422, "Set their join date first, so the probation has a start.", { code: "PROBATION_NO_JOIN_DATE" });
+  // Plan 6 D7: someone with an open exit (SUBMITTED or ACCEPTED) is leaving; their probation is not extended.
+  if (await hasOpenHrExit(subjectUserId, tx)) throw hrExitOpen();
   if (payload.endDate <= endDate) throw new AppError(422, "The new end date must be after the current one.", { code: "PROBATION_END_NOT_LATER" });
   if (payload.endDate > addDaysKey(today, HR_PROBATION_EXTEND_MAX_DAYS)) {
     throw new AppError(422, "A probation can be extended by at most a year at a time.", { code: "PROBATION_END_TOO_FAR" });

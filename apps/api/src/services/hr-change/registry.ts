@@ -117,6 +117,10 @@ export interface HrChangeHandler<P = unknown> {
    *  subject is relaxed: the maker and the checker are always active humans. DOCUMENT_PURGE sets it, so
    *  a leaver's document can still be destroyed. */
   allowInactiveSubject?: boolean;
+  /** Optional (plan 6 D10; RETENTION_ERASE): the subject may also be a DELETED human, so a deleted former employee's HR
+   *  record can still be erased. Only together with allowInactiveSubject: true (registration refuses it alone). Never an AI
+   *  agent; the maker and the checker are always active humans. */
+  allowDeletedSubject?: boolean;
   /** Runs inside the decision transaction, the subject's User row locked; throw an AppError to
    *  refuse. Any other error is reported as 500 HR_APPLY_FAILED and logged by code only. */
   apply(ctx: HrApplyContext<P>): Promise<void>;
@@ -134,6 +138,17 @@ const SUBJECT_LINK = /^\/app\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 
 const handlers = new Map<HrChangeKind, HrChangeHandler>();
 
+/** allowInactiveSubject and allowDeletedSubject are booleans when set, and a deleted subject implies an inactive one
+ *  (plan 6 D10): a handler cannot admit a deleted user while refusing a deactivated one. */
+function assertSubjectFlags(h: Pick<HrChangeHandler, "kind" | "allowInactiveSubject" | "allowDeletedSubject">): void {
+  for (const flag of ["allowInactiveSubject", "allowDeletedSubject"] as const) {
+    if (h[flag] !== undefined && typeof h[flag] !== "boolean") throw new Error(`The ${h.kind} handler's ${flag} must be true or false.`);
+  }
+  if (h.allowDeletedSubject === true && h.allowInactiveSubject !== true) {
+    throw new Error(`The ${h.kind} handler's allowDeletedSubject needs allowInactiveSubject: true.`);
+  }
+}
+
 /** Registers a FROZEN SHALLOW COPY of the handler, validated after copying: a later mutation of the
  *  caller's object (a subjectLink swapped for an outside URL, a method replaced) can never reach the
  *  engine or slip past the checks below, and the stored copy itself cannot be changed. */
@@ -145,9 +160,7 @@ export function registerHrChangeHandler<P>(handler: HrChangeHandler<P>): void {
   if (h.viewPermission !== undefined && !(typeof h.viewPermission === "string" && /^[a-z]+(?::[a-z]+)+$/.test(h.viewPermission))) {
     throw new Error(`The ${h.kind} handler's viewPermission must be a permission key.`);
   }
-  if (h.allowInactiveSubject !== undefined && typeof h.allowInactiveSubject !== "boolean") {
-    throw new Error(`The ${h.kind} handler's allowInactiveSubject must be true or false.`);
-  }
+  assertSubjectFlags(h);
   for (const hook of ["assertAvailable", "afterApproved"] as const) {
     if (h[hook] !== undefined && typeof h[hook] !== "function") throw new Error(`The ${h.kind} handler's ${hook} must be a function.`);
   }

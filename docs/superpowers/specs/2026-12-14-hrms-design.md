@@ -437,5 +437,19 @@ Added to the build order:
   - PRIVACY_AND_COMPLIANCE.md: probation reviews are not shown to the subject in TimeSphere in v1 (the manager
     discusses them; the access right is met by phase 6's 'Download my data'); the owner and counsel decide whether
     to share them sooner (plan 5 D4).
+- 6 (built 2026-12-16, plan 6): HrExit with maker-checker exits and PROBATION_TERMINATE, offboarding checklist auto-start,
+  deactivation on the last working day with credential revocation (also on reactivation), retention queue with
+  dry-run preview, holds, a crypto-shred erase (RETENTION_ERASE maker-checker; single HR_ADMIN only for former
+  candidates) and Download my data. The subject never sees their own exit requests, termination, exit interview,
+  exit-kind audit rows, own offboarding run notes or retention rows; exports are always masked; checker emails for
+  hidden kinds carry fixed copy with no names (D16). An erased person can't be reactivated and an erased candidate is
+  read-only (D20, 409 HR_PERSON_ERASED). Probation reviews and exit interviews are in HR's per-person export, not in
+  the self-export (keeps plan 5 D4): an access request for them is answered by HR running that export.
+- 8 (from plan 6): PRIVACY_AND_COMPLIANCE.md must state: the 8-year post-exit default retention (unverified, owner
+  and counsel confirm); what erase removes and what is kept (User row stub, payroll snapshots as wage records, audit
+  rows minus free text); that access requests for reviews/interviews go through HR's export; that leavers are
+  deactivated even with offboarding off. Residuals for phase 8: HrPersonExitLink searches only the first page of
+  open exits (needs a per-person exit read); HR can still start an offboarding run or F&F sign-off on an erased
+  person; the export limiter is per replica (in-memory); ADMIN gets 403 not 404 on HR exit/retention routes.
 - Every phase: no PII in logs, AI prompts, analytics or error messages; new personal fields go through the
   masking rules and the TENANT_CLIENT_OMIT list when sensitive.

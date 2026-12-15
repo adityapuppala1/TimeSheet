@@ -107,7 +107,9 @@ const FAKE_SCHEMA: Record<string, { idColumn: string; columns: string[] }> = {
   HrChangeRequest: { idColumn: "id", columns: ["payloadEnc", "beforeEnc", "matchIdx", "payloadHash"] },
   EmployeeProfile: { idColumn: "userId", columns: ["panEnc", "uanEnc", "bankAccountEnc", "bankAccountIdx"] },
   /** Plan 3a: empty unless a test seeds `docs` (the wrapped data keys' rotation, plan 3a Task 7). */
-  HrDocument: { idColumn: "id", columns: ["dataKeyEnc"] }
+  HrDocument: { idColumn: "id", columns: ["dataKeyEnc"] },
+  /** Plan 6 D2/D6: an exit's sealed reason and interview. Always empty here: the `field` path is covered above. */
+  HrExit: { idColumn: "id", columns: ["reasonEnc", "interviewEnc"] }
 };
 
 function fakeTable(rows: Row[], profiles: ProfileRow[] = [], docs: DocRow[] = []): FakeTable {
@@ -116,7 +118,7 @@ function fakeTable(rows: Row[], profiles: ProfileRow[] = [], docs: DocRow[] = []
   const tableOf = (name: string): { idColumn: string; rows: Cells[] } => {
     const shape = FAKE_SCHEMA[name];
     if (!shape) throw new Error(`fake has no table ${name}`);
-    const rowsByTable: Record<string, unknown[]> = { HrChangeRequest: state.rows, EmployeeProfile: state.profiles, HrDocument: state.docs };
+    const rowsByTable: Record<string, unknown[]> = { HrChangeRequest: state.rows, EmployeeProfile: state.profiles, HrDocument: state.docs, HrExit: [] };
     return { idColumn: shape.idColumn, rows: rowsByTable[name] as unknown as Cells[] };
   };
   const column = (table: string, name: string) => {
