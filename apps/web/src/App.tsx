@@ -89,6 +89,9 @@ const PeopleDocumentTypesPage = lazy(() => peoplePages().then((m) => ({ default:
 const peoplePolicyPages = () => import("./pages/PeoplePolicies");
 const PeoplePoliciesPage = lazy(() => peoplePolicyPages().then((m) => ({ default: m.PeoplePoliciesPage })));
 const PeoplePolicyPage = lazy(() => peoplePolicyPages().then((m) => ({ default: m.PeoplePolicyPage })));
+const peopleChecklistPages = () => import("./pages/PeopleChecklists");
+const PeopleChecklistsPage = lazy(() => peopleChecklistPages().then((m) => ({ default: m.PeopleChecklistsPage })));
+const PeopleChecklistRunPage = lazy(() => peopleChecklistPages().then((m) => ({ default: m.PeopleChecklistRunPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
@@ -287,9 +290,13 @@ const router = createBrowserRouter([
       // Reads stay available when core is off (D8), so no RequireHrms; the pages hide write controls. Declared before people/:userId.
       { path: "people/policies", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePoliciesPage /></PageShell></RequirePermission> },
       { path: "people/policies/:policyId", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePolicyPage /></PageShell></RequirePermission> },
+      // Reads stay available with onboarding off (D12), so no RequireHrms. Declared before people/:userId.
+      { path: "people/checklists", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleChecklistsPage /></PageShell></RequirePermission> },
+      { path: "people/checklists/:runId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleChecklistRunPage /></PageShell></RequirePermission> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
-      { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><RequireHrms><PageShell><PeopleTemplatesPage /></PageShell></RequireHrms></RequirePermission> },
+      // Templates: reads stay available when onboarding is off (D12), so no RequireHrms; the page hides writes.
+      { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleTemplatesPage /></PageShell></RequirePermission> },
       { path: "people/settings", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleSettingsPage /></PageShell></RequirePermission> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },
       { path: "users", element: <RequirePermission permission={permissions.USERS_MANAGE}><PageShell><UsersPage /></PageShell></RequirePermission> },

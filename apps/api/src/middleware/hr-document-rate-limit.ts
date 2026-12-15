@@ -3,6 +3,8 @@
  * OWN bucket (never the reveal allowance of hr-reveal-rate-limit.ts: opening a file is not revealing a
  * field, and a burst of one must not lock the other out). Plus the per-process bound on upload memory.
  *
+ * Plan 4a Task 7 adds the checklist task-action allowance here too (its own bucket), for keyFor.
+ *
  * Mount each limiter AFTER the route's permission gate, so a refused caller spends none of it.
  *
  * WHAT BOUNDS UPLOAD MEMORY. An upload is held whole in memory (multer memoryStorage, C8), scanned, and an
@@ -77,6 +79,20 @@ export const hrDocumentUploadRateLimit = rateLimit({
   keyGenerator: keyFor("hr-doc-upload"),
   handler: (_req, _res, next) => {
     next(new AppError(429, "Too many uploads in a minute. Wait a moment and try again.", { code: "HR_DOCUMENT_RATE_LIMITED" }));
+  }
+});
+
+/** Checklist task actions (done, blocked, reopen, skip, edit) one person may make per minute (plan 4a Task 7). Its OWN bucket:
+ *  ticking off a checklist never spends the document download or policy acknowledgement allowance, nor the other way round. */
+export const HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE = 60;
+
+export const hrChecklistTaskRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE,
+  standardHeaders: true,
+  keyGenerator: keyFor("hr-checklist-task"),
+  handler: (_req, _res, next) => {
+    next(new AppError(429, "Too many checklist updates in a minute. Wait a moment, then try again.", { code: "HR_CHECKLIST_RATE_LIMITED" }));
   }
 });
 

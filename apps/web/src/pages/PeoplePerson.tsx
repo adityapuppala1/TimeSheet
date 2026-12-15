@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router";
+import { HrPersonChecklists } from "../components/people/HrPersonChecklists";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
 import { PageHeader } from "../components/PageHeader";
@@ -76,6 +77,7 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
           )}
           <HrSubjectChanges userId={userId} />
           <HrProfileTabs userId={userId} view={view} mode="hr" />
+          <HrPersonChecklists userId={userId} name={view.name} />
         </>
       )}
     </div>

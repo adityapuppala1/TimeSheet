@@ -24,6 +24,8 @@ export * from "./hrms-profile.js";
 export * from "./hrms-documents.js";
 /* HRMS phase 3b: the policy library and privacy notice kinds, limits, schemas and views. */
 export * from "./hrms-policies.js";
+/* HRMS phase 4a: the checklist engine kinds, owners, statuses, limits, schemas and views. */
+export * from "./hrms-checklists.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and

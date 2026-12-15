@@ -6621,6 +6621,154 @@ model HrPolicyAcknowledgement {
   @@index([policyId, userId])
 }
 
+/// HRMS phase 4a (spec 3.3; plan 4a D1, D4, D7). Pinned to the shared `hrChecklistKinds`,
+/// `hrChecklistOwnerRoles`, `hrChecklistRunStatuses` and `hrChecklistTaskStatuses` lists and the
+/// migration's ENUMs by tests/unit/hrms-checklists-migration.test.ts. Import the shared types under an
+/// alias where both are in scope (`type HrChecklistKind as SharedHrChecklistKind`).
+/// All three kinds exist from the start; only ONBOARDING is live in 4a (D1).
+enum HrChecklistKind {
+  ONBOARDING
+  OFFBOARDING
+  PAYROLL
+}
+
+/// Who does the work (D4): labels, not RoleName values and not permissions.
+enum HrChecklistOwnerRole {
+  HR
+  IT
+  MANAGER
+  EMPLOYEE
+  FINANCE
+  ADMIN
+}
+
+enum HrChecklistRunStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+enum HrChecklistTaskStatus {
+  TODO
+  DONE
+  SKIPPED
+  BLOCKED
+}
+
+/// AUTO = resolved at start or by the manager follow; MANUAL = HR chose. Only AUTO manager tasks follow a
+/// manager change (D8).
+enum HrChecklistAssigneeSource {
+  AUTO
+  MANUAL
+}
+
+/// A checklist template (spec 3.3; plan 4a D1, D3). Versioned by copy: runs never read it after start.
+/// Archived, never deleted. No FKs (1b D6).
+model HrChecklistTemplate {
+  id          String          @id @default(uuid()) @db.VarChar(191)
+  /// 'STANDARD_JOINING' on the seeded row; null for HR-made ones.
+  code        String?         @unique @db.VarChar(40)
+  kind        HrChecklistKind
+  name        String          @db.VarChar(80)
+  /// Free text (D14).
+  description String?         @db.VarChar(300)
+  /// +1 on every edit (D3).
+  version     Int             @default(1)
+  archivedAt  DateTime?
+  /// null for the seeded row.
+  createdById String?         @db.VarChar(191)
+  updatedById String?         @db.VarChar(191)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([kind, name])
+  @@index([kind, archivedAt])
+}
+
+/// One task of a template. An edit deletes and re-inserts a template's tasks (D3): ids are not stable
+/// across versions, and nothing outside the template references them.
+model HrChecklistTemplateTask {
+  id                     String               @id @default(uuid()) @db.VarChar(191)
+  templateId             String               @db.VarChar(191)
+  title                  String               @db.VarChar(120)
+  /// Free text (D14).
+  description            String?              @db.VarChar(500)
+  ownerRole              HrChecklistOwnerRole
+  /// HR | IT | FINANCE | ADMIN only (D4).
+  ownerUserId            String?              @db.VarChar(191)
+  /// -90..365, relative to the anchor.
+  offsetDays             Int                  @db.SmallInt
+  required               Boolean              @default(true)
+  /// Never MEDICAL or POLICY_ACK (D9).
+  requiresDocumentTypeId String?              @db.VarChar(191)
+  sortOrder              Int
+
+  @@index([templateId, sortOrder])
+}
+
+/// One person's checklist (spec 3.3). subjectUserId is nullable for 4b (pre-joiners) and 7 (payroll);
+/// 4a always sets it. No FKs (1b D6).
+model HrChecklistRun {
+  id              String               @id @default(uuid()) @db.VarChar(191)
+  templateId      String               @db.VarChar(191)
+  templateVersion Int
+  /// A copy: a rename never changes a started run (D3).
+  templateName    String               @db.VarChar(80)
+  kind            HrChecklistKind
+  subjectUserId   String?              @db.VarChar(191)
+  anchorDate      DateTime             @db.Date
+  status          HrChecklistRunStatus @default(OPEN)
+  /// "<kind>:user:<subjectId>" while OPEN; null otherwise (S7 pattern: one open run per kind and subject).
+  /// A key longer than 191 characters is stored as "sha256:<hex>" of it (hrChecklistOpenKey, the hrPendingKey rule).
+  openKey         String?              @unique @db.VarChar(191)
+  startedById     String               @db.VarChar(191)
+  cancelledById   String?              @db.VarChar(191)
+  /// Free text (D14): never logged, audited or mailed.
+  cancelReason    String?              @db.VarChar(500)
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([status, kind])
+  @@index([subjectUserId])
+  /// The runs list: by status, newest first (createdAt is the view's startedAt).
+  @@index([status, createdAt])
+}
+
+/// A COPY of a template task inside a run (versioning by copy, spec 3.3), with its resolved assignee.
+model HrChecklistTask {
+  id                     String                    @id @default(uuid()) @db.VarChar(191)
+  runId                  String                    @db.VarChar(191)
+  title                  String                    @db.VarChar(120)
+  /// Free text (D14).
+  description            String?                   @db.VarChar(500)
+  ownerRole              HrChecklistOwnerRole
+  /// null = the HR queue (D4).
+  assigneeId             String?                   @db.VarChar(191)
+  assigneeSource         HrChecklistAssigneeSource @default(AUTO)
+  /// A manual due date rewrites it, so the shift survives the next re-date (D8). INTEGER, not SMALLINT:
+  /// a manual date may sit further from the anchor than a template offset can.
+  offsetDays             Int
+  dueDate                DateTime                  @db.Date
+  required               Boolean
+  requiresDocumentTypeId String?                   @db.VarChar(191)
+  sortOrder              Int
+  status                 HrChecklistTaskStatus     @default(TODO)
+  /// Free text (D14).
+  note                   String?                   @db.VarChar(500)
+  doneById               String?                   @db.VarChar(191)
+  doneAt                 DateTime?
+  /// The overdue digest's claim (D10).
+  lastRemindedOn         DateTime?                 @db.Date
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+
+  @@index([runId, sortOrder])
+  @@index([assigneeId, status])
+  @@index([status, dueDate])
+}
+
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring
 /// GlobalChangeSettings and GlobalPlanningSettings.
 model GlobalAttendanceSettings {

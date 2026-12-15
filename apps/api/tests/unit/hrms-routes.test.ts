@@ -7,6 +7,7 @@
  *                   hasChangeRequests only for hr:view, plan 2 D6)
  *   GET /settings - hr:view
  *   PUT /settings - hr:config
+ * Plus the mounts of the later phases' routers (3a documents, 3b policies, 4a checklists): routing alone.
  * Permission keys only: SUPER_ADMIN passes through its seeded hr:* grants, never its role name.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +120,39 @@ vi.mock("../../src/services/hr-policy-library/privacy-notice.service.js", () => 
   publishHrPrivacyNotice: vi.fn()
 }));
 vi.mock("../../src/services/hr-documents/document-quota.js", () => ({ getHrDocumentStorage: vi.fn() }));
+
+// Plan 4a Task 7: the five checklist routers are mounted here; their services are mocked (routing alone).
+const listHrChecklistTemplates = vi.fn(async () => [{ id: "template" }]);
+const listHrChecklistRuns = vi.fn(async () => ({ items: [{ id: "run" }], nextCursor: null }));
+const listUnassignedHrChecklistTasks = vi.fn(async () => ({ items: [], nextCursor: null }));
+const completeHrChecklistTask = vi.fn(async (_a: unknown, id: string) => ({ task: { id }, runStatus: "OPEN" }));
+const listMyHrChecklistTasks = vi.fn(async (a: { id: string }) => ({ items: [], owner: a.id }));
+const listPersonHrChecklists = vi.fn(async (_a: unknown, id: string) => [{ owner: id }]);
+vi.mock("../../src/services/hr-checklists/template.service.js", () => ({
+  hrChecklistTemplateNotFound: vi.fn(),
+  listHrChecklistTemplates: () => listHrChecklistTemplates(),
+  getHrChecklistTemplate: vi.fn(),
+  createHrChecklistTemplate: vi.fn(),
+  updateHrChecklistTemplate: vi.fn(),
+  setHrChecklistTemplateArchived: vi.fn()
+}));
+vi.mock("../../src/services/hr-checklists/run-views.js", () => ({
+  hrChecklistRunNotFound: vi.fn(),
+  listHrChecklistRuns: () => listHrChecklistRuns(),
+  listUnassignedHrChecklistTasks: () => listUnassignedHrChecklistTasks(),
+  getHrChecklistRun: vi.fn(),
+  listPersonHrChecklists: (a: unknown, id: string) => listPersonHrChecklists(a, id),
+  listMyHrChecklistTasks: (a: { id: string }) => listMyHrChecklistTasks(a)
+}));
+vi.mock("../../src/services/hr-checklists/run.service.js", () => ({ startHrChecklistRun: vi.fn(), cancelHrChecklistRun: vi.fn() }));
+vi.mock("../../src/services/hr-checklists/task.service.js", () => ({
+  hrChecklistTaskNotFound: vi.fn(),
+  completeHrChecklistTask: (a: unknown, id: string) => completeHrChecklistTask(a, id),
+  blockHrChecklistTask: vi.fn(),
+  reopenHrChecklistTask: vi.fn(),
+  skipHrChecklistTask: vi.fn(),
+  editHrChecklistTask: vi.fn()
+}));
 vi.mock("../../src/services/hr-documents/document-expiry.js", () => ({ listExpiringHrDocuments: vi.fn() }));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
@@ -350,6 +384,54 @@ describe("/api/hr", () => {
     expect((await request(app()).get("/api/hr/profile/me/policies")).status).toBe(200);
     expect((await request(app()).get("/api/hr/policies")).status).toBe(403);
     expect(listHrPolicies).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts the five checklist routers, and /profile/me and /people/:userId/profile still answer", async () => {
+    const person = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+    const task = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+    getHrProfileView.mockClear();
+    as("HR", HR);
+    const templates = await request(app()).get("/api/hr/checklist-templates");
+    expect(templates.status).toBe(200);
+    expect(templates.body).toEqual([{ id: "template" }]);
+    const runs = await request(app()).get("/api/hr/checklists");
+    expect(runs.status).toBe(200);
+    expect(runs.body).toEqual({ items: [{ id: "run" }], nextCursor: null });
+    const queue = await request(app()).get("/api/hr/checklists/unassigned");
+    expect(queue.status).toBe(200);
+    expect(listUnassignedHrChecklistTasks).toHaveBeenCalledTimes(1);
+    const done = await request(app()).post(`/api/hr/checklist-tasks/${task}/complete`).send({});
+    expect(done.status).toBe(200);
+    expect(done.body).toEqual({ task: { id: task }, runStatus: "OPEN" });
+    const mine = await request(app()).get("/api/hr/profile/me/checklist-tasks");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toEqual({ items: [], owner: "u-1" });
+    const theirs = await request(app()).get(`/api/hr/people/${person}/checklists`);
+    expect(theirs.status).toBe(200);
+    expect(theirs.body).toEqual([{ owner: person }]);
+
+    // The profile routes keep their behaviour.
+    const me = await request(app()).get("/api/hr/profile/me");
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ userId: "u-1", via: "self" });
+    const profile = await request(app()).get(`/api/hr/people/${person}/profile`);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ userId: person, via: "hr" });
+    expect(getHrProfileView).toHaveBeenCalledTimes(2);
+    for (const path of ["/api/hr/people/nope/checklists", "/api/hr/people/nope/profile"]) {
+      const res = await request(app()).get(path);
+      expect(res.status, path).toBe(404);
+      expect(res.body.code, path).toBe("HR_PERSON_NOT_FOUND");
+    }
+    // An ADMIN (no hr:*) still reads their own tasks, and nothing else of the checklists.
+    as("ADMIN", ADMIN);
+    expect((await request(app()).get("/api/hr/profile/me/checklist-tasks")).status).toBe(200);
+    for (const path of ["/api/hr/checklist-templates", "/api/hr/checklists", `/api/hr/people/${person}/checklists`]) {
+      expect((await request(app()).get(path)).status, path).toBe(403);
+    }
+    expect(listHrChecklistTemplates).toHaveBeenCalledTimes(1);
+    expect(listHrChecklistRuns).toHaveBeenCalledTimes(1);
+    expect(listPersonHrChecklists).toHaveBeenCalledTimes(1);
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {

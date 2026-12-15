@@ -9,8 +9,13 @@
  * @updatedAt), and hrCompanyPolicy, hrCompanyPolicyVersion and hrPolicyAcknowledgement (phase 3b;
  * unique HrCompanyPolicy.singletonKey and (kind, title), HrCompanyPolicyVersion (policyId, number) and
  * documentId, HrPolicyAcknowledgement (versionId, userId), the acknowledgement's ipAddress omitted;
- * the policy row kept @updatedAt), and attendanceSite (3b Task 4: the work sites a policy scope may
- * name; id and name only). Relation filters and nested selects go through RELATIONS below
+ * the policy row kept @updatedAt), attendanceSite (3b Task 4: the work sites a policy scope may
+ * name; id and name only), and hrChecklistTemplate, hrChecklistTemplateTask, hrChecklistRun and
+ * hrChecklistTask (phase 4a; unique HrChecklistTemplate.code and (kind, name), and
+ * HrChecklistRun.openKey, the one-OPEN-run key; the template, run and task rows kept @updatedAt; no
+ * relations, as the tables have no FKs). `update`/`updateMany`/`upsert` apply Prisma's atomic
+ * `{ increment }` / `{ decrement }` (4a: the template version). Relation filters and nested selects go
+ * through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
  *
  * The properties the concurrency and rollback tests lean on:
@@ -44,6 +49,10 @@ export interface HrChangeWorld {
   hrCompanyPolicyVersion: Row[];
   hrPolicyAcknowledgement: Row[];
   attendanceSite: Row[];
+  hrChecklistTemplate: Row[];
+  hrChecklistTemplateTask: Row[];
+  hrChecklistRun: Row[];
+  hrChecklistTask: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -78,20 +87,55 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrDocumentType: ["name", "code"],
   hrCompanyPolicy: ["singletonKey", "kind+title"],
   hrCompanyPolicyVersion: ["policyId+number", "documentId"],
-  hrPolicyAcknowledgement: ["versionId+userId"]
+  hrPolicyAcknowledgement: ["versionId+userId"],
+  // 4a: the seeded template's code, (kind, name), and one OPEN run per (kind, subject) (openKey, S7).
+  hrChecklistTemplate: ["code", "kind+name"],
+  hrChecklistRun: ["openKey"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
 const PRIMARY_KEY: Partial<Record<Table, string>> = { employeeProfile: "userId" };
 
 /** Tables with an @updatedAt column, which Prisma sets on every create and update. */
-const UPDATED_AT: ReadonlySet<Table> = new Set<Table>(["employeeProfile", "hrDocumentType", "hrDocument", "hrCompanyPolicy"]);
+const UPDATED_AT: ReadonlySet<Table> = new Set<Table>([
+  "employeeProfile",
+  "hrDocumentType",
+  "hrDocument",
+  "hrCompanyPolicy",
+  "hrChecklistTemplate",
+  "hrChecklistRun",
+  "hrChecklistTask"
+]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
 function stored(data: Row): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(data)) out[k] = v === Prisma.DbNull || v === Prisma.JsonNull ? null : structuredClone(v);
   return out;
+}
+
+/** Prisma's atomic number update (`{ increment: n }` / `{ decrement: n }`, e.g. 4a's template `version`). */
+function atomicDelta(v: unknown): number | null {
+  if (!isPlainObject(v)) return null;
+  const keys = Object.keys(v);
+  if (keys.length !== 1) return null;
+  if (keys[0] === "increment") return Number(v.increment);
+  if (keys[0] === "decrement") return -Number(v.decrement);
+  return null;
+}
+
+/** An update's data applied to a row: atomic number operations against the row's current value, the rest
+ *  stored as given. */
+function applyUpdate(row: Row, data: Row): Row {
+  const plain: Row = {};
+  for (const [k, v] of Object.entries(data)) {
+    const delta = atomicDelta(v);
+    if (delta === null) plain[k] = v;
+    // NOTE: the world treats NULL as 0 here; Prisma/SQL leave a NULL column NULL (NULL + n is NULL).
+    // Every column 4a increments is NOT NULL, so the difference never shows.
+    else row[k] = Number(row[k] ?? 0) + delta;
+  }
+  return Object.assign(row, stored(plain));
 }
 
 function stamp(table: Table, row: Row): Row {
@@ -196,7 +240,29 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     updatedById: null
   }),
   hrCompanyPolicyVersion: () => ({ documentId: null, body: null, changeNote: null, publishedAt: new Date() }),
-  hrPolicyAcknowledgement: () => ({ acknowledgedAt: new Date(), ipAddress: null })
+  hrPolicyAcknowledgement: () => ({ acknowledgedAt: new Date(), ipAddress: null }),
+  hrChecklistTemplate: () => ({ code: null, description: null, version: 1, archivedAt: null, createdById: null, updatedById: null }),
+  hrChecklistTemplateTask: () => ({ description: null, ownerUserId: null, required: true, requiresDocumentTypeId: null }),
+  hrChecklistRun: () => ({
+    subjectUserId: null,
+    status: "OPEN",
+    openKey: null,
+    cancelledById: null,
+    cancelReason: null,
+    completedAt: null,
+    cancelledAt: null
+  }),
+  hrChecklistTask: () => ({
+    description: null,
+    assigneeId: null,
+    assigneeSource: "AUTO",
+    requiresDocumentTypeId: null,
+    status: "TODO",
+    note: null,
+    doneById: null,
+    doneAt: null,
+    lastRemindedOn: null
+  })
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v);
@@ -228,7 +294,11 @@ export function emptyHrWorld(): HrChangeWorld {
     hrCompanyPolicy: [],
     hrCompanyPolicyVersion: [],
     hrPolicyAcknowledgement: [],
-    attendanceSite: []
+    attendanceSite: [],
+    hrChecklistTemplate: [],
+    hrChecklistTemplateTask: [],
+    hrChecklistRun: [],
+    hrChecklistTask: []
   };
 }
 
@@ -385,9 +455,10 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
       }
       return out;
     },
-    /** `by` + `_max` only, with `having` on a `_max` and `orderBy` on a `_max` (3b Expiring view: each person and
-     *  type's latest expiry). NULLs are skipped by MAX, as SQL does; NULL keys form their own group. */
-    groupBy: async (args: { by: string[]; where?: Row; _max?: Row; having?: Row; orderBy?: Row | Row[]; take?: number }) => {
+    /** `by` + `_max` and/or `_count`, with `having` on a `_max` and `orderBy` on a `_max` (3b Expiring view: each person and
+     *  type's latest expiry; 4a: each template's task count). NULLs are skipped by MAX and by COUNT(column), as SQL does
+     *  (`_count: { _all: true }` is COUNT(*)); NULL keys form their own group. */
+    groupBy: async (args: { by: string[]; where?: Row; _max?: Row; _count?: Row; having?: Row; orderBy?: Row | Row[]; take?: number }) => {
       log("groupBy");
       const groups = new Map<string, Row[]>();
       for (const r of find(args.where)) {
@@ -402,6 +473,12 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
             if (!on) continue;
             const values = members.map((m) => m[k]).filter((v) => v !== null && v !== undefined);
             g._max[k] = values.length === 0 ? null : values.reduce((a, b) => ((cmp(b) as number) > (cmp(a) as number) ? b : a));
+          }
+        }
+        if (args._count) {
+          g._count = {};
+          for (const [k, on] of Object.entries(args._count)) {
+            if (on) g._count[k] = k === "_all" ? members.length : members.filter((m) => m[k] !== null && m[k] !== undefined).length;
           }
         }
         return g;
@@ -441,7 +518,7 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
       const r = find(args.where)[0];
       if (!r) throw Object.assign(new Error("Record to update not found."), { code: "P2025" });
       const before = { ...r };
-      stamp(table, Object.assign(r, stored(args.data)));
+      stamp(table, applyUpdate(r, args.data));
       try {
         uniqueCheck(table, rows(), r);
       } catch (e) {
@@ -454,13 +531,26 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
     updateMany: async (args: { where?: Row; data: Row }) => {
       log("updateMany");
       const hit = find(args.where);
-      for (const r of hit) stamp(table, Object.assign(r, stored(args.data)));
+      // One statement: all rows or none. A row that would break a unique key (4a: a conditional
+      // updateMany setting an openKey another OPEN run holds) fails the whole statement with P2002,
+      // and every row is restored, as update() does for its one row.
+      const before = hit.map((r) => ({ ...r }));
+      try {
+        for (const r of hit) stamp(table, applyUpdate(r, args.data));
+        for (const r of hit) uniqueCheck(table, rows(), r);
+      } catch (e) {
+        hit.forEach((r, i) => {
+          Object.keys(r).forEach((k) => delete r[k]);
+          Object.assign(r, before[i]);
+        });
+        throw e;
+      }
       return { count: hit.length };
     },
     upsert: async (args: { where: Row; create: Row; update: Row; select?: Row; include?: Row }) => {
       log("upsert");
       const r = find(args.where)[0];
-      if (r) return shape(world, table, stamp(table, Object.assign(r, stored(args.update))), args);
+      if (r) return shape(world, table, stamp(table, applyUpdate(r, args.update)), args);
       const row = newRow(table, args.create);
       uniqueCheck(table, rows(), row);
       rows().push(row);
@@ -511,7 +601,10 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   // settings share lock (N6) and the HrDocumentType locks (3a: FOR UPDATE before a type edit counts
   // documents, LOCK IN SHARE MODE on the upload path, then the upload's User-row FOR UPDATE), and the
   // 3b HrCompanyPolicy locks (D15: FOR UPDATE before a publish, edit or archive, LOCK IN SHARE MODE
-  // before an acceptance; always before any User row).
+  // before an acceptance; always before any User row), and the 4a checklist locks (D11: template ->
+  // run -> task -> User; HrChecklistTemplate LOCK IN SHARE MODE on a start and FOR UPDATE on an edit or
+  // archive, HrChecklistRun FOR UPDATE on every task action, cancel and sync, the sync's User LOCK IN
+  // SHARE MODE read of the subject, and never a User row FOR UPDATE on a 4a path).
   client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => (calls.push("$queryRaw"), raw.push(rawStatement(strings, values)), []);
   client.$executeRaw = async () => (calls.push("$executeRaw"), 0);
   client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {

@@ -29,6 +29,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { cn } from "../lib/utils";
 import { aiApi, planApi, type MyWorkItem } from "../services/api";
 import { QueryError } from "../components/QueryState";
+import { HrMyTasksCard } from "../components/people/HrMyTasksCard";
 
 const PRIORITY_VARIANT: Record<string, "secondary" | "info" | "warning" | "destructive"> = {
   LOW: "secondary",
@@ -159,6 +160,9 @@ export function MyWorkPage() {
           who needs a recap of what they did, and a manager writing a report's stand-up may have
           nothing assigned to them at all — the first version hid the card from precisely them. */}
       <StandupCard />
+
+      {/* HRMS 4a D18: the viewer's own checklist tasks, above the buckets. Renders nothing when there are none. */}
+      <HrMyTasksCard />
 
       {failed && <QueryError what="your work queue" onRetry={() => work.refetch()} />}
 

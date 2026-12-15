@@ -15,7 +15,8 @@
  *
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
  * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
- * which also ANDs in `askAiAuditExclusion()` (no HR document or policy library rows for any caller, 3a D8, 3b D18).
+ * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library or checklist rows for any caller, 3a D8,
+ * 3b D18, 4a D16).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
  */
@@ -70,13 +71,23 @@ export const HR_POLICY_AUDIT_PREFIXES: readonly string[] = ["hr.policy_", "hr.pr
 export const HR_POLICY_AUDIT_ENTITIES: readonly string[] = ["HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement"];
 
 /**
- * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8 and plan
- * 3b D18: no HR document, policy acceptance or policy library row reaches any AI feature, whoever asks):
- * no `hr.document_*` action (the type actions included), no `hr.policy_*` or `hr.privacy_notice_*`
- * action, no row written against an `HrDocument`, `HrDocumentType` or policy library entity, and no
- * maker-checker row about a DOCUMENT_PURGE request (plan 3a Task 7). Unlike `hrAuditWhere` it ignores
- * the caller's keys: a holder of every key still gets none of these rows from the chat, and reads them
- * on the Audit log page instead. A fresh object on every call.
+ * Plan 4a D16: the checklist engine's audit rows. Every one is `hr.checklist_*` (runs, tasks, templates, re-dating and the
+ * run reopen `hr.checklist_reopened`), written against one of the three checklist entities. Ids only, but they say who
+ * joins when, who was asked to do what for them, and what was blocked or skipped. The entities are listed too, so a
+ * future row written against them under another action is already out (fails closed).
+ */
+export const HR_CHECKLIST_AUDIT_PREFIX = "hr.checklist_";
+export const HR_CHECKLIST_AUDIT_ENTITIES: readonly string[] = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
+
+/**
+ * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8, plan 3b
+ * D18 and plan 4a D16: no HR document, policy acceptance, policy library or checklist row reaches any AI
+ * feature, whoever asks): no `hr.document_*` action (the type actions included), no `hr.policy_*`,
+ * `hr.privacy_notice_*` or `hr.checklist_*` action, no row written against an `HrDocument`,
+ * `HrDocumentType`, policy library or checklist entity, and no maker-checker row about a DOCUMENT_PURGE
+ * request (plan 3a Task 7). Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
+ * still gets none of these rows from the chat, and reads them on the Audit log page instead. A fresh
+ * object on every call.
  */
 export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
   return {
@@ -84,7 +95,8 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
       OR: [
         { action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } },
         ...HR_POLICY_AUDIT_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } })),
-        { entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY, ...HR_POLICY_AUDIT_ENTITIES] } },
+        { action: { startsWith: HR_CHECKLIST_AUDIT_PREFIX } },
+        { entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY, ...HR_POLICY_AUDIT_ENTITIES, ...HR_CHECKLIST_AUDIT_ENTITIES] } },
         documentPurgeChangeRows()
       ]
     }

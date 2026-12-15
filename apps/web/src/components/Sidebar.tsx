@@ -51,7 +51,8 @@ import {
   ClipboardCheck,
   FileCheck2,
   SlidersHorizontal,
-  Contact
+  Contact,
+  ListChecks
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
@@ -124,7 +125,7 @@ export interface NavItem {
   celebrations?: boolean;
   /** People (HR): "enabled" = core entitled AND switched on; "entitled" = core in the plan (so HR
    *  settings can switch it on). Always combined with the item's hr:* permission. */
-  hrms?: "enabled" | "entitled" | "inbox" | "documents";
+  hrms?: "enabled" | "entitled" | "inbox" | "documents" | "onboarding";
 }
 
 /** What /api/hr/status says about core. The default (both false) hides every People entry. */
@@ -135,6 +136,8 @@ export interface HrmsNavState {
   hasChangeRequests?: boolean;
   /** HR documents is in the plan. The pages stay reachable (read-only) when it is switched off. Default false. */
   documents?: boolean;
+  /** Onboarding checklists are in the plan. The pages stay reachable (read-only) when it is switched off. Default false. */
+  onboarding?: boolean;
 }
 
 /** Exported so the product tour builds its itinerary from the SAME list and the SAME visibility
@@ -210,8 +213,9 @@ export const nav: NavItem[] = [
   { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "inbox" },
   { to: "/app/people/documents", label: "HR documents", icon: FileText, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
   { to: "/app/people/document-types", label: "Document types", icon: FileCog, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
+  { to: "/app/people/checklists", label: "Checklists", icon: ListChecks, permission: permissions.HR_VIEW, section: "People", hrms: "onboarding" },
   { to: "/app/people/policies", label: "Policy library", icon: ScrollText, anyPermission: [permissions.HR_VIEW, permissions.HR_CONFIG], section: "People", hrms: "enabled" },
-  { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "enabled" },
+  { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "onboarding" },
   { to: "/app/people/settings", label: "HR settings", icon: SlidersHorizontal, permission: permissions.HR_CONFIG, section: "People", hrms: "entitled" },
 
   { to: "/app/dashboards", label: "Custom Dashboards", icon: LayoutDashboard, section: "Analytics", feature: "planning" },
@@ -250,6 +254,7 @@ function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
   if (item.hrms === "inbox") return !((hrms.entitled && hrms.enabled) || hrms.hasChangeRequests === true);
   if (item.hrms === "entitled") return !hrms.entitled;
   if (item.hrms === "documents") return !(hrms.entitled && hrms.documents === true);
+  if (item.hrms === "onboarding") return !(hrms.entitled && hrms.onboarding === true);
   return false;
 }
 
@@ -279,7 +284,7 @@ export function isVisible(
 /** People (HR) core, from /api/hr/status (any signed-in user may read it; it carries booleans only). */
 function useHrmsNav(): HrmsNavState {
   const status = useHrmsStatus();
-  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false };
+  return { entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */

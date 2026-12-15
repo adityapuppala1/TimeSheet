@@ -8,6 +8,8 @@
  *   - by name: every guarded file (any path segment that is `ai` between separators, so ai-*,
  *     *-ai-*, *-ai.*, ai/..., plus agent-run*, *analytics*, search.*, *capture*) never mentions HR
  *     documents in its own text;
+ *   - plan 3b D18 and plan 4a D16 add the policy library and the checklist engine (services/hr-checklists/, its
+ *     routes and its four tables) to both layers;
  *   - by import graph: starting from every guarded file, the RELATIVE imports inside src/ are
  *     followed transitively (static, re-export and dynamic `import("...")`, type-only ones included,
  *     to stay conservative), and no file reached may live under services/hr-documents/ or read the
@@ -29,6 +31,10 @@ const READS_HR_DOCUMENT_TABLES = /\.hrDocument(?:Type)?\s*\.\s*[a-zA-Z]+\s*\(/;
 const MENTIONS_HR_POLICY_LIBRARY = /hr-policy-library|HrCompanyPolic|hrCompanyPolic|HrPolicyAcknowledg|hrPolicyAcknowledg/;
 /** A Prisma delegate read or write of a policy library table, on any client. */
 const READS_HR_POLICY_TABLES = /\.(hrCompanyPolicy(?:Version)?|hrPolicyAcknowledgement)\s*\.\s*[a-zA-Z]+\s*\(/;
+/** Plan 4a D16: the checklist engine (its module folder, its controller and its four tables). */
+const MENTIONS_HR_CHECKLISTS = /hr-checklists|HrChecklist|hrChecklist/;
+/** A Prisma delegate read or write of a checklist table (templates, template tasks, runs, tasks), on any client. */
+const READS_HR_CHECKLIST_TABLES = /\.(hrChecklist(?:Template(?:Task)?|Run|Task))\s*\.\s*[a-zA-Z]+\s*\(/;
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -235,10 +241,69 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
     for (const file of drafts) expect(MENTIONS_HR_POLICY_LIBRARY.test(source(file)), rel(file)).toBe(false);
   });
 
-  it("services/hr-documents and services/hr-policy-library import nothing from an ai-* module", () => {
-    const own = ALL.filter((file) => rel(file).startsWith("services/hr-documents/") || rel(file).startsWith("services/hr-policy-library/"));
+  it("plan 4a D16: no AI, doc-index, search, analytics, agent-run or capture module mentions the checklists or their tables", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_CHECKLISTS.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_CHECKLISTS.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 4a D16: no guarded module reaches services/hr-checklists/, the checklist routes, or any module that reads the checklist tables, through its imports", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(
+        ([file]) =>
+          rel(file).startsWith("services/hr-checklists/") || rel(file) === "controllers/hr-checklists.controller.ts" || READS_HR_CHECKLIST_TABLES.test(source(file))
+      )
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 4a D16: the checklist patterns catch the engine, its routes and its four tables, and not unrelated words", () => {
+    const service = join(SRC, "services/hr-checklists/task.service.ts");
+    expect(READS_HR_CHECKLIST_TABLES.test(source(service))).toBe(true);
+    expect(MENTIONS_HR_CHECKLISTS.test(source(service))).toBe(true);
+    expect(MENTIONS_HR_CHECKLISTS.test(source(join(SRC, "controllers/hr-checklists.controller.ts")))).toBe(true);
+    expect(resolveImport(join(SRC, "services/x.ts"), "./hr-checklists/run.service.js")).toBe(join(SRC, "services/hr-checklists/run.service.ts"));
+    for (const read of [
+      "await tx.hrChecklistTemplate.findUnique({ where })",
+      "db.hrChecklistTemplateTask.deleteMany({ where })",
+      "prisma.hrChecklistRun .findMany({})",
+      "l.tx.hrChecklistTask.update({ where, data })"
+    ]) {
+      expect(READS_HR_CHECKLIST_TABLES.test(read), read).toBe(true);
+    }
+    for (const mention of ['import { x } from "./hr-checklists/run.service.js";', "type HrChecklistRunView", "hrChecklistsApi"]) {
+      expect(MENTIONS_HR_CHECKLISTS.test(mention), mention).toBe(true);
+    }
+    for (const legal of ["services/checklist.ts", "const CHECKLIST = 1;", "prisma.timesheet.findMany({})", "hr.checklist_assigned"]) {
+      expect(MENTIONS_HR_CHECKLISTS.test(legal) || READS_HR_CHECKLIST_TABLES.test(legal), legal).toBe(false);
+    }
+  });
+
+  it("plan 4a D16: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing under services/hr-checklists/", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const graph = reachable(drafts);
+    const offenders = [...graph.entries()]
+      .filter(([file]) => rel(file).startsWith("services/hr-checklists/") || READS_HR_CHECKLIST_TABLES.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("services/hr-documents, services/hr-policy-library, services/hr-checklists and the checklist routes import nothing from an ai-* module", () => {
+    const own = ALL.filter(
+      (file) =>
+        rel(file).startsWith("services/hr-documents/") ||
+        rel(file).startsWith("services/hr-policy-library/") ||
+        rel(file).startsWith("services/hr-checklists/") ||
+        rel(file) === "controllers/hr-checklists.controller.ts"
+    );
     expect(own.map(rel)).toContain("services/hr-documents/document.service.ts");
     expect(own.map(rel)).toContain("services/hr-policy-library/policy.service.ts");
+    expect(own.map(rel)).toContain("services/hr-checklists/run.service.ts");
+    expect(own.map(rel)).toContain("controllers/hr-checklists.controller.ts");
     for (const file of own) {
       const imports = [...source(file).matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
       expect(
@@ -284,5 +349,21 @@ describe("Ask AI's own-notification read leaves hr.* notices out (plan 3b D18)",
     const reads = [...tool.matchAll(/notification\.(\w+)\(\{([\s\S]*?)\}\)/g)];
     expect(reads.map(([, method]) => method).sort()).toEqual(["count", "findMany"]);
     for (const [, method, args] of reads) expect(args, method).toMatch(/where:\s*(?:unreadOnly\s*\?\s*\{\s*\.\.\.visible|\{\s*\.\.\.visible)/);
+  });
+
+  it("plan 4a D16: the two checklist categories, hr.checklist_assigned and hr.checklist_overdue, are hr.* categories the predicate drops", () => {
+    const notify = source(join(SRC, "services", "notify.service.ts"));
+    const categories = [...notify.matchAll(/"(hr\.checklist_[a-z_]+)"/g)].map((m) => m[1]);
+    expect(new Set(categories)).toEqual(new Set(["hr.checklist_assigned", "hr.checklist_overdue"]));
+    // The predicate is a plain prefix test on the category: evaluate it on both, and on a non-HR category it must keep.
+    const text = source(join(SRC, "services", "ai-chat-self-tools.ts"));
+    const pred = text.slice(text.indexOf("const NOT_HR_NOTIFICATION"), text.indexOf(";", text.indexOf("const NOT_HR_NOTIFICATION")));
+    const prefix = /NOT:\s*\{\s*category:\s*\{\s*startsWith:\s*"([^"]+)"\s*\}\s*\}/.exec(pred)?.[1];
+    expect(prefix).toBe("hr.");
+    for (const category of ["hr.checklist_assigned", "hr.checklist_overdue"]) expect(category.startsWith(prefix!), category).toBe(true);
+    expect("ticket.assigned".startsWith(prefix!)).toBe(false);
+    // The checklist notice and digest modules write exactly these categories.
+    expect(source(join(SRC, "services", "hr-checklists", "checklist-notices.ts"))).toContain('"hr.checklist_assigned"');
+    expect(source(join(SRC, "services", "hr-checklists", "checklist-digest.ts"))).toContain('"hr.checklist_overdue"');
   });
 });

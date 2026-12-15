@@ -11,7 +11,7 @@ const as = (role: string, permissions: string[]) => ({ role, permissions });
 const HR = as("HR", ["hr:view", "hr:manage"]);
 const HR_ADMIN = as("HR_ADMIN", ["hr:view", "hr:config", "hr:manage"]);
 const ADMIN = as("ADMIN", ["users:manage", "reports:view"]);
-const vis = (item: NavItem, user: ReturnType<typeof as>, hrms: { entitled: boolean; enabled: boolean; hasChangeRequests?: boolean; documents?: boolean }) =>
+const vis = (item: NavItem, user: ReturnType<typeof as>, hrms: { entitled: boolean; enabled: boolean; hasChangeRequests?: boolean; documents?: boolean; onboarding?: boolean }) =>
   isVisible(item, user, undefined, false, false, false, hrms);
 
 describe("People nav", () => {
@@ -26,9 +26,9 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
-  it("the seven People entries sit in a People section rendered after Team", () => {
-    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Policy library", "HR templates", "HR settings"]);
-    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/policies", "/app/people/templates", "/app/people/settings"]);
+  it("the eight People entries sit in a People section rendered after Team", () => {
+    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Checklists", "Policy library", "HR templates", "HR settings"]);
+    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/settings"]);
     const src = read("../../src/components/Sidebar.tsx");
     expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
   });
@@ -65,6 +65,26 @@ describe("People nav", () => {
       expect(vis(item, HR, { entitled: true, enabled: true }), label).toBe(false);
       expect(vis(item, ADMIN, { entitled: true, enabled: true, documents: true }), label).toBe(false);
     }
+  });
+
+  it("Checklists shows for hr:view when core and onboarding are entitled (on or switched off)", () => {
+    const item = find("Checklists");
+    expect(vis(item, HR, { entitled: true, enabled: true, onboarding: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: false, onboarding: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: true, onboarding: false })).toBe(false);
+    expect(vis(item, HR, { entitled: true, enabled: true })).toBe(false);
+    expect(vis(item, HR, { entitled: false, enabled: false, onboarding: true })).toBe(false);
+    expect(vis(item, ADMIN, { entitled: true, enabled: true, onboarding: true })).toBe(false);
+    expect(vis(item, as("CUSTOM", ["hr:config"]), { entitled: true, enabled: true, onboarding: true })).toBe(false);
+  });
+
+  it("HR templates shows for hr:config when core and onboarding are entitled (on or switched off)", () => {
+    const item = find("HR templates");
+    const CONFIG = as("CUSTOM", ["hr:config"]);
+    expect(vis(item, CONFIG, { entitled: true, enabled: true, onboarding: true })).toBe(true);
+    expect(vis(item, CONFIG, { entitled: true, enabled: false, onboarding: true })).toBe(true);
+    expect(vis(item, CONFIG, { entitled: true, enabled: true, onboarding: false })).toBe(false);
+    expect(vis(item, HR, { entitled: true, enabled: true, onboarding: true })).toBe(false);
   });
 
   it("Policy library shows for hr:view when core is enabled", () => {

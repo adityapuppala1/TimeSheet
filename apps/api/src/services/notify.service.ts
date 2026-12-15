@@ -89,6 +89,20 @@ export type NotificationCategory =
    * and the app-wide banner carries the request anyway. Fixed copy that names no policy.
    */
   | "hr.policy_published"
+  /**
+   * HRMS 4a (D10): someone has new checklist tasks (a checklist started, HR gave them a task, or their
+   * report's manager tasks followed them). In-app ONLY (see the `null` in SETTINGS_FIELD), like
+   * `hr.policy_published`: the overdue digest is the only checklist mail. Fixed copy that names no
+   * person, no task and no count.
+   */
+  | "hr.checklist_assigned"
+  /**
+   * HRMS 4a (D10): the daily overdue digest, one notice per assignee ("You have overdue checklist
+   * tasks") and one per HR digest recipient for tasks nobody owns. Fixed copy: never a person, a task
+   * or a count. It asks someone to act, so it shares the leave-requested toggle like
+   * `hr.document_expiring`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.checklist_overdue"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -294,6 +308,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.document_expiring": "emailLeaveRequested",
   // In-app only (plan 3b D16): no email leg, so no toggle.
   "hr.policy_published": null,
+  // In-app only (plan 4a D10): the overdue digest is the one checklist mail.
+  "hr.checklist_assigned": null,
+  // A request to act (overdue tasks), like hr.document_expiring.
+  "hr.checklist_overdue": "emailLeaveRequested",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",

@@ -4,6 +4,7 @@
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
 import type { HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumentsView, HrMyPoliciesView, HrMyPolicyItem, HrPolicyAdminView, HrPolicyDetailView, HrPolicyInput, HrPolicyPeoplePage, HrPolicyScopeOptions, HrPolicyVersionView, HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
+import type { HrChecklistKind, HrChecklistRunStatus, HrChecklistRunSummary, HrChecklistRunView, HrChecklistRunsPage, HrChecklistTaskView, HrChecklistTemplateDetailView, HrChecklistTemplateInput, HrChecklistTemplateView, HrMyChecklistTasksView, HrUnassignedChecklistPage } from "@timesheet/shared";
 import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
@@ -271,4 +272,46 @@ export const hrPoliciesApi = {
   scopeOptions: async () => (await api.get<HrPolicyScopeOptions>("/hr/policies/scope-options")).data,
   privacyNotice: async () => (await api.get<{ notice: HrPolicyDetailView | null; starter: string }>("/hr/privacy-notice")).data,
   publishPrivacyNotice: async (body: string, changeNote: string | null) => (await api.post<HrPolicyDetailView>("/hr/privacy-notice/versions", { body, changeNote })).data
+};
+
+// ---------------------------------------------------------------------------------------------
+// HR checklists (phase 4a). Text and metadata only: a task carries the document STATE in words, never a link.
+// ---------------------------------------------------------------------------------------------
+export const hrMyChecklistTasksKey = ["hr", "checklist-tasks", "me"] as const;
+export const hrChecklistTemplatesKey = (kind: HrChecklistKind | "all", includeArchived: boolean) => ["hr", "checklist-templates", kind, includeArchived] as const;
+export const hrChecklistTemplateKey = (id: string) => ["hr", "checklist-templates", "detail", id] as const;
+export const hrChecklistRunsKey = (status: "open" | "done" | "cancelled") => ["hr", "checklists", "list", status] as const;
+export const hrChecklistUnassignedKey = ["hr", "checklists", "unassigned"] as const;
+export const hrChecklistRunKey = (runId: string) => ["hr", "checklists", "detail", runId] as const;
+export const hrPersonChecklistsKey = (userId: string) => ["hr", "checklists", "person", userId] as const;
+
+export interface HrChecklistTaskResult {
+  task: HrChecklistTaskView;
+  runStatus: HrChecklistRunStatus;
+}
+
+const taskBase = (taskId: string) => `/hr/checklist-tasks/${encodeURIComponent(taskId)}`;
+const runBase = (runId: string) => `/hr/checklists/${encodeURIComponent(runId)}`;
+const templateBase = (id: string) => `/hr/checklist-templates/${encodeURIComponent(id)}`;
+
+export const hrChecklistsApi = {
+  myTasks: async () => (await api.get<HrMyChecklistTasksView>("/hr/profile/me/checklist-tasks")).data,
+  complete: async (taskId: string, note?: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/complete`, note ? { note } : {})).data,
+  block: async (taskId: string, note: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/block`, { note })).data,
+  reopen: async (taskId: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/reopen`, {})).data,
+  skip: async (taskId: string, note: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/skip`, { note })).data,
+  edit: async (taskId: string, body: { assigneeId?: string | null; dueDate?: string }) => (await api.patch<HrChecklistTaskResult>(taskBase(taskId), body)).data,
+  runs: async (status: "open" | "done" | "cancelled", cursor?: string) =>
+    (await api.get<HrChecklistRunsPage>("/hr/checklists", { params: cursor ? { status, cursor } : { status } })).data,
+  unassigned: async (cursor?: string) => (await api.get<HrUnassignedChecklistPage>("/hr/checklists/unassigned", { params: cursor ? { cursor } : {} })).data,
+  run: async (runId: string) => (await api.get<HrChecklistRunView>(runBase(runId))).data,
+  person: async (userId: string) => (await api.get<HrChecklistRunSummary[]>(`/hr/people/${encodeURIComponent(userId)}/checklists`)).data,
+  start: async (templateId: string, subjectUserId: string) => (await api.post<HrChecklistRunView>("/hr/checklists", { templateId, subjectUserId })).data,
+  cancel: async (runId: string, reason: string) => (await api.post<HrChecklistRunView>(`${runBase(runId)}/cancel`, { reason })).data,
+  templates: async (kind?: HrChecklistKind, includeArchived = false) =>
+    (await api.get<HrChecklistTemplateView[]>("/hr/checklist-templates", { params: kind ? { kind, includeArchived } : { includeArchived } })).data,
+  template: async (id: string) => (await api.get<HrChecklistTemplateDetailView>(templateBase(id))).data,
+  createTemplate: async (body: HrChecklistTemplateInput) => (await api.post<HrChecklistTemplateDetailView>("/hr/checklist-templates", body)).data,
+  updateTemplate: async (id: string, body: HrChecklistTemplateInput) => (await api.put<HrChecklistTemplateDetailView>(templateBase(id), body)).data,
+  setTemplateArchived: async (id: string, archived: boolean) => (await api.post<HrChecklistTemplateView>(`${templateBase(id)}/archive`, { archived })).data
 };

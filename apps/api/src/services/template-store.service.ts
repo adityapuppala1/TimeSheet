@@ -68,6 +68,9 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // HRMS 3b (D10): fixed copy; the sweep never hands it a document type, a date or a count.
   "hr.document_expiring": ["name", "subject", "message", "appUrl"],
   // Deliberately absent: "hr.policy_published" (in-app only, plan 3b D16). No email leg, so nothing to edit.
+  // HRMS 4a (D10): fixed copy; the digest never hands it a person, a task or a count.
+  "hr.checklist_overdue": ["name", "subject", "message", "appUrl"],
+  // Deliberately absent: hr.checklist_assigned (in-app only, plan 4a D10). No email leg, so nothing to edit.
   // Deliberately absent: "hr.change_notice", the subject's fraud-guard email (HRMS 1b D8). It is
   // sent with fixed copy straight through sendMail, so no super admin can reword or blank it.
   "hr.wfh_cancelled": ["name", "subject", "message", "appUrl"],
@@ -140,6 +143,7 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "hr.change_decided": "HR change approvals: the person who asked for an HR change is told it was approved, rejected or expired. No value is ever included.",
   "hr.document_decided": "HR documents: the person is told one of their documents was verified or not accepted. Never the document type, the reason or a file name.",
   "hr.document_expiring": "HR documents: a person or HR is told some documents expire soon. Never a type, a date or a count.",
+  "hr.checklist_overdue": "HR checklists: a person or HR is told some checklist tasks are overdue. Never a person, a task or a count.",
   "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else HR: super admins, HR and HR admins).",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
@@ -444,6 +448,10 @@ export function sampleVariables(key: string): Record<string, string> {
     "hr.document_expiring": {
       name: "Aanya Sharma", subject: "Some of your HR documents expire soon",
       message: "Open My HR profile > Documents to see which ones and upload new copies.", appUrl: "https://timesphere.local"
+    },
+    "hr.checklist_overdue": {
+      name: "Aanya Sharma", subject: "You have overdue checklist tasks",
+      message: "Open My work to see them.", appUrl: "https://timesphere.local"
     },
     "hr.probation": {
       name: "Aanya Sharma", subject: "Your employment has been confirmed",
@@ -797,6 +805,12 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   // One template for both audiences (the person and HR), so its button opens the app; the code's own copy
   // (the fallback) sends each audience to its page.
   "hr.document_expiring": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // One template for both audiences (an assignee and HR), like hr.document_expiring: its button opens the app; the
+  // code's own copy (the fallback) sends each audience to its page.
+  "hr.checklist_overdue": {
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },

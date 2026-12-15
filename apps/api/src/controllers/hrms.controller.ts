@@ -1,7 +1,7 @@
 /**
  * HRMS (People (HR)) routes, mounted at /api/hr. Phase 1a: the workspace settings and the status.
- * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Later phases add
- * their routes here.
+ * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Phases 3a, 3b and
+ * 4a: documents, the policy library and checklists. Later phases add their routes here.
  *
  *   GET /status   - any signed-in user. The web gates the People nav from it, so it answers
  *                   booleans (HrmsStatusView); the document storage quota is zeroed, and
@@ -39,6 +39,13 @@
  *   /privacy-notice - phase 3b: read (hr:view) and publish a version (hr:config).
  *   /profile/me/policies        - the caller's own policies and privacy notice (signed in). BEFORE /profile.
  *   /people/:userId/policies    - a person's policy statuses (hr:view). Mounted BEFORE /people.
+ *   /checklist-templates - phase 4a, checklist templates (hr-checklists.controller.ts): list and read (hr:view or
+ *                   hr:config); create, edit and archive (hr:config).
+ *   /checklists    - phase 4a: the runs, the Unassigned queue and one run (hr:view); start and cancel (hr:manage).
+ *   /checklist-tasks - phase 4a: complete, block and reopen (signed in; the service lets the assignee or hr:manage
+ *                   act), skip and edit owner or due date (hr:manage). Every action spends the task allowance.
+ *   /profile/me/checklist-tasks - the caller's own open checklist tasks (signed in). Mounted BEFORE /profile.
+ *   /people/:userId/checklists  - a person's checklists (hr:view). Mounted BEFORE /people.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -51,6 +58,13 @@ import { requireHrAccess } from "../middleware/hr-access.js";
 import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.service.js";
 import { getHrmsSettings, getHrmsStatusCached, saveHrmsSettings } from "../services/hrms-settings.service.js";
 import { hrApprovalsRouter } from "./hr-approvals.controller.js";
+import {
+  hrChecklistsRouter,
+  hrChecklistTasksRouter,
+  hrChecklistTemplatesRouter,
+  hrMyChecklistTasksRouter,
+  hrPersonChecklistsRouter
+} from "./hr-checklists.controller.js";
 import { hrDocumentsRouter, hrMyDocumentsRouter, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
 import { hrMyPoliciesRouter, hrPersonPoliciesRouter, hrPoliciesRouter, hrPrivacyNoticeRouter } from "./hr-policy-library.controller.js";
 import { hrPeopleRouter, hrProfileRouter } from "./hr-profile.controller.js";
@@ -88,10 +102,15 @@ hrmsRouter.use("/approvals", hrApprovalsRouter);
 hrmsRouter.use("/documents", hrDocumentsRouter);
 hrmsRouter.use("/policies", hrPoliciesRouter);
 hrmsRouter.use("/privacy-notice", hrPrivacyNoticeRouter);
-// The person-scoped document and policy routers BEFORE /profile and /people, which would otherwise answer them.
+hrmsRouter.use("/checklist-templates", hrChecklistTemplatesRouter);
+hrmsRouter.use("/checklists", hrChecklistsRouter);
+hrmsRouter.use("/checklist-tasks", hrChecklistTasksRouter);
+// The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);
+hrmsRouter.use("/profile/me/checklist-tasks", hrMyChecklistTasksRouter);
 hrmsRouter.use("/people/:userId/documents", hrPersonDocumentsRouter);
 hrmsRouter.use("/people/:userId/policies", hrPersonPoliciesRouter);
+hrmsRouter.use("/people/:userId/checklists", hrPersonChecklistsRouter);
 hrmsRouter.use("/profile", hrProfileRouter);
 hrmsRouter.use("/people", hrPeopleRouter);

@@ -1,0 +1,357 @@
+/**
+ * WHAT: starting and cancelling checklist runs (spec 3.3; plan 4a Task 3, D3, D4, D5, D6, D7, D10, D11,
+ * D12). A run is one person's checklist: a COPY of a template's tasks with their assignees resolved and
+ * their due dates counted from the anchor (the join date for ONBOARDING).
+ *
+ * THE RULES:
+ *   - Gates check permission KEYS, never role names: hr:manage with hr:view starts and cancels (403
+ *     HR_CHECKLIST_FORBIDDEN), the kind's module must be on (D12, assertHrmsModuleEnabled), and nobody
+ *     uses hr:manage on their OWN run (403 HR_CHECKLIST_OWN_RUN): a joiner who is also in HR must not run
+ *     their own joining.
+ *   - D6: the template must be of a live kind that HR may start (startableByHr) and not archived (409
+ *     HR_CHECKLIST_TEMPLATE_ARCHIVED, checked again under the lock). The subject must be an active human
+ *     with an anchor (422 HR_CHECKLIST_NO_ANCHOR), no more than the kind's window in the past (422
+ *     HR_CHECKLIST_ANCHOR_PAST); a future join date is fine.
+ *   - D6/S7: one OPEN run per (kind, subject) is the nullable unique openKey (hrChecklistOpenKey, its
+ *     sha256 form past VARCHAR(191)). A second start's insert collides with it: 409
+ *     HR_CHECKLIST_RUN_EXISTS. Cancelling (and completing, Task 4) sets it back to null.
+ *   - D3: the run copies the template's name and version and every task, so no later template edit,
+ *     archive or rename changes a started run.
+ *   - D4: assignees are resolved once, at start, by resolveHrChecklistAssignee: EMPLOYEE is the subject;
+ *     MANAGER is the subject's manager and every other owner the template's named person, each only when
+ *     that is an active human and NOT the subject; else the task goes to the HR queue (assignee null).
+ *     Every task starts assigneeSource AUTO.
+ *   - Audit rows are hr.checklist_started / hr.checklist_cancelled on entity HrChecklistRun with ids only
+ *     ({ runId, templateId, templateVersion } / { runId }): never a name, a title, a date or the cancel
+ *     reason (D14: free text may hold personal details; the reason is stored on the run, for HR only).
+ *
+ * LOCK ORDER (D11: template -> run -> task -> User). A start, in its READ COMMITTED transaction (HR_TX_OPTIONS):
+ *   1. the HrChecklistTemplate row LOCK IN SHARE MODE, FIRST, so it copies the template either before an edit
+ *      (which takes it FOR UPDATE) or after it, never half of each;
+ *   2. the subject's and the actor's User rows LOCK IN SHARE MODE in one statement, ascending by id (the order
+ *      lockProfileSubject takes its FOR UPDATE rows in, so a PATCH of one naming the other as manager cannot
+ *      deadlock against this start), then the subject's join date, manager and active state read under it: a user PATCH that changed them and has not committed holds that row FOR UPDATE, so the start
+ *      waits for it and then sees the new values (the anchor, the window and the active checks are re-run
+ *      on this read, and its manager is the one the MANAGER tasks get);
+ *   3. plain reads of the named owners, the run and task inserts, and auditTx (its foreign key share-lock on
+ *      the actor's User row is already held from step 2).
+ * The subject's share lock comes before the new run row. That is safe: every 4a lock on a User row is a
+ * share lock, and the one writer that takes a User row FOR UPDATE (the user PATCH) holds no checklist lock
+ * (its subject sync runs after its commit, D8). A cancel takes the HrChecklistRun row FOR UPDATE first. No
+ * path here takes a User row FOR UPDATE. Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY
+ * (isHrLockContention), never a 500; so is a unique collision on anything but the open key.
+ *
+ * Every view a write returns is built inside its transaction, so nothing after the commit can fail the
+ * request. After a start COMMITS, the in-app assigned notice goes through runInBackground (D10): never
+ * awaited, and nothing it does fails or delays the request. Every refusal is fixed text that never quotes
+ * input.
+ */
+import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
+import {
+  hrChecklistCancelSchema,
+  hrChecklistStartSchema,
+  permissions,
+  type HrChecklistKind as SharedHrChecklistKind,
+  type HrChecklistOwnerRole as SharedHrChecklistOwnerRole,
+  type HrChecklistRunView
+} from "@timesheet/shared";
+import { prisma } from "../../config/prisma.js";
+import { AppError } from "../../middleware/error.js";
+import { runInBackground } from "../../utils/run-in-background.js";
+import { auditTx, type AuditProvenance } from "../audit.service.js";
+import { sameUserId } from "../hr-change/eligibility.js";
+import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
+import type { HrActor } from "../hr-change/registry.js";
+import { canonicalHrActorId, visibleHrSubject } from "../hr-profile/profile.service.js";
+import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
+import { hrChecklistKindSpec, hrChecklistOpenKey, type HrChecklistKindSpec } from "./checklist-kinds.js";
+import { noticeHrChecklistAssigned } from "./checklist-notices.js";
+import {
+  HR_CHECKLIST_ACTIVE_HUMAN_WHERE,
+  hrChecklistAnchorTooOld,
+  hrChecklistDueDate,
+  isHrChecklistActiveHuman,
+  resolveHrChecklistAssignee
+} from "./checklist-rules.js";
+import { hrChecklistRunNotFound, hrChecklistRunViewOf, hrChecklistToday } from "./run-views.js";
+import { hrChecklistTemplateNotFound } from "./template.service.js";
+
+/** The audit entity of every hr.checklist_* run row (entityId = the run id). */
+export const HR_CHECKLIST_RUN_ENTITY = "HrChecklistRun";
+/** The audit entity of every hr.checklist_task_* row (entityId = the task id). Here, not in task.service, so the subject sync
+ *  (which task.service calls after a reopen) does not import task.service back. */
+export const HR_CHECKLIST_TASK_ENTITY = "HrChecklistTask";
+
+/** Ids are VARCHAR(191): a longer "id" names nothing, so it is never looked up. */
+const ID_MAX = 191;
+
+const holds = (actor: HrActor, key: string) => actor.permissions.includes(key);
+/** Starting and cancelling need hr:manage AND hr:view (HR acts on a run it can read). */
+const managesChecklists = (actor: HrActor) => holds(actor, permissions.HR_MANAGE) && holds(actor, permissions.HR_VIEW);
+const ipOf = (ip: string | undefined): AuditProvenance | undefined => (ip ? { ipAddress: ip } : undefined);
+const validId = (id: unknown): id is string => typeof id === "string" && id !== "" && id.length <= ID_MAX;
+const lower = (id: string) => id.toLowerCase();
+const isUniqueViolation = (error: unknown) => (error as { code?: unknown } | null)?.code === "P2002";
+
+/**
+ * A P2002 on HrChecklistRun.openKey (the one-OPEN-run key), told apart from any other unique collision. Prisma names the
+ * columns in meta.target; through the MariaDB driver adapter it names the index (HrChecklistRun_openKey_key) in
+ * meta.driverAdapterError.cause.constraint instead. Codes and names only, never the message (it quotes the key's value).
+ */
+function isOpenKeyCollision(error: unknown): boolean {
+  if (!isUniqueViolation(error)) return false;
+  const meta = (error as { meta?: { target?: unknown; driverAdapterError?: { cause?: { constraint?: { index?: unknown; fields?: unknown } } } } }).meta;
+  const constraint = meta?.driverAdapterError?.cause?.constraint;
+  const names = [meta?.target, constraint?.index, constraint?.fields].flat().filter((v): v is string => typeof v === "string");
+  return names.some((name) => name === "openKey" || name.includes("_openKey_"));
+}
+
+/* ------------------------------------------------------------------ *
+ * Errors (fixed texts, stable codes; never a name, a title or an id). Exported for the task actions (Task 4),
+ * so a code never answers with two different texts.
+ * ------------------------------------------------------------------ */
+
+export const hrChecklistForbidden = () => new AppError(403, "You can't change HR checklists.", { code: "HR_CHECKLIST_FORBIDDEN" });
+export const hrChecklistOwnRun = () => new AppError(403, "Someone else in HR must change your own checklist.", { code: "HR_CHECKLIST_OWN_RUN" });
+export const hrChecklistRunExists = () => new AppError(409, "This person already has an open joining checklist.", { code: "HR_CHECKLIST_RUN_EXISTS" });
+export const hrChecklistRunClosed = () => new AppError(409, "This checklist is finished or cancelled.", { code: "HR_CHECKLIST_RUN_CLOSED" });
+export const hrChecklistBusy = () => new AppError(409, "Someone else is changing this checklist. Try again.", { code: "HR_REQUEST_BUSY" });
+const templateArchived = () => new AppError(409, "This template is archived. Restore it or choose another.", { code: "HR_CHECKLIST_TEMPLATE_ARCHIVED" });
+const kindUnavailable = () => new AppError(422, "This kind of checklist isn't available yet.", { code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
+const noAnchor = () => new AppError(422, "Add this person's join date first.", { code: "HR_CHECKLIST_NO_ANCHOR" });
+const anchorPast = () => new AppError(422, "A joining checklist can start up to 30 days after the join date.", { code: "HR_CHECKLIST_ANCHOR_PAST" });
+const subjectInactive = () => new AppError(422, "Checklists can only start for an active person.", { code: "HR_CHECKLIST_SUBJECT_INACTIVE" });
+const personNotFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
+
+/**
+ * A checklist write's transaction: READ COMMITTED (HR_TX_OPTIONS); contention is 409 HR_REQUEST_BUSY, a lost open-key race
+ * 409 HR_CHECKLIST_RUN_EXISTS, any other unique collision 409 HR_REQUEST_BUSY (a concurrent write won; trying again is safe).
+ * Any other error passes through unchanged. Exported for the task actions (Task 4).
+ */
+export async function hrChecklistTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  try {
+    return await prisma.$transaction(fn, HR_TX_OPTIONS);
+  } catch (error) {
+    if (isHrLockContention(error)) throw hrChecklistBusy();
+    if (isOpenKeyCollision(error)) throw hrChecklistRunExists();
+    if (isUniqueViolation(error)) throw hrChecklistBusy();
+    throw error;
+  }
+}
+
+/** The actor's canonical id (1b B1) for the rows and the audit. An actor the database does not know may not write. */
+async function canonicalWriterId(actor: HrActor): Promise<string> {
+  if (!validId(actor.id)) throw hrChecklistForbidden();
+  const row = await prisma.user.findUnique({ where: { id: actor.id }, select: { id: true } });
+  if (!row) throw hrChecklistForbidden();
+  return row.id;
+}
+
+/* ------------------------------------------------------------------ *
+ * Start
+ * ------------------------------------------------------------------ */
+
+/** Lower-cased id -> canonical id, for the ids among `ids` that are active humans now (one read). */
+async function activeHumans(tx: Prisma.TransactionClient, ids: readonly (string | null)[]): Promise<Map<string, string>> {
+  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return new Map();
+  const rows = await tx.user.findMany({ where: { id: { in: wanted }, ...HR_CHECKLIST_ACTIVE_HUMAN_WHERE }, select: { id: true } });
+  return new Map(rows.map((u) => [lower(u.id), u.id]));
+}
+
+/** HR's start checks (D6), run again on the subject as read under its share lock: active human, an anchor, inside the window. */
+async function recheckedAnchor(
+  tx: Prisma.TransactionClient,
+  spec: HrChecklistKindSpec,
+  subject: { id: string; status: string; deletedAt: Date | null; isAgent: boolean },
+  today: string
+): Promise<string> {
+  if (!isHrChecklistActiveHuman(subject)) throw subjectInactive();
+  const anchor = await spec.currentAnchor(tx, { subjectUserId: subject.id });
+  if (anchor === null) throw noAnchor();
+  if (hrChecklistAnchorTooOld(anchor, today, spec.startWindowPastDays)) throw anchorPast();
+  return anchor;
+}
+
+/**
+ * No permission checks: for 4b conversion and 6 exit acceptance (D6). Inside the caller's transaction:
+ * template LOCK IN SHARE MODE (archived -> 409 HR_CHECKLIST_TEMPLATE_ARCHIVED "This template is archived. Restore it or choose another."),
+ * read tasks, read the subject (joinDate, managerId) and the owners' active state, insert the run (openKey from hrChecklistOpenKey, which
+ * stores "sha256:<hex>" when "<kind>:user:<subjectId>" would overflow VARCHAR(191); P2002 -> 409 HR_CHECKLIST_RUN_EXISTS),
+ * copy tasks (assigneeSource AUTO, dueDate = anchor + offsetDays), auditTx hr.checklist_started { runId, templateId, templateVersion }.
+ * Returns the run id and the distinct assignee ids for the after-commit notice.
+ *
+ * A template that is missing, of another kind than `input.kind`, or of a kind that is not live is 404 HR_CHECKLIST_TEMPLATE_NOT_FOUND;
+ * an unknown subject is 404 HR_PERSON_NOT_FOUND. The subject's row is read LOCK IN SHARE MODE right after the template's (D11), so
+ * an uncommitted change to it is waited for. `ip` (optional) is the audit row's.
+ *
+ * `recheck` (HR's start passes it): the anchor is the kind's currentAnchor read under that lock, NOT input.anchorDate, and the
+ * start's own checks are run again on it: the subject is an active human (422 HR_CHECKLIST_SUBJECT_INACTIVE), has an anchor
+ * (422 HR_CHECKLIST_NO_ANCHOR) no more than the kind's window before `today` (422 HR_CHECKLIST_ANCHOR_PAST). Without it (4b's
+ * conversion, 6's exit acceptance) the caller's anchorDate is used as given.
+ */
+export async function startHrChecklistRunTx(
+  tx: Prisma.TransactionClient,
+  input: { templateId: string; kind: SharedHrChecklistKind; subjectUserId: string; anchorDate: string; actorId: string; ip?: string; recheck?: { today: string } }
+): Promise<{ runId: string; assigneeIds: string[] }> {
+  // D11: the template row FIRST, shared: an edit (FOR UPDATE) waits for this start, or this start waits for the edit.
+  await tx.$queryRaw`SELECT id FROM \`HrChecklistTemplate\` WHERE id = ${input.templateId} LOCK IN SHARE MODE`;
+  const template = await tx.hrChecklistTemplate.findUnique({
+    where: { id: input.templateId },
+    select: { id: true, kind: true, name: true, version: true, archivedAt: true }
+  });
+  const spec = template ? hrChecklistKindSpec(template.kind) : null;
+  if (!template || !spec || template.kind !== input.kind) throw hrChecklistTemplateNotFound();
+  if (template.archivedAt !== null) throw templateArchived();
+  // D11: then the subject's row, shared, and everything about them read under it.
+  // The subject and the actor together, ascending by id: auditTx's foreign key share-locks the actor's row later, and
+  // the user PATCH (lockProfileSubject) takes its rows FOR UPDATE in ascending id order, so the same order here
+  // closes the subject-then-actor cycle (a PATCH of the subject naming the actor as manager, or the reverse).
+  await tx.$queryRaw`SELECT id FROM \`User\` WHERE id IN (${input.subjectUserId}, ${input.actorId}) ORDER BY id LOCK IN SHARE MODE`;
+  const subject = await tx.user.findUnique({
+    where: { id: input.subjectUserId },
+    select: { id: true, managerId: true, status: true, deletedAt: true, isAgent: true }
+  });
+  if (!subject) throw personNotFound();
+  const anchorDate = input.recheck ? await recheckedAnchor(tx, spec, subject, input.recheck.today) : input.anchorDate;
+  const tasks = await tx.hrChecklistTemplateTask.findMany({ where: { templateId: template.id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
+  const managerId = subject.managerId ?? null;
+  const active = await activeHumans(tx, [managerId, ...tasks.map((t) => t.ownerUserId)]);
+  const isActive = (id: string) => active.has(lower(id));
+
+  const runId = randomUUID();
+  try {
+    await tx.hrChecklistRun.create({
+      data: {
+        id: runId,
+        templateId: template.id,
+        templateVersion: template.version,
+        templateName: template.name,
+        kind: template.kind,
+        subjectUserId: subject.id,
+        anchorDate: new Date(`${anchorDate}T00:00:00Z`),
+        status: "OPEN",
+        openKey: hrChecklistOpenKey(input.kind, subject.id),
+        startedById: input.actorId
+      },
+      select: { id: true }
+    });
+  } catch (error) {
+    if (isOpenKeyCollision(error)) throw hrChecklistRunExists();
+    throw error;
+  }
+
+  const rows = tasks.map((t, i) => {
+    const resolved = resolveHrChecklistAssignee(
+      { ownerRole: t.ownerRole as SharedHrChecklistOwnerRole, ownerUserId: t.ownerUserId },
+      { id: subject.id, managerId },
+      isActive
+    );
+    return {
+      id: randomUUID(),
+      runId,
+      title: t.title,
+      description: t.description,
+      ownerRole: t.ownerRole,
+      // The canonical spelling the database gave (the subject's own, or the active owner's).
+      assigneeId: resolved === null ? null : (active.get(lower(resolved)) ?? subject.id),
+      assigneeSource: "AUTO" as const,
+      offsetDays: t.offsetDays,
+      dueDate: new Date(`${hrChecklistDueDate(anchorDate, t.offsetDays)}T00:00:00Z`),
+      required: t.required,
+      requiresDocumentTypeId: t.requiresDocumentTypeId,
+      sortOrder: i + 1
+    };
+  });
+  if (rows.length > 0) await tx.hrChecklistTask.createMany({ data: rows });
+  await auditTx(
+    tx,
+    input.actorId,
+    "hr.checklist_started",
+    HR_CHECKLIST_RUN_ENTITY,
+    runId,
+    { runId, templateId: template.id, templateVersion: template.version },
+    ipOf(input.ip)
+  );
+  const assigneeIds = [...new Map(rows.flatMap((r) => (r.assigneeId === null ? [] : [[lower(r.assigneeId), r.assigneeId] as const]))).values()];
+  return { runId, assigneeIds };
+}
+
+/** hr:manage (403 HR_CHECKLIST_FORBIDDEN "You can't change HR checklists."); hrChecklistStartSchema; template kind live and startableByHr;
+ *  module on; subject via visibleHrSubject, an active human, not the actor (403 HR_CHECKLIST_OWN_RUN); anchor from the kind spec
+ *  (null -> 422 HR_CHECKLIST_NO_ANCHOR; hrChecklistAnchorTooOld(anchor, today, startWindowPastDays) -> 422 HR_CHECKLIST_ANCHOR_PAST);
+ *  hrSubjectTransaction-style READ COMMITTED tx around startHrChecklistRunTx; after commit runInBackground(noticeHrChecklistAssigned(ids)). */
+export async function startHrChecklistRun(actor: HrActor, body: unknown): Promise<HrChecklistRunView> {
+  if (!managesChecklists(actor)) throw hrChecklistForbidden();
+  // validate() discards its parse: parse here (strict, fixed messages).
+  const input = hrChecklistStartSchema.parse(body);
+  // A plain read for the early answers; the archived check is repeated under the template's share lock.
+  const template = await prisma.hrChecklistTemplate.findUnique({ where: { id: input.templateId }, select: { id: true, kind: true, archivedAt: true } });
+  const spec = template ? hrChecklistKindSpec(template.kind) : null;
+  if (!template || !spec) throw hrChecklistTemplateNotFound();
+  if (!spec.startableByHr) throw kindUnavailable();
+  if (template.archivedAt !== null) throw templateArchived();
+  const status = await assertHrmsModuleEnabled(spec.module);
+
+  const { subject, owner } = await visibleHrSubject(actor, input.subjectUserId);
+  if (owner) throw hrChecklistOwnRun();
+  // Plain reads for the early answers; startHrChecklistRunTx runs the same checks again under the subject's share lock (recheck).
+  const subjectRow = await prisma.user.findUnique({ where: { id: subject.id }, select: { status: true, deletedAt: true, isAgent: true } });
+  if (!subjectRow || !isHrChecklistActiveHuman(subjectRow)) throw subjectInactive();
+  const actorId = await canonicalHrActorId(actor, subject, owner);
+
+  const anchor = await spec.currentAnchor(prisma, { subjectUserId: subject.id });
+  if (anchor === null) throw noAnchor();
+  const today = hrChecklistToday();
+  if (hrChecklistAnchorTooOld(anchor, today, spec.startWindowPastDays)) throw anchorPast();
+
+  const started = await hrChecklistTransaction(async (tx) => {
+    const { runId, assigneeIds } = await startHrChecklistRunTx(tx, {
+      templateId: template.id,
+      kind: spec.kind,
+      subjectUserId: subject.id,
+      anchorDate: anchor,
+      actorId,
+      ip: actor.ip,
+      recheck: { today }
+    });
+    return { assigneeIds, view: await hrChecklistRunViewOf(tx, actor, runId, status.enabled[spec.module], today) };
+  });
+  // D10: after the commit, never awaited; a lost notice never fails the start.
+  runInBackground(noticeHrChecklistAssigned(spec.kind, started.assigneeIds), "hr-checklist-notice");
+  return started.view;
+}
+
+/* ------------------------------------------------------------------ *
+ * Cancel
+ * ------------------------------------------------------------------ */
+
+/** hr:manage; hrChecklistCancelSchema; module on; not your own run (403 HR_CHECKLIST_OWN_RUN). tx: run FOR UPDATE; not OPEN -> 409 HR_CHECKLIST_RUN_CLOSED;
+ *  CANCELLED, cancelledAt, cancelledById, cancelReason, openKey null; auditTx hr.checklist_cancelled { runId } (never the reason). */
+export async function cancelHrChecklistRun(actor: HrActor, runId: string, body: unknown): Promise<HrChecklistRunView> {
+  if (!managesChecklists(actor)) throw hrChecklistForbidden();
+  const { reason } = hrChecklistCancelSchema.parse(body);
+  if (!validId(runId)) throw hrChecklistRunNotFound();
+  const found = await prisma.hrChecklistRun.findUnique({ where: { id: runId }, select: { id: true, kind: true, subjectUserId: true } });
+  const spec = found ? hrChecklistKindSpec(found.kind) : null;
+  if (!found || !spec) throw hrChecklistRunNotFound();
+  const status = await assertHrmsModuleEnabled(spec.module);
+  if (found.subjectUserId !== null && sameUserId(actor.id, found.subjectUserId)) throw hrChecklistOwnRun();
+  const actorId = await canonicalWriterId(actor);
+  const today = hrChecklistToday();
+  return hrChecklistTransaction(async (tx) => {
+    // D11: the run row FIRST.
+    await tx.$queryRaw`SELECT id FROM \`HrChecklistRun\` WHERE id = ${found.id} FOR UPDATE`;
+    const current = await tx.hrChecklistRun.findUnique({ where: { id: found.id }, select: { status: true } });
+    if (!current) throw hrChecklistRunNotFound();
+    if (current.status !== "OPEN") throw hrChecklistRunClosed();
+    await tx.hrChecklistRun.update({
+      where: { id: found.id },
+      data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: actorId, cancelReason: reason, openKey: null },
+      select: { id: true }
+    });
+    await auditTx(tx, actorId, "hr.checklist_cancelled", HR_CHECKLIST_RUN_ENTITY, found.id, { runId: found.id }, ipOf(actor.ip));
+    return hrChecklistRunViewOf(tx, actor, found.id, status.enabled[spec.module], today);
+  });
+}

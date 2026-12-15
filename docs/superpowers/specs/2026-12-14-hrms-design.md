@@ -399,10 +399,15 @@ Added to the build order:
   `workEmailChangedAt` (phase 2 clears them only once the 30-day notice window and the 72-hour bank cooling are
   over, lazily on read and in the daily hr-change expiry sweep); (3) "Download my data": an employee (and HR on their behalf, audited) exports their own HR
   record as JSON + PDF, with sensitive values masked unless the requester passes a fresh reveal check.
+  TODO (phase 6): the anonymiser must also null the free text of a subject's checklists (`HrChecklistTask.note`,
+  `HrChecklistRun.cancelReason`), and "Download my data" includes the person's checklist tasks as subject
+  (plan 4a D14).
 - 8: (1) a PII access report for HR_ADMIN (who revealed or exported whose data, when, from where; filterable,
   CSV export, itself audited); (2) docs/PRIVACY_AND_COMPLIANCE.md for the owner and their counsel: what the
   app does per DPDP/GDPR duty, what the organisation must do, and the unverified retention defaults.
   - PRIVACY_AND_COMPLIANCE.md must flag bloodGroup as health data shown to hr:view holders; the owner and counsel
     decide whether to restrict it.
+  - PRIVACY_AND_COMPLIANCE.md: checklist assignees outside HR see the subject's name and their own task
+    (plan 4a D15).
 - Every phase: no PII in logs, AI prompts, analytics or error messages; new personal fields go through the
   masking rules and the TENANT_CLIENT_OMIT list when sensitive.

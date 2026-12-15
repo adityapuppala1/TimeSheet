@@ -110,7 +110,8 @@ describe("page wiring", () => {
     expect(routeOf("people/approvals")).toContain("permissions.HR_VIEW");
     expect(routeOf("people/approvals")).not.toContain("RequireHrms");
     expect(routeOf("people")).toContain("RequireHrms");
-    expect(routeOf("people/templates")).toContain("RequireHrms");
+    // 4a Task 10: the templates editor stays reachable when onboarding is switched off (read-only, D12).
+    expect(routeOf("people/templates")).not.toContain("RequireHrms");
   });
   it("the inbox and the settings card both show the HR_DATA_KEYS warning", () => {
     expect(src("lib/hr-approvals.ts")).toContain("HR_DATA_KEYS");

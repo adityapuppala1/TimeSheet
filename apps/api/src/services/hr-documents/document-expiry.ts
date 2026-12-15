@@ -37,7 +37,8 @@
  *     recipients are active humans holding, by their primary or a held role, ONE role granting both hr:view and hr:manage (can see AND act). A recipient who holds
  *     hr:documents:sensitive by neither is not told about MEDICAL documents: the claimed MEDICAL ones do not
  *     count for them, and when those were the only ones they get no notice at all (3a D7: a health document's
- *     existence must not leak through a count or a mail).
+ *     existence must not leak through a count or a mail). The recipient rule lives in services/hr-recipients.ts,
+ *     shared with the 4a overdue checklist digest.
  *   - A failed claim or notice is logged by error code only and never stops the sweep.
  *   - Locks: each claim is one autocommit UPDATE of one HrDocument row, holding no other lock, so it can
  *     neither wait in a cycle with the 3a paths (type row, then User rows, then the document row) nor be
@@ -63,6 +64,7 @@ import { errorCodeOf } from "../../utils/error-code.js";
 import { todayKeyFor } from "../attendance-day-status.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
+import { grants, holdsRoleWhere, loadHrDigestRecipients } from "../hr-recipients.js";
 import { templates } from "../mail-templates.js";
 import { dispatchNotification, type NotificationCategory } from "../notify.service.js";
 import { healthHrDocumentTypeIds, hrDocumentListWhere } from "./document-access.js";
@@ -73,8 +75,6 @@ const CATEGORY = "hr.document_expiring" satisfies NotificationCategory;
 const LIST_MAX = 500;
 /** The sweep's candidates per org per run (D9). */
 const SWEEP_TAKE = 5000;
-/** HR digest recipients per run: a bound, not a policy (a workspace has a handful of hr:manage holders). */
-const HR_RECIPIENTS_MAX = 200;
 const LONGEST_STAGE = Math.max(...HR_DOCUMENT_EXPIRY_STAGES);
 const LAST_STAGE = Math.min(...HR_DOCUMENT_EXPIRY_STAGES);
 const DAY_MS = 86_400_000;
@@ -239,24 +239,11 @@ async function sendNotice(recipient: { id: string; name: string }, copy: typeof 
   }
 }
 
-const grants = (key: string): Prisma.RoleWhereInput => ({ permissions: { some: { permission: { key } } } });
-/** Users holding a role matching `role`, as their primary or a held role. */
-function holdsRoleWhere(role: Prisma.RoleWhereInput): Prisma.UserWhereInput {
-  return { OR: [{ role }, { userRoles: { some: { role } } }] };
-}
-/** The digest's recipients hold ONE role that can see AND act (hr:view and hr:manage), as approveRoleWhere in
- *  hr-change.service.ts: someone who could act but not open the Expiring view is told nothing. */
-const HR_DIGEST_ROLE: Prisma.RoleWhereInput = { AND: [grants(permissions.HR_MANAGE), grants(permissions.HR_VIEW)] };
-
-/** D10: the HR digest. Every hr:manage holder whose visible claimed count is above 0 (MEDICAL ones count only for a holder of
- *  hr:documents:sensitive) gets one notice. Returns how many were sent. */
+/** D10: the HR digest. Every recipient of the shared rule (services/hr-recipients.ts: ONE role that can see AND act) whose
+ *  visible claimed count is above 0 (MEDICAL ones count only for a holder of hr:documents:sensitive) gets one notice. Returns how
+ *  many were sent. */
 async function noticeHr(claimed: readonly { typeId: string }[]): Promise<number> {
-  const recipients = await prisma.user.findMany({
-    where: { AND: [ACTIVE_HUMAN, holdsRoleWhere(HR_DIGEST_ROLE)] },
-    select: { id: true, name: true },
-    orderBy: { id: "asc" },
-    take: HR_RECIPIENTS_MAX
-  });
+  const recipients = await loadHrDigestRecipients();
   if (recipients.length === 0) return 0;
   const health = new Set((await healthHrDocumentTypeIds(prisma)).map(lower));
   const healthClaimed = claimed.filter((c) => health.has(lower(c.typeId))).length;

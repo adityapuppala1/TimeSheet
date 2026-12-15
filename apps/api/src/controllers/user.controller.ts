@@ -38,6 +38,7 @@ import { withoutUserSecrets } from "../utils/user-secrets.js";
 import { isHrmsModuleOn } from "../services/hrms-settings.service.js";
 import { hrSubjectTransaction, lockProfileSubject } from "../services/hr-profile/profile.service.js";
 import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
+import { syncHrChecklistSubjectSafely } from "../services/hr-checklists/checklist-sync.js";
 import {
   actOnRefusal,
   assertMayActOn,
@@ -891,6 +892,9 @@ async function updateImportedUser(
   } catch (error) {
     throw uniqueClash(error, row);
   }
+  // HR checklists (plan 4a D8): a moved join date re-dates the person's open checklist. After the write (its own
+  // committed statement, no lock held); never throws, so the row's outcome stays the import's.
+  if (data.joinDate !== undefined) await syncHrChecklistSubjectSafely(existing.id);
   return warnings;
 }
 
@@ -995,6 +999,8 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       await prisma.user.update({ where: { id: result.userId! }, data: { managerId } });
       const person = reporting.get(result.userId!);
       if (person) person.managerId = managerId;
+      // HR checklists (plan 4a D8): open manager tasks follow the new manager. After the write; never throws.
+      await syncHrChecklistSubjectSafely(result.userId!);
     } catch (error) {
       result.error = `${result.action === "updated" ? "Details saved" : "User created"}, but manager link failed: ${(error as Error).message}`;
     }
@@ -1239,6 +1245,16 @@ function celebrationPatchFields(body: Record<string, unknown>, actorRole: string
   return out;
 }
 
+/**
+ * HR checklists (plan 4a D8, D11): a PATCH that sent a join date or a manager re-dates the person's open checklists and
+ * moves their AUTO manager tasks. Called only AFTER the PATCH's transaction committed: that transaction holds the person's
+ * User row FOR UPDATE, and the sync takes a run row FOR UPDATE before it share-locks that User row, so nesting the two could
+ * deadlock with a task action (run, then User). Never throws (syncHrChecklistSubjectSafely logs by id and code).
+ */
+async function syncChecklistsAfterPatch(body: Record<string, unknown>, userId: string): Promise<void> {
+  if ("joinDate" in body || "managerId" in body) await syncHrChecklistSubjectSafely(userId);
+}
+
 userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   const targetId = String(req.params.id);
   assertRoleSetShape(req.user!, req.body);
@@ -1337,6 +1353,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       return updated;
     }, userBusy);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
+  // After the transaction above committed (plan 4a D8, D11); it never throws: the save stands.
+  await syncChecklistsAfterPatch(req.body, user.id);
   const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();
 

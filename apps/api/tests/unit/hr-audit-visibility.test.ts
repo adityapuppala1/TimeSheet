@@ -31,15 +31,23 @@ const PURGE_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind
 /** hr:view without hr:documents:sensitive: no hr.document_* row, no HrDocument row and no purge request row (HRMS phase 3a, S3). */
 const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, PURGE_CHANGE_ROWS] } };
 const SENS = "hr:documents:sensitive";
-/** D8 (plan 3a) and D18 (plan 3b): what Ask AI's audit_log tool ANDs in for EVERY caller: no document, policy or privacy notice
- *  action, no row about a document, a document type or the policy library, no purge request row. */
+/** The checklist tables (plan 4a D16): every hr.checklist_* row is written against one of them. */
+const CHECKLIST_ENTITIES = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
+/** D8 (plan 3a), D18 (plan 3b) and D16 (plan 4a): what Ask AI's audit_log tool ANDs in for EVERY caller: no document, policy,
+ *  privacy notice or checklist action, no row about a document, a document type, the policy library or a checklist, no purge
+ *  request row. */
 const AI_HIDE_DOCS = {
   NOT: {
     OR: [
       { action: { startsWith: "hr.document_" } },
       { action: { startsWith: "hr.policy_" } },
       { action: { startsWith: "hr.privacy_notice_" } },
-      { entity: { in: ["HrDocument", "HrDocumentType", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement"] } },
+      { action: { startsWith: "hr.checklist_" } },
+      {
+        entity: {
+          in: ["HrDocument", "HrDocumentType", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement", ...CHECKLIST_ENTITIES]
+        }
+      },
       PURGE_CHANGE_ROWS
     ]
   }
@@ -286,6 +294,53 @@ describe("Ask AI audit_log tool", () => {
     currentPerms = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
     await request(app()).get("/api/audit?entity=HrDocument");
     expect(JSON.stringify(lastWhere())).not.toContain("hr.document_");
+  });
+});
+
+describe("askAiAuditExclusion and the checklists (plan 4a D16)", () => {
+  /** Would a row with this action and entity be DROPPED by the exclusion? Evaluates the NOT-OR's action-prefix and entity-in
+   *  clauses (the purge clause needs a metadata path, which these rows never match). */
+  const dropped = (row: { action: string; entity: string }) => {
+    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
+    return clauses.some((c) => {
+      const action = c.action as { startsWith?: string } | undefined;
+      const entity = c.entity as { in?: string[] } | undefined;
+      if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
+      if (entity?.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
+      return false;
+    });
+  };
+
+  it("askAiAuditExclusion drops hr.checklist_* actions and the checklist entities", () => {
+    expect(visibility.askAiAuditExclusion()).toEqual(AI_HIDE_DOCS);
+    // Every checklist audit action the services write, read from their source, hr.checklist_reopened (Task 4's run reopen) included.
+    const dir = fileURLToPath(new URL("../../src/services/hr-checklists/", import.meta.url));
+    const actions = new Set<string>();
+    for (const name of readdirSync(dir)) {
+      for (const m of readFileSync(join(dir, name), "utf8").matchAll(/"(hr\.checklist_[a-z_]+)"/g)) actions.add(m[1]);
+    }
+    for (const expected of ["hr.checklist_started", "hr.checklist_cancelled", "hr.checklist_completed", "hr.checklist_reopened", "hr.checklist_redated", "hr.checklist_task_done", "hr.checklist_task_reopened", "hr.checklist_task_reassigned", "hr.checklist_template_created"]) {
+      expect(actions.has(expected), expected).toBe(true);
+    }
+    for (const action of actions) {
+      // Whatever entity a row names, its action alone drops it.
+      expect(dropped({ action, entity: "User" }), action).toBe(true);
+    }
+    // And a row written against a checklist table is dropped whatever its action says.
+    for (const entity of CHECKLIST_ENTITIES) expect(dropped({ action: "hr.something_else", entity }), entity).toBe(true);
+    // Not every hr.* row: the exclusion is narrow (Ask AI's hr:view callers still read probation and transfer rows).
+    expect(dropped({ action: "hr.probation_extended", entity: "User" })).toBe(false);
+    expect(dropped({ action: "hr.checklists", entity: "User" })).toBe(false);
+  });
+
+  it("Ask AI's audit_log tool ANDs it in for a full key holder asking for checklist rows", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
+    for (const args of [{ action: "hr.checklist_reopened" }, { action: "hr.checklist_" }, { entity: "HrChecklistRun" }, { entity: "HrChecklistTask" }]) {
+      findMany.mockClear();
+      await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
+      expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
+    }
   });
 });
 

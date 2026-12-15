@@ -1,10 +1,8 @@
 /**
- * WHAT: the People (HR) pages. Templates is an honest placeholder for now
- * (no sample data); the directory mounts HrDirectory; settings mounts the real HrmsSettingsCard. Routes and gates live in App.tsx and
+ * WHAT: the People (HR) pages. The directory mounts HrDirectory; settings mounts the real HrmsSettingsCard. Routes and gates live in App.tsx and
  * the sidebar entries in components/Sidebar.tsx.
  */
 import { ClipboardCheck, FileCheck2, FileCog, FileText, SlidersHorizontal, Users } from "lucide-react";
-import type { ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { HrDirectory } from "../components/people/HrDirectory";
 import { HrApprovalsInbox } from "../components/people/HrApprovalsInbox";
@@ -12,21 +10,10 @@ import { HrDocumentExpiring } from "../components/people/HrDocumentExpiring";
 import { HrDocumentStorageMeter } from "../components/people/HrDocumentStorageMeter";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { HrDocumentQueue } from "../components/people/HrDocumentQueue";
+import { HrChecklistTemplates } from "../components/people/HrChecklistTemplates";
 import { HrDocumentTypes } from "../components/people/HrDocumentTypes";
 import { PageHeader } from "../components/PageHeader";
-import { Card, CardContent } from "../components/ui/card";
 import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
-
-function ComingSoon({ title, icon, text }: Readonly<{ title: string; icon: typeof Users; text: ReactNode }>) {
-  return (
-    <div className="grid min-w-0 gap-5">
-      <PageHeader title={title} icon={icon} />
-      <Card>
-        <CardContent className="p-5 text-sm leading-6 text-muted-foreground">{text}</CardContent>
-      </Card>
-    </div>
-  );
-}
 
 export function PeopleDirectoryPage() {
   return (
@@ -84,7 +71,12 @@ export function PeopleDocumentTypesPage() {
 }
 
 export function PeopleTemplatesPage() {
-  return <ComingSoon title="HR templates" icon={FileCheck2} text="Joining, exit and monthly payroll checklists that HR can edit. Coming soon." />;
+  return (
+    <div className="grid min-w-0 gap-5">
+      <PageHeader title="HR templates" icon={FileCheck2} description="Checklists HR starts for a person. Editing a template never changes checklists already started." />
+      <HrChecklistTemplates />
+    </div>
+  );
 }
 
 export function PeopleSettingsPage() {
