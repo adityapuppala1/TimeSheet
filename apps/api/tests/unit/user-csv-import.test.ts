@@ -27,7 +27,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 const audit = vi.fn().mockResolvedValue(undefined);
-vi.mock("../../src/services/audit.service.js", () => ({ audit: (...args: unknown[]) => audit(...args) }));
+vi.mock("../../src/services/audit.service.js", () => ({ audit: (...args: unknown[]) => audit(...args), auditTx: vi.fn().mockResolvedValue(undefined) }));
 const dispatchTransactional = vi.fn().mockResolvedValue({ ok: true });
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchTransactional: (...args: unknown[]) => dispatchTransactional(...args) }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ getOnlineSeenByUser: vi.fn().mockResolvedValue(new Map()) }));

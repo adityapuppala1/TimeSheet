@@ -343,7 +343,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
 
         {documentsEntitled && (
           <TabsContent value="documents" className="min-w-0">
-            <HrDocumentsTab key={userId} userId={userId} mode={mode} />
+            <HrDocumentsTab key={userId} owner={{ kind: "user", userId }} mode={mode} />
           </TabsContent>
         )}
 

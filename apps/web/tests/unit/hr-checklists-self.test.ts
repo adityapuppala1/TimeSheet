@@ -110,6 +110,9 @@ describe("pure helpers", () => {
     expect(checklistServerMessage(err(409, "HR_REQUEST_BUSY"))).toBe("Someone else is changing this right now. Try again in a few seconds.");
     expect(checklistServerMessage(err(500, "OTHER"), "Fallback.")).toBe("Fallback.");
     expect(checklistServerMessage(new Error("x"), "Fallback.")).toBe("Fallback.");
+    // A pre-joiner start refused for a finished joining checklist (4b final review SHOULD-FIX 1); never a prototype key.
+    expect(checklistServerMessage(err(422, "HR_PRE_JOINER_HAS_CHECKLIST"), "Fallback.")).toBe("This joiner already has a joining checklist.");
+    expect(checklistServerMessage(err(422, "constructor"), "Fallback.")).toBe("Fallback.");
   });
 });
 

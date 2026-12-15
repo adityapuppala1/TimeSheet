@@ -33,8 +33,14 @@
  *   - D10: two digests at once, both past their candidate read before either claims (a barrier on the claim),
  *     claim each overdue task once, so each assignee and each HR recipient is told once.
  *
+ * What only a real database can prove (plan 4b Task 4, the pre-joiner subject, D10, D11, D13):
+ *   - two starts for the same pre-joiner at once leave ONE open run (the pre-joiner open key), the loser 409;
+ *   - a pre-joiner edit moving the planned date (the pre-joiner FOR UPDATE, then the sync after its commit:
+ *     the pre-joiner LOCK IN SHARE MODE, then the run FOR UPDATE) racing HR's Done on one of her tasks (the
+ *     run FOR UPDATE, then the actor's User row) never deadlocks: the task done meanwhile keeps its date.
+ *
  * The module gate and status are mocked to "onboarding on" (the plan entitlement lives in the control
- * plane). The assigned notice is mocked out (it would write Notification rows into the shared database
+ * plane), and so are the plan's seats (the pre-joiner edit reads them from the control plane). The assigned notice is mocked out (it would write Notification rows into the shared database
  * after this file disconnected; hr-checklist-runs.test.ts covers it), and so is the mailer. The digest's
  * dispatchNotification is a recorder: the dev box sends REAL email.
  */
@@ -62,6 +68,10 @@ vi.mock("../../src/services/hr-checklists/checklist-notices.js", async (importOr
   ...(await importOriginal<typeof import("../../src/services/hr-checklists/checklist-notices.js")>()),
   noticeHrChecklistAssigned: vi.fn(async () => undefined)
 }));
+vi.mock("../../src/services/seats.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/seats.service.js")>()),
+  seatHeadroom: vi.fn(async () => ({ limit: 100, used: 1 }))
+}));
 const sent = vi.hoisted(() => ({ notices: [] as Array<{ userId: string; title: string; category: string }> }));
 vi.mock("../../src/services/notify.service.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/notify.service.js")>();
@@ -82,6 +92,8 @@ const digest = await import("../../src/services/hr-checklists/checklist-digest.j
 const { todayKeyFor } = await import("../../src/services/attendance-day-status.js");
 const { serverTimezone } = await import("../../src/config/env.js");
 const { hrSubjectTransaction, lockProfileSubject } = await import("../../src/services/hr-profile/profile.service.js");
+const preJoinerService = await import("../../src/services/hr-pre-joiners/pre-joiner.service.js");
+const { lockHrPreJoiner } = await import("../../src/services/hr-pre-joiners/pre-joiner-lock.js");
 
 const MIGRATION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prisma/migrations/20261215100000_hrms_checklists/migration.sql");
 const SEED_ID = "8d3f6b2a-4c1e-4a7d-9b5f-2e6c8a0d4f17";
@@ -165,6 +177,15 @@ const settled = <T>(p: Promise<T>) =>
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error })
   );
+/** Resolves `finished` true once `p` settles: a check that it was still waiting on a lock. */
+function watched<T>(p: Promise<T>) {
+  const state = { finished: false };
+  const outcome = settled(p).then((r) => {
+    state.finished = true;
+    return r;
+  });
+  return { state, outcome };
+}
 
 beforeAll(async () => {
   tenant = new PrismaClient({ adapter: mysqlAdapter(process.env.DATABASE_URL ?? ""), omit: TENANT_CLIENT_OMIT }) as unknown as PrismaClient;
@@ -427,15 +448,6 @@ describe("task actions on real MySQL (Task 4)", () => {
   }
 
   const auditCount = (action: string, entityId: string) => tenant.auditLog.count({ where: { action, entityId } });
-  /** Resolves `finished` true once `p` settles: a check that it was still waiting on a lock. */
-  function watched<T>(p: Promise<T>) {
-    const state = { finished: false };
-    const outcome = settled(p).then((r) => {
-      state.finished = true;
-      return r;
-    });
-    return { state, outcome };
-  }
 
   it("two Done requests at once on real MySQL leave one DONE task and one audit row", async () => {
     const { runId, taskIds } = await makeRun(ids.joiner5, [{ assigneeId: ids.manager }, { assigneeId: ids.manager }]);
@@ -625,14 +637,6 @@ describe("the subject sync on real MySQL (Task 5)", () => {
   }
 
   const dueOf = async (taskId: string) => dayKey((await tenant.hrChecklistTask.findUniqueOrThrow({ where: { id: taskId }, select: { dueDate: true } })).dueDate);
-  function watched<T>(p: Promise<T>) {
-    const state = { finished: false };
-    const outcome = settled(p).then((r) => {
-      state.finished = true;
-      return r;
-    });
-    return { state, outcome };
-  }
 
   it("a user PATCH moving the join date while the assignee completes a task on real MySQL ends consistent with no deadlock: the task is DONE with its old date, and the open ones moved (Review Focus 3)", async () => {
     const oldAnchor = joinDay(3);
@@ -853,5 +857,129 @@ describe("the overdue digest on real MySQL (Task 6)", () => {
     sent.notices = [];
     expect(await run(() => digest.runHrChecklistDigest())).toMatchObject({ claimed: 0, assigneeNotices: 0, hrNotices: 0 });
     expect(sent.notices).toEqual([]);
+  });
+});
+
+describe("pre-joiner runs on real MySQL (plan 4b Task 4)", () => {
+  const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+  const plus = (d: Date, days: number) => new Date(d.getTime() + days * 86_400_000);
+  const preJoinerIds: string[] = [];
+
+  /** A pre-joiner written straight in (invented data; no personal email or phone needed here). */
+  async function addPreJoiner(plannedJoinDate: Date): Promise<string> {
+    const row = await tenant.hrPreJoiner.create({
+      data: { name: "Checklists Joiner Test", plannedJoinDate, managerId: ids.manager, createdById: ids.admin },
+      select: { id: true }
+    });
+    preJoinerIds.push(row.id);
+    return row.id;
+  }
+
+  afterAll(async () => {
+    const runRows = await tenant.hrChecklistRun.findMany({ where: { preJoinerId: { in: preJoinerIds } }, select: { id: true } });
+    const runIds = runRows.map((r) => r.id);
+    const taskRows = await tenant.hrChecklistTask.findMany({ where: { runId: { in: runIds } }, select: { id: true } });
+    await tenant.auditLog.deleteMany({ where: { entityId: { in: [...runIds, ...taskRows.map((t) => t.id), ...preJoinerIds] } } });
+    await tenant.hrChecklistTask.deleteMany({ where: { runId: { in: runIds } } });
+    await tenant.hrChecklistRun.deleteMany({ where: { id: { in: runIds } } });
+    await tenant.hrPreJoiner.deleteMany({ where: { id: { in: preJoinerIds } } });
+  });
+
+  it("two starts for the same pre-joiner at once leave one OPEN run; the loser gets 409 HR_CHECKLIST_RUN_EXISTS or HR_REQUEST_BUSY", async () => {
+    const asha = await addPreJoiner(joinDay(5));
+    // Deterministic: a start mid-flight (the pre-joiner share-locked first, the run inserted, not committed) while a second arrives.
+    const holder = holdTransaction(async (tx) =>
+      run(async () => {
+        await lockHrPreJoiner(tx, asha, "share");
+        return runs.startHrChecklistRunTx(tx, {
+          templateId: SEED_ID,
+          kind: "ONBOARDING",
+          subject: { kind: "preJoiner", id: asha },
+          anchorDate: dayKey(joinDay(5)),
+          actorId: ids.admin
+        });
+      })
+    );
+    await holder.held;
+    const second = settled(run(() => runs.startHrChecklistRun(hr(), { templateId: SEED_ID, preJoinerId: asha })));
+    await pause(300);
+    holder.release();
+    const first = await holder.done;
+    const outcome = await second;
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toMatchObject({ statusCode: 409, code: expect.stringMatching(/^(HR_CHECKLIST_RUN_EXISTS|HR_REQUEST_BUSY)$/) });
+    const open = await tenant.hrChecklistRun.findMany({ where: { preJoinerId: asha, status: "OPEN" }, select: { id: true, openKey: true, subjectUserId: true } });
+    expect(open).toEqual([{ id: first.runId, openKey: `ONBOARDING:prejoiner:${asha}`, subjectUserId: null }]);
+    expect(await tenant.hrChecklistTask.count({ where: { runId: first.runId } })).toBe(11);
+    // Her EMPLOYEE tasks wait in the HR queue; her MANAGER tasks went to her manager.
+    const owners = await tenant.hrChecklistTask.findMany({ where: { runId: first.runId }, select: { ownerRole: true, assigneeId: true } });
+    for (const t of owners) expect(t.assigneeId).toBe(t.ownerRole === "MANAGER" ? ids.manager : null);
+
+    // And truly at once, through the route-level service, for a second pre-joiner.
+    const ravi = await addPreJoiner(joinDay(6));
+    const results = await Promise.all([
+      settled(run(() => runs.startHrChecklistRun(hr(), { templateId: SEED_ID, preJoinerId: ravi }))),
+      settled(run(() => runs.startHrChecklistRun(hrAdmin(), { templateId: SEED_ID, preJoinerId: ravi })))
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    for (const r of results) if (!r.ok) expect(r.error).toMatchObject({ statusCode: 409, code: expect.stringMatching(/^(HR_CHECKLIST_RUN_EXISTS|HR_REQUEST_BUSY)$/) });
+    expect(await tenant.hrChecklistRun.count({ where: { preJoinerId: ravi } })).toBe(1);
+  });
+
+  it("a pre-joiner edit moving the planned date while HR completes one of her tasks on real MySQL ends consistent with no deadlock", async () => {
+    const oldAnchor = joinDay(4);
+    const newAnchor = joinDay(18);
+    const asha = await addPreJoiner(oldAnchor);
+    const started = await run(() => runs.startHrChecklistRun(hr(), { templateId: SEED_ID, preJoinerId: asha }));
+    const taskRows = await tenant.hrChecklistTask.findMany({ where: { runId: started.id }, orderBy: { sortOrder: "asc" }, select: { id: true, offsetDays: true, ownerRole: true } });
+    const welcome = taskRows[0];
+    // HR's Done mid-flight (completeHrChecklistTask's writes): the run FOR UPDATE, the task DONE and audited, not committed.
+    const holder = holdTransaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM \`HrChecklistRun\` WHERE id = ${started.id} FOR UPDATE`;
+      await tx.hrChecklistTask.update({ where: { id: welcome.id }, data: { status: "DONE", doneById: ids.hr, doneAt: new Date() }, select: { id: true } });
+      await tx.auditLog.create({ data: { actorId: ids.hr, action: "hr.checklist_task_done", entity: "HrChecklistTask", entityId: welcome.id, metadata: { runId: started.id, taskId: welcome.id } } });
+    });
+    await holder.held;
+    // The pre-joiner edit commits (the pre-joiner FOR UPDATE), then its post-commit sync waits for the Done on the run row.
+    const edit = watched(run(() => preJoinerService.updateHrPreJoiner(hr(), asha, { plannedJoinDate: dayKey(newAnchor) })));
+    await pause(300);
+    expect(edit.state.finished).toBe(false);
+    expect(dayKey((await tenant.hrPreJoiner.findUniqueOrThrow({ where: { id: asha }, select: { plannedJoinDate: true } })).plannedJoinDate)).toBe(dayKey(newAnchor));
+    holder.release();
+    await holder.done;
+    const outcome = await edit.outcome;
+    expect(outcome.ok).toBe(true);
+
+    const stored = await tenant.hrChecklistTask.findMany({
+      where: { runId: started.id },
+      orderBy: { sortOrder: "asc" },
+      select: { id: true, status: true, offsetDays: true, dueDate: true, requiresDocumentTypeId: true }
+    });
+    const done = stored.find((t) => t.id === welcome.id)!;
+    expect(done.status).toBe("DONE");
+    expect(dayKey(done.dueDate)).toBe(dayKey(plus(oldAnchor, done.offsetDays)));
+    for (const t of stored.filter((r) => r.status === "TODO")) expect(dayKey(t.dueDate)).toBe(dayKey(plus(newAnchor, t.offsetDays)));
+    const redated = await tenant.auditLog.findMany({ where: { action: "hr.checklist_redated", entityId: started.id }, select: { metadata: true, actorType: true, actorId: true } });
+    expect(redated).toEqual([{ metadata: { runId: started.id, tasks: 10 }, actorType: "SYSTEM", actorId: null }]);
+
+    // And many times over, truly at once: each side succeeds or is 409 HR_REQUEST_BUSY, never a deadlock or a 500.
+    // Tasks with no document requirement (a document task waits for its check, D9).
+    const open = stored.filter((t) => t.status === "TODO" && t.requiresDocumentTypeId === null).map((t) => t.id);
+    let last = newAnchor;
+    for (let i = 0; i < 5; i++) {
+      last = joinDay(20 + i);
+      const results = await Promise.all([
+        settled(run(() => preJoinerService.updateHrPreJoiner(hr(), asha, { plannedJoinDate: dayKey(last) }))),
+        settled(run(() => taskActions.completeHrChecklistTask(hrAdmin(), open[i], {})))
+      ]);
+      for (const r of results) if (!r.ok) expect(r.error).toMatchObject({ statusCode: 409, code: "HR_REQUEST_BUSY" });
+    }
+    // Quiet now: one more sync settles anything a busy round left, and the run agrees with the pre-joiner.
+    await run(() => sync.syncHrPreJoinerChecklist(asha));
+    const run2 = await tenant.hrChecklistRun.findUniqueOrThrow({ where: { id: started.id }, select: { anchorDate: true, status: true } });
+    expect(run2.status).toBe("OPEN");
+    expect(dayKey(run2.anchorDate)).toBe(dayKey(last));
+    const rows = await tenant.hrChecklistTask.findMany({ where: { runId: started.id }, select: { status: true, offsetDays: true, dueDate: true } });
+    for (const t of rows.filter((r) => r.status === "TODO")) expect(dayKey(t.dueDate)).toBe(dayKey(plus(last, t.offsetDays)));
   });
 });

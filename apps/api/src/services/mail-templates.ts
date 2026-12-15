@@ -1325,6 +1325,18 @@ export const templates = {
         paragraph(`<span style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
     ),
 
+  /** To a person whose account somebody else made for them (an HR conversion, HRMS plan 4b D7). `actionUrl` is
+   *  a single-use set-password link, or the sign-in page when the workspace signs in through SSO only. Fixed
+   *  copy: no role, no manager, no date, nothing HR typed. */
+  userInvite: (params: { name: string; workspaceName: string; actionUrl: string; actionLabel: string }) =>
+    shell(
+      { title: `Your ${params.workspaceName} account is ready`, preheader: "Your account is ready." },
+      heading(`Your ${params.workspaceName} account is ready`) +
+        paragraph(`Hi ${escape(params.name.split(" ")[0])}, your account is ready. ${escape(params.actionLabel)} to get started.`) +
+        paragraph(button(params.actionLabel, params.actionUrl)) +
+        paragraph(`<span style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
+    ),
+
   /** To the requester, when a workspace declined. `note` is the decider's own words, if they left any. */
   joinDeclined: (params: { name: string; workspaceName: string; note: string }) =>
     shell(

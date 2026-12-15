@@ -1,7 +1,7 @@
 /**
  * HRMS (People (HR)) routes, mounted at /api/hr. Phase 1a: the workspace settings and the status.
- * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Phases 3a, 3b and
- * 4a: documents, the policy library and checklists. Later phases add their routes here.
+ * Phase 1b: the approvals inbox. Phase 2: My HR profile and the People directory. Phases 3a, 3b,
+ * 4a and 4b: documents, the policy library, checklists and pre-joiners. Later phases add their routes here.
  *
  *   GET /status   - any signed-in user. The web gates the People nav from it, so it answers
  *                   booleans (HrmsStatusView); the document storage quota is zeroed, and
@@ -46,6 +46,11 @@
  *                   act), skip and edit owner or due date (hr:manage). Every action spends the task allowance.
  *   /profile/me/checklist-tasks - the caller's own open checklist tasks (signed in). Mounted BEFORE /profile.
  *   /people/:userId/checklists  - a person's checklists (hr:view). Mounted BEFORE /people.
+ *   /pre-joiners  - phase 4b, People > Onboarding (hr-pre-joiners.controller.ts): list, the seat headroom and one record
+ *                   (hr:view); create, edit, accept and withdraw (hr:manage, the checklist write allowance); convert to an
+ *                   EMPLOYEE account (hr:manage, its own allowance). The checklist start for a pre-joiner is POST /checklists.
+ *   /pre-joiners/:preJoinerId/documents - a pre-joiner's documents: list (hr:view), upload (hr:manage, upload allowance,
+ *                   multipart). Mounted BEFORE /pre-joiners.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -66,6 +71,7 @@ import {
   hrPersonChecklistsRouter
 } from "./hr-checklists.controller.js";
 import { hrDocumentsRouter, hrMyDocumentsRouter, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
+import { hrPreJoinerDocumentsRouter, hrPreJoinersRouter } from "./hr-pre-joiners.controller.js";
 import { hrMyPoliciesRouter, hrPersonPoliciesRouter, hrPoliciesRouter, hrPrivacyNoticeRouter } from "./hr-policy-library.controller.js";
 import { hrPeopleRouter, hrProfileRouter } from "./hr-profile.controller.js";
 
@@ -105,6 +111,9 @@ hrmsRouter.use("/privacy-notice", hrPrivacyNoticeRouter);
 hrmsRouter.use("/checklist-templates", hrChecklistTemplatesRouter);
 hrmsRouter.use("/checklists", hrChecklistsRouter);
 hrmsRouter.use("/checklist-tasks", hrChecklistTasksRouter);
+// The pre-joiner document router BEFORE /pre-joiners, which would otherwise answer it.
+hrmsRouter.use("/pre-joiners/:preJoinerId/documents", hrPreJoinerDocumentsRouter);
+hrmsRouter.use("/pre-joiners", hrPreJoinersRouter);
 // The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);

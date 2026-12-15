@@ -38,7 +38,23 @@
  * The subject's share lock comes before the new run row. That is safe: every 4a lock on a User row is a
  * share lock, and the one writer that takes a User row FOR UPDATE (the user PATCH) holds no checklist lock
  * (its subject sync runs after its commit, D8). A cancel takes the HrChecklistRun row FOR UPDATE first. No
- * path here takes a User row FOR UPDATE. Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY
+ * path here takes a User row FOR UPDATE.
+ *
+ * THE SECOND SUBJECT (plan 4b D10, D13). A run belongs to a user (subjectUserId) OR a pre-joiner (preJoinerId),
+ * never both (hrChecklistSubjectOf). HR starts a pre-joiner's joining checklist with POST /checklists
+ * { templateId, preJoinerId } (spec 3.6: "a button on the pre-joiner"):
+ *   - the pre-joiner must be OFFERED or ACCEPTED (409 HR_PRE_JOINER_CLOSED); the anchor is its plannedJoinDate,
+ *     with the same window (422 HR_CHECKLIST_ANCHOR_PAST); there is no own-run rule (the subject is not a user);
+ *   - the open key is "<kind>:prejoiner:<id>" (hrChecklistPreJoinerOpenKey): one open joining checklist per
+ *     pre-joiner, never colliding with a user's;
+ *   - assignees (4a D4 with no subject user): EMPLOYEE tasks go to the HR queue (null; HR does them on the
+ *     joiner's behalf), MANAGER tasks to the pre-joiner's manager when that is an active human, named owners
+ *     as in 4a.
+ * D13 lock order: the pre-joiner row comes FIRST. The route takes it LOCK IN SHARE MODE (lockHrPreJoiner, from
+ * the leaf hr-pre-joiners/pre-joiner-lock.ts) before startHrChecklistRunTx, which then takes the template row
+ * LOCK IN SHARE MODE and the actor's User row LOCK IN SHARE MODE, and re-reads the pre-joiner under the lock.
+ * Conversion (4b Task 6) holds the pre-joiner FOR UPDATE when it calls startHrChecklistRunTx. An edit,
+ * accept, withdraw or convert takes the pre-joiner FOR UPDATE first, so a start never runs half before one. Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY
  * (isHrLockContention), never a 500; so is a unique collision on anything but the open key.
  *
  * Every view a write returns is built inside its transaction, so nothing after the commit can fail the
@@ -65,7 +81,10 @@ import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.servic
 import type { HrActor } from "../hr-change/registry.js";
 import { canonicalHrActorId, visibleHrSubject } from "../hr-profile/profile.service.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
-import { hrChecklistKindSpec, hrChecklistOpenKey, type HrChecklistKindSpec } from "./checklist-kinds.js";
+import { hrPreJoinerClosed, hrPreJoinerHasChecklist, hrPreJoinerNotFound, lockHrPreJoiner } from "../hr-pre-joiners/pre-joiner-lock.js";
+import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
+import { hrChecklistSubjectOpenKey, type HrChecklistSubject } from "./checklist-keys.js";
+import { hrChecklistKindSpec, type HrChecklistKindSpec } from "./checklist-kinds.js";
 import { noticeHrChecklistAssigned } from "./checklist-notices.js";
 import {
   HR_CHECKLIST_ACTIVE_HUMAN_WHERE,
@@ -117,7 +136,10 @@ export const hrChecklistOwnRun = () => new AppError(403, "Someone else in HR mus
 export const hrChecklistRunExists = () => new AppError(409, "This person already has an open joining checklist.", { code: "HR_CHECKLIST_RUN_EXISTS" });
 export const hrChecklistRunClosed = () => new AppError(409, "This checklist is finished or cancelled.", { code: "HR_CHECKLIST_RUN_CLOSED" });
 export const hrChecklistBusy = () => new AppError(409, "Someone else is changing this checklist. Try again.", { code: "HR_REQUEST_BUSY" });
-const templateArchived = () => new AppError(409, "This template is archived. Restore it or choose another.", { code: "HR_CHECKLIST_TEMPLATE_ARCHIVED" });
+/** Exported for conversion's early template check (4b D8), so the code keeps one text. */
+export const hrChecklistTemplateArchived = () =>
+  new AppError(409, "This template is archived. Restore it or choose another.", { code: "HR_CHECKLIST_TEMPLATE_ARCHIVED" });
+const templateArchived = hrChecklistTemplateArchived;
 const kindUnavailable = () => new AppError(422, "This kind of checklist isn't available yet.", { code: "HR_CHECKLIST_KIND_UNAVAILABLE" });
 const noAnchor = () => new AppError(422, "Add this person's join date first.", { code: "HR_CHECKLIST_NO_ANCHOR" });
 const anchorPast = () => new AppError(422, "A joining checklist can start up to 30 days after the join date.", { code: "HR_CHECKLIST_ANCHOR_PAST" });
@@ -169,33 +191,86 @@ async function recheckedAnchor(
 ): Promise<string> {
   if (!isHrChecklistActiveHuman(subject)) throw subjectInactive();
   const anchor = await spec.currentAnchor(tx, { subjectUserId: subject.id });
+  return checkedAnchor(spec, anchor, today);
+}
+
+/** D6: an anchor, no more than the kind's window before today. */
+function checkedAnchor(spec: HrChecklistKindSpec, anchor: string | null, today: string): string {
   if (anchor === null) throw noAnchor();
   if (hrChecklistAnchorTooOld(anchor, today, spec.startWindowPastDays)) throw anchorPast();
   return anchor;
 }
 
+/** What a start needs about its subject, read under the subject's lock. */
+interface StartSubject {
+  /** The subject as the run stores it (the canonical id the database gave). */
+  subject: HrChecklistSubject;
+  /** The id an EMPLOYEE task resolves to and no other task may go to: the subject user, or null for a pre-joiner (4b D10). */
+  assigneeId: string | null;
+  managerId: string | null;
+  anchorDate: string;
+}
+
+type StartInput = {
+  templateId: string;
+  kind: SharedHrChecklistKind;
+  anchorDate: string;
+  actorId: string;
+  ip?: string;
+  recheck?: { today: string };
+} & ({ subject: HrChecklistSubject; subjectUserId?: undefined } | { subjectUserId: string; subject?: undefined });
+
+/** D11: the subject's and the actor's User rows LOCK IN SHARE MODE in one statement, ascending by id, then the subject read under it. */
+async function lockedUserSubject(tx: Prisma.TransactionClient, spec: HrChecklistKindSpec, subjectUserId: string, input: StartInput): Promise<StartSubject> {
+  // The subject and the actor together, ascending by id: auditTx's foreign key share-locks the actor's row later, and
+  // the user PATCH (lockProfileSubject) takes its rows FOR UPDATE in ascending id order, so the same order here
+  // closes the subject-then-actor cycle (a PATCH of the subject naming the actor as manager, or the reverse).
+  await tx.$queryRaw`SELECT id FROM \`User\` WHERE id IN (${subjectUserId}, ${input.actorId}) ORDER BY id LOCK IN SHARE MODE`;
+  const subject = await tx.user.findUnique({ where: { id: subjectUserId }, select: { id: true, managerId: true, status: true, deletedAt: true, isAgent: true } });
+  if (!subject) throw personNotFound();
+  const anchorDate = input.recheck ? await recheckedAnchor(tx, spec, subject, input.recheck.today) : input.anchorDate;
+  return { subject: { kind: "user", id: subject.id }, assigneeId: subject.id, managerId: subject.managerId ?? null, anchorDate };
+}
+
+/** 4b D13: the caller already holds the pre-joiner row (LOCK IN SHARE MODE for HR's start, FOR UPDATE for conversion). Then the
+ *  actor's User row LOCK IN SHARE MODE (auditTx's foreign key), and the pre-joiner re-read: `recheck` runs the start's checks again
+ *  (OFFERED or ACCEPTED, else 409 HR_PRE_JOINER_CLOSED; plannedJoinDate inside the window). Never the personal email or the phone. */
+async function lockedPreJoinerSubject(tx: Prisma.TransactionClient, spec: HrChecklistKindSpec, preJoinerId: string, input: StartInput): Promise<StartSubject> {
+  await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${input.actorId} LOCK IN SHARE MODE`;
+  const preJoiner = await tx.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { id: true, status: true, managerId: true } });
+  if (!preJoiner) throw hrPreJoinerNotFound();
+  let anchorDate = input.anchorDate;
+  if (input.recheck) {
+    if (!isHrPreJoinerActive(preJoiner.status)) throw hrPreJoinerClosed();
+    anchorDate = checkedAnchor(spec, await spec.currentAnchor(tx, { subjectUserId: null, preJoinerId: preJoiner.id }), input.recheck.today);
+  }
+  return { subject: { kind: "preJoiner", id: preJoiner.id }, assigneeId: null, managerId: preJoiner.managerId ?? null, anchorDate };
+}
+
 /**
  * No permission checks: for 4b conversion and 6 exit acceptance (D6). Inside the caller's transaction:
  * template LOCK IN SHARE MODE (archived -> 409 HR_CHECKLIST_TEMPLATE_ARCHIVED "This template is archived. Restore it or choose another."),
- * read tasks, read the subject (joinDate, managerId) and the owners' active state, insert the run (openKey from hrChecklistOpenKey, which
- * stores "sha256:<hex>" when "<kind>:user:<subjectId>" would overflow VARCHAR(191); P2002 -> 409 HR_CHECKLIST_RUN_EXISTS),
- * copy tasks (assigneeSource AUTO, dueDate = anchor + offsetDays), auditTx hr.checklist_started { runId, templateId, templateVersion }.
- * Returns the run id and the distinct assignee ids for the after-commit notice.
+ * read tasks, read the subject (a user's joinDate and managerId, or a pre-joiner's plannedJoinDate and managerId) and the owners' active
+ * state, insert the run (openKey from hrChecklistOpenKey or hrChecklistPreJoinerOpenKey, which store "sha256:<hex>" when the plain key
+ * would overflow VARCHAR(191); P2002 -> 409 HR_CHECKLIST_RUN_EXISTS), copy tasks (assigneeSource AUTO, dueDate = anchor + offsetDays),
+ * auditTx hr.checklist_started { runId, templateId, templateVersion }. Returns the run id and the distinct assignee ids for the
+ * after-commit notice.
+ *
+ * `subject` (4b D10) is a user or a pre-joiner; the 4a form `subjectUserId` is still accepted and means { kind: "user" }. A pre-joiner
+ * subject REQUIRES the caller to hold the pre-joiner row lock already (D13): it comes before the template's.
  *
  * A template that is missing, of another kind than `input.kind`, or of a kind that is not live is 404 HR_CHECKLIST_TEMPLATE_NOT_FOUND;
- * an unknown subject is 404 HR_PERSON_NOT_FOUND. The subject's row is read LOCK IN SHARE MODE right after the template's (D11), so
- * an uncommitted change to it is waited for. `ip` (optional) is the audit row's.
+ * an unknown user is 404 HR_PERSON_NOT_FOUND, an unknown pre-joiner 404 HR_PRE_JOINER_NOT_FOUND. A user subject's row is read LOCK IN
+ * SHARE MODE right after the template's (D11), so an uncommitted change to it is waited for. `ip` (optional) is the audit row's.
  *
  * `recheck` (HR's start passes it): the anchor is the kind's currentAnchor read under that lock, NOT input.anchorDate, and the
- * start's own checks are run again on it: the subject is an active human (422 HR_CHECKLIST_SUBJECT_INACTIVE), has an anchor
- * (422 HR_CHECKLIST_NO_ANCHOR) no more than the kind's window before `today` (422 HR_CHECKLIST_ANCHOR_PAST). Without it (4b's
- * conversion, 6's exit acceptance) the caller's anchorDate is used as given.
+ * start's own checks are run again on it: a user subject is an active human (422 HR_CHECKLIST_SUBJECT_INACTIVE), a pre-joiner is
+ * OFFERED or ACCEPTED (409 HR_PRE_JOINER_CLOSED), and the anchor exists (422 HR_CHECKLIST_NO_ANCHOR) no more than the kind's window
+ * before `today` (422 HR_CHECKLIST_ANCHOR_PAST). Without it (4b's conversion, 6's exit acceptance) the caller's anchorDate is used as given.
  */
-export async function startHrChecklistRunTx(
-  tx: Prisma.TransactionClient,
-  input: { templateId: string; kind: SharedHrChecklistKind; subjectUserId: string; anchorDate: string; actorId: string; ip?: string; recheck?: { today: string } }
-): Promise<{ runId: string; assigneeIds: string[] }> {
-  // D11: the template row FIRST, shared: an edit (FOR UPDATE) waits for this start, or this start waits for the edit.
+export async function startHrChecklistRunTx(tx: Prisma.TransactionClient, input: StartInput): Promise<{ runId: string; assigneeIds: string[] }> {
+  const wanted: HrChecklistSubject = input.subject ?? { kind: "user", id: input.subjectUserId };
+  // D11: the template row FIRST (after a pre-joiner's, D13), shared: an edit (FOR UPDATE) waits for this start, or this start waits for the edit.
   await tx.$queryRaw`SELECT id FROM \`HrChecklistTemplate\` WHERE id = ${input.templateId} LOCK IN SHARE MODE`;
   const template = await tx.hrChecklistTemplate.findUnique({
     where: { id: input.templateId },
@@ -205,18 +280,9 @@ export async function startHrChecklistRunTx(
   if (!template || !spec || template.kind !== input.kind) throw hrChecklistTemplateNotFound();
   if (template.archivedAt !== null) throw templateArchived();
   // D11: then the subject's row, shared, and everything about them read under it.
-  // The subject and the actor together, ascending by id: auditTx's foreign key share-locks the actor's row later, and
-  // the user PATCH (lockProfileSubject) takes its rows FOR UPDATE in ascending id order, so the same order here
-  // closes the subject-then-actor cycle (a PATCH of the subject naming the actor as manager, or the reverse).
-  await tx.$queryRaw`SELECT id FROM \`User\` WHERE id IN (${input.subjectUserId}, ${input.actorId}) ORDER BY id LOCK IN SHARE MODE`;
-  const subject = await tx.user.findUnique({
-    where: { id: input.subjectUserId },
-    select: { id: true, managerId: true, status: true, deletedAt: true, isAgent: true }
-  });
-  if (!subject) throw personNotFound();
-  const anchorDate = input.recheck ? await recheckedAnchor(tx, spec, subject, input.recheck.today) : input.anchorDate;
+  const facts = wanted.kind === "user" ? await lockedUserSubject(tx, spec, wanted.id, input) : await lockedPreJoinerSubject(tx, spec, wanted.id, input);
+  const { anchorDate, managerId } = facts;
   const tasks = await tx.hrChecklistTemplateTask.findMany({ where: { templateId: template.id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
-  const managerId = subject.managerId ?? null;
   const active = await activeHumans(tx, [managerId, ...tasks.map((t) => t.ownerUserId)]);
   const isActive = (id: string) => active.has(lower(id));
 
@@ -229,10 +295,11 @@ export async function startHrChecklistRunTx(
         templateVersion: template.version,
         templateName: template.name,
         kind: template.kind,
-        subjectUserId: subject.id,
+        subjectUserId: facts.subject.kind === "user" ? facts.subject.id : null,
+        preJoinerId: facts.subject.kind === "preJoiner" ? facts.subject.id : null,
         anchorDate: new Date(`${anchorDate}T00:00:00Z`),
         status: "OPEN",
-        openKey: hrChecklistOpenKey(input.kind, subject.id),
+        openKey: hrChecklistSubjectOpenKey(input.kind, facts.subject),
         startedById: input.actorId
       },
       select: { id: true }
@@ -245,7 +312,7 @@ export async function startHrChecklistRunTx(
   const rows = tasks.map((t, i) => {
     const resolved = resolveHrChecklistAssignee(
       { ownerRole: t.ownerRole as SharedHrChecklistOwnerRole, ownerUserId: t.ownerUserId },
-      { id: subject.id, managerId },
+      { id: facts.assigneeId, managerId },
       isActive
     );
     return {
@@ -255,7 +322,7 @@ export async function startHrChecklistRunTx(
       description: t.description,
       ownerRole: t.ownerRole,
       // The canonical spelling the database gave (the subject's own, or the active owner's).
-      assigneeId: resolved === null ? null : (active.get(lower(resolved)) ?? subject.id),
+      assigneeId: resolved === null ? null : (active.get(lower(resolved)) ?? facts.assigneeId),
       assigneeSource: "AUTO" as const,
       offsetDays: t.offsetDays,
       dueDate: new Date(`${hrChecklistDueDate(anchorDate, t.offsetDays)}T00:00:00Z`),
@@ -278,21 +345,83 @@ export async function startHrChecklistRunTx(
   return { runId, assigneeIds };
 }
 
-/** hr:manage (403 HR_CHECKLIST_FORBIDDEN "You can't change HR checklists."); hrChecklistStartSchema; template kind live and startableByHr;
- *  module on; subject via visibleHrSubject, an active human, not the actor (403 HR_CHECKLIST_OWN_RUN); anchor from the kind spec
- *  (null -> 422 HR_CHECKLIST_NO_ANCHOR; hrChecklistAnchorTooOld(anchor, today, startWindowPastDays) -> 422 HR_CHECKLIST_ANCHOR_PAST);
- *  hrSubjectTransaction-style READ COMMITTED tx around startHrChecklistRunTx; after commit runInBackground(noticeHrChecklistAssigned(ids)). */
-export async function startHrChecklistRun(actor: HrActor, body: unknown): Promise<HrChecklistRunView> {
-  if (!managesChecklists(actor)) throw hrChecklistForbidden();
-  // validate() discards its parse: parse here (strict, fixed messages).
-  const input = hrChecklistStartSchema.parse(body);
-  // A plain read for the early answers; the archived check is repeated under the template's share lock.
-  const template = await prisma.hrChecklistTemplate.findUnique({ where: { id: input.templateId }, select: { id: true, kind: true, archivedAt: true } });
+/** The template a start names, read plainly for the early answers (the archived check is repeated under its share lock):
+ *  missing or not live -> 404, not startable by HR -> 422 HR_CHECKLIST_KIND_UNAVAILABLE, archived -> 409; then the kind's module on. */
+async function startableTemplate(templateId: string): Promise<{ template: { id: string }; spec: HrChecklistKindSpec; moduleOn: boolean }> {
+  const template = await prisma.hrChecklistTemplate.findUnique({ where: { id: templateId }, select: { id: true, kind: true, archivedAt: true } });
   const spec = template ? hrChecklistKindSpec(template.kind) : null;
   if (!template || !spec) throw hrChecklistTemplateNotFound();
   if (!spec.startableByHr) throw kindUnavailable();
   if (template.archivedAt !== null) throw templateArchived();
   const status = await assertHrmsModuleEnabled(spec.module);
+  return { template, spec, moduleOn: status.enabled[spec.module] };
+}
+
+/** The start's transaction, its view built inside it, and the assigned notice after the commit (D10). `lockFirst` takes the
+ *  pre-joiner's lock before the template's (4b D13); a user's start takes none. */
+async function startAndView(
+  actor: HrActor,
+  spec: HrChecklistKindSpec,
+  moduleOn: boolean,
+  today: string,
+  input: StartInput,
+  lockFirst?: (tx: Prisma.TransactionClient) => Promise<unknown>
+): Promise<HrChecklistRunView> {
+  const started = await hrChecklistTransaction(async (tx) => {
+    await lockFirst?.(tx);
+    const { runId, assigneeIds } = await startHrChecklistRunTx(tx, input);
+    return { assigneeIds, view: await hrChecklistRunViewOf(tx, actor, runId, moduleOn, today) };
+  });
+  // D10: after the commit, never awaited; a lost notice never fails the start.
+  runInBackground(noticeHrChecklistAssigned(spec.kind, started.assigneeIds), "hr-checklist-notice");
+  return started.view;
+}
+
+/** 4b D10: HR starts a pre-joiner's checklist, ONBOARDING only (any other kind: 422 HR_CHECKLIST_KIND_UNAVAILABLE). The pre-joiner exists (404 HR_PRE_JOINER_NOT_FOUND), is OFFERED or ACCEPTED (409
+ *  HR_PRE_JOINER_CLOSED), and its plannedJoinDate is inside the window (422 HR_CHECKLIST_ANCHOR_PAST), on a plain read; then the
+ *  transaction takes the pre-joiner LOCK IN SHARE MODE FIRST (D13) and startHrChecklistRunTx checks it all again under that lock.
+ *  Under the same lock, a DONE joining run is 422 HR_PRE_JOINER_HAS_CHECKLIST (never two per person, D8: conversion re-owns it);
+ *  an OPEN one is the open key's 409 HR_CHECKLIST_RUN_EXISTS. */
+async function startForPreJoiner(actor: HrActor, templateId: string, preJoinerId: string): Promise<HrChecklistRunView> {
+  const { template, spec, moduleOn } = await startableTemplate(templateId);
+  // A pre-joiner has only a joining checklist (spec 3.6): any other kind is not available for one.
+  if (spec.kind !== "ONBOARDING") throw kindUnavailable();
+  // hr:view is part of managesChecklists; without it a pre-joiner is not there for this caller (D4).
+  if (!holds(actor, permissions.HR_VIEW) || !validId(preJoinerId)) throw hrPreJoinerNotFound();
+  const found = await prisma.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { id: true, status: true } });
+  if (!found) throw hrPreJoinerNotFound();
+  if (!isHrPreJoinerActive(found.status)) throw hrPreJoinerClosed();
+  const today = hrChecklistToday();
+  const anchor = checkedAnchor(spec, await spec.currentAnchor(prisma, { subjectUserId: null, preJoinerId: found.id }), today);
+  const actorId = await canonicalWriterId(actor);
+  return startAndView(
+    actor,
+    spec,
+    moduleOn,
+    today,
+    { templateId: template.id, kind: spec.kind, subject: { kind: "preJoiner", id: found.id }, anchorDate: anchor, actorId, ip: actor.ip, recheck: { today } },
+    async (tx) => {
+      await lockHrPreJoiner(tx, found.id, "share");
+      // Never two per person (D8): a DONE joining run waits to move at conversion, so no second one starts. Read under the
+      // pre-joiner's lock, the one conversion takes FOR UPDATE, so a start and a conversion never both see "no run".
+      const done = await tx.hrChecklistRun.findFirst({ where: { preJoinerId: found.id, kind: "ONBOARDING", status: "DONE" }, select: { id: true } });
+      if (done) throw hrPreJoinerHasChecklist();
+    }
+  );
+}
+
+/** hr:manage (403 HR_CHECKLIST_FORBIDDEN "You can't change HR checklists."); hrChecklistStartSchema (exactly one of subjectUserId and
+ *  preJoinerId, 4b D10); template kind live and startableByHr; module on.
+ *  A user subject: via visibleHrSubject, an active human, not the actor (403 HR_CHECKLIST_OWN_RUN); anchor from the kind spec
+ *  (null -> 422 HR_CHECKLIST_NO_ANCHOR; hrChecklistAnchorTooOld(anchor, today, startWindowPastDays) -> 422 HR_CHECKLIST_ANCHOR_PAST).
+ *  A pre-joiner subject: startForPreJoiner above.
+ *  hrSubjectTransaction-style READ COMMITTED tx around startHrChecklistRunTx; after commit runInBackground(noticeHrChecklistAssigned(ids)). */
+export async function startHrChecklistRun(actor: HrActor, body: unknown): Promise<HrChecklistRunView> {
+  if (!managesChecklists(actor)) throw hrChecklistForbidden();
+  // validate() discards its parse: parse here (strict, fixed messages).
+  const input = hrChecklistStartSchema.parse(body);
+  if (input.preJoinerId !== undefined) return startForPreJoiner(actor, input.templateId, input.preJoinerId);
+  const { template, spec, moduleOn } = await startableTemplate(input.templateId);
 
   const { subject, owner } = await visibleHrSubject(actor, input.subjectUserId);
   if (owner) throw hrChecklistOwnRun();
@@ -301,26 +430,17 @@ export async function startHrChecklistRun(actor: HrActor, body: unknown): Promis
   if (!subjectRow || !isHrChecklistActiveHuman(subjectRow)) throw subjectInactive();
   const actorId = await canonicalHrActorId(actor, subject, owner);
 
-  const anchor = await spec.currentAnchor(prisma, { subjectUserId: subject.id });
-  if (anchor === null) throw noAnchor();
   const today = hrChecklistToday();
-  if (hrChecklistAnchorTooOld(anchor, today, spec.startWindowPastDays)) throw anchorPast();
-
-  const started = await hrChecklistTransaction(async (tx) => {
-    const { runId, assigneeIds } = await startHrChecklistRunTx(tx, {
-      templateId: template.id,
-      kind: spec.kind,
-      subjectUserId: subject.id,
-      anchorDate: anchor,
-      actorId,
-      ip: actor.ip,
-      recheck: { today }
-    });
-    return { assigneeIds, view: await hrChecklistRunViewOf(tx, actor, runId, status.enabled[spec.module], today) };
+  const anchor = checkedAnchor(spec, await spec.currentAnchor(prisma, { subjectUserId: subject.id }), today);
+  return startAndView(actor, spec, moduleOn, today, {
+    templateId: template.id,
+    kind: spec.kind,
+    subjectUserId: subject.id,
+    anchorDate: anchor,
+    actorId,
+    ip: actor.ip,
+    recheck: { today }
   });
-  // D10: after the commit, never awaited; a lost notice never fails the start.
-  runInBackground(noticeHrChecklistAssigned(spec.kind, started.assigneeIds), "hr-checklist-notice");
-  return started.view;
 }
 
 /* ------------------------------------------------------------------ *

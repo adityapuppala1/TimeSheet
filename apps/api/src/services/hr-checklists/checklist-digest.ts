@@ -17,8 +17,9 @@
  *     reconcile pages them), and each page's candidates are read (ordered dueDate, id) and claimed before the next
  *     page; the digest stops once SWEEP_TAKE candidates were read per org (the rest are reached on a later day). A
  *     run whose subject is not an active human is skipped whole unless its kind says remindWhenSubjectInactive
- *     (ONBOARDING: a deactivated joiner's tasks are nobody's work). Runs are read first, so DONE and CANCELLED
- *     runs' leftover open tasks never use up the cap.
+ *     (ONBOARDING: a deactivated joiner's tasks are nobody's work). A pre-joiner's run (plan 4b D10) counts
+ *     while the pre-joiner is OFFERED or ACCEPTED (one batched read); a WITHDRAWN one's tasks are nobody's
+ *     work. Runs are read first, so DONE and CANCELLED runs' leftover open tasks never use up the cap.
  *   - THE CLAIM (D10): each candidate that hrChecklistReminderDue says is due is claimed by ONE conditional
  *     updateMany: its id AND still TODO/BLOCKED AND still due before today AND (lastRemindedOn IS NULL OR
  *     <= today - 7), SET lastRemindedOn = today. Only a count-1 claim is notified, so two digests at once
@@ -51,6 +52,7 @@ import { errorCodeOf } from "../../utils/error-code.js";
 import { forEachInOrder } from "../../utils/in-order.js";
 import { todayKeyFor } from "../attendance-day-status.js";
 import { sameUserId } from "../hr-change/eligibility.js";
+import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
 import { loadHrDigestRecipients } from "../hr-recipients.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
 import { templates } from "../mail-templates.js";
@@ -112,12 +114,20 @@ function remindableWhere(today: string): Prisma.HrChecklistTaskWhereInput {
 
 type RemindableRun = { id: string; subjectUserId: string | null };
 
+/** The lower-cased ids of the pre-joiners among `ids` who are OFFERED or ACCEPTED (4b D10): one read, none when `ids` is empty. */
+async function activePreJoinerIds(ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await prisma.hrPreJoiner.findMany({ where: { id: { in: [...ids] } }, select: { id: true, status: true } });
+  return new Set(rows.filter((p) => isHrPreJoinerActive(p.status)).map((p) => lower(p.id)));
+}
+
 /** One page of the OPEN runs of the enabled kinds after the id cursor (null: from the start), RUN_PAGE at a time in id order, and
- *  of those the runs whose tasks may be reminded: the subject is an active human, or the kind says remindWhenSubjectInactive. */
+ *  of those the runs whose tasks may be reminded: the subject is an active human (or, 4b, an OFFERED or ACCEPTED pre-joiner), or the
+ *  kind says remindWhenSubjectInactive. */
 async function remindableRunsAfter(specs: readonly HrChecklistKindSpec[], cursor: string | null): Promise<{ lastId: string | null; full: boolean; runs: RemindableRun[] }> {
   const rows = await prisma.hrChecklistRun.findMany({
     where: { status: "OPEN", kind: { in: specs.map((s) => s.kind) }, ...(cursor === null ? {} : { id: { gt: cursor } }) },
-    select: { id: true, kind: true, subjectUserId: true },
+    select: { id: true, kind: true, subjectUserId: true, preJoinerId: true },
     orderBy: { id: "asc" },
     take: RUN_PAGE
   });
@@ -126,11 +136,20 @@ async function remindableRunsAfter(specs: readonly HrChecklistKindSpec[], cursor
   const active =
     subjectIds.length === 0 ? [] : await prisma.user.findMany({ where: { id: { in: subjectIds }, ...HR_CHECKLIST_ACTIVE_HUMAN_WHERE }, select: { id: true } });
   const activeIds = new Set(active.map((u) => lower(u.id)));
+  const preJoinerOf = (r: { subjectUserId: string | null; preJoinerId: string | null }) => (r.subjectUserId === null ? r.preJoinerId : null);
+  const activePreJoiners = await activePreJoinerIds([
+    ...new Set(rows.flatMap((r) => { const id = preJoinerOf(r); return id !== null && !remindsAnyway(r.kind) ? [id] : []; }))
+  ]);
+  const subjectActive = (r: { subjectUserId: string | null; preJoinerId: string | null }) => {
+    const preJoinerId = preJoinerOf(r);
+    if (preJoinerId !== null) return activePreJoiners.has(lower(preJoinerId));
+    return r.subjectUserId !== null && activeIds.has(lower(r.subjectUserId));
+  };
   return {
     lastId: rows.at(-1)?.id ?? null,
     full: rows.length === RUN_PAGE,
     runs: rows
-      .filter((r) => remindsAnyway(r.kind) || (r.subjectUserId !== null && activeIds.has(lower(r.subjectUserId))))
+      .filter((r) => remindsAnyway(r.kind) || subjectActive(r))
       .map((r) => ({ id: r.id, subjectUserId: r.subjectUserId }))
   };
 }

@@ -9,7 +9,7 @@
  */
 import { Router } from "express";
 import { adminCelebrationFields, joinDateSchema } from "../services/celebrations.service.js";
-import { checkUserCsvRow, cleanProfileFields, duplicateInFile, mapUserCsvRecord, profileData, userCsvCells, userCsvHeader, type UserCsvRow } from "../services/user-csv.service.js";
+import { checkUserCsvRow, duplicateInFile, mapUserCsvRecord, profileData, userCsvCells, userCsvHeader, type UserCsvRow } from "../services/user-csv.service.js";
 import { todayKeyFor } from "../services/attendance-day-status.js";
 import { serverTimezone } from "../config/env.js";
 import { z } from "zod";
@@ -40,6 +40,15 @@ import { hrSubjectTransaction, lockProfileSubject } from "../services/hr-profile
 import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
 import { syncHrChecklistSubjectSafely } from "../services/hr-checklists/checklist-sync.js";
 import {
+  ANY_ROLE,
+  checkedProfileFields,
+  createUser,
+  employeeCodeClash,
+  replaceHeldRoles,
+  sendWelcomeEmail,
+  type CreateUserInput
+} from "../services/user-create.service.js";
+import {
   actOnRefusal,
   assertMayActOn,
   assertMayGrant,
@@ -60,34 +69,6 @@ userRouter.use(requireAuth, requirePermission(permissions.USERS_MANAGE));
 /** A real ceiling rather than a page size: past this the answer is a filtered export, not a bigger
  *  file. The response says whether it truncated, in a header a script can read. */
 const USER_EXPORT_ROW_CAP = 10_000;
-
-async function sendWelcomeEmail(user: { id: string; name: string; email: string }) {
-  const result = await dispatchTransactional({
-    to: user.email,
-    templateKey: "welcome",
-    vars: { name: user.name, appUrl: tenantBaseUrl() },
-    fallback: { subject: "Welcome to TimeSphere", html: templates.welcome(user.name) }
-  });
-  if (result.ok) {
-    console.info(`[user.welcome] sent to ${user.email} (emailLogId=${result.emailLogId})`);
-  } else {
-    console.warn(`[user.welcome] NOT sent to ${user.email}: ${result.errorMessage}`);
-  }
-  return result;
-}
-
-/**
- * Writes a user's held-role set to exactly `roleNames` — a full replace, not an incremental add.
- * Deliberately not additive: the plain single-`role` field (available to ADMIN too) means "this
- * account now has exactly one role", matching its exact pre-multi-role behavior; only the
- * SUPER_ADMIN-only `roles` array can produce more than one held role. Run after the `roleId`
- * write; pass the caller's transaction as `db` so one transaction covers both (PATCH does).
- */
-async function replaceHeldRoles(userId: string, roleNames: RoleName[], db: Prisma.TransactionClient = prisma) {
-  const roleRows = await db.role.findMany({ where: { name: { in: roleNames } }, select: { id: true } });
-  await db.userRole.deleteMany({ where: { userId } });
-  await db.userRole.createMany({ data: roleRows.map((r) => ({ userId, roleId: r.id })) });
-}
 
 /** As long as a join-request approval's set-password link (join-request.service.ts#SET_PASSWORD_TTL_MS). */
 const HR_GRANT_LINK_TTL_MS = 72 * 60 * 60 * 1000;
@@ -635,6 +616,30 @@ userRouter.post("/:id/force-logout", async (req, res) => {
   res.json({ revokedSessions: result.count });
 });
 
+/**
+ * The keys POST /users takes, copied only when present. validate() discards its parse, so the raw body still carries
+ * any extra key a caller sent: the C6 fields (joinDate, siteId, employmentType) must not ride in through this route,
+ * and an absent profile field must stay absent (checkedProfileFields reads `key in body`).
+ */
+const CREATE_USER_KEYS = [
+  "name",
+  "email",
+  "role",
+  "roles",
+  "password",
+  "managerId",
+  "designation",
+  "department",
+  "employeeCode",
+  "phoneNumber",
+  "faceVerificationRequired",
+  "githubUsername"
+] as const satisfies ReadonlyArray<keyof CreateUserInput>;
+
+function createUserInputFrom(body: Record<string, unknown>): CreateUserInput {
+  return Object.fromEntries(CREATE_USER_KEYS.filter((key) => key in body).map((key) => [key, body[key]])) as unknown as CreateUserInput;
+}
+
 userRouter.post(
   "/",
   validate(
@@ -668,103 +673,17 @@ userRouter.post(
     })
   ),
   async (req, res) => {
-    const actorIsSuperAdmin = req.user!.role === "SUPER_ADMIN";
-    if (req.body.roles && !actorIsSuperAdmin) {
-      throw new AppError(403, "Only a super admin can grant more than one role.");
-    }
-    if (req.body.roles && !req.body.roles.includes(req.body.role)) {
-      throw new AppError(422, "The active role must be one of the granted roles.");
-    }
-    // `roles` is already super-admin-only above; the plain `role` field was not, so an ADMIN could
-    // create a SUPER_ADMIN — a superior it then had the password of. Every role in `roles` is checked
-    // too: HR and HR_ADMIN have their own grantors and need the plan's HRMS core.
-    await assertMayGrant(req.user!, [req.body.role, ...(req.body.roles ?? [])], { id: null });
-    // An admin-TYPED password meets the same policy a person's own does. It is temporary (the
-    // account must change it at first sign-in), but that gate lets whoever signs in FIRST choose the
-    // real one — so a guessable temporary password is an open door until its owner uses it.
-    if (req.body.password) assertPasswordPolicy(req.body.password, { email: req.body.email });
-    // Plan-tier seat enforcement — re-checked on every creation (not cached) so a platform
-    // admin lowering a tier's seat limit, or an org outgrowing its plan, takes effect
-    // immediately rather than after some reconciliation job. Counts the same population
-    // platform-admin-analytics.service.ts reports as "seats" (ACTIVE, not soft-deleted), so
-    // the number an org sees in the console and the number enforced here always agree.
-    await assertSeatAvailable(
-      1,
-      ({ limit }) => `Seat limit reached (${limit} seats on the current plan). Contact your platform administrator to add more seats.`
-    );
-
-    // Explicit duplicate check instead of letting the unique index throw: a P2002 here used to
-    // surface as an unhandled 500, and the soft-delete case is genuinely non-obvious to the
-    // admin — the colliding account is invisible in every list.
-    const existing = await prisma.user.findUnique({ where: { email: req.body.email }, select: { deletedAt: true } });
-    if (existing) {
-      throw new AppError(
-        409,
-        existing.deletedAt
-          ? "This email belongs to a deleted account (kept for audit history), so it can't be reused."
-          : "A user with this email already exists."
-      );
-    }
-
-    const role = await prisma.role.findUniqueOrThrow({ where: { name: req.body.role } });
-    // Exists, not deleted, and ACTIVE — the same rule PATCH and the CSV import apply.
-    if (req.body.managerId) await assertValidManager(null, req.body.managerId);
-    const profileFields = await checkedProfileFields(req.body, null);
-    // Returned ONCE in the response below and stored nowhere in plaintext, exactly as
-    // /:id/reset-password does it. Null when the admin supplied their own — they already know it.
-    const generatedPassword = req.body.password ? null : generateTempPassword();
-    const user = await prisma.user.create({
-      data: {
-        name: req.body.name,
-        email: req.body.email,
-        roleId: role.id,
-        status: "ACTIVE",
-        passwordHash: await hashPassword(req.body.password ?? generatedPassword!),
-        // The admin knows this password; the person it belongs to should not keep it. Prompts
-        // (never forces) a change at first sign-in.
-        mustChangePassword: true,
-        managerId: req.body.managerId ?? undefined,
-        designation: req.body.designation ?? undefined,
-        faceVerificationRequired: req.body.faceVerificationRequired ?? undefined,
-        githubUsername: req.body.githubUsername ?? undefined,
-        ...profileFields,
-        notificationPreference: { create: {} }
-      }
-    }).catch((e: unknown) => {
-      throw employeeCodeClash(e, profileFields.employeeCode);
+    // Every check (the `roles` shape, grants, password policy, seats, email clash, manager, profile fields), the write
+    // and the welcome mail live in services/user-create.service.ts (spec C6; HRMS plan 4b D6), shared with HR's
+    // conversion. An admin may create any role its grant rules allow: ANY_ROLE says so explicitly.
+    const { user, generatedPassword, welcomeEmail } = await createUser(req.user!, createUserInputFrom(req.body), {
+      allowedRoles: ANY_ROLE,
+      credential: "temporary-password",
+      seatMessage: ({ limit }) => `Seat limit reached (${limit} seats on the current plan). Contact your platform administrator to add more seats.`
     });
-    await replaceHeldRoles(user.id, req.body.roles ?? [req.body.role as RoleName]);
-    await audit(req.user!.id, "user.created", "User", user.id);
-    // The billed seat count follows the real one (services/seats.service.ts — never throws).
-    await syncSeatsAfterChange();
-    // In the "find my workspace" index from today, not from their first sign-in — by which point
-    // they no longer need to find it. Best-effort; never fails the create.
-    await rememberWorkspaceMembership(requireTenantContext().orgId, user.email);
-
-    const welcomeResult = await sendWelcomeEmail(user);
-    await audit(
-      req.user!.id,
-      welcomeResult.ok ? "user.welcome_sent" : "user.welcome_failed",
-      "User",
-      user.id,
-      welcomeResult.errorMessage ? { error: welcomeResult.errorMessage } : undefined
-    );
-
-    // Secrets stripped (utils/user-secrets.ts), as on every route here. Prisma's create returns all
-    // scalars, so spreading the record put the new account's bcrypt hash in the admin's browser and
-    // in whatever proxy logs sit between — a leak with no purpose, since the admin either chose the
-    // password or gets it back below in plaintext.
-    const created = withoutUserSecrets(user);
-    res.status(201).json({
-      ...created,
-      generatedPassword,
-      welcomeEmail: {
-        sent: welcomeResult.ok,
-        status: welcomeResult.status,
-        errorMessage: welcomeResult.errorMessage ?? null,
-        emailLogId: welcomeResult.emailLogId ?? null
-      }
-    });
+    // Secrets stripped here as on every route in this file (createUser strips them too; the route does not rely on
+    // it). `generatedPassword` is returned ONCE and stored nowhere in plaintext (null when the admin typed their own).
+    res.status(201).json({ ...withoutUserSecrets(user), generatedPassword, welcomeEmail });
   }
 );
 
@@ -1139,30 +1058,6 @@ type PatchData = {
   /** Never from the body: a random, never-shown password replaces a known one on a new HR grant. */
   passwordHash?: string;
 };
-
-/**
- * Department, employee ID and phone from a create or PATCH body, by the CSV's own rules
- * (user-csv.service.ts#cleanProfileFields): 422 with the CSV's message when a value is bad, 409 when
- * the employee ID already belongs to someone else (the column is unique, as the import enforces).
- * Only fields present in the body come back; an empty value clears.
- */
-async function checkedProfileFields(body: Record<string, unknown>, targetId: string | null) {
-  const { data, errors } = cleanProfileFields(body);
-  if (errors.length) throw new AppError(422, errors.join(" "));
-  if (data.employeeCode) {
-    const holder = await prisma.user.findFirst({
-      where: { employeeCode: data.employeeCode, ...(targetId ? { id: { not: targetId } } : {}) },
-      select: { id: true }
-    });
-    if (holder) throw new AppError(409, `Employee ID "${data.employeeCode}" is already used by someone else.`);
-  }
-  return data;
-}
-
-/** A race past checkedProfileFields' lookup still lands on the unique index: same 409, not a 500. */
-function employeeCodeClash(e: unknown, code: string | null | undefined): unknown {
-  return isUniqueViolation(e) && code ? new AppError(409, `Employee ID "${code}" is already used by someone else.`) : e;
-}
 
 /** The fields a PATCH copies across as they are — everything but role and manager, which are checked. */
 function plainPatchFields(body: Record<string, unknown>): PatchData {

@@ -77,7 +77,9 @@ vi.mock("../../src/services/hr-documents/document.service.js", () => ({
   downloadHrDocument: vi.fn(),
   verifyHrDocument: vi.fn(),
   rejectHrDocument: vi.fn(),
-  deleteHrDocument: vi.fn()
+  deleteHrDocument: vi.fn(),
+  listHrPreJoinerDocuments: vi.fn(async () => []),
+  uploadHrPreJoinerDocument: vi.fn()
 }));
 vi.mock("../../src/services/hr-documents/document-type.service.js", () => ({
   listHrDocumentTypes: () => listHrDocumentTypes(),
@@ -154,6 +156,21 @@ vi.mock("../../src/services/hr-checklists/task.service.js", () => ({
   editHrChecklistTask: vi.fn()
 }));
 vi.mock("../../src/services/hr-documents/document-expiry.js", () => ({ listExpiringHrDocuments: vi.fn() }));
+// Plan 4b Task 7: the pre-joiner routers.
+const listHrPreJoiners = vi.fn(async () => ({ items: [{ id: "pre-joiner" }], nextCursor: null }));
+const getHrPreJoiner = vi.fn(async (_a: unknown, id: string) => ({ id }));
+vi.mock("../../src/services/hr-pre-joiners/pre-joiner-views.js", () => ({
+  listHrPreJoiners: () => listHrPreJoiners(),
+  getHrPreJoiner: (a: unknown, id: string) => getHrPreJoiner(a, id),
+  getHrSeatHeadroom: vi.fn(async () => ({ limit: 1, used: 0, free: 1, acceptedWaiting: 0 }))
+}));
+vi.mock("../../src/services/hr-pre-joiners/pre-joiner.service.js", () => ({
+  createHrPreJoiner: vi.fn(),
+  updateHrPreJoiner: vi.fn(),
+  acceptHrPreJoiner: vi.fn(),
+  withdrawHrPreJoiner: vi.fn()
+}));
+vi.mock("../../src/services/hr-pre-joiners/pre-joiner-convert.js", () => ({ convertHrPreJoiner: vi.fn() }));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
@@ -432,6 +449,45 @@ describe("/api/hr", () => {
     expect(listHrChecklistTemplates).toHaveBeenCalledTimes(1);
     expect(listHrChecklistRuns).toHaveBeenCalledTimes(1);
     expect(listPersonHrChecklists).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts /pre-joiners, and /people/:userId and /checklists still answer", async () => {
+    const person = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+    const preJoiner = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    getHrProfileView.mockClear();
+    listHrPreJoiners.mockClear();
+    getHrPreJoiner.mockClear();
+    as("HR", HR);
+    const list = await request(app()).get("/api/hr/pre-joiners");
+    expect(list.status).toBe(200);
+    expect(list.body).toEqual({ items: [{ id: "pre-joiner" }], nextCursor: null });
+    expect(list.headers["cache-control"]).toBe("no-store");
+    const seats = await request(app()).get("/api/hr/pre-joiners/seats");
+    expect(seats.status).toBe(200);
+    expect(seats.body).toEqual({ limit: 1, used: 0, free: 1, acceptedWaiting: 0 });
+    const one = await request(app()).get(`/api/hr/pre-joiners/${preJoiner}`);
+    expect(one.status).toBe(200);
+    expect(one.body).toEqual({ id: preJoiner });
+    const docs = await request(app()).get(`/api/hr/pre-joiners/${preJoiner}/documents`);
+    expect(docs.status).toBe(200);
+    expect(getHrPreJoiner).toHaveBeenCalledTimes(1);
+
+    // The neighbours keep their behaviour.
+    const profile = await request(app()).get(`/api/hr/people/${person}/profile`);
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ userId: person, via: "hr" });
+    const runs = await request(app()).get("/api/hr/checklists");
+    expect(runs.status).toBe(200);
+    expect(runs.body).toEqual({ items: [{ id: "run" }], nextCursor: null });
+    const theirs = await request(app()).get(`/api/hr/people/${person}/checklists`);
+    expect(theirs.status).toBe(200);
+
+    // An ADMIN (no hr:*) reaches no pre-joiner route.
+    as("ADMIN", ADMIN);
+    for (const path of ["/api/hr/pre-joiners", "/api/hr/pre-joiners/seats", `/api/hr/pre-joiners/${preJoiner}`, `/api/hr/pre-joiners/${preJoiner}/documents`]) {
+      expect((await request(app()).get(path)).status, path).toBe(403);
+    }
+    expect(listHrPreJoiners).toHaveBeenCalledTimes(1);
   });
 
   it("a control-plane failure on /status is an error, never a default 'entitled'", async () => {

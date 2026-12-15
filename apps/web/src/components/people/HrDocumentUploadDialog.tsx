@@ -7,8 +7,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import type { HrDocumentTypeView } from "@timesheet/shared";
 import { HR_DOCUMENT_ACCEPT, HR_DOCUMENT_MASK_CHECK_LABEL, documentErrorMessage, uploadFieldsProblem, uploadFileProblem } from "../../lib/hr-documents";
+import { preJoinerServerMessage } from "../../lib/hr-pre-joiners";
 import { runInBackground } from "../../lib/run-in-background";
-import { hrDocumentsApi } from "../../services/hr-api";
+import { hrDocumentsApi, hrPreJoinersApi } from "../../services/hr-api";
+import type { HrDocumentOwner } from "./HrDocumentsTab";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -18,7 +20,7 @@ import { toast } from "../ui/toaster";
 
 export interface HrDocumentUploadDialogProps {
   open: boolean;
-  userId: "me" | string;
+  owner: HrDocumentOwner;
   mode: "self" | "hr";
   /** Already filtered to the types this viewer may upload. */
   types: HrDocumentTypeView[];
@@ -28,7 +30,7 @@ export interface HrDocumentUploadDialogProps {
 
 const selectClass = "focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm";
 
-export function HrDocumentUploadDialog({ open, userId, mode, types, onClose, onCloseFocus }: Readonly<HrDocumentUploadDialogProps>) {
+export function HrDocumentUploadDialog({ open, owner, mode, types, onClose, onCloseFocus }: Readonly<HrDocumentUploadDialogProps>) {
   const qc = useQueryClient();
   const [typeId, setTypeId] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -69,16 +71,22 @@ export function HrDocumentUploadDialog({ open, userId, mode, types, onClose, onC
     inFlight.current = true;
     setSending(true);
     try {
-      await hrDocumentsApi.upload(userId, file, {
+      const fields = {
         typeId: type.id,
         ...(type.hasExpiry ? { expiresOn } : {}),
         ...(type.maskedCopyOnly ? { maskedCopyConfirmed: true } : {})
-      });
+      };
+      if (owner.kind === "preJoiner") await hrPreJoinersApi.upload(owner.preJoinerId, file, fields);
+      else await hrDocumentsApi.upload(owner.userId, file, fields);
       toast.success(mode === "self" && type.requiresVerification ? "Uploaded. HR will check it." : "Uploaded.");
       await qc.invalidateQueries({ queryKey: ["hr", "documents"] });
+      if (owner.kind === "preJoiner") await qc.invalidateQueries({ queryKey: ["hr", "pre-joiners"] });
       close();
     } catch (err) {
-      setProblem(documentErrorMessage(err, "Could not upload. Try again."));
+      {
+      const base = documentErrorMessage(err, "Could not upload. Try again.");
+      setProblem(owner.kind === "preJoiner" ? preJoinerServerMessage(err, base) : base);
+      }
     } finally {
       inFlight.current = false;
       setSending(false);

@@ -29,6 +29,7 @@ import { audit } from "./audit.service.js";
 import { syncSubscriptionSeats } from "./billing-sync.service.js";
 import { templates } from "./mail-templates.js";
 import { dispatchInAppToMany, dispatchTransactional } from "./notify.service.js";
+import { passwordSignInRefused } from "./password-sign-in.js";
 import { getEffectiveSeatLimit } from "./plan-limits.service.js";
 import { countActiveSeats } from "./seat-count.service.js";
 import { issueSetPasswordLink } from "./set-password-link.service.js";
@@ -247,12 +248,6 @@ export async function approveJoinRequest(
     await mailApproved(row, org.name, actionUrl, "Choose your password");
   }
   return { userId, linked: false };
-}
-
-/** The same test auth.service.ts#login refuses a password sign-in on — keep the two in step. */
-async function passwordSignInRefused(orgId: string): Promise<boolean> {
-  const method = await controlPrisma.orgAuthMethod.findUnique({ where: { organizationId: orgId }, select: { requireSsoOnly: true, passwordLoginEnabled: true } });
-  return Boolean(method && (method.requireSsoOnly || !method.passwordLoginEnabled));
 }
 
 async function linkExistingMember(row: { id: string; email: string; name: string }, userId: string, actorId: string, workspaceName: string, now: Date) {

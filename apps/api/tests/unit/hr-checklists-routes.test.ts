@@ -552,6 +552,33 @@ describe("errors and what leaves", () => {
     expect(JSON.stringify(errors.mock.calls)).toContain("[hr-checklists]");
   });
 
+  it("POST /checklists passes a preJoinerId body through and maps HR_PRE_JOINER_CLOSED", async () => {
+    const PRE_JOINER = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    as("HR", HR);
+    const started = await request(app()).post("/api/hr/checklists").send({ templateId: TEMPLATE_ID, preJoinerId: PRE_JOINER });
+    expect(started.status).toBe(200);
+    expect(startHrChecklistRun.mock.calls[0][1]).toEqual({ templateId: TEMPLATE_ID, preJoinerId: PRE_JOINER });
+    startHrChecklistRun.mockClear();
+    // The two-subject schema: both, or neither, is the fixed 422 before the service.
+    for (const body of [{ templateId: TEMPLATE_ID, subjectUserId: PERSON, preJoinerId: PRE_JOINER }, { templateId: TEMPLATE_ID }]) {
+      const res = await request(app()).post("/api/hr/checklists").send(body);
+      expect(res.status, JSON.stringify(body)).toBe(422);
+      expect(res.body.code, JSON.stringify(body)).toBe("HR_CHECKLIST_INVALID");
+    }
+    expect(startHrChecklistRun).not.toHaveBeenCalled();
+    // The pre-joiner refusals pass through with their status and code.
+    for (const [status, code] of [
+      [409, "HR_PRE_JOINER_CLOSED"],
+      [404, "HR_PRE_JOINER_NOT_FOUND"]
+    ] as const) {
+      startHrChecklistRun.mockRejectedValueOnce(new AppError(status, "Fixed text.", { code }));
+      const res = await request(app()).post("/api/hr/checklists").send({ templateId: TEMPLATE_ID, preJoinerId: PRE_JOINER });
+      expect(res.status, code).toBe(status);
+      expect(res.body, code).toEqual({ message: "Fixed text.", code });
+      expect(res.headers["cache-control"], code).toBe("no-store");
+    }
+  });
+
   it("every response, refusals included, is Cache-Control: no-store", async () => {
     // 200s for HR_ADMIN, 403s for an EMPLOYEE, 404s for a malformed id, 422 for a bad query.
     as("HR_ADMIN", HR_ADMIN);

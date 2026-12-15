@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import type { HrChecklistRunView as RunView, HrChecklistTaskView } from "@timesheet/shared";
 import { HR_CHECKLIST_NOTE_HELP, HR_CHECKLISTS_OFF_BANNER, checklistServerMessage, noteValid, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { hrExpiryDay } from "../../lib/hr-documents";
+import { anchorLabel, subjectDocumentsPath, subjectPath } from "../../lib/hr-pre-joiners";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { useChecklistTaskActions, type ChecklistNoteMode, type ChecklistRowAction } from "../../lib/use-checklist-actions";
 import { runInBackground } from "../../lib/run-in-background";
@@ -54,7 +55,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
   };
 
   const docsLink = (
-    <Link to={`/app/people/${encodeURIComponent(run.subject.id)}?tab=documents`} className="focus-ring inline-flex min-h-[44px] items-center rounded text-primary underline-offset-2 hover:underline">
+    <Link to={subjectDocumentsPath(run.subject)} className="focus-ring inline-flex min-h-[44px] items-center rounded text-primary underline-offset-2 hover:underline">
       Open their documents
     </Link>
   );
@@ -64,7 +65,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
       <section aria-label="Checklist" className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3">
         <div className="flex min-w-0 items-center gap-3">
           <PersonAvatar name={run.subject.name} avatarUrl={run.subject.avatarUrl} className="h-10 w-10" />
-          <Link to={`/app/people/${encodeURIComponent(run.subject.id)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-base font-semibold hover:underline">
+          <Link to={subjectPath(run.subject)} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-base font-semibold hover:underline">
             {run.subject.name}
           </Link>
         </div>
@@ -72,7 +73,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
         <p className="break-words text-xs text-muted-foreground">{`${run.templateName} · version ${run.templateVersion}`}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Badge variant={RUN_BADGE[run.status]}>{runStatusLabel(run.status)}</Badge>
-          <span>{`Join date ${hrExpiryDay(run.anchorDate)}`}</span>
+          <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>
           <span>{progressLabel(run.progress)}</span>
         </div>
         {run.status === "CANCELLED" && run.cancelReason && <p className="whitespace-pre-line break-words text-sm">{`Cancelled: ${run.cancelReason}`}</p>}

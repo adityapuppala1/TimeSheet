@@ -71,7 +71,7 @@ export function HrPersonChecklists({ userId, name }: Readonly<{ userId: string; 
           </div>
         )}
       </CardContent>
-      {canStart && <HrChecklistStartDialog open={starting} userId={userId} name={name} onClose={() => setStarting(false)} />}
+      {canStart && <HrChecklistStartDialog open={starting} subject={{ kind: "user", userId }} name={name} onClose={() => setStarting(false)} />}
     </Card>
   );
 }

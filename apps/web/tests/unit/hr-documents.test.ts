@@ -77,7 +77,7 @@ const button = (label: string) => [...document.querySelectorAll("button")].find(
 const click = async (label: string) => act(async () => {
     button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
-const tab = (mode: "self" | "hr" = "self", userId = "me") => createElement(HrDocumentsTab, { userId, mode });
+const tab = (mode: "self" | "hr" = "self", userId = "me") => createElement(HrDocumentsTab, { owner: { kind: "user", userId }, mode });
 
 describe("pure helpers", () => {
   it("uploadFileProblem refuses 10 MB + 1 byte, .gif, .svg and an empty file, and accepts .JPEG", () => {
@@ -277,7 +277,7 @@ describe("Documents tab", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    const render = (id: string) => act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, createElement(HrDocumentsTab, { key: id, userId: id, mode: "hr" })))));
+    const render = (id: string) => act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, createElement(HrDocumentsTab, { key: id, owner: { kind: "user", userId: id }, mode: "hr" })))));
     render("A");
     await flush();
     await click("Don't accept Passport");
@@ -292,7 +292,7 @@ describe("Documents tab", () => {
 });
 
 describe("upload dialog", () => {
-  const dlg = (types: HrDocumentTypeView[]) => createElement(HrDocumentUploadDialog, { open: true, userId: "me", mode: "self", types, onClose: () => undefined, onCloseFocus: () => undefined });
+  const dlg = (types: HrDocumentTypeView[]) => createElement(HrDocumentUploadDialog, { open: true, owner: { kind: "user", userId: "me" }, mode: "self", types, onClose: () => undefined, onCloseFocus: () => undefined });
   const setSelect = async (value: string) =>
     act(async () => {
       const sel = document.querySelector("select")!;

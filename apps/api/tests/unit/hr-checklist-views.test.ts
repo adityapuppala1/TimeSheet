@@ -166,7 +166,7 @@ describe("HR lists", () => {
     const tied = [R.a, R.f].sort().reverse();
     expect(all.items.map((r) => r.id)).toEqual([R.b, ...tied, R.c]);
     expect(all.nextCursor).toBeNull();
-    expect(all.items.find((r) => r.id === R.c)!.subject).toEqual({ id: "cara", name: "Cara Test", avatarUrl: null, active: false });
+    expect(all.items.find((r) => r.id === R.c)!.subject).toEqual({ id: "cara", name: "Cara Test", avatarUrl: null, active: false, preJoiner: false });
     expect(all.items.find((r) => r.id === R.a)).toMatchObject({
       kind: "ONBOARDING",
       templateName: "Standard joining",
@@ -256,7 +256,7 @@ describe("HR lists", () => {
     const page = await run(() => views.listUnassignedHrChecklistTasks(HR(), {}));
     expect(page.items.map((i) => i.task.id)).toEqual([T.welcome, T.payroll, T.beaAdmin]);
     expect(page.nextCursor).toBeNull();
-    expect(page.items[0]).toMatchObject({ runId: R.a, kind: "ONBOARDING", subject: { id: "asha", name: "Asha Test", avatarUrl: null } });
+    expect(page.items[0]).toMatchObject({ runId: R.a, kind: "ONBOARDING", subject: { id: "asha", name: "Asha Test", avatarUrl: null, active: true, preJoiner: false } });
     expect(page.items[0].task).toMatchObject({ assignee: null, assigneeInactive: false, dueState: "overdue", overdueDays: 3 });
     expect(page.items[1].task).toMatchObject({ assignee: { id: "gone" }, assigneeInactive: true, status: "BLOCKED" });
 

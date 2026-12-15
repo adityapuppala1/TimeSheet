@@ -40,6 +40,13 @@
  *   requestPurge  via hr, open, hr:manage, no purge already pending, module on, not the subject.
  * "open" already carries SENS for a restricted type, so D7's "an action on a restricted type also needs
  * hr:documents:sensitive" holds without a second check.
+ *
+ * A PRE-JOINER DOCUMENT (plan 4b D12): a row with no user owner (userId null, preJoinerId set). The person has no
+ * account, so it has no "self": via self it is hidden for EVERY viewer, and nobody is its subject (isHrDocumentSubject
+ * is false, never sameUserId(x, null)). Via hr it follows the table above unchanged (MEDICAL hidden without SENS,
+ * restricted locked, open otherwise), and verify/reject keep S5 (the uploader may not decide). requestPurge is false:
+ * a DOCUMENT_PURGE needs a user subject; phase 6's retention purge removes such files. The pre-joiner's status rules
+ * (upload, verify and reject only while OFFERED or ACCEPTED) are the document service's, not this module's.
  */
 import type { Prisma } from "@prisma/client";
 import { isHealthHrDocumentType, isRestrictedHrDocumentType, permissions, type HrDocumentCategory, type HrDocumentStatus, type HrDocumentView } from "@timesheet/shared";
@@ -55,8 +62,8 @@ export interface HrDocAccessViewer {
 }
 
 export interface HrDocAccessDoc {
-  /** The subject (canonical). */
-  userId: string;
+  /** The subject (canonical), or null for a document with no user owner: a pre-joiner's (plan 4b D12), which only "hr" reaches. */
+  userId: string | null;
   uploadedById: string;
   status: HrDocumentStatus;
   deleted: boolean;
@@ -68,12 +75,20 @@ export interface HrDocAccessDoc {
 
 const holds = (viewer: HrDocAccessViewer, key: string) => viewer.permissions.includes(key);
 
-/** D7. "self": the owner (sameUserId) sees own un-deleted, un-purged documents open; anyone else hidden.
+/** 4b D12, the null-owner guard: whether `viewerId` is the document's user owner. A document with no user owner (a
+ *  pre-joiner's) has no subject at all, so this is false for it: never sameUserId(x, null), and never "" === "". */
+export function isHrDocumentSubject(viewerId: string, doc: Pick<HrDocAccessDoc, "userId">): boolean {
+  const owner = doc.userId;
+  return !!owner && !!viewerId && sameUserId(viewerId, owner);
+}
+
+/** D7. "self": the owner (sameUserId) sees own un-deleted, un-purged documents open; anyone else hidden, and a document
+ *  with no user owner (4b D12, a pre-joiner's) is hidden via self for everyone.
  *  "hr": no owner shortcut. Without hr:view -> hidden. Purged -> hidden. Health without hr:documents:sensitive -> hidden.
  *  Restricted without hr:documents:sensitive -> locked. Else open (deleted ones too: the caller filters deleted). */
 export function hrDocumentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, via: HrDocumentVia): HrDocVisibility {
   if (doc.purged) return "hidden";
-  if (via === "self") return sameUserId(viewer.id, doc.userId) && !doc.deleted ? "open" : "hidden";
+  if (via === "self") return isHrDocumentSubject(viewer.id, doc) && !doc.deleted ? "open" : "hidden";
   if (!holds(viewer, permissions.HR_VIEW)) return "hidden";
   if (holds(viewer, permissions.HR_DOCUMENTS_SENSITIVE)) return "open";
   if (isHealthHrDocumentType(doc.type)) return "hidden";
@@ -84,11 +99,12 @@ export function hrDocumentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccess
 /** The can.* flags (D7, D9, D10, D11). moduleOn = documents enabled. download: open && !deleted.
  *  verify/reject: via hr, open, hr:manage, PENDING, !deleted, moduleOn, viewer not uploader and not subject.
  *  delete: !deleted && (via self && owner uploaded it && status !== VERIFIED || via hr && open && hr:manage && viewer not the subject).
- *  requestPurge: via hr, open, hr:manage, !purgePending, moduleOn, viewer not the subject. */
+ *  requestPurge: via hr, open, hr:manage, !purgePending, moduleOn, viewer not the subject, and a user owner (4b D12: a
+ *  DOCUMENT_PURGE needs a user subject, so a pre-joiner's document is never purge-requested). */
 export function hrDocumentCan(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, via: HrDocumentVia, moduleOn: boolean): HrDocumentView["can"] {
   const open = hrDocumentVisibility(viewer, doc, via) === "open";
   const live = open && !doc.deleted;
-  const isSubject = sameUserId(viewer.id, doc.userId);
+  const isSubject = isHrDocumentSubject(viewer.id, doc);
   const isUploader = sameUserId(viewer.id, doc.uploadedById);
   const hrManage = via === "hr" && open && holds(viewer, permissions.HR_MANAGE);
   const decide = hrManage && live && doc.status === "PENDING" && moduleOn && !isUploader && !isSubject;
@@ -99,7 +115,7 @@ export function hrDocumentCan(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, vi
     verify: decide,
     reject: decide,
     delete: ownerDelete || (hrManage && !doc.deleted && !isSubject),
-    requestPurge: hrManage && !doc.purgePending && moduleOn && !isSubject
+    requestPurge: hrManage && !doc.purgePending && moduleOn && !isSubject && doc.userId !== null
   };
 }
 

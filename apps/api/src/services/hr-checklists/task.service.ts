@@ -37,6 +37,15 @@
  *
  * The view each action returns is built inside its transaction. After an edit that gave the task a new
  * owner COMMITS, the in-app assigned notice goes to that person through runInBackground (D10).
+ *
+ * A PRE-JOINER'S RUN (plan 4b D10) takes the same actions with two differences that follow from having no
+ * subject user: there is no own-run rule, and its EMPLOYEE tasks cannot be given to anyone (any assigneeId,
+ * null included, is 422 HR_CHECKLIST_ASSIGNEE_EMPLOYEE_TASK): they sit in the HR queue and HR completes or
+ * skips them with hr:manage until conversion gives them to the new account. Its D9 document state is read
+ * from the pre-joiner's documents. A closed task of a WITHDRAWN or JOINED pre-joiner's run is never reopened
+ * (409 HR_PRE_JOINER_CLOSED, a plain read of the pre-joiner under the run lock). Reopening a task of its DONE run restores the pre-joiner open key, and the
+ * post-commit resync is the pre-joiner sync (syncHrPreJoinerChecklistSafely). No action locks the pre-joiner
+ * row: the D13 order (pre-joiner -> run) is never reversed.
  */
 import type { Prisma } from "@prisma/client";
 import {
@@ -55,12 +64,15 @@ import { runInBackground } from "../../utils/run-in-background.js";
 import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import type { HrActor } from "../hr-change/registry.js";
+import { hrPreJoinerClosed } from "../hr-pre-joiners/pre-joiner-lock.js";
+import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
-import { hrChecklistKindSpec, hrChecklistOpenKey } from "./checklist-kinds.js";
+import { hrChecklistSubjectOpenKey, type HrChecklistSubject } from "./checklist-keys.js";
+import { hrChecklistKindSpec } from "./checklist-kinds.js";
 import { noticeHrChecklistAssigned } from "./checklist-notices.js";
 import { HR_CHECKLIST_ACTIVE_HUMAN_WHERE, hrChecklistOffsetFor, hrChecklistRunComplete, isHrChecklistActiveHuman } from "./checklist-rules.js";
 import { HR_CHECKLIST_RUN_ENTITY, HR_CHECKLIST_TASK_ENTITY, hrChecklistOwnRun, hrChecklistRunClosed, hrChecklistTransaction } from "./run.service.js";
-import { syncHrChecklistSubjectSafely } from "./checklist-sync.js";
+import { syncHrChecklistSubjectSafely, syncHrPreJoinerChecklistSafely } from "./checklist-sync.js";
 import { HR_CHECKLIST_TASK_SELECT, hrChecklistTaskView, hrChecklistToday, loadHrChecklistLookups, type TaskRow } from "./run-views.js";
 
 /** The audit entity of every hr.checklist_task_* row (entityId = the task id); defined in run.service.ts. */
@@ -151,7 +163,16 @@ interface LockedRun {
   kind: string;
   status: SharedHrChecklistRunStatus;
   subjectUserId: string | null;
+  /** 4b D10: set on a pre-joiner's run (subjectUserId null). */
+  preJoinerId: string | null;
   anchorDate: Date;
+}
+
+/** The run's subject as the reopen and the resync need it: a user, a pre-joiner (4b D10), or none. Never throws (an action on a
+ *  malformed row must still answer); a row with both is read as the user's, as the 4a paths read it. */
+function subjectOfRun(run: { subjectUserId: string | null; preJoinerId: string | null }): HrChecklistSubject | null {
+  if (run.subjectUserId !== null) return { kind: "user", id: run.subjectUserId };
+  return run.preJoinerId === null ? null : { kind: "preJoiner", id: run.preJoinerId };
 }
 
 interface Locked {
@@ -194,7 +215,10 @@ async function withRunLock(actor: HrActor, taskId: string, need: (status: Shared
   const out = await hrChecklistTransaction(async (tx) => {
     // D11: the run row FIRST.
     await tx.$queryRaw`SELECT id FROM \`HrChecklistRun\` WHERE id = ${owner.id} FOR UPDATE`;
-    const run = await tx.hrChecklistRun.findUnique({ where: { id: owner.id }, select: { id: true, kind: true, status: true, subjectUserId: true, anchorDate: true } });
+    const run = await tx.hrChecklistRun.findUnique({
+      where: { id: owner.id },
+      select: { id: true, kind: true, status: true, subjectUserId: true, preJoinerId: true, anchorDate: true }
+    });
     const task = await tx.hrChecklistTask.findUnique({ where: { id: found.id }, select: HR_CHECKLIST_TASK_SELECT });
     if (!run || !task || task.runId !== run.id) throw taskNotFound();
     const who = whoOf(actor, me, task.assigneeId, run.subjectUserId);
@@ -208,15 +232,23 @@ async function withRunLock(actor: HrActor, taskId: string, need: (status: Shared
     const result = await step(locked);
     const fresh = await tx.hrChecklistTask.findUnique({ where: { id: task.id }, select: HR_CHECKLIST_TASK_SELECT });
     if (!fresh) throw taskNotFound();
-    const lookups = await loadHrChecklistLookups(tx, actor, [{ task: fresh, subjectUserId: run.subjectUserId }]);
-    const view = hrChecklistTaskView(fresh, { ...lookups, actor, today, run: { status: result.runStatus, subjectUserId: run.subjectUserId }, moduleOn: true });
-    return { view, runStatus: result.runStatus, notify: result.notify ?? null, resync: result.reopened === true ? run.subjectUserId : null };
+    const lookups = await loadHrChecklistLookups(tx, actor, [{ task: fresh, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId }]);
+    const view = hrChecklistTaskView(fresh, {
+      ...lookups,
+      actor,
+      today,
+      run: { status: result.runStatus, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId },
+      moduleOn: true
+    });
+    return { view, runStatus: result.runStatus, notify: result.notify ?? null, resync: result.reopened === true ? subjectOfRun(run) : null };
   });
   // D10: after the commit, never awaited; a lost notice never fails the action.
   if (out.notify !== null) runInBackground(noticeHrChecklistAssigned(spec.kind, [out.notify]), "hr-checklist-notice");
   // D8: a reopened run missed every sync while it was DONE (the sync touches OPEN runs only): bring its dates and manager tasks up
   // to date now. After the commit (D11: the sync takes this run's lock itself), and it never throws.
-  if (out.resync !== null) await syncHrChecklistSubjectSafely(out.resync);
+  if (out.resync?.kind === "user") await syncHrChecklistSubjectSafely(out.resync.id);
+  // 4b D11: a pre-joiner's reopened run takes the pre-joiner sync (the pre-joiner lock first, then the run's).
+  if (out.resync?.kind === "preJoiner") await syncHrPreJoinerChecklistSafely(out.resync.id);
   return { task: out.view, runStatus: out.runStatus };
 }
 
@@ -233,10 +265,21 @@ async function completeRunIfDone(l: Locked): Promise<SharedHrChecklistRunStatus>
   return "DONE";
 }
 
-/** A task of a DONE run reopened: the run is OPEN again with its open key. A P2002 on that key (a newer open run for the same
- *  person) leaves hrChecklistTransaction as 409 HR_CHECKLIST_RUN_EXISTS, and the whole action rolls back. */
+/** 4b: a closed task of a pre-joiner's run is reopened only while the pre-joiner is OFFERED or ACCEPTED: a WITHDRAWN or JOINED one's run
+ *  would be OPEN again and stuck (hidden from every list, its EMPLOYEE tasks nobody's). A PLAIN read, no lock: the run is already held, and
+ *  D13 never locks a pre-joiner after a run. 409 HR_PRE_JOINER_CLOSED. */
+async function assertPreJoinerOpen(l: Locked): Promise<void> {
+  const preJoinerId = subjectOfRun(l.run)?.kind === "preJoiner" ? l.run.preJoinerId : null;
+  if (preJoinerId === null) return;
+  const preJoiner = await l.tx.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { status: true } });
+  if (!preJoiner || !isHrPreJoinerActive(preJoiner.status)) throw hrPreJoinerClosed();
+}
+
+/** A task of a DONE run reopened: the run is OPEN again with its open key (a user's, or 4b a pre-joiner's form). A P2002 on that key
+ *  (a newer open run for the same person) leaves hrChecklistTransaction as 409 HR_CHECKLIST_RUN_EXISTS, and the whole action rolls back. */
 async function reopenRun(l: Locked): Promise<void> {
-  const openKey = l.run.subjectUserId === null ? null : hrChecklistOpenKey(l.run.kind as SharedHrChecklistKind, l.run.subjectUserId);
+  const subject = subjectOfRun(l.run);
+  const openKey = subject === null ? null : hrChecklistSubjectOpenKey(l.run.kind as SharedHrChecklistKind, subject);
   await l.tx.hrChecklistRun.update({ where: { id: l.run.id }, data: { status: "OPEN", completedAt: null, openKey }, select: { id: true } });
   await auditTx(l.tx, l.me.id, "hr.checklist_reopened", HR_CHECKLIST_RUN_ENTITY, l.run.id, { runId: l.run.id }, ipOf(l.actor.ip));
 }
@@ -264,6 +307,7 @@ function transition(t: Transition): Step {
     const reopensRun = l.run.status === "DONE" && t.to === "TODO" && CLOSED.includes(status);
     if (l.run.status !== "OPEN" && !reopensRun) throw hrChecklistRunClosed();
     if (!t.from.includes(status)) throw taskChanged();
+    if (t.to === "TODO" && CLOSED.includes(status)) await assertPreJoinerOpen(l);
     await t.gate?.(l);
     await l.tx.hrChecklistTask.update({ where: { id: l.task.id }, data: t.data(l), select: { id: true } });
     await auditTx(l.tx, l.me.id, t.audit, HR_CHECKLIST_TASK_ENTITY, l.task.id, { runId: l.run.id, taskId: l.task.id }, ipOf(l.actor.ip));
@@ -278,8 +322,14 @@ function transition(t: Transition): Step {
 /** D9: while documents is on, a task that needs a document is done only once it is verified, as THIS actor's task view says it. */
 async function requireDocumentVerified(l: Locked): Promise<void> {
   if (!l.documentsOn || l.task.requiresDocumentTypeId === null) return;
-  const lookups = await loadHrChecklistLookups(l.tx, l.actor, [{ task: l.task, subjectUserId: l.run.subjectUserId }]);
-  const view = hrChecklistTaskView(l.task, { ...lookups, actor: l.actor, today: l.today, run: { status: l.run.status, subjectUserId: l.run.subjectUserId }, moduleOn: true });
+  const lookups = await loadHrChecklistLookups(l.tx, l.actor, [{ task: l.task, subjectUserId: l.run.subjectUserId, preJoinerId: l.run.preJoinerId }]);
+  const view = hrChecklistTaskView(l.task, {
+    ...lookups,
+    actor: l.actor,
+    today: l.today,
+    run: { status: l.run.status, subjectUserId: l.run.subjectUserId, preJoinerId: l.run.preJoinerId },
+    moduleOn: true
+  });
   if (view.documentRequirement !== null && view.documentRequirement.state !== "verified") throw documentMissing();
 }
 

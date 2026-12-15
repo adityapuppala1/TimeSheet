@@ -70,15 +70,19 @@ export function isHrChecklistActiveHuman(user: { status: string; deletedAt: Date
  *   MANAGER  -> the subject's manager, when that is an active human and not the subject; else null (the HR queue);
  *   others   -> the template task's named owner, when that is an active human and not the subject; else null.
  * A non-EMPLOYEE task never goes to the subject: a joiner who is also in HR must not tick off HR's checks on their own joining.
+ *
+ * 4b D10: a pre-joiner run has NO subject user (`subject.id` null): its EMPLOYEE tasks resolve to null and sit in the HR queue (HR does
+ * them on the joiner's behalf, spec 3.6), its MANAGER tasks go to the pre-joiner's manager, and named owners as above. No id is ever
+ * compared with a null.
  */
 export function resolveHrChecklistAssignee(
   task: { ownerRole: SharedHrChecklistOwnerRole; ownerUserId: string | null },
-  subject: { id: string; managerId: string | null },
+  subject: { id: string | null; managerId: string | null },
   active: (id: string) => boolean
 ): string | null {
   if (task.ownerRole === "EMPLOYEE") return subject.id;
   const candidate = task.ownerRole === "MANAGER" ? subject.managerId : task.ownerUserId;
-  if (candidate === null || sameUserId(candidate, subject.id) || !active(candidate)) return null;
+  if (candidate === null || (subject.id !== null && sameUserId(candidate, subject.id)) || !active(candidate)) return null;
   return candidate;
 }
 

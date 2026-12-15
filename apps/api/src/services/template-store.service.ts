@@ -112,6 +112,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "workspace.join_request": ["requesterName", "requesterEmail", "message", "workspaceName", "reviewUrl", "appUrl"],
   "workspace.join_approved": ["name", "workspaceName", "actionUrl", "actionLabel", "appUrl"],
   "workspace.join_declined": ["name", "workspaceName", "note", "appUrl"],
+  // HRMS 4b (D7): an account made for someone else (an HR conversion). Sent sensitive: the body carries a set-password link.
+  "user.invite": ["name", "workspaceName", "actionUrl", "actionLabel", "appUrl"],
   "account.password_changed": ["name", "changedAt", "how", "forgotUrl", "appUrl"]
 };
 
@@ -217,6 +219,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "workspace.join_approved":
     "To the person whose join request was approved — with a single-use, 72-hour link to choose a password, or a sign-in link if they already had an account or the workspace signs in through SSO only.",
   "workspace.join_declined": "To the person whose join request was declined, with the decider's note if they left one.",
+  "user.invite":
+    "A new account made for someone (for example an HR conversion). The link lets them choose a password, or sign in with the company account.",
   // Reviewed: a template KEY containing the word "password", described in prose — not a credential.
   // eslint-disable-next-line sonarjs/no-hardcoded-passwords -- a description string, not a secret
   "account.password_changed": "To the account holder whenever their password changes — from Profile, or through a reset or welcome link — with a reset link in case it was not them."
@@ -622,6 +626,12 @@ export function sampleVariables(key: string): Record<string, string> {
       actionLabel: "Choose your password"
     },
     "workspace.join_declined": { name: "Sam Patel", workspaceName: "Northwind", note: "Please use your client's workspace instead." },
+    "user.invite": {
+      name: "Sam Patel",
+      workspaceName: "Northwind",
+      actionUrl: "https://northwind.timesphere.local/reset-password?token=demo&welcome=1",
+      actionLabel: "Choose your password"
+    },
     "account.password_changed": {
       name: "Sam Patel",
       changedAt: "Thu, 02 Oct 2026 09:41:00 GMT",
@@ -680,6 +690,10 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "account.password_changed": {
     subject: "Your TimeSphere password was changed",
     html: compiledTemplates.passwordChanged({ name: V("name"), changedAt: V("changedAt"), how: V("how"), forgotUrl: V("forgotUrl") })
+  },
+  "user.invite": {
+    subject: "Your {{workspaceName}} account is ready",
+    html: compiledTemplates.userInvite({ name: V("name"), workspaceName: V("workspaceName"), actionUrl: V("actionUrl"), actionLabel: V("actionLabel") })
   },
   "workspace.join_declined": {
     subject: "Your request to join {{workspaceName}}",

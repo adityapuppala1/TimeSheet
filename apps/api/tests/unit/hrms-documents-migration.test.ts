@@ -24,10 +24,11 @@ const NAME = "20261214140000_hrms_documents";
 const PRISMA_DIR = path.resolve(fileURLToPath(new URL("../../prisma", import.meta.url)));
 const MIGRATIONS_DIR = path.join(PRISMA_DIR, "migrations");
 const TABLES = ["HrDocumentType", "HrDocument"] as const;
-/** A later migration that adds `HrDocument` columns and indexes with its own guarded DDL (and pins them in
- *  its own test, hrms-policies-migration.test.ts): `expiryRemindedDays` and the `expiresOn` index (plan 3b D9).
- *  The column check below reads the UNION of both migrations, so the model still has to match the SQL. */
-const LATER = "20261214150000_hrms_policies_expiry";
+/** Later migrations that add `HrDocument` columns and indexes with their own guarded DDL (and pin them in
+ *  their own tests): `expiryRemindedDays` and the `expiresOn` index (plan 3b D9, hrms-policies-migration.test.ts),
+ *  and the `preJoinerId` index (plan 4b D12, the 3a carry-over; hrms-pre-joiners-migration.test.ts). The column
+ *  and index checks below read the UNION of these migrations, so the model still has to match the SQL. */
+const LATER = ["20261214150000_hrms_policies_expiry", "20261215120000_hrms_pre_joiners"];
 
 /** `--` comments stripped (they describe the very SQL being matched), case kept. Read lazily so a
  *  missing file fails these tests by name rather than the whole suite at collection. */
@@ -38,7 +39,8 @@ const raw = () =>
     .join("\n");
 const code = () => raw().toLowerCase();
 const laterCode = () =>
-  readFileSync(path.join(MIGRATIONS_DIR, LATER, "migration.sql"), "utf8")
+  LATER.map((name) => readFileSync(path.join(MIGRATIONS_DIR, name, "migration.sql"), "utf8"))
+    .join("\n")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n")
@@ -329,7 +331,7 @@ describe(`tenant migration ${NAME}`, () => {
     expect(createBody("HrDocument")).toMatch(/primary key \(`id`\)/);
     const docBody = allIndexText("HrDocument");
     const docIndexes = [...prismaBlock("model", "HrDocument").matchAll(/@@index\(\[([^\]]+)\]\)/g)].map((m) => m[1].split(",").map((s) => s.trim()));
-    expect(docIndexes).toEqual([["userId", "deletedAt"], ["status", "deletedAt", "createdAt"], ["typeId"], ["userId", "typeId", "sha256"], ["purgedAt"], ["expiresOn"]]);
+    expect(docIndexes).toEqual([["userId", "deletedAt"], ["status", "deletedAt", "createdAt"], ["typeId"], ["userId", "typeId", "sha256"], ["purgedAt"], ["expiresOn"], ["preJoinerId"]]);
     for (const cols of docIndexes) {
       const name = `hrdocument_${cols.map((c) => c.toLowerCase()).join("_")}_idx`;
       const quoted = cols.map((c) => "`" + c.toLowerCase() + "`").join(", ");

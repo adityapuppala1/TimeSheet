@@ -26,6 +26,8 @@ export * from "./hrms-documents.js";
 export * from "./hrms-policies.js";
 /* HRMS phase 4a: the checklist engine kinds, owners, statuses, limits, schemas and views. */
 export * from "./hrms-checklists.js";
+/* HRMS phase 4b: the pre-joiner statuses, reasons, limits, schemas and views. */
+export * from "./hrms-pre-joiners.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and

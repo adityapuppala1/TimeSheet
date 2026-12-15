@@ -13,7 +13,9 @@
  * name; id and name only), and hrChecklistTemplate, hrChecklistTemplateTask, hrChecklistRun and
  * hrChecklistTask (phase 4a; unique HrChecklistTemplate.code and (kind, name), and
  * HrChecklistRun.openKey, the one-OPEN-run key; the template, run and task rows kept @updatedAt; no
- * relations, as the tables have no FKs). `update`/`updateMany`/`upsert` apply Prisma's atomic
+ * relations, as the tables have no FKs), and hrPreJoiner (phase 4b; unique HrPreJoiner.userId, the D2
+ * omit list of TENANT_CLIENT_OMIT (personalEmail, phone), kept @updatedAt) with HrChecklistRun.preJoinerId
+ * (4b D10: a run's second subject, null by default). `update`/`updateMany`/`upsert` apply Prisma's atomic
  * `{ increment }` / `{ decrement }` (4a: the template version). Relation filters and nested selects go
  * through RELATIONS below
  * (`userRoles: { some: ... }`, `role: { name }`, `permissions: { some: { permission: { key } } } }`).
@@ -53,6 +55,7 @@ export interface HrChangeWorld {
   hrChecklistTemplateTask: Row[];
   hrChecklistRun: Row[];
   hrChecklistTask: Row[];
+  hrPreJoiner: Row[];
 }
 
 type Table = keyof HrChangeWorld;
@@ -90,7 +93,9 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrPolicyAcknowledgement: ["versionId+userId"],
   // 4a: the seeded template's code, (kind, name), and one OPEN run per (kind, subject) (openKey, S7).
   hrChecklistTemplate: ["code", "kind+name"],
-  hrChecklistRun: ["openKey"]
+  hrChecklistRun: ["openKey"],
+  // 4b: one account per pre-joiner (D9); NULLs (not yet joined) never clash.
+  hrPreJoiner: ["userId"]
 };
 
 /** Tables whose primary key is not `id`: a created row gets no generated id. */
@@ -104,7 +109,8 @@ const UPDATED_AT: ReadonlySet<Table> = new Set<Table>([
   "hrCompanyPolicy",
   "hrChecklistTemplate",
   "hrChecklistRun",
-  "hrChecklistTask"
+  "hrChecklistTask",
+  "hrPreJoiner"
 ]);
 
 /** Prisma's DbNull / JsonNull write a SQL NULL; anything else is stored as given (cloned). */
@@ -169,10 +175,14 @@ const OMIT: Partial<Record<Table, string[]>> = {
     "previousWorkEmail"
   ],
   hrDocument: ["dataKeyEnc", "sha256", "storageKey"],
-  hrPolicyAcknowledgement: ["ipAddress"]
+  hrPolicyAcknowledgement: ["ipAddress"],
+  // 4b D2: a pre-joiner's personal email and phone come back only when a select names them.
+  hrPreJoiner: ["personalEmail", "phone"]
 };
 
 const DEFAULTS: Partial<Record<Table, () => Row>> = {
+  // 4b Task 6: an account created through insertUserTx (conversion) reads back with the columns' defaults, as Prisma returns it.
+  user: () => ({ deletedAt: null, isAgent: false, avatarUrl: null }),
   hrChangeRequest: () => ({ beforeEnc: null, beforeMasked: null, afterMasked: null, checkerId: null, status: "PENDING", decisionNote: null, viaFallback: false, flag: null, matchIdx: null, pendingKey: null, decidedAt: null }),
   auditLog: () => ({ actorId: null, entityId: null, metadata: null, actorType: "USER", actorLabel: null, ipAddress: null }),
   employeeProfile: () => ({
@@ -245,6 +255,7 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
   hrChecklistTemplateTask: () => ({ description: null, ownerUserId: null, required: true, requiresDocumentTypeId: null }),
   hrChecklistRun: () => ({
     subjectUserId: null,
+    preJoinerId: null,
     status: "OPEN",
     openKey: null,
     cancelledById: null,
@@ -262,6 +273,23 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     doneById: null,
     doneAt: null,
     lastRemindedOn: null
+  }),
+  hrPreJoiner: () => ({
+    personalEmail: null,
+    phone: null,
+    designation: null,
+    department: null,
+    managerId: null,
+    siteId: null,
+    employmentType: null,
+    status: "OFFERED",
+    userId: null,
+    acceptedAt: null,
+    joinedAt: null,
+    withdrawnAt: null,
+    withdrawReason: null,
+    updatedById: null,
+    convertedById: null
   })
 };
 
@@ -298,7 +326,8 @@ export function emptyHrWorld(): HrChangeWorld {
     hrChecklistTemplate: [],
     hrChecklistTemplateTask: [],
     hrChecklistRun: [],
-    hrChecklistTask: []
+    hrChecklistTask: [],
+    hrPreJoiner: []
   };
 }
 
@@ -432,6 +461,13 @@ function model(world: HrChangeWorld, table: Table, calls: CallLog) {
   const find = (where?: Row) => rows().filter((r) => matchWhere(world, table, r, where));
   return {
     findUnique: async (args: { where: Row; select?: Row; include?: Row }) => (log("findUnique"), shape(world, table, find(args.where)[0], args)),
+    /** 4b Task 6: prepareUserCreate reads the role row this way. Missing -> Prisma's P2025. */
+    findUniqueOrThrow: async (args: { where: Row; select?: Row; include?: Row }) => {
+      log("findUniqueOrThrow");
+      const row = find(args.where)[0];
+      if (!row) throw Object.assign(new Error("No record was found for a query."), { code: "P2025" });
+      return shape(world, table, row, args);
+    },
     findFirst: async (args: { where?: Row; select?: Row; include?: Row; orderBy?: unknown } = {}) => (log("findFirst"), shape(world, table, sortBy(find(args.where), args.orderBy)[0], args)),
     findMany: async (args: { where?: Row; select?: Row; include?: Row; orderBy?: unknown; take?: number; skip?: number } = {}) => {
       log("findMany");
@@ -604,7 +640,9 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   // before an acceptance; always before any User row), and the 4a checklist locks (D11: template ->
   // run -> task -> User; HrChecklistTemplate LOCK IN SHARE MODE on a start and FOR UPDATE on an edit or
   // archive, HrChecklistRun FOR UPDATE on every task action, cancel and sync, the sync's User LOCK IN
-  // SHARE MODE read of the subject, and never a User row FOR UPDATE on a 4a path).
+  // SHARE MODE read of the subject, and never a User row FOR UPDATE on a 4a path), and the 4b pre-joiner locks
+  // (D13: the HrPreJoiner row FIRST, FOR UPDATE on an edit, accept, withdraw, convert or document action, LOCK
+  // IN SHARE MODE on a start for a pre-joiner and the pre-joiner sync; then template -> run -> task -> User).
   client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => (calls.push("$queryRaw"), raw.push(rawStatement(strings, values)), []);
   client.$executeRaw = async () => (calls.push("$executeRaw"), 0);
   client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {

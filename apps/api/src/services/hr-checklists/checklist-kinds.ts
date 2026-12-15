@@ -9,16 +9,18 @@
  *
  * D2: each live kind says, here and nowhere else:
  *   - module: the HRMS module that gates its writes and its asks (assertHrmsModuleEnabled(spec.module));
- *   - currentAnchor: where its anchor date comes from, as the records say now (null keeps the stored one);
- *     currentAnchors is the same rule for many runs in one read (the digest's reconcile, D8);
+ *   - currentAnchor: where its anchor date comes from, as the records say now (null keeps the stored one),
+ *     for either subject (4b D10: a run is a user's or a pre-joiner's); currentAnchors is the same rule for
+ *     many runs in one read (the digest's reconcile, D8);
  *   - startableByHr: whether POST /checklists may start it, or only another flow (an accepted exit, 6);
  *   - remindWhenSubjectInactive: whether its tasks still count once the subject is no longer an active human;
  *   - startWindowPastDays: how long after the anchor HR may still start it (null: no limit).
  * No module outside services/hr-checklists/ switches on a kind string.
  *
  * HOW LATER PHASES EXTEND IT:
- *   - 4b (pre-joiners): keeps ONBOARDING; adds the pre-joiner open-key form in checklist-keys.ts and calls
- *     startHrChecklistRunTx from the conversion.
+ *   - 4b (pre-joiners, as built): keeps ONBOARDING. A run's subject is a user OR a pre-joiner (checklist-keys.ts
+ *     hrChecklistSubjectOf, and the pre-joiner open-key form there); ONBOARDING's anchor for a pre-joiner run is
+ *     the pre-joiner's plannedJoinDate. Conversion calls startHrChecklistRunTx and moveHrChecklistRunToUserTx.
  *   - 6 (exits): adds OFFBOARDING to HR_CHECKLIST_LIVE_KINDS and registers { module: "offboarding",
  *     currentAnchor: the accepted last working day (never User.lastWorkingDate, spec C11), startableByHr:
  *     false (accepting an exit starts it), remindWhenSubjectInactive: true (spec 3.8: deactivation happens
@@ -32,13 +34,20 @@ import { AppError } from "../../middleware/error.js";
 
 export { hrChecklistOpenKey } from "./checklist-keys.js";
 
+/** A run's subject columns (4b D10): a user's run has subjectUserId, a pre-joiner's preJoinerId (absent reads as null). */
+export interface HrChecklistRunSubjectIds {
+  subjectUserId: string | null;
+  preJoinerId?: string | null;
+}
+
 export interface HrChecklistKindSpec {
   kind: SharedHrChecklistKind;
   module: HrmsModule;
-  /** The anchor as the records say now (YYYY-MM-DD), or null to keep the stored one. ONBOARDING: the subject's User.joinDate. */
-  currentAnchor(db: Prisma.TransactionClient, run: { subjectUserId: string | null }): Promise<string | null>;
+  /** The anchor as the records say now (YYYY-MM-DD), or null to keep the stored one. ONBOARDING: the subject's User.joinDate, or
+   *  for a pre-joiner run (4b) the pre-joiner's plannedJoinDate. */
+  currentAnchor(db: Prisma.TransactionClient, run: HrChecklistRunSubjectIds): Promise<string | null>;
   /** The same rule for many runs in one read (the digest's reconcile, D8): run id -> anchor, or null to keep the stored one. */
-  currentAnchors(db: Prisma.TransactionClient, runs: readonly { id: string; subjectUserId: string | null }[]): Promise<Map<string, string | null>>;
+  currentAnchors(db: Prisma.TransactionClient, runs: readonly ({ id: string } & HrChecklistRunSubjectIds)[]): Promise<Map<string, string | null>>;
   startableByHr: boolean;
   remindWhenSubjectInactive: boolean;
   startWindowPastDays: number | null;
@@ -47,19 +56,38 @@ export interface HrChecklistKindSpec {
 /** A @db.Date column as its day key (Prisma returns it at UTC midnight). */
 const dayKeyOf = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
+/** A run's pre-joiner id, or null for a user's run (4b D10); its user id, or null for a pre-joiner's run; and a de-duplicated id list. */
+const preJoinerOf = (r: HrChecklistRunSubjectIds) => (r.preJoinerId === undefined || r.preJoinerId === null ? null : r.preJoinerId);
+const userOf = (r: HrChecklistRunSubjectIds) => (preJoinerOf(r) === null ? r.subjectUserId : null);
+const distinct = (ids: readonly (string | null)[]) => [...new Set(ids.filter((id): id is string => id !== null))];
+
 const ONBOARDING: HrChecklistKindSpec = Object.freeze({
   kind: "ONBOARDING",
   module: "onboarding",
-  async currentAnchor(db: Prisma.TransactionClient, run: { subjectUserId: string | null }) {
+  async currentAnchor(db: Prisma.TransactionClient, run: HrChecklistRunSubjectIds) {
+    const preJoinerId = preJoinerOf(run);
+    if (preJoinerId !== null) {
+      const preJoiner = await db.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { plannedJoinDate: true } });
+      return dayKeyOf(preJoiner?.plannedJoinDate);
+    }
     if (run.subjectUserId === null) return null;
     const user = await db.user.findUnique({ where: { id: run.subjectUserId }, select: { joinDate: true } });
     return dayKeyOf(user?.joinDate);
   },
-  async currentAnchors(db: Prisma.TransactionClient, runs: readonly { id: string; subjectUserId: string | null }[]) {
-    const ids = [...new Set(runs.flatMap((r) => (r.subjectUserId === null ? [] : [r.subjectUserId])))];
+  async currentAnchors(db: Prisma.TransactionClient, runs: readonly ({ id: string } & HrChecklistRunSubjectIds)[]) {
+    const ids = distinct(runs.map(userOf));
+    const preJoinerIds = distinct(runs.map(preJoinerOf));
     const users = ids.length === 0 ? [] : await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, joinDate: true } });
+    const preJoiners =
+      preJoinerIds.length === 0 ? [] : await db.hrPreJoiner.findMany({ where: { id: { in: preJoinerIds } }, select: { id: true, plannedJoinDate: true } });
     const byId = new Map(users.map((u) => [u.id.toLowerCase(), dayKeyOf(u.joinDate)]));
-    return new Map(runs.map((r) => [r.id, r.subjectUserId === null ? null : (byId.get(r.subjectUserId.toLowerCase()) ?? null)]));
+    const byPreJoiner = new Map(preJoiners.map((p) => [p.id.toLowerCase(), dayKeyOf(p.plannedJoinDate)]));
+    const anchorOf = (r: HrChecklistRunSubjectIds) => {
+      const preJoinerId = preJoinerOf(r);
+      if (preJoinerId !== null) return byPreJoiner.get(preJoinerId.toLowerCase()) ?? null;
+      return r.subjectUserId === null ? null : (byId.get(r.subjectUserId.toLowerCase()) ?? null);
+    };
+    return new Map(runs.map((r) => [r.id, anchorOf(r)]));
   },
   startableByHr: true,
   // A deactivated joiner's tasks are nobody's work.

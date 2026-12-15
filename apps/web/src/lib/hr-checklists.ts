@@ -62,6 +62,8 @@ const FALLBACK_MESSAGES: Record<string, string> = {
   HR_CHECKLIST_FORBIDDEN: "You can't do that with this checklist.",
   HR_CHECKLIST_OWN_RUN: "Someone else in HR must change your own checklist.",
   HR_CHECKLIST_RUN_EXISTS: "This person already has an open joining checklist.",
+  // A pre-joiner's finished joining checklist: it moves to the account at conversion, so no second one starts (4b D8).
+  HR_PRE_JOINER_HAS_CHECKLIST: "This joiner already has a joining checklist.",
   HR_CHECKLIST_KIND_UNAVAILABLE: "This kind of checklist isn't available yet.",
   HR_CHECKLIST_DOCUMENT_TYPE: "Choose a document type from the list.",
   HR_CHECKLIST_SUBJECT_INACTIVE: "Checklists can only start for an active person.",
@@ -82,7 +84,7 @@ const FALLBACK_MESSAGES: Record<string, string> = {
 export function checklistServerMessage(error: unknown, fallback = "Something went wrong. Try again."): string {
   const r = (error as { response?: { status?: number; data?: { code?: unknown; message?: unknown } } } | null)?.response;
   const code = r?.data?.code;
-  if (typeof code === "string" && (code.startsWith("HR_CHECKLIST_") || code === "HR_REQUEST_BUSY" || code === "HRMS_MODULE_OFF")) {
+  if (typeof code === "string" && (code.startsWith("HR_CHECKLIST_") || Object.hasOwn(FALLBACK_MESSAGES, code))) {
     const message = r?.data?.message;
     if (typeof message === "string" && message.trim() !== "" && code.startsWith("HR_CHECKLIST_") && code !== "HR_CHECKLIST_TASK_CHANGED") return message;
     return FALLBACK_MESSAGES[code] ?? fallback;

@@ -26,9 +26,9 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
-  it("the eight People entries sit in a People section rendered after Team", () => {
-    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Checklists", "Policy library", "HR templates", "HR settings"]);
-    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/settings"]);
+  it("the nine People entries sit in a People section rendered after Team", () => {
+    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Onboarding", "Checklists", "Policy library", "HR templates", "HR settings"]);
+    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/onboarding", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/settings"]);
     const src = read("../../src/components/Sidebar.tsx");
     expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
   });
@@ -107,5 +107,15 @@ describe("People nav", () => {
     expect(ws).toMatch(/<HrmsSettingsCard\b/);
     const app = read("../../src/App.tsx");
     for (const p of ["people", "people/approvals", "people/documents", "people/document-types", "people/policies", "people/templates", "people/settings"]) expect(app).toContain(`path: "${p}"`);
+  });
+
+  it("Onboarding shows for hr:view when core and onboarding are entitled", () => {
+    const item = find("Onboarding");
+    expect(vis(item, HR, { entitled: true, enabled: true, onboarding: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: true, onboarding: false })).toBe(false);
+    expect(vis(item, HR, { entitled: false, enabled: false, onboarding: true })).toBe(false);
+    expect(vis(item, ADMIN, { entitled: true, enabled: true, onboarding: true })).toBe(false);
+    expect(item.to).toBe("/app/people/onboarding");
+    expect(peopleItems.findIndex((n) => n.label === "Onboarding")).toBeLessThan(peopleItems.findIndex((n) => n.label === "Checklists"));
   });
 });

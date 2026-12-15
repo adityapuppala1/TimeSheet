@@ -92,6 +92,9 @@ const PeoplePolicyPage = lazy(() => peoplePolicyPages().then((m) => ({ default: 
 const peopleChecklistPages = () => import("./pages/PeopleChecklists");
 const PeopleChecklistsPage = lazy(() => peopleChecklistPages().then((m) => ({ default: m.PeopleChecklistsPage })));
 const PeopleChecklistRunPage = lazy(() => peopleChecklistPages().then((m) => ({ default: m.PeopleChecklistRunPage })));
+const peopleOnboardingPages = () => import("./pages/PeopleOnboarding");
+const PeopleOnboardingPage = lazy(() => peopleOnboardingPages().then((m) => ({ default: m.PeopleOnboardingPage })));
+const PeopleOnboardingPersonPage = lazy(() => peopleOnboardingPages().then((m) => ({ default: m.PeopleOnboardingPersonPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
@@ -290,7 +293,9 @@ const router = createBrowserRouter([
       // Reads stay available when core is off (D8), so no RequireHrms; the pages hide write controls. Declared before people/:userId.
       { path: "people/policies", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePoliciesPage /></PageShell></RequirePermission> },
       { path: "people/policies/:policyId", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePolicyPage /></PageShell></RequirePermission> },
-      // Reads stay available with onboarding off (D12), so no RequireHrms. Declared before people/:userId.
+      // Reads stay available with onboarding off (D12, D18), so no RequireHrms. Declared before people/:userId.
+      { path: "people/onboarding", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleOnboardingPage /></PageShell></RequirePermission> },
+      { path: "people/onboarding/:preJoinerId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleOnboardingPersonPage /></PageShell></RequirePermission> },
       { path: "people/checklists", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleChecklistsPage /></PageShell></RequirePermission> },
       { path: "people/checklists/:runId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleChecklistRunPage /></PageShell></RequirePermission> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },

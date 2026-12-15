@@ -120,7 +120,9 @@ export interface FixtureTask {
 export interface FixtureRun {
   id?: string;
   kind?: string;
-  subjectUserId: string;
+  /** The user subject; for a pre-joiner's run (4b D10) pass preJoinerId and leave this out. */
+  subjectUserId?: string;
+  preJoinerId?: string;
   anchorDate: string;
   status?: "OPEN" | "DONE" | "CANCELLED";
   templateId?: string;
@@ -132,7 +134,11 @@ export interface FixtureRun {
   tasks: FixtureTask[];
 }
 
-/** A run and its tasks written straight into the world (openKey set while OPEN). Returns the run id and the task ids in order. */
+/** The open key a run of `kind` holds while OPEN: the pre-joiner form for a pre-joiner's run, else the user form. */
+const openKeyOf = (kind: string, r: FixtureRun) => (r.preJoinerId ? `${kind}:prejoiner:${r.preJoinerId}` : `${kind}:user:${r.subjectUserId}`);
+
+/** A run and its tasks written straight into the world (openKey set while OPEN: the user form, or the pre-joiner form for a
+ *  pre-joiner's run). Returns the run id and the task ids in order. */
 export function addRun(world: HrChangeWorld, r: FixtureRun): { runId: string; taskIds: string[] } {
   const runId = r.id ?? randomUUID();
   const kind = r.kind ?? "ONBOARDING";
@@ -144,10 +150,11 @@ export function addRun(world: HrChangeWorld, r: FixtureRun): { runId: string; ta
     templateVersion: r.templateVersion ?? 1,
     templateName: r.templateName ?? "Standard joining",
     kind,
-    subjectUserId: r.subjectUserId,
+    subjectUserId: r.subjectUserId ?? null,
+    preJoinerId: r.preJoinerId ?? null,
     anchorDate: day(r.anchorDate),
     status,
-    openKey: status === "OPEN" ? `${kind}:user:${r.subjectUserId}` : null,
+    openKey: status === "OPEN" ? openKeyOf(kind, r) : null,
     startedById: r.startedById ?? "hal",
     cancelledById: status === "CANCELLED" ? "hal" : null,
     cancelReason: r.cancelReason ?? null,

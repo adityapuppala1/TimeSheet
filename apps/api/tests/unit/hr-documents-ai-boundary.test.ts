@@ -9,7 +9,8 @@
  *     *-ai-*, *-ai.*, ai/..., plus agent-run*, *analytics*, search.*, *capture*) never mentions HR
  *     documents in its own text;
  *   - plan 3b D18 and plan 4a D16 add the policy library and the checklist engine (services/hr-checklists/, its
- *     routes and its four tables) to both layers;
+ *     routes and its four tables) to both layers; plan 4b D15 adds the pre-joiners (services/hr-pre-joiners/, their
+ *     routes and the HrPreJoiner table) to both layers, and keeps services/user-create.service.ts out of the graph;
  *   - by import graph: starting from every guarded file, the RELATIVE imports inside src/ are
  *     followed transitively (static, re-export and dynamic `import("...")`, type-only ones included,
  *     to stay conservative), and no file reached may live under services/hr-documents/ or read the
@@ -35,6 +36,10 @@ const READS_HR_POLICY_TABLES = /\.(hrCompanyPolicy(?:Version)?|hrPolicyAcknowled
 const MENTIONS_HR_CHECKLISTS = /hr-checklists|HrChecklist|hrChecklist/;
 /** A Prisma delegate read or write of a checklist table (templates, template tasks, runs, tasks), on any client. */
 const READS_HR_CHECKLIST_TABLES = /\.(hrChecklist(?:Template(?:Task)?|Run|Task))\s*\.\s*[a-zA-Z]+\s*\(/;
+/** Plan 4b D15: the pre-joiners (their module folder, their controller and their table). A pre-joiner is a non-user's personal data. */
+const MENTIONS_HR_PRE_JOINERS = /hr-pre-joiners|HrPreJoiner|hrPreJoiner/;
+/** A Prisma delegate read or write of the pre-joiner table, on any client. */
+const READS_HR_PRE_JOINER_TABLE = /\.(hrPreJoiner)\s*\.\s*[a-zA-Z]+\s*\(/;
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -290,6 +295,72 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
       .filter(([file]) => rel(file).startsWith("services/hr-checklists/") || READS_HR_CHECKLIST_TABLES.test(source(file)))
       .map(([, path]) => path.join(" -> "));
     expect(offenders).toEqual([]);
+  });
+
+  it("plan 4b D15: no AI, doc-index, search, analytics, agent-run or capture module mentions the pre-joiners or their table", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_PRE_JOINERS.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_PRE_JOINERS.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 4b D15: no guarded module reaches services/hr-pre-joiners/, the pre-joiner routes, or any module that reads the HrPreJoiner table, through its imports", () => {
+    const graph = reachable(guardedFiles());
+    const offenders = [...graph.entries()]
+      .filter(
+        ([file]) =>
+          rel(file).startsWith("services/hr-pre-joiners/") || rel(file) === "controllers/hr-pre-joiners.controller.ts" || READS_HR_PRE_JOINER_TABLE.test(source(file))
+      )
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 4b D15: no guarded module imports services/user-create.service.ts, directly or through its imports", () => {
+    const createService = join(SRC, "services/user-create.service.ts");
+    expect(existsSync(createService)).toBe(true);
+    const graph = reachable(guardedFiles());
+    expect(graph.has(createService) ? graph.get(createService)!.join(" -> ") : null).toBeNull();
+  });
+
+  it("plan 4b D15: the pre-joiner patterns catch the module, its routes and its table, and not unrelated words", () => {
+    const service = join(SRC, "services/hr-pre-joiners/pre-joiner.service.ts");
+    expect(READS_HR_PRE_JOINER_TABLE.test(source(join(SRC, "services/hr-pre-joiners/pre-joiner-views.ts")))).toBe(true);
+    expect(MENTIONS_HR_PRE_JOINERS.test(source(service))).toBe(true);
+    expect(MENTIONS_HR_PRE_JOINERS.test(source(join(SRC, "controllers/hr-pre-joiners.controller.ts")))).toBe(true);
+    expect(resolveImport(join(SRC, "services/x.ts"), "./hr-pre-joiners/pre-joiner.service.js")).toBe(service);
+    for (const read of ["await tx.hrPreJoiner.findUnique({ where })", "prisma.hrPreJoiner .findMany({})", "db.hrPreJoiner.update({ where, data })"]) {
+      expect(READS_HR_PRE_JOINER_TABLE.test(read), read).toBe(true);
+    }
+    for (const mention of ['import { x } from "./hr-pre-joiners/pre-joiner-views.js";', "type HrPreJoinerView", "hrPreJoinersApi"]) {
+      expect(MENTIONS_HR_PRE_JOINERS.test(mention), mention).toBe(true);
+    }
+    for (const legal of ["const joiner = 1;", "prisma.user.findMany({})", "hr.pre_joiner_created", "preJoinerId"]) {
+      expect(MENTIONS_HR_PRE_JOINERS.test(legal) || READS_HR_PRE_JOINER_TABLE.test(legal), legal).toBe(false);
+    }
+  });
+
+  it("plan 4b D15: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing under services/hr-pre-joiners/ and not the createUser service", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const graph = reachable(drafts);
+    const offenders = [...graph.entries()]
+      .filter(([file]) => rel(file).startsWith("services/hr-pre-joiners/") || rel(file) === "services/user-create.service.ts" || READS_HR_PRE_JOINER_TABLE.test(source(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("services/hr-pre-joiners and the pre-joiner routes import nothing from an ai-* module", () => {
+    const own = ALL.filter((file) => rel(file).startsWith("services/hr-pre-joiners/") || rel(file) === "controllers/hr-pre-joiners.controller.ts");
+    expect(own.map(rel)).toContain("services/hr-pre-joiners/pre-joiner-convert.ts");
+    expect(own.map(rel)).toContain("controllers/hr-pre-joiners.controller.ts");
+    for (const file of own) {
+      const imports = [...source(file).matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      expect(
+        imports.filter((spec) => /(^|[-/._])ai[-/._]/.test(spec)),
+        rel(file)
+      ).toEqual([]);
+    }
   });
 
   it("services/hr-documents, services/hr-policy-library, services/hr-checklists and the checklist routes import nothing from an ai-* module", () => {

@@ -164,11 +164,24 @@ export const hrChecklistArchiveSchema: z.ZodType<{ archived: boolean }> = hrStri
   archived: z.boolean(ARCHIVE_MESSAGE)
 });
 
-/** D6: HR starts a checklist from a template for a person. */
-export const hrChecklistStartSchema: z.ZodType<{ templateId: string; subjectUserId: string }> = hrStrictObject({
+/** 4a D6 / 4b D10: a start names exactly one subject, a user or a pre-joiner. */
+export type HrChecklistStartInput =
+  | { templateId: string; subjectUserId: string; preJoinerId?: undefined }
+  | { templateId: string; preJoinerId: string; subjectUserId?: undefined };
+
+/** D6: HR starts a checklist from a template for a person: a user (`subjectUserId`) or, from 4b, a pre-joiner
+ *  (`preJoinerId`, plan 4b D10). Exactly one of the two; neither or both is PERSON_MESSAGE. */
+export const hrChecklistStartSchema: z.ZodType<HrChecklistStartInput> = hrStrictObject({
   templateId: z.uuid(TEMPLATE_MESSAGE),
-  subjectUserId: personId
-});
+  subjectUserId: personId.optional(),
+  preJoinerId: personId.optional()
+})
+  .superRefine((value, ctx) => {
+    if ((value.subjectUserId === undefined) === (value.preJoinerId === undefined)) ctx.addIssue({ code: "custom", message: PERSON_MESSAGE });
+  })
+  .transform(({ templateId, subjectUserId, preJoinerId }): HrChecklistStartInput =>
+    subjectUserId === undefined ? { templateId, preJoinerId: preJoinerId ?? "" } : { templateId, subjectUserId }
+  );
 
 /** D7: cancelling a run needs a reason (free text, D14: never audited or mailed). */
 export const hrChecklistCancelSchema: z.ZodType<{ reason: string }> = hrStrictObject({
@@ -263,10 +276,18 @@ export interface HrChecklistProgress {
   overdue: number;
 }
 
+/**
+ * A run's subject as the views name it (plan 4b D10): a user, or a pre-joiner (`preJoiner` true). For a
+ * pre-joiner the id is the pre-joiner id and `avatarUrl` is null; the web links it to
+ * /app/people/onboarding/<id>, never to /app/people/<id>. `active`: an active human user, or a pre-joiner
+ * who is OFFERED or ACCEPTED.
+ */
+export type HrChecklistSubjectRef = HrPersonRef & { active: boolean; preJoiner: boolean };
+
 export interface HrChecklistRunSummary {
   id: string;
   kind: HrChecklistKind;
-  subject: HrPersonRef & { active: boolean };
+  subject: HrChecklistSubjectRef;
   templateName: string;
   templateVersion: number;
   /** YYYY-MM-DD. */
@@ -292,7 +313,7 @@ export interface HrChecklistRunsPage {
 export interface HrUnassignedChecklistTask {
   runId: string;
   kind: HrChecklistKind;
-  subject: HrPersonRef;
+  subject: HrChecklistSubjectRef;
   task: HrChecklistTaskView;
 }
 

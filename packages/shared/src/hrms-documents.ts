@@ -190,7 +190,10 @@ export const hrDocumentReasonSchema: z.ZodType<{ reason: string }> = fixedStrict
 
 export interface HrDocumentView {
   id: string;
-  userId: string;
+  /** The owner: a user (`userId`) or, from phase 4b, a pre-joiner (`preJoinerId`; plan 4b D12). A user-owned
+   *  document has a string userId and a null preJoinerId. */
+  userId: string | null;
+  preJoinerId: string | null;
   type: { id: string; name: string; category: HrDocumentCategory; restricted: boolean; maskedCopyOnly: boolean };
   status: HrDocumentStatus;
   /** Generated `<type-name-slug>-<YYYY-MM-DD>.<ext>` (D4); also the download name. */

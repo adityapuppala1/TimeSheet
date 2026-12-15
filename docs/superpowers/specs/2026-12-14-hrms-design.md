@@ -392,6 +392,11 @@ Added to the build order:
   acknowledges, with acknowledgements stored and re-requested when the version changes; built on the policy
   library acknowledgements. (2) a retention rule per document type (`retentionYearsAfterExit`, default 8,
   marked "confirm with counsel" in the UI).
+- 4b: pre-joiner personal email and phone are personal data of a non-user: omitted from default reads, shown only
+  on the pre-joiner detail view to hr:view, never in lists, audits, logs, mails or AI. They are nulled at
+  conversion (the personal email moves to `EmployeeProfile.personalEmail`). A WITHDRAWN pre-joiner shows a 180-day
+  `retainUntil` ('confirm with counsel'). Pre-joiner documents follow the 3a rules and cannot be purged by request
+  (plan 4b D2, D12).
 - 6: (1) the retention clock starts at the exit date; (2) a daily worker lists records past retention for
   HR_ADMIN review, then anonymises the HR profile (encrypted columns nulled, names replaced, blind indexes
   removed) and purges documents through the DOCUMENT_PURGE request (maker-checker), keeping a minimal audit
@@ -402,6 +407,13 @@ Added to the build order:
   TODO (phase 6): the anonymiser must also null the free text of a subject's checklists (`HrChecklistTask.note`,
   `HrChecklistRun.cancelReason`), and "Download my data" includes the person's checklist tasks as subject
   (plan 4a D14).
+  TODO (phase 6): the retention review also lists WITHDRAWN pre-joiners past `retainUntil`, and OFFERED or
+  ACCEPTED ones whose planned join date is more than 180 days past. It anonymises them (name 'Former candidate';
+  personal email and phone null) and purges their documents (`DOCUMENT_PURGE` gains a pre-joiner subject, or a
+  dedicated retention purge). The anonymiser also anonymises the JOINED `HrPreJoiner` row linked to a user past
+  retention, and 'Download my data' includes it (plan 4b D2).
+  TODO (phase 6): Audit rows written before joining carry only preJoinerId; the user's audit history and
+  'Download my data' must join through HrPreJoiner.userId (plan 4b).
 - 8: (1) a PII access report for HR_ADMIN (who revealed or exported whose data, when, from where; filterable,
   CSV export, itself audited); (2) docs/PRIVACY_AND_COMPLIANCE.md for the owner and their counsel: what the
   app does per DPDP/GDPR duty, what the organisation must do, and the unverified retention defaults.
@@ -409,5 +421,8 @@ Added to the build order:
     decide whether to restrict it.
   - PRIVACY_AND_COMPLIANCE.md: checklist assignees outside HR see the subject's name and their own task
     (plan 4a D15).
+  - PRIVACY_AND_COMPLIANCE.md: the pre-joiner data categories, the 180-day default for people who never join, that
+    the product never emails a pre-joiner, and the ghost-employee residual: HR converts without a checker; the
+    control is phase 7's payroll export and its maker-checker lock (plan 4b D14).
 - Every phase: no PII in logs, AI prompts, analytics or error messages; new personal fields go through the
   masking rules and the TENANT_CLIENT_OMIT list when sensitive.

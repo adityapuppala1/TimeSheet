@@ -5,6 +5,7 @@
  */
 import type { HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumentsView, HrMyPoliciesView, HrMyPolicyItem, HrPolicyAdminView, HrPolicyDetailView, HrPolicyInput, HrPolicyPeoplePage, HrPolicyScopeOptions, HrPolicyVersionView, HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
 import type { HrChecklistKind, HrChecklistRunStatus, HrChecklistRunSummary, HrChecklistRunView, HrChecklistRunsPage, HrChecklistTaskView, HrChecklistTemplateDetailView, HrChecklistTemplateInput, HrChecklistTemplateView, HrMyChecklistTasksView, HrUnassignedChecklistPage } from "@timesheet/shared";
+import type { HrPreJoinerConvertInput, HrPreJoinerConvertResult, HrPreJoinerInput, HrPreJoinerListStatus, HrPreJoinerView, HrPreJoinerWithdrawReason, HrPreJoinersPage, HrSeatHeadroomView } from "@timesheet/shared";
 import { saveBlob } from "../lib/download";
 import { api } from "./api";
 
@@ -306,7 +307,9 @@ export const hrChecklistsApi = {
   unassigned: async (cursor?: string) => (await api.get<HrUnassignedChecklistPage>("/hr/checklists/unassigned", { params: cursor ? { cursor } : {} })).data,
   run: async (runId: string) => (await api.get<HrChecklistRunView>(runBase(runId))).data,
   person: async (userId: string) => (await api.get<HrChecklistRunSummary[]>(`/hr/people/${encodeURIComponent(userId)}/checklists`)).data,
-  start: async (templateId: string, subjectUserId: string) => (await api.post<HrChecklistRunView>("/hr/checklists", { templateId, subjectUserId })).data,
+  /** Two forms (4b D10): a user subject (positional, as 4a), or a pre-joiner subject ({ templateId, preJoinerId }). */
+  start: async (first: string | { templateId: string; preJoinerId: string }, subjectUserId?: string) =>
+    (await api.post<HrChecklistRunView>("/hr/checklists", typeof first === "string" ? { templateId: first, subjectUserId } : first)).data,
   cancel: async (runId: string, reason: string) => (await api.post<HrChecklistRunView>(`${runBase(runId)}/cancel`, { reason })).data,
   templates: async (kind?: HrChecklistKind, includeArchived = false) =>
     (await api.get<HrChecklistTemplateView[]>("/hr/checklist-templates", { params: kind ? { kind, includeArchived } : { includeArchived } })).data,
@@ -314,4 +317,36 @@ export const hrChecklistsApi = {
   createTemplate: async (body: HrChecklistTemplateInput) => (await api.post<HrChecklistTemplateDetailView>("/hr/checklist-templates", body)).data,
   updateTemplate: async (id: string, body: HrChecklistTemplateInput) => (await api.put<HrChecklistTemplateDetailView>(templateBase(id), body)).data,
   setTemplateArchived: async (id: string, archived: boolean) => (await api.post<HrChecklistTemplateView>(`${templateBase(id)}/archive`, { archived })).data
+};
+
+// ---- Phase 4b: pre-joiners (People > Onboarding) ----
+export const hrPreJoinersKey = (status: HrPreJoinerListStatus) => ["hr", "pre-joiners", "list", status] as const;
+export const hrPreJoinerKey = (id: string) => ["hr", "pre-joiners", "detail", id] as const;
+export const hrPreJoinerDocumentsKey = (id: string, includeDeleted: boolean) => ["hr", "pre-joiners", "documents", id, includeDeleted] as const;
+export const hrSeatHeadroomKey = ["hr", "pre-joiners", "seats"] as const;
+
+const preJoinerBase = (id: string) => `/hr/pre-joiners/${encodeURIComponent(id)}`;
+
+export const hrPreJoinersApi = {
+  list: async (status: HrPreJoinerListStatus, cursor?: string) =>
+    (await api.get<HrPreJoinersPage>("/hr/pre-joiners", { params: cursor ? { status, cursor } : { status } })).data,
+  get: async (id: string) => (await api.get<HrPreJoinerView>(preJoinerBase(id))).data,
+  seats: async () => (await api.get<HrSeatHeadroomView>("/hr/pre-joiners/seats")).data,
+  create: async (body: HrPreJoinerInput) => (await api.post<HrPreJoinerView>("/hr/pre-joiners", body)).data,
+  update: async (id: string, body: Partial<HrPreJoinerInput>) => (await api.patch<HrPreJoinerView>(preJoinerBase(id), body)).data,
+  accept: async (id: string) => (await api.post<HrPreJoinerView>(`${preJoinerBase(id)}/accept`, {})).data,
+  withdraw: async (id: string, reason: HrPreJoinerWithdrawReason) => (await api.post<HrPreJoinerView>(`${preJoinerBase(id)}/withdraw`, { reason })).data,
+  convert: async (id: string, body: HrPreJoinerConvertInput) => (await api.post<HrPreJoinerConvertResult>(`${preJoinerBase(id)}/convert`, body)).data,
+  documents: async (id: string, includeDeleted = false) =>
+    (await api.get<HrDocumentView[]>(`${preJoinerBase(id)}/documents`, { params: includeDeleted ? { includeDeleted: true } : {} })).data,
+  upload: async (id: string, file: File, fields: { typeId: string; expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
+    const body = new FormData();
+    body.append("typeId", fields.typeId);
+    if (fields.expiresOn) body.append("expiresOn", fields.expiresOn);
+    if (fields.maskedCopyConfirmed) body.append("maskedCopyConfirmed", "true");
+    // A neutral name, as the 3a upload does: the disk name must not leave the browser.
+    const dot = file.name.lastIndexOf(".");
+    body.append("file", file, `upload${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
+    return (await api.post<HrDocumentView>(`${preJoinerBase(id)}/documents`, body, { headers: { "Content-Type": "multipart/form-data" } })).data;
+  }
 };

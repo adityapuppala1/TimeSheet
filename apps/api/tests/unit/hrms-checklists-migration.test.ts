@@ -50,6 +50,17 @@ const header = () => file().split("\n").filter((line) => line.startsWith("--")).
 
 const schema = () => readFileSync(path.join(PRISMA_DIR, "schema.prisma"), "utf8");
 
+/** A later migration that adds an `HrChecklistRun` column with its own guarded DDL (and pins it in its own test,
+ *  hrms-pre-joiners-migration.test.ts): `preJoinerId`, the run's second subject (plan 4b D10). The column check
+ *  below reads the UNION of both migrations, so the model still has to match the SQL. */
+const LATER = "20261215120000_hrms_pre_joiners";
+const laterCode = () =>
+  readFileSync(path.join(MIGRATIONS_DIR, LATER, "migration.sql"), "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .toLowerCase();
+
 /** The body of `<keyword> <name> { ... }` in schema.prisma (up to the first `}` at a line start),
  *  `//` comments stripped. String search, not a regex: no backtracking over the long schema. */
 function prismaBlock(keyword: "enum" | "model", name: string): string {
@@ -139,6 +150,12 @@ const columnsOf = (body: string) =>
       const rest = line.slice(close + 1).trim();
       return { name: line.slice(1, close), rest: rest.endsWith(",") ? rest.slice(0, -1) : rest };
     });
+
+/** The columns `table` has once every migration ran: its CREATE TABLE here plus the later guarded ADD COLUMNs. */
+const allColumnsOf = (table: string) => [
+  ...columnsOf(createBody(table)),
+  ...[...laterCode().matchAll(new RegExp(`'alter table \`${table.toLowerCase()}\` add column \`(\\w+)\` ([^']*)'`, "g"))].map((m) => ({ name: m[1], rest: m[2] }))
+];
 
 /** The index (or unique key) Prisma names for `cols` on `table`, as the SQL line declares it. */
 function indexLine(table: string, cols: string[], unique: boolean): string {
@@ -415,7 +432,7 @@ describe(`tenant migration ${NAME}`, () => {
   it("Prisma models and the migration list the same columns", () => {
     for (const table of TABLES) {
       const fields = modelFields(table);
-      const columns = columnsOf(createBody(table));
+      const columns = allColumnsOf(table);
       expect(columns.map((c) => c.name).sort(), table).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
       for (const field of fields) {
         const label = `${table}.${field.name}`;

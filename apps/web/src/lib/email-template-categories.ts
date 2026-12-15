@@ -53,7 +53,8 @@ const EXACT: Record<string, EmailTemplateCategoryId> = {
   "reminder.escalation.manager": "timesheets",
   "reminder.punch_in": "attendance",
   "reminder.punch_out": "attendance",
-  "goal.digest": "digests"
+  "goal.digest": "digests",
+  "user.invite": "account"
 };
 
 const PREFIX: Array<[string, EmailTemplateCategoryId]> = [

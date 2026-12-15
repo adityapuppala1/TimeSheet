@@ -20,8 +20,8 @@
  *     MEDICAL between the health-type read and the list query). Filters combine through `AND: [...]`
  *     only, so a caller's typeId can never replace the notIn. Via "hr" always needs hr:view, checked
  *     here explicitly: visibleHrSubject's owner flag never grants hr-side access.
- *   - D8: audit metadata is { subjectUserId, documentId } and nothing else (no type, no category, no
- *     name), and no AI, search or analytics module reads this service (hr-documents-ai-boundary.test).
+ *   - D8: audit metadata is { subjectUserId, documentId } (a pre-joiner's: { preJoinerId, documentId }) and nothing else (no
+ *     type, no category, no name), and no AI, search or analytics module reads this service (hr-documents-ai-boundary.test).
  *   - D11: upload, verify and reject need the documents module (assertHrmsModuleEnabled("documents"));
  *     lists, download and delete do not, so documents on file stay readable (and a soft delete, which
  *     reduces exposure, still works) after a downgrade.
@@ -69,13 +69,15 @@
  *   2. the subject's User row, EXCLUSIVE (profile.service.ts#lockProfileSubject). An upload by someone
  *      else (HR) locks the subject's and the uploader's rows together, ascending, in ONE statement,
  *      because the insert and the audit row share-lock the uploader's row through their foreign keys
- *      (the 1b D10 / phase 2 D12 rule). Then the quota re-check (3b, no lock), the duplicate check, the
- *      insert and the audit row.
+ *      (the 1b D10 / phase 2 D12 rule). For a pre-joiner (4b D13): the pre-joiner row FOR UPDATE (its
+ *      status re-checked), then the uploader's User row FOR UPDATE. Then the quota re-check (3b, no
+ *      lock), the duplicate check, the insert and the audit row.
  * LOCK ORDER of verify, reject and delete (Task 6; lockActionTarget), the same shape:
  *   1. the document's HrDocumentType row, SHARED, so a type edit raising its protection either commits
  *      before the action reads the type or waits for the action;
  *   2. the subject's User row with the actor's, ascending, in ONE statement (lockProfileSubject; the
- *      audit insert share-locks the actor's row through its foreign key);
+ *      audit insert share-locks the actor's row through its foreign key); for a pre-joiner's document (4b D13),
+ *      the pre-joiner row FOR UPDATE, then the actor's User row FOR UPDATE;
  *   3. a fresh read of the document and its type, the checks again, then the conditional update of the
  *      document row and the audit row.
  * The document row is locked LAST, after the User rows, as a DOCUMENT_PURGE decision does (the engine
@@ -88,6 +90,29 @@
  * the engine's decision transaction (User rows, then the request row, then the document row) and reads no
  * type at all; the purge request's visibility checks read the type without a lock, before the engine starts.
  * Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY, never a 500.
+ *
+ * PRE-JOINER DOCUMENTS (plan 4b D12, D13). A document belongs to a user (userId) or to a pre-joiner (preJoinerId: someone
+ * offered a job who has no account yet); hrDocumentOwnerOf reads which (userId wins; neither is a policy file, never served
+ * here). The rules for a pre-joiner's document:
+ *   - Reached only via "hr" (document-access.ts: no "self" for a null owner, nobody is its subject): never by the pre-joiner,
+ *     who has no login, never through /profile/me, never by a manager, an ADMIN or an employee. Every 3a visibility rule
+ *     holds (MEDICAL hidden without hr:documents:sensitive, restricted locked), and S5 holds (the uploader may not decide).
+ *   - Routes: listHrPreJoinerDocuments and uploadHrPreJoinerDocument (the pre-joiner routes); verify, reject, delete and
+ *     download are the same /documents/:id actions, which read the owner from the row.
+ *   - Upload, verify and reject need the pre-joiner OFFERED or ACCEPTED (409 HR_PRE_JOINER_CLOSED), checked early and again
+ *     under the pre-joiner's lock. Upload also needs onboarding on, besides documents. Delete and download work in any status.
+ *   - Locks: the type S, then the pre-joiner FOR UPDATE (pre-joiner-lock.ts#lockHrPreJoiner), then the actor's User row FOR
+ *     UPDATE (lockProfileSubject(tx, actorId)), then the re-read. Conversion takes the pre-joiner FOR UPDATE first and never a
+ *     type row, so the two never wait on each other's pre-joiner or type row; a document moved while an action waited is 409
+ *     HR_REQUEST_BUSY. They can still meet on User rows (final review NIT 1): this path takes the actor's row FOR UPDATE, and
+ *     conversion share-locks its actor's row and then the new account's manager's row (foreign keys), not in ascending order,
+ *     while a user PATCH takes its rows FOR UPDATE ascending. That rare User-row S/X cycle is detected by InnoDB (1213), and both
+ *     this path and conversion answer it as 409 HR_REQUEST_BUSY: nothing is written and a retry is safe.
+ *   - Audit metadata is { preJoinerId, documentId }; no decision notice (no login); no purge request (409
+ *     HR_DOCUMENT_NOT_JOINED: a DOCUMENT_PURGE needs a user subject; phase 6's retention purge covers these); not in the 3a
+ *     queue or the 3b expiry sweep (both read user-owned rows only); the quota counts its bytes like any other.
+ *   - Conversion re-owns the rows (moveHrPreJoinerDocumentsTx) without touching the bytes: the AADs name the document id,
+ *     never the owner (document-store.ts).
  *
  * DECISIONS RECORDED (review of Task 5):
  *   - Uploading for a DEACTIVATED person via hr is allowed on purpose: exit paperwork (relieving
@@ -130,6 +155,8 @@ import { sameUserId } from "../hr-change/eligibility.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { canonicalHrActorId, lockProfileSubject, visibleHrSubject, type HrSubjectRow } from "../hr-profile/profile.service.js";
+import { hrPreJoinerClosed, hrPreJoinerForbidden, hrPreJoinerNotFound, lockHrPreJoiner, type HrPreJoinerRow } from "../hr-pre-joiners/pre-joiner-lock.js";
+import { hrPreJoinerTransition } from "../hr-pre-joiners/pre-joiner-rules.js";
 import { assertHrmsModuleEnabled, getHrmsStatus } from "../hrms-settings.service.js";
 import { assertUploadIsClean } from "../virus-scan.service.js";
 import {
@@ -137,6 +164,7 @@ import {
   hrDocumentCan,
   hrDocumentListWhere,
   hrDocumentVisibility,
+  isHrDocumentSubject,
   type HrDocAccessDoc,
   type HrDocAccessViewer,
   type HrDocumentVia
@@ -205,6 +233,7 @@ const storedRecordInvalid = () => new AppError(500, "This document's storage rec
 const VIEW_SELECT = {
   id: true,
   userId: true,
+  preJoinerId: true,
   typeId: true,
   fileName: true,
   mime: true,
@@ -229,7 +258,27 @@ export const HR_DOCUMENT_VIEW_SELECT = VIEW_SELECT;
 const TYPE_SELECT = { id: true, name: true, category: true, sensitive: true, maskedCopyOnly: true } as const satisfies Prisma.HrDocumentTypeSelect;
 type TypeFacts = Prisma.HrDocumentTypeGetPayload<{ select: typeof TYPE_SELECT }>;
 
-function accessDoc(row: DocRow, userId: string, type: TypeFacts, purgePending: boolean): HrDocAccessDoc {
+/** 4b D12: whom a document belongs to. A user (userId), or a pre-joiner (preJoinerId) who has no account yet. */
+export type HrDocumentOwner = { kind: "user"; id: string } | { kind: "preJoiner"; id: string };
+
+/** userId -> user; else preJoinerId -> preJoiner; else null (a policy file: never served here). */
+export function hrDocumentOwnerOf(row: { userId: string | null; preJoinerId: string | null }): HrDocumentOwner | null {
+  if (row.userId) return { kind: "user", id: row.userId };
+  if (row.preJoinerId) return { kind: "preJoiner", id: row.preJoinerId };
+  return null;
+}
+
+/** The access layer's subject: the user owner's id, or null for a pre-joiner (no "self", nobody is its subject). */
+const subjectUserIdOf = (owner: HrDocumentOwner): string | null => (owner.kind === "user" ? owner.id : null);
+/** The same owner: the same kind and the same id by sameUserId's rule (the collation), never two empty ids. */
+const sameOwner = (a: HrDocumentOwner, b: HrDocumentOwner) => a.kind === b.kind && !!a.id && !!b.id && sameUserId(a.id, b.id);
+/** The row columns that name an owner on insert. A user's upload writes exactly what 3a wrote. */
+const ownerColumns = (owner: HrDocumentOwner) => (owner.kind === "user" ? { userId: owner.id } : { preJoinerId: owner.id });
+/** D8 audit metadata: ids only. 4b D12: a pre-joiner's documents carry { preJoinerId, documentId }. */
+const auditMetaOf = (owner: HrDocumentOwner, documentId: string) =>
+  owner.kind === "user" ? { subjectUserId: owner.id, documentId } : { preJoinerId: owner.id, documentId };
+
+function accessDoc(row: DocRow, userId: string | null, type: TypeFacts, purgePending: boolean): HrDocAccessDoc {
   return {
     userId,
     uploadedById: row.uploadedById,
@@ -266,6 +315,7 @@ function viewOf(viewer: HrActor, row: DocRow, doc: HrDocAccessDoc, type: TypeFac
   return {
     id: row.id,
     userId: doc.userId,
+    preJoinerId: row.preJoinerId,
     type: { id: type.id, name: type.name, category, restricted: isRestrictedHrDocumentType({ sensitive: type.sensitive, category }), maskedCopyOnly: type.maskedCopyOnly },
     status: doc.status,
     fileName: row.fileName,
@@ -307,11 +357,12 @@ function pendingPurgeWhere(viewer: HrActor, ids: string[]): Prisma.HrChangeReque
 export async function buildHrDocumentViews(viewer: HrActor, rows: DocRow[], via: HrDocumentVia, moduleOn: boolean): Promise<BuiltView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const [types, purges, users] = await Promise.all([
+  const [types, purges, users, joiners] = await Promise.all([
     prisma.hrDocumentType.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.typeId))] } }, select: TYPE_SELECT }),
     prisma.hrChangeRequest.findMany({ where: pendingPurgeWhere(viewer, ids), select: { field: true } }),
     // Deactivated people included on purpose: a document uploaded or checked by them must still say who.
-    prisma.user.findMany({ where: { id: { in: peopleOf(rows) } }, select: { id: true, name: true, avatarUrl: true } })
+    prisma.user.findMany({ where: { id: { in: peopleOf(rows) } }, select: { id: true, name: true, avatarUrl: true } }),
+    preJoinerNamesOf(rows)
   ]);
   const typeById = new Map(types.map((t) => [t.id.toLowerCase(), t]));
   const pending = new Set(purges.map((p) => p.field.toLowerCase()));
@@ -321,16 +372,30 @@ export async function buildHrDocumentViews(viewer: HrActor, rows: DocRow[], via:
   const out: BuiltView[] = [];
   for (const row of rows) {
     const type = typeById.get(row.typeId.toLowerCase());
-    if (!type || !row.userId) continue;
-    const doc = accessDoc(row, row.userId, type, pending.has(row.id.toLowerCase()));
-    // Defence in depth behind hrDocumentListWhere: a hidden row leaves nothing, not even its id.
+    const owner = hrDocumentOwnerOf(row);
+    if (!type || !owner) continue;
+    const doc = accessDoc(row, subjectUserIdOf(owner), type, pending.has(row.id.toLowerCase()));
+    // Defence in depth behind hrDocumentListWhere: a hidden row leaves nothing, not even its id. A pre-joiner's
+    // document is hidden via self for everyone (4b D12), so it never reaches a /profile/me list.
     if (hrDocumentVisibility(viewer, doc, via) === "hidden") continue;
-    out.push({
-      subject: ref(row.userId) ?? { id: row.userId, name: "Former user", avatarUrl: null },
-      view: viewOf(viewer, row, doc, type, via, moduleOn, ref)
-    });
+    out.push({ subject: subjectRefOf(owner, ref, joiners), view: viewOf(viewer, row, doc, type, via, moduleOn, ref) });
   }
   return out;
+}
+
+/** 4b D12: the names of the pre-joiners `rows` belong to (id and name only, never the personal email or phone, D2), in ONE
+ *  query, and none at all when every row is a user's (so a 3a list reads exactly what it read before). */
+async function preJoinerNamesOf(rows: DocRow[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.flatMap((r) => (!r.userId && r.preJoinerId ? [r.preJoinerId] : [])))];
+  if (ids.length === 0) return new Map();
+  const found = await prisma.hrPreJoiner.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+  return new Map(found.map((p) => [p.id.toLowerCase(), p.name]));
+}
+
+/** The person a document is about: the user's ref, or for a pre-joiner a ref with no avatar (no account, so no picture). */
+function subjectRefOf(owner: HrDocumentOwner, ref: (id: string | null) => HrPersonRef | null, joiners: Map<string, string>): HrPersonRef {
+  if (owner.kind === "user") return ref(owner.id) ?? { id: owner.id, name: "Former user", avatarUrl: null };
+  return { id: owner.id, name: joiners.get(owner.id.toLowerCase()) ?? "Former joiner", avatarUrl: null };
 }
 
 async function documentsModuleOn(): Promise<boolean> {
@@ -371,6 +436,31 @@ export async function listHrDocuments(actor: HrActor, subjectUserId: string, via
     documentsModuleOn()
   ]);
   return (await buildHrDocumentViews(actor, rows, via, moduleOn)).map((b) => b.view);
+}
+
+/** 4b D4: the pre-joiner an hr-side read is about, or 404 HR_PRE_JOINER_NOT_FOUND (one answer for an unknown id and for a
+ *  caller without hr:view). A plain read of the id only: never the personal email or the phone (D2). */
+async function visiblePreJoinerId(actor: HrActor, preJoinerId: unknown): Promise<string> {
+  if (!holds(actor, permissions.HR_VIEW) || !validId(preJoinerId)) throw hrPreJoinerNotFound();
+  const row = await prisma.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { id: true } });
+  if (!row) throw hrPreJoinerNotFound();
+  return row.id;
+}
+
+/** hr:view (404 HR_PRE_JOINER_NOT_FOUND otherwise, the same as unknown). The pre-joiner's documents, not deleted (includeDeleted "true" for
+ *  hr:manage), never purged, hrDocumentListWhere applied; newest first, at most 200. No module gate. Only rows the pre-joiner still OWNS
+ *  (userId null: hrDocumentOwnerOf's rule), so a row a conversion moved is never listed here. */
+export async function listHrPreJoinerDocuments(actor: HrActor, preJoinerId: string, query: unknown): Promise<HrDocumentView[]> {
+  const q = listQuery.parse(query ?? {});
+  const ownerId = await visiblePreJoinerId(actor, preJoinerId);
+  const conditions: Prisma.HrDocumentWhereInput[] = [{ preJoinerId: ownerId }, { userId: null }, { purgedAt: null }];
+  if (!(q.includeDeleted === "true" && holds(actor, permissions.HR_MANAGE))) conditions.push({ deletedAt: null });
+  conditions.push(hrDocumentListWhere(actor, await healthHrDocumentTypeIds(prisma)));
+  const [rows, moduleOn] = await Promise.all([
+    prisma.hrDocument.findMany({ where: { AND: conditions }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIST_MAX, select: VIEW_SELECT }),
+    documentsModuleOn()
+  ]);
+  return (await buildHrDocumentViews(actor, rows, "hr", moduleOn)).map((b) => b.view);
 }
 
 const TAKE_MESSAGE = `Enter a page size of 1 to ${QUEUE_TAKE_MAX}.`;
@@ -432,12 +522,26 @@ function assertTypeAllows(actor: HrActor, type: HrDocumentTypeRow | null, via: H
 
 /** D14: the same file for the same person and type, on file (not deleted, not purged, not rejected: re-uploading after a
  *  rejection is the way forward). Reads sha256 by name (omitted). */
-async function assertNotDuplicate(db: Prisma.TransactionClient, userId: string, typeId: string, sha256: string): Promise<void> {
+async function assertNotDuplicate(db: Prisma.TransactionClient, owner: HrDocumentOwner, typeId: string, sha256: string): Promise<void> {
   const clash = await db.hrDocument.findFirst({
-    where: { userId, typeId, sha256, deletedAt: null, purgedAt: null, status: { not: "REJECTED" } },
+    where: { ...ownerColumns(owner), typeId, sha256, deletedAt: null, purgedAt: null, status: { not: "REJECTED" } },
     select: { id: true }
   });
   if (clash) throw duplicate();
+}
+
+/** Who an upload is for and how its transaction locks the owner (after the type's share lock): steps 4-10 are the same for both owners. */
+interface UploadTarget {
+  owner: HrDocumentOwner;
+  via: HrDocumentVia;
+  /** The uploader's canonical id. */
+  actorId: string;
+  /** The plan's quota (3b D12), from the documents gate. */
+  storageMb: number;
+  /** 3b D13: set only for a person uploading to their own record. */
+  selfUploaderId: string | null;
+  /** The owner's lock(s) and re-checks, taken right after the type's share lock (LOCK ORDER). */
+  lockOwner: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 /** Steps 1-10 of plan 3a Task 5, in order; each refusal happens before any write unless noted. Returns the uploader's view. */
@@ -453,8 +557,62 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
   const actorId = await canonicalHrActorId(actor, subject, owner);
   // 3. D11. The status it returns carries the plan's quota (3b D12), reused under the locks below.
   const status = await assertHrmsModuleEnabled("documents");
-  // 3b D13: only a person uploading to their own record is held to the self-upload cap.
-  const selfUploaderId = via === "self" ? subject.id : null;
+  return storeHrUpload(actor, upload, fields, {
+    owner: { kind: "user", id: subject.id },
+    via,
+    actorId,
+    storageMb: status.documentStorageMb,
+    // 3b D13: only a person uploading to their own record is held to the self-upload cap.
+    selfUploaderId: via === "self" ? subject.id : null,
+    // D14 under concurrency: type share locks never block each other and (userId, typeId, sha256) is not unique, so
+    // two identical uploads serialise HERE. At READ COMMITTED the duplicate check sees the other one once it has committed.
+    // HR's upload locks the uploader's row with the subject's, ascending, in one statement: its insert and audit
+    // share-lock the uploader's row through the uploadedById and actorId foreign keys (the D10/D12 rule).
+    lockOwner: (tx) => lockProfileSubject(tx, subject.id, actorId)
+  });
+}
+
+/**
+ * 4b D12: the 3a upload via "hr" with a PRE-JOINER as owner. hr:manage + hr:view (403 HR_PRE_JOINER_FORBIDDEN); onboarding AND
+ * documents on (403 HRMS_MODULE_OFF); the pre-joiner known (404 HR_PRE_JOINER_NOT_FOUND) and OFFERED or ACCEPTED (409
+ * HR_PRE_JOINER_CLOSED), checked again under its lock. LOCK ORDER (D13): the type S, then the pre-joiner FOR UPDATE (a conversion
+ * holding it makes this wait, then see JOINED and refuse: the file never lands on a joined pre-joiner), then the actor's User row
+ * FOR UPDATE (its insert and audit share-lock it through their foreign keys). The duplicate check is on (preJoinerId, typeId, sha256);
+ * no self-upload cap (HR uploads on the person's behalf). Audit hr.document_uploaded { preJoinerId, documentId }.
+ */
+export async function uploadHrPreJoinerDocument(actor: HrActor, preJoinerId: string, upload: HrDocumentUpload): Promise<HrDocumentView> {
+  if (!(holds(actor, permissions.HR_MANAGE) && holds(actor, permissions.HR_VIEW))) throw hrPreJoinerForbidden();
+  const fields = hrDocumentUploadFieldsSchema.parse(upload.fields);
+  await assertHrmsModuleEnabled("onboarding");
+  const status = await assertHrmsModuleEnabled("documents");
+  const actorId = await canonicalViewerId(actor, hrPreJoinerForbidden);
+  const joiner = await openPreJoiner(prisma, preJoinerId);
+  return storeHrUpload(actor, upload, fields, {
+    owner: { kind: "preJoiner", id: joiner.id },
+    via: "hr",
+    actorId,
+    storageMb: status.documentStorageMb,
+    selfUploaderId: null,
+    lockOwner: async (tx) => {
+      assertPreJoinerOpen((await lockHrPreJoiner(tx, joiner.id, "update")).status);
+      await lockProfileSubject(tx, actorId);
+    }
+  });
+}
+
+/** A pre-joiner a document may be filed on or decided for: known (404 HR_PRE_JOINER_NOT_FOUND) and OFFERED or ACCEPTED (409
+ *  HR_PRE_JOINER_CLOSED). A plain read (no lock): the transaction checks again under lockHrPreJoiner. */
+async function openPreJoiner(db: Prisma.TransactionClient, preJoinerId: unknown): Promise<{ id: string }> {
+  if (!validId(preJoinerId)) throw hrPreJoinerNotFound();
+  const row = await db.hrPreJoiner.findUnique({ where: { id: preJoinerId }, select: { id: true, status: true } });
+  if (!row) throw hrPreJoinerNotFound();
+  assertPreJoinerOpen(row.status);
+  return { id: row.id };
+}
+
+/** Steps 4-10 of the upload, for either owner (the caller has run steps 1-3: the fields, who, the gates). */
+async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: HrDocumentUploadFields, target: UploadTarget): Promise<HrDocumentView> {
+  const { owner, via, actorId, selfUploaderId } = target;
   // 4. The type, early (re-checked in full under the share lock below).
   const early = await prisma.hrDocumentType.findUnique({ where: { id: fields.typeId } });
   assertTypeAllows(actor, early, via, fields);
@@ -464,33 +622,30 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
   const bytes = await normaliseHrUpload(upload.buffer, mime);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   // 6. D14.
-  await assertNotDuplicate(prisma, subject.id, early.id, sha256);
+  await assertNotDuplicate(prisma, owner, early.id, sha256);
   // 6b. 3b D12/D13: the quota and the self cap, before any write.
-  await assertHrStorageRoom(prisma, status.documentStorageMb, bytes.length, selfUploaderId);
+  await assertHrStorageRoom(prisma, target.storageMb, bytes.length, selfUploaderId);
   // 7. D2/D15: the id first (the file's AAD needs it), then the file.
   const id = randomUUID();
   const sealed = await writeHrDocumentFile(id, bytes);
-  // 8. The row, under the type's share lock and the subject's row lock.
+  // 8. The row, under the type's share lock and the owner's lock(s).
   let row: DocRow;
   let typeAtLock: TypeFacts;
   try {
     ({ row, typeAtLock } = await prisma.$transaction(async (tx) => {
-      // LOCK ORDER (header): the type row (S) FIRST, then the subject's User row (X), then the insert and the audit.
+      // LOCK ORDER (header): the type row (S) FIRST, then the owner's lock(s) (the subject's User row X; or the pre-joiner
+      // X then the actor's User row X), then the insert and the audit. Two identical uploads serialise on the owner's lock.
       const type = await lockHrDocumentTypeForUpload(tx, early.id);
       assertTypeAllows(actor, type, via, fields);
-      // D14 under concurrency: type share locks never block each other and (userId, typeId, sha256) is not unique, so
-      // two identical uploads serialise HERE. At READ COMMITTED the check below sees the other one once it has committed.
-      // HR's upload locks the uploader's row with the subject's, ascending, in one statement: its insert and audit
-      // share-lock the uploader's row through the uploadedById and actorId foreign keys (the D10/D12 rule).
-      await lockProfileSubject(tx, subject.id, actorId);
+      await target.lockOwner(tx);
       // 3b D12/D13 again, on usage as it is now (a plain read, no new lock; the status read before the transaction).
       // A refusal throws, so the catch below removes the file this upload wrote (D15).
-      await assertHrStorageRoom(tx, status.documentStorageMb, sealed.sizeBytes, selfUploaderId);
-      await assertNotDuplicate(tx, subject.id, type.id, sealed.sha256);
+      await assertHrStorageRoom(tx, target.storageMb, sealed.sizeBytes, selfUploaderId);
+      await assertNotDuplicate(tx, owner, type.id, sealed.sha256);
       const created = await tx.hrDocument.create({
         data: {
           id,
-          userId: subject.id,
+          ...ownerColumns(owner),
           typeId: type.id,
           fileName: hrDocumentFileName(type.name, todayKeyFor(new Date(), null, serverTimezone), mime),
           mime,
@@ -504,7 +659,7 @@ export async function uploadHrDocument(actor: HrActor, subjectUserId: string, vi
         },
         select: VIEW_SELECT
       });
-      await auditTx(tx, actorId, "hr.document_uploaded", HR_DOCUMENT_ENTITY, id, { subjectUserId: subject.id, documentId: id }, ipOf(actor));
+      await auditTx(tx, actorId, "hr.document_uploaded", HR_DOCUMENT_ENTITY, id, auditMetaOf(owner, id), ipOf(actor));
       const facts: TypeFacts = { id: type.id, name: type.name, category: type.category, sensitive: type.sensitive, maskedCopyOnly: type.maskedCopyOnly };
       return { row: created, typeAtLock: facts };
     }, HR_TX_OPTIONS));
@@ -541,7 +696,8 @@ async function committedView(actor: HrActor, row: DocRow, typeAtLock: TypeFacts,
     reason = errorCodeOf(error);
   }
   console.error(`[hr-documents] ${what} ${row.id} is stored; its view fell back to the minimal one: ${reason}`);
-  const doc = accessDoc(row, row.userId ?? "", typeAtLock, false);
+  const owner = hrDocumentOwnerOf(row);
+  const doc = accessDoc(row, owner ? subjectUserIdOf(owner) : null, typeAtLock, false);
   return { ...viewOf(actor, row, doc, typeAtLock, via, true, () => null), rejectReason: null, can: NO_ACTIONS };
 }
 
@@ -549,11 +705,11 @@ async function committedView(actor: HrActor, row: DocRow, typeAtLock: TypeFacts,
  * Download
  * ------------------------------------------------------------------ */
 
-/** The actor's canonical id (1b B1) for the audit row; an actor the database does not know is the document 404. */
-async function canonicalViewerId(actor: HrActor): Promise<string> {
-  if (!validId(actor.id)) throw documentNotFound();
+/** The actor's canonical id (1b B1) for the audit row; an actor the database does not know is the document 404 (or `refuse`). */
+async function canonicalViewerId(actor: HrActor, refuse: () => AppError = documentNotFound): Promise<string> {
+  if (!validId(actor.id)) throw refuse();
   const row = await prisma.user.findUnique({ where: { id: actor.id }, select: { id: true } });
-  if (!row) throw documentNotFound();
+  if (!row) throw refuse();
   return row.id;
 }
 
@@ -569,12 +725,14 @@ export async function downloadHrDocument(actor: HrActor, documentId: string): Pr
     // The three omitted columns, asked for by name: only the store reads them.
     select: { ...VIEW_SELECT, storageKey: true, dataKeyEnc: true, sha256: true }
   });
-  if (!row?.userId) throw documentNotFound();
+  const owner = row ? hrDocumentOwnerOf(row) : null;
+  if (!row || !owner) throw documentNotFound();
   const type = await prisma.hrDocumentType.findUnique({ where: { id: row.typeId }, select: TYPE_SELECT });
   if (!type) throw documentNotFound();
-  // The owner reads through the self rules; anyone else through the hr rules (hr:view, the documents key).
-  const via: HrDocumentVia = sameUserId(actor.id, row.userId) ? "self" : "hr";
-  const doc = accessDoc(row, row.userId, type, false);
+  const doc = accessDoc(row, subjectUserIdOf(owner), type, false);
+  // The owner reads through the self rules; anyone else through the hr rules (hr:view, the documents key). A pre-joiner's
+  // document has no user owner (4b D12), so everyone reads it through the hr rules: never the pre-joiner, never a manager.
+  const via: HrDocumentVia = isHrDocumentSubject(actor.id, doc) ? "self" : "hr";
   const visibility = hrDocumentVisibility(actor, doc, via);
   if (visibility === "hidden" || doc.deleted || doc.purged) throw documentNotFound();
   if (!row.storageKey || !row.dataKeyEnc || !row.sha256) throw documentNotFound();
@@ -587,7 +745,7 @@ export async function downloadHrDocument(actor: HrActor, documentId: string): Pr
   const bytes = await readHrDocumentFile({ id: row.id, storageKey: row.storageKey, dataKeyEnc: row.dataKeyEnc, sha256: row.sha256 });
   try {
     // D13: a view that cannot be recorded does not happen.
-    await auditTx(prisma, actorId, "hr.document_viewed", HR_DOCUMENT_ENTITY, row.id, { subjectUserId: row.userId, documentId: row.id }, ipOf(actor));
+    await auditTx(prisma, actorId, "hr.document_viewed", HR_DOCUMENT_ENTITY, row.id, auditMetaOf(owner, row.id), ipOf(actor));
   } catch (error) {
     bytes.fill(0);
     throw error;
@@ -610,18 +768,20 @@ const purgeForbidden = () => new AppError(403, "You can't ask for HR documents t
 /** A document an action is about, as one read (outside or inside the transaction) saw it. */
 interface ActionTarget {
   row: DocRow;
-  subjectId: string;
+  /** 4b D12: a user, or a pre-joiner (no account: never "self", nobody is its subject). */
+  owner: HrDocumentOwner;
   type: TypeFacts;
   doc: HrDocAccessDoc;
 }
 
-/** The row and its type; a row without an owner (4b pre-joiners) or whose type is gone is the 404 (fail closed). */
+/** The row and its type; a row with no owner (a policy file) or whose type is gone is the 404 (fail closed). */
 async function readActionTarget(db: Prisma.TransactionClient, documentId: string): Promise<ActionTarget> {
   const row = await db.hrDocument.findUnique({ where: { id: documentId }, select: VIEW_SELECT });
-  if (!row?.userId) throw documentNotFound();
+  const owner = row ? hrDocumentOwnerOf(row) : null;
+  if (!row || !owner) throw documentNotFound();
   const type = await db.hrDocumentType.findUnique({ where: { id: row.typeId }, select: TYPE_SELECT });
   if (!type) throw documentNotFound();
-  return { row, subjectId: row.userId, type, doc: accessDoc(row, row.userId, type, false) };
+  return { row, owner, type, doc: accessDoc(row, subjectUserIdOf(owner), type, false) };
 }
 
 /**
@@ -630,13 +790,14 @@ async function readActionTarget(db: Prisma.TransactionClient, documentId: string
  * key) -> the 404 of an unknown id; locked -> 403 HR_DOCUMENT_RESTRICTED; no hr:manage -> 403
  * HR_DOCUMENT_FORBIDDEN; the uploader or the subject -> 403 HR_DOCUMENT_SELF_CHECK; deleted or no longer
  * PENDING -> 409 HR_DOCUMENT_DECIDED. hrDocumentCan has the last word (moduleOn: the caller asserted it).
+ * A pre-joiner's document has no subject (4b D12), so only the uploader rule applies to it.
  */
 function assertMayDecide(viewer: HrDocAccessViewer, target: ActionTarget): void {
   const visibility = hrDocumentVisibility(viewer, target.doc, "hr");
   if (visibility === "hidden") throw documentNotFound();
   if (visibility === "locked") throw actionRestricted();
   if (!viewer.permissions.includes(permissions.HR_MANAGE)) throw decideForbidden();
-  if (sameUserId(viewer.id, target.doc.uploadedById) || sameUserId(viewer.id, target.subjectId)) throw selfCheck();
+  if (sameUserId(viewer.id, target.doc.uploadedById) || isHrDocumentSubject(viewer.id, target.doc)) throw selfCheck();
   if (target.doc.deleted || target.doc.status !== "PENDING") throw decided();
   if (!hrDocumentCan(viewer, target.doc, "hr", true).verify) throw decideForbidden();
 }
@@ -658,21 +819,39 @@ function assertMayDelete(viewer: HrDocAccessViewer, target: ActionTarget, via: H
   if (!hrDocumentCan(viewer, target.doc, via, true).delete) throw deleteForbidden();
 }
 
+/** 4b D12: a pre-joiner's document is verified or rejected only while the pre-joiner is OFFERED or ACCEPTED (409 HR_PRE_JOINER_CLOSED). */
+function assertPreJoinerOpen(status: HrPreJoinerRow["status"]): void {
+  if (hrPreJoinerTransition(status, "upload") !== "ok") throw hrPreJoinerClosed();
+}
+
 /**
  * The action transaction's locks, in the LOCK ORDER of the header: the type row SHARED first (an edit raising
  * the type's protection either commits before this reads the type, or waits for this to commit), then the
- * subject's User row with the actor's, ascending, in one statement (the audit insert share-locks the actor's
- * row through its foreign key; the same order as the upload and as a DOCUMENT_PURGE decision, whose engine
- * locks the User rows before its apply updates the document). Then the target is read again: at READ
- * COMMITTED that read sees every decision, delete and type edit that committed while this waited. A document
- * whose owner or type is no longer the one the locks were taken for (a later phase's conversion moving it, say)
- * is 409 HR_REQUEST_BUSY: the locks held are the wrong ones, and trying again takes the right ones.
+ * owner: a user's document locks the subject's User row with the actor's, ascending, in one statement (the
+ * audit insert share-locks the actor's row through its foreign key; the same order as the upload and as a
+ * DOCUMENT_PURGE decision, whose engine locks the User rows before its apply updates the document); a
+ * pre-joiner's document (4b D13) locks the pre-joiner row FOR UPDATE, then the actor's User row FOR UPDATE.
+ * Then the target is read again: at READ COMMITTED that read sees every decision, delete, type edit and
+ * conversion that committed while this waited. A document whose owner or type is no longer the one the locks
+ * were taken for (a conversion moved it to the new account) is 409 HR_REQUEST_BUSY: the locks held are the
+ * wrong ones, and trying again takes the right ones. `requireOpenJoiner` (verify, reject): the pre-joiner, as
+ * read under its lock, must still be OFFERED or ACCEPTED (409 HR_PRE_JOINER_CLOSED; a missing row is 404
+ * HR_PRE_JOINER_NOT_FOUND). Delete (false) works in any status (D12), so it takes the same FOR UPDATE statement but
+ * reads no status: a pre-joiner row that is gone does not stop the soft delete of its document.
  */
-async function lockActionTarget(tx: Prisma.TransactionClient, early: ActionTarget, actorId: string): Promise<ActionTarget> {
+async function lockActionTarget(tx: Prisma.TransactionClient, early: ActionTarget, actorId: string, requireOpenJoiner: boolean): Promise<ActionTarget> {
   await tx.$queryRaw`SELECT id FROM \`HrDocumentType\` WHERE id = ${early.row.typeId} LOCK IN SHARE MODE`;
-  await lockProfileSubject(tx, early.subjectId, actorId);
+  let joinerStatus: HrPreJoinerRow["status"] | null = null;
+  if (early.owner.kind === "user") {
+    await lockProfileSubject(tx, early.owner.id, actorId);
+  } else {
+    if (requireOpenJoiner) joinerStatus = (await lockHrPreJoiner(tx, early.owner.id, "update")).status;
+    else await tx.$queryRaw`SELECT id FROM \`HrPreJoiner\` WHERE id = ${early.owner.id} FOR UPDATE`;
+    await lockProfileSubject(tx, actorId);
+  }
   const current = await readActionTarget(tx, early.row.id);
-  if (current.subjectId !== early.subjectId || current.row.typeId !== early.row.typeId) throw busy();
+  if (!sameOwner(current.owner, early.owner) || current.row.typeId !== early.row.typeId) throw busy();
+  if (requireOpenJoiner && joinerStatus !== null) assertPreJoinerOpen(joinerStatus);
   return current;
 }
 
@@ -694,11 +873,13 @@ async function decideHrDocument(actor: HrActor, documentId: string, outcome: "VE
   // Every refusal before any side effect: no lock, no write, no notice.
   const early = await readActionTarget(prisma, documentId);
   assertMayDecide(viewer, early);
+  // 4b D12: a pre-joiner's document only while they are OFFERED or ACCEPTED (a plain read; checked again under the lock).
+  if (early.owner.kind === "preJoiner") await openPreJoiner(prisma, early.owner.id);
   // D11, after the visibility check so a hidden document stays the 404 of an unknown id.
   await assertHrmsModuleEnabled("documents");
 
-  const { row, type, subjectId } = await actionTransaction(async (tx) => {
-    const current = await lockActionTarget(tx, early, actorId);
+  const { row, type, owner } = await actionTransaction(async (tx) => {
+    const current = await lockActionTarget(tx, early, actorId, true);
     assertMayDecide(viewer, current);
     // D9: the conditional update is the race rule. A decision or delete that committed first leaves count 0.
     const { count } = await tx.hrDocument.updateMany({
@@ -708,14 +889,14 @@ async function decideHrDocument(actor: HrActor, documentId: string, outcome: "VE
     if (count !== 1) throw decided();
     const action = outcome === "VERIFIED" ? "hr.document_verified" : "hr.document_rejected";
     // D8: ids only, never the reason, the type or a name.
-    await auditTx(tx, actorId, action, HR_DOCUMENT_ENTITY, current.row.id, { subjectUserId: current.subjectId, documentId: current.row.id }, ipOf(actor));
+    await auditTx(tx, actorId, action, HR_DOCUMENT_ENTITY, current.row.id, auditMetaOf(current.owner, current.row.id), ipOf(actor));
     const updated = await tx.hrDocument.findUnique({ where: { id: current.row.id }, select: VIEW_SELECT });
     if (!updated) throw decided();
-    return { row: updated, type: current.type, subjectId: current.subjectId };
+    return { row: updated, type: current.type, owner: current.owner };
   });
   // D16: after the commit, never awaited, never able to fail the decision (it logs and swallows its own errors).
-  // The subject as read under the locks, never the early read's.
-  runInBackground(noticeHrDocumentDecided(subjectId, row.id, outcome), "hr-document-notice");
+  // The subject as read under the locks, never the early read's. 4b D12: a pre-joiner has no login, so no notice.
+  if (owner.kind === "user") runInBackground(noticeHrDocumentDecided(owner.id, row.id, outcome), "hr-document-notice");
   return committedView(actor, row, type, "hr", outcome === "VERIFIED" ? "verify" : "reject");
 }
 
@@ -723,12 +904,14 @@ async function decideHrDocument(actor: HrActor, documentId: string, outcome: "VE
  *  "Someone other than the uploader or the person it belongs to must check this document."); documents enabled.
  *  updateMany WHERE id AND status PENDING AND deletedAt null -> count 0 is 409 HR_DOCUMENT_DECIDED "This document was already checked or removed."
  *  Sets VERIFIED, decidedById (canonical), decidedAt; audit hr.document_verified { subjectUserId, documentId } in the same tx;
- *  after commit runInBackground(noticeHrDocumentDecided(..., "VERIFIED")). */
+ *  after commit runInBackground(noticeHrDocumentDecided(..., "VERIFIED")). A pre-joiner's document (4b D12): the pre-joiner OFFERED or
+ *  ACCEPTED (409 HR_PRE_JOINER_CLOSED), audit { preJoinerId, documentId }, no notice. */
 export async function verifyHrDocument(actor: HrActor, documentId: string): Promise<HrDocumentView> {
   return decideHrDocument(actor, documentId, "VERIFIED", null);
 }
 
-/** Same gates and race rule; body hrDocumentReasonSchema; sets REJECTED + rejectReason; audit hr.document_rejected { subjectUserId, documentId } (never the reason). */
+/** Same gates and race rule; body hrDocumentReasonSchema; sets REJECTED + rejectReason; audit hr.document_rejected { subjectUserId, documentId }
+ *  (or { preJoinerId, documentId }; never the reason). */
 export async function rejectHrDocument(actor: HrActor, documentId: string, body: unknown): Promise<HrDocumentView> {
   // Strict, fixed messages; parsed first (a refusal here says nothing about any document).
   const { reason } = hrDocumentReasonSchema.parse(body);
@@ -736,25 +919,26 @@ export async function rejectHrDocument(actor: HrActor, documentId: string, body:
 }
 
 /** hrDocumentCan(...).delete for the viewer (via self when the actor owns it, else via hr), else 404 for hidden / 403 HR_DOCUMENT_FORBIDDEN;
- *  updateMany WHERE deletedAt null (count 0 -> 409 HR_DOCUMENT_DECIDED); sets deletedAt, deletedById; audit hr.document_deleted. No module gate (D11). */
+ *  updateMany WHERE deletedAt null (count 0 -> 409 HR_DOCUMENT_DECIDED); sets deletedAt, deletedById; audit hr.document_deleted. No module gate (D11).
+ *  A pre-joiner's document is deleted via hr in any pre-joiner status (a soft delete reduces exposure, 4b D12). */
 export async function deleteHrDocument(actor: HrActor, documentId: string): Promise<void> {
   if (!validId(documentId)) throw documentNotFound();
   const actorId = await canonicalViewerId(actor);
   const viewer = { id: actorId, permissions: actor.permissions };
   const early = await readActionTarget(prisma, documentId);
   // The owner acts through the self rules; anyone else through the hr rules (no owner shortcut via hr).
-  const via: HrDocumentVia = sameUserId(actorId, early.subjectId) ? "self" : "hr";
+  const via: HrDocumentVia = isHrDocumentSubject(actorId, early.doc) ? "self" : "hr";
   assertMayDelete(viewer, early, via);
 
   await actionTransaction(async (tx) => {
-    const current = await lockActionTarget(tx, early, actorId);
+    const current = await lockActionTarget(tx, early, actorId, false);
     assertMayDelete(viewer, current, via);
     const where: Prisma.HrDocumentWhereInput = { id: current.row.id, deletedAt: null };
     // The owner's rule holds in the update too: never a document HR verified in the meantime.
     if (via === "self") where.status = { not: "VERIFIED" };
     const { count } = await tx.hrDocument.updateMany({ where, data: { deletedAt: new Date(), deletedById: actorId } });
     if (count !== 1) throw decided();
-    await auditTx(tx, actorId, "hr.document_deleted", HR_DOCUMENT_ENTITY, current.row.id, { subjectUserId: current.subjectId, documentId: current.row.id }, ipOf(actor));
+    await auditTx(tx, actorId, "hr.document_deleted", HR_DOCUMENT_ENTITY, current.row.id, auditMetaOf(current.owner, current.row.id), ipOf(actor));
   });
 }
 
@@ -762,13 +946,17 @@ export async function deleteHrDocument(actor: HrActor, documentId: string): Prom
  * The purge request's document (Task 7, D10)
  * ------------------------------------------------------------------ */
 
+const notJoined = () =>
+  new AppError(409, "This person hasn't joined. Delete the document instead; the retention rule removes it later.", { code: "HR_DOCUMENT_NOT_JOINED" });
+
 /**
  * The document a DOCUMENT_PURGE request (document-purge.handler.ts#requestHrDocumentPurge) may be made about,
  * judged via hr (no owner shortcut), in the order that says nothing about a hidden document: an invalid or
  * unknown id, a purged one (D7: hidden) and a MEDICAL one without hr:documents:sensitive -> the 404 of an unknown
  * id; locked -> 403 HR_DOCUMENT_RESTRICTED; no hr:manage -> 403 HR_DOCUMENT_FORBIDDEN. Deleted or not (D10).
- * Returns the database's ids (B1). The subject-is-maker rule, the pending key and the module gate are the
- * engine's (createHrChangeRequest), so their codes are the engine's own.
+ * A pre-joiner's document -> 409 HR_DOCUMENT_NOT_JOINED (4b D12: a DOCUMENT_PURGE needs a user subject; phase 6's
+ * retention purge covers it). Returns the database's ids (B1). The subject-is-maker rule, the pending key and the
+ * module gate are the engine's (createHrChangeRequest), so their codes are the engine's own.
  */
 export async function hrDocumentPurgeTarget(actor: HrActor, documentId: string): Promise<{ documentId: string; subjectUserId: string }> {
   if (!validId(documentId)) throw documentNotFound();
@@ -778,5 +966,26 @@ export async function hrDocumentPurgeTarget(actor: HrActor, documentId: string):
   if (visibility === "hidden") throw documentNotFound();
   if (visibility === "locked") throw actionRestricted();
   if (!holds(actor, permissions.HR_MANAGE)) throw purgeForbidden();
-  return { documentId: target.row.id, subjectUserId: target.subjectId };
+  if (target.owner.kind !== "user") throw notJoined();
+  return { documentId: target.row.id, subjectUserId: target.owner.id };
+}
+
+/* ------------------------------------------------------------------ *
+ * Conversion's move (4b D9 step 5, D12)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Conversion (plan 4b Task 6), the pre-joiner already FOR UPDATE in the caller's transaction (D13): every row the pre-joiner
+ * owns (deleted and purged ones too: they are still the person's record) -> userId = userId, preJoinerId = null. Returns the
+ * count. Never touches the bytes: the file's AAD and its wrapped key's AAD are `orgId|HrDocument|<document id>|...` (3a D12,
+ * document-store.ts), with no owner in them, so a moved file decrypts and downloads exactly as before.
+ *
+ * Only rows with userId null are moved (hrDocumentOwnerOf's rule: a row that names a user is that user's), so a malformed row
+ * can never be re-owned from one account to another. The document actions lock the pre-joiner row FOR UPDATE too, so an upload,
+ * a decision or a delete either commits before this (and is moved) or waits and then sees the move (409 HR_PRE_JOINER_CLOSED
+ * for an upload, HR_REQUEST_BUSY for an action on a moved row).
+ */
+export async function moveHrPreJoinerDocumentsTx(tx: Prisma.TransactionClient, preJoinerId: string, userId: string): Promise<number> {
+  const { count } = await tx.hrDocument.updateMany({ where: { preJoinerId, userId: null }, data: { userId, preJoinerId: null } });
+  return count;
 }

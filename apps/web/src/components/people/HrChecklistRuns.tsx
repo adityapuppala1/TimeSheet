@@ -6,6 +6,7 @@ import type { HrChecklistRunSummary, HrChecklistTaskView } from "@timesheet/shar
 import { checklistServerMessage, dueLabel, ownerLabel, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { formatDate } from "../../lib/format";
 import { hrExpiryDay } from "../../lib/hr-documents";
+import { anchorLabel, subjectPath } from "../../lib/hr-pre-joiners";
 import { useChecklistTaskActions } from "../../lib/use-checklist-actions";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { runInBackground } from "../../lib/run-in-background";
@@ -64,7 +65,7 @@ function RunCard({ run }: Readonly<{ run: HrChecklistRunSummary }>) {
       </div>
       <p className="break-words text-xs text-muted-foreground">{run.templateName}</p>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>{`Join date ${hrExpiryDay(run.anchorDate)}`}</span>
+        <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>
         <span>{progressLabel(run.progress)}</span>
         {run.progress.overdue > 0 && <Badge variant="destructive">Overdue</Badge>}
         {finished && <Badge variant={run.status === "DONE" ? "success" : "muted"}>{runStatusLabel(run.status)}</Badge>}
@@ -173,6 +174,11 @@ export function HrChecklistUnassigned() {
                   <Link to={`/app/people/checklists/${encodeURIComponent(r.runId)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
                     {r.subject.name}
                   </Link>
+                  {r.subject.preJoiner && (
+                    <Link to={subjectPath(r.subject)} className="focus-ring inline-flex min-h-[44px] shrink-0 items-center rounded text-xs text-primary underline-offset-2 hover:underline">
+                      Joiner page
+                    </Link>
+                  )}
                 </div>
                 <p className="break-words text-sm">{r.task.title}</p>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

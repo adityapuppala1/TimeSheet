@@ -3,7 +3,8 @@
  * OWN bucket (never the reveal allowance of hr-reveal-rate-limit.ts: opening a file is not revealing a
  * field, and a burst of one must not lock the other out). Plus the per-process bound on upload memory.
  *
- * Plan 4a Task 7 adds the checklist task-action allowance here too (its own bucket), for keyFor.
+ * Plan 4a Task 7 adds the checklist task-action allowance here too (its own bucket), for keyFor. Plan 4b Task 7 adds the
+ * pre-joiner conversion allowance (its own bucket); the other pre-joiner writes spend the checklist allowance.
  *
  * Mount each limiter AFTER the route's permission gate, so a refused caller spends none of it.
  *
@@ -93,6 +94,20 @@ export const hrChecklistTaskRateLimit = rateLimit({
   keyGenerator: keyFor("hr-checklist-task"),
   handler: (_req, _res, next) => {
     next(new AppError(429, "Too many checklist updates in a minute. Wait a moment, then try again.", { code: "HR_CHECKLIST_RATE_LIMITED" }));
+  }
+});
+
+/** Pre-joiner conversions one person may make per minute (plan 4b Task 7). Its OWN bucket, and a tight one: each conversion
+ *  creates an account and sends an email. The other pre-joiner writes spend the checklist allowance above. */
+export const HR_PRE_JOINER_CONVERTS_PER_MINUTE = 10;
+
+export const hrPreJoinerConvertRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: HR_PRE_JOINER_CONVERTS_PER_MINUTE,
+  standardHeaders: true,
+  keyGenerator: keyFor("hr-pre-joiner-convert"),
+  handler: (_req, _res, next) => {
+    next(new AppError(429, "Too many conversions in a minute. Wait a moment, then try again.", { code: "HR_PRE_JOINER_RATE_LIMITED" }));
   }
 });
 

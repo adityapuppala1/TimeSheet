@@ -12,12 +12,13 @@ import { toast } from "../ui/toaster";
 
 export interface HrChecklistStartDialogProps {
   open: boolean;
-  userId: string;
+  /** Who the checklist is for: a user, or (phase 4b) a pre-joiner, whose due dates count from the planned join date. */
+  subject: { kind: "user"; userId: string } | { kind: "preJoiner"; preJoinerId: string };
   name: string;
   onClose: () => void;
 }
 
-export function HrChecklistStartDialog({ open, userId, name, onClose }: Readonly<HrChecklistStartDialogProps>) {
+export function HrChecklistStartDialog({ open, subject, name, onClose }: Readonly<HrChecklistStartDialogProps>) {
   const base = useId();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -40,9 +41,10 @@ export function HrChecklistStartDialog({ open, userId, name, onClose }: Readonly
     setSending(true);
     setProblem(null);
     try {
-      const run = await hrChecklistsApi.start(templateId, userId);
+      const run = subject.kind === "preJoiner" ? await hrChecklistsApi.start({ templateId, preJoinerId: subject.preJoinerId }) : await hrChecklistsApi.start(templateId, subject.userId);
       toast.success("Checklist started.");
       await qc.invalidateQueries({ queryKey: ["hr", "checklists"] });
+      if (subject.kind === "preJoiner") await qc.invalidateQueries({ queryKey: ["hr", "pre-joiners"] });
       close();
       await navigate(`/app/people/checklists/${encodeURIComponent(run.id)}`);
     } catch (err) {
@@ -59,7 +61,11 @@ export function HrChecklistStartDialog({ open, userId, name, onClose }: Readonly
       <DialogContent className="min-w-0 sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Start joining checklist</DialogTitle>
-          <DialogDescription className="break-words">{`Due dates count from ${name}'s join date. You can change any of them later.`}</DialogDescription>
+          <DialogDescription className="break-words">
+            {subject.kind === "preJoiner"
+              ? `Due dates count from ${name}'s planned join date. Tasks for ${name} wait in HR's Unassigned list until they join.`
+              : `Due dates count from ${name}'s join date. You can change any of them later.`}
+          </DialogDescription>
         </DialogHeader>
         <form
           className="grid min-w-0 gap-3"

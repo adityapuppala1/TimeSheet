@@ -21,7 +21,7 @@ import {
 } from "../../lib/hr-documents";
 import { expiryBadge } from "../../lib/hr-policies";
 import { runInBackground } from "../../lib/run-in-background";
-import { hrDocumentTypesKey, hrDocumentsApi, hrDocumentsKey } from "../../services/hr-api";
+import { hrDocumentTypesKey, hrDocumentsApi, hrDocumentsKey, hrPreJoinerDocumentsKey, hrPreJoinersApi } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -34,9 +34,15 @@ import { toast } from "../ui/toaster";
 import { HrDocumentReasonDialog, type HrDocumentReasonMode } from "./HrDocumentReasonDialog";
 import { HrDocumentUploadDialog } from "./HrDocumentUploadDialog";
 
+/** Whose documents: a user ("me" = My HR profile), or (phase 4b, D12) a pre-joiner. */
+export type HrDocumentOwner = { kind: "user"; userId: "me" | string } | { kind: "preJoiner"; preJoinerId: string };
+
 export interface HrDocumentsTabProps {
-  userId: "me" | string;
-  mode: "self" | "hr";
+  owner: HrDocumentOwner;
+  /** User owners only. A pre-joiner owner is always HR mode (no self mode, no purge action). */
+  mode?: "self" | "hr";
+  /** Pre-joiner owner: the page's `can.uploadDocuments`. */
+  canUpload?: boolean;
 }
 
 const NO_PERMISSIONS: string[] = [];
@@ -54,8 +60,11 @@ function uploadableTypes(types: HrDocumentTypeView[], mode: "self" | "hr", held:
   return live.filter((t) => sensitive || !t.restricted);
 }
 
-export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) {
+export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canUploadProp = true }: Readonly<HrDocumentsTabProps>) {
   const qc = useQueryClient();
+  const preJoiner = owner.kind === "preJoiner";
+  const mode: "self" | "hr" = preJoiner ? "hr" : modeProp;
+  const userId = owner.kind === "user" ? owner.userId : "";
   const status = useHrmsStatus();
   const held = useAuthStore((s) => s.user?.permissions) ?? NO_PERMISSIONS;
   const canManage = mode === "hr" && held.includes(permissions.HR_MANAGE);
@@ -76,13 +85,17 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
     });
   const [deleting, setDeleting] = useState(false);
 
-  const list = useQuery({ queryKey: hrDocumentsKey(userId, includeDeleted), queryFn: () => hrDocumentsApi.list(userId, includeDeleted), retry: false });
+  const list = useQuery({
+    queryKey: owner.kind === "user" ? hrDocumentsKey(owner.userId, includeDeleted) : hrPreJoinerDocumentsKey(owner.preJoinerId, includeDeleted),
+    queryFn: () => (owner.kind === "user" ? hrDocumentsApi.list(owner.userId, includeDeleted) : hrPreJoinersApi.documents(owner.preJoinerId, includeDeleted)),
+    retry: false
+  });
   const types = useQuery({ queryKey: hrDocumentTypesKey(false), queryFn: () => hrDocumentsApi.types(false), retry: false, enabled: on });
   const choices = uploadableTypes(types.data ?? [], mode, held);
   // D7: HR uploads for OTHERS. On their own People page HR uses My HR profile instead (the API refuses it too).
   const viewerId = useAuthStore((s) => s.user?.id);
-  const ownRecordViaHr = mode === "hr" && userId === viewerId;
-  const canUpload = on && (mode === "self" || canManage) && !ownRecordViaHr && choices.length > 0;
+  const ownRecordViaHr = mode === "hr" && !preJoiner && userId === viewerId;
+  const canUpload = on && (mode === "self" || canManage) && !ownRecordViaHr && choices.length > 0 && (!preJoiner || canUploadProp);
 
   const remember = () => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -95,7 +108,11 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
       el.focus();
     }
   };
-  const refresh = () => qc.invalidateQueries({ queryKey: ["hr", "documents"] });
+  // A pre-joiner's documents also feed its page (documents to check) and its checklist's document tasks.
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: ["hr", "documents"] });
+    if (preJoiner) await Promise.all([qc.invalidateQueries({ queryKey: ["hr", "pre-joiners"] }), qc.invalidateQueries({ queryKey: ["hr", "checklists"] })]);
+  };
 
   const download = async (doc: HrDocumentView) => {
     mark(`dl:${doc.id}`, true);
@@ -138,7 +155,10 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
 
   const docs = list.data ?? [];
   // A copy is replaced when a newer one of the same type expires later (deleted and rejected copies do not count).
-  const superseded = supersededHrDocumentIds(docs.filter((d) => !d.deleted && d.status !== "REJECTED").map((d) => ({ id: d.id, userId: d.userId, typeId: d.type.id, expiresOn: d.expiresOn })));
+  // Grouped by the owner: a user, or (plan 4b D12) a pre-joiner.
+  const superseded = supersededHrDocumentIds(
+    docs.filter((d) => !d.deleted && d.status !== "REJECTED").map((d) => ({ id: d.id, userId: d.userId ?? d.preJoinerId ?? "", typeId: d.type.id, expiresOn: d.expiresOn }))
+  );
   return (
     <div className="grid min-w-0 gap-4">
       {status?.entitled.documents && !on && (
@@ -194,7 +214,7 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
       {docs.length > 0 && (
         <ul className="grid min-w-0 gap-3">
           {docs.map((doc) => (
-            <DocumentRow key={doc.id} doc={doc} superseded={superseded.has(doc.id)} mode={mode} on={on} busy={busy} onDownload={download} onVerify={verify} onDelete={setConfirmDelete} onReason={(m, d) => {
+            <DocumentRow key={doc.id} doc={doc} superseded={superseded.has(doc.id)} mode={mode} on={on} allowPurge={!preJoiner} busy={busy} onDownload={download} onVerify={verify} onDelete={setConfirmDelete} onReason={(m, d) => {
               remember();
               setReason({ mode: m, doc: d });
             }} onRemember={remember} />
@@ -202,7 +222,7 @@ export function HrDocumentsTab({ userId, mode }: Readonly<HrDocumentsTabProps>) 
         </ul>
       )}
 
-      <HrDocumentUploadDialog open={uploadOpen} userId={userId} mode={mode} types={choices} onClose={() => setUploadOpen(false)} onCloseFocus={restoreFocus} />
+      <HrDocumentUploadDialog open={uploadOpen} owner={owner} mode={mode} types={choices} onClose={() => setUploadOpen(false)} onCloseFocus={restoreFocus} />
       <HrDocumentReasonDialog mode={reason?.mode ?? "reject"} doc={reason?.doc ?? null} onClose={() => setReason(null)} onCloseFocus={restoreFocus} />
       <Dialog open={confirmDelete !== null} onOpenChange={(o) => !o && !deleting && setConfirmDelete(null)}>
         <DialogContent className="min-w-0 sm:max-w-md" onCloseAutoFocus={restoreFocus}>
@@ -229,6 +249,8 @@ interface RowProps {
   superseded: boolean;
   mode: "self" | "hr";
   on: boolean;
+  /** False for a pre-joiner's documents: no purge by request (D12). */
+  allowPurge: boolean;
   busy: ReadonlySet<string>;
   onDownload: (d: HrDocumentView) => Promise<void>;
   onVerify: (d: HrDocumentView) => Promise<void>;
@@ -237,7 +259,7 @@ interface RowProps {
   onRemember: () => void;
 }
 
-function DocumentRow({ doc, superseded, mode, on, busy, onDownload, onVerify, onDelete, onReason, onRemember }: Readonly<RowProps>) {
+function DocumentRow({ doc, superseded, mode, on, allowPurge, busy, onDownload, onVerify, onDelete, onReason, onRemember }: Readonly<RowProps>) {
   const name = doc.type.name;
   const by = doc.uploadedBy ? ` by ${doc.uploadedBy.name}` : "";
   const meta = [
@@ -287,7 +309,7 @@ function DocumentRow({ doc, superseded, mode, on, busy, onDownload, onVerify, on
               Don't accept
             </Button>
           )}
-          {on && can.requestPurge && !doc.purgePending && (
+          {on && allowPurge && can.requestPurge && !doc.purgePending && (
             <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Request deletion for good of ${name}`} onClick={() => onReason("purge", doc)}>
               Request purge
             </Button>

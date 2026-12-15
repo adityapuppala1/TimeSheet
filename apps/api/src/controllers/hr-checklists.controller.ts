@@ -12,7 +12,10 @@
  *     GET    /?status=&kind=&cursor=&take=             hr:view                listHrChecklistRuns
  *     GET    /unassigned?cursor=&take=                 hr:view                listUnassignedHrChecklistTasks (before /:runId)
  *     GET    /:runId                                   hr:view                getHrChecklistRun
- *     POST   /                                         hr:manage              startHrChecklistRun
+ *     POST   /                                         hr:manage              startHrChecklistRun ({ templateId } and exactly
+ *                                                                            one of subjectUserId or preJoinerId, plan 4b D10;
+ *                                                                            the pre-joiner refusals, 404 HR_PRE_JOINER_NOT_FOUND
+ *                                                                            and 409 HR_PRE_JOINER_CLOSED, pass through)
  *     POST   /:runId/cancel                            hr:manage              cancelHrChecklistRun
  *   hrChecklistTasksRouter at /checklist-tasks (every action: the task limiter, after the gate)
  *     POST   /:taskId/complete                         signed in              completeHrChecklistTask (service: assignee or hr:manage)

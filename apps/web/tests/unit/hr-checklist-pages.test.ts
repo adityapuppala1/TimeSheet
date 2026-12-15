@@ -308,3 +308,26 @@ describe("review fixes", () => {
     expect(button("Change due date")).toBeUndefined();
   });
 });
+
+describe("pre-joiner runs (phase 4b)", () => {
+  it("a pre-joiner run links its subject to /app/people/onboarding/<id>, labels the anchor Planned join date, and hides Change owner on EMPLOYEE tasks", async () => {
+    const pre = { ...person, active: true, preJoiner: true };
+    const emp = task({ ownerRole: "EMPLOYEE", documentRequirement: { typeName: "PAN card", state: "missing" } });
+    serve({ [`/hr/checklists/${ID.run}`]: runView({ subject: pre, tasks: [emp, task({ id: "t3", title: "Set up desk" })] }) });
+    mount(runPage(), `/app/people/checklists/${ID.run}`);
+    await flush();
+    expect(text()).toContain("Planned join date 5 Jan 2027");
+    const subject = [...document.querySelectorAll("a")].find((a) => a.textContent === "Asha Test");
+    expect(subject?.getAttribute("href")).toBe(`/app/people/onboarding/${ID.subject}`);
+    const docs = [...document.querySelectorAll("a")].find((a) => a.textContent === "Open their documents");
+    expect(docs?.getAttribute("href")).toBe(`/app/people/onboarding/${ID.subject}#documents`);
+    // Only the non-EMPLOYEE task offers Change owner.
+    expect([...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Change owner")).toHaveLength(1);
+    document.body.innerHTML = "";
+    act(() => root?.unmount());
+    serve({ "/hr/checklists": { items: [summary({ subject: pre })], nextCursor: null }, "/hr/checklists/unassigned": { items: [], nextCursor: null } });
+    mount(createElement(PeopleChecklistsPage));
+    await flush();
+    expect(text()).toContain("Planned join date 5 Jan 2027");
+  });
+});

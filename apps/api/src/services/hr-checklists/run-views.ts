@@ -22,6 +22,12 @@
  *     and avatar. Never the run id, the run's other tasks, the template or the anchor date.
  *   - No N+1: every list is one bounded query, then ONE batched read each for the people, the document
  *     types, the document states and (for run summaries) the task progress.
+ *   - THE SECOND SUBJECT (plan 4b D10): a run's subject is a user or a pre-joiner. A pre-joiner subject is
+ *     named by ONE batched pre-joiner read (id, name, status: never the personal email or the phone, D2) as
+ *     HrChecklistSubjectRef { id: the pre-joiner id, avatarUrl null, active while OFFERED or ACCEPTED,
+ *     preJoiner true }; the web links it to the pre-joiner page. Its task's document state (D9) is read from
+ *     the pre-joiner's on-file documents (HrDocument.preJoinerId). A WITHDRAWN (or JOINED) pre-joiner's run
+ *     counts as an inactive subject: its tasks leave My tasks and the HR queue, as a deactivated joiner's do.
  */
 import type { Prisma } from "@prisma/client";
 import {
@@ -36,6 +42,7 @@ import {
   type HrChecklistRunSummary,
   type HrChecklistRunsPage,
   type HrChecklistRunView,
+  type HrChecklistSubjectRef,
   type HrChecklistTaskStatus as SharedHrChecklistTaskStatus,
   type HrChecklistTaskView,
   type HrDocumentCategory as SharedHrDocumentCategory,
@@ -53,6 +60,7 @@ import { sameUserId } from "../hr-change/eligibility.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { visibleHrSubject } from "../hr-profile/profile.service.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
+import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
 import { hrChecklistKindSpec, liveHrChecklistKindSpecs, requireHrChecklistKind, type HrChecklistKindSpec } from "./checklist-kinds.js";
 import {
   HR_CHECKLIST_ACTIVE_HUMAN_WHERE,
@@ -133,6 +141,7 @@ export const HR_CHECKLIST_RUN_SELECT = {
   templateName: true,
   kind: true,
   subjectUserId: true,
+  preJoinerId: true,
   anchorDate: true,
   status: true,
   cancelReason: true,
@@ -150,14 +159,22 @@ interface Person {
   active: boolean;
 }
 
+/** A run's subject columns (4b D10): a user's run has subjectUserId, a pre-joiner's preJoinerId (absent reads as null). */
+export interface RunSubjectIds {
+  subjectUserId: string | null;
+  preJoinerId?: string | null;
+}
+
 /** The lookups a task view reads from: built by ONE batched read each (loadHrChecklistLookups). */
 export interface HrChecklistLookups {
   /** By lower-cased id. Deactivated and deleted people included: a view must still say who a task was for. */
   people: ReadonlyMap<string, Person>;
   /** By lower-cased type id; only the types this viewer may see named (D9). */
   types: ReadonlyMap<string, string>;
-  /** By `<lower subject id>\u0000<lower type id>`. */
+  /** By `<subject key>\u0000<lower type id>` (documentKey). */
   documents: ReadonlyMap<string, HrChecklistDocumentState>;
+  /** 4b D10: pre-joiner subjects by lower-cased id (name and active state only). Absent: none was read. */
+  preJoiners?: ReadonlyMap<string, Person>;
 }
 
 export interface TaskViewContext extends HrChecklistLookups {
@@ -165,12 +182,21 @@ export interface TaskViewContext extends HrChecklistLookups {
   /** YYYY-MM-DD, the server zone's day (D13). */
   today: string;
   /** The task's run as it is now. */
-  run: { status: SharedHrChecklistRunStatus; subjectUserId: string | null };
+  run: { status: SharedHrChecklistRunStatus } & RunSubjectIds;
   /** The run's kind's module is enabled: no write is offered while it is off (D12). */
   moduleOn: boolean;
 }
 
-const documentKey = (subjectId: string, typeId: string) => `${lower(subjectId)}\u0000${lower(typeId)}`;
+/** A pre-joiner's run (4b D10): no subject user and a pre-joiner id. Its pre-joiner id, else null (a user's run, or none). Reads never
+ *  throw on a malformed row (a list must still answer); the write paths use hrChecklistSubjectOf, which does. */
+const preJoinerOfRun = (run: RunSubjectIds): string | null => (run.subjectUserId === null && run.preJoinerId ? run.preJoinerId : null);
+/** The key of a subject's documents: a user's by id, a pre-joiner's by "prejoiner:" + id (the two id spaces never mix). */
+const subjectDocKey = (run: RunSubjectIds): string | null => {
+  const preJoinerId = preJoinerOfRun(run);
+  if (preJoinerId !== null) return `prejoiner:${lower(preJoinerId)}`;
+  return run.subjectUserId === null ? null : lower(run.subjectUserId);
+};
+const documentKey = (subjectKey: string, typeId: string) => `${subjectKey}\u0000${lower(typeId)}`;
 
 async function loadPeople(db: Prisma.TransactionClient, ids: Iterable<string | null>): Promise<Map<string, Person>> {
   const wanted = [...new Set([...ids].filter((id): id is string => id !== null))];
@@ -179,48 +205,72 @@ async function loadPeople(db: Prisma.TransactionClient, ids: Iterable<string | n
   return new Map(rows.map((u) => [lower(u.id), { ref: { id: u.id, name: u.name, avatarUrl: u.avatarUrl }, active: isHrChecklistActiveHuman(u) }]));
 }
 
+/** 4b D10: the pre-joiner subjects of `runs`, ONE read (id, name and status only: never the personal email or the phone, D2). */
+async function loadPreJoiners(db: Prisma.TransactionClient, runs: Iterable<RunSubjectIds>): Promise<Map<string, Person>> {
+  const wanted = [...new Set([...runs].map(preJoinerOfRun).filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return new Map();
+  const rows = await db.hrPreJoiner.findMany({ where: { id: { in: wanted } }, select: { id: true, name: true, status: true } });
+  return new Map(rows.map((p) => [lower(p.id), { ref: { id: p.id, name: p.name, avatarUrl: null }, active: isHrPreJoinerActive(p.status) }]));
+}
+
+/** D9: the on-file documents of the needed (owner, type) pairs, by documentKey. `owner` is "userId" or (4b) "preJoinerId". */
+async function onFileDocuments(
+  db: Prisma.TransactionClient,
+  owner: "userId" | "preJoinerId",
+  ownerIds: readonly string[],
+  typeIds: readonly string[],
+  keyOf: (ownerId: string) => string
+): Promise<Map<string, { status: string }[]>> {
+  const byKey = new Map<string, { status: string }[]>();
+  if (ownerIds.length === 0) return byKey;
+  const rows = await db.hrDocument.findMany({
+    where: { [owner]: { in: [...ownerIds] }, typeId: { in: [...typeIds] }, deletedAt: null, purgedAt: null, status: { in: [...ON_FILE_STATUSES] } },
+    select: { userId: true, preJoinerId: true, typeId: true, status: true }
+  });
+  for (const r of rows) {
+    const ownerId = r[owner];
+    if (ownerId === null) continue;
+    const key = documentKey(keyOf(ownerId), r.typeId);
+    byKey.set(key, [...(byKey.get(key) ?? []), { status: r.status }]);
+  }
+  return byKey;
+}
+
 /**
  * The lookups for `items` (each task with its run's subject), plus `extraPeople` (subjects of runs listed without tasks):
  * one read of the people, one of the document types, one of the on-file documents (D9). A health type is named only to a
  * viewer holding hr:documents:sensitive, and its documents are read for nobody else. Exported for the task actions (Task 4).
+ * 4b D10: an item of a pre-joiner's run (preJoinerId) reads that pre-joiner (one read, with `extraPreJoiners`) and its documents.
  */
 export async function loadHrChecklistLookups(
   db: Prisma.TransactionClient,
   actor: HrActor,
-  items: readonly { task: TaskRow; subjectUserId: string | null }[],
-  extraPeople: readonly (string | null)[] = []
+  items: readonly ({ task: TaskRow } & RunSubjectIds)[],
+  extraPeople: readonly (string | null)[] = [],
+  extraPreJoiners: readonly (string | null)[] = []
 ): Promise<HrChecklistLookups> {
   const typeIds = [...new Set(items.map((i) => i.task.requiresDocumentTypeId).filter((id): id is string => id !== null))];
   const personIds = [...items.flatMap((i) => [i.task.assigneeId, i.task.doneById, i.subjectUserId]), ...extraPeople];
-  const [people, typeRows] = await Promise.all([
+  const preJoinerRuns = [...items, ...extraPreJoiners.map((preJoinerId) => ({ subjectUserId: null, preJoinerId }))];
+  const [people, preJoiners, typeRows] = await Promise.all([
     loadPeople(db, personIds),
+    loadPreJoiners(db, preJoinerRuns),
     typeIds.length === 0 ? Promise.resolve([]) : db.hrDocumentType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true, category: true } })
   ]);
   const seesHealth = holds(actor, permissions.HR_DOCUMENTS_SENSITIVE);
   const visible = typeRows.filter((t) => seesHealth || !isHealthHrDocumentType({ category: t.category as SharedHrDocumentCategory }));
   const types = new Map(visible.map((t) => [lower(t.id), t.name]));
-  const needs = items.filter((i) => i.subjectUserId !== null && i.task.requiresDocumentTypeId !== null && types.has(lower(i.task.requiresDocumentTypeId)));
+  const needs = items.filter((i) => subjectDocKey(i) !== null && i.task.requiresDocumentTypeId !== null && types.has(lower(i.task.requiresDocumentTypeId)));
+  const needTypes = [...new Set(needs.map((i) => i.task.requiresDocumentTypeId as string))];
+  const userIds = [...new Set(needs.flatMap((i) => (preJoinerOfRun(i) === null && i.subjectUserId !== null ? [i.subjectUserId] : [])))];
+  const preJoinerIds = [...new Set(needs.flatMap((i) => { const id = preJoinerOfRun(i); return id === null ? [] : [id]; }))];
+  const [userDocs, preJoinerDocs] = await Promise.all([
+    onFileDocuments(db, "userId", userIds, needTypes, lower),
+    onFileDocuments(db, "preJoinerId", preJoinerIds, needTypes, (id) => `prejoiner:${lower(id)}`)
+  ]);
   const documents = new Map<string, HrChecklistDocumentState>();
-  if (needs.length > 0) {
-    const rows = await db.hrDocument.findMany({
-      where: {
-        userId: { in: [...new Set(needs.map((i) => i.subjectUserId as string))] },
-        typeId: { in: [...new Set(needs.map((i) => i.task.requiresDocumentTypeId as string))] },
-        deletedAt: null,
-        purgedAt: null,
-        status: { in: [...ON_FILE_STATUSES] }
-      },
-      select: { userId: true, typeId: true, status: true }
-    });
-    const byKey = new Map<string, { status: string }[]>();
-    for (const r of rows) {
-      if (r.userId === null) continue;
-      const key = documentKey(r.userId, r.typeId);
-      byKey.set(key, [...(byKey.get(key) ?? []), { status: r.status }]);
-    }
-    for (const [key, docs] of byKey) documents.set(key, hrChecklistDocumentState(docs));
-  }
-  return { people, types, documents };
+  for (const [key, docs] of [...userDocs, ...preJoinerDocs]) documents.set(key, hrChecklistDocumentState(docs));
+  return { people, types, documents, preJoiners };
 }
 
 /* ------------------------------------------------------------------ *
@@ -254,12 +304,15 @@ function taskPowers(row: TaskRow, ctx: TaskViewContext): HrChecklistTaskView["ca
   const ownRun = ctx.run.subjectUserId !== null && sameUserId(ctx.actor.id, ctx.run.subjectUserId);
   const hr = holdsHrPower(ctx.actor) && !ownRun;
   const acts = open && (assignee || hr);
+  // 4b: a closed task of a WITHDRAWN or JOINED pre-joiner's run is never reopened (409 HR_PRE_JOINER_CLOSED; task.service).
+  const preJoinerId = preJoinerOfRun(ctx.run);
+  const subjectOpen = preJoinerId === null || (ctx.preJoiners?.get(lower(preJoinerId))?.active ?? false);
   return {
     complete: acts && pending,
     block: acts && status === "TODO",
     unblock: acts && status === "BLOCKED",
     skip: open && hr && pending,
-    reopen: hr && ctx.run.status !== "CANCELLED" && !pending,
+    reopen: hr && ctx.run.status !== "CANCELLED" && !pending && subjectOpen,
     edit: open && hr && pending
   };
 }
@@ -269,7 +322,8 @@ function documentRequirement(row: TaskRow, ctx: TaskViewContext): HrChecklistTas
   if (row.requiresDocumentTypeId === null) return null;
   const typeName = ctx.types.get(lower(row.requiresDocumentTypeId));
   if (typeName === undefined) return null;
-  const state = ctx.run.subjectUserId === null ? "missing" : (ctx.documents.get(documentKey(ctx.run.subjectUserId, row.requiresDocumentTypeId)) ?? "missing");
+  const subjectKey = subjectDocKey(ctx.run);
+  const state = subjectKey === null ? "missing" : (ctx.documents.get(documentKey(subjectKey, row.requiresDocumentTypeId)) ?? "missing");
   return { typeName, state };
 }
 
@@ -299,18 +353,28 @@ export function hrChecklistTaskView(row: TaskRow, ctx: TaskViewContext): HrCheck
   };
 }
 
-/** A subject as the views name them. A run whose subject row is gone still lists (a fixed name, never an id in text). */
-function subjectOf(people: ReadonlyMap<string, Person>, subjectUserId: string | null): HrPersonRef & { active: boolean } {
-  const person = subjectUserId === null ? undefined : people.get(lower(subjectUserId));
-  if (!person) return { id: subjectUserId ?? "", name: "Unknown person", avatarUrl: null, active: false };
-  return { ...person.ref, active: person.active };
+/** The people and pre-joiners a subject is named from. */
+type Subjects = Pick<HrChecklistLookups, "people" | "preJoiners">;
+
+/** A subject as the views name them. A run whose subject row is gone still lists (a fixed name, never an id in text).
+ *  A user subject has `preJoiner` false; a pre-joiner subject (4b D10) the pre-joiner id, its name, no avatar and `preJoiner` true. */
+function subjectOf(subjects: Subjects, run: RunSubjectIds): HrChecklistSubjectRef {
+  const preJoinerId = preJoinerOfRun(run);
+  if (preJoinerId !== null) {
+    const preJoiner = subjects.preJoiners?.get(lower(preJoinerId));
+    if (!preJoiner) return { id: preJoinerId, name: "Unknown person", avatarUrl: null, active: false, preJoiner: true };
+    return { ...preJoiner.ref, avatarUrl: null, active: preJoiner.active, preJoiner: true };
+  }
+  const person = run.subjectUserId === null ? undefined : subjects.people.get(lower(run.subjectUserId));
+  if (!person) return { id: run.subjectUserId ?? "", name: "Unknown person", avatarUrl: null, active: false, preJoiner: false };
+  return { ...person.ref, active: person.active, preJoiner: false };
 }
 
-function runSummary(row: RunRow, people: ReadonlyMap<string, Person>, progress: HrChecklistProgress): HrChecklistRunSummary {
+function runSummary(row: RunRow, subjects: Subjects, progress: HrChecklistProgress): HrChecklistRunSummary {
   return {
     id: row.id,
     kind: row.kind as SharedHrChecklistKind,
-    subject: subjectOf(people, row.subjectUserId),
+    subject: subjectOf(subjects, row),
     templateName: row.templateName,
     templateVersion: row.templateVersion,
     anchorDate: dayKey(row.anchorDate),
@@ -328,13 +392,14 @@ const progressOf = (tasks: readonly { status: string; dueDate: Date }[], today: 
 /** Run summaries with their progress: ONE read of the people and ONE of the tasks, however many runs. */
 async function runSummaries(db: Prisma.TransactionClient, rows: readonly RunRow[], today: string): Promise<HrChecklistRunSummary[]> {
   if (rows.length === 0) return [];
-  const [people, tasks] = await Promise.all([
+  const [people, preJoiners, tasks] = await Promise.all([
     loadPeople(db, rows.map((r) => r.subjectUserId)),
+    loadPreJoiners(db, rows),
     db.hrChecklistTask.findMany({ where: { runId: { in: rows.map((r) => r.id) } }, select: { runId: true, status: true, dueDate: true } })
   ]);
   const byRun = new Map<string, { status: string; dueDate: Date }[]>();
   for (const t of tasks) byRun.set(lower(t.runId), [...(byRun.get(lower(t.runId)) ?? []), t]);
-  return rows.map((row) => runSummary(row, people, progressOf(byRun.get(lower(row.id)) ?? [], today)));
+  return rows.map((row) => runSummary(row, { people, preJoiners }, progressOf(byRun.get(lower(row.id)) ?? [], today)));
 }
 
 /** A live kind's module is on in `enabled`. */
@@ -349,12 +414,18 @@ export async function hrChecklistRunViewOf(db: Prisma.TransactionClient, actor: 
   const row = await db.hrChecklistRun.findUnique({ where: { id: runId }, select: HR_CHECKLIST_RUN_SELECT });
   if (!row || !hrChecklistKindSpec(row.kind)) throw hrChecklistRunNotFound();
   const tasks = await db.hrChecklistTask.findMany({ where: { runId: row.id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }], select: HR_CHECKLIST_TASK_SELECT });
-  const lookups = await loadHrChecklistLookups(db, actor, tasks.map((task) => ({ task, subjectUserId: row.subjectUserId })), [row.subjectUserId]);
+  const lookups = await loadHrChecklistLookups(
+    db,
+    actor,
+    tasks.map((task) => ({ task, subjectUserId: row.subjectUserId, preJoinerId: row.preJoinerId })),
+    [row.subjectUserId],
+    [preJoinerOfRun(row)]
+  );
   const status = row.status as SharedHrChecklistRunStatus;
-  const ctx: TaskViewContext = { ...lookups, actor, today, run: { status, subjectUserId: row.subjectUserId }, moduleOn };
+  const ctx: TaskViewContext = { ...lookups, actor, today, run: { status, subjectUserId: row.subjectUserId, preJoinerId: row.preJoinerId }, moduleOn };
   const ownRun = row.subjectUserId !== null && sameUserId(actor.id, row.subjectUserId);
   return {
-    ...runSummary(row, lookups.people, progressOf(tasks, today)),
+    ...runSummary(row, lookups, progressOf(tasks, today)),
     tasks: tasks.map((t) => hrChecklistTaskView(t, ctx)),
     cancelReason: row.cancelReason,
     can: { cancel: moduleOn && status === "OPEN" && holdsHrPower(actor) && !ownRun }
@@ -442,7 +513,8 @@ export async function listPersonHrChecklists(actor: HrActor, subjectUserId: stri
   return runSummaries(prisma, rows, hrChecklistToday());
 }
 
-/** The open runs of live kinds, by lower-cased id (bounded: OPEN_RUNS_MAX). */
+/** The open runs of live kinds, by lower-cased id (bounded: OPEN_RUNS_MAX). A pre-joiner's run counts only while the pre-joiner is
+ *  OFFERED or ACCEPTED, unless its kind says remindWhenSubjectInactive (4b D10: a withdrawn joiner's tasks are nobody's work). */
 async function openLiveRuns(kinds: readonly SharedHrChecklistKind[]): Promise<Map<string, RunRow>> {
   if (kinds.length === 0) return new Map();
   const rows = await prisma.hrChecklistRun.findMany({
@@ -451,7 +523,13 @@ async function openLiveRuns(kinds: readonly SharedHrChecklistKind[]): Promise<Ma
     take: OPEN_RUNS_MAX,
     select: HR_CHECKLIST_RUN_SELECT
   });
-  return new Map(rows.map((r) => [lower(r.id), r]));
+  const preJoiners = await loadPreJoiners(prisma, rows);
+  const counts = (r: RunRow) => {
+    const preJoinerId = preJoinerOfRun(r);
+    if (preJoinerId === null || hrChecklistKindSpec(r.kind)?.remindWhenSubjectInactive) return true;
+    return preJoiners.get(lower(preJoinerId))?.active ?? false;
+  };
+  return new Map(rows.filter(counts).map((r) => [lower(r.id), r]));
 }
 
 /** The assignees of the open tasks of `runIds` who are no longer active humans (D4: computed at read time). */
@@ -508,7 +586,11 @@ export async function listUnassignedHrChecklistTasks(actor: HrActor, query: unkn
   const rows = await prisma.hrChecklistTask.findMany({ where: { AND: filters }, orderBy: [{ dueDate: "asc" }, { id: "asc" }], take: limit + 1, select: HR_CHECKLIST_TASK_SELECT });
   const page = rows.slice(0, limit);
   const runOf = (task: TaskRow) => runs.get(lower(task.runId)) as RunRow;
-  const lookups = await loadHrChecklistLookups(prisma, actor, page.map((task) => ({ task, subjectUserId: runOf(task).subjectUserId })));
+  const lookups = await loadHrChecklistLookups(
+    prisma,
+    actor,
+    page.map((task) => ({ task, subjectUserId: runOf(task).subjectUserId, preJoinerId: runOf(task).preJoinerId }))
+  );
   const today = hrChecklistToday();
   const items = page.map((task) => {
     const run = runOf(task);
@@ -517,11 +599,10 @@ export async function listUnassignedHrChecklistTasks(actor: HrActor, query: unkn
       ...lookups,
       actor,
       today,
-      run: { status: run.status as SharedHrChecklistRunStatus, subjectUserId: run.subjectUserId },
+      run: { status: run.status as SharedHrChecklistRunStatus, subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId },
       moduleOn: moduleOnFor(spec, status.enabled)
     };
-    const subject = subjectOf(lookups.people, run.subjectUserId);
-    return { runId: run.id, kind: spec.kind, subject: { id: subject.id, name: subject.name, avatarUrl: subject.avatarUrl }, task: hrChecklistTaskView(task, ctx) };
+    return { runId: run.id, kind: spec.kind, subject: subjectOf(lookups, run), task: hrChecklistTaskView(task, ctx) };
   });
   return { items, nextCursor: rows.length > limit ? page[page.length - 1].id : null };
 }
@@ -547,10 +628,10 @@ export async function listMyHrChecklistTasks(actor: HrActor): Promise<HrMyCheckl
     where: { id: { in: grouped.map((g) => g.runId) }, status: "OPEN", kind: { in: enabled.map((s) => s.kind) } },
     select: HR_CHECKLIST_RUN_SELECT
   });
-  const subjects = await loadPeople(prisma, runRows.map((r) => r.subjectUserId));
+  const [people, preJoiners] = await Promise.all([loadPeople(prisma, runRows.map((r) => r.subjectUserId)), loadPreJoiners(prisma, runRows)]);
   const runs = new Map(
     runRows
-      .filter((r) => (hrChecklistKindSpec(r.kind) as HrChecklistKindSpec).remindWhenSubjectInactive || subjectOf(subjects, r.subjectUserId).active)
+      .filter((r) => (hrChecklistKindSpec(r.kind) as HrChecklistKindSpec).remindWhenSubjectInactive || subjectOf({ people, preJoiners }, r).active)
       .map((r) => [lower(r.id), r])
   );
   if (runs.size === 0) return { items: [] };
@@ -563,12 +644,16 @@ export async function listMyHrChecklistTasks(actor: HrActor): Promise<HrMyCheckl
   const runOf = (task: TaskRow) => runs.get(lower(task.runId)) as RunRow;
   // D4: a task that is not your own but points at you on your own checklist is HR's queue, never your work.
   const tasks = read.filter((task) => !isHrChecklistTaskOnOwnSubject(task, runOf(task).subjectUserId));
-  const lookups = await loadHrChecklistLookups(prisma, actor, tasks.map((task) => ({ task, subjectUserId: runOf(task).subjectUserId })));
+  const lookups = await loadHrChecklistLookups(
+    prisma,
+    actor,
+    tasks.map((task) => ({ task, subjectUserId: runOf(task).subjectUserId, preJoinerId: runOf(task).preJoinerId }))
+  );
   const today = hrChecklistToday();
   const items = tasks.map((task) => {
     const run = runOf(task);
-    const subject = subjectOf(lookups.people, run.subjectUserId);
-    const ctx: TaskViewContext = { ...lookups, actor, today, run: { status: "OPEN", subjectUserId: run.subjectUserId }, moduleOn: true };
+    const subject = subjectOf(lookups, run);
+    const ctx: TaskViewContext = { ...lookups, actor, today, run: { status: "OPEN", subjectUserId: run.subjectUserId, preJoinerId: run.preJoinerId }, moduleOn: true };
     return { kind: run.kind as SharedHrChecklistKind, subject: { id: subject.id, name: subject.name, avatarUrl: subject.avatarUrl }, task: hrChecklistTaskView(task, ctx) };
   });
   return { items };

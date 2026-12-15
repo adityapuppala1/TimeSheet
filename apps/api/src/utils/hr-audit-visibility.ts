@@ -15,8 +15,8 @@
  *
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
  * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
- * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library or checklist rows for any caller, 3a D8,
- * 3b D18, 4a D16).
+ * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library, checklist or pre-joiner rows for any caller,
+ * 3a D8, 3b D18, 4a D16, 4b D15).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
  */
@@ -80,11 +80,21 @@ export const HR_CHECKLIST_AUDIT_PREFIX = "hr.checklist_";
 export const HR_CHECKLIST_AUDIT_ENTITIES: readonly string[] = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
 
 /**
+ * Plan 4b D15: the pre-joiner rows. Every one is `hr.pre_joiner_*` (created, updated, accepted, withdrawn, converted), written
+ * against the `HrPreJoiner` entity, with ids, counts, enum codes or field names only. A pre-joiner is a person who is not a user
+ * yet (D2): their rows say who was offered a job, when, and why they did not join. The entity is listed too, so a future row
+ * written against it under another action is already out (fails closed). The run move at conversion is `hr.checklist_moved`,
+ * already covered by the checklist prefix; conversion's account row is `user.created`, which stays (ADMIN's Audit log shows it).
+ */
+export const HR_PRE_JOINER_AUDIT_PREFIX = "hr.pre_joiner_";
+export const HR_PRE_JOINER_AUDIT_ENTITY = "HrPreJoiner";
+
+/**
  * What Ask AI's `audit_log` tool ANDs in for EVERY caller, on top of `hrAuditWhere` (plan 3a D8, plan 3b
- * D18 and plan 4a D16: no HR document, policy acceptance, policy library or checklist row reaches any AI
- * feature, whoever asks): no `hr.document_*` action (the type actions included), no `hr.policy_*`,
- * `hr.privacy_notice_*` or `hr.checklist_*` action, no row written against an `HrDocument`,
- * `HrDocumentType`, policy library or checklist entity, and no maker-checker row about a DOCUMENT_PURGE
+ * D18, plan 4a D16 and plan 4b D15: no HR document, policy acceptance, policy library, checklist or pre-joiner
+ * row reaches any AI feature, whoever asks): no `hr.document_*` action (the type actions included), no `hr.policy_*`,
+ * `hr.privacy_notice_*`, `hr.checklist_*` or `hr.pre_joiner_*` action, no row written against an `HrDocument`,
+ * `HrDocumentType`, policy library, checklist or `HrPreJoiner` entity, and no maker-checker row about a DOCUMENT_PURGE
  * request (plan 3a Task 7). Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
  * still gets none of these rows from the chat, and reads them on the Audit log page instead. A fresh
  * object on every call.
@@ -96,7 +106,12 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
         { action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } },
         ...HR_POLICY_AUDIT_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } })),
         { action: { startsWith: HR_CHECKLIST_AUDIT_PREFIX } },
-        { entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY, ...HR_POLICY_AUDIT_ENTITIES, ...HR_CHECKLIST_AUDIT_ENTITIES] } },
+        { action: { startsWith: HR_PRE_JOINER_AUDIT_PREFIX } },
+        {
+          entity: {
+            in: [HR_DOCUMENT_AUDIT_ENTITY, HR_DOCUMENT_TYPE_AUDIT_ENTITY, ...HR_POLICY_AUDIT_ENTITIES, ...HR_CHECKLIST_AUDIT_ENTITIES, HR_PRE_JOINER_AUDIT_ENTITY]
+          }
+        },
         documentPurgeChangeRows()
       ]
     }

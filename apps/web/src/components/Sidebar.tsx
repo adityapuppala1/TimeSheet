@@ -52,7 +52,8 @@ import {
   FileCheck2,
   SlidersHorizontal,
   Contact,
-  ListChecks
+  ListChecks,
+  UserPlus
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
@@ -213,6 +214,7 @@ export const nav: NavItem[] = [
   { to: "/app/people/approvals", label: "HR approvals", icon: ClipboardCheck, permission: permissions.HR_VIEW, section: "People", hrms: "inbox" },
   { to: "/app/people/documents", label: "HR documents", icon: FileText, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
   { to: "/app/people/document-types", label: "Document types", icon: FileCog, permission: permissions.HR_VIEW, section: "People", hrms: "documents" },
+  { to: "/app/people/onboarding", label: "Onboarding", icon: UserPlus, permission: permissions.HR_VIEW, section: "People", hrms: "onboarding" },
   { to: "/app/people/checklists", label: "Checklists", icon: ListChecks, permission: permissions.HR_VIEW, section: "People", hrms: "onboarding" },
   { to: "/app/people/policies", label: "Policy library", icon: ScrollText, anyPermission: [permissions.HR_VIEW, permissions.HR_CONFIG], section: "People", hrms: "enabled" },
   { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "onboarding" },

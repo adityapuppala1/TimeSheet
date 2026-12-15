@@ -33,9 +33,9 @@ const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { en
 const SENS = "hr:documents:sensitive";
 /** The checklist tables (plan 4a D16): every hr.checklist_* row is written against one of them. */
 const CHECKLIST_ENTITIES = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
-/** D8 (plan 3a), D18 (plan 3b) and D16 (plan 4a): what Ask AI's audit_log tool ANDs in for EVERY caller: no document, policy,
- *  privacy notice or checklist action, no row about a document, a document type, the policy library or a checklist, no purge
- *  request row. */
+/** D8 (plan 3a), D18 (plan 3b), D16 (plan 4a) and D15 (plan 4b): what Ask AI's audit_log tool ANDs in for EVERY caller: no
+ *  document, policy, privacy notice, checklist or pre-joiner action, no row about a document, a document type, the policy library,
+ *  a checklist or a pre-joiner, no purge request row. */
 const AI_HIDE_DOCS = {
   NOT: {
     OR: [
@@ -43,9 +43,10 @@ const AI_HIDE_DOCS = {
       { action: { startsWith: "hr.policy_" } },
       { action: { startsWith: "hr.privacy_notice_" } },
       { action: { startsWith: "hr.checklist_" } },
+      { action: { startsWith: "hr.pre_joiner_" } },
       {
         entity: {
-          in: ["HrDocument", "HrDocumentType", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement", ...CHECKLIST_ENTITIES]
+          in: ["HrDocument", "HrDocumentType", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrPolicyAcknowledgement", ...CHECKLIST_ENTITIES, "HrPreJoiner"]
         }
       },
       PURGE_CHANGE_ROWS
@@ -337,6 +338,54 @@ describe("askAiAuditExclusion and the checklists (plan 4a D16)", () => {
     const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
     const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
     for (const args of [{ action: "hr.checklist_reopened" }, { action: "hr.checklist_" }, { entity: "HrChecklistRun" }, { entity: "HrChecklistTask" }]) {
+      findMany.mockClear();
+      await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
+      expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
+    }
+  });
+});
+
+describe("askAiAuditExclusion and the pre-joiners (plan 4b D15)", () => {
+  const dropped = (row: { action: string; entity: string }) => {
+    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
+    return clauses.some((c) => {
+      const action = c.action as { startsWith?: string } | undefined;
+      const entity = c.entity as { in?: string[] } | undefined;
+      if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
+      if (entity?.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
+      return false;
+    });
+  };
+
+  it("askAiAuditExclusion drops hr.pre_joiner_* actions, hr.checklist_moved and the HrPreJoiner entity", () => {
+    expect(visibility.askAiAuditExclusion()).toEqual(AI_HIDE_DOCS);
+    // Every pre-joiner audit action the services write, read from their source.
+    const dir = fileURLToPath(new URL("../../src/services/hr-pre-joiners/", import.meta.url));
+    const actions = new Set<string>();
+    for (const name of readdirSync(dir)) {
+      for (const m of readFileSync(join(dir, name), "utf8").matchAll(/"(hr\.pre_joiner_[a-z_]+)"/g)) actions.add(m[1]);
+    }
+    for (const expected of ["hr.pre_joiner_created", "hr.pre_joiner_updated", "hr.pre_joiner_accepted", "hr.pre_joiner_withdrawn", "hr.pre_joiner_converted"]) {
+      expect(actions.has(expected), expected).toBe(true);
+    }
+    for (const action of actions) expect(dropped({ action, entity: "User" }), action).toBe(true);
+    // The run move at conversion (Task 4) is a checklist row, already covered by hr.checklist_.
+    const subject = readFileSync(fileURLToPath(new URL("../../src/services/hr-checklists/pre-joiner-subject.ts", import.meta.url)), "utf8");
+    expect(subject).toContain('"hr.checklist_moved"');
+    expect(dropped({ action: "hr.checklist_moved", entity: "HrChecklistRun" })).toBe(true);
+    expect(dropped({ action: "hr.checklist_moved", entity: "User" })).toBe(true);
+    // A row written against the pre-joiner table is dropped whatever its action says.
+    expect(dropped({ action: "hr.something_else", entity: "HrPreJoiner" })).toBe(true);
+    // Still narrow: user.created (conversion's account row, shown on the Audit log page to ADMIN) and probation rows stay.
+    expect(dropped({ action: "user.created", entity: "User" })).toBe(false);
+    expect(dropped({ action: "hr.probation_extended", entity: "User" })).toBe(false);
+    expect(dropped({ action: "hr.pre_joiners", entity: "User" })).toBe(false);
+  });
+
+  it("Ask AI's audit_log tool ANDs it in for a full key holder asking for pre-joiner rows", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
+    for (const args of [{ action: "hr.pre_joiner_converted" }, { action: "hr.pre_joiner_" }, { entity: "HrPreJoiner" }, { action: "hr.checklist_moved" }]) {
       findMany.mockClear();
       await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
       expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);

@@ -8,6 +8,7 @@ import {
   hrDocumentCan,
   hrDocumentListWhere,
   hrDocumentVisibility,
+  isHrDocumentSubject,
   type HrDocAccessDoc,
   type HrDocAccessViewer,
   type HrDocumentVia
@@ -193,6 +194,60 @@ describe("hrDocumentCan", () => {
     // A copy, never the caller's array (a later push by the caller cannot widen or narrow it).
     const where = hrDocumentListWhere(HR_NO_SENSITIVE, ids) as { typeId: { notIn: string[] } };
     expect(where.typeId.notIn).not.toBe(ids);
+  });
+});
+
+describe("pre-joiner documents (plan 4b D12: the null-owner guard)", () => {
+  /** A pre-joiner's document: no user owner. HR ("hal") uploaded it. */
+  const joinerDoc = (over: Partial<HrDocAccessDoc> = {}) => doc({ userId: null, uploadedById: "hal", ...over });
+
+  it("a document with no user owner is hidden via self, and isSubject is never true for it (the 4b carry-over)", () => {
+    // Every viewer, including one whose id is empty: null never matches anything, and "" never matches "".
+    for (const v of [OWNER, HR, HR_ADMIN, ADMIN, MANAGER, viewer("", []), viewer("", permissionsOf("HR"))]) {
+      for (const type of [ORDINARY, RESTRICTED, MEDICAL]) {
+        expect(hrDocumentVisibility(v, joinerDoc({ type }), "self")).toBe("hidden");
+        expect(hrDocumentCan(v, joinerDoc({ type }), "self", true)).toEqual({ download: false, verify: false, reject: false, delete: false, requestPurge: false });
+      }
+      expect(isHrDocumentSubject(v.id, joinerDoc())).toBe(false);
+    }
+    // The guard itself: null and "" owners, and an empty viewer id, are never the subject.
+    expect(isHrDocumentSubject("", { userId: "" })).toBe(false);
+    expect(isHrDocumentSubject("", { userId: null })).toBe(false);
+    expect(isHrDocumentSubject("asha", { userId: null })).toBe(false);
+    expect(isHrDocumentSubject("ASHA", { userId: "asha" })).toBe(true);
+    // An HR holder who is not the uploader may decide it: nobody is its subject, so only the uploader rule (S5) applies.
+    expect(hrDocumentCan(HR_ADMIN, joinerDoc(), "hr", true)).toMatchObject({ verify: true, reject: true, delete: true });
+    expect(hrDocumentCan(HR, joinerDoc(), "hr", true)).toMatchObject({ verify: false, reject: false, delete: true });
+    expect(hrDocumentCan(HR, joinerDoc({ uploadedById: "HAL" }), "hr", true)).toMatchObject({ verify: false, reject: false });
+  });
+
+  it("a pre-joiner document follows the 3a visibility table via hr: MEDICAL hidden without hr:documents:sensitive, restricted locked, open otherwise", () => {
+    for (const v of [HR_NO_SENSITIVE, HR_VIEW_ONLY]) {
+      expect(hrDocumentVisibility(v, joinerDoc({ type: MEDICAL }), "hr")).toBe("hidden");
+      expect(hrDocumentVisibility(v, joinerDoc({ type: RESTRICTED }), "hr")).toBe("locked");
+      expect(hrDocumentVisibility(v, joinerDoc({ type: ORDINARY }), "hr")).toBe("open");
+      expect(hrDocumentCan(v, joinerDoc({ type: RESTRICTED }), "hr", true).download).toBe(false);
+    }
+    for (const v of [HR, HR_ADMIN]) {
+      for (const type of [ORDINARY, RESTRICTED, MEDICAL]) expect(hrDocumentVisibility(v, joinerDoc({ type }), "hr")).toBe("open");
+    }
+    // No hr:view (ADMIN, a manager, an employee): nothing, whatever the type.
+    for (const v of [ADMIN, MANAGER, OWNER]) {
+      for (const type of [ORDINARY, RESTRICTED, MEDICAL]) expect(hrDocumentVisibility(v, joinerDoc({ type }), "hr")).toBe("hidden");
+    }
+    // Purged is hidden; deleted stays open via hr but is never downloadable.
+    expect(hrDocumentVisibility(HR, joinerDoc({ purged: true }), "hr")).toBe("hidden");
+    expect(hrDocumentCan(HR, joinerDoc({ deleted: true }), "hr", true).download).toBe(false);
+  });
+
+  it("requestPurge is false for a pre-joiner document", () => {
+    for (const v of [HR, HR_ADMIN, HR_NO_SENSITIVE]) {
+      for (const d of [joinerDoc(), joinerDoc({ deleted: true }), joinerDoc({ uploadedById: "zed" })]) {
+        expect(hrDocumentCan(v, d, "hr", true).requestPurge).toBe(false);
+      }
+    }
+    // The same document owned by a user is purge-requestable: only the missing owner turns it off.
+    expect(hrDocumentCan(HR_ADMIN, doc({ uploadedById: "hal" }), "hr", true).requestPurge).toBe(true);
   });
 });
 
