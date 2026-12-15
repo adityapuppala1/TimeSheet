@@ -32,6 +32,7 @@ const svc = {
   managerAcceptExit: vi.fn(async (..._a: unknown[]) => ({ ...VIEW })),
   listHrExits: vi.fn(async (..._a: unknown[]) => ({ items: [], nextCursor: null })),
   getHrExit: vi.fn(async (..._a: unknown[]) => ({ ...VIEW })),
+  getHrExitByPerson: vi.fn(async (..._a: unknown[]) => ({ exit: null })),
   recordResignation: vi.fn(async (..._a: unknown[]) => ({ ...VIEW })),
   acceptExit: vi.fn(async (..._a: unknown[]) => ({ ...VIEW })),
   withdrawExit: vi.fn(async (..._a: unknown[]) => ({ ...VIEW })),
@@ -104,6 +105,7 @@ const ROUTES = {
   managerAccept: () => request(app()).post(`${E}/${EXIT}/manager-accept`).send({}),
   list: () => request(app()).get(`${E}?view=open`),
   detail: () => request(app()).get(`${E}/${EXIT}`),
+  byPerson: () => request(app()).get(`${E}/by-person/${ASHA}`),
   record: () => request(app()).post(`${E}/people/${ASHA}`).send(RECORD_BODY),
   accept: () => request(app()).post(`${E}/${EXIT}/accept`).send(ACCEPT_BODY),
   withdraw: () => request(app()).post(`${E}/${EXIT}/withdraw`).send({}),
@@ -120,6 +122,7 @@ const SERVICE: Record<RouteName, ReturnType<typeof vi.fn>> = {
   managerAccept: svc.managerAcceptExit,
   list: svc.listHrExits,
   detail: svc.getHrExit,
+  byPerson: svc.getHrExitByPerson,
   record: svc.recordResignation,
   accept: svc.acceptExit,
   withdraw: svc.withdrawExit,
@@ -129,7 +132,7 @@ const SERVICE: Record<RouteName, ReturnType<typeof vi.fn>> = {
 };
 const ALL = Object.keys(ROUTES) as RouteName[];
 const SIGNED_IN: RouteName[] = ["mine", "resign", "withdrawMine", "team", "managerAccept"];
-const VIEWS: RouteName[] = ["list", "detail"];
+const VIEWS: RouteName[] = ["list", "detail", "byPerson"];
 const MANAGES: RouteName[] = ["record", "accept", "withdraw", "rescind", "interview", "fnf"];
 const WRITES: RouteName[] = ["resign", "withdrawMine", "managerAccept", ...MANAGES];
 const MOCKS = Object.values(SERVICE);
@@ -255,6 +258,50 @@ describe("/api/hr/exits: who reaches what", () => {
   });
 });
 
+describe("GET /exits/by-person/:userId (plan 8 R1)", () => {
+  it("needs hr:view (403 before any read), passes the route's person and the actor, and answers the service's { exit }", async () => {
+    for (const [role, perms] of [
+      ["EMPLOYEE", EMPLOYEE_BASELINE],
+      ["MANAGER", MANAGER],
+      ["ADMIN", ADMIN],
+      ["HR_MANAGE_ONLY", [...EMPLOYEE_BASELINE, "hr:manage"]]
+    ] as const) {
+      as(role, [...perms]);
+      const refused = await ROUTES.byPerson();
+      expect(refused.status, role).toBe(403);
+      expect(refused.headers["cache-control"], role).toBe("no-store");
+    }
+    expect(svc.getHrExitByPerson).not.toHaveBeenCalled();
+    as("VIEW_ONLY", VIEW_ONLY);
+    svc.getHrExitByPerson.mockResolvedValueOnce({ exit: { id: EXIT, status: "ACCEPTED" } });
+    const res = await ROUTES.byPerson();
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ exit: { id: EXIT, status: "ACCEPTED" } });
+    expect(svc.getHrExitByPerson.mock.calls[0]).toEqual([{ id: currentUserId, role: "VIEW_ONLY", permissions: VIEW_ONLY, ip: expect.any(String) }, ASHA]);
+  });
+
+  it("a bad person id is the 404 before any gate or read; it takes no query; it is never read as an :exitId", async () => {
+    for (const [role, perms] of [
+      ["EMPLOYEE", EMPLOYEE_BASELINE],
+      ["HR", HR]
+    ] as const) {
+      as(role, [...perms]);
+      for (const id of ["a".repeat(192), "e-1%20", "e.1"]) {
+        const res = await request(app()).get(`${E}/by-person/${id}`);
+        expect(res.status, `${role} ${id}`).toBe(404);
+        expect(res.body).toEqual({ message: "Person not found", code: "HR_PERSON_NOT_FOUND" });
+      }
+    }
+    as("HR", HR);
+    const query = await request(app()).get(`${E}/by-person/${ASHA}?status=open`);
+    expect(query.status).toBe(422);
+    expect(query.body.code).toBe("HR_EXIT_INVALID");
+    for (const fn of MOCKS) expect(fn).not.toHaveBeenCalled();
+    expect((await ROUTES.byPerson()).status).toBe(200);
+    expect(svc.getHrExit).not.toHaveBeenCalled();
+  });
+});
+
 describe("bodies, queries and the actor", () => {
   it("a body userId, actorId or exitId is 422 with HR_UNKNOWN_KEY_MESSAGE", async () => {
     as("HR_ADMIN", HR_ADMIN);
@@ -359,10 +406,12 @@ describe("limits, errors and what leaves", () => {
       const limited = await ROUTES[name]();
       expect(limited.status, name).toBe(429);
       expect(limited.body.code, name).toBe("HR_CHECKLIST_RATE_LIMITED");
+      // Plan 8 R7: the shared allowance's 429 names exits, not checklist updates.
+      expect(limited.body.message, name).toBe("Too many exit changes in a minute. Wait a moment, then try again.");
       expect(limited.headers["cache-control"], name).toBe("no-store");
       expect(SERVICE[name], name).not.toHaveBeenCalled();
     }
-    for (const name of ["mine", "team", "list", "detail"] as const) expect((await ROUTES[name]()).status, name).toBe(200);
+    for (const name of ["mine", "team", "list", "detail", "byPerson"] as const) expect((await ROUTES[name]()).status, name).toBe(200);
     // A refused caller spends no allowance: the limiter sits after the hr:manage gate.
     freshUser();
     as("VIEW_ONLY", VIEW_ONLY);

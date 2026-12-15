@@ -689,8 +689,8 @@ describe("the Ask AI exclusion and the Audit log page's own-exit rule as real SQ
     const kept = async (where: Prisma.AuditLogWhereInput) =>
       (await tenant.auditLog.findMany({ where: { AND: [{ id: { in: [...label.keys()] } }, where] }, select: { id: true } })).map((a) => label.get(a.id)).sort();
 
-    // Ask AI: no exit, retention, export or hidden-kind request row, for anyone.
-    expect(await kept(askAiAuditExclusion())).toEqual(["myProfileRequest", "plain"]);
+    // Ask AI: no exit, retention, export or hidden-kind request row, for anyone; since plan 8 D8 no hr.* row at all.
+    expect(await kept(askAiAuditExclusion())).toEqual(["plain"]);
 
     // The Audit log page: the caller's own exit, retention and hidden-kind rows are out; another person's stay.
     const full = ["audit:view", "hr:view", "hr:approve", "hr:documents:sensitive"];

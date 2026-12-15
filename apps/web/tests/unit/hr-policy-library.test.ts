@@ -237,7 +237,7 @@ describe("config-only role and dialog errors", () => {
     await flush();
     await click("New policy");
     expect(document.body.textContent).toContain("Could not load the work sites.");
-    expect(button("Retry")).toBeDefined();
+    expect(button("Try again")).toBeDefined();
     type(document.querySelector<HTMLInputElement>('input[aria-required="true"]')!, "Rules\u202E");
     await click("Save");
     expect(post).not.toHaveBeenCalled();

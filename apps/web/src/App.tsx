@@ -101,6 +101,7 @@ const PeopleExitPage = lazy(() => peopleExitPages().then((m) => ({ default: m.Pe
 const peoplePayrollPages = () => import("./pages/PeoplePayroll");
 const PeoplePayrollPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollPage })));
 const PeoplePayrollMonthPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollMonthPage })));
+const PeopleAccessLogPage = lazy(() => import("./pages/PeopleAccessLog").then((m) => ({ default: m.PeopleAccessLogPage })));
 const PeopleRetentionPage = lazy(() => import("./pages/PeopleRetention").then((m) => ({ default: m.PeopleRetentionPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
 const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
@@ -312,6 +313,8 @@ const router = createBrowserRouter([
       { path: "people/payroll", element: <RequirePermission permission={permissions.HR_PAYROLL}><PageShell><PeoplePayrollPage /></PageShell></RequirePermission> },
       { path: "people/payroll/:month", element: <RequirePermission permission={permissions.HR_PAYROLL} anyOf={[permissions.HR_PAYROLL, permissions.HR_APPROVE]}><PageShell><PeoplePayrollMonthPage /></PageShell></RequirePermission> },
       { path: "people/retention", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleRetentionPage /></PageShell></RequirePermission> },
+      // Needs hr:config AND hr:view (the API requires both). Reads stay available with core off, so no RequireHrms. Declared before people/:userId.
+      { path: "people/access-log", element: <RequirePermission permission={permissions.HR_CONFIG}><RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleAccessLogPage /></PageShell></RequirePermission></RequirePermission> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
       // Templates: reads stay available when onboarding is off (D12), so no RequireHrms; the page hides writes.

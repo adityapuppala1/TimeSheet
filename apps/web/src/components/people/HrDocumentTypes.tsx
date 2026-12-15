@@ -19,6 +19,7 @@ import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrDocumentTypeDialog } from "./HrDocumentTypeDialog";
+import { EmptyState } from "../ui/empty-state";
 
 const NO_PERMISSIONS: string[] = [];
 
@@ -102,7 +103,7 @@ export function HrDocumentTypes() {
           </div>
         </div>
       )}
-      {list.data && rows.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No document types yet.</p>}
+      {list.data && rows.length === 0 && <EmptyState compact title="No document types yet." />}
       {rows.length > 0 && (
         <ul className="grid min-w-0 gap-3">
           {rows.map((t) => (

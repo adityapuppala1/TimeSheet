@@ -16,7 +16,9 @@
  * WHO CALLS THIS: `controllers/audit.controller.ts` (the Audit log page), the ticket activity feed in
  * `controllers/ticket.controller.ts`, and the Ask AI `audit_log` tool in `services/ai-chat-admin-tools.ts`,
  * which also ANDs in `askAiAuditExclusion()` (no HR document, policy library, checklist, pre-joiner, probation, exit,
- * retention, export or payroll rows for any caller, 3a D8, 3b D18, 4a D16, 4b D15, 5 D14, 6 D15, 7 D16). Download my data
+ * retention, export or payroll rows for any caller, 3a D8, 3b D18, 4a D16, 4b D15, 5 D14, 6 D15, 7 D16; plan 8 D8 makes it
+ * every `hr.*` action and every HR table, failing closed for any `hr.*` action written later). The data access log
+ * (services/hr-access-report/access-report.service.ts, plan 8 D5) ANDs in hrAuditWhere with the caller's id and own refs. Download my data
  * (services/hr-export/subject-audit.ts) reuses the caller's-own-rows rule for the person's own HR history (6 D12).
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
@@ -140,6 +142,44 @@ export const HR_RETENTION_AUDIT_ENTITY = "HrRetentionCase";
 export const HR_EXPORT_AUDIT_ACTION = "hr.data_exported";
 
 /**
+ * Plan 8 D2: the personal-data access actions the data access log shows (services/hr-access-report/access-actions.ts adds each
+ * one's category, label and subject). Defined HERE, not in that folder, because Ask AI's audit tool imports this file and must
+ * never reach services/hr-access-report/ (hr-documents-ai-boundary.test.ts); access-actions.ts re-exports it. Every one is
+ * dropped from Ask AI (D8): a reveal row says who looked at whose bank field.
+ */
+export const HR_ACCESS_LOG_ACTIONS = [
+  "hr.profile_revealed",
+  "hr.change_revealed",
+  "hr.document_viewed",
+  "hr.data_exported",
+  "hr.transfer_exported",
+  "hr.payroll_exported",
+  "hr.payroll_sensitive_exported",
+  "hr.payroll_fnf_exported",
+  "hr.access_log_viewed",
+  "hr.access_log_exported"
+] as const;
+export type HrAccessLogAction = (typeof HR_ACCESS_LOG_ACTIONS)[number];
+
+/**
+ * Plan 8 D8 (from the Task 4 privacy review): Ask AI drops EVERY `hr.*` action unless it is listed here, so an `hr.*` action
+ * written later is out the day it is written (fails closed). Before phase 8 the exclusion was a list of per-module prefixes,
+ * which let `hr.profile_updated`, `hr.profile_revealed`, the `hr.change_*` rows of a PROFILE_SENSITIVE request,
+ * `hr.settings_updated` and `hr.transfer_*` through to the chat for an hr:view holder. Empty on purpose: spec 3.12, Ask AI
+ * gets no HR data in v1. Adding an action here is a product decision, pinned by hr-audit-visibility.test.ts.
+ */
+export const ASK_AI_ALLOWED_HR_AUDIT_ACTIONS: readonly string[] = [];
+/** Plan 8 D8: every HR table's rows, whatever their action says (the `Hr*` tables and the profile). */
+export const HR_AUDIT_ENTITY_PREFIX = "Hr";
+export const HR_PROFILE_AUDIT_ENTITY = "EmployeeProfile";
+
+/** Every `hr.*` action except the (empty) allowlist. */
+function everyHrActionExceptAllowed(): Prisma.AuditLogWhereInput {
+  if (ASK_AI_ALLOWED_HR_AUDIT_ACTIONS.length === 0) return { action: { startsWith: HR_AUDIT_PREFIX } };
+  return { action: { startsWith: HR_AUDIT_PREFIX, notIn: [...ASK_AI_ALLOWED_HR_AUDIT_ACTIONS] } };
+}
+
+/**
  * Plan 7 D16: payroll. Every HRMS payroll action is `hr.payroll_*` (lock_requested, lock_sent_back, lock_cancelled,
  * month_locked, exported, sensitive_exported, fnf_exported, changes_viewed, lock_enforced), with months, versions, counts,
  * codes and hashes only. The legacy single-person path's `attendance.payroll_*` rows (exported, register_exported,
@@ -209,7 +249,10 @@ export function hrOwnSubjectRows(callerId: string, own?: HrOwnAuditRefs): Prisma
  * DOCUMENT_PURGE (plan 3a Task 7) request or a request of a hidden kind (HR_SUBJECT_HIDDEN_KINDS: PROBATION_EXTEND,
  * PROBATION_TERMINATE, plan 5 D14; EXIT_INITIATE, NOTICE_WAIVE, LWD_CHANGE, FNF_SIGNOFF, RETENTION_ERASE, plan 6 D15). Plan 7 D16 adds
  * payroll: no `hr.payroll_*` or `attendance.payroll_*` action, no PayrollMonthLock / PayrollMonthSnapshot / PayrollReport row, and
- * no row about a PAYROLL_REOPEN request. Unlike `hrAuditWhere` it ignores the caller's keys: a holder of every key
+ * no row about a PAYROLL_REOPEN request. Plan 8 D8 adds every HR_ACCESS_LOG_ACTIONS action by name and then, failing closed,
+ * EVERY `hr.*` action (except ASK_AI_ALLOWED_HR_AUDIT_ACTIONS, empty) and every row written against an `Hr*` table or the
+ * EmployeeProfile entity; the older clauses stay so each phase's rule still reads where it was decided. Unlike `hrAuditWhere`
+ * it ignores the caller's keys: a holder of every key
  * still gets none of these rows from the chat, and reads them on the Audit log page instead. A fresh
  * object on every call.
  */
@@ -244,7 +287,11 @@ export function askAiAuditExclusion(): Prisma.AuditLogWhereInput {
         },
         documentPurgeChangeRows(),
         ...hiddenKindChangeRows(),
-        { entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: HR_PAYROLL_REOPEN_KIND } }
+        { entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: HR_PAYROLL_REOPEN_KIND } },
+        { action: { in: [...HR_ACCESS_LOG_ACTIONS] } },
+        everyHrActionExceptAllowed(),
+        { entity: { startsWith: HR_AUDIT_ENTITY_PREFIX } },
+        { entity: HR_PROFILE_AUDIT_ENTITY }
       ]
     }
   };
@@ -256,6 +303,8 @@ export function canSeeHrAudit(permissionKeys: readonly string[] | null | undefin
 }
 
 /**
+ * Plan 8 R3: `callerId` is REQUIRED (pass req.user.id, or an explicit null with a comment saying why the read hands no person
+ * their own rows), so tsc finds any reader that would skip the own-row rule.
  * Without `hr:view`: `{ NOT: { action: { startsWith: "hr." } } }`. With it, `{ NOT: <hrOwnSubjectRows> }` when `callerId` is given
  * (plan 5 D4, plan 6 D5: the caller's own probation, hidden-kind request, exit and retention rows; every route that hands audit
  * rows to a person passes req.user.id; `own` are the caller's exit and retention case ids, without which every exit and
@@ -266,7 +315,7 @@ export function canSeeHrAudit(permissionKeys: readonly string[] | null | undefin
  * without `hr:documents:sensitive` (the purge request rows: plan 3a Task 7, documentPurgeChangeRows). No clause is `{}`, one is that clause, two are `{ AND: [both] }`. Always
  * combined through AND by the caller.
  */
-export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined, callerId?: string | null, own?: HrOwnAuditRefs): Prisma.AuditLogWhereInput {
+export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined, callerId: string | null, own?: HrOwnAuditRefs): Prisma.AuditLogWhereInput {
   if (!canSeeHrAudit(permissionKeys)) return { NOT: { action: { startsWith: HR_AUDIT_PREFIX } } };
   const clauses: Prisma.AuditLogWhereInput[] = [];
   if (callerId) clauses.push({ NOT: hrOwnSubjectRows(callerId, own) });

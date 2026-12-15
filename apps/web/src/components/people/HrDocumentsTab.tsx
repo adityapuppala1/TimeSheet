@@ -33,6 +33,7 @@ import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrDocumentReasonDialog, type HrDocumentReasonMode } from "./HrDocumentReasonDialog";
 import { HrDocumentUploadDialog } from "./HrDocumentUploadDialog";
+import { EmptyState } from "../ui/empty-state";
 
 /** Whose documents: a user ("me" = My HR profile), or (phase 4b, D12) a pre-joiner. */
 export type HrDocumentOwner = { kind: "user"; userId: "me" | string } | { kind: "preJoiner"; preJoinerId: string };
@@ -209,7 +210,7 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
           </div>
         </div>
       )}
-      {list.data && docs.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No documents yet.</p>}
+      {list.data && docs.length === 0 && <EmptyState compact title="No documents yet." />}
 
       {docs.length > 0 && (
         <ul className="grid min-w-0 gap-3">

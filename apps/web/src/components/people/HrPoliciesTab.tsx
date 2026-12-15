@@ -13,6 +13,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { HrPolicyAcceptDialog } from "./HrPolicyAcceptDialog";
+import { EmptyState } from "../ui/empty-state";
 
 export interface HrPoliciesTabProps {
   userId: "me" | string;
@@ -70,7 +71,7 @@ export function HrPoliciesTab({ userId, mode }: Readonly<HrPoliciesTabProps>) {
       {list.data && (
         <section aria-label="Company policies" className="grid min-w-0 gap-2">
           {notice && <h3 className="text-sm font-semibold">Company policies</h3>}
-          {policies.length === 0 && !notice && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{HR_POLICY_EMPTY}</p>}
+          {policies.length === 0 && !notice && <EmptyState compact title={HR_POLICY_EMPTY} />}
           {policies.length === 0 && notice && <p className="text-sm text-muted-foreground">{HR_POLICY_EMPTY}</p>}
           {policies.length > 0 && (
             <ul className="grid min-w-0 gap-3">

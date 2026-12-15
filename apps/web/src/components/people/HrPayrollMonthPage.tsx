@@ -126,7 +126,7 @@ function Checklist({ v }: Readonly<{ v: HrPayrollMonthView }>) {
     <SectionCard title="Payroll checklist" description="The steps HR and Finance follow for this month.">
       <p className="text-sm text-muted-foreground">
         {v.checklist ? checklistLine(v.checklist) : "No checklist for this month."}{" "}
-        <Link to={v.checklist ? `/app/people/checklists/${encodeURIComponent(v.checklist.runId)}` : "/app/people/checklists"} className="focus-ring rounded text-primary underline-offset-2 hover:underline">
+        <Link to={v.checklist ? `/app/people/checklists/${encodeURIComponent(v.checklist.runId)}` : "/app/people/checklists"} className="focus-ring inline-flex min-h-[44px] items-center rounded text-primary underline-offset-2 hover:underline">
           {v.checklist ? "Open the checklist" : "Start one in Checklists"}
         </Link>
       </p>

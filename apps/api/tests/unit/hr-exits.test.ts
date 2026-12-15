@@ -628,3 +628,63 @@ describe("Task 2 review fixes", () => {
     expect(JSON.stringify(await run(() => svc.getMyExitState(actor("meera", "EMPLOYEE"), NOW)))).not.toMatch(/EXIT_INITIATE|pending/i);
   });
 });
+
+describe("plan 8 R1: one person's exit (getHrExitByPerson)", () => {
+  it("returns the person's open exit, else their newest COMPLETED one; never a WITHDRAWN exit", async () => {
+    seedExit({ id: "old-left", userId: "asha", status: "COMPLETED", lastWorkingDate: day(plus(-400)), completedAt: NOW, createdAt: new Date(NOW.getTime() - 500 * DAY_MS) });
+    seedExit({ id: "new-left", userId: "asha", status: "COMPLETED", lastWorkingDate: day(plus(-40)), completedAt: NOW, createdAt: new Date(NOW.getTime() - 90 * DAY_MS) });
+    seedExit({ id: "withdrawn", userId: "asha", status: "WITHDRAWN", createdAt: new Date(NOW.getTime() - DAY_MS) });
+    expect((await run(() => svc.getHrExitByPerson(HAL(), "asha", NOW))).exit).toMatchObject({ id: "new-left", status: "COMPLETED", subject: { id: "asha", name: "Asha Test" } });
+    const open = seedExit({ id: "open", userId: "asha", status: "SUBMITTED", createdAt: new Date(NOW.getTime() - 3 * DAY_MS) });
+    const page = await run(() => svc.getHrExitByPerson(HAL(), "asha", NOW));
+    expect(page.exit).toMatchObject({ id: open, status: "SUBMITTED" });
+    // A summary only: never a reason or an interview.
+    expect(Object.keys(page.exit!)).not.toContain("reason");
+    expect(Object.keys(page.exit!)).not.toContain("interview");
+    // Only a withdrawn exit: nothing.
+    seedExit({ id: "meera-withdrawn", userId: "meera", status: "WITHDRAWN" });
+    expect(await run(() => svc.getHrExitByPerson(HAL(), "meera", NOW))).toEqual({ exit: null });
+    // No exit, or an unknown person: the same nothing.
+    expect(await run(() => svc.getHrExitByPerson(HAL(), "kiran", NOW))).toEqual({ exit: null });
+    expect(await run(() => svc.getHrExitByPerson(HAL(), "nobody", NOW))).toEqual({ exit: null });
+  });
+
+  it("the caller's own id (any casing) is { exit: null }, the same shape as no exit (plan 6 D5); hr:view is required", async () => {
+    seedExit({ userId: "heidi", status: "ACCEPTED", lastWorkingDate: day(plus(20)), acceptedAt: NOW, acceptedById: "hana" });
+    expect(await run(() => svc.getHrExitByPerson(HEIDI(), "heidi", NOW))).toEqual({ exit: null });
+    expect(await run(() => svc.getHrExitByPerson(HEIDI(), "HEIDI", NOW))).toEqual({ exit: null });
+    // A route id that differs from the caller's own but loads their row is still their own (the loaded row's id decides).
+    // (The id column's collation ignores a trailing space; the route refuses one too, this is the service's own line.)
+    expect(await run(() => svc.getHrExitByPerson(HEIDI(), "heidi ", NOW))).toEqual({ exit: null });
+    expect((await run(() => svc.getHrExitByPerson(HANA(), "heidi", NOW))).exit).toMatchObject({ status: "ACCEPTED" });
+    await expect(run(() => svc.getHrExitByPerson(ADAM(), "heidi", NOW))).rejects.toMatchObject({ statusCode: 403, code: "HR_EXIT_FORBIDDEN" });
+  });
+});
+
+describe("plan 8 R4: an erased person is closed to offboarding writes", () => {
+  const ANSWERS = { mainReason: "PAY", wentWell: null, improve: null, managerSupport: 3, wouldReturn: "NO" };
+  const eraseKiran = () => world.hrRetentionCase.push({ id: "case-kiran", subjectKind: "USER", subjectUserId: "kiran", status: "CLOSED", lastErasedAt: NOW });
+
+  it("the interview, rehire and the F&F hand-off are 409 HR_PERSON_ERASED and write nothing; the detail and by-person reads still answer", async () => {
+    const id = seedExit({ userId: "kiran", status: "COMPLETED", lastWorkingDate: day(plus(-400)), acceptedAt: NOW, acceptedById: "hal", completedAt: NOW });
+    user("kiran").status = "INACTIVE";
+    eraseKiran();
+    const erased = { statusCode: 409, code: "HR_PERSON_ERASED" };
+    await expect(run(() => svc.recordExitInterview(HAL(), id, ANSWERS))).rejects.toMatchObject(erased);
+    await expect(run(() => svc.recordExitInterview(HAL(), id, { ...ANSWERS, rehireEligible: true }))).rejects.toMatchObject(erased);
+    await expect(run(() => svc.handOffExitFnf(HAL(), id))).rejects.toMatchObject(erased);
+    expect(exitOf("kiran")[0]).toMatchObject({ interviewAt: null, interviewEnc: null, rehireEligible: null, fnfStatus: "PENDING" });
+    expect(world.auditLog.filter((a) => a.action === "hr.exit_interview_recorded" || a.action === "hr.exit_fnf_handed_off")).toEqual([]);
+    expect(await run(() => svc.getHrExit(HAL(), id, NOW))).toMatchObject({ id, status: "COMPLETED" });
+    expect((await run(() => svc.getHrExitByPerson(HAL(), "kiran", NOW))).exit).toMatchObject({ id });
+  });
+
+  it("a person whose erase ran is refused even when the exit row itself was not stamped (the person decides, under the subject lock)", async () => {
+    const id = seedExit({ userId: "kiran", status: "ACCEPTED", lastWorkingDate: day(plus(5)), acceptedAt: NOW, acceptedById: "hal" });
+    eraseKiran();
+    await expect(run(() => svc.handOffExitFnf(HAL(), id))).rejects.toMatchObject({ statusCode: 409, code: "HR_PERSON_ERASED" });
+    // Another person's erase never blocks this one.
+    const asha = seedExit({ userId: "asha", status: "ACCEPTED", lastWorkingDate: day(plus(5)), acceptedAt: NOW, acceptedById: "hal" });
+    await expect(run(() => svc.handOffExitFnf(HAL(), asha))).resolves.toMatchObject({ fnfStatus: "HANDED_OFF" });
+  });
+});

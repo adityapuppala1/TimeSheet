@@ -19,7 +19,7 @@
  *   - validate() discards its parse, so every body is parsed here with the STRICT shared schema and the parsed value goes
  *     to the service, which parses again. A query has known keys only. Any ZodError is 422 HR_RETENTION_INVALID with the
  *     first issue's fixed message.
- *   - Writes spend the HR write allowance (hrChecklistTaskRateLimit), after the gate.
+ *   - Writes spend the HR write allowance (hrWriteRateLimit("retention"): the checklist allowance's bucket), after the gate.
  *   - Every response, refusals included, is Cache-Control: no-store + Pragma: no-cache.
  *   - Errors: AppErrors pass through; then hrRouteErrors("hr-retention") (lock contention 409 HR_REQUEST_BUSY; anything
  *     else a generic 500 logged by code only).
@@ -29,7 +29,7 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import { hrPreJoinerEraseSchema, hrRetentionEraseRequestSchema, hrRetentionHoldSchema, hrStrictObject, permissions } from "@timesheet/shared";
 import { requireHrAccess } from "../middleware/hr-access.js";
-import { hrChecklistTaskRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { hrRetentionCaseNotFound } from "../services/hr-retention/anonymiser.js";
 import { requestHrRetentionErase } from "../services/hr-retention/retention-erase.handler.js";
@@ -49,7 +49,7 @@ const bodyOf = (req: Request): unknown => req.body ?? {};
 const caseIdOf = (req: Request) => String(req.params.caseId);
 
 const configures = requireHrAccess(permissions.HR_CONFIG);
-const writeLimiter = hrChecklistTaskRateLimit;
+const writeLimiter = hrWriteRateLimit("retention");
 
 export const hrRetentionRouter = Router();
 hrRetentionRouter.use(hrNoStore, hrSignedIn);

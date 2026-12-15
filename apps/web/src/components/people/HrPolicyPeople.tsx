@@ -8,6 +8,7 @@ import { hrPoliciesApi, hrPolicyPeopleKey } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { EmptyState } from "../ui/empty-state";
 
 type Which = "pending" | "acknowledged";
 
@@ -57,7 +58,7 @@ function PeopleList({ policyId, status }: Readonly<{ policyId: string; status: W
           </div>
         </div>
       )}
-      {q.data && rows.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{status === "pending" ? "Everyone has accepted." : "Nobody has accepted yet."}</p>}
+      {q.data && rows.length === 0 && <EmptyState compact title={status === "pending" ? "Everyone has accepted." : "Nobody has accepted yet."} />}
       {rows.length > 0 && (
         <ul className="grid min-w-0 gap-2">
           {rows.map((r) => (

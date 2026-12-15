@@ -119,7 +119,7 @@ function InterviewForm({ exit, onClose }: Readonly<{ exit: HrExitView; onClose: 
         )}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-            Not now
+            Not yet
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={sending}>
             {sending ? "Saving..." : "Save interview"}

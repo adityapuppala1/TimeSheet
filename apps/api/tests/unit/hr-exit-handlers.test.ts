@@ -408,3 +408,42 @@ describe("who sees what (D5) and what never leaks", () => {
     expect(JSON.stringify(world.hrExit)).not.toContain(MARKER);
   });
 });
+
+describe("plan 8 R4: an erased person (HR_PERSON_ERASED, under the engine's subject lock)", () => {
+  const erase = (userId: string) => world.hrRetentionCase.push({ id: `case-${userId}`, subjectKind: "USER", subjectUserId: userId, status: "CLOSED", lastErasedAt: NOW });
+  const ERASED = { statusCode: 409, code: "HR_PERSON_ERASED" };
+
+  it("NOTICE_WAIVE, LWD_CHANGE and FNF_SIGNOFF are refused at create", async () => {
+    addExit({});
+    addExit({ id: "exit-2", userId: "kiran", type: "TERMINATION", status: "ACCEPTED", openKey: "exit:kiran", lastWorkingDate: day(plus(20)), fnfStatus: "HANDED_OFF" });
+    erase("asha");
+    erase("kiran");
+    expect(await refusedWith(run(() => handlers.requestNoticeWaiver(HR(), "exit-1", { lastWorkingDate: plus(40), reason: REASON })))).toMatchObject(ERASED);
+    expect(await refusedWith(run(() => handlers.requestLastDayChange(HR(), "exit-2", { lastWorkingDate: plus(35), reason: REASON })))).toMatchObject(ERASED);
+    expect(await refusedWith(run(() => handlers.requestFnfSignoff(HR(), "exit-2", { reason: REASON })))).toMatchObject(ERASED);
+    expect(world.hrChangeRequest).toHaveLength(0);
+  });
+
+  it("an erase that lands while a request waits refuses its approval (readBefore runs again), and writes nothing", async () => {
+    addExit({});
+    addExit({ id: "exit-2", userId: "kiran", type: "TERMINATION", status: "ACCEPTED", openKey: "exit:kiran", lastWorkingDate: day(plus(20)), fnfStatus: "HANDED_OFF" });
+    const waiver = await run(() => handlers.requestNoticeWaiver(HR(), "exit-1", { lastWorkingDate: plus(40), reason: REASON }));
+    const lastDay = await run(() => handlers.requestLastDayChange(HR(), "exit-2", { lastWorkingDate: plus(35), reason: REASON }));
+    erase("asha");
+    erase("kiran");
+    expect(await refusedWith(approve(HR_ADMIN(), waiver.id))).toMatchObject(ERASED);
+    expect(await refusedWith(approve(HR_ADMIN(), lastDay.id))).toMatchObject(ERASED);
+    expect(exitOf("exit-1").status).toBe("SUBMITTED");
+    expect(key(exitOf("exit-2").lastWorkingDate)).toBe(plus(20));
+  });
+
+  it("FNF_SIGNOFF: an erase while the sign-off waits refuses the approval; the exit stays HANDED_OFF", async () => {
+    addExit({ userId: "kiran", type: "TERMINATION", status: "COMPLETED", openKey: null, lastWorkingDate: day(plus(-3)), fnfStatus: "HANDED_OFF" });
+    user("kiran").status = "INACTIVE";
+    const view = await run(() => handlers.requestFnfSignoff(HR(), "exit-1", { reason: REASON }));
+    erase("kiran");
+    expect(await refusedWith(approve(HR_ADMIN(), view.id))).toMatchObject(ERASED);
+    expect(exitOf("exit-1")).toMatchObject({ fnfStatus: "HANDED_OFF", fnfSignedOffById: null });
+    expect(audits("hr.exit_fnf_signed_off")).toEqual([]);
+  });
+});

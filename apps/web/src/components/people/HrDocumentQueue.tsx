@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrDocumentReasonDialog } from "./HrDocumentReasonDialog";
+import { EmptyState } from "../ui/empty-state";
 
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const TONE_VARIANT = { neutral: "muted", success: "success", danger: "destructive", warning: "warning" } as const;
@@ -108,7 +109,7 @@ export function HrDocumentQueue() {
           </div>
         </div>
       )}
-      {list.data && items.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">Nothing is waiting to be checked.</p>}
+      {list.data && items.length === 0 && <EmptyState compact title="Nothing is waiting to be checked." />}
       {items.length > 0 && (
         <ul className="grid min-w-0 gap-3">
           {items.map((doc) => {

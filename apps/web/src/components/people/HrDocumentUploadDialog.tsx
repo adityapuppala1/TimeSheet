@@ -169,7 +169,7 @@ export function HrDocumentUploadDialog({ open, owner, mode, types, onClose, onCl
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Cancel
+              Not yet
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending}>
               {sending ? "Uploading..." : "Upload"}

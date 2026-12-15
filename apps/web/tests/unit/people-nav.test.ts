@@ -26,11 +26,20 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
-  it("the twelve People entries sit in a People section rendered after Team", () => {
-    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Onboarding", "Exits", "Payroll", "Checklists", "Policy library", "HR templates", "Retention", "HR settings"]);
-    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/onboarding", "/app/people/exits", "/app/people/payroll", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/retention", "/app/people/settings"]);
+  it("the thirteen People entries sit in a People section rendered after Team", () => {
+    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Onboarding", "Exits", "Payroll", "Checklists", "Policy library", "HR templates", "Retention", "Data access log", "HR settings"]);
+    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/onboarding", "/app/people/exits", "/app/people/payroll", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/retention", "/app/people/access-log", "/app/people/settings"]);
     const src = read("../../src/components/Sidebar.tsx");
     expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
+  });
+
+  it("Data access log needs hr:config AND hr:view and the entitlement (shown with core off)", () => {
+    const item = find("Data access log");
+    expect(vis(item, HR_ADMIN, { entitled: true, enabled: false })).toBe(true);
+    expect(vis(item, HR_ADMIN, { entitled: false, enabled: false })).toBe(false);
+    expect(vis(item, HR, { entitled: true, enabled: true })).toBe(false);
+    expect(vis(item, as("CUSTOM", ["hr:config"]), { entitled: true, enabled: true })).toBe(false);
+    expect(vis(item, ADMIN, { entitled: true, enabled: true })).toBe(false);
   });
 
   it("hides every People entry while HRMS core is not entitled, whatever the permissions", () => {

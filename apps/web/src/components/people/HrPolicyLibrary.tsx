@@ -27,6 +27,7 @@ import { toast } from "../ui/toaster";
 import { HrPolicyDialog } from "./HrPolicyDialog";
 import { HrPolicyVersionDialog } from "./HrPolicyVersionDialog";
 import { HrPrivacyNoticeDialog } from "./HrPrivacyNoticeDialog";
+import { EmptyState } from "../ui/empty-state";
 
 const NO_PERMISSIONS: string[] = [];
 const dayText = (iso: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
@@ -199,7 +200,7 @@ export function HrPolicyLibrary() {
               {restoreProblem}
             </p>
           )}
-          {list.data && rows.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No policies yet.</p>}
+          {list.data && rows.length === 0 && <EmptyState compact title="No policies yet." />}
           {rows.length > 0 && (
             <ul className="grid min-w-0 gap-3">
               {rows.map((p) => (

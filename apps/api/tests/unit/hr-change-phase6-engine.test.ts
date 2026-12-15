@@ -194,6 +194,24 @@ describe("hrOwnHiddenWhere (D5)", () => {
   });
 });
 
+describe("plan 8 R2: listSubjectHrChanges ANDs hrOwnHiddenWhere", () => {
+  it("listSubjectHrChanges hides a PROBATION_EXTEND and an EXIT_INITIATE about the caller made by someone else; their own request and PROFILE_SENSITIVE stay", async () => {
+    addRequest({ id: "probation-about-asha", kind: "PROBATION_EXTEND", subjectUserId: "hr-asha", makerId: "maker" });
+    addRequest({ id: "exit-about-asha", kind: "EXIT_INITIATE", subjectUserId: "HR-ASHA", makerId: "maker" });
+    addRequest({ id: "profile-about-asha", kind: "PROFILE_SENSITIVE", subjectUserId: "hr-asha", makerId: "maker" });
+    addRequest({ id: "hers", kind: "LWD_CHANGE", subjectUserId: "hr-asha", makerId: "hr-asha" });
+    const kinds: HrChangeKind[] = ["PROBATION_EXTEND", "EXIT_INITIATE", "PROFILE_SENSITIVE", "LWD_CHANGE"];
+    // As the subject (any casing of her own id), and as an hr:view holder reading her own page id.
+    for (const asha of [actor("hr-asha", "HR"), { ...actor("hr-asha", "HR"), id: "HR-ASHA" }, actor("hr-asha", "EMPLOYEE")]) {
+      const ids = (await run(() => svc.listSubjectHrChanges(asha, "hr-asha", kinds))).map((r) => r.id).sort();
+      expect(ids, asha.id).toEqual(["hers", "profile-about-asha"]);
+    }
+    // Anyone else with hr:view still sees them all.
+    const ravi = (await run(() => svc.listSubjectHrChanges(actor("checker", "HR_ADMIN"), "hr-asha", kinds))).map((r) => r.id).sort();
+    expect(ravi).toEqual(["exit-about-asha", "hers", "probation-about-asha", "profile-about-asha"]);
+  });
+});
+
 describe("erased requests (D11)", () => {
   it("an erased request answers 409 HR_REQUEST_ERASED on view and reveal, and lists with 'Erased' masks", async () => {
     addRequest({

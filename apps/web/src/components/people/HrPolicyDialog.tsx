@@ -106,7 +106,7 @@ function PolicyForm({ policy, onClose, sendingRef }: Readonly<{ policy: HrPolicy
           <div role="alert" className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-destructive">
             <span>Could not load the work sites.</span>
             <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => runInBackground(options.refetch())}>
-              Retry
+              Try again
             </Button>
           </div>
         )}

@@ -18,8 +18,10 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { toast } from "../ui/toaster";
 import { HrChecklistTemplateDialog } from "./HrChecklistTemplateDialog";
+import { EmptyState } from "../ui/empty-state";
 
 const NO_PERMISSIONS: string[] = [];
 
@@ -104,14 +106,14 @@ export function HrChecklistTemplates() {
           </div>
         </div>
       )}
-      {list.data && rows.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No templates yet.</p>}
+      {list.data && rows.length === 0 && <EmptyState compact title="No templates yet." />}
       {HR_CHECKLIST_LIVE_KINDS.map((kind) => {
         const ofKind = rows.filter((t) => t.kind === kind);
         if (ofKind.length === 0) return null;
         return (
           <section key={kind} className="grid min-w-0 gap-3" aria-label={HR_CHECKLIST_KIND_LABELS[kind]}>
             <h2 className="text-base font-semibold">{HR_CHECKLIST_KIND_LABELS[kind]}</h2>
-            <ul className="grid min-w-0 gap-3">
+            <ul className="grid min-w-0 gap-3 md:hidden">
               {ofKind.map((t) => (
                 <li key={t.id} className={`grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${t.archived ? "opacity-70" : ""}`}>
                   <div className="grid min-w-0 gap-1.5">
@@ -140,6 +142,53 @@ export function HrChecklistTemplates() {
                 </li>
               ))}
             </ul>
+            <div className="hidden min-w-0 overflow-x-auto rounded-lg border border-border md:block">
+              <Table>
+                <TableCaption className="sr-only">{`${HR_CHECKLIST_KIND_LABELS[kind]} templates`}</TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Template</TableHead>
+                    <TableHead>Version</TableHead>
+                    <TableHead>Tasks</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {ofKind.map((t) => (
+                    <TableRow key={t.id} className={t.archived ? "opacity-70" : ""}>
+                      <TableCell className="min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="min-w-0 break-words font-medium">{t.name}</span>
+                          {t.seeded && <Badge variant="outline">Starter</Badge>}
+                          {t.archived && <Badge variant="muted">Archived</Badge>}
+                        </div>
+                        {t.description && <p className="mt-1 min-w-0 break-words text-xs text-muted-foreground">{t.description}</p>}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">{t.version}</TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">{t.taskCount}</TableCell>
+                      <TableCell>
+                    {kindOn(t.kind) && (t.can.edit || t.can.archive) ? (
+                      <div className="flex min-w-0 flex-wrap justify-end gap-2">
+                        {t.can.edit && !t.archived && (
+                          <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>
+                            Edit
+                          </Button>
+                        )}
+                        {t.can.archive && (
+                          <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`${t.archived ? "Restore" : "Archive"} ${t.name}`} disabled={busy === t.id} onClick={() => runInBackground(toggleArchive(t))}>
+                            {t.archived ? "Restore" : "Archive"}
+                          </Button>
+                        )}
+                      </div>
+                    ) : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </section>
         );
       })}

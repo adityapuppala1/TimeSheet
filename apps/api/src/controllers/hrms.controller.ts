@@ -66,6 +66,8 @@
  *                   (hr-payroll.controller.ts, Task 3) and the exports (hr-payroll-export.controller.ts, Task 2), both
  *                   mounted here (Task 1) BEFORE /people. Gated by hr:payroll (assertPayrollAccess).
  *   /profile/me/payroll - phase 7: My payroll days (hr-my-payroll.controller.ts, Task 5; signed in). BEFORE /profile.
+ *   /access-report - phase 8, People > Data access log (hr-access-report.controller.ts): the page and the CSV (hr:config AND
+ *                   hr:view; no module gate; the file is rate limited). Before /people.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -77,6 +79,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
 import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.service.js";
 import { getHrmsSettings, getHrmsStatusCached, saveHrmsSettings } from "../services/hrms-settings.service.js";
+import { hrAccessReportRouter } from "./hr-access-report.controller.js";
 import { hrApprovalsRouter } from "./hr-approvals.controller.js";
 import { hrExitRequestsRouter } from "./hr-exit-requests.controller.js";
 import { hrExitsRouter } from "./hr-exits.controller.js";
@@ -92,7 +95,7 @@ import {
   hrMyChecklistTasksRouter,
   hrPersonChecklistsRouter
 } from "./hr-checklists.controller.js";
-import { hrDocumentsRouter, hrMyDocumentsRouter, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
+import { hrDocumentsRouter, hrMyDocumentsRouter, hrNoStore, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
 import { hrPreJoinerDocumentsRouter, hrPreJoinersRouter } from "./hr-pre-joiners.controller.js";
 import { hrMyPoliciesRouter, hrPersonPoliciesRouter, hrPoliciesRouter, hrPrivacyNoticeRouter } from "./hr-policy-library.controller.js";
 import { hrProbationRouter } from "./hr-probation.controller.js";
@@ -102,6 +105,8 @@ import { hrPeopleRouter, hrProfileRouter } from "./hr-profile.controller.js";
 export { requireHrAccess } from "../middleware/hr-access.js";
 
 export const hrmsRouter = Router();
+// Plan 8 R6: every /api/hr response is no-store, set BEFORE the auth gate, so its 401 and an unknown route's 404 carry it too.
+hrmsRouter.use(hrNoStore);
 hrmsRouter.use(requireAuth);
 
 hrmsRouter.get("/status", async (req, res) => {
@@ -147,6 +152,8 @@ hrmsRouter.use("/exports", hrExportRouter);
 // Phase 7: payroll (two routers on one prefix), before /people.
 hrmsRouter.use("/payroll", hrPayrollRouter);
 hrmsRouter.use("/payroll", hrPayrollExportRouter);
+// Phase 8: the data access log, before /people.
+hrmsRouter.use("/access-report", hrAccessReportRouter);
 // The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);

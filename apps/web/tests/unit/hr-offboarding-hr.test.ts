@@ -8,8 +8,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HrExitDetail } from "../../src/components/people/HrExitDetail";
+import { HrPersonExitLink } from "../../src/components/people/HrExitList";
 import { HrExportRecordMenu } from "../../src/components/people/HrExportRecordMenu";
 import { HrChecklistTemplates } from "../../src/components/people/HrChecklistTemplates";
+import { HR_EXIT_STATUS_LABELS } from "@timesheet/shared";
 import { daysToText, deactivationLine, exitRowDayLine, noExitDateLine, retentionDueLine } from "../../src/lib/hr-offboarding";
 import { checklistKindOn } from "../../src/lib/hr-checklists";
 import { PeopleExitsPage } from "../../src/pages/PeopleExits";
@@ -471,5 +473,36 @@ describe("settings, export, templates and wiring", () => {
     expect(document.querySelector("[aria-label='Edit OFFBOARDING template']")).toBeNull();
     expect(text()).toContain("Offboarding is switched off, so exit checklists are read-only.");
     expect(text()).not.toContain("Onboarding is switched off");
+  });
+});
+
+describe("plan 8 R1: the person page's exit link", () => {
+  it("HrPersonExitLink shows the link from the by-person read and nothing for { exit: null }", async () => {
+    serve({ "/hr/exits/by-person/u-asha": { exit: summary({ id: "x9", status: "ACCEPTED" }) } });
+    mount(createElement(HrPersonExitLink, { userId: "u-asha" }));
+    await flush();
+    const link = document.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("/app/people/exits/x9");
+    expect(link?.textContent).toBe(`Exit: ${HR_EXIT_STATUS_LABELS.ACCEPTED}`);
+    // One read about this person: never the paged Open list.
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/hr/exits/by-person/u-asha"]);
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    get.mockReset();
+    serve({ "/hr/exits/by-person/u-asha": { exit: null } });
+    mount(createElement(HrPersonExitLink, { userId: "u-asha" }));
+    await flush();
+    expect(document.querySelector("a")).toBeNull();
+    expect(text()).toBe("");
+  });
+
+  it("encodes the person's id in the path, and a refusal shows nothing", async () => {
+    get.mockRejectedValue({ response: { status: 403, data: { message: "Forbidden" } } });
+    mount(createElement(HrPersonExitLink, { userId: "u/asha" }));
+    await flush();
+    expect(get.mock.calls[0][0]).toBe("/hr/exits/by-person/u%2Fasha");
+    expect(document.querySelector("a")).toBeNull();
   });
 });

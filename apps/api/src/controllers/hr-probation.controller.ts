@@ -26,7 +26,7 @@
  *   - validate() discards its parse, so every body is parsed here with the STRICT shared schema and the PARSED value goes to the
  *     service, which parses again. The reads take no query. ANY ZodError (here or the service's) is 422 HR_PROBATION_INVALID with
  *     the first issue's fixed message; an unknown key is always HR_UNKNOWN_KEY_MESSAGE. Nothing answers with an input.
- *   - Writes spend the checklist write allowance (hrChecklistTaskRateLimit, 60 a minute per person per workspace), AFTER the
+ *   - Writes spend the checklist write allowance (hrWriteRateLimit("probation"): the checklist allowance's bucket, 60 a minute per person per workspace), AFTER the
  *     route's gate, so a refused caller spends none. Reads spend nothing.
  *   - Every response, refusals included, is Cache-Control: no-store + Pragma: no-cache (review text is HR-confidential, D4).
  *   - Errors: AppErrors pass through with their status, code and fixed message; then hrRouteErrors("hr-probation") (escaped lock
@@ -44,7 +44,7 @@ import {
 } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
-import { hrChecklistTaskRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { requestProbationExtension } from "../services/hr-probation/probation-extend.handler.js";
 import { requestProbationTermination } from "../services/hr-probation/probation-terminate.handler.js";
@@ -62,7 +62,7 @@ const personNotFound = () => new AppError(404, "Person not found", { code: "HR_P
 
 const manages = requireHrAccess(permissions.HR_MANAGE);
 /** The checklist write allowance, spent by every probation write; always after the route's gate. */
-const writeLimiter = hrChecklistTaskRateLimit;
+const writeLimiter = hrWriteRateLimit("probation");
 
 export const hrProbationRouter = Router();
 hrProbationRouter.use(hrNoStore, hrSignedIn);

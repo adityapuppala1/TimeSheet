@@ -659,7 +659,8 @@ describe("the Ask AI exclusion as real SQL (D14)", () => {
     const kept = (await tenant.auditLog.findMany({ where: { AND: [{ entityId: { in: [...label.keys()] } }, askAiAuditExclusion()] }, select: { entityId: true } }))
       .map((a) => label.get(a.entityId ?? ""))
       .sort();
-    expect(kept).toEqual(["kindOnUser", "plain", "profileRequest"]);
+    // Plan 8 D8: every hr.* row is out, the PROFILE_SENSITIVE request row included; non-hr rows stay.
+    expect(kept).toEqual(["kindOnUser", "plain"]);
   });
 });
 

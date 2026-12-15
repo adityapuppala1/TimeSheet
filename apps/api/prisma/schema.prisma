@@ -939,6 +939,9 @@ model AuditLog {
   @@index([actorId, entity, createdAt])
   @@index([actorType, createdAt])
   @@index([agentRunId])
+  /// HRMS phase 8 (plan 8 D9): the data access log reads a fixed list of actions inside a date range, newest first.
+  /// Migration 20261216100000_hrms_access_log_index.
+  @@index([action, createdAt])
 }
 
 model FormConfiguration {

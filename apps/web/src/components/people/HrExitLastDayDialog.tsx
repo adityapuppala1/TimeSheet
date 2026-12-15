@@ -98,7 +98,7 @@ function LastDayForm({ mode, exit, onClose }: Readonly<{ mode: LastDayMode; exit
         )}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-            Not now
+            Not yet
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={sending}>
             {sending ? "Sending..." : "Send for approval"}

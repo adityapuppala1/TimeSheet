@@ -19,6 +19,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+import { EmptyState } from "../ui/empty-state";
 
 export const HR_DIRECTORY_MIN_SEARCH = 2;
 const STATUS_TEXT: Record<HrDirectoryEntry["status"], string> = { ACTIVE: "Active", INACTIVE: "Deactivated", PENDING_VERIFICATION: "Invited" };
@@ -90,7 +91,7 @@ export function HrDirectory() {
         </div>
       )}
 
-      {!list.isLoading && !list.isError && items.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{searching ? "No people match your search." : "No people yet."}</p>}
+      {!list.isLoading && !list.isError && items.length === 0 && <EmptyState compact title={searching ? "No people match your search." : "No people yet."} />}
 
       {items.length > 0 && (
         <>

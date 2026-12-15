@@ -4103,3 +4103,172 @@ their direct reports, ADMIN and SUPER_ADMIN everyone. The Team filters `departme
 for the new alerts (all default **on**, each sending only once its feature is on): `emailPunchOutReminder`,
 `emailAutoPunchOut`, `emailUnexplainedDayNudge`, `emailUnexplainedDayDigest`, `emailLateMark*` (3),
 `emailPayroll*` (2), `emailAbsenceScoreAlert`, `emailLeaveLapse*` (3), `emailAiAttendanceSummary`, `emailAttendanceAnomaly`.
+
+## People (HR)
+
+Everything under `/api/hr`, behind the session (no API-key scope, no MCP tool, and Ask AI never reads
+it). Gates are **permission keys**, never role names: `hr:view`, `hr:manage`, `hr:config`,
+`hr:approve`, `hr:sensitive:view`, `hr:documents:sensitive`, `hr:payroll`. "Module" is the plan
+entitlement plus the workspace switch (People > HR settings). A refused write with the module off is
+`403 HRMS_MODULE_OFF`; **reads of stored records keep working** after a switch-off or a downgrade.
+Every response is `Cache-Control: no-store`, and no body or error ever quotes a value the caller sent.
+
+### Status and settings
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /status` | signed in | Booleans the web uses to show People (entitled, enabled, has requests) |
+| `GET /settings` | `hr:view` | The HR settings; still readable after a downgrade |
+| `PUT /settings` | `hr:config` | Save settings; refuses a switch-on the plan lacks |
+
+### Approvals (the maker-checker inbox)
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /approvals`, `GET /approvals/:id` | `hr:view` | List and read requests (a kind hidden from the caller is absent) |
+| `POST /approvals/:id/reveal` | `hr:sensitive:view` | Reveal a masked value; rate limited |
+| `POST /approvals/:id/approve`, `/reject` | `hr:approve` | Decide; never the requester (`HR_SELF_MAKER`) |
+| `POST /approvals/:id/cancel` | signed in | Cancel your own request; the service decides |
+
+### Profiles and people
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /profile/me`, `PATCH /profile/me` | signed in | Your own HR record; low-risk fields save directly |
+| `POST /profile/me/reveal` | signed in | Reveal your own masked value (shared reveal allowance) |
+| `POST /profile/me/requests`, `GET /profile/me/requests` | signed in | Request a sensitive change (bank, ID, legal name) and list them |
+| `GET /people` | `hr:view` | The directory |
+| `GET /people/:userId/profile`, `.../profile/requests` | `hr:view` | A person's profile and their requests |
+| `PATCH /people/:userId/profile`, `POST .../profile/requests` | `hr:manage` | Save, or request a sensitive change |
+| `POST /people/:userId/profile/reveal` | `hr:sensitive:view` | Reveal a masked value |
+
+### Documents
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /documents/types` | signed in | Document types |
+| `POST /documents/types`, `PATCH /documents/types/:typeId`, `POST .../archive` | `hr:config` | Manage types |
+| `GET /documents/queue`, `/storage`, `/expiring` | `hr:view` | Verification queue, storage meter, expiring view |
+| `GET /documents/:documentId/download` | signed in | Download (service decides; own allowance; audited) |
+| `POST /documents/:documentId/verify`, `/reject`, `/purge` | `hr:manage` | Verify, reject, or request a purge |
+| `DELETE /documents/:documentId` | signed in | Delete your own; the service decides |
+| `GET`, `POST /profile/me/documents` | signed in | Your documents; upload (multipart, own allowance) |
+| `GET /people/:userId/documents` | `hr:view` | A person's documents |
+| `POST /people/:userId/documents` | `hr:manage` | Upload for a person (multipart) |
+
+Sensitive document kinds also need `hr:documents:sensitive`. Not-found: `HR_DOCUMENT_NOT_FOUND`, `HR_DOCUMENT_TYPE_NOT_FOUND`.
+
+### Policies and the privacy notice
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /policies`, `GET /policies/:policyId` | `hr:view` or own scope | The library |
+| `POST /policies`, `PATCH /policies/:policyId`, `POST .../archive` | `hr:config` | Create, edit, archive |
+| `GET /policies/scope-options` | `hr:config` | Sites for a policy's scope |
+| `POST /policies/:policyId/versions` | `hr:config` | Publish a version (multipart) |
+| `GET /policies/:policyId/people` | `hr:view` | Who has accepted and who is pending |
+| `GET /policies/:policyId/versions/:versionId/download` | signed in | Download a version |
+| `POST /policies/:policyId/acknowledge` | signed in | Accept the current version, as yourself |
+| `GET /privacy-notice` | `hr:view` or own scope | The notice |
+| `POST /privacy-notice/versions` | `hr:config` | Publish a version |
+| `GET /profile/me/policies` | signed in | Your policies and notice |
+| `GET /people/:userId/policies` | `hr:view` | A person's statuses |
+
+Not-found: `HR_POLICY_NOT_FOUND`.
+
+### Checklists and onboarding
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /checklist-templates`, `/:templateId` | `hr:view` or `hr:config` | Templates |
+| `POST /checklist-templates`, `PUT /:templateId`, `POST /:templateId/archive` | `hr:config` | Manage templates |
+| `GET /checklists`, `/checklists/unassigned`, `/checklists/:runId` | `hr:view` | Runs and the Unassigned queue |
+| `POST /checklists`, `POST /checklists/:runId/cancel` | `hr:manage` | Start or cancel a run (onboarding or offboarding) |
+| `POST /checklist-tasks/:taskId/complete`, `/block`, `/reopen` | signed in | The assignee, or `hr:manage`; the service decides |
+| `POST /checklist-tasks/:taskId/skip`, `PATCH /checklist-tasks/:taskId` | `hr:manage` | Skip, or change owner or due date |
+| `GET /profile/me/checklist-tasks` | signed in | Your open tasks |
+| `GET /people/:userId/checklists` | `hr:view` | A person's checklists |
+| `GET /pre-joiners`, `/pre-joiners/seats`, `/pre-joiners/:preJoinerId` | `hr:view` | Pre-joiners and seat headroom |
+| `POST /pre-joiners`, `PATCH /:preJoinerId`, `POST .../accept`, `.../withdraw` | `hr:manage` | Manage a pre-joiner (onboarding module) |
+| `POST /pre-joiners/:preJoinerId/convert` | `hr:manage` | Create the EMPLOYEE account (own allowance) |
+| `GET`, `POST /pre-joiners/:preJoinerId/documents` | `hr:view`, `hr:manage` | A pre-joiner's documents |
+
+Not-found: `HR_CHECKLIST_TEMPLATE_NOT_FOUND`, `HR_CHECKLIST_RUN_NOT_FOUND`, `HR_CHECKLIST_TASK_NOT_FOUND`, `HR_PRE_JOINER_NOT_FOUND`.
+
+### Probation
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /probation/my-reviews` | signed in | Reviews you owe as a manager |
+| `GET /probation/people/:userId` | signed in | A person's probation view (`hr:view` or their manager) |
+| `POST /probation/people/:userId/reviews` | signed in | Submit a review; the service decides |
+| `POST /probation/people/:userId/extension-requests` | `hr:manage` | Request an extension (`PROBATION_EXTEND`, decided in Approvals) |
+| `POST /probation/people/:userId/termination-requests` | `hr:manage` | Request ending employment in probation |
+
+The earlier list, confirm and legacy extend routes stay at `/api/attendance/probation`.
+
+### Exits
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /exits/me`, `POST /exits/me`, `POST /exits/me/withdraw` | signed in | Your own exit: read, resign, withdraw |
+| `GET /exits/team`, `POST /exits/:exitId/manager-accept` | signed in | Your team's exits; the current manager only |
+| `GET /exits`, `GET /exits/:exitId` | `hr:view` | Lists (`?view=open, left or withdrawn&cursor=`) and one exit |
+| `GET /exits/by-person/:userId` | `hr:view` | One person's open or latest completed exit as `{ exit }`; `null` for yourself and for withdrawn |
+| `POST /exits/people/:userId`, `/exits/:exitId/accept`, `.../withdraw`, `.../interview`, `.../fnf-handoff` | `hr:manage` | Record, accept, withdraw, exit interview, mark F&F inputs handed off |
+| `POST /exits/:exitId/rescind` | `hr:manage` or `hr:approve` | Rescind; the service applies the split |
+| `POST /exits/people/:userId/initiate-requests`; `POST /exits/:exitId/notice-waiver-requests`, `/last-day-requests`, `/fnf-signoff-requests` | `hr:manage` | Maker-checker requests, decided in Approvals |
+
+Not-found: `HR_EXIT_NOT_FOUND`. Writes on an erased person are `409 HR_PERSON_ERASED`.
+
+### Retention and Download my data
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /retention/cases?view=due, coming_up or held` | `hr:config` | The review queue |
+| `GET /retention/cases/:caseId/preview` | `hr:config` | A dry run (audited) |
+| `POST /retention/cases/:caseId/hold`, `/release` | `hr:config` | Legal hold on or off |
+| `POST /retention/cases/:caseId/erase-requests` | `hr:config` | Request an erase of a former employee (two-person) |
+| `POST /retention/cases/:caseId/erase-now` | `hr:config` + `hr:approve` | Erase a candidate (confirm with `ERASE`) |
+| `GET /exports/me` | signed in | Download my data (JSON and PDF; rate limited per replica) |
+| `GET /exports/people/:userId` | `hr:view` + `hr:manage` | HR's fuller edition, made on the person's request |
+
+Not-found: `HR_RETENTION_CASE_NOT_FOUND`.
+
+### Payroll hand-off
+
+No salary is calculated. The files carry attendance and leave days, and the stored fields HR chooses.
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /payroll/months`, `GET /payroll/:month` | `hr:payroll` or `hr:approve` | Month list and page (`YYYY-MM`) |
+| `POST /payroll/:month/lock-request`, `/lock-request/resend`; `DELETE /payroll/:month/lock-request` | `hr:payroll` | Request, resend or cancel the two-person lock |
+| `POST /payroll/:month/lock-approval`, `/lock-sent-back` | `hr:approve` | Approve or send back; never the requester |
+| `POST /payroll/:month/reopen-requests` | `hr:payroll` | Request a re-open (decided in Approvals) |
+| `GET /payroll/:month/changes` | `hr:payroll` | What changed since the lock |
+| `GET /payroll/:month/export.csv` | `hr:payroll` | Provider export (`profile`, `corrections`, `version`; `bank=1` also needs the setting and `hr:sensitive:view`) |
+| `GET /payroll/:month/fnf.csv`, `/register.csv` | `hr:payroll` | F&F inputs; attendance register |
+| `GET /profile/me/payroll` | signed in | Your own payroll days |
+
+Errors: `HR_PAYROLL_MONTH_NOT_FOUND`, `HR_PAYROLL_VERSION_NOT_FOUND`, `HR_PAYROLL_FORBIDDEN`, `HR_PAYROLL_BANK_FORBIDDEN`, `HR_PAYROLL_EXPORT_LIMIT` (429).
+
+### Data access log
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `GET /access-report` | `hr:config` and `hr:view` | Who revealed, opened or exported whose data, when, from which IP; filters `from`, `to`, `actorId`, `subjectUserId`, `category`, `own`, `cursor`. No module gate |
+| `GET /access-report/export.csv` | same | The same query as CSV (formula-safe); no values are ever in a row |
+
+### Shared error codes
+
+| Code | Status | Meaning |
+|---|---|---|
+| `HRMS_MODULE_OFF` | 403 | The plan or the workspace switch does not allow this write; reads still work |
+| `HR_PERSON_ERASED` | 409 | The person's record was erased; the listed writes refuse |
+| `HR_REQUEST_BUSY` | 409 | Another change to the same record is in progress; retry |
+| `HR_SELF_MAKER` | 403 | You cannot decide your own request |
+| `HR_NO_CHECKER` | 409 | No second person can check this request |
+| `HR_KEYS_MISSING` | 503 | `HR_DATA_KEYS` is not set |
+| `HR_*_NOT_FOUND` | 404 | The record does not exist **or** the caller may not see it |
+
+**403 or 404.** A caller without the route's permission gets the gate's 403 before any id is read, so it reveals nothing about whether a row exists. A caller with the permission who may not see that row gets the resource's 404.

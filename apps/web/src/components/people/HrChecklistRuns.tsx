@@ -18,10 +18,11 @@ import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { HrChecklistAssignDialog } from "./HrChecklistAssignDialog";
+import { EmptyState } from "../ui/empty-state";
 
 const DUE_BADGE = { danger: "destructive", warning: "warning", neutral: "muted", success: "success" } as const;
-const EMPTY = "rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground";
 
 function Problem({ error, retry }: Readonly<{ error: unknown; retry: () => void }>) {
   return (
@@ -79,6 +80,68 @@ function RunCard({ run }: Readonly<{ run: HrChecklistRunSummary }>) {
   );
 }
 
+/** R8: cards below md, a table from md. `caption` names the table for screen readers. */
+function RunList({ rows, caption }: Readonly<{ rows: HrChecklistRunSummary[]; caption: string }>) {
+  return (
+    <>
+      <ul className="grid min-w-0 gap-2 md:hidden" aria-label={caption}>
+        {rows.map((r) => (
+          <RunCard key={r.id} run={r} />
+        ))}
+      </ul>
+      <div className="hidden min-w-0 overflow-x-auto rounded-lg border border-border md:block">
+        <Table>
+          <TableCaption className="sr-only">{caption}</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Who</TableHead>
+              <TableHead>Checklist</TableHead>
+              <TableHead>Date</TableHead>
+              <TableHead>Progress</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => {
+              const finished = r.status !== "OPEN";
+              const when = r.status === "DONE" ? r.completedAt : r.cancelledAt;
+              const month = checklistRunMonth(r.subject);
+              return (
+                <TableRow key={r.id}>
+                  <TableCell className="min-w-0">
+                    <Link to={`/app/people/checklists/${encodeURIComponent(r.id)}`} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center gap-2 break-words rounded font-medium hover:underline">
+                      {month === null ? <PersonAvatar name={r.subject.name} avatarUrl={r.subject.avatarUrl} /> : <CalendarDays className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                      {r.subject.name}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="min-w-0 break-words text-muted-foreground">{r.templateName}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{month === null ? `${anchorLabel(r.subject)} ${hrExpiryDay(r.anchorDate)}` : "-"}</TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-muted-foreground">{progressLabel(r.progress)}</span>
+                      {r.progress.overdue > 0 && <Badge variant="destructive">Overdue</Badge>}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    {finished ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={r.status === "DONE" ? "success" : "muted"}>{runStatusLabel(r.status)}</Badge>
+                        {when && <span className="whitespace-nowrap text-muted-foreground">{formatDate(when)}</span>}
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">In progress</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
+    </>
+  );
+}
+
 function useRuns(status: "open" | "done" | "cancelled", enabled = true) {
   return useInfiniteQuery({
     queryKey: hrChecklistRunsKey(status),
@@ -97,14 +160,8 @@ export function HrChecklistInProgress() {
     <div className="grid min-w-0 gap-3 pt-3">
       {q.isLoading && <Loading />}
       {q.isError && <Problem error={q.error} retry={() => runInBackground(q.refetch())} />}
-      {q.data && rows.length === 0 && <p className={EMPTY}>No checklists in progress.</p>}
-      {rows.length > 0 && (
-        <ul className="grid min-w-0 gap-2">
-          {rows.map((r) => (
-            <RunCard key={r.id} run={r} />
-          ))}
-        </ul>
-      )}
+      {q.data && rows.length === 0 && <EmptyState compact title="No checklists in progress." />}
+      {rows.length > 0 && <RunList rows={rows} caption="Checklists in progress" />}
       <LoadMore show={Boolean(q.hasNextPage)} busy={q.isFetchingNextPage} onClick={() => runInBackground(q.fetchNextPage())} />
     </div>
   );
@@ -134,14 +191,8 @@ export function HrChecklistFinished() {
           }}
         />
       )}
-      {!loading && !error && rows.length === 0 && <p className={EMPTY}>No finished checklists yet.</p>}
-      {rows.length > 0 && (
-        <ul className="grid min-w-0 gap-2">
-          {rows.map((r) => (
-            <RunCard key={r.id} run={r} />
-          ))}
-        </ul>
-      )}
+      {!loading && !error && rows.length === 0 && <EmptyState compact title="No finished checklists yet." />}
+      {rows.length > 0 && <RunList rows={rows} caption="Finished checklists" />}
       <LoadMore show={more} busy={done.isFetchingNextPage || cancelled.isFetchingNextPage} onClick={() => runInBackground(loadMore())} />
     </div>
   );
@@ -165,7 +216,7 @@ export function HrChecklistUnassigned() {
     <div className="grid min-w-0 gap-3 pt-3">
       {q.isLoading && <Loading />}
       {q.isError && <Problem error={q.error} retry={() => runInBackground(q.refetch())} />}
-      {q.data && rows.length === 0 && <p className={EMPTY}>Every open task has an owner.</p>}
+      {q.data && rows.length === 0 && <EmptyState compact title="Every open task has an owner." />}
       {rows.length > 0 && (
         <ul className="grid min-w-0 gap-2">
           {rows.map((r) => {

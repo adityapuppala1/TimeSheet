@@ -18,7 +18,7 @@
  *   - validate() discards its parse, so the body is parsed here with the STRICT shared schema and the parsed value goes to the
  *     service, which parses again. A body naming a person (subjectUserId, userId) is an unknown key. Any ZodError is 422
  *     HR_EXIT_INVALID with the first issue's fixed message.
- *   - Writes spend the checklist write allowance (hrChecklistTaskRateLimit) AFTER the gate. Every response, refusals included,
+ *   - Writes spend the checklist write allowance (hrWriteRateLimit("exitRequests"): the checklist allowance's bucket) AFTER the gate. Every response, refusals included,
  *     is Cache-Control: no-store. Errors: AppErrors pass through; then hrRouteErrors("hr-exits") (lock contention 409
  *     HR_REQUEST_BUSY; anything else a generic 500 logged by code only, never a message: it could quote a reason).
  */
@@ -26,7 +26,7 @@ import { Router, type ErrorRequestHandler, type Request, type RequestHandler } f
 import { hrExitInitiateRequestSchema, hrExitLastDayRequestSchema, hrExitReasonOnlySchema, permissions } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
-import { hrChecklistTaskRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { hrExitNotFound } from "../services/hr-offboarding/exit-access.js";
 import { requestExitInitiate, requestFnfSignoff, requestLastDayChange, requestNoticeWaiver } from "../services/hr-offboarding/exit-handlers.js";
@@ -44,7 +44,7 @@ const checkId =
     next(isHrRouteId(req.params[param]) ? undefined : notFound());
   };
 const manages = requireHrAccess(permissions.HR_MANAGE);
-const writeLimiter = hrChecklistTaskRateLimit;
+const writeLimiter = hrWriteRateLimit("exitRequests");
 const personRoute: RequestHandler[] = [hrNoStore, checkId("userId", personNotFound), hrSignedIn, manages, writeLimiter];
 const exitRoute: RequestHandler[] = [hrNoStore, checkId("exitId", hrExitNotFound), hrSignedIn, manages, writeLimiter];
 /** The error chain, attached to each route so it never handles another router's errors. */

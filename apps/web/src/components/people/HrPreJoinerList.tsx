@@ -9,9 +9,9 @@ import { hrPreJoinersApi, hrPreJoinersKey } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
+import { EmptyState } from "../ui/empty-state";
 
 const TONE_BADGE = { danger: "destructive", warning: "warning", neutral: "muted", success: "success" } as const;
-const EMPTY = "rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground";
 const EMPTY_TEXT: Record<HrPreJoinerListStatus, string> = {
   upcoming: "Nobody is waiting to join.",
   joined: "Nobody has joined through Onboarding yet.",
@@ -72,7 +72,7 @@ export function HrPreJoinerList({ status }: Readonly<{ status: HrPreJoinerListSt
           </div>
         </div>
       )}
-      {q.data && rows.length === 0 && <p className={EMPTY}>{EMPTY_TEXT[status]}</p>}
+      {q.data && rows.length === 0 && <EmptyState compact title={EMPTY_TEXT[status]} />}
       {rows.length > 0 && (
         <ul className="grid min-w-0 gap-2">
           {rows.map((p) => (

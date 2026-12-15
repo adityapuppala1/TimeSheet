@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
+import { EmptyState } from "../ui/empty-state";
 
 const TONE_VARIANT = { neutral: "muted", success: "success", danger: "destructive", warning: "warning" } as const;
 const BADGE_VARIANT = { neutral: "muted", warning: "warning", danger: "destructive" } as const;
@@ -77,7 +78,7 @@ export function HrDocumentExpiring() {
           </div>
         </div>
       )}
-      {list.data && items.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{HR_EXPIRING_EMPTY}</p>}
+      {list.data && items.length === 0 && <EmptyState compact title={HR_EXPIRING_EMPTY} />}
       {items.length > 0 && (
         <ul className="grid min-w-0 gap-3">
           {items.map((doc) => {

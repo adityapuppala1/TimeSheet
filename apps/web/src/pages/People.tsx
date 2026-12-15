@@ -3,7 +3,10 @@
  * the sidebar entries in components/Sidebar.tsx.
  */
 import { ClipboardCheck, FileCheck2, FileCog, FileText, SlidersHorizontal, Users } from "lucide-react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
+import { useProbationEnabled } from "../components/attendance/WorkFromHome";
+import { canManageProbation } from "../lib/attendance-analytics";
+import { useAuthStore } from "../store/auth";
 import { HrDirectory } from "../components/people/HrDirectory";
 import { HrApprovalsInbox } from "../components/people/HrApprovalsInbox";
 import { HrDocumentExpiring } from "../components/people/HrDocumentExpiring";
@@ -16,9 +19,18 @@ import { PageHeader } from "../components/PageHeader";
 import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
 
 export function PeopleDirectoryPage() {
+  const user = useAuthStore((s) => s.user);
+  const probationOn = useProbationEnabled();
+  // R8: HR reaches the probation view from here too, so a workspace without the Attendance nav still can.
+  const showProbation = probationOn && Boolean(user) && canManageProbation({ role: user?.role ?? "", permissions: user?.permissions ?? [] });
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="People directory" icon={Users} description="Everyone's HR record. Open a person to see or update their profile." />
+      <PageHeader
+        title="People directory"
+        icon={Users}
+        description="Everyone's HR record. Open a person to see or update their profile."
+        actions={showProbation ? <Link to="/app/attendance/org?view=probation" className="focus-ring inline-flex min-h-[44px] items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline">Probation reviews and confirmations</Link> : undefined}
+      />
       <HrDirectory />
     </div>
   );

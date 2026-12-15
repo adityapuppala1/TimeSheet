@@ -4,7 +4,9 @@
  * field, and a burst of one must not lock the other out). Plus the per-process bound on upload memory.
  *
  * Plan 4a Task 7 adds the checklist task-action allowance here too (its own bucket), for keyFor. Plan 4b Task 7 adds the
- * pre-joiner conversion allowance (its own bucket); the other pre-joiner writes spend the checklist allowance.
+ * pre-joiner conversion allowance (its own bucket); the other pre-joiner writes spend the checklist allowance. Plan 8 R7: the HR
+ * write areas that share that allowance (pre-joiners, probation, exits, exit requests, retention, payroll) mount it through
+ * hrWriteRateLimit(area), so each 429 names its own action; the bucket and the code are unchanged.
  *
  * Mount each limiter AFTER the route's permission gate, so a refused caller spends none of it.
  *
@@ -87,15 +89,45 @@ export const hrDocumentUploadRateLimit = rateLimit({
  *  ticking off a checklist never spends the document download or policy acknowledgement allowance, nor the other way round. */
 export const HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE = 60;
 
+/**
+ * Plan 8 R7: the 429 words of each area that spends the HR write allowance below. The allowance is ONE bucket (one limiter
+ * instance, so a script cannot double its rate by alternating areas), and its code stays HR_CHECKLIST_RATE_LIMITED; only the
+ * words follow the route, so a pre-joiner or payroll refusal no longer speaks of checklist updates.
+ */
+export const HR_WRITE_RATE_LIMIT_MESSAGES = {
+  checklists: "Too many checklist updates in a minute. Wait a moment, then try again.",
+  preJoiners: "Too many pre-joiner changes in a minute. Wait a moment, then try again.",
+  probation: "Too many probation changes in a minute. Wait a moment, then try again.",
+  exits: "Too many exit changes in a minute. Wait a moment, then try again.",
+  exitRequests: "Too many exit requests in a minute. Wait a moment, then try again.",
+  retention: "Too many retention changes in a minute. Wait a moment, then try again.",
+  payroll: "Too many payroll changes in a minute. Wait a moment, then try again."
+} as const;
+export type HrWriteArea = keyof typeof HR_WRITE_RATE_LIMIT_MESSAGES;
+
+/** Where hrWriteRateLimit leaves the area's words for the shared handler (per response, never shared between requests). */
+const AREA_LOCAL = "hrWriteRateLimitArea";
+
 export const hrChecklistTaskRateLimit = rateLimit({
   windowMs: 60_000,
   limit: HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE,
   standardHeaders: true,
   keyGenerator: keyFor("hr-checklist-task"),
-  handler: (_req, _res, next) => {
-    next(new AppError(429, "Too many checklist updates in a minute. Wait a moment, then try again.", { code: "HR_CHECKLIST_RATE_LIMITED" }));
+  handler: (_req, res, next) => {
+    const area = res.locals[AREA_LOCAL] as HrWriteArea | undefined;
+    const message = HR_WRITE_RATE_LIMIT_MESSAGES[area ?? "checklists"] ?? HR_WRITE_RATE_LIMIT_MESSAGES.checklists;
+    next(new AppError(429, message, { code: "HR_CHECKLIST_RATE_LIMITED" }));
   }
 });
+
+/** Plan 8 R7: the HR write allowance (hrChecklistTaskRateLimit's one bucket) with the 429 words of `area`. Mount it AFTER the
+ *  route's permission gate, as the others. */
+export function hrWriteRateLimit(area: HrWriteArea): RequestHandler {
+  return (req, res, next) => {
+    res.locals[AREA_LOCAL] = area;
+    return hrChecklistTaskRateLimit(req, res, next);
+  };
+}
 
 /** Pre-joiner conversions one person may make per minute (plan 4b Task 7). Its OWN bucket, and a tight one: each conversion
  *  creates an account and sends an email. The other pre-joiner writes spend the checklist allowance above. */

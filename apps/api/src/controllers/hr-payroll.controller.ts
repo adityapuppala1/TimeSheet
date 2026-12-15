@@ -22,7 +22,7 @@
  *   - :month must be YYYY-MM (01-12), else 404 HR_PAYROLL_MONTH_NOT_FOUND before any gate or read.
  *   - validate() discards its parse, so every body is parsed with the STRICT shared schema here and again in the service.
  *     Any ZodError is 422 HR_PAYROLL_INVALID with a fixed message; nothing answers with an input (a note or a reason).
- *   - Writes spend the HR write allowance (hrChecklistTaskRateLimit) AFTER the gate. Reads spend nothing.
+ *   - Writes spend the HR write allowance (hrWriteRateLimit("payroll"): the checklist allowance's bucket) AFTER the gate. Reads spend nothing.
  *   - Every response is Cache-Control: no-store. Errors: AppErrors pass through; then hrRouteErrors("hr-payroll").
  *   - D16: nothing AI, search or analytics imports this file.
  */
@@ -38,7 +38,7 @@ import {
 } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { requireAnyHrAccess, requireHrAccess } from "../middleware/hr-access.js";
-import { hrChecklistTaskRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { getPayrollChanges } from "../services/hr-payroll/payroll-changes.js";
 import {
@@ -63,7 +63,7 @@ const monthNotFound = () => new AppError(404, "Payroll month not found", { code:
 const payroll = requireHrAccess(permissions.HR_PAYROLL);
 const approves = requireHrAccess(permissions.HR_APPROVE);
 const payrollOrApprove = requireAnyHrAccess(permissions.HR_PAYROLL, permissions.HR_APPROVE);
-const writeLimiter = hrChecklistTaskRateLimit;
+const writeLimiter = hrWriteRateLimit("payroll");
 
 export const hrPayrollRouter = Router();
 hrPayrollRouter.use(hrNoStore, hrSignedIn);

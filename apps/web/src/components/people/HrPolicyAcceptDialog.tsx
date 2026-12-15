@@ -145,7 +145,7 @@ function AcceptBody({ item, stale, onStale, onClose }: Readonly<{ item: HrMyPoli
       )}
       <DialogFooter className="gap-2">
         <Button type="button" variant="outline" className="min-h-[44px]" onClick={onClose}>
-          {accepted ? "Close" : "Not now"}
+          {accepted ? "Close" : "Not yet"}
         </Button>
         {!accepted && (
           <Button type="button" className="min-h-[44px]" disabled={!agreed || sending} onClick={() => runInBackground(accept())}>

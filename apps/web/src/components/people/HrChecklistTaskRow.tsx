@@ -38,8 +38,10 @@ export function HrChecklistTaskRow({ task, mode, subject, kind, busy, readOnly =
       {label}
     </Button>
   );
+  // R8: a document task cannot be marked done until its document is checked, so the button is hidden and the row says why.
+  const waitingForDocument = task.documentRequirement !== null && task.documentRequirement.state !== "verified" && task.can.complete;
   const buttons = readOnly ? [] : [
-    task.can.complete && act("Mark done", "complete", "default"),
+    task.can.complete && !waitingForDocument && act("Mark done", "complete", "default"),
     task.can.block && act("Mark blocked", "block"),
     task.can.unblock && act("Unblock", "unblock"),
     mode === "hr" && task.can.skip && act("Skip", "skip"),
@@ -79,6 +81,7 @@ export function HrChecklistTaskRow({ task, mode, subject, kind, busy, readOnly =
           {documentLink && <span className="ml-2">{documentLink}</span>}
         </p>
       )}
+      {waitingForDocument && !readOnly && <p className="break-words text-xs text-muted-foreground">You can mark this done once the document has been checked by HR.</p>}
       {mode === "hr" && task.note && <p className="whitespace-pre-line break-words text-xs text-muted-foreground">Note: {task.note}</p>}
       {mode === "hr" && task.doneAt && task.doneBy && (
         <p className="break-words text-xs text-muted-foreground">

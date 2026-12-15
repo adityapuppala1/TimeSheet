@@ -273,3 +273,24 @@ describe("cancelExitChecklist and the OFFBOARDING kind (D9)", () => {
     await vi.waitFor(() => expect(offboardingRuns("meera")[0].status).toBe("CANCELLED"));
   });
 });
+
+describe("plan 8 R4: an erased person gets no OFFBOARDING run", () => {
+  const erase = (userId: string) => world.hrRetentionCase.push({ id: `case-${userId}`, subjectKind: "USER", subjectUserId: userId, status: "CLOSED", lastErasedAt: NOW });
+
+  it("HR's start is 409 HR_PERSON_ERASED (active or not), and the acceptance hook starts nothing; another person still starts", async () => {
+    const hal = actor("hal", "HR");
+    const exitId = acceptedExit("asha", plus(10));
+    erase("asha");
+    await expect(run(() => runs.startHrChecklistRun(hal, { templateId: STANDARD, subjectUserId: "asha" }))).rejects.toMatchObject({ statusCode: 409, code: "HR_PERSON_ERASED" });
+    world.user.find((u) => u.id === "asha")!.status = "INACTIVE";
+    await expect(run(() => runs.startHrChecklistRun(hal, { templateId: STANDARD, subjectUserId: "asha" }))).rejects.toMatchObject({ statusCode: 409, code: "HR_PERSON_ERASED" });
+    // The post-commit hook never throws: it logs by code and starts nothing.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await run(() => ensureExitChecklist(exitId));
+    expect(offboardingRuns("asha")).toEqual([]);
+    expect(JSON.stringify(errors.mock.calls)).toContain("HR_PERSON_ERASED");
+    expect(world.auditLog.filter((a) => a.action === "hr.checklist_started")).toEqual([]);
+    acceptedExit("meera", plus(10));
+    await expect(run(() => runs.startHrChecklistRun(hal, { templateId: STANDARD, subjectUserId: "meera" }))).resolves.toMatchObject({ kind: "OFFBOARDING" });
+  });
+});

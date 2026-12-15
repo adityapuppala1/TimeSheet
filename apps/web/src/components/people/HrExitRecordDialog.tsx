@@ -200,7 +200,7 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
             </Button>
           ) : (
             <Button type="button" variant="outline" className="min-h-[44px]" onClick={onClose}>
-              Not now
+              Not yet
             </Button>
           )}
           <Button type="submit" className="min-h-[44px]" disabled={sending}>

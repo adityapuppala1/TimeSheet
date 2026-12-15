@@ -19,6 +19,7 @@ import { policyErrorMessage } from "../lib/hr-policies";
 import { runInBackground } from "../lib/run-in-background";
 import { hrPoliciesApi, hrPolicyKey } from "../services/hr-api";
 import { useAuthStore } from "../store/auth";
+import { EmptyState } from "../components/ui/empty-state";
 
 const dayText = (iso: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
 
@@ -79,7 +80,7 @@ export function PeoplePolicyPage() {
         <>
           <section aria-label="Versions" className="grid min-w-0 gap-2">
             <h2 className="text-sm font-semibold">Versions</h2>
-            {p.versions.length === 0 && <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No version has been published yet.</p>}
+            {p.versions.length === 0 && <EmptyState compact title="No version has been published yet." />}
             <ul className="grid min-w-0 gap-3">
               {p.versions.map((v) => (
                 <li key={v.id} className="grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">

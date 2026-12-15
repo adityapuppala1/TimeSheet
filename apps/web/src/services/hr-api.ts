@@ -15,6 +15,7 @@ import type {
   HrExitListView,
   HrExitRecordInput,
   HrExitsPage,
+  HrExitSummary,
   HrExitView,
   HrExportFormat,
   HrMyExitState,
@@ -27,6 +28,7 @@ import type {
   HrRetentionHoldReason,
   HrTeamExitItem
 } from "@timesheet/shared";
+import type { HrAccessLogCategory, HrAccessLogPage } from "@timesheet/shared";
 import type { HrMyPayrollView, HrPayrollChangesView, HrPayrollLockRequestInput, HrPayrollMonthSummary, HrPayrollMonthView, HrPayrollProfile } from "@timesheet/shared";
 import type { PayrollReportDto } from "../lib/payroll";
 import { saveBlob } from "../lib/download";
@@ -397,6 +399,8 @@ export const hrMyExitKey = ["hr", "exits", "me"] as const;
 export const hrTeamExitsKey = ["hr", "exits", "team"] as const;
 export const hrExitsKey = (view: HrExitListView) => ["hr", "exits", "list", view] as const;
 export const hrExitKey = (id: string) => ["hr", "exits", "detail", id] as const;
+/** Plan 8 R1: one person's exit for their HR page (under ["hr","exits"], so every exit write's refresh covers it). */
+export const hrExitByPersonKey = (userId: string) => ["hr", "exits", "by-person", userId] as const;
 export const hrRetentionKey = (view: "due" | "coming_up" | "held") => ["hr", "retention", "queue", view] as const;
 export const hrRetentionPreviewKey = (caseId: string) => ["hr", "retention", "preview", caseId] as const;
 
@@ -413,6 +417,8 @@ export const hrExitsApi = {
   // HR
   list: async (view: HrExitListView, cursor?: string) => (await api.get<HrExitsPage>("/hr/exits", { params: cursor ? { view, cursor } : { view } })).data,
   get: async (exitId: string) => (await api.get<HrExitView>(exitBase(exitId))).data,
+  /** Plan 8 R1: the person's open exit, else their newest completed one; null for none (and for your own id). */
+  byPerson: async (userId: string) => (await api.get<{ exit: HrExitSummary | null }>(`/hr/exits/by-person/${encodeURIComponent(userId)}`)).data,
   record: async (userId: string, body: HrExitRecordInput) => (await api.post<HrExitView>(`/hr/exits/people/${encodeURIComponent(userId)}`, body)).data,
   accept: async (exitId: string, body: HrExitAcceptInput) => (await api.post<HrExitView>(`${exitBase(exitId)}/accept`, body)).data,
   withdraw: async (exitId: string) => (await api.post<HrExitView>(`${exitBase(exitId)}/withdraw`, {})).data,
@@ -510,4 +516,35 @@ export const hrPayrollApi = {
 export const hrMyPayrollKey = ["hr", "payroll", "mine"] as const;
 export const hrMyPayrollApi = {
   mine: async () => (await api.get<HrMyPayrollView>("/hr/profile/me/payroll", { params: { months: 24 } })).data
+};
+
+// ---------------------------------------------------------------------------------------------
+// Plan 8: People > Data access log (hr:config + hr:view). Rows are labels only, never values. The CSV is fetch + blob.
+// ---------------------------------------------------------------------------------------------
+export interface HrAccessLogFilters {
+  from: string;
+  to: string;
+  actorId: string;
+  subjectUserId: string;
+  category: HrAccessLogCategory | "";
+  includeOwn: boolean;
+}
+export const hrAccessLogKey = (filters: HrAccessLogFilters) => ["hr", "access-log", filters] as const;
+
+/** Blank values are left out, so the server's defaults (last 30 days, own data excluded) apply. */
+export function accessLogParams(f: HrAccessLogFilters, cursor?: string): Record<string, string> {
+  const params: Record<string, string> = {};
+  if (f.from) params.from = f.from;
+  if (f.to) params.to = f.to;
+  if (f.actorId) params.actorId = f.actorId;
+  if (f.subjectUserId) params.subjectUserId = f.subjectUserId;
+  if (f.category) params.category = f.category;
+  params.own = f.includeOwn ? "include" : "exclude";
+  if (cursor) params.cursor = cursor;
+  return params;
+}
+
+export const hrAccessLogApi = {
+  page: async (f: HrAccessLogFilters, cursor?: string) => (await api.get<HrAccessLogPage>("/hr/access-report", { params: accessLogParams(f, cursor) })).data,
+  exportCsv: (f: HrAccessLogFilters) => saveFile("/hr/access-report/export.csv", accessLogParams(f), "data-access-log.csv")
 };

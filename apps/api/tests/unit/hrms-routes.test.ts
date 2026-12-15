@@ -10,6 +10,9 @@
  * Plus the mounts of the later phases' routers (3a documents, 3b policies, 4a checklists): routing alone.
  * Permission keys only: SUPER_ADMIN passes through its seeded hr:* grants, never its role name.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
@@ -61,9 +64,43 @@ vi.mock("../../src/services/hrms-settings.service.js", () => ({
   saveHrmsSettings: (actor: unknown, body: unknown) => saveHrmsSettings(actor, body)
 }));
 
-vi.mock("../../src/config/prisma.js", () => ({
-  prisma: { hrChangeRequest: { findFirst: (args: unknown) => findFirstChangeRequest(args) } }
-}));
+/** Plan 8 R5: every other read through the tenant client is RECORDED (then refused), so a route that reads before its gate
+ *  shows up in `prismaReads`. Only /status's hrChangeRequest.findFirst answers. */
+const prismaReads: string[] = [];
+vi.mock("../../src/config/prisma.js", () => {
+  const recorder = (model: string) =>
+    new Proxy(
+      {},
+      {
+        get: (_t, op) => {
+          if (typeof op !== "string" || op === "then") return undefined;
+          return (..._args: unknown[]) => {
+            prismaReads.push(`${model}.${op}`);
+            throw new Error(`unexpected read ${model}.${op}`);
+          };
+        }
+      }
+    );
+  const hrChangeRequest = { findFirst: (args: unknown) => findFirstChangeRequest(args) };
+  return {
+    prisma: new Proxy(
+      {},
+      {
+        get: (_t, model) => {
+          if (typeof model !== "string" || model === "then") return undefined;
+          if (model === "hrChangeRequest") return hrChangeRequest;
+          if (model.startsWith("$")) {
+            return (..._args: unknown[]) => {
+              prismaReads.push(model);
+              throw new Error(`unexpected ${model}`);
+            };
+          }
+          return recorder(model);
+        }
+      }
+    )
+  };
+});
 
 // Plan 3a Task 8: the document routers are mounted here; their services (and the profile service the
 // /profile and /people routers call) are mocked, so the mount test below is about the routing alone.
@@ -663,5 +700,163 @@ describe("/api/hr", () => {
     const res = await request(app()).get("/api/hr/status");
     expect(res.status).toBe(500);
     expect(res.body.entitled).toBeUndefined();
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Plan 8 R5 and R6
+ * ------------------------------------------------------------------ */
+
+const CONTROLLERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/controllers");
+type Method = "get" | "post" | "put" | "patch" | "delete";
+interface MountedRoute {
+  method: Method;
+  path: string;
+}
+type RouteLayer = { route?: { path: string; methods: Record<string, boolean> } };
+
+/** Every route the real hrmsRouter mounts, as METHOD /api/hr/<prefix><path>. The mount prefixes are read from
+ *  hrms.controller.ts (Express 5's router keeps no mount path), the routes from each mounted router's own stack. */
+async function mountedHrRoutes(): Promise<MountedRoute[]> {
+  const source = readFileSync(path.join(CONTROLLERS, "hrms.controller.ts"), "utf8");
+  const modules = [...new Set([...source.matchAll(/from "\.\/(hr-[\w-]+\.controller)\.js"/g)].map((m) => m[1]))];
+  const exported: Record<string, unknown> = {};
+  for (const name of modules) {
+    // The same module instance the router imported (vitest resolves the file, so the mocks above still apply).
+    const file = path.join(CONTROLLERS, `${name}.ts`);
+    Object.assign(exported, (await import(/* @vite-ignore */ file)) as Record<string, unknown>);
+  }
+  const routesOf = (router: { stack: RouteLayer[] }, prefix: string): MountedRoute[] =>
+    router.stack.flatMap((layer) =>
+      layer.route
+        ? Object.keys(layer.route.methods)
+            // HEAD is served by its GET route (walked as the GET).
+            .filter((m) => layer.route!.methods[m] && ["get", "post", "put", "patch", "delete"].includes(m))
+            .map((m) => ({ method: m as Method, path: `/api/hr${prefix}${layer.route!.path === "/" && prefix !== "" ? "" : layer.route!.path}` }))
+        : []
+    );
+  const out = routesOf(hrmsRouter as never, "");
+  const mounts = [...source.matchAll(/hrmsRouter\.use\("([^"]+)",\s*(\w+)\)/g)];
+  expect(mounts.length).toBeGreaterThan(20);
+  for (const [, prefix, name] of mounts) {
+    const router = exported[name] as { stack?: RouteLayer[] } | undefined;
+    expect(router?.stack, name).toBeTruthy();
+    out.push(...routesOf(router as never, prefix));
+  }
+  return out;
+}
+
+const REAL_ID = "0f8e7d6c-5b4a-4321-8fed-cba987654321";
+const UNKNOWN_ID = "0f8e7d6c-0000-4000-8000-00000000dead";
+const withIds = (route: string, which: "real" | "unknown") =>
+  route.replace(/:(\w+)/g, (_m, name: string) => {
+    if (name === "month") return which === "real" ? "2026-11" : "2024-01";
+    return which === "real" ? REAL_ID : UNKNOWN_ID;
+  });
+
+/**
+ * The routes with NO permission gate, skipped by the R5 walk (plan 8 D11 R5: "skip the signed in routes"). Each one
+ * answers any signed-in human: their own data (/me), a manager's own reports, or a service that decides per row and answers
+ * its resource's 404 (the person's own record, a manager's report). Listed here so a reviewer sees them; every entry must
+ * still be mounted.
+ */
+const SIGNED_IN_ROUTES: readonly string[] = [
+  // Any signed-in human: booleans for the nav.
+  "GET /api/hr/status",
+  // The service decides per row (the maker cancels their own request; 404 otherwise).
+  "POST /api/hr/approvals/:id/cancel",
+  // Documents and policies: the type list for the upload form; the owner (or HR) downloads and deletes; everyone in scope
+  // downloads and accepts a policy. The services decide per row.
+  "GET /api/hr/documents/types",
+  "GET /api/hr/documents/:documentId/download",
+  "DELETE /api/hr/documents/:documentId",
+  "GET /api/hr/policies/:policyId/versions/:versionId/download",
+  "POST /api/hr/policies/:policyId/acknowledge",
+  // Checklist tasks: the assignee or hr:manage (the service decides; skip and edit are hr:manage's and gated).
+  "POST /api/hr/checklist-tasks/:taskId/complete",
+  "POST /api/hr/checklist-tasks/:taskId/block",
+  "POST /api/hr/checklist-tasks/:taskId/reopen",
+  // Probation: the manager's own reviews and reports, or hr:view (the service decides).
+  "GET /api/hr/probation/my-reviews",
+  "GET /api/hr/probation/people/:userId",
+  "POST /api/hr/probation/people/:userId/reviews",
+  // Exits: the person's own exit, and the current manager's reports.
+  "GET /api/hr/exits/me",
+  "POST /api/hr/exits/me",
+  "POST /api/hr/exits/me/withdraw",
+  "GET /api/hr/exits/team",
+  "POST /api/hr/exits/:exitId/manager-accept",
+  // The caller's own data.
+  "GET /api/hr/exports/me",
+  "GET /api/hr/profile/me/documents",
+  "POST /api/hr/profile/me/documents",
+  "GET /api/hr/profile/me/policies",
+  "GET /api/hr/profile/me/checklist-tasks",
+  "GET /api/hr/profile/me/payroll",
+  "GET /api/hr/profile/me",
+  "PATCH /api/hr/profile/me",
+  "POST /api/hr/profile/me/reveal",
+  "POST /api/hr/profile/me/requests",
+  "GET /api/hr/profile/me/requests"
+];
+
+describe("plan 8 R5: 403 versus 404 on every permission-gated /api/hr route", () => {
+  it("every permission-gated /api/hr route answers an ADMIN without hr:* with the same status and code for a real id and an unknown id: the gate's 403, before any read", async () => {
+    const routes = await mountedHrRoutes();
+    const keys = routes.map((r) => `${r.method.toUpperCase()} ${r.path}`);
+    // The skip list stays honest: every skipped route is still mounted.
+    for (const skipped of SIGNED_IN_ROUTES) expect(keys, `skipped but not mounted: ${skipped}`).toContain(skipped);
+    as("ADMIN", ADMIN);
+    const misses: string[] = [];
+    let walked = 0;
+    for (const route of routes) {
+      const key = `${route.method.toUpperCase()} ${route.path}`;
+      if (SIGNED_IN_ROUTES.includes(key)) continue;
+      walked += 1;
+      prismaReads.length = 0;
+      const call = (which: "real" | "unknown") => {
+        const pending = request(app())[route.method](withIds(route.path, which));
+        return route.method === "get" ? pending : pending.send({});
+      };
+      const real = await call("real");
+      const unknown = await call("unknown");
+      const same = real.status === unknown.status && real.body?.code === unknown.body?.code;
+      const cached = real.headers["cache-control"] !== "no-store" || unknown.headers["cache-control"] !== "no-store";
+      // A route gate's own 403, not a service's: requireHrAccess / requireAnyHrAccess ("Forbidden", no code), or the payroll
+      // files' payrollGate (hr-payroll-export.controller.ts: a route gate with its own code, before any read).
+      const gate =
+        real.status === 403 &&
+        ((real.body?.message === "Forbidden" && real.body?.code === undefined) || (route.path.startsWith("/api/hr/payroll/") && real.body?.code === "HR_PAYROLL_FORBIDDEN"));
+      if (!same || !gate || prismaReads.length > 0 || cached) {
+        misses.push(`${key}: real ${real.status} ${real.body?.code ?? ""} / unknown ${unknown.status} ${unknown.body?.code ?? ""} / reads ${prismaReads.join(",")}${cached ? " / cacheable" : ""}`);
+      }
+    }
+    expect(misses).toEqual([]);
+    expect(walked).toBeGreaterThan(60);
+  });
+});
+
+describe("plan 8 R6: Cache-Control: no-store on every /api/hr response", () => {
+  it("every /api/hr response carries Cache-Control: no-store, including an unauthenticated 401 and an unknown-route 404", async () => {
+    signedIn = false;
+    for (const [method, route] of [
+      ["get", "/api/hr/status"],
+      ["get", "/api/hr/settings"],
+      ["get", "/api/hr/exits/me"],
+      ["get", "/api/hr/no-such-route"]
+    ] as const) {
+      const res = await request(app())[method](route);
+      expect(res.status, route).toBe(401);
+      expect(res.headers["cache-control"], route).toBe("no-store");
+      expect(res.headers.pragma, route).toBe("no-cache");
+    }
+    signedIn = true;
+    for (const route of ["/api/hr/no-such-route", "/api/hr/people/x/no-such-route", "/api/hr/payroll/2026-11/nope"]) {
+      const res = await request(app()).get(route);
+      expect(res.status, route).toBe(404);
+      expect(res.headers["cache-control"], route).toBe("no-store");
+    }
+    // /status answers 200, also no-store now.
+    expect((await request(app()).get("/api/hr/status")).headers["cache-control"]).toBe("no-store");
   });
 });

@@ -86,7 +86,9 @@ const CODE_KEYS: Record<string, string[]> = {
   "hr.data_exported": ["format"],
   // Plan 7 D9: the export format, checked against the provider profile list before the service runs (422 otherwise).
   "hr.payroll_exported": ["profile"],
-  "hr.payroll_sensitive_exported": ["profile"]
+  "hr.payroll_sensitive_exported": ["profile"],
+  // Plan 8 D7: the CSV file's sha256 (64 hex characters computed by the service from the file it sends), never input or text.
+  "hr.access_log_exported": ["sha256"]
 };
 
 /** Non-literal metadata, each read and found safe. Key: "<file>|<expression>". */
@@ -98,7 +100,11 @@ const REVIEWED: Record<string, string> = {
   "services/hr-documents/document.service.ts|auditMetaOf(current.owner, current.row.id)": "as above",
   "services/hr-checklists/task.service.ts|ids": "runId and taskId",
   "services/hr-checklists/task.service.ts|...ids": "runId and taskId",
-  "services/data-transfer.service.ts|...(RANGED.has(dataset) ? range : {})": "from and to: two days"
+  "services/data-transfer.service.ts|...(RANGED.has(dataset) ? range : {})": "from and to: two days",
+  // Plan 8 D7: the data access log's own rows.
+  "services/hr-access-report/access-report.service.ts|selfAuditMeta(query, range)":
+    "hr.access_log_viewed: from and to (two validated days), category (a closed code or ALL), own (exclude/include), filterActorId and filterSubjectUserId (id-shaped, validated)",
+  "services/hr-access-report/access-report.service.ts|...selfAuditMeta(query, range)": "as above, for hr.access_log_exported (plus rows, a count, and sha256)"
 };
 
 /* ------------------------------ the scanner ------------------------------ */

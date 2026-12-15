@@ -8,6 +8,8 @@
  *   GET    /team                    signed in                   listTeamExits (the service: the current manager)
  *   POST   /:exitId/manager-accept  signed in, write limiter    managerAcceptExit (the service: the current manager, else 404)
  *   GET    /                        hr:view                     listHrExits (?view=open|left|withdrawn&cursor=)
+ *   GET    /by-person/:userId       hr:view                     getHrExitByPerson (plan 8 R1: { exit } = the person's open exit, else
+ *                                                               their newest COMPLETED one, never WITHDRAWN; the caller's own: null)
  *   GET    /:exitId                 hr:view                     getHrExit (the caller's own exit: 404)
  *   POST   /people/:userId          hr:manage, write limiter    recordResignation
  *   POST   /:exitId/accept          hr:manage, write limiter    acceptExit
@@ -30,8 +32,8 @@
  *     service, which parses again (the interview: checked here by parseHrExitInterviewBody, the five answers plus an optional
  *     rehireEligible, and the body handed on for the service's own parse). The reads other than the list take no query. ANY ZodError is 422 HR_EXIT_INVALID with the
  *     first issue's fixed message.
- *   - Writes spend the checklist write allowance (hrChecklistTaskRateLimit, 60 a minute per person per workspace), AFTER the
- *     route's gate, so a refused caller spends none. Reads spend nothing.
+ *   - Writes spend the shared HR write allowance (hrWriteRateLimit("exits"), 60 a minute per person per workspace; its 429 names
+ *     exits, plan 8 R7), AFTER the route's gate, so a refused caller spends none. Reads spend nothing.
  *   - Errors: AppErrors pass through; then hrRouteErrors("hr-exits") (lock contention 409 HR_REQUEST_BUSY; anything else a
  *     generic 500 HR_INTERNAL logged by code only).
  *   - Permission keys, never role names. The module switch (D1) is the services' (403 HRMS_MODULE_OFF on writes).
@@ -40,11 +42,12 @@ import { Router, type ErrorRequestHandler, type Request, type RequestHandler, ty
 import { hrExitAcceptSchema, hrExitRecordSchema, hrResignSchema, hrStrictObject, permissions } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { requireAnyHrAccess, requireHrAccess } from "../middleware/hr-access.js";
-import { hrChecklistTaskRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import {
   acceptExit,
   getHrExit,
+  getHrExitByPerson,
   getMyExitState,
   handOffExitFnf,
   listHrExits,
@@ -79,7 +82,7 @@ const views = requireHrAccess(permissions.HR_VIEW);
 const manages = requireHrAccess(permissions.HR_MANAGE);
 /** D13: rescinding a resignation is hr:manage's, an HR-initiated exit hr:approve's; the service picks per exit. */
 const rescinds = requireAnyHrAccess(permissions.HR_MANAGE, permissions.HR_APPROVE);
-const writeLimiter = hrChecklistTaskRateLimit;
+const writeLimiter = hrWriteRateLimit("exits");
 
 /** Every route's head (no-store, signed in) and tail (the error mapping): per route, never router-wide. */
 const head: RequestHandler[] = [hrNoStore, hrSignedIn];
@@ -115,6 +118,12 @@ exitRoute("get", "/team", [], async (req, res) => {
 
 exitRoute("get", "/", [views], async (req, res) => {
   res.json(await listHrExits(hrActorOf(req), req.query));
+});
+
+// Plan 8 R1: before /:exitId (two segments, so never read as one anyway). The person id is checked before the gate.
+exitRoute("get", "/by-person/:userId", [userIdCheck, views], async (req, res) => {
+  noQuery.parse(req.query);
+  res.json(await getHrExitByPerson(hrActorOf(req), personOf(req)));
 });
 
 exitRoute("post", "/people/:userId", [userIdCheck, manages, writeLimiter], async (req, res) => {

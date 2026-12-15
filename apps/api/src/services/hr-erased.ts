@@ -9,6 +9,11 @@
  *     and reject refuse with the same code, checked under the pre-joiner row lock (pre-joiner-lock.ts#assertHrPreJoinerNotErased and its hrCandidateErased: that file is a
  *     leaf, so it keeps its own copy of the error).
  *
+ *   - Plan 8 D11 R4: an erased person is closed to offboarding writes too. Starting an OFFBOARDING checklist run, the F&F
+ *     hand-off, the FNF_SIGNOFF / LWD_CHANGE / NOTICE_WAIVE requests (their readBefore, so create AND approve), and recording
+ *     the exit interview or rehireEligible refuse with the same code (assertHrUserNotErased, record copy below), each under
+ *     the subject's User row lock the write already takes. Reads and Download my data are unchanged.
+ *
  * Plain reads under the caller's locks; the messages name nobody. Kept out of services/hr-retention/ so the user, SCIM and
  * pre-joiner paths depend on one small file, not on the anonymiser.
  */
@@ -30,4 +35,14 @@ export async function isHrUserErased(db: Prisma.TransactionClient, userId: strin
 export async function assertNotReactivatingErased(db: Prisma.TransactionClient, userId: string, currentStatus: string, nextStatus: string | undefined): Promise<void> {
   if (nextStatus !== "ACTIVE" || currentStatus === "ACTIVE") return;
   if (await isHrUserErased(db, userId)) throw hrPersonErased();
+}
+
+/** Plan 8 R4: the copy for a write on an erased person's HR record (the reactivation copy above speaks of the account). */
+export const HR_PERSON_RECORD_ERASED_MESSAGE = "This person's HR data was erased under the retention policy, so the record can't be changed.";
+
+export const hrPersonRecordErased = () => new AppError(409, HR_PERSON_RECORD_ERASED_MESSAGE, { code: HR_PERSON_ERASED_CODE });
+
+/** Plan 8 R4: refuses an offboarding write about an erased user (409 HR_PERSON_ERASED). Call under the subject's row lock. */
+export async function assertHrUserNotErased(db: Prisma.TransactionClient, userId: string): Promise<void> {
+  if (await isHrUserErased(db, userId)) throw hrPersonRecordErased();
 }

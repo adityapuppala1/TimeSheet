@@ -14,6 +14,8 @@
  *     adds probation (services/hr-probation/, services/probation.service.ts, the probation routes and the HrProbationReview
  *     table) to both layers; plan 7 D16 adds payroll (services/hr-payroll/, payroll-export.service.ts, payroll-lock.service.ts,
  *     the payroll routes and worker, and the PayrollMonthLock / PayrollMonthSnapshot tables) to both layers;
+ *   - plan 8 D8 adds the data access log (services/hr-access-report/ and its route) to both layers: no guarded module names it
+ *     (MENTIONS_HR_ACCESS_LOG) or reaches it through its imports;
  *   - by import graph: starting from every guarded file, the RELATIVE imports inside src/ are
  *     followed transitively (static, re-export and dynamic `import("...")`, type-only ones included,
  *     to stay conservative), and no file reached may live under services/hr-documents/ or read the
@@ -88,6 +90,11 @@ const isPayrollModule = (path: string) => path.startsWith("services/hr-payroll/"
  *  LOCKED (`select: { month: true }`), never a figure, a note or a reason; the test below pins that. */
 const PAYROLL_MONTH_GUARD = "services/payroll-month-guard.service.ts";
 const readsPayroll = (file: string) => rel(file) !== PAYROLL_MONTH_GUARD && READS_HR_PAYROLL_TABLES.test(source(file));
+/** Plan 8 D8: the data access log (its service folder and its route). Who revealed, opened or exported whose personal data is
+ *  itself personal data; no chat answer carries it. The action NAMES live in utils/hr-audit-visibility.ts (Ask AI's audit tool
+ *  imports that file to EXCLUDE them), so the graph layer is by module path. */
+const MENTIONS_HR_ACCESS_LOG = /hr-access-report|access_log_/;
+const isAccessReportModule = (path: string) => path.startsWith("services/hr-access-report/") || path === "controllers/hr-access-report.controller.ts";
 const isOffboardingModule = (path: string) =>
   path.startsWith("services/hr-offboarding/") || path.startsWith("services/hr-retention/") || path.startsWith("services/hr-export/") || OFFBOARDING_FILES.has(path);
 
@@ -631,6 +638,55 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
     expect(own.map(rel)).toContain("controllers/hr-checklists.controller.ts");
     for (const file of own) {
       const imports = [...source(file).matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      expect(
+        imports.filter((spec) => /(^|[-/._])ai[-/._]/.test(spec)),
+        rel(file)
+      ).toEqual([]);
+    }
+  });
+
+  it("plan 8 D8: no AI, doc-index, search, analytics, agent-run or capture module mentions the data access log", () => {
+    const offenders = guardedFiles()
+      .filter((file) => MENTIONS_HR_ACCESS_LOG.test(source(file)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+    expect(MENTIONS_HR_ACCESS_LOG.test(docIndexHookBody())).toBe(false);
+  });
+
+  it("plan 8 D8: no guarded module reaches services/hr-access-report/ or its route through its imports", () => {
+    const offenders = [...reachable(guardedFiles()).entries()]
+      .filter(([file]) => isAccessReportModule(rel(file)))
+      .map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 8 D8: the HR policy AI draft (hr-policy-ai-draft*.ts) reaches nothing of the data access log", () => {
+    const drafts = ALL.filter((file) => /^services\/hr-policy-ai-draft[^/]*\.ts$/.test(rel(file)));
+    expect(drafts.length).toBeGreaterThan(0);
+    const offenders = [...reachable(drafts).entries()].filter(([file]) => isAccessReportModule(rel(file))).map(([, path]) => path.join(" -> "));
+    expect(offenders).toEqual([]);
+  });
+
+  it("plan 8 D8: the access log patterns catch the module, the route and the action names, and not unrelated words", () => {
+    for (const path of ["services/hr-access-report/access-actions.ts", "services/hr-access-report/access-report.service.ts", "services/hr-access-report/access-report-csv.ts", "controllers/hr-access-report.controller.ts"]) {
+      expect(isAccessReportModule(path), path).toBe(true);
+      expect(existsSync(join(SRC, path)), path).toBe(true);
+    }
+    // The route is mounted, so the graph check would see it from any module that imports the HR router.
+    expect(reachable([join(SRC, "controllers/hrms.controller.ts")]).has(join(SRC, "controllers/hr-access-report.controller.ts"))).toBe(true);
+    for (const mention of ['import { x } from "../services/hr-access-report/access-actions.js";', '"hr.access_log_viewed"', "hr.access_log_exported"]) {
+      expect(MENTIONS_HR_ACCESS_LOG.test(mention), mention).toBe(true);
+    }
+    for (const legal of ["const accessLog = 1;", "services/audit.service.ts", "auditLog.findMany", "hr.profile_revealed"]) {
+      expect(MENTIONS_HR_ACCESS_LOG.test(legal) || isAccessReportModule(legal), legal).toBe(false);
+    }
+  });
+
+  it("services/hr-access-report and its route import nothing from an ai-* module", () => {
+    const own = ALL.filter((file) => isAccessReportModule(rel(file)));
+    expect(own.length).toBeGreaterThanOrEqual(4);
+    for (const file of own) {
+      const imports = [...source(file).matchAll(/(?:from\s+|import\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
       expect(
         imports.filter((spec) => /(^|[-/._])ai[-/._]/.test(spec)),
         rel(file)

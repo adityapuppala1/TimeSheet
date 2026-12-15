@@ -39,6 +39,19 @@ const HIDDEN_KINDS = ["PROBATION_EXTEND", "PROBATION_TERMINATE", "EXIT_INITIATE"
 const HIDDEN_KIND_CHANGE_ROWS = HIDDEN_KINDS.map((kind) => ({ entity: "HrChangeRequest", metadata: { path: "$.kind", equals: kind } }));
 /** Plan 7 D16: the engine's rows about a PAYROLL_REOPEN request (a workspace-scope request; metadata { kind, field: the month }). */
 const PAYROLL_REOPEN_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PAYROLL_REOPEN" } };
+/** Plan 8 D2: the data access log's actions (utils/hr-audit-visibility.ts HR_ACCESS_LOG_ACTIONS). */
+const ACCESS_LOG_ACTIONS = [
+  "hr.profile_revealed",
+  "hr.change_revealed",
+  "hr.document_viewed",
+  "hr.data_exported",
+  "hr.transfer_exported",
+  "hr.payroll_exported",
+  "hr.payroll_sensitive_exported",
+  "hr.payroll_fnf_exported",
+  "hr.access_log_viewed",
+  "hr.access_log_exported"
+];
 /** Plan 7 D16: the payroll audit entities (the lock row, the snapshot, the legacy export's report). */
 const PAYROLL_ENTITIES = ["PayrollMonthLock", "PayrollMonthSnapshot", "PayrollReport"];
 /** D8 (plan 3a), D18 (plan 3b), D16 (plan 4a), D15 (plan 4b) and D14 (plan 5): what Ask AI's audit_log tool ANDs in for EVERY
@@ -77,7 +90,12 @@ const AI_HIDE_DOCS = {
       },
       PURGE_CHANGE_ROWS,
       ...HIDDEN_KIND_CHANGE_ROWS,
-      PAYROLL_REOPEN_CHANGE_ROWS
+      PAYROLL_REOPEN_CHANGE_ROWS,
+      // Plan 8 D8: the data access log's actions by name, then EVERY hr.* action and every HR table (fails closed).
+      { action: { in: ACCESS_LOG_ACTIONS } },
+      { action: { startsWith: "hr." } },
+      { entity: { startsWith: "Hr" } },
+      { entity: "EmployeeProfile" }
     ]
   }
 };
@@ -86,11 +104,14 @@ const AI_HIDE_DOCS = {
 function droppedByAskAi(row: { action: string; entity: string; kind?: string }): boolean {
   const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
   return clauses.some((c) => {
-    const action = c.action as { startsWith?: string } | undefined;
-    const entity = c.entity as string | { in?: string[] } | undefined;
+    const action = c.action as { startsWith?: string; in?: string[]; notIn?: string[] } | undefined;
+    const entity = c.entity as string | { in?: string[]; startsWith?: string } | undefined;
     const metadata = c.metadata as { path?: string; equals?: string } | undefined;
-    if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
+    if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith) && !(action.notIn ?? []).includes(row.action);
+    if (action?.in !== undefined && Object.keys(c).length === 1) return action.in.includes(row.action);
     if (typeof entity === "object" && entity.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
+    if (typeof entity === "object" && entity.startsWith !== undefined && Object.keys(c).length === 1) return row.entity.startsWith(entity.startsWith);
+    if (typeof entity === "string" && Object.keys(c).length === 1) return row.entity === entity;
     if (typeof entity === "string" && metadata?.path === "$.kind") return row.entity === entity && row.kind === metadata.equals;
     return false;
   });
@@ -304,9 +325,10 @@ describe("Ask AI audit_log tool", () => {
     expect(andClauses(lastWhere())).toContainEqual(HIDE_HR);
   });
 
-  it("does not filter other hr.* rows for a caller with hr:view", async () => {
+  it("plan 8 D8: drops every hr.* row even for a caller with hr:view (the page's S4 rule lets them through; the chat's exclusion does not)", async () => {
     await tool.run({ action: "hr." }, { req: { user: { id: "u-1", role: "HR_ADMIN", permissions: [permissions.AUDIT_VIEW, permissions.HR_VIEW] } } });
-    expect(mentionsHr(lastWhere())).toBe(false);
+    expect(andClauses(lastWhere())).toContainEqual(AI_HIDE_DOCS);
+    expect(droppedByAskAi({ action: "hr.settings_updated", entity: "Workspace" })).toBe(true);
   });
 
   it("ALWAYS excludes hr.document_*, hr.policy_* and hr.privacy_notice_* actions and HrDocument / HrDocumentType / policy library rows, whatever the caller holds and whatever it asks for (D8, 3b D18)", async () => {
@@ -376,10 +398,10 @@ describe("askAiAuditExclusion and the checklists (plan 4a D16)", () => {
     }
     // And a row written against a checklist table is dropped whatever its action says.
     for (const entity of CHECKLIST_ENTITIES) expect(dropped({ action: "hr.something_else", entity }), entity).toBe(true);
-    // Not every hr.* row: the exclusion is narrow (Ask AI's hr:view callers still read transfer rows; probation rows are out
-    // since plan 5 D14, pinned in their own describe).
-    expect(dropped({ action: "hr.transfer_exported", entity: "Workspace" })).toBe(false);
-    expect(dropped({ action: "hr.checklists", entity: "User" })).toBe(false);
+    // Plan 8 D8 (fail closed): every hr.* row is out now, transfer rows and any action no module has claimed included.
+    expect(dropped({ action: "hr.transfer_exported", entity: "Workspace" })).toBe(true);
+    expect(dropped({ action: "hr.checklists", entity: "User" })).toBe(true);
+    expect(dropped({ action: "user.updated", entity: "User" })).toBe(false);
   });
 
   it("Ask AI's audit_log tool ANDs it in for a full key holder asking for checklist rows", async () => {
@@ -427,7 +449,8 @@ describe("askAiAuditExclusion and the pre-joiners (plan 4b D15)", () => {
     // Still narrow: user.created (conversion's account row, shown on the Audit log page to ADMIN) stays. (Probation rows are out
     // since plan 5 D14: see their own describe.)
     expect(dropped({ action: "user.created", entity: "User" })).toBe(false);
-    expect(dropped({ action: "hr.pre_joiners", entity: "User" })).toBe(false);
+    // Plan 8 D8: the blanket hr.* rule drops any hr.* action, a non-prefixed one included.
+    expect(dropped({ action: "hr.pre_joiners", entity: "User" })).toBe(true);
   });
 
   it("Ask AI's audit_log tool ANDs it in for a full key holder asking for pre-joiner rows", async () => {
@@ -473,10 +496,10 @@ describe("askAiAuditExclusion and probation (plan 5 D14)", () => {
       expect(dropped({ action, entity: "HrChangeRequest", kind: "PROBATION_EXTEND" }), action).toBe(true);
       expect(dropped({ action, entity: "HrChangeRequest", kind: "PROBATION_TERMINATE" }), action).toBe(true);
     }
-    // Still narrow: another kind's request rows, the same kind on another entity, and the 7.6 reminder's non-hr rows stay.
-    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(false);
-    expect(dropped({ action: "hr.change_requested", entity: "User", kind: "PROBATION_EXTEND" })).toBe(false);
-    expect(dropped({ action: "hr.probation", entity: "User" })).toBe(false);
+    // Plan 8 D8: since the blanket hr.* rule, every hr.* row is out (another kind's request rows included); non-hr rows stay.
+    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(true);
+    expect(dropped({ action: "hr.change_requested", entity: "User", kind: "PROBATION_EXTEND" })).toBe(true);
+    expect(dropped({ action: "hr.probation", entity: "User" })).toBe(true);
     expect(dropped({ action: "user.updated", entity: "User" })).toBe(false);
   });
 
@@ -709,8 +732,8 @@ describe("askAiAuditExclusion and offboarding (plan 6 D15)", () => {
         expect(dropped({ action, entity: "HrChangeRequest", kind }), `${kind} ${action}`).toBe(true);
       }
     }
-    // Still narrow: other kinds' request rows and non-hr rows stay.
-    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(false);
+    // Non-hr rows stay; every hr.* row is out since plan 8 D8 (another kind's request rows included).
+    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(true); // plan 8 D8: every hr.* row
     expect(dropped({ action: "user.deactivated", entity: "User" })).toBe(false);
   });
 
@@ -768,10 +791,10 @@ describe("askAiAuditExclusion and payroll (plan 7 D16)", () => {
     for (const action of ["hr.change_requested", "hr.change_approved", "hr.change_rejected", "hr.change_cancelled", "hr.change_expired"]) {
       expect(dropped({ action, entity: "HrChangeRequest", kind: "PAYROLL_REOPEN" }), action).toBe(true);
     }
-    // Still narrow: other attendance rows and other request kinds stay.
+    // Non-hr attendance rows stay; every hr.* row is out since plan 8 D8.
     expect(dropped({ action: "attendance.punched_in", entity: "AttendanceRecord" })).toBe(false);
     expect(dropped({ action: "attendance.settings_updated", entity: "GlobalAttendanceSettings" })).toBe(false);
-    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(false);
+    expect(dropped({ action: "hr.change_requested", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(true); // plan 8 D8: every hr.* row
   });
 
   it("Ask AI's audit_log tool ANDs it in for a full key holder asking for payroll rows", async () => {
@@ -817,7 +840,9 @@ const FILTERED = [
   "controllers/audit.controller.ts",
   "controllers/ticket.controller.ts",
   "services/ai-chat-admin-tools.ts",
-  "services/hr-export/subject-audit.ts" // plan 6 D12: the export's history; the subject-only where AND hrOwnSubjectRows / hrAuditWhere
+  "services/hr-export/subject-audit.ts", // plan 6 D12: the export's history; the subject-only where AND hrOwnSubjectRows / hrAuditWhere
+  // Plan 8 D5: the data access log; its fixed action allowlist AND hrAuditWhere(keys, caller id, own refs), behind hr:config + hr:view.
+  "services/hr-access-report/access-report.service.ts"
 ];
 const SAFE = [
   "controllers/settings.controller.ts", // action: "auth.sso_login", own rows, metadata only
@@ -879,5 +904,96 @@ describe("every auditLog read is accounted for", () => {
 
   it("each filtered reader applies hrAuditWhere", () => {
     for (const file of FILTERED) expect(readFileSync(join(SRC, file), "utf8"), file).toContain("hrAuditWhere(");
+  });
+});
+
+describe("plan 8 D8: Ask AI drops every hr.* audit row, failing closed (Task 4 privacy review)", () => {
+  const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const full = join(dir, name);
+      if (name === "generated") return [];
+      return statSync(full).isDirectory() ? walk(full) : full.endsWith(".ts") ? [full] : [];
+    });
+
+  it("the allowlist of hr.* actions Ask AI may read is empty (spec 3.12: no HR data in v1); widening it is a product decision", () => {
+    expect([...visibility.ASK_AI_ALLOWED_HR_AUDIT_ACTIONS]).toEqual([]);
+  });
+
+  it("every hr.* key written anywhere in the API source is dropped, including the ones the per-module prefixes missed", () => {
+    const keys = new Set<string>();
+    for (const file of walk(SRC)) {
+      for (const m of readFileSync(file, "utf8").matchAll(/["'`](hr\.[a-z][a-z0-9_]*)["'`]/g)) keys.add(m[1]);
+    }
+    // The ones the Task 4 review found reaching the chat before phase 8, plus the access log's own.
+    for (const expected of ["hr.profile_updated", "hr.profile_revealed", "hr.change_requested", "hr.change_revealed", "hr.settings_updated", "hr.transfer_exported", "hr.document_viewed"]) {
+      expect(keys.has(expected), expected).toBe(true);
+    }
+    const allowed = new Set(visibility.ASK_AI_ALLOWED_HR_AUDIT_ACTIONS);
+    const leaks = [...keys].filter((action) => !allowed.has(action) && !droppedByAskAi({ action, entity: "User" }));
+    expect(leaks).toEqual([]);
+    // A PROFILE_SENSITIVE request's engine rows (masks of a bank change) are out too, and an hr.* action nobody wrote yet.
+    expect(droppedByAskAi({ action: "hr.change_approved", entity: "HrChangeRequest", kind: "PROFILE_SENSITIVE" })).toBe(true);
+    expect(droppedByAskAi({ action: "hr.some_future_action", entity: "Workspace" })).toBe(true);
+  });
+
+  it("every row written against an HR table is dropped whatever its action says; non-HR rows stay", () => {
+    const entities = new Set<string>();
+    for (const file of walk(SRC)) {
+      for (const m of readFileSync(file, "utf8").matchAll(/_ENTITY\s*=\s*"([A-Za-z]+)"/g)) if (/^(Hr|Employee)/.test(m[1])) entities.add(m[1]);
+    }
+    for (const expected of ["EmployeeProfile", "HrChangeRequest", "HrExit", "HrDocument"]) expect(entities.has(expected), expected).toBe(true);
+    for (const entity of entities) expect(droppedByAskAi({ action: "user.updated", entity }), entity).toBe(true);
+    for (const row of [
+      { action: "user.updated", entity: "User" },
+      { action: "ticket.status_changed", entity: "Ticket" },
+      { action: "attendance.punched_in", entity: "AttendanceRecord" },
+      { action: "holiday.created", entity: "Holiday" }
+    ]) {
+      expect(droppedByAskAi(row), JSON.stringify(row)).toBe(false);
+    }
+  });
+
+  it("drops every data access log action by name (D8), so the rule holds even if the blanket prefix were narrowed", () => {
+    expect([...visibility.HR_ACCESS_LOG_ACTIONS]).toEqual(ACCESS_LOG_ACTIONS);
+    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
+    expect(clauses).toContainEqual({ action: { in: ACCESS_LOG_ACTIONS } });
+    for (const action of ACCESS_LOG_ACTIONS) expect(droppedByAskAi({ action, entity: "Workspace" }), action).toBe(true);
+  });
+
+  it("Ask AI's audit_log tool ANDs it in for a super admin asking for reveal, profile or access log rows", async () => {
+    const tool = AI_CHAT_ADMIN_TOOLS.find((t) => t.name === "audit_log")!;
+    const everything = [...new Set([...Object.values(permissions), SENS])] as string[];
+    for (const args of [{ action: "hr.profile_revealed" }, { action: "hr.access_log_" }, { action: "hr." }, { entity: "EmployeeProfile" }]) {
+      findMany.mockClear();
+      await tool.run(args, { req: { user: { id: "u-1", role: "SUPER_ADMIN", permissions: everything } } });
+      expect(andClauses(lastWhere()), JSON.stringify(args)).toContainEqual(AI_HIDE_DOCS);
+    }
+  });
+});
+
+describe("plan 8 R3: hrAuditWhere takes the caller explicitly", () => {
+  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
+
+  it("an explicit null keeps no own-row clause; a caller id adds NOT hrOwnSubjectRows(caller, own)", () => {
+    expect(hrAuditWhere(FULL, null)).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, SENS], null)).toEqual(HIDE_FLAGGED);
+    const own = { exitIds: ["e-1"], retentionCaseIds: [] };
+    expect(hrAuditWhere(FULL, "u-9", own)).toEqual({ NOT: visibility.hrOwnSubjectRows("u-9", own) });
+    expect(andClauses(hrAuditWhere([permissions.HR_VIEW], "u-9") as Record<string, unknown>)).toContainEqual({ NOT: visibility.hrOwnSubjectRows("u-9", undefined) });
+  });
+
+  it("every reader in the API source passes a second argument (tsc enforces it; this pins it for a reader written in JS)", () => {
+    const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
+    for (const file of [...FILTERED]) {
+      // Code only: comment lines (which mention the function in prose) are left out.
+      const text = readFileSync(join(SRC, file), "utf8")
+        .split("\n")
+        .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+        .join("\n");
+      for (const m of text.matchAll(/hrAuditWhere\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)) {
+        expect(m[1].split(",").length, `${file}: hrAuditWhere(${m[1]})`).toBeGreaterThanOrEqual(2);
+      }
+    }
   });
 });

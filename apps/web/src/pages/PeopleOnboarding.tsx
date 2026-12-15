@@ -47,7 +47,7 @@ export function PeopleOnboardingPage() {
         actions={
           canWrite ? (
             <Button className="min-h-[44px]" onClick={() => setAdding(true)}>
-              <Plus className="size-4" aria-hidden="true" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Add joiner
             </Button>
           ) : undefined

@@ -52,7 +52,7 @@ const approveText = (workspace: boolean): string =>
 function SubjectName({ request }: Readonly<{ request: HrChangeRequestView }>) {
   if (request.scope === "workspace") return <>{request.subject.name}</>;
   return (
-    <Link to={`/app/people/${encodeURIComponent(request.subject.id)}`} className="focus-ring rounded hover:underline">
+    <Link to={`/app/people/${encodeURIComponent(request.subject.id)}`} className="focus-ring inline-flex min-h-[44px] items-center rounded hover:underline md:min-h-0">
       {request.subject.name}
     </Link>
   );

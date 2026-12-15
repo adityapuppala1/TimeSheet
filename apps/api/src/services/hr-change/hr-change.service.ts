@@ -1696,14 +1696,18 @@ export async function listSubjectHrChanges(actor: HrActor, subjectUserId: string
   const now = new Date();
   const since = new Date(now.getTime() - HR_SUBJECT_CHANGES_DAYS * DAY_MS);
   // The subject sees every kind asked about them; anyone else not the kinds hidden from them (plan 3a Task 7).
-  const visible = sameUserId(actor.id, subject.id) ? null : hrChangeVisibilityWhere(actor.permissions, actor.id);
+  const self = sameUserId(actor.id, subject.id);
+  const visible = self ? null : hrChangeVisibilityWhere(actor.permissions, actor.id);
+  // Plan 8 R2 (plan 5/6 hardening): never a hidden-kind request about the caller that they did not make, whatever `kinds` a
+  // route passes (today only PROFILE_SENSITIVE, which the rule leaves alone). The loaded row's id when it is the caller's own.
+  const ownHidden = hrOwnHiddenWhere(self ? subject.id : actor.id);
   const rows = await prisma.hrChangeRequest.findMany({
     where: {
       subjectUserId: subject.id,
       kind: { in: wanted },
       // PENDING: still open, or expired recently and not swept yet. Decided: within the window.
       OR: [{ status: "PENDING", expiresAt: { gt: since } }, { decidedAt: { gte: since } }],
-      ...(visible ? { AND: [visible] } : {})
+      AND: [ownHidden, ...(visible ? [visible] : [])]
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: SUBJECT_LIST_MAX,

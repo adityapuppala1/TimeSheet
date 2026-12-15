@@ -40,6 +40,10 @@
  * POST-COMMIT RULE: the exit checklist (ensureExitChecklist / cancelExitChecklist, D9) and the notices (noticeHrExit, D16) run
  * only AFTER the commit, through runInBackground, in their own transactions. They never throw and never undo the exit.
  *
+ * PLAN 8 R4: an ERASED person (services/hr-erased.ts: the retention erase ran on them) takes no interview, no rehireEligible and no
+ * F&F hand-off: 409 HR_PERSON_ERASED, read under the subject's User row lock the write already holds (the erase's apply holds the
+ * same row, so the two serialise). The reads are unchanged.
+ *
  * D15: audit actions hr.exit_submitted, hr.exit_recorded, hr.exit_manager_accepted, hr.exit_accepted, hr.exit_withdrawn,
  * hr.exit_rescinded, hr.exit_interview_recorded, hr.exit_fnf_handed_off on entity HrExit, with ids, enum codes and booleans
  * only (`subjectUserId` names the person, for the D5 audit-log filter). Never a reason, an answer, a name or a date.
@@ -55,6 +59,7 @@ import {
   permissions,
   type HrExitListView,
   type HrExitStatus,
+  type HrExitSummary,
   type HrExitView,
   type HrExitsPage,
   type HrMyExitState,
@@ -69,6 +74,7 @@ import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { HR_CHECKLIST_ACTIVE_HUMAN_WHERE } from "../hr-checklists/checklist-rules.js";
+import { assertHrUserNotErased } from "../hr-erased.js";
 import { hrSubjectTransaction, lockProfileSubject } from "../hr-profile/profile.service.js";
 import { assertHrmsModuleEnabled, getHrmsSettings, isHrmsModuleOn } from "../hrms-settings.service.js";
 import {
@@ -443,6 +449,30 @@ export async function getHrExit(actor: HrActor, exitId: string, now: Date = new 
   return hrExitViewOf(prisma, actor, exit, now);
 }
 
+/**
+ * Plan 8 R1: one person's exit for People's person page (hr:view, else 403 HR_EXIT_FORBIDDEN; the route gates first). Their open
+ * exit (SUBMITTED or ACCEPTED), else their newest COMPLETED one (the Left tab's order); a WITHDRAWN exit is never returned. The
+ * caller's own id, compared on the route id AND on the loaded row's id (the id column's collation folds case and pads trailing
+ * spaces), is { exit: null }: the same shape as "no exit", so an hr:view holder never learns of their own exit here (plan 6 D5).
+ * An unknown person is { exit: null } too. A summary only: never a reason or an interview.
+ */
+export async function getHrExitByPerson(actor: HrActor, userId: string, now: Date = new Date()): Promise<{ exit: HrExitSummary | null }> {
+  if (!holds(actor, permissions.HR_VIEW)) throw forbidden();
+  const none = { exit: null };
+  if (!validId(userId) || sameUserId(actor.id, userId)) return none;
+  const open = await openExitOf(prisma, userId);
+  const row =
+    open ??
+    (await prisma.hrExit.findFirst({
+      where: { userId, status: "COMPLETED" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: EXIT_SELECT
+    }));
+  if (!row || sameUserId(actor.id, row.userId)) return none;
+  const [summary] = await hrExitSummaries(prisma, [row], now);
+  return { exit: summary };
+}
+
 /* ------------------------------------------------------------------ *
  * HR writes (hr:manage; offboarding on)
  * ------------------------------------------------------------------ */
@@ -605,6 +635,8 @@ export async function recordExitInterview(actor: HrActor, exitId: string, body: 
   const sealed = sealExitInterview(found.id, answers);
   const now = new Date();
   return exitTransaction({ subjectId: found.userId, actorId, exitId: found.id }, async (tx, exit) => {
+    // Plan 8 R4: under the subject's lock (held by exitTransaction), the person, then the exit row.
+    await assertHrUserNotErased(tx, exit!.userId);
     assertTransition(exit!.status, "interview");
     assertNotErased(exit!);
     await tx.hrExit.update({
@@ -628,6 +660,8 @@ export async function handOffExitFnf(actor: HrActor, exitId: string): Promise<Hr
   const actorId = await canonicalActorId(actor);
   const now = new Date();
   return exitTransaction({ subjectId: found.userId, actorId, exitId: found.id }, async (tx, exit) => {
+    // Plan 8 R4: under the subject's lock (held by exitTransaction), the person, then the exit row.
+    await assertHrUserNotErased(tx, exit!.userId);
     assertTransition(exit!.status, "fnf_handoff");
     assertNotErased(exit!);
     if (exit!.fnfStatus !== "PENDING") throw hrExitDecided();

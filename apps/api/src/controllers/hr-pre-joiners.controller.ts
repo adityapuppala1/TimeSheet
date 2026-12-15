@@ -30,7 +30,7 @@
  *     service, which parses again. A query is bounded here (known keys only, one short string each) and parsed exactly by the
  *     service; a route that takes no query refuses one. ANY ZodError is 422 HR_PRE_JOINER_INVALID (HR_DOCUMENT_INVALID on the
  *     document routes, the 3a answer) with the first issue's fixed message; an unknown key is always HR_UNKNOWN_KEY_MESSAGE.
- *   - Writes spend the checklist write allowance (hrChecklistTaskRateLimit, 60 a minute per person per workspace); a conversion
+ *   - Writes spend the checklist write allowance (hrWriteRateLimit("preJoiners"): the checklist allowance's bucket, 60 a minute per person per workspace); a conversion
  *     spends its own (hrPreJoinerConvertRateLimit, 10 a minute: it creates an account and sends an email); an upload spends the
  *     3a upload allowance through hrUploadChain. Every limiter sits AFTER the route's gate, so a refused caller spends none.
  *   - Every response, refusals included, is Cache-Control: no-store + Pragma: no-cache.
@@ -51,7 +51,7 @@ import {
   permissions
 } from "@timesheet/shared";
 import { requireHrAccess } from "../middleware/hr-access.js";
-import { hrChecklistTaskRateLimit, hrPreJoinerConvertRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { hrPreJoinerConvertRateLimit, hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { hrDocumentUpload } from "../middleware/upload.js";
 import { listHrPreJoinerDocuments, uploadHrPreJoinerDocument } from "../services/hr-documents/document.service.js";
@@ -86,7 +86,7 @@ const preJoinerIdOf = (req: Request) => String(req.params.preJoinerId);
 const views = requireHrAccess(permissions.HR_VIEW);
 const manages = requireHrAccess(permissions.HR_MANAGE);
 /** The checklist write allowance, spent by every pre-joiner write but conversion; always after the gate. */
-const writeLimiter = hrChecklistTaskRateLimit;
+const writeLimiter = hrWriteRateLimit("preJoiners");
 const uploadChain = hrUploadChain(hrDocumentUpload);
 
 /* ----------------------------- /pre-joiners ----------------------------- */

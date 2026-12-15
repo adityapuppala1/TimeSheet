@@ -1727,6 +1727,28 @@ with its own key, and that key is stored wrapped by `HR_DATA_KEYS` in the file's
 - The directory is created owner-only (`0700`) and files are written `0600`. The Storage & logs
   card does not show this tree yet.
 
+### People (HR): keys, replicas and upgrading
+
+- **The key ring.** `HR_DATA_KEYS` is `v1:<64 hex>[,v2:<64 hex>]`: the newest version encrypts, older
+  ones only decrypt. `install.*` generates one for a new install. It is separate from `ENCRYPTION_KEY`,
+  and the API refuses to boot if a ring key equals it or the ring is malformed. Without it the
+  module cannot be switched on (HR routes that need a key answer 503 `HR_KEYS_MISSING`).
+- **Upgrading an existing install to HRMS.** `update.*` does not create `HR_DATA_KEYS`, on purpose:
+  editing a customer's `.env` from a script is riskier than a documented step. Before switching
+  People (HR) on, add `HR_DATA_KEYS=v1:$(openssl rand -hex 32)` to the root `.env` (Compose) or to the
+  Secret (Helm, `secrets.example.yaml`) and restart the API. Back the key up with the database.
+- **Rotating the ring.** Add `v2:...` next to `v1`, deploy, run
+  `npm run hr:rekey -w apps/api` (a dry run) and then `npm run hr:rekey -w apps/api -- --apply`
+  (`docker compose exec api ...` in Compose). Remove `v1` only after a dry run exits 0 in every
+  workspace. `HR_DATA_KEY_ACTIVE=<old version>` pins the encrypting version during a rolling deploy.
+- **Kubernetes: one writer for the HR volume.** The chart's HR PVC is `ReadWriteOnce`, like the
+  uploads claim. With more than one API replica, use a `ReadWriteMany` storage class or run one
+  replica, or HR files will not be visible on every pod. The pod's `fsGroup` must match the image's
+  `app` user so the owner-only tree stays writable.
+- **Limiters are per replica.** The HR export, reveal and download allowances and the data access
+  log's export limiter are in memory in each API process, so N replicas allow N times the limit.
+  Put a shared limit at the ingress if you need a hard ceiling.
+
 ## Log files
 
 The API logs to stdout unconditionally — Docker, `npm run dev` and systemd journals all read it,
@@ -2077,6 +2099,7 @@ real deployments.
 | `SLA_ENABLED`, `SLA_CRON_SCHEDULE`, `SLA_DEFAULT_APPROVAL_HOURS`, `TICKET_SLA_*` | on / `*/15 * * * *` / `48` / `168`·`72`·`24`·`4` h (low → critical) | Approval and ticket escalation. The `*_ENABLED` switches stop the workers, and the cron values are how often they scan. The hour values are where deadlines *start*, not live settings: `TICKET_SLA_*_HOURS` seed `GlobalTicketSettings` the first time a workspace reads it and are edited at runtime from Workspace Settings after that, while `SLA_DEFAULT_APPROVAL_HOURS` is only the fallback for a project with no positive approval window — new projects take the `slaApprovalHours` column's own default of 48, editable per project. Now forwarded by both compose files and the chart (`sla.*`). |
 | `STORAGE_ROOT`, `STORAGE_DOCUMENTS_DIR`, `STORAGE_AVATARS_DIR`, `STORAGE_FACE_DIR` | empty (today's layout under `UPLOAD_DIR`) | [Relocating file storage](#relocating-file-storage) |
 | `STORAGE_HR_DIR` | empty = `<dirname(storage root)>/hr-private`; compose and the chart set `/app/hr-private` on its own volume | The encrypted HR documents tree. Must NOT be inside `STORAGE_ROOT` (the API refuses to boot). Back it up with the database. [HR documents tree](#hr-documents-tree) |
+| `HR_DATA_KEYS`, `HR_DATA_KEY_ACTIVE` | unset / highest version in the ring | The People (HR) key ring (`v1:<64 hex>[,v2:...]`) and the version that encrypts. Optional, so an upgrade needs no new secret, but HR cannot be switched on without it. Never the same value as `ENCRYPTION_KEY`. [People (HR): keys](#people-hr-keys-replicas-and-upgrading) |
 | `LOG_DIR`, `LOG_ROTATE_HOURS`, `LOG_RETENTION_DAYS`, `LOG_COMPRESS_ON_ROLLOVER` | empty / `4` / `30` / `true` | [Log files](#log-files) |
 | `API_TELEMETRY_*`, `POD_NAME`, `POD_NAMESPACE`, `CLUSTER_NAME` | off in production (on when `NODE_ENV` is anything else) / unset | [Operating API request telemetry](#operating-api-request-telemetry) |
 | `CLAMAV_HOST`, `CLAMAV_PORT` | unset (= `127.0.0.1`) / `3310` | Where clamd listens, for upload malware scanning. Consulted only once a workspace switches scanning on (`GlobalTicketSettings.virusScanEnabled`), and scanning then fails **closed**: uploads are refused while no scanner answers. Chart: `clamav.*`. |

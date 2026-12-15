@@ -66,6 +66,10 @@
  * start (the daily payroll worker) stores startedById HR_CHECKLIST_SYSTEM_STARTER and audits with actorType SYSTEM. Cancel
  * on a month run needs hr:payroll too; to anyone else it is the not-found 404.
  *
+ * PLAN 8 R4: an OFFBOARDING run never starts for an ERASED person (409 HR_PERSON_ERASED, services/hr-erased.ts): read under the
+ * subject's share lock in startHrChecklistRunTx (HR's start and the exit acceptance's ensureExitChecklist alike), and on HR's plain
+ * early read before the active check, so the answer says why.
+ *
  * Every view a write returns is built inside its transaction, so nothing after the commit can fail the
  * request. After a start COMMITS, the in-app assigned notice goes through runInBackground (D10): never
  * awaited, and nothing it does fails or delays the request. Every refusal is fixed text that never quotes
@@ -88,6 +92,7 @@ import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
+import { assertHrUserNotErased } from "../hr-erased.js";
 import { canonicalHrActorId, visibleHrSubject } from "../hr-profile/profile.service.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
 import { hrPreJoinerClosed, hrPreJoinerHasChecklist, hrPreJoinerNotFound, lockHrPreJoiner } from "../hr-pre-joiners/pre-joiner-lock.js";
@@ -244,6 +249,8 @@ async function lockedUserSubject(tx: Prisma.TransactionClient, spec: HrChecklist
   await tx.$queryRaw`SELECT id FROM \`User\` WHERE id IN (${subjectUserId}, ${input.actorId}) ORDER BY id LOCK IN SHARE MODE`;
   const subject = await tx.user.findUnique({ where: { id: subjectUserId }, select: { id: true, managerId: true, status: true, deletedAt: true, isAgent: true } });
   if (!subject) throw personNotFound();
+  // Plan 8 R4: under the share lock just taken (the erase's apply holds the row FOR UPDATE, so the two serialise).
+  if (spec.kind === "OFFBOARDING") await assertHrUserNotErased(tx, subject.id);
   const anchorDate = input.recheck ? await recheckedAnchor(tx, spec, subject, input.recheck.today) : input.anchorDate;
   return { subject: { kind: "user", id: subject.id }, assigneeId: subject.id, managerId: subject.managerId ?? null, anchorDate };
 }
@@ -498,6 +505,8 @@ export async function startHrChecklistRun(actor: HrActor, body: unknown): Promis
   if (owner) throw hrChecklistOwnRun();
   // Plain reads for the early answers; startHrChecklistRunTx runs the same checks again under the subject's share lock (recheck).
   const subjectRow = await prisma.user.findUnique({ where: { id: subject.id }, select: { status: true, deletedAt: true, isAgent: true } });
+  // Plan 8 R4: an erased person first, so a former employee's refusal says why (checked again under the lock).
+  if (subjectRow && spec.kind === "OFFBOARDING") await assertHrUserNotErased(prisma, subject.id);
   if (!subjectRow || !isHrChecklistActiveHuman(subjectRow)) throw subjectInactive();
   const actorId = await canonicalHrActorId(actor, subject, owner);
 

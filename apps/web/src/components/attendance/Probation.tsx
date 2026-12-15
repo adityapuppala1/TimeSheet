@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UserCheck } from "lucide-react";
 import { useState } from "react";
+import { formatDate } from "../../lib/format";
 import { PROBATION_TEXT, PROBATION_TONE } from "../../lib/hr-ui";
 import { probationServerMessage } from "../../lib/hr-probation";
 import { runInBackground } from "../../lib/run-in-background";
@@ -96,6 +97,38 @@ export function ProbationAdminView() {
       ]
     : [];
 
+  const renderStatus = (p: ProbationPerson, showReviews: boolean) => (
+    <div className="grid min-w-0 gap-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant={PROBATION_TONE[p.status]}>{PROBATION_TEXT[p.status]}</Badge>
+        {hrmsOn && p.hrms?.pendingExtension && <Badge variant="warning">Extension waiting for approval</Badge>}
+      </div>
+      {showReviews && p.hrms?.reviews && <span className="block text-xs text-muted-foreground">{reviewSummary(p.hrms.reviews)}</span>}
+    </div>
+  );
+  const renderActions = (p: ProbationPerson, showReviews: boolean) => (
+    <span className="flex flex-wrap gap-1.5 md:justify-end">
+      {showReviews && (
+        <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={() => setReviewsFor({ userId: p.userId, name: p.name })}>
+          Reviews
+        </Button>
+      )}
+      {p.status !== "CONFIRMED" && (
+        <>
+          <Button size="sm" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "confirm", person: p })}>
+            Confirm
+          </Button>
+          {(!hrmsOn || canRequest) && (
+            <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "extend", person: p })}>
+              {hrmsOn ? "Request extension" : "Extend"}
+            </Button>
+          )}
+          {p.hrms?.pendingExtension && <span className="w-full text-xs text-muted-foreground md:text-right">{PENDING_LINE}</span>}
+        </>
+      )}
+    </span>
+  );
+
   return (
     <SectionCard title="Probation" description={data ? `${data.months}-month default; reminders ${data.reminderDays} days before the end` : undefined} headingId="probation-admin">
       {list.isLoading && <Skeleton className="h-40 w-full" aria-busy="true" />}
@@ -118,65 +151,60 @@ export function ProbationAdminView() {
           {data.people.length === 0 && <EmptyState compact icon={UserCheck} title="No one on probation" description="People with a join date appear here until they are confirmed." />}
           {hrmsOn && !canRequest && data.people.length > 0 && <p className="text-xs text-muted-foreground">Extensions are requested by HR.</p>}
           {data.people.length > 0 && (
-            <div className="min-w-0 overflow-x-auto rounded-md border border-border">
-              <table className="w-full border-collapse text-sm" aria-label="Probation">
-                <thead>
-                  <tr className="text-left text-xs text-muted-foreground">
-                    <th scope="col" className="px-3 py-2 font-medium">Person</th>
-                    <th scope="col" className="px-3 py-2 font-medium">Joined</th>
-                    <th scope="col" className="px-3 py-2 font-medium">Ends</th>
-                    <th scope="col" className="px-3 py-2 font-medium">Status</th>
-                    <th scope="col" className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.people.map((p) => {
-                    // D4 (final review B1): nobody reads their own reviews here, hr:view or not (the API blanks them too).
-                    const showReviews = canView && !isSelf(p.userId, user?.id);
-                    return (
-                    <tr key={p.userId} className="border-t border-border">
-                      <th scope="row" className="px-3 py-2 text-left font-medium">
-                        <span className="block truncate">{p.name}</span>
-                        {p.managerName && <span className="block truncate text-xs font-normal text-muted-foreground">Manager: {p.managerName}</span>}
-                      </th>
-                      <td className="px-3 py-2 tabular-nums text-muted-foreground">{p.joinDate ?? "–"}</td>
-                      <td className="px-3 py-2 tabular-nums">
-                        {p.endDate ?? "–"}
+            <>
+              {/* R8: cards below md (the five columns do not fit 360px), the table from md. */}
+              <ul className="grid min-w-0 gap-2 md:hidden" aria-label="Probation">
+                {data.people.map((p) => {
+                  const showReviews = canView && !isSelf(p.userId, user?.id);
+                  return (
+                    <li key={p.userId} className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3 text-sm">
+                      <p className="min-w-0 break-words font-medium">{p.name}</p>
+                      {p.managerName && <p className="min-w-0 break-words text-xs text-muted-foreground">Manager: {p.managerName}</p>}
+                      <p className="text-xs text-muted-foreground">
+                        {`Joined ${p.joinDate ? formatDate(p.joinDate) : "-"} · Ends ${p.endDate ? formatDate(p.endDate) : "-"}`}
                         {p.extended && <Badge variant="info" className="ml-1.5">Extended</Badge>}
-                      </td>
-                      <td className="px-3 py-2">
-                        <Badge variant={PROBATION_TONE[p.status]}>{PROBATION_TEXT[p.status]}</Badge>
-                        {hrmsOn && p.hrms?.pendingExtension && <Badge variant="warning" className="ml-1.5">Extension waiting for approval</Badge>}
-                        {showReviews && p.hrms?.reviews && <span className="mt-1 block text-xs text-muted-foreground">{reviewSummary(p.hrms.reviews)}</span>}
-                      </td>
-                      <td className="px-3 py-2">
-                        <span className="flex flex-wrap justify-end gap-1.5">
-                          {showReviews && (
-                            <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" onClick={() => setReviewsFor({ userId: p.userId, name: p.name })}>
-                              Reviews
-                            </Button>
-                          )}
-                          {p.status !== "CONFIRMED" && (
-                            <>
-                            <Button size="sm" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "confirm", person: p })}>
-                              Confirm
-                            </Button>
-                            {(!hrmsOn || canRequest) && (
-                              <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "extend", person: p })}>
-                                {hrmsOn ? "Request extension" : "Extend"}
-                              </Button>
-                            )}
-                            {p.hrms?.pendingExtension && <span className="w-full text-right text-xs text-muted-foreground">{PENDING_LINE}</span>}
-                            </>
-                          )}
-                        </span>
-                      </td>
+                      </p>
+                      {renderStatus(p, showReviews)}
+                      {renderActions(p, showReviews)}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="hidden min-w-0 overflow-x-auto rounded-md border border-border md:block">
+                <table className="w-full border-collapse text-sm" aria-label="Probation">
+                  <thead>
+                    <tr className="text-left text-xs text-muted-foreground">
+                      <th scope="col" className="px-3 py-2 font-medium">Person</th>
+                      <th scope="col" className="px-3 py-2 font-medium">Joined</th>
+                      <th scope="col" className="px-3 py-2 font-medium">Ends</th>
+                      <th scope="col" className="px-3 py-2 font-medium">Status</th>
+                      <th scope="col" className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {data.people.map((p) => {
+                      // D4 (final review B1): nobody reads their own reviews here, hr:view or not (the API blanks them too).
+                      const showReviews = canView && !isSelf(p.userId, user?.id);
+                      return (
+                        <tr key={p.userId} className="border-t border-border">
+                          <th scope="row" className="px-3 py-2 text-left font-medium">
+                            <span className="block truncate">{p.name}</span>
+                            {p.managerName && <span className="block truncate text-xs font-normal text-muted-foreground">Manager: {p.managerName}</span>}
+                          </th>
+                          <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted-foreground">{p.joinDate ? formatDate(p.joinDate) : "–"}</td>
+                          <td className="whitespace-nowrap px-3 py-2 tabular-nums">
+                            {p.endDate ? formatDate(p.endDate) : "–"}
+                            {p.extended && <Badge variant="info" className="ml-1.5">Extended</Badge>}
+                          </td>
+                          <td className="px-3 py-2">{renderStatus(p, showReviews)}</td>
+                          <td className="px-3 py-2">{renderActions(p, showReviews)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </>
       )}
@@ -215,7 +243,7 @@ export function ProbationAdminView() {
               </div>
               <DialogFooter>
                 <Button variant="ghost" onClick={close}>
-                  Not now
+                  Not yet
                 </Button>
                 {dialog.kind === "confirm" ? (
                   <Button disabled={confirm.isPending} onClick={() => confirm.mutate(dialog.person)}>

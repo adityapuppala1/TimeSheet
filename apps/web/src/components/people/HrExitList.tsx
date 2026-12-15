@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import type { HrExitListView, HrExitSummary } from "@timesheet/shared";
 import { exitManagerLabel, exitRowDayLine, exitStatusLabel, exitStatusTone, exitTypeLabel, offboardingServerMessage, pendingRequestText } from "../../lib/hr-offboarding";
 import { runInBackground } from "../../lib/run-in-background";
-import { hrExitsApi, hrExitsKey } from "../../services/hr-api";
+import { hrExitByPersonKey, hrExitsApi, hrExitsKey } from "../../services/hr-api";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -135,10 +135,11 @@ export function HrExitList({ view }: Readonly<{ view: HrExitListView }>) {
   );
 }
 
-/** "Exit" on a person's HR page: shown only when they have an open exit (the first page of the Open tab). */
+/** "Exit" on a person's HR page (plan 8 R1): their open exit, else their newest completed one, from one read about this person
+ *  (never a search through the paged Open list). Nothing when they have none, and nothing on a refusal. */
 export function HrPersonExitLink({ userId }: Readonly<{ userId: string }>) {
-  const q = useQuery({ queryKey: hrExitsKey("open"), queryFn: () => hrExitsApi.list("open"), retry: false });
-  const exit = (q.data?.items ?? []).find((e) => e.subject.id === userId);
+  const q = useQuery({ queryKey: hrExitByPersonKey(userId), queryFn: () => hrExitsApi.byPerson(userId), retry: false });
+  const exit = q.data?.exit ?? null;
   if (!exit) return null;
   return (
     <Button asChild variant="outline" className="min-h-[44px]">

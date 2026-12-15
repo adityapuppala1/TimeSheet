@@ -23,6 +23,9 @@
  *     COMPLETED exit with the F&F inputs handed off (409 HR_EXIT_FNF_NOT_HANDED_OFF / HR_EXIT_FNF_SIGNED_OFF). Masks "Handed
  *     off" / "Signed off". Apply: SIGNED_OFF, fnfSignedOffAt, fnfSignedOffById = the checker.
  *
+ * PLAN 8 R4: NOTICE_WAIVE, LWD_CHANGE and FNF_SIGNOFF refuse an ERASED person (409 HR_PERSON_ERASED, services/hr-erased.ts) first
+ * in readBefore, under the engine's lock on the subject's User row, so both the create and the approval refuse.
+ *
  * THE REQUEST SERVICES. EXIT_INITIATE about the caller is 403 HR_EXIT_SELF (D4; before the engine, whose maker rule would say
  * HR_NOT_MAKER). A request about an exit resolves its subject from the exit row, never from the body. An unknown exit, the
  * caller's own exit, or a caller without hr:view is the same 404 HR_EXIT_NOT_FOUND (D5: their own exit is hidden from them). Then the engine (its module gate,
@@ -54,6 +57,7 @@ import { AppError } from "../../middleware/error.js";
 import { auditTx } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import { createHrChangeRequest } from "../hr-change/hr-change.service.js";
+import { assertHrUserNotErased } from "../hr-erased.js";
 import { registerHrChangeHandler, type HrActor, type HrAfterApprovedContext, type HrApplyContext, type HrChangeHandler } from "../hr-change/registry.js";
 import { syncHrChecklistSubjectSafely } from "../hr-checklists/checklist-sync.js";
 import { HR_EXIT_ENTITY, hrExitNotFound } from "./exit-access.js";
@@ -182,6 +186,7 @@ const notShort = () => new AppError(422, "This day keeps the full notice. Accept
 
 /** The waiver's rules; returns the exit as read. */
 async function waiverExit(tx: Prisma.TransactionClient, subjectUserId: string, payload: HrExitDayPayload): Promise<ExitRow> {
+  await assertHrUserNotErased(tx, subjectUserId);
   assertHrExitDay(payload.lastWorkingDate);
   await assertHrExitActiveSubject(tx, subjectUserId);
   const exit = await subjectExit(tx, subjectUserId, payload.exitId);
@@ -229,6 +234,7 @@ export const NOTICE_WAIVE_HANDLER: HrChangeHandler<HrExitDayPayload> = {
 const sameDay = () => new AppError(422, "That is already their last working day.", { code: "HR_EXIT_DAY_UNCHANGED" });
 
 async function lastDayBefore(tx: Prisma.TransactionClient, subjectUserId: string, payload: HrExitDayPayload): Promise<string> {
+  await assertHrUserNotErased(tx, subjectUserId);
   assertHrExitDay(payload.lastWorkingDate);
   await assertHrExitActiveSubject(tx, subjectUserId);
   const exit = await subjectExit(tx, subjectUserId, payload.exitId);
@@ -287,6 +293,7 @@ function assertFnfReady(exit: { status: string; fnfStatus: string }): void {
 }
 
 async function fnfBefore(tx: Prisma.TransactionClient, subjectUserId: string, payload: HrExitFnfPayload): Promise<string> {
+  await assertHrUserNotErased(tx, subjectUserId);
   const exit = await subjectExit(tx, subjectUserId, payload.exitId);
   assertFnfReady(exit);
   await assertNoOtherExitRequest(tx, subjectUserId, null);

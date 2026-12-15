@@ -56,7 +56,8 @@ import {
   UserPlus,
   DoorOpen,
   Archive,
-  Banknote
+  Banknote,
+  ShieldCheck
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
@@ -107,6 +108,8 @@ export interface NavItem {
   icon: any;
   end?: boolean;
   permission?: string;
+  /** Visible only with EVERY one of these (in addition to `permission`). */
+  allPermissions?: string[];
   /** Visible with ANY one of these (instead of `permission`): a custom role may hold hr:config without hr:view. */
   anyPermission?: string[];
   /** An alternative label for viewers who LACK this permission — used where one route serves two
@@ -228,6 +231,7 @@ export const nav: NavItem[] = [
   { to: "/app/people/policies", label: "Policy library", icon: ScrollText, anyPermission: [permissions.HR_VIEW, permissions.HR_CONFIG], section: "People", hrms: "enabled" },
   { to: "/app/people/templates", label: "HR templates", icon: FileCheck2, permission: permissions.HR_CONFIG, section: "People", hrms: "onboarding" },
   { to: "/app/people/retention", label: "Retention", icon: Archive, permission: permissions.HR_CONFIG, section: "People", hrms: "enabled" },
+  { to: "/app/people/access-log", label: "Data access log", icon: ShieldCheck, permission: permissions.HR_CONFIG, allPermissions: [permissions.HR_VIEW], section: "People", hrms: "entitled" },
   { to: "/app/people/settings", label: "HR settings", icon: SlidersHorizontal, permission: permissions.HR_CONFIG, section: "People", hrms: "entitled" },
 
   { to: "/app/dashboards", label: "Custom Dashboards", icon: LayoutDashboard, section: "Analytics", feature: "planning" },
@@ -272,6 +276,13 @@ function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
   return false;
 }
 
+/** `permission` (one), `allPermissions` (every one) and `anyPermission` (at least one) all have to pass. */
+function holdsRequiredPermissions(item: NavItem, held: string[]): boolean {
+  if (item.permission && !held.includes(item.permission)) return false;
+  if (item.allPermissions && !item.allPermissions.every((k) => held.includes(k))) return false;
+  return !item.anyPermission || item.anyPermission.some((k) => held.includes(k));
+}
+
 export function isVisible(
   item: NavItem,
   user?: { role: string; permissions: string[] },
@@ -286,8 +297,7 @@ export function isVisible(
   if (item.celebrations && !celebrationsOn) return false;
   if (item.leave && !leaveOn) return false;
   if (item.role && user?.role !== item.role) return false;
-  if (item.permission && !user?.permissions.includes(item.permission)) return false;
-  if (item.anyPermission && !item.anyPermission.some((k) => user?.permissions.includes(k))) return false;
+  if (!holdsRequiredPermissions(item, user?.permissions ?? [])) return false;
   // A feature-gated item is hidden when `features` hasn't loaded yet, not shown. Flashing a link
   // that then vanishes is worse than a beat of absence, and it matches the layer's default: off
   // until something says otherwise.

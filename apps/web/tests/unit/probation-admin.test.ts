@@ -103,7 +103,7 @@ describe("the Probation view with People (HR) on", () => {
     await mount();
     expect(text()).not.toContain("Recommends: End employment");
     expect(text()).toContain("2 of 3 reviews in · Recommends: Extend");
-    const reviewButtons = [...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Reviews");
+    const reviewButtons = [...document.querySelectorAll("table button")].filter((b) => b.textContent?.trim() === "Reviews");
     expect(reviewButtons).toHaveLength(1);
     expect(reviewButtons[0].closest("tr")!.textContent).toContain("Asha Test");
   });
