@@ -146,6 +146,7 @@ const MESSAGES: Record<string, string> = {
   HR_PAYROLL_NO_PREVIOUS_VERSION: "There's no earlier version of this month to compare with.",
   HR_PAYROLL_PROFILE_INVALID: "Choose one of the export formats.",
   HR_PAYROLL_EXPORT_LIMIT: "You've downloaded a lot in the last hour. Try again later.",
+  HR_PAYROLL_SELF_RATE_LIMITED: "You've opened this a lot in the last hour. Try again later.",
   HR_PAYROLL_SELF_APPROVE: "Someone else must approve the lock you asked for.",
   HR_PAYROLL_NOT_CHECKER: "You can't approve this lock.",
   HR_PAYROLL_OWN_CHANGE: "Your own payroll figures changed in this month. Someone else must approve the re-open.",
@@ -171,8 +172,8 @@ const MESSAGES: Record<string, string> = {
  *  echoed input), else a fixed fallback. A 5xx never shows server text. */
 export function payrollServerMessage(error: unknown): string {
   const r = (error as { response?: { status?: number; data?: { code?: unknown; message?: unknown } } } | null)?.response;
-  if (r?.status === 429) return MESSAGES.HR_PAYROLL_EXPORT_LIMIT;
   const code = r?.data?.code;
+  if (r?.status === 429 && code !== "HR_PAYROLL_SELF_RATE_LIMITED") return MESSAGES.HR_PAYROLL_EXPORT_LIMIT;
   const message = r?.data?.message;
   const text = typeof message === "string" && message.trim() !== "" ? message : null;
   const known = typeof code === "string" && Object.hasOwn(MESSAGES, code);

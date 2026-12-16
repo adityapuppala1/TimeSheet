@@ -47,7 +47,7 @@ export function HrProbationReviewsCard() {
               <Avatar className="h-9 w-9 shrink-0">
                 <AvatarFallback>{initialsFor(item.subject.name)}</AvatarFallback>
               </Avatar>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[10rem] flex-1">
                 <p className="break-words text-sm font-medium">{item.subject.name}</p>
                 <p className="break-words text-xs text-muted-foreground">
                   {reviewTitle(item.checkpointDays, item.final)} · Due {hrDay(item.dueOn)}
