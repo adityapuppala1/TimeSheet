@@ -13,12 +13,26 @@
  *     an upload-and-delete loop cannot fill the storage everyone shares. HR's uploads to a person never
  *     count against that person (409 HR_DOCUMENT_PERSON_CAP is the self route's answer only).
  *   - The workspace quota is judged first: a full workspace is the workspace's answer, never the person's.
- *   - The callers check early (before the file is written) and again inside their transaction, after their
- *     locks, with the status they read BEFORE it (the control plane is never called under row locks). The
- *     re-check is a plain read: no lock of its own (D15), so the 3a lock order is unchanged.
- *   - Accepted residual (D12): concurrent uploads for DIFFERENT people take different User-row locks, so
- *     together they may overshoot the quota by their combined size (each at most 10 MB, bounded by the
- *     upload rate limit). The quota is a plan limit, not a security boundary.
+ *   - RESERVATIONS (gap fix D1, 2026-12-16; this closes the 3b D12 "concurrent uploads can overshoot" residual).
+ *     Before an upload writes its file it RESERVES its bytes (reserveHrStorage): in its own short READ COMMITTED
+ *     transaction it locks the one HrStorageMeter row FOR UPDATE, judges stored bytes + live reservations + its
+ *     own bytes against the quota (and the self cap over the person's stored and reserved own uploads), and
+ *     inserts an HrStorageReservation row keyed by the document id. Two uploads for different people now
+ *     serialise on the meter for those few statements only, never for the file write or the storing
+ *     transaction, and the second one sees the first one's reservation. Reservations are read BEFORE the
+ *     stored bytes: a store committing in between is then counted twice (fails closed), never zero times.
+ *     The storing transaction deletes the reservation (consumeHrStorageReservation) in the same commit that
+ *     inserts the document row, so the bytes are counted once at every instant. Every failure path releases
+ *     it (releaseHrStorageReservation: a failed file write, a refused or failed transaction).
+ *   - A CRASH between the reservation and the commit leaves a row and maybe a file nobody stores. A reservation
+ *     older than HR_STORAGE_RESERVATION_TTL_MS is DEAD: it no longer counts, it cannot be consumed (409
+ *     HR_REQUEST_BUSY, the caller removes its file), and the daily sweep (sweepDeadHrStorageReservations, on the
+ *     hr-change-expiry tick) deletes it and, when no HrDocument row has its id, removes its orphan file. The
+ *     delete comes FIRST and is conditional, so an upload that commits meanwhile either consumed it (the sweep
+ *     deletes nothing and touches no file) or finds it gone and removes its own file.
+ *   - LOCKS: the reservation's transaction holds the meter row only (no cycle is possible with one lock); the
+ *     storing transaction's reservation delete touches a row no other upload names, after its own locks, so
+ *     the 3a lock order is unchanged.
  *   - No refusal and no log line carries a byte count, a person's id or a name: the messages are fixed.
  *   - D8: the storage view is an HR-side read (hr:view) with no module gate, so it still works after a
  *     downgrade (the quota then reads 0). Its usedBytes includes MEDICAL files a viewer without
@@ -28,9 +42,13 @@
 import type { Prisma } from "@prisma/client";
 import { HR_DOCUMENT_SELF_UPLOAD_CAP_MB, permissions, type HrDocumentStorageView } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
+import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
+import { errorCodeOf } from "../../utils/error-code.js";
+import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
+import { hrDocumentStorageKey, removeHrDocumentFile } from "./document-store.js";
 
 const MB = 1024 * 1024;
 
@@ -45,6 +63,8 @@ const personCap = () =>
   new AppError(409, `You've reached the ${HR_DOCUMENT_SELF_UPLOAD_CAP_MB} MB limit for documents you upload yourself. Ask HR to delete old ones for good.`, {
     code: "HR_DOCUMENT_PERSON_CAP"
   });
+/** A reservation that is gone (released, or dead after a crash) when its upload stores: the upload tries again. */
+const reservationLost = () => new AppError(409, "Someone else is changing HR documents right now. Try again.", { code: "HR_REQUEST_BUSY" });
 /** The 3a queue's code: the storage meter sits on the same HR documents page and needs the same key. */
 const storageForbidden = () => new AppError(403, "You can't view HR document storage.", { code: "HR_DOCUMENT_QUEUE_FORBIDDEN" });
 
@@ -77,6 +97,121 @@ export async function assertHrStorageRoom(db: Prisma.TransactionClient, quotaMb:
   if (quotaBytes === 0) throw storageNone();
   if ((await hrDocumentUsageBytes(db)) + addBytes > quotaBytes) throw storageFull();
   if (selfUploaderId !== null && (await hrSelfUploadBytes(db, selfUploaderId)) + addBytes > HR_DOCUMENT_SELF_UPLOAD_CAP_MB * MB) throw personCap();
+}
+
+/* ------------------------------------------------------------------ *
+ * Reservations (gap fix D1; see the header)
+ * ------------------------------------------------------------------ */
+
+/** A reservation older than this is a crash's leftover: it stops counting and the daily sweep removes it. An upload
+ *  holds one for the seconds between its quota check and its commit. */
+export const HR_STORAGE_RESERVATION_TTL_MS = 60 * 60 * 1000;
+const METER_ID = "workspace";
+const SWEEP_BATCH = 100;
+
+const liveSince = (now: Date) => new Date(now.getTime() - HR_STORAGE_RESERVATION_TTL_MS);
+
+/** SUM(bytes) of live reservations matching `where`. */
+async function reservedBytes(db: Prisma.TransactionClient, now: Date, where: Prisma.HrStorageReservationWhereInput = {}): Promise<number> {
+  const { _sum } = await db.hrStorageReservation.aggregate({ where: { ...where, createdAt: { gte: liveSince(now) } }, _sum: { bytes: true } });
+  return Number(_sum.bytes ?? 0);
+}
+
+/** The meter row FOR UPDATE. The migration seeds it; if it is missing anyway, it is created (INSERT IGNORE) and locked. */
+async function lockMeter(tx: Prisma.TransactionClient): Promise<void> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM \`HrStorageMeter\` WHERE id = ${METER_ID} FOR UPDATE`;
+  if (rows.length > 0) return;
+  await tx.$executeRaw`INSERT IGNORE INTO \`HrStorageMeter\` (id, touchedAt) VALUES (${METER_ID}, CURRENT_TIMESTAMP(3))`;
+  await tx.$queryRaw`SELECT id FROM \`HrStorageMeter\` WHERE id = ${METER_ID} FOR UPDATE`;
+}
+
+export interface HrStorageReservationInput {
+  /** The id the stored document (and its file) will have. */
+  documentId: string;
+  quotaMb: number;
+  bytes: number;
+  /** The person, on an upload to their own record (3b D13); null otherwise. */
+  selfUploaderId: string | null;
+}
+
+/** D1: reserves `bytes` for `documentId` BEFORE the file is written, under the meter lock (header). The refusals are
+ *  assertHrStorageRoom's (HR_STORAGE_NONE, HR_STORAGE_FULL, HR_DOCUMENT_PERSON_CAP), counting live reservations too;
+ *  lock contention is 409 HR_REQUEST_BUSY. Nothing is reserved when it refuses. */
+export async function reserveHrStorage(input: HrStorageReservationInput, now: Date = new Date()): Promise<void> {
+  const quotaBytes = quotaBytesOf(input.quotaMb);
+  if (quotaBytes === 0) throw storageNone();
+  try {
+    await prisma.$transaction(async (tx) => {
+      await lockMeter(tx);
+      // Reservations FIRST, then the stored bytes (header: a store committing in between is counted twice, never zero times).
+      const reserved = await reservedBytes(tx, now);
+      if (reserved + (await hrDocumentUsageBytes(tx)) + input.bytes > quotaBytes) throw storageFull();
+      if (input.selfUploaderId !== null) {
+        const ownReserved = await reservedBytes(tx, now, { selfUploaderId: input.selfUploaderId });
+        if (ownReserved + (await hrSelfUploadBytes(tx, input.selfUploaderId)) + input.bytes > HR_DOCUMENT_SELF_UPLOAD_CAP_MB * MB) throw personCap();
+      }
+      await tx.hrStorageReservation.create({
+        data: { id: input.documentId, bytes: input.bytes, selfUploaderId: input.selfUploaderId, createdAt: now },
+        select: { id: true }
+      });
+    }, HR_TX_OPTIONS);
+  } catch (error) {
+    if (isHrLockContention(error)) throw reservationLost();
+    throw error;
+  }
+}
+
+/** D1, inside the transaction that inserts the document row: the reservation goes in the same commit. A reservation that is
+ *  gone or dead (older than the TTL) is 409 HR_REQUEST_BUSY, so the transaction rolls back and the caller removes its file. */
+export async function consumeHrStorageReservation(tx: Prisma.TransactionClient, documentId: string, now: Date = new Date()): Promise<void> {
+  const { count } = await tx.hrStorageReservation.deleteMany({ where: { id: documentId, createdAt: { gte: liveSince(now) } } });
+  if (count !== 1) throw reservationLost();
+}
+
+/** D1, on every failure path after a reservation: deletes it. Never throws (a failure is logged by id and code; the TTL and the
+ *  sweep end it anyway). */
+export async function releaseHrStorageReservation(documentId: string): Promise<void> {
+  try {
+    await prisma.hrStorageReservation.deleteMany({ where: { id: documentId } });
+  } catch (error) {
+    console.error(`[hr-documents] could not release the storage reservation of ${documentId}: ${errorCodeOf(error)}`);
+  }
+}
+
+/** One dead reservation: deleted first (conditionally), then its orphan file removed when no document has its id. 1 when this call
+ *  deleted it, else 0; a failure is logged by id and code (0). */
+async function sweepDeadReservation(orgId: string, id: string, cutoff: Date): Promise<number> {
+  try {
+    const { count } = await prisma.hrStorageReservation.deleteMany({ where: { id, createdAt: { lt: cutoff } } });
+    if (count === 0) return 0;
+    const stored = await prisma.hrDocument.findUnique({ where: { id }, select: { id: true } });
+    if (!stored) await removeHrDocumentFile(hrDocumentStorageKey(orgId, id), id);
+    return count;
+  } catch (error) {
+    console.error(`[hr-documents] the storage reservation sweep skipped ${id}: ${errorCodeOf(error)}`);
+    return 0;
+  }
+}
+
+/** D1, the daily sweep (hr-change-expiry tick): every dead reservation, keyset by id in batches. Each is deleted FIRST (conditionally,
+ *  so one a commit consumed meanwhile is left alone); then, when no HrDocument row has its id, the orphan file its upload may have
+ *  written is removed (ENOENT is fine). One failing row is logged by id and code and skipped. Returns how many were deleted. */
+export async function sweepDeadHrStorageReservations(now: Date = new Date()): Promise<number> {
+  const cutoff = liveSince(now);
+  const { orgId } = requireTenantContext();
+  let swept = 0;
+  let afterId: string | null = null;
+  for (;;) {
+    const rows: Array<{ id: string }> = await prisma.hrStorageReservation.findMany({
+      where: { createdAt: { lt: cutoff }, ...(afterId === null ? {} : { id: { gt: afterId } }) },
+      orderBy: { id: "asc" },
+      take: SWEEP_BATCH,
+      select: { id: true }
+    });
+    for (const row of rows) swept += await sweepDeadReservation(orgId, row.id, cutoff);
+    if (rows.length < SWEEP_BATCH) return swept;
+    afterId = rows[rows.length - 1].id;
+  }
 }
 
 /** hr:view (403 HR_DOCUMENT_QUEUE_FORBIDDEN, the 3a code). No module gate (D8 reads). */

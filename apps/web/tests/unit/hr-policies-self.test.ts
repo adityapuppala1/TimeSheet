@@ -24,7 +24,7 @@ const src = (p: string) => readFileSync(resolve(__dirname, "../../src", p), "utf
 const version = (over: Record<string, unknown> = {}) => ({ id: "v1", number: 1, publishedAt: "2026-12-01T00:00:00Z", publishedBy: null, changeNote: null, file: { fileName: "code.pdf", mime: "application/pdf", sizeBytes: 10 }, body: null, ...over });
 const item = (over: Partial<HrMyPolicyItem> = {}): HrMyPolicyItem => ({
   policyId: "p1", kind: "POLICY", title: "Code of conduct", description: "How we work", version: version() as never, status: "PENDING",
-  acknowledgedAt: null, acknowledgedVersion: null, requested: true, ...over
+  acknowledgedAt: null, acknowledgedVersion: null, requested: true, opened: false, ...over
 });
 const view = (over: Partial<HrMyPoliciesView> = {}): HrMyPoliciesView => ({ privacyNotice: null, policies: [item()], pendingCount: 1, ...over });
 
@@ -96,6 +96,44 @@ describe("the accept dialog", () => {
     await click("Open the policy");
     expect(saveBlob).toHaveBeenCalledTimes(1);
     expect(agree().disabled).toBe(false);
+  });
+
+  it("shows the read-first hint, refetches after opening, and enables Accept when the server says opened", async () => {
+    let current = view();
+    get.mockImplementation(async (url: string) => (url.endsWith("/download") ? { data: new Blob(["x"]), headers: {} } : { data: current }));
+    mount(tab());
+    await flush();
+    await click("Read and accept Code of conduct");
+    expect(document.body.textContent).toContain("Open the policy to read it before you accept.");
+    expect(agree().disabled).toBe(true);
+    const before = get.mock.calls.length;
+    current = view({ policies: [item({ opened: true })] });
+    await click("Open the policy");
+    expect(get.mock.calls.length).toBeGreaterThan(before + 1);
+    expect(agree().disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("to read it before you accept.");
+  });
+
+  it("an item already opened on the server starts with the checkbox enabled", async () => {
+    get.mockResolvedValue({ data: view({ policies: [item({ opened: true })] }) });
+    mount(tab());
+    await flush();
+    await click("Read and accept Code of conduct");
+    expect(agree().disabled).toBe(false);
+  });
+
+  it("a 409 POLICY_NOT_OPENED shows the plain message", async () => {
+    get.mockImplementation(async (url: string) => (url.endsWith("/download") ? { data: new Blob(["x"]), headers: {} } : { data: view() }));
+    post.mockRejectedValue({ response: { status: 409, data: { code: "POLICY_NOT_OPENED" } } });
+    mount(tab());
+    await flush();
+    await click("Read and accept Code of conduct");
+    await click("Open the policy");
+    await act(async () => {
+      agree().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await click("Accept");
+    expect(document.body.textContent).toContain("Open the policy and read it before you accept it.");
   });
 
   it("the notice body renders as text: a <script> body shows literally", async () => {

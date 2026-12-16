@@ -22,6 +22,8 @@ const hooks = vi.hoisted(() => ({ events: [] as string[] }));
 const ensureExitChecklist = vi.hoisted(() => vi.fn(async (_exitId: string) => undefined));
 const cancelExitChecklist = vi.hoisted(() => vi.fn(async (_exitId: string) => undefined));
 vi.mock("../../src/services/hr-offboarding/exit-checklist.js", () => ({ ensureExitChecklist, cancelExitChecklist }));
+const claimJobPeriod = vi.fn(async (_job: string, _period: string) => true);
+vi.mock("../../src/services/job-claim.service.js", () => ({ claimJobPeriod: (job: string, period: string) => claimJobPeriod(job, period), runOncePerTick: vi.fn() }));
 const noticeHrExit = vi.hoisted(() =>
   vi.fn(async (event: string, exitId: string, _actorId: string | null) => {
     hooks.events.push(`notice:${event}:${exitId}`);
@@ -56,7 +58,7 @@ vi.mock("../../src/services/user-access.service.js", async (importOriginal) => {
 });
 
 const { runHrExitDeactivation } = await import("../../src/services/hr-offboarding/exit-deactivation.js");
-const { runHrExitForOrg } = await import("../../src/workers/hr-exit.worker.js");
+const { hrExitReconcileDue, runHrExitForOrg } = await import("../../src/workers/hr-exit.worker.js");
 const { todayKeyFor } = await import("../../src/services/attendance-day-status.js");
 const { serverTimezone } = await import("../../src/config/env.js");
 
@@ -413,6 +415,75 @@ describe("runHrExitDeactivation", () => {
   });
 });
 
+describe("the end of the last working day is the person's own midnight (gap fix C1)", () => {
+  // Server zone in tests: Asia/Kolkata (UTC+5:30, no DST). NOW is 12:00 UTC on TODAY.
+  const at = (iso: string) => new Date(iso);
+  const dayKey = (k: string) => new Date(`${k}T00:00:00Z`);
+
+  it("a positive offset far ahead of the server (UTC+14): the last day ends at their midnight, before the server's", async () => {
+    // 12:00 UTC on 15 Jan is 02:00 on 16 Jan in Kiritimati: the 15th is over there, not yet in Kolkata.
+    user("asha").timezone = "Pacific/Kiritimati";
+    addExit({ userId: "asha", lastWorkingDate: dayKey(TODAY) });
+    expect((await run(at(`${TODAY}T09:59:00Z`))).completed).toBe(0);
+    expect(user("asha").status).toBe("ACTIVE");
+    expect((await run(at(`${TODAY}T10:00:00Z`))).completed).toBe(1);
+    expect(user("asha").status).toBe("INACTIVE");
+  });
+
+  it("a negative offset (UTC-11): not deactivated while their last day is still running, then deactivated at their midnight", async () => {
+    // Last day 14 Jan. At 05:00 UTC on the 15th Kolkata is on the 15th (the old rule fired) but Pago Pago is still on the 14th.
+    user("asha").timezone = "Pacific/Pago_Pago";
+    addExit({ userId: "asha", lastWorkingDate: day(-1) });
+    expect((await run(at(`${TODAY}T05:00:00Z`))).completed).toBe(0);
+    expect((await run(at(`${TODAY}T10:59:00Z`))).completed).toBe(0);
+    expect(user("asha").status).toBe("ACTIVE");
+    expect(exitOf("exit-asha").status).toBe("ACCEPTED");
+    expect(world.auditLog).toEqual([]);
+    expect((await run(at(`${TODAY}T11:00:00Z`))).completed).toBe(1);
+    expect(user("asha").status).toBe("INACTIVE");
+  });
+
+  it("a DST-free zone with a half-hour offset (Asia/Kolkata set on the person): the minute after their midnight", async () => {
+    user("asha").timezone = "Asia/Kolkata";
+    addExit({ userId: "asha", lastWorkingDate: day(-1) });
+    const midnight = new Date(`${TODAY}T00:00:00+05:30`);
+    expect((await run(new Date(midnight.getTime() - 60_000))).completed).toBe(0);
+    expect((await run(midnight)).completed).toBe(1);
+  });
+
+  it("a zone with daylight saving (America/New_York in summer, UTC-4)", async () => {
+    user("asha").timezone = "America/New_York";
+    addExit({ userId: "asha", lastWorkingDate: dayKey("2027-07-01") });
+    expect((await run(at("2027-07-02T03:59:00Z"))).completed).toBe(0);
+    expect((await run(at("2027-07-02T04:00:00Z"))).completed).toBe(1);
+  });
+
+  it("no zone, or one that is not a real zone: the workspace zone decides (the server's day, as before)", async () => {
+    user("asha").timezone = "Mars/Olympus_Mons";
+    addExit({ userId: "asha", lastWorkingDate: day(-1) });
+    addExit({ userId: "meera", lastWorkingDate: dayKey(TODAY) });
+    // 18:29 UTC on the 14th is 23:59 in Kolkata: nobody's day is over.
+    const kolkataMidnight = new Date(`${TODAY}T00:00:00+05:30`);
+    expect((await run(new Date(kolkataMidnight.getTime() - 60_000))).completed).toBe(0);
+    expect((await run(kolkataMidnight)).completed).toBe(1);
+    expect(user("asha").status).toBe("INACTIVE");
+    expect(user("meera").status).toBe("ACTIVE");
+  });
+
+  it("the zone is read again under the lock: a person whose zone moved west meanwhile waits for their new midnight", async () => {
+    user("asha").timezone = "Pacific/Kiritimati";
+    addExit({ userId: "asha", lastWorkingDate: dayKey(TODAY) });
+    const queryRaw = handle.client.$queryRaw;
+    handle.client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (strings.join("?").includes("`User`") && values.includes("asha")) user("asha").timezone = "Pacific/Pago_Pago";
+      return queryRaw(strings, ...values);
+    };
+    expect((await run(at(`${TODAY}T12:00:00Z`))).completed).toBe(0);
+    expect(user("asha").status).toBe("ACTIVE");
+    expect(world.auditLog).toEqual([]);
+  });
+});
+
 describe("the worker's per-org run", () => {
   it("runHrExitForOrg runs the deactivation and logs the org slug and counts only", async () => {
     addExit({ userId: "asha" });
@@ -424,4 +495,29 @@ describe("the worker's per-org run", () => {
     expect(lines[0]).toContain("1 completed");
     expect(lines.join("\n")).not.toMatch(/asha|Asha/);
   });
+
+  it("runs every hour for the deactivation; the checklist reconcile on the first tick of the server's day that runs (a missed 00:30 is made up at 01:30)", async () => {
+    addExit({ userId: "asha", lastWorkingDate: day(10) });
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const claimed = new Set<string>();
+    claimJobPeriod.mockImplementation(async (job: string, period: string) => !claimed.has(`${job}|${period}`) && Boolean(claimed.add(`${job}|${period}`)));
+    // 00:30 was missed (the box was down): 01:30 in Kolkata is the day's first tick, so it reconciles.
+    const first = new Date(`${TODAY}T01:30:00+05:30`);
+    const due = await hrExitReconcileDue(first);
+    expect(due).toBe(true);
+    expect(claimJobPeriod).toHaveBeenCalledWith("hr-exit:reconcile", TODAY);
+    await runInTenant(handle.client as never, () => runHrExitForOrg(first, { reconcile: due }));
+    expect(ensureExitChecklist.mock.calls).toEqual([["exit-asha"]]);
+    // Later ticks that day: deactivation only.
+    ensureExitChecklist.mockClear();
+    const later = new Date(`${TODAY}T05:30:00+05:30`);
+    expect(await hrExitReconcileDue(later)).toBe(false);
+    await runInTenant(handle.client as never, () => runHrExitForOrg(later, { reconcile: false }));
+    expect(ensureExitChecklist).not.toHaveBeenCalled();
+    // The claim table unreachable: no reconcile this tick (the next tick tries again), never a throw.
+    claimJobPeriod.mockRejectedValueOnce(new Error("down"));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await hrExitReconcileDue(new Date(`${TODAY}T23:30:00+05:30`))).toBe(false);
+  });
+
 });

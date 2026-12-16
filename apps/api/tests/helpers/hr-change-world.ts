@@ -59,6 +59,10 @@ export interface HrChangeWorld {
   hrCompanyPolicy: Row[];
   hrCompanyPolicyVersion: Row[];
   hrPolicyAcknowledgement: Row[];
+  /** Gap fix D3 (Lane D): a policy version's file served to a person. */
+  hrPolicyVersionOpen: Row[];
+  /** Gap fix D1 (Lane D): bytes held for an upload in flight (the meter row is raw SQL only, never modelled). */
+  hrStorageReservation: Row[];
   attendanceSite: Row[];
   hrChecklistTemplate: Row[];
   hrChecklistTemplateTask: Row[];
@@ -105,6 +109,7 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrCompanyPolicy: ["singletonKey", "kind+title"],
   hrCompanyPolicyVersion: ["policyId+number", "documentId"],
   hrPolicyAcknowledgement: ["versionId+userId"],
+  hrPolicyVersionOpen: ["versionId+userId"],
   // 4a: the seeded template's code, (kind, name), and one OPEN run per (kind, subject) (openKey, S7).
   hrChecklistTemplate: ["code", "kind+name"],
   hrChecklistRun: ["openKey"],
@@ -266,6 +271,7 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     rejectReason: null,
     expiresOn: null,
     expiryRemindedDays: null,
+    expiryReminderAttempts: 0,
     decidedById: null,
     decidedAt: null,
     deletedAt: null,
@@ -284,6 +290,8 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
   }),
   hrCompanyPolicyVersion: () => ({ documentId: null, body: null, changeNote: null, publishedAt: new Date() }),
   hrPolicyAcknowledgement: () => ({ acknowledgedAt: new Date(), ipAddress: null }),
+  hrPolicyVersionOpen: () => ({ openedAt: new Date() }),
+  hrStorageReservation: () => ({ selfUploaderId: null, createdAt: new Date() }),
   hrChecklistTemplate: () => ({ code: null, description: null, version: 1, archivedAt: null, createdById: null, updatedById: null }),
   hrChecklistTemplateTask: () => ({ description: null, ownerUserId: null, required: true, requiresDocumentTypeId: null }),
   hrChecklistRun: () => ({
@@ -431,6 +439,8 @@ export function emptyHrWorld(): HrChangeWorld {
     hrCompanyPolicy: [],
     hrCompanyPolicyVersion: [],
     hrPolicyAcknowledgement: [],
+    hrPolicyVersionOpen: [],
+    hrStorageReservation: [],
     attendanceSite: [],
     hrChecklistTemplate: [],
     hrChecklistTemplateTask: [],

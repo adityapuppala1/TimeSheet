@@ -549,6 +549,27 @@ describe("refusals", () => {
     }
   });
 
+  it("gap fix D4: a manager deactivated after the early checks is caught under the lock: 422 HR_PRE_JOINER_MANAGER_INVALID, nothing written", async () => {
+    const pj = addPreJoiner();
+    addPreJoinerDocument(pj);
+    const original = client.$transaction;
+    let before = "";
+    client.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {
+      client.$transaction = original;
+      // Committed by someone else after prepareUserCreate checked the manager.
+      world.user.find((u) => u.id === "ravi")!.status = "INACTIVE";
+      before = snapshot();
+      return original(fn);
+    };
+    expect(await refusedWith(doConvert(pj))).toMatchObject({ statusCode: 422, code: "HR_PRE_JOINER_MANAGER_INVALID", message: "Choose an active person as the manager." });
+    expect(snapshot()).toBe(before);
+    expect(outbox.mails).toHaveLength(0);
+    // The re-check holds the manager's row in SHARE mode (where the account's insert would take it), never FOR UPDATE.
+    const managerLock = raw.find((r) => /FROM `User` WHERE id = \? LOCK IN SHARE MODE/.test(r.sql) && r.values.includes("ravi"));
+    expect(managerLock?.values).toEqual(["ravi"]);
+    expect(raw.some((r) => /`User`.*FOR UPDATE/.test(r.sql))).toBe(false);
+  });
+
   it("a join date 31 days away is 422 HR_PRE_JOINER_JOIN_DATE_RANGE; 30 days either side is allowed", async () => {
     const pj = addPreJoiner();
     expect(await refusedWith(doConvert(pj, body({ joinDate: "2027-01-15" })))).toMatchObject({ statusCode: 422, code: "HR_PRE_JOINER_JOIN_DATE_RANGE" });
@@ -666,7 +687,9 @@ describe("the transaction", () => {
     await doConvert(second, body({ workEmail: "second.test@acme.example", employeeCode: "EMP-T-0043" }));
     const moveLocks = raw.map((s) => s.sql).filter((sql) => /FOR UPDATE|LOCK IN SHARE MODE/.test(sql));
     expect(moveLocks[0]).toMatch(/`HrPreJoiner`.*FOR UPDATE/);
-    expect(moveLocks[1]).toMatch(/`HrChecklistRun`.*FOR UPDATE/);
+    // Gap fix D4: the manager's row in SHARE mode, where the account's insert takes it (the D13 order), before the run X.
+    expect(moveLocks[1]).toMatch(/`User` WHERE id = \? LOCK IN SHARE MODE/);
+    expect(moveLocks[2]).toMatch(/`HrChecklistRun`.*FOR UPDATE/);
     expect(moveLocks.some((sql) => /`User`.*FOR UPDATE|HrDocumentType/.test(sql))).toBe(false);
   });
 

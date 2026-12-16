@@ -1,5 +1,6 @@
 /** Pure helpers for the HR Documents tab (phase 3a Task 9). Every message here is fixed text: never the server's, never the input's. */
 import { HR_DOCUMENT_EXTENSIONS, HR_DOCUMENT_MAX_BYTES, HR_DOCUMENT_STATUS_LABELS, type HrDocumentStatus, type HrDocumentTypeView } from "@timesheet/shared";
+import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 export const HR_DOCUMENT_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp";
 export const HR_DOCUMENT_MASK_CHECK_LABEL = "This copy is masked and shows only the last 4 digits.";
@@ -96,6 +97,7 @@ const MESSAGES: Record<string, string> = {
 
 /** A friendly FIXED message for an API failure: by `code`, then by status, never the server's own text. */
 export function documentErrorMessage(error: unknown, fallback: string): string {
+  if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const r = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response;
   const code = r?.data?.code;
   if (typeof code === "string" && MESSAGES[code]) return MESSAGES[code];
@@ -106,6 +108,7 @@ export function documentErrorMessage(error: unknown, fallback: string): string {
 
 /** A failed blob request carries no JSON body, so map by status as well as by code. */
 export function downloadErrorMessage(err: unknown): string {
+  if (isRateLimitUnavailable(err)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const status = (err as { response?: { status?: number } })?.response?.status;
   if (status === 404) return "This document is no longer available.";
   if (status === 403) return "This document is restricted. You can't open it.";

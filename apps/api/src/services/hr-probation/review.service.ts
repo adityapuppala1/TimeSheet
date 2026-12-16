@@ -70,6 +70,7 @@ import { COUNTED_PEOPLE } from "../people-visibility.service.js";
 import { assertProbationOn, isProbationOn, probationState } from "../probation.service.js";
 import { hasOpenHrExit, mayManageProbation, pendingProbationDecisionUserIds, pendingProbationExtensionUserIds, probationNeedsRequest } from "./probation-access.js";
 import { hrProbationCheckpointState, hrProbationDaysToDue, hrProbationSchedule, type HrProbationScheduledReview } from "./review-rules.js";
+import { isFinalReviewMissing } from "./final-review-gate.js";
 
 const LOG = "[hr-probation-review]";
 const CATEGORY = "hr.probation_reminder" satisfies NotificationCategory;
@@ -284,6 +285,17 @@ async function personViewOf(actor: HrActor, person: ProbationPersonRow, access: 
   const leaving = await hasOpenHrExit(person.id);
   const confirmed = person.probationConfirmedAt !== null;
   const extendable = !confirmed && !pendingExtension && !leaving && !access.self;
+  // Gap fix C5: a confirm before the extended end needs the extended final review (or an hr:approve override with a reason).
+  const finalReviewRequired =
+    needsRequest &&
+    (await isFinalReviewMissing(prisma, {
+      userId: person.id,
+      joinDate: person.joinDate ? dateKey(person.joinDate) : null,
+      confirmed,
+      state,
+      checkpoints: settings.checkpoints,
+      today
+    }));
   return {
     subject: { id: person.id, name: person.name, avatarUrl: person.avatarUrl },
     manager: access.manager,
@@ -293,6 +305,8 @@ async function personViewOf(actor: HrActor, person: ProbationPersonRow, access: 
     status: state.status,
     checkpoints,
     pendingExtension,
+    finalReviewRequired,
+    canOverrideFinalReview: finalReviewRequired && mayManageProbation(actor) && holds(actor, permissions.HR_APPROVE) && !access.self,
     can: {
       submit: needsRequest && !confirmed && access.reviewer !== null && checkpoints.some((c) => WRITABLE.has(c.state)),
       requestExtension: needsRequest && extendable && holds(actor, permissions.HR_MANAGE) && state.endDate !== null,

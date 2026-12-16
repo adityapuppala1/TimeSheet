@@ -11,7 +11,7 @@ import { PROBATION_TEXT, PROBATION_TONE } from "../../lib/hr-ui";
 import { probationServerMessage } from "../../lib/hr-probation";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
-import { hrProbationApi, probationApi, type ProbationPerson } from "../../services/hr-api";
+import { hrProbationApi, hrProbationPersonKey, probationApi, type ProbationPerson } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -43,6 +43,34 @@ function dialogDescription(kind: "confirm" | "extend", person: ProbationPerson, 
   return hrmsOn ? `${current} An HR admin decides the request.` : `${current} They are told about the new date and the reason.`;
 }
 
+const CONFIRM_LABEL: Record<string, string> = { true: "Confirm anyway", false: "Confirm probation" };
+const FINAL_UP_FRONT = "The final review after the extension isn't in yet.";
+
+/** C5: with the final review missing, Confirm needs a permitted approver and a 3-500 character reason. */
+function overrideState(finalNeeded: boolean, canOverride: boolean, text: string): { show: boolean; blocked: boolean; reason: string | undefined } {
+  const n = text.trim().length;
+  return { show: finalNeeded && canOverride, blocked: finalNeeded && (!canOverride || n < 3 || n > 500), reason: finalNeeded && canOverride ? text.trim() : undefined };
+}
+
+const isFinalReviewRequired = (err: unknown): boolean => (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code === "PROBATION_FINAL_REVIEW_REQUIRED";
+
+function useConfirmOverride(hrmsOn: boolean, perms: string[], userId: string | null, finalNeeded: boolean, reason: string) {
+  const view = useQuery({ queryKey: hrProbationPersonKey(userId ?? ""), queryFn: () => hrProbationApi.person(userId ?? ""), enabled: hrmsOn && userId !== null, retry: false });
+  const upFront = view.data?.finalReviewRequired === true;
+  const canOverride = view.data?.canOverrideFinalReview ?? (hrmsOn && perms.includes("hr:approve"));
+  return { upFront, override: overrideState(finalNeeded || upFront, canOverride, reason) };
+}
+
+function OverrideField({ value, onChange }: Readonly<{ value: string; onChange: (v: string) => void }>) {
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor="prob-override">Reason for confirming without the final review (required)</Label>
+      <Textarea id="prob-override" rows={3} maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} />
+      <p className="text-xs text-muted-foreground">3 to 500 characters. This is recorded in the audit log.</p>
+    </div>
+  );
+}
+
 /** Ids compare as the database does (case-insensitively). */
 const isSelf = (userId: string, viewerId: string | undefined) => viewerId !== undefined && userId.toLowerCase() === viewerId.toLowerCase();
 
@@ -62,12 +90,20 @@ export function ProbationAdminView() {
   const [note, setNote] = useState("");
   const [endDate, setEndDate] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // C5: set when the server says the extended final review is still missing; a permitted approver may confirm anyway.
+  const [finalNeeded, setFinalNeeded] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
+  const [confirmUserId, setConfirmUserId] = useState<string | null>(null);
+  const { upFront, override } = useConfirmOverride(hrmsOn, perms, confirmUserId, finalNeeded, overrideReason);
 
   const close = () => {
     setDialog(null);
     setNote("");
     setEndDate("");
     setError(null);
+    setFinalNeeded(false);
+    setConfirmUserId(null);
+    setOverrideReason("");
   };
   const done = (msg: string) => {
     toast.success(msg);
@@ -75,9 +111,12 @@ export function ProbationAdminView() {
     runInBackground(qc.invalidateQueries({ queryKey: ["attendance", "probation"] }));
   };
   const confirm = useMutation({
-    mutationFn: (p: ProbationPerson) => probationApi.confirm(p.userId, note.trim() || undefined),
+    mutationFn: (p: ProbationPerson) => probationApi.confirm(p.userId, note.trim() || undefined, override.reason),
     onSuccess: () => done("Probation confirmed"),
-    onError: (err) => setError(hrmsOn ? probationServerMessage(err) : serverMessage(err, "Could not confirm. Try again."))
+    onError: (err) => {
+      setFinalNeeded(isFinalReviewRequired(err));
+      setError(hrmsOn ? probationServerMessage(err) : serverMessage(err, "Could not confirm. Try again."));
+    }
   });
   const extend = useMutation({
     mutationFn: (p: ProbationPerson) => (hrmsOn ? hrProbationApi.requestExtension(p.userId, { endDate, reason: note.trim() }) : probationApi.extend(p.userId, endDate, note.trim())),
@@ -115,7 +154,7 @@ export function ProbationAdminView() {
       )}
       {p.status !== "CONFIRMED" && (
         <>
-          <Button size="sm" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => setDialog({ kind: "confirm", person: p })}>
+          <Button size="sm" className="min-h-[44px] sm:min-h-8" disabled={Boolean(p.hrms?.pendingExtension)} title={p.hrms?.pendingExtension ? PENDING_LINE : undefined} onClick={() => { setConfirmUserId(p.userId); setDialog({ kind: "confirm", person: p }); }}>
             Confirm
           </Button>
           {(!hrmsOn || canRequest) && (
@@ -235,6 +274,10 @@ export function ProbationAdminView() {
                   <Textarea id="prob-note" rows={3} maxLength={hrmsOn && dialog.kind === "extend" ? 500 : 1000} value={note} onChange={(e) => setNote(e.target.value)} />
                   {dialog.kind === "extend" && hrmsOn && <p className="text-xs text-muted-foreground">The approver reads this. {dialog.person.name} doesn't.</p>}
                 </div>
+                {dialog.kind === "confirm" && upFront && <p role="status" className="text-sm text-warning-ink">{FINAL_UP_FRONT}</p>}
+                {dialog.kind === "confirm" && override.show && (
+                  <OverrideField value={overrideReason} onChange={setOverrideReason} />
+                )}
                 {error && (
                   <p role="alert" className="text-sm text-destructive-ink">
                     {error}
@@ -246,8 +289,8 @@ export function ProbationAdminView() {
                   Not yet
                 </Button>
                 {dialog.kind === "confirm" ? (
-                  <Button disabled={confirm.isPending} onClick={() => confirm.mutate(dialog.person)}>
-                    Confirm probation
+                  <Button disabled={confirm.isPending || override.blocked} onClick={() => confirm.mutate(dialog.person)}>
+                    {CONFIRM_LABEL[String(override.show)]}
                   </Button>
                 ) : (
                   <Button disabled={extend.isPending || !endDate || note.trim().length < 3} onClick={() => extend.mutate(dialog.person)}>

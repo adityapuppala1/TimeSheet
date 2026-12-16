@@ -147,7 +147,8 @@ describe("getHrmsSettings", () => {
     const view = await getHrmsSettings();
     // Plan 6 D10: the retention period reads 8 (the column default) for a row that has none; plan 7 D9: the export
     // profile reads GENERIC.
-    expect(view).toEqual({ ...ALL_OFF, hrRecordRetentionYears: 8, payrollExportProfile: "GENERIC", updatedAt: null, encryptionKeysConfigured: true });
+    // Gap fix A5: the access log keep period reads 7 (the column default) for a row that has none.
+    expect(view).toEqual({ ...ALL_OFF, hrRecordRetentionYears: 8, payrollExportProfile: "GENERIC", accessLogRetentionYears: 7, updatedAt: null, encryptionKeysConfigured: true });
     // The single-row upsert on the fixed id: two first reads can never make two rows.
     expect(upsert).toHaveBeenCalledWith({ where: { id: HRMS_SETTINGS_ID }, update: {}, create: { id: HRMS_SETTINGS_ID } });
     expect(HRMS_SETTINGS_ID).toBe("global");
@@ -486,5 +487,32 @@ describe("assertHrmsModuleEnabled", () => {
       throw new Error("control plane down");
     });
     await expect(assertHrmsModuleEnabled("core")).rejects.toThrow("control plane down");
+  });
+});
+
+describe("gap fix A5: the data access log keep period", () => {
+  it("reads the stored value; anything outside 1-50 reads as the default 7", async () => {
+    row = { ...freshRow(), accessLogRetentionYears: 3 };
+    expect((await getHrmsSettings()).accessLogRetentionYears).toBe(3);
+    for (const bad of [0, 51, 2.5, "9", null]) {
+      row = { ...freshRow(), accessLogRetentionYears: bad };
+      expect((await getHrmsSettings()).accessLogRetentionYears, String(bad)).toBe(7);
+    }
+  });
+
+  it("a save may set it (1-50, a whole number from a number only) and is audited with {from, to}; a save without it keeps the stored one", async () => {
+    row = { ...freshRow(), accessLogRetentionYears: 7 };
+    const saved = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, accessLogRetentionYears: 2 });
+    expect(saved.accessLogRetentionYears).toBe(2);
+    expect(update.mock.calls[0][0].data).toMatchObject({ accessLogRetentionYears: 2 });
+    expect(auditFn.mock.calls[0][1]).toBe("hr.settings_updated");
+    // Final review fix: a workspace keep period, not about any person, so "who shortened the access log" is answerable.
+    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["accessLogRetentionYears"], switches: { accessLogRetentionYears: { from: 7, to: 2 } } });
+    update.mockClear();
+    expect((await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF })).accessLogRetentionYears).toBe(2);
+    expect(update).not.toHaveBeenCalled();
+    for (const bad of [0, 51, 1.5, "3"]) {
+      await expect(saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, accessLogRetentionYears: bad }), String(bad)).rejects.toBeInstanceOf(ZodError);
+    }
   });
 });

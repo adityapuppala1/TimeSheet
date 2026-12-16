@@ -327,6 +327,8 @@ describe("the PAYROLL_REOPEN handler", () => {
     expect(h.refuseChecker!("user-ravi", payload)).toBeNull();
     expect(h.refuseChecker!("user-ravi", { ...payload, changedTruncated: true })).toMatchObject({ code: "HR_PAYROLL_OWN_CHANGE" });
     // A month that moved on under the request is never re-opened.
-    await expect(h.apply({ tx: lockedTx, payload, checkerId: "user-ravi" } as never)).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_LOCK_CHANGED" });
+    // (Gap fix B1/D5: apply reads the held lock row first; here it has moved on to version 3.)
+    const movedTx = { ...lockedTx, payrollMonthLock: { ...lockedTx.payrollMonthLock, findUnique: async () => ({ status: "LOCKED", version: 3, snapshotId: "snap-3" }) } };
+    await expect(h.apply({ tx: movedTx, payload, checkerId: "user-ravi" } as never)).rejects.toMatchObject({ statusCode: 409, code: "PAYROLL_LOCK_CHANGED" });
   });
 });

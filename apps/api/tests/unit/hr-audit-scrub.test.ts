@@ -6,7 +6,7 @@
  *    erase removes (HR_AUDIT_FREE_TEXT_KEYS). A metadata value that is not an object literal is allowed only when listed
  *    in REVIEWED with the reason it is safe. So a new free-text key cannot reach the audit log without the erase knowing.
  * 2. The scrub itself: listed keys removed, the stub (action, entity, ids, time) kept, idempotent, pre-joiner rows
- *    reached through their ids, the subject's own IP cleared, someone else's row untouched.
+ *    reached through their ids, the subject's own IP and device (gap fix A1) cleared, someone else's row untouched.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -75,7 +75,9 @@ const SAFE_KEYS = new Set([
   "contentHash",
   "exportSha256",
   // hr.payroll_lock_enforced: the switch { from, to } as the settings audit writes it.
-  "payrollLockEnabled"
+  "payrollLockEnabled",
+  // Gap fix A2: hr.exit_viewed says whether the open showed the exit interview's answers (a boolean, never an answer).
+  "interview"
 ]);
 
 /** Keys whose value is a closed code list (an enum parsed by zod), per action. */
@@ -254,7 +256,7 @@ describe("every hr.* audit call writes ids, codes, counts, days and field names,
     // provenanceOf(actor) is `actor.ip ? { ipAddress: actor.ip } : undefined`; plan 4 D12's system checklist start writes
     // `{ actorType: "SYSTEM", actorLabel }` or ipOf(input.ip).
     const allowed =
-      /^(|provenance|provenanceOf\(actor\)|input\.system \? \{ actorType: "SYSTEM", actorLabel: input\.system\.label \} : ipOf\(input\.ip\)|ipOf\([\w.]+\)|[A-Z][A-Z0-9_]*|[\w.]+\.ip \? \{ ipAddress: [\w.]+\.ip \} : undefined|\{( ?(actorType|actorLabel|ipAddress): [^,}]+,?)+ ?\})$/;
+      /^(?:provenance|provenanceOf\(actor\)|input\.system \? \{ actorType: "SYSTEM", actorLabel: input\.system\.label \} : ipOf\(input\.ip\)|ipOf\([\w.]+\)|[A-Z][A-Z0-9_]*|[\w.]+\.ip \? \{ ipAddress: [\w.]+\.ip \} : undefined|\{( ?(actorType|actorLabel|ipAddress): [^,}]+,?)+ ?\})?$/;
     const bad = calls.filter((c) => /\b(before|after)\b/.test(c.provenance ?? "") || !allowed.test(c.provenance ?? ""));
     expect(bad.map((c) => `${c.where}: ${c.provenance}`)).toEqual([]);
   });
@@ -283,6 +285,8 @@ describe("the scrub", () => {
     // Asha was an HR approver: what she wrote about Bea is about Bea. Only her IP on it goes (review BLOCKER).
     row("a8", "hr.probation_confirmed", "User", "bea", { note: "Bea Test did well" }, { actorId: ASHA, ipAddress: "10.1.2.4" });
     row("a9", "hr.change_approved", "HrChangeRequest", "r-bea", { kind: "PROFILE_SENSITIVE", field: "pan", subjectUserId: "bea", beforeMasked: "XXXX1234", afterMasked: "XXXX5678" }, { actorId: ASHA, ipAddress: "10.1.2.4" });
+    // Gap fix A1: a row Asha wrote that carries only her device (no IP): the device is her personal data too.
+    row("a10", "hr.profile_viewed", "EmployeeProfile", "bea", { subjectUserId: "bea" }, { actorId: ASHA, ipAddress: null, userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0" });
     const { client } = hrWorldClient(world);
     return { world, client: client as any };
   }
@@ -291,15 +295,17 @@ describe("the scrub", () => {
 
   it("removes the listed keys and the subject's own IP, keeps the stub, and is idempotent", async () => {
     const { world, client } = seeded();
-    // a1, a2: text about Asha. a4, a8, a9: rows Asha wrote (only the IP). The pre-joiner row (a3) has nothing to scrub.
-    expect(await countHrAuditRowsToScrub(client, about, [ASHA])).toBe(5);
-    expect(await scrubHrAuditRowsTx(client, about, [ASHA])).toBe(5);
+    // a1, a2: text about Asha. a4, a8, a9, a10: rows Asha wrote (only the IP and the device). The pre-joiner row (a3) has
+    // nothing to scrub.
+    expect(await countHrAuditRowsToScrub(client, about, [ASHA])).toBe(6);
+    expect(await scrubHrAuditRowsTx(client, about, [ASHA])).toBe(6);
     const get = (id: string) => world.auditLog.find((r) => r.id === id)!;
     expect(get("a1")).toMatchObject({ action: "hr.probation_confirmed", entity: "User", entityId: ASHA, actorId: "hal", metadata: {} });
     expect(get("a1").createdAt).toEqual(new Date("2024-01-01T00:00:00Z"));
     expect(get("a2").metadata).toEqual({ from: "2024-01-01", to: "2024-03-01" });
     expect(get("a3").metadata).toEqual({ preJoinerId: PJ });
     expect(get("a4")).toMatchObject({ ipAddress: null, metadata: { policyId: "p1" } });
+    expect(get("a10")).toMatchObject({ ipAddress: null, userAgent: null, metadata: { subjectUserId: "bea" } });
     // Fixed text of an erase request, someone else's row, a non-hr row: untouched.
     expect(get("a6").metadata).toMatchObject({ beforeMasked: "case c1", afterMasked: "Erased under the retention policy" });
     expect(get("a5").metadata).toEqual({ note: "Someone's own note" });
@@ -336,7 +342,9 @@ describe("the scrub", () => {
     expect(hrAuditRowsAboutSubjectWhere(null, [], {})).toEqual({ id: { in: [] } });
     // The rows the person wrote are a separate set, used for their IP only: never an actor branch in the subject set.
     expect(JSON.stringify(full)).not.toContain("actorId");
-    expect(hrAuditRowsWrittenByWhere([ASHA])).toEqual({ AND: [{ action: { startsWith: "hr." } }, { actorId: { in: [ASHA] } }, { ipAddress: { not: null } }] });
+    expect(hrAuditRowsWrittenByWhere([ASHA])).toEqual({
+      AND: [{ action: { startsWith: "hr." } }, { actorId: { in: [ASHA] } }, { OR: [{ ipAddress: { not: null } }, { userAgent: { not: null } }] }]
+    });
     expect(hrAuditRowsWrittenByWhere([])).toEqual({ id: { in: [] } });
   });
 });

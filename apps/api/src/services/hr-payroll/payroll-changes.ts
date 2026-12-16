@@ -26,7 +26,7 @@ import type { HrActor } from "../hr-change/registry.js";
 import { computePayrollMonth, monthRange, type PayrollRegister, type PayrollReport, type PayrollRow } from "../payroll-export.service.js";
 import { payrollMonthLabel } from "../payroll-month-guard.service.js";
 import { HR_PAYROLL_FORBIDDEN_MESSAGE } from "./payroll-access.js";
-import { diffPayrollRows, type HrPayrollColumnChange } from "./payroll-diff.js";
+import { changedPayrollUserIds, diffPayrollRows, type HrPayrollColumnChange } from "./payroll-diff.js";
 
 /** The bound snapshot of a LOCKED month, parsed. */
 export interface LockedMonth {
@@ -90,6 +90,31 @@ async function bankChangedSince(lockedAt: Date): Promise<Set<string>> {
     select: { subjectUserId: true }
   });
   return new Set(rows.map((r) => r.subjectUserId.toLowerCase()));
+}
+
+/**
+ * Gap fix B2 (2026-12-16): whose own figures changed since the month's LAST lock (its newest snapshot), for the lock
+ * checker rule of a re-lock (the same rule as the re-open, D5): every person ADDED, REMOVED or CHANGED between that
+ * snapshot and `live` (changedPayrollUserIds), plus anyone in the month with an approved bank change decided after that
+ * lock (D6). Lower-cased ids. Null when the month was never locked (a first lock has nothing to compare with). Plain reads.
+ */
+export async function changedSinceLastLock(month: string, live: Pick<PayrollReport, "rows">): Promise<Set<string> | null> {
+  const snap = await prisma.payrollMonthSnapshot.findFirst({
+    where: { month, version: { gt: 0 } },
+    orderBy: { version: "desc" },
+    select: { report: true, lockedAt: true }
+  });
+  if (!snap) return null;
+  const previous = (JSON.parse(snap.report) as { report: PayrollReport }).report;
+  const changed = changedPayrollUserIds(previous, live);
+  const inMonth = new Set([...previous.rows, ...live.rows].map((r) => r.userId.toLowerCase()));
+  for (const id of await bankChangedSince(snap.lockedAt)) if (inMonth.has(id)) changed.add(id);
+  return changed;
+}
+
+/** Whether the month has a locked version behind it (B2: only then is there a "since the last lock"). */
+export async function hasPreviousLock(month: string): Promise<boolean> {
+  return (await prisma.payrollMonthSnapshot.count({ where: { month, version: { gt: 0 } } })) > 0;
 }
 
 /** The locked month against a live computation built the same way, every change, untruncated. */

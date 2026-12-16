@@ -127,6 +127,7 @@ afterAll(async () => {
   if (tenant) {
     const documentIds = await policyDocumentIds();
     await tenant.hrPolicyAcknowledgement.deleteMany({ where: { policyId: { in: policyIds } } });
+    await tenant.hrPolicyVersionOpen.deleteMany({ where: { policyId: { in: policyIds } } });
     await tenant.hrCompanyPolicyVersion.deleteMany({ where: { policyId: { in: policyIds } } });
     await tenant.hrCompanyPolicy.deleteMany({ where: { id: { in: policyIds } } });
     await tenant.hrDocument.deleteMany({ where: { id: { in: documentIds } } });
@@ -249,6 +250,8 @@ describe("accepting on real MySQL (Task 5)", () => {
   it("an accept racing an uncommitted acceptance of the same version (a double click) answers ACKNOWLEDGED, with one row and no second audit row", async () => {
     const policyId = await newPolicy("Test double click policy");
     const v1 = (await run(() => svc.publishHrPolicyVersion(hrAdmin(), policyId, upload("click-v1")))).currentVersion!.id;
+    // Gap fix D3: the person has opened the file (a new acceptance needs it).
+    await run(() => svc.downloadHrPolicyVersion(employee(), policyId, v1));
 
     // The first click's insert, not yet committed (and it writes no audit row of its own).
     const holder = holdTransaction(async (tx) => {
@@ -267,6 +270,25 @@ describe("accepting on real MySQL (Task 5)", () => {
     expect(await tenant.hrPolicyAcknowledgement.count({ where: { versionId: v1, userId: ids.employee } })).toBe(1);
     expect(await tenant.auditLog.count({ where: { action: "hr.policy_acknowledged", entityId: policyId } })).toBe(0);
     expect(JSON.stringify(await second)).not.toContain("127.0.0.1");
+  });
+
+  it("gap fix D3: accepting needs the file served first; two downloads at once record one open; then the accept is stored", async () => {
+    const policyId = await newPolicy("Test opened policy");
+    const v1 = (await run(() => svc.publishHrPolicyVersion(hrAdmin(), policyId, upload("open-v1")))).currentVersion!.id;
+    await expect(run(() => acks.acknowledgeHrPolicy(employee(), policyId, { versionId: v1 }))).rejects.toMatchObject({ statusCode: 409, code: "POLICY_NOT_OPENED" });
+    expect(await tenant.hrPolicyAcknowledgement.count({ where: { policyId } })).toBe(0);
+    // Two tabs open it at the same moment: the unique key keeps one row, and the loser's download is still served (its P2002 is a
+    // success inside its transaction, and its hr.policy_viewed row commits).
+    const [a, b] = await Promise.all([
+      run(() => svc.downloadHrPolicyVersion(employee(), policyId, v1)),
+      run(() => svc.downloadHrPolicyVersion(employee(), policyId, v1))
+    ]);
+    expect(a.bytes.equals(pdf("open-v1")) && b.bytes.equals(pdf("open-v1"))).toBe(true);
+    expect(await tenant.hrPolicyVersionOpen.count({ where: { versionId: v1, userId: ids.employee } })).toBe(1);
+    expect(await tenant.auditLog.count({ where: { action: "hr.policy_viewed", entityId: policyId, actorId: ids.employee } })).toBe(2);
+    const mine = (await run(() => acks.listMyHrPolicies(employee()))).policies.find((p) => p.policyId === policyId)!;
+    expect(mine).toMatchObject({ status: "PENDING", opened: true });
+    expect(await run(() => acks.acknowledgeHrPolicy(employee(), policyId, { versionId: v1 }))).toMatchObject({ status: "ACKNOWLEDGED", opened: true });
   });
 
   it("two first publishes of the privacy notice at once leave one notice row with versions 1 and 2", async () => {

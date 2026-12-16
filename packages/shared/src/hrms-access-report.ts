@@ -19,11 +19,13 @@ import { hrStrictObject } from "./hrms-documents.js";
 // Categories, limits and copy.
 // ---------------------------------------------------------------------------------------------
 
-export const HR_ACCESS_LOG_CATEGORIES = ["REVEAL", "DOCUMENT", "EXPORT", "PAYROLL", "LOG"] as const;
+export const HR_ACCESS_LOG_CATEGORIES = ["REVEAL", "VIEW", "DOCUMENT", "EXPORT", "PAYROLL", "LOG"] as const;
 export type HrAccessLogCategory = (typeof HR_ACCESS_LOG_CATEGORIES)[number];
 /** D10: the Kind filter's options (after "All kinds"). */
 export const HR_ACCESS_LOG_CATEGORY_LABELS: Record<HrAccessLogCategory, string> = {
   REVEAL: "Revealed fields",
+  /** Gap fix A2: opening a person's HR page, a candidate's details or an exit record (one row per viewer, record and hour). */
+  VIEW: "Opened records",
   DOCUMENT: "Opened documents",
   EXPORT: "Downloads and exports",
   PAYROLL: "Payroll files",
@@ -42,7 +44,7 @@ export const HR_ACCESS_LOG_DEFAULT_DAYS = 30;
 export const HR_ACCESS_LOG_MAX_RANGE_DAYS = 366;
 /** D6: the CSV's row cap. */
 export const HR_ACCESS_LOG_EXPORT_MAX_ROWS = 10_000;
-/** D6: CSV downloads one person may make per hour, per workspace (per API replica, D13). */
+/** D6: CSV downloads one person may make per hour, per workspace (shared by every API replica since gap fix A3). */
 export const HR_ACCESS_LOG_EXPORTS_PER_HOUR = 10;
 
 export const HR_ACCESS_LOG_RANGE_MESSAGE = "Choose dates no more than a year apart, with the start date first.";
@@ -50,6 +52,22 @@ export const HR_ACCESS_LOG_CURSOR_MESSAGE = "This page link has expired. Start a
 export const HR_ACCESS_LOG_TOO_MANY_MESSAGE = "More than 10,000 rows match. Narrow the dates or the filters.";
 export const HR_ACCESS_LOG_EXPORT_LIMIT_MESSAGE = "Too many downloads of the data access log. Try again in an hour.";
 export const HR_ACCESS_LOG_FILTER_MESSAGE = "Choose the filters again.";
+/** Gap fix A4: the page's note. Rows about the caller's own data are hidden from the caller (never from other admins). */
+export const HR_ACCESS_LOG_OWN_ROWS_NOTE = "Rows about your own personal data are hidden from you. Other HR admins, if there are any, can see them.";
+
+/** Gap fix A2: one "opened" row per viewer, record and hour, so the log does not flood. */
+export const HR_ACCESS_LOG_VIEW_DEDUPE_MS = 60 * 60_000;
+
+/** Gap fix A5: HrmsSettings.accessLogRetentionYears, the years a data access log row is kept (1-50, default 7). */
+export const HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS = 7;
+export const HR_ACCESS_LOG_RETENTION_MIN_YEARS = 1;
+export const HR_ACCESS_LOG_RETENTION_MAX_YEARS = 50;
+export const HR_ACCESS_LOG_RETENTION_MESSAGE = "Keep data access log rows for 1 to 50 years.";
+export const hrAccessLogRetentionYearsSchema = z
+  .number(HR_ACCESS_LOG_RETENTION_MESSAGE)
+  .int(HR_ACCESS_LOG_RETENTION_MESSAGE)
+  .min(HR_ACCESS_LOG_RETENTION_MIN_YEARS, HR_ACCESS_LOG_RETENTION_MESSAGE)
+  .max(HR_ACCESS_LOG_RETENTION_MAX_YEARS, HR_ACCESS_LOG_RETENTION_MESSAGE);
 
 // ---------------------------------------------------------------------------------------------
 // The query (D4). Strict; no z.coerce; a blank value reads as absent (a cleared filter).
@@ -128,6 +146,9 @@ export interface HrAccessLogRow {
   ownData: boolean;
   /** The recorded IP address, or null ("Not recorded"). */
   ip: string | null;
+  /** Gap fix A1: the browser and system decoded on the server from the recorded user agent ("Chrome on Windows 10/11",
+   *  "Unknown device"), or null when none was recorded ("Not recorded"). Never the raw user agent. */
+  device: string | null;
 }
 
 export interface HrAccessLogPage {

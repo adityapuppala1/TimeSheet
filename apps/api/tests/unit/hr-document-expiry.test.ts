@@ -31,13 +31,23 @@ vi.mock("../../src/services/hrms-settings.service.js", () => {
 
 vi.mock("../../src/services/mail.service.js", () => ({ sendMail: vi.fn(async () => ({ ok: true, status: "SENT" })) }));
 
-const sent = vi.hoisted(() => ({ notices: [] as Array<Record<string, any>>, failFor: null as string | null }));
+const sent = vi.hoisted(() => ({
+  notices: [] as Array<Record<string, any>>,
+  failFor: null as string | null,
+  /** Gap fix D2 follow-up: the bell row is written, then the dispatch fails (a later step threw). */
+  bellThenFailFor: null as string | null,
+  onBell: null as ((n: Record<string, any>) => void) | null
+}));
 vi.mock("../../src/services/notify.service.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/notify.service.js")>();
   return {
     ...real,
     dispatchNotification: vi.fn(async (n: Record<string, any>) => {
       if (sent.failFor === n.userId) throw Object.assign(new Error(`smtp down for ${n.userId}@example.test`), { code: "ECONNREFUSED" });
+      if (sent.bellThenFailFor === n.userId) {
+        sent.onBell?.(n);
+        throw Object.assign(new Error("settings read failed"), { code: "ETIMEDOUT" });
+      }
       sent.notices.push(n);
     })
   };
@@ -119,6 +129,7 @@ function addDoc(days: number | null, over: Record<string, unknown> = {}) {
     rejectReason: null,
     expiresOn: days === null ? null : at(plus(days)),
     expiryRemindedDays: null,
+    expiryReminderAttempts: 0,
     uploadedById: "asha",
     decidedById: null,
     decidedAt: null,
@@ -150,6 +161,8 @@ beforeEach(() => {
   gate.docsOn = true;
   sent.notices = [];
   sent.failFor = null;
+  sent.bellThenFailFor = null;
+  sent.onBell = null;
   world = emptyHrWorld();
   seedHrRoles(world);
   // A role with hr:view and hr:manage but not hr:documents:sensitive.
@@ -341,6 +354,108 @@ describe("runHrDocumentExpiryReminders", () => {
     const all = logged.join("\n");
     expect(all).toContain("ECONNREFUSED");
     for (const leak of ["asha@example.test", "smtp down", "Asha Test", ...TYPE_NAMES]) expect(all).not.toContain(leak);
+  });
+});
+
+describe("the sweep is paged, not capped (gap fix D4)", () => {
+  it("claims every due document past the first page of 1000 in one run, each once, with one notice per person", async () => {
+    // 1001 due documents on one day for Asha (same expiry, so the keyset's id tie-break carries the page boundary), plus Ben's.
+    for (let i = 0; i < 1001; i++) addDoc(20, { typeId: [T_PASSPORT, T_VISA][i % 2], fileName: `bulk-${i}.pdf` });
+    // Same person and type with the same date: neither supersedes the other (equal dates leave both).
+    const bens = addDoc(25, { userId: "ben", uploadedById: "ben" });
+    const res = await sweep();
+    expect(res.claimed).toBe(1002);
+    expect(res.personNotices).toBe(2);
+    expect(world.hrDocument.every((d) => d.expiryRemindedDays === 30)).toBe(true);
+    expect(doc(bens).expiryRemindedDays).toBe(30);
+    expect(to("asha")).toHaveLength(1);
+    expect((await sweep()).claimed).toBe(0);
+  });
+});
+
+describe("a failed person notice gives its claim back, a bounded number of times (gap fix D2)", () => {
+  it("the claim is released and retried on the next run; the retry tells the person once and HR is not told twice", async () => {
+    const id = addDoc(10);
+    sent.failFor = "asha";
+    expect(await sweep()).toEqual({ claimed: 1, personNotices: 0, hrNotices: 3 });
+    // Released for the next run: the stage is due again, one failed attempt recorded.
+    expect([doc(id).expiryRemindedDays, doc(id).expiryReminderAttempts]).toEqual([null, 1]);
+    expect(logged.join("\n")).toContain("will be retried");
+    sent.failFor = null;
+    sent.notices = [];
+    // The retry: the person is told once; HR, already told on the first run, is not told again.
+    expect(await sweep(new Date(NOW.getTime() + dayMs))).toEqual({ claimed: 1, personNotices: 1, hrNotices: 0 });
+    expect([doc(id).expiryRemindedDays, doc(id).expiryReminderAttempts]).toEqual([30, 0]);
+    expect(to("asha")).toHaveLength(1);
+    // A success is never sent again.
+    expect(await sweep(new Date(NOW.getTime() + 2 * dayMs))).toEqual({ claimed: 0, personNotices: 0, hrNotices: 0 });
+  });
+
+  it("after HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS failed sends the stage is given up (kept claimed), and the next stage starts afresh", async () => {
+    expect(expiry.HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS).toBe(3);
+    // 20 days left: every run below stays in the 30-day stage.
+    const id = addDoc(20);
+    sent.failFor = "asha";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      expect((await sweep(new Date(NOW.getTime() + (attempt - 1) * dayMs))).claimed).toBe(1);
+    }
+    // The third failure keeps the claim (no endless retries) and clears the counter for the next stage.
+    expect([doc(id).expiryRemindedDays, doc(id).expiryReminderAttempts]).toEqual([30, 0]);
+    expect(logged.join("\n")).toContain("given up");
+    expect((await sweep(new Date(NOW.getTime() + 3 * dayMs))).claimed).toBe(0);
+    expect(to("asha")).toEqual([]);
+    // The 7-day stage (5 days left now) is claimed afresh and, sent, is never repeated.
+    sent.failFor = null;
+    doc(id).expiresOn = at(plus(5));
+    expect(await sweep()).toEqual({ claimed: 1, personNotices: 1, hrNotices: 3 });
+    expect([doc(id).expiryRemindedDays, doc(id).expiryReminderAttempts]).toEqual([7, 0]);
+  });
+
+  it("a failure after the bell row was written: the retry does not add a second bell row, and the claim is settled", async () => {
+    const id = addDoc(10);
+    let bellAt = NOW;
+    sent.onBell = (n) => world.notification.push({ id: `bell-${world.notification.length}`, userId: n.userId, title: n.title, body: n.body, category: n.category, link: n.link, readAt: null, createdAt: bellAt });
+    sent.bellThenFailFor = "asha";
+    expect((await sweep()).personNotices).toBe(0);
+    expect([doc(id).expiryRemindedDays, doc(id).expiryReminderAttempts]).toEqual([null, 1]);
+    expect(world.notification.filter((b) => b.userId === "asha")).toHaveLength(1);
+    // The retry finds the bell row this reminder already left and does not dispatch again.
+    sent.bellThenFailFor = null;
+    bellAt = new Date(NOW.getTime() + dayMs);
+    expect(await sweep(new Date(NOW.getTime() + dayMs))).toEqual({ claimed: 1, personNotices: 0, hrNotices: 0 });
+    expect(to("asha")).toEqual([]);
+    expect(world.notification.filter((b) => b.userId === "asha")).toHaveLength(1);
+    expect([doc(id).expiryRemindedDays, doc(id).expiryReminderAttempts]).toEqual([30, 0]);
+    // An older reminder's bell row (before this claim's first attempt) does not count: the person is told.
+    world.hrDocument.splice(world.hrDocument.indexOf(doc(id)), 1);
+    const later = addDoc(25, { typeId: T_VISA });
+    Object.assign(doc(later), { expiryRemindedDays: null, expiryReminderAttempts: 1 });
+    expect((await sweep(new Date(NOW.getTime() + 9 * dayMs))).personNotices).toBe(1);
+    expect(to("asha")).toHaveLength(1);
+  });
+
+  it("only the failed person's documents are released; a release never overwrites a claim another sweep made meanwhile", async () => {
+    const mine = addDoc(10);
+    const bens = addDoc(10, { userId: "ben", uploadedById: "ben" });
+    sent.failFor = "asha";
+    await sweep();
+    expect([doc(mine).expiryRemindedDays, doc(bens).expiryRemindedDays]).toEqual([null, 30]);
+    // A release is conditional on the claim it gives back: a row another run re-claimed (stage 7) is left alone.
+    sent.failFor = "asha";
+    const other = addDoc(4, { typeId: T_VISA });
+    const original = client.hrDocument.updateMany;
+    client.hrDocument.updateMany = async (args: Record<string, any>) => {
+      const result = await original(args);
+      // Right after this run claims `other`, another sweep re-claims it at a different stage and attempt count.
+      if (args.data?.expiryRemindedDays === 7 && JSON.stringify(args.where).includes(other)) Object.assign(doc(other), { expiryReminderAttempts: 2 });
+      return result;
+    };
+    await sweep();
+    client.hrDocument.updateMany = original;
+    expect([doc(other).expiryRemindedDays, doc(other).expiryReminderAttempts]).toEqual([7, 2]);
+    // Every log line names no person, type or address.
+    const all = logged.join("\n");
+    for (const leak of ["asha", "Asha Test", "smtp down", ...TYPE_NAMES]) expect(all).not.toContain(leak);
   });
 });
 

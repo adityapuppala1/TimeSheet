@@ -46,7 +46,8 @@ describe("HR_SUBJECT_INVENTORY", () => {
     // The non-subject list names only real models, each holding no person's data.
     for (const model of HR_INVENTORY_NON_SUBJECT_MODELS) expect(HR_MODELS).toContain(model);
     expect([...HR_INVENTORY_NON_SUBJECT_MODELS].sort()).toEqual(
-      ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrDocumentType", "HrmsSettings"].sort()
+      // Gap fix D1 (Lane D): the storage meter's lock row and the in-flight reservations. Gap fix A3 (Lane A): the rate-limit counters.
+      ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrDocumentType", "HrmsSettings", "HrStorageMeter", "HrStorageReservation", "HrRateLimitCounter"].sort()
     );
     // One entry per column.
     const keys = HR_SUBJECT_INVENTORY.map((c) => `${c.model}.${c.column}`);

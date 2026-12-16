@@ -5,10 +5,12 @@
  * behaviour (which rows come back) rather than the shape of a where. Invented data only.
  *
  * Supported: AND / OR / NOT (object or array), a scalar equal, { in, notIn, startsWith, not, equals, lt, lte, gt, gte } on
- * strings, numbers and Dates, and `metadata: { path: "$.key", equals }`. Anything else throws, so a test never passes on a
- * clause the fake silently ignored.
+ * strings, numbers and Dates, and `metadata: { path: "$.key", equals }` (with `equals: Prisma.DbNull` read as
+ * `JSON_EXTRACT(...) IS NULL`: TRUE exactly when the row lacks the path, as pinned on real MySQL by the integration tier).
+ * Anything else throws, so a test never passes on a clause the fake silently ignored.
  */
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 
 export interface FakeAuditRow {
   id: string;
@@ -20,6 +22,8 @@ export interface FakeAuditRow {
   entityId: string | null;
   metadata: Record<string, unknown> | null;
   ipAddress: string | null;
+  /** Gap fix A1. */
+  userAgent: string | null;
   createdAt: Date;
 }
 
@@ -73,7 +77,9 @@ export function evaluateWhere(row: Record<string, unknown>, where: Where | undef
         const { path, equals, ...rest } = cond as { path: string; equals: unknown };
         if (Object.keys(rest).length > 0 || typeof path !== "string") throw new Error("access-log-world: unsupported metadata filter");
         const meta = row.metadata as Record<string, unknown> | null;
-        return scalar(meta?.[path.replace(/^\$\./, "")], { equals });
+        const value = meta?.[path.replace(/^\$\./, "")];
+        if (equals === Prisma.DbNull) return value === undefined;
+        return scalar(value, { equals });
       }
       return scalar(row[key], cond);
     })
@@ -110,6 +116,8 @@ export function accessLogWorld() {
     documentTypes: [] as FakeDocumentType[],
     exits: [] as Array<{ id: string; userId: string }>,
     retentionCases: [] as Array<{ id: string; subjectUserId: string | null }>,
+    /** Gap fix A5: the HrmsSettings row (null: never saved). */
+    settings: null as null | { accessLogRetentionYears: unknown },
     /** Every where the service handed to auditLog.findMany / count, newest last. */
     reads: [] as Where[]
   };
@@ -141,10 +149,17 @@ export function accessLogWorld() {
           entityId: args.data.entityId ?? null,
           metadata: (args.data.metadata as Record<string, unknown> | undefined) ?? null,
           ipAddress: args.data.ipAddress ?? null,
+          userAgent: args.data.userAgent ?? null,
           createdAt: new Date()
         };
         state.audit.push(row);
         return row;
+      },
+      deleteMany: async (args: { where?: Where }) => {
+        state.reads.push(args.where ?? {});
+        const doomed = new Set(filterBy(state.audit, args.where).map((r) => r.id));
+        state.audit = state.audit.filter((r) => !doomed.has(r.id));
+        return { count: doomed.size };
       }
     },
     user: { findMany: async (args: { where?: Where }) => (idsIn(args.where) ? filterBy(state.users, args.where) : []) },
@@ -152,7 +167,8 @@ export function accessLogWorld() {
     hrDocument: { findMany: async (args: { where?: Where }) => filterBy(state.documents, args.where) },
     hrDocumentType: { findMany: async (args: { where?: Where }) => filterBy(state.documentTypes, args.where) },
     hrExit: { findMany: async (args: { where?: Where }) => filterBy(state.exits, args.where) },
-    hrRetentionCase: { findMany: async (args: { where?: Where }) => filterBy(state.retentionCases, args.where) }
+    hrRetentionCase: { findMany: async (args: { where?: Where }) => filterBy(state.retentionCases, args.where) },
+    hrmsSettings: { findUnique: async () => (state.settings ? { ...state.settings } : null) }
   };
 
   let clock = Date.parse("2026-12-10T10:00:00.000Z");
@@ -169,6 +185,7 @@ export function accessLogWorld() {
       entityId: row.entityId ?? null,
       metadata: row.metadata === undefined ? null : row.metadata,
       ipAddress: row.ipAddress === undefined ? "203.0.113.7" : row.ipAddress,
+      userAgent: row.userAgent === undefined ? null : row.userAgent,
       createdAt: row.createdAt ?? new Date(clock)
     };
     state.audit.push(full);
@@ -183,6 +200,7 @@ export function accessLogWorld() {
     state.documentTypes = [];
     state.exits = [];
     state.retentionCases = [];
+    state.settings = null;
     state.reads = [];
     clock = Date.parse("2026-12-10T10:00:00.000Z");
   }

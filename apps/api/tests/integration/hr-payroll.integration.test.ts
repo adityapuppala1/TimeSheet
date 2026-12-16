@@ -12,7 +12,10 @@
  *   - the checklist worker in two processes (two Prisma clients) starts ONE run for the month;
  *   - with the module off, the single-person lock and unlock behave exactly as before (attendance.payroll_* audit rows, the
  *     unlock bumps the version, the next lock is version 2, two locks at once give one);
- *   - Ask AI's audit exclusion (plan 7 D16) as real SQL: none of the payroll rows these tests wrote reach the chat.
+ *   - Ask AI's audit exclusion (plan 7 D16) as real SQL: none of the payroll rows these tests wrote reach the chat;
+ *   - gap fix B2 (2026-12-16): on a re-lock, a bank change approved for the checker while the lock settles (not in the
+ *     rows, so the review hash holds) is caught inside the claim window: 403 HR_PAYROLL_LOCK_OWN_CHANGE, the claim put
+ *     back, the request kept (never stale), and another checker locks it.
  *
  * Mocked: the control plane (People (HR) core and payroll on, switchable off for the module-off test; the planning
  * capabilities), every notice and mail (the dev box sends REAL email). GlobalAttendanceSettings is the test database's own row
@@ -83,7 +86,7 @@ const { askAiAuditExclusion } = await import("../../src/utils/hr-audit-visibilit
 const ORG = randomUUID();
 const RUN = Date.now().toString(36);
 /** One past month per test (all long over in every timezone). */
-const MONTHS = { sends: "2024-01", approvals: "2024-02", settle: "2024-03", reopen: "2024-04", legacy: "2024-05" } as const;
+const MONTHS = { sends: "2024-01", approvals: "2024-02", settle: "2024-03", reopen: "2024-04", legacy: "2024-05", relock: "2024-06" } as const;
 
 let tenant: PrismaClient;
 let tenant2: PrismaClient;
@@ -308,6 +311,54 @@ describe("re-open through PAYROLL_REOPEN (Review Focus 2 and 3, D5)", () => {
     expect(await tenant.auditLog.count({ where: { action: "hr.change_approved", entityId: request.id } })).toBe(1);
     // History is kept: version 1's snapshot is still there; the next lock will be version 2.
     expect((await snapshotsOf(month)).map((s) => s.version)).toEqual([1]);
+  });
+});
+
+describe("gap fix B2: the re-lock checker's own figures (2026-12-16)", () => {
+  it("a bank change approved for the checker during the settle refuses inside the claim window; another checker locks", async () => {
+    const month = MONTHS.relock;
+    const firstHash = await sendForLock(month);
+    await run(() => flow.approvePayrollLock(hrAdmin(), month, { reviewHash: firstHash }));
+    const reopen = await run(() => requestPayrollReopen(hr(), month, { version: 1, reason: "A late correction for the month" }));
+    const payloadHash = (await tenant.hrChangeRequest.findUniqueOrThrow({ where: { id: reopen.id }, select: { payloadHash: true } })).payloadHash;
+    await run(() => engine.approveHrChangeRequest(hrAdmin2(), reopen.id, { payloadHash }));
+    expect(await lockRow(month)).toMatchObject({ status: "UNLOCKED", version: 2 });
+
+    const reviewHash = await sendForLock(month);
+    const bankId = randomUUID();
+    try {
+      const approving = settled(run(() => flow.approvePayrollLock(hrAdmin(), month, { reviewHash })));
+      await until(async () => (await lockRow(month))?.status === "LOCKED", "the approval's claim");
+      // An approved bank change for the approving checker commits now (field and day only; never a value here).
+      await tenant.hrChangeRequest.create({
+        data: {
+          id: bankId,
+          kind: "PROFILE_SENSITIVE",
+          subjectUserId: ids.hrAdmin,
+          field: "bank",
+          fieldLabel: "Bank details",
+          payloadEnc: "integration-not-a-payload",
+          payloadHash: "0".repeat(64),
+          reason: "Integration test",
+          makerId: ids.hr,
+          checkerId: ids.hrAdmin2,
+          status: "APPROVED",
+          decidedAt: new Date(),
+          expiresAt: new Date(Date.now() + 86_400_000)
+        }
+      });
+      const refused = await approving;
+      expect(refused.ok, JSON.stringify(refused)).toBe(false);
+      if (!refused.ok) expect(refused.error).toMatchObject({ statusCode: 403, code: "HR_PAYROLL_LOCK_OWN_CHANGE" });
+      expect(await lockRow(month)).toMatchObject({ status: "UNLOCKED", version: 2, lockRequestedById: ids.hr, lockReviewHash: reviewHash, lockReviewStaleAt: null });
+      expect((await snapshotsOf(month)).map((s) => s.version)).toEqual([1]);
+
+      await run(() => flow.approvePayrollLock(hrAdmin2(), month, { reviewHash }));
+      expect((await snapshotsOf(month)).map((s) => s.version)).toEqual([1, 2]);
+      expect(await lockRow(month)).toMatchObject({ status: "LOCKED", version: 2, lockedById: ids.hrAdmin2 });
+    } finally {
+      await tenant.hrChangeRequest.deleteMany({ where: { id: bankId } });
+    }
   });
 });
 

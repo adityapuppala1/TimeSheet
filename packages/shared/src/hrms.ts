@@ -48,6 +48,9 @@ export interface HrmsSettingsView {
   hrRecordRetentionYears: number;
   /** Plan 7 D9: the provider profile the payroll export dialog pre-selects (default GENERIC). */
   payrollExportProfile: HrPayrollProfile;
+  /** Gap fix A5: years a data access log row is kept before the nightly worker deletes it (1-50, default 7). Only the
+   *  access log's own actions are deleted, never any other audit row. */
+  accessLogRetentionYears: number;
   /** ISO time of the last save; null while the settings have never been saved. */
   updatedAt: string | null;
   /** Server-derived: is the HR_DATA_KEYS ring configured? Never part of a save. Core cannot be switched on without it. */
@@ -56,9 +59,14 @@ export interface HrmsSettingsView {
 
 /** A save. `hrRecordRetentionYears` (plan 6) and `payrollExportProfile` (plan 7) are optional: a client that does not
  *  send one keeps the stored value. */
-export type HrmsSettingsInput = Omit<HrmsSettingsView, "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile"> & {
+export type HrmsSettingsInput = Omit<
+  HrmsSettingsView,
+  "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile" | "accessLogRetentionYears"
+> & {
   hrRecordRetentionYears?: number;
   payrollExportProfile?: HrPayrollProfile;
+  /** Gap fix A5: optional like the two above. */
+  accessLogRetentionYears?: number;
 };
 
 export const HRMS_DEFAULT_CHECKPOINTS = [30, 60, 90] as const;

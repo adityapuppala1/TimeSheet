@@ -29,6 +29,7 @@ const row = (n: number, over: Partial<HrAccessLogRow> = {}): HrAccessLogRow => (
   sensitive: false,
   ownData: false,
   ip: "203.0.113.7",
+  device: "Chrome on Windows",
   ...over
 });
 const page = (rows: HrAccessLogRow[], nextCursor: string | null = null): HrAccessLogPage => ({ rows, nextCursor, from: "2026-12-01", to: "2026-12-30" });
@@ -118,7 +119,7 @@ describe("data access log page", () => {
     get.mockResolvedValue({ data: page([row(1)]) });
     await mount();
     const kind = document.querySelector("select") as HTMLSelectElement;
-    expect([...kind.options].map((o) => o.textContent)).toEqual(["All kinds", "Revealed fields", "Opened documents", "Downloads and exports", "Payroll files", "This log"]);
+    expect([...kind.options].map((o) => o.textContent)).toEqual(["All kinds", "Revealed fields", "Opened records", "Opened documents", "Downloads and exports", "Payroll files", "This log"]);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(kind, "PAYROLL");
       kind.dispatchEvent(new Event("change", { bubbles: true }));
@@ -209,5 +210,37 @@ describe("helpers and wiring", () => {
     const line = app.slice(at, app.indexOf("\n", at));
     expect(line).toContain("permissions.HR_CONFIG");
     expect(line).toContain("permissions.HR_VIEW");
+  });
+});
+
+describe("gap fix A3: allowance store unavailable", () => {
+  it("shows one plain sentence in every HR download and reveal message", async () => {
+    const { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE } = await import("../../src/lib/hr-rate-limit");
+    const { payrollServerMessage } = await import("../../src/lib/hr-payroll");
+    const { offboardingServerMessage } = await import("../../src/lib/hr-offboarding");
+    const { downloadErrorMessage, documentErrorMessage } = await import("../../src/lib/hr-documents");
+    const { policyErrorMessage } = await import("../../src/lib/hr-policies");
+    const err = { response: { status: 503, data: { code: "HR_RATE_LIMIT_UNAVAILABLE", message: "x" } } };
+    for (const m of [accessLogError(err, "f"), payrollServerMessage(err), offboardingServerMessage(err), downloadErrorMessage(err), documentErrorMessage(err, "f"), policyErrorMessage(err, "f")]) {
+      expect(m).toBe(HR_RATE_LIMIT_UNAVAILABLE_MESSAGE);
+    }
+    expect(HR_RATE_LIMIT_UNAVAILABLE_MESSAGE).toBe("We couldn't check your allowance just now. Try again in a moment.");
+  });
+});
+
+describe("gap fixes A1/A2/A4: device, opened records, own-rows note", () => {
+  it("shows Device in the table and the card, 'Not recorded' for null, plain 'Opened' labels, and the own-rows note", async () => {
+    get.mockResolvedValue({ data: page([row(1), row(2, { device: null, category: "VIEW", label: "Opened a person's HR profile", detail: null })]) });
+    await mount();
+    const heads = [...document.querySelectorAll("th")].map((t) => t.textContent);
+    expect(heads).toContain("Device");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Chrome on Windows");
+    expect(text).toContain("Device: Chrome on Windows");
+    expect(text).toContain("Device: Not recorded");
+    expect(text).toContain("Opened a person's HR profile");
+    expect(text).toContain("Rows about your own personal data are hidden from you. Other HR admins, if there are any, can see them.");
+    expect(text).toContain("opened person, candidate and exit records");
+    expect(text).not.toContain("does not show ordinary page views");
   });
 });

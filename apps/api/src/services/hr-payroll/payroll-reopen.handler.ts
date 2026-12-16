@@ -27,6 +27,15 @@
  * a lock approval: re-open needs LOCKED, a lock needs UNLOCKED.
  *
  * afterApproved: the D17 notices (payroll-notices.ts): the maker and the payroll team, never the checker.
+ *
+ * GAP FIX B1 (2026-12-16): when refuseChecker turns away every hr:approve + hr:payroll holder (each one's own figures
+ * changed), the engine no longer counts them against the S2 fallback: a super admin who is not the maker and is not
+ * refused here (their own figures unchanged; on the allow list when truncated) approves through the fallback, stored
+ * and audited viaFallback: true. With the fallback off, the request is refused up front (409 HR_NO_ELIGIBLE_CHECKER);
+ * People > Payroll shows who can still approve a waiting re-open (approvers, hrChangeDeciderSummary).
+ * The frozen list is no longer the last word: apply (inside the engine's transaction, after the claim and with
+ * PayrollMonthLock held) recomputes the FULL changes list and refuses a checker whose own figures changed since the
+ * lock, even after the request was made (403 HR_PAYROLL_OWN_CHANGE; the transaction rolls back, the request stays).
  */
 import { z } from "zod";
 import { HR_PAYROLL_CHANGES_MAX, HR_PAYROLL_MONTH_PATTERN, hrPayrollReopenRequestSchema, permissions, type HrChangeRequestView } from "@timesheet/shared";
@@ -95,9 +104,26 @@ async function lockedVersion(tx: Prisma.TransactionClient, payload: PayrollReope
 
 const REOPEN_UNLOCK_REASON = "Re-opened through an approved HR request.";
 
-/** apply: PayrollMonthLock FOR UPDATE (after the engine's User and request locks), then the conditional unlock. */
+/**
+ * Gap fix B1/D5 (2026-12-16): the approving checker's own figures, judged NOW against the FULL changes list (never the
+ * list frozen in the payload, never truncated): someone whose own row (or bank details) changed after the request was
+ * made is refused too, regular or fallback. Plain reads of the immutable snapshot and the live month (D15: no locks of
+ * their own); the PayrollMonthLock row is already held FOR UPDATE, so the lock cannot move under it.
+ */
+async function assertCheckerUnchangedNow(payload: PayrollReopenPayload, checkerId: string): Promise<void> {
+  const { locked, entries } = await computePayrollChanges(payload.month);
+  if (locked.version !== payload.version) throw lockChanged();
+  if (entries.some((e) => sameUserId(e.userId, checkerId))) throw new AppError(403, PAYROLL_OWN_CHANGE.message, { code: PAYROLL_OWN_CHANGE.code });
+}
+
+/** apply: PayrollMonthLock FOR UPDATE (after the engine's User and request locks), the checker's own figures judged now,
+ *  then the conditional unlock. */
 async function reopenMonth(tx: Prisma.TransactionClient, payload: PayrollReopenPayload, checkerId: string): Promise<void> {
   await tx.$queryRaw`SELECT id FROM \`PayrollMonthLock\` WHERE month = ${payload.month} FOR UPDATE`;
+  // The month as held now: still LOCKED (snapshot bound) at the requested version, or nothing to judge.
+  const held = await tx.payrollMonthLock.findUnique({ where: { month: payload.month }, select: { status: true, version: true, snapshotId: true } });
+  if (held?.status !== "LOCKED" || !held.snapshotId || held.version !== payload.version) throw lockChanged();
+  await assertCheckerUnchangedNow(payload, checkerId);
   const { count } = await tx.payrollMonthLock.updateMany({
     where: { month: payload.month, status: "LOCKED", version: payload.version, snapshotId: { not: null } },
     data: { status: "UNLOCKED", version: payload.version + 1, unlockedById: checkerId, unlockedAt: new Date(), unlockReason: REOPEN_UNLOCK_REASON }

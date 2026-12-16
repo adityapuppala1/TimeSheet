@@ -51,10 +51,12 @@
  *   - D15: the id is generated, then the file is written, then the row is inserted. If the transaction
  *     fails the file is removed (best effort, logged by id and error code); a file that survives is
  *     unreadable by construction (its data key was never stored).
- *   - 3b D12/D13: the quota and the self-upload cap (document-quota.ts#assertHrStorageRoom) are checked before the
- *     file is written and again under the subject's lock, as a plain read. Accepted residual: uploads for DIFFERENT
- *     people lock different User rows, so concurrent ones may overshoot the quota by their combined size (each at
- *     most 10 MB, rate-limited); a workspace-wide lock would serialise every HR upload for a plan limit.
+ *   - 3b D12/D13 + gap fix D1: the quota and the self-upload cap are RESERVED before the file is written
+ *     (document-quota.ts#reserveHrStorage, under the storage meter's row lock in its own short transaction), so two
+ *     uploads for different people can no longer both take the last of the quota. The storing transaction re-checks
+ *     the stored bytes under the subject's lock (a plain read) and deletes the reservation in the same commit as the
+ *     row (consumeHrStorageReservation); every failure path releases it (releaseHrStorageReservation), and a crash's
+ *     leftover dies after the TTL and is swept with its orphan file.
  *   - After the commit the upload is never turned into a 500 or a 404: if the uploader's view cannot be
  *     built (or the row is hidden from them by a type edit that committed right after), the answer is a
  *     minimal view from the row and the type as the transaction saw them, with no actions and no names
@@ -178,8 +180,8 @@ import {
 } from "./document-access.js";
 import { checkHrUpload, hrDocumentFileName, normaliseHrUpload } from "./document-file.js";
 import { noticeHrDocumentDecided } from "./document-notices.js";
-import { assertHrStorageRoom } from "./document-quota.js";
-import { HR_DOCUMENT_ENTITY, readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile } from "./document-store.js";
+import { assertHrStorageRoom, consumeHrStorageReservation, releaseHrStorageReservation, reserveHrStorage } from "./document-quota.js";
+import { HR_DOCUMENT_ENTITY, readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile, type SealedHrFile } from "./document-store.js";
 import { hrDocumentTypeUnavailable, lockHrDocumentTypeForUpload, type HrDocumentTypeRow } from "./document-type.service.js";
 
 export type { HrDocumentVia } from "./document-access.js";
@@ -635,11 +637,18 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   // 6. D14.
   await assertNotDuplicate(prisma, owner, early.id, sha256);
-  // 6b. 3b D12/D13: the quota and the self cap, before any write.
-  await assertHrStorageRoom(prisma, target.storageMb, bytes.length, selfUploaderId);
-  // 7. D2/D15: the id first (the file's AAD needs it), then the file.
+  // 6b. 3b D12/D13 + gap fix D1: the quota and the self cap, RESERVED before any write (the id first: the reservation and
+  // the file's AAD both need it). Every failure from here releases the reservation.
   const id = randomUUID();
-  const sealed = await writeHrDocumentFile(id, bytes);
+  await reserveHrStorage({ documentId: id, quotaMb: target.storageMb, bytes: bytes.length, selfUploaderId });
+  // 7. D2/D15: the file.
+  let sealed: SealedHrFile;
+  try {
+    sealed = await writeHrDocumentFile(id, bytes);
+  } catch (error) {
+    await releaseHrStorageReservation(id);
+    throw error;
+  }
   // 8. The row, under the type's share lock and the owner's lock(s).
   let row: DocRow;
   let typeAtLock: TypeFacts;
@@ -654,6 +663,8 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
       // A refusal throws, so the catch below removes the file this upload wrote (D15).
       await assertHrStorageRoom(tx, target.storageMb, sealed.sizeBytes, selfUploaderId);
       await assertNotDuplicate(tx, owner, type.id, sealed.sha256);
+      // Gap fix D1: the reservation goes in the same commit as the row (gone or dead: 409 HR_REQUEST_BUSY, rolled back).
+      await consumeHrStorageReservation(tx, id);
       const created = await tx.hrDocument.create({
         data: {
           id,
@@ -680,6 +691,8 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
     await removeHrDocumentFile(sealed.storageKey, id).catch((removeError: unknown) => {
       console.error(`[hr-documents] could not remove the file of failed upload ${id}: ${errorCodeOf(removeError)}`);
     });
+    // Gap fix D1: the rolled-back transaction put the reservation back; give it up (never throws).
+    await releaseHrStorageReservation(id);
     if (isHrLockContention(error)) throw busy();
     throw error;
   }

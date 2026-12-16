@@ -4,6 +4,8 @@
  */
 import { Archive } from "lucide-react";
 import { useSearchParams } from "react-router";
+import { HrRetentionNeedsExitDate } from "../components/people/HrRetentionNeedsExitDate";
+import { useAuthStore } from "../store/auth";
 import { HrRetentionQueue } from "../components/people/HrRetentionQueue";
 import { PageHeader } from "../components/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
@@ -18,6 +20,8 @@ export function PeopleRetentionPage() {
   const raw = params.get("view");
   const view: View = HR_RETENTION_TABS.find((t) => t.value === raw)?.value ?? "due";
   const writable = status?.enabled.core === true;
+  const mayManage = useAuthStore((s) => s.user?.permissions.includes("hr:manage") ?? false);
+  const canManage = writable && mayManage;
   const setView = (v: string) => {
     const next = new URLSearchParams(params);
     if (v === "due") next.delete("view");
@@ -41,6 +45,7 @@ export function PeopleRetentionPage() {
           <HrRetentionQueue view={view} writable={writable} />
         </TabsContent>
       </Tabs>
+      <HrRetentionNeedsExitDate writable={canManage} />
     </div>
   );
 }

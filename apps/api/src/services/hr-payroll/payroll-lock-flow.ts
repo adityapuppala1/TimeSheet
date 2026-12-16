@@ -29,8 +29,21 @@
  * cancel or send back -> exactly one wins (the claim moves the row to LOCKED, which the cancel's where refuses; a cancel
  * first clears the request, which the claim's where refuses).
  *
+ * GAP FIXES B1/B2 (2026-12-16), the approver of a RE-LOCK (a month locked before, re-opened): someone whose own figures
+ * changed since the last lock (changedSinceLastLock: a row added, removed or changed against the newest snapshot, or an
+ * approved bank change after it) may not approve: 403 HR_PAYROLL_LOCK_OWN_CHANGE, the same rule as the re-open (D5).
+ * Those people are not counted against the S2 fallback either, so a free super admin can approve when every regular
+ * approver changed (audited viaFallback on hr.payroll_month_locked). Judged before the claim on the month as it is, and
+ * AGAIN inside the claim window on the settled month with fresh facts (LockRequestClaim.verifySettled), so a bank
+ * approval or a fallback switch that lands meanwhile still refuses; the claim is put back and the request waits for
+ * someone else. "Since the maker sent it" needs no own rule: any change to any row moves the review hash, which
+ * refuses every checker (PAYROLL_CHANGED_SINCE_REVIEW). A FIRST lock has no baseline: the checker's own row is shown
+ * highlighted (viewerRow) and comes from attendance and leave, which have their own approvals. Send back is not
+ * narrowed: a checker whose own figures changed may still return the request.
+ *
  * RESIDUAL (as the engine's lockAndJudge): the checker's eligibility is read fresh before the claim, not under a lock; a
  * role revoked in the instant between that read and the claim is not serialised with it. The grant change is audited.
+ * The in-window re-check (B2) narrows that to the settle window, not to zero.
  *
  * PRIVACY (D4, D16): the note and the send-back reason are free text, shown in-app only; never audited, logged or
  * mailed. Audit rows carry the month, flags, counts and ids only.
@@ -63,7 +76,16 @@ import {
 import { payrollMonthLabel } from "../payroll-month-guard.service.js";
 import { HR_PAYROLL_FORBIDDEN_MESSAGE } from "./payroll-access.js";
 import { payrollRowsHash } from "./payroll-diff.js";
-import { getPayrollMonthView, judgeLockChecker, loadLockCheckerFacts, lockRequestExpired, personStatusOf } from "./payroll-month-views.js";
+import { changedSinceLastLock } from "./payroll-changes.js";
+import {
+  getPayrollMonthView,
+  judgeLockChecker,
+  loadLockCheckerFacts,
+  lockApproverVerdict,
+  lockOwnChangesNow,
+  lockRequestExpired,
+  personStatusOf
+} from "./payroll-month-views.js";
 import { noticeLockOutcome, noticeLockRequested } from "./payroll-notices.js";
 import { payrollComputeOptions } from "./payroll-options.js";
 
@@ -229,6 +251,17 @@ async function assertChecker(actor: HrActor, requesterId: string) {
   return facts.me as { id: string; name: string };
 }
 
+/**
+ * Gap fixes B1/B2: the approver's judgement, with `ownChanged` (who changed since the month's last lock; null for a
+ * first lock): 403 with the refusal's code, else the caller (canonical) and whether it is through the S2 fallback.
+ */
+async function judgeApprover(actor: HrActor, requesterId: string, ownChanged: ReadonlySet<string> | null) {
+  const facts = await loadLockCheckerFacts(actor);
+  const verdict = lockApproverVerdict(facts, requesterId, ownChanged);
+  if (verdict.refusal) throw new AppError(403, verdict.refusal.message, { code: verdict.refusal.code });
+  return { me: facts.me as { id: string; name: string }, viaFallback: verdict.viaFallback };
+}
+
 /** POST /api/hr/payroll/:month/lock-sent-back { reason }: a checker returns the request. Works with the module off. */
 export async function sendBackPayrollLock(actor: HrActor, month: string, body: unknown, now: Date = new Date()): Promise<HrPayrollMonthView> {
   const { reason } = hrPayrollSendBackSchema.parse(body ?? {});
@@ -250,7 +283,7 @@ export async function sendBackPayrollLock(actor: HrActor, month: string, body: u
 
 /**
  * POST /api/hr/payroll/:month/lock-approval { reviewHash }: a checker approves, and the month locks (lockMonth with the
- * request). 403 HR_PAYROLL_SELF_APPROVE / HR_PAYROLL_NOT_CHECKER (or the S2 fallback codes); 409
+ * request). 403 HR_PAYROLL_SELF_APPROVE / HR_PAYROLL_NOT_CHECKER / HR_PAYROLL_LOCK_OWN_CHANGE (or the S2 fallback codes); 409
  * PAYROLL_LOCK_REQUEST_CHANGED / PAYROLL_LOCK_REQUEST_EXPIRED / PAYROLL_CHANGED_SINCE_REVIEW / PAYROLL_MONTH_ALREADY_LOCKED.
  */
 export async function approvePayrollLock(actor: HrActor, month: string, body: unknown, now: Date = new Date()): Promise<HrPayrollMonthView> {
@@ -261,7 +294,11 @@ export async function approvePayrollLock(actor: HrActor, month: string, body: un
   // A crashed claim of this request (LOCKED, no snapshot, stale) may be taken over; any other LOCKED row is locked.
   if (row?.status === "LOCKED" && !(isStaleClaim(row, now) && row.lockRequestedById)) throw alreadyLocked(month);
   if (!row?.lockRequestedById || !row.lockReviewHash) throw requestChanged();
-  const me = await assertChecker(actor, row.lockRequestedById);
+  const requestedById = row.lockRequestedById;
+  // B2: a re-lock's approver must not be someone whose own figures changed since the last lock (judged here on the month
+  // as it is now, and again below on the settled month inside the claim window); B1: those people do not count against
+  // the S2 fallback.
+  const { me } = await judgeApprover(actor, requestedById, await lockOwnChangesNow(month, now));
   if (lockRequestExpired(row, now)) {
     throw new AppError(409, "This request expired. Ask for it to be sent again.", { code: "PAYROLL_LOCK_REQUEST_EXPIRED" });
   }
@@ -274,7 +311,18 @@ export async function approvePayrollLock(actor: HrActor, month: string, body: un
     month,
     {
       force: row.lockForce,
-      request: { requestedById: row.lockRequestedById, reviewHash: row.lockReviewHash, pendingCountsOnly: !actor.permissions.includes(permissions.HR_PAYROLL) },
+      request: {
+        requestedById,
+        reviewHash: row.lockReviewHash,
+        pendingCountsOnly: !actor.permissions.includes(permissions.HR_PAYROLL),
+        // The authoritative check: the settled month (the hash matched, so these are the figures the checker approves) and
+        // the checker's facts as of now. A refusal puts the claim back; the request waits for someone else.
+        verifySettled: async ({ report }) => {
+          const judged = await judgeApprover(actor, requestedById, await changedSinceLastLock(month, report));
+          if (!sameUserId(judged.me.id, me.id)) throw new AppError(403, "You can't approve payroll locks.", { code: "HR_PAYROLL_NOT_CHECKER" });
+          return { viaFallback: judged.viaFallback };
+        }
+      },
       ...HRMS_FLAGS
     },
     now

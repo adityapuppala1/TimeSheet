@@ -19,8 +19,8 @@
  *
  * THE QUEUE (hr:config, core on): Due (nextDueOn <= today), Coming up (within 30 days) and On hold; never a case about
  * the caller (D5; in practice an active person has none). Each row: the person's or candidate's name, the employee code,
- * the days, the hold code, and whether an erase request is waiting. noExitDateCount: former employees with no exit day,
- * who are never reviewed (D10 residual).
+ * the days, the hold code, and whether an erase request is waiting. noExitDateCount: former employees with no exit day (gap
+ * fix C2: listed under "Needs an exit date", retention-exit-date.ts, where HR records the day; erased people excluded).
  *
  * THE HOLD (hr:config): a reason CODE and an optional until-day (today or later; a past day is 422), never free text.
  * Audited with codes and days only. Release is explicit (or the sweep, once the until-day has passed). LOCKS (D14): the
@@ -52,6 +52,7 @@ import { templates } from "../mail-templates.js";
 import { dispatchNotification, type NotificationCategory } from "../notify.service.js";
 import { AppError } from "../../middleware/error.js";
 import { HR_RETENTION_CASE_ENTITY, hrRetentionCaseNotFound, hrRetentionChanged, hrRetentionForbidden, hrRetentionInvalid, planHrErase, type HrEraseSubject } from "./anonymiser.js";
+import { needsExitDateWhere } from "./retention-exit-date.js";
 import { hrAddDays, hrIsoWeekKey, hrRetentionCaseState } from "./retention-rules.js";
 
 const ID_MAX = 191;
@@ -153,21 +154,9 @@ export async function hrRetentionCaseViews(db: Prisma.TransactionClient, rows: r
 const QUEUE_MESSAGE = "Choose Due, Coming up or On hold.";
 const queueQuery = hrStrictObject({ view: z.enum(["due", "coming_up", "held"], QUEUE_MESSAGE).optional() });
 
-/** Former employees nobody can review: no exit, no last working day (D10 residual). */
+/** Former employees with no exit day (gap fix C2: the "Needs an exit date" list's own definition, erased people excluded). */
 async function countNoExitDate(): Promise<number> {
-  return prisma.user.count({
-    where: {
-      isAgent: false,
-      OR: [{ status: "INACTIVE" }, { deletedAt: { not: null } }],
-      lastWorkingDate: null,
-      NOT: { id: { in: await completedExitUserIds() } }
-    }
-  });
-}
-
-async function completedExitUserIds(): Promise<string[]> {
-  const rows = await prisma.hrExit.findMany({ where: { status: "COMPLETED", lastWorkingDate: { not: null } }, select: { userId: true } });
-  return [...new Set(rows.map((r) => r.userId))];
+  return prisma.user.count({ where: await needsExitDateWhere(prisma) });
 }
 
 export async function listHrRetentionQueue(actor: HrActor, query: unknown, now: Date = new Date()): Promise<HrRetentionQueue> {

@@ -37,10 +37,15 @@
  *   - Audit rows are hr.policy_* on entity HrCompanyPolicy, metadata ids only ({ policyId }, plus the
  *     versionId and number of a publish, the changed field NAMES of an edit): never a title, a description,
  *     a change note or a file name. A download writes hr.policy_viewed BEFORE the bytes are returned (3a D13).
+ *   - Gap fix D3: the same download records HrPolicyVersionOpen (viewer, version) in that one write, so "opened" means
+ *     "the file was served to this person", never a client's say-so. Accepting a POLICY version needs it
+ *     (acknowledgement.service.ts). A repeat download keeps the first row (createMany skipDuplicates).
  *   - D15 LOCK ORDER: publish, edit and archive take the HrCompanyPolicy row FOR UPDATE FIRST, before any
  *     other lock; then the inserts and auditTx (whose foreign key share-locks the actor's User row). No path
  *     here locks a policy row after a User row, and none locks an HrDocumentType row (the POLICY_ACK type
- *     cannot be edited, 3a D5). The publish's quota re-check is a plain read: no lock of its own. Two
+ *     cannot be edited, 3a D5). The publish's quota is RESERVED before the file is written (gap fix D1: the storage
+ *     meter's row lock, in its own short transaction, before and outside this order); its re-check in the transaction is
+ *     a plain read, and the reservation is deleted in the same commit as the rows. Two
  *     publishes of one policy serialise on the policy row, so the version number (max + 1, read after the
  *     lock at READ COMMITTED) never repeats; the (policyId, number) unique index is the backstop.
  *     Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY.
@@ -82,9 +87,9 @@ import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { checkHrUpload, hrDocumentFileName, normaliseHrUpload } from "../hr-documents/document-file.js";
-import { assertHrStorageRoom } from "../hr-documents/document-quota.js";
+import { assertHrStorageRoom, consumeHrStorageReservation, releaseHrStorageReservation, reserveHrStorage } from "../hr-documents/document-quota.js";
 import type { HrDocumentDownload, HrDocumentUpload } from "../hr-documents/document.service.js";
-import { readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile } from "../hr-documents/document-store.js";
+import { readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile, type SealedHrFile } from "../hr-documents/document-store.js";
 import { assertHrmsModuleEnabled, getHrmsStatus } from "../hrms-settings.service.js";
 import { scopeList } from "../leave-calc.js";
 import { assertKnownScopeSites } from "../policy-scope-sites.service.js";
@@ -599,14 +604,21 @@ export async function publishHrPolicyVersion(actor: HrActor, policyId: string, u
   const { mime } = checkHrUpload(upload.buffer, upload.originalName);
   await assertUploadIsClean(upload.buffer, SCAN_LABEL);
   const bytes = await normaliseHrUpload(upload.buffer, mime);
-  // 5. 3b D12: the workspace quota, before any write (a policy file is nobody's self-upload).
-  await assertHrStorageRoom(prisma, status.documentStorageMb, bytes.length, null);
-  // 6. D1: the seeded type, by its code only.
+  // 5. D1: the seeded type, by its code only.
   const type = await companyPolicyType();
   if (!type) throw typeMissing();
-  // 7. 3a D15: the id first (the file's AAD needs it), then the file.
+  // 6. 3b D12 + gap fix D1: the workspace quota, RESERVED before any write (a policy file is nobody's self-upload). The id
+  // first: the reservation and the file's AAD both need it. Every failure from here releases the reservation.
   const documentId = randomUUID();
-  const sealed = await writeHrDocumentFile(documentId, bytes);
+  await reserveHrStorage({ documentId, quotaMb: status.documentStorageMb, bytes: bytes.length, selfUploaderId: null });
+  // 7. 3a D15: the file.
+  let sealed: SealedHrFile;
+  try {
+    sealed = await writeHrDocumentFile(documentId, bytes);
+  } catch (error) {
+    await releaseHrStorageReservation(documentId);
+    throw error;
+  }
   let published: PublishedVersion;
   try {
     published = await prisma.$transaction(async (tx): Promise<PublishedVersion> => {
@@ -615,6 +627,8 @@ export async function publishHrPolicyVersion(actor: HrActor, policyId: string, u
       assertPublishable(policy);
       // 3b D12 again, on usage as it is now (a plain read, no lock). A refusal throws, so the catch removes the file.
       await assertHrStorageRoom(tx, status.documentStorageMb, sealed.sizeBytes, null);
+      // Gap fix D1: the reservation goes in the same commit as the row (gone or dead: 409 HR_REQUEST_BUSY, rolled back).
+      await consumeHrStorageReservation(tx, documentId);
       const fileName = hrDocumentFileName(policy.title, todayKeyFor(new Date(), null, serverTimezone), mime);
       await tx.hrDocument.create({
         data: {
@@ -650,6 +664,8 @@ export async function publishHrPolicyVersion(actor: HrActor, policyId: string, u
     await removeHrDocumentFile(sealed.storageKey, documentId).catch((removeError: unknown) => {
       console.error(`[hr-policies] could not remove the file of failed publish ${documentId}: ${errorCodeOf(removeError)}`);
     });
+    // Gap fix D1: the rolled-back transaction put the reservation back; give it up (never throws).
+    await releaseHrStorageReservation(documentId);
     // A lost race on (policyId, number) or documentId means the policy lock was not the one that serialised it: try again.
     if (isHrLockContention(error) || isUniqueViolation(error)) throw busy();
     throw error;
@@ -725,6 +741,18 @@ async function downloadViewerId(actor: HrActor, policy: PolicyRow, versionId: st
   return me.id;
 }
 
+/** Gap fix D3: HrPolicyVersionOpen for (viewer, version), once; the first open's time stays. A lost insert race (P2002) means the row
+ *  exists: a success. */
+async function recordPolicyOpened(tx: Prisma.TransactionClient, userId: string, policyId: string, versionId: string): Promise<void> {
+  const seen = await tx.hrPolicyVersionOpen.findFirst({ where: { versionId, userId }, select: { id: true } });
+  if (seen) return;
+  try {
+    await tx.hrPolicyVersionOpen.create({ data: { policyId, versionId, userId }, select: { id: true } });
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+  }
+}
+
 /** hr:view or hr:config: any version of any policy (archived included). Otherwise: the policy is not archived, applies to the actor, and the version is
  *  CURRENT; anything else is 404 HR_POLICY_NOT_FOUND (one answer). A PRIVACY_NOTICE version has no file: 404. readHrDocumentFile with
  *  the version's document row; audit hr.policy_viewed { policyId, versionId } BEFORE returning (3a D13); no module gate. */
@@ -751,10 +779,15 @@ export async function downloadHrPolicyVersion(actor: HrActor, policyId: string, 
   // The row's own id (never the URL's spelling) builds the AAD and the path.
   const bytes = await readHrDocumentFile({ id: row.id, storageKey: row.storageKey, dataKeyEnc: row.dataKeyEnc, sha256: row.sha256 });
   try {
-    // 3a D13: a view that cannot be recorded does not happen.
-    await auditTx(prisma, viewerId, "hr.policy_viewed", HR_POLICY_ENTITY, policy.id, { policyId: policy.id, versionId: version.id }, ipOf(actor));
+    // 3a D13: a view that cannot be recorded does not happen. Gap fix D3: the same commit records that this version's file was
+    // served to this person (what accepting it needs), so neither is written without the other and both only once the bytes exist.
+    await prisma.$transaction(async (tx) => {
+      await auditTx(tx, viewerId, "hr.policy_viewed", HR_POLICY_ENTITY, policy.id, { policyId: policy.id, versionId: version.id }, ipOf(actor));
+      await recordPolicyOpened(tx, viewerId, policy.id, version.id);
+    }, HR_TX_OPTIONS);
   } catch (error) {
     bytes.fill(0);
+    if (isHrLockContention(error)) throw busy();
     throw error;
   }
   return { bytes, mime: row.mime, fileName: row.fileName };

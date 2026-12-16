@@ -49,6 +49,7 @@ import { AppError } from "../middleware/error.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
 import { hrRevealRateLimit } from "../middleware/hr-reveal-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
+import { recordHrRecordView } from "../services/hr-access-report/record-views.js";
 import { listSubjectHrChanges } from "../services/hr-change/hr-change.service.js";
 import type { HrActor } from "../services/hr-change/registry.js";
 import { parseHrProfileRequest, requestHrProfileChange } from "../services/hr-profile/profile-request.service.js";
@@ -149,7 +150,9 @@ hrPeopleRouter.get("/", requireHrAccess(permissions.HR_VIEW), async (req, res) =
 });
 
 hrPeopleRouter.get("/:userId/profile", requireHrAccess(permissions.HR_VIEW), async (req, res) => {
-  res.json(await getHrProfileView(actorOf(req), personOf(req), "hr"));
+  const view = await getHrProfileView(actorOf(req), personOf(req), "hr");
+  await recordHrRecordView(actorOf(req), { area: "profile", subjectUserId: view.userId });
+  res.json(view);
 });
 
 hrPeopleRouter.patch("/:userId/profile", requireHrAccess(permissions.HR_MANAGE), async (req, res) => {

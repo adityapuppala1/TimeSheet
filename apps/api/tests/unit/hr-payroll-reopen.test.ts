@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "../../src/middleware/error.js";
 import { getHrKeyRing } from "../../src/utils/hr-crypto.js";
 import { actorOf, fakeCompute, fakeMonth, MONTH, NOW, payrollRow, payrollWorld, type FakeMonth, type Who } from "../helpers/hr-payroll-lock-fixtures.js";
-import type { HrChangeWorld } from "../helpers/hr-change-world.js";
+import { setFallback, type HrChangeWorld } from "../helpers/hr-change-world.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 const state = vi.hoisted(() => ({ moduleOn: true, fallback: false, month: null as unknown, sent: [] as Array<Record<string, any>> }));
@@ -121,6 +121,11 @@ describe("the re-open request (D5)", () => {
   it("the maker never checks; a checker whose own row changed since the lock is 403 HR_PAYROLL_OWN_CHANGE", async () => {
     await lockNovember();
     changeRowsOf("kiran");
+    // Gap fix B1: with Hana asking and Kiran's own figures changed, no HR admin is free; with the fallback off, nobody
+    // could approve, so the request is refused up front with the reason (it used to wait, un-approvable).
+    expect(await refusedWith(askReopen("hana"))).toMatchObject({ statusCode: 409, code: "HR_NO_ELIGIBLE_CHECKER" });
+    state.fallback = true;
+    setFallback(world, true);
     const made = await askReopen("hana");
     expect(await payloadOf(made.id)).toMatchObject({ changedUserIds: ["kiran"] });
     // The maker.
@@ -161,6 +166,43 @@ describe("the re-open request (D5)", () => {
     expect(reopen.refusePayrollReopenChecker("someone-new", payload as never)).toMatchObject({ code: "HR_PAYROLL_OWN_CHANGE" });
     const decided = await decide("kiran", made.id, made.payloadHash);
     expect(decided.status).toBe("APPROVED");
+    expect(lockRow()).toMatchObject({ status: "UNLOCKED", version: 2 });
+  });
+});
+
+describe("gap fix B1/D5: the checker's own figures judged at approval, not only at create (2026-12-16)", () => {
+  it("a checker whose own row changed AFTER the re-open was made is refused at approval; the request stays for someone else", async () => {
+    await lockNovember();
+    changeRowsOf("asha");
+    const made = await askReopen();
+    expect(await payloadOf(made.id)).toMatchObject({ changedUserIds: ["asha"] });
+    // Kiran's figures move after the request: the frozen list does not name him, the approval still refuses him.
+    changeRowsOf("kiran");
+    expect(await refusedWith(decide("kiran", made.id, made.payloadHash))).toMatchObject({ statusCode: 403, code: "HR_PAYROLL_OWN_CHANGE" });
+    expect(lockRow()).toMatchObject({ status: "LOCKED", version: 1 });
+    expect(world.hrChangeRequest.find((r) => r.id === made.id)).toMatchObject({ status: "PENDING" });
+    expect(world.auditLog.filter((a) => a.action === "hr.change_approved")).toEqual([]);
+    // A bank change approved for Hana after the request counts the same way.
+    world.hrChangeRequest.push({
+      id: "bank-late", kind: "PROFILE_SENSITIVE", field: "bank", fieldLabel: "Bank", subjectUserId: "hana", makerId: "meera", checkerId: "kiran",
+      status: "APPROVED", decidedAt: new Date(NOW.getTime() + 1000), createdAt: NOW, expiresAt: NOW, payloadEnc: "x", payloadHash: "x", reason: "r", pendingKey: null
+    });
+    expect(await refusedWith(decide("hana", made.id, made.payloadHash))).toMatchObject({ statusCode: 403, code: "HR_PAYROLL_OWN_CHANGE" });
+    expect(lockRow()).toMatchObject({ status: "LOCKED", version: 1 });
+  });
+
+  it("the fallback super admin is judged the same way: Root, added to the month after the request, is refused", async () => {
+    await lockNovember();
+    changeRowsOf("kiran", "hana");
+    state.fallback = true;
+    setFallback(world, true);
+    const made = await askReopen();
+    month.rows = [...month.rows, payrollRow("root", "Root Test", "E009")];
+    expect(await refusedWith(decide("root", made.id, made.payloadHash))).toMatchObject({ statusCode: 403, code: "HR_PAYROLL_OWN_CHANGE" });
+    expect(lockRow()).toMatchObject({ status: "LOCKED", version: 1 });
+    // Back out of the month: Root is free again and approves through the fallback.
+    month.rows = month.rows.filter((r) => r.userId !== "root");
+    await expect(decide("root", made.id, made.payloadHash)).resolves.toMatchObject({ status: "APPROVED", viaFallback: true });
     expect(lockRow()).toMatchObject({ status: "UNLOCKED", version: 2 });
   });
 });

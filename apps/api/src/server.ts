@@ -42,6 +42,7 @@ import { startHrProbationReviewWorker } from "./workers/hr-probation-review.work
 import { startHrExitWorker } from "./workers/hr-exit.worker.js";
 import { startHrPayrollWorker } from "./workers/hr-payroll.worker.js";
 import { startHrRetentionWorker } from "./workers/hr-retention.worker.js";
+import { startHrAccessLogRetentionWorker } from "./workers/hr-access-log-retention.worker.js";
 import { startWebhookRetryWorker } from "./workers/webhook-retry.worker.js";
 import { startBugPatternDigestWorker } from "./workers/bug-pattern-digest.worker.js";
 import { startAIEvalWorker } from "./workers/ai-eval.worker.js";
@@ -265,6 +266,7 @@ server.on("listening", async () => {
   startHrExitWorker();
   startHrPayrollWorker();
   startHrRetentionWorker();
+  startHrAccessLogRetentionWorker();
   startIdentityWeeklyDigestWorker();
   startWebhookRetryWorker();
   startBugPatternDigestWorker();

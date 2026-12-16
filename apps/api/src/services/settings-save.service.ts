@@ -4,6 +4,7 @@
  * import (data-transfer.service.ts), so an imported policy passes exactly the checks a person
  * saving the same values on screen would. Moved here unchanged from the two controllers in 7.6.
  */
+import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
@@ -108,13 +109,35 @@ export async function saveAttendanceSettings(actorId: string, body: AttendanceSe
     ...(body.streetMapAttribution === "" ? { streetMapAttribution: null } : {})
   };
 
-  const updated = await prisma.globalAttendanceSettings.upsert({
-    where: { id: "global" },
-    update: { ...data, updatedById: actorId },
-    create: { id: "global", ...data, updatedById: actorId }
-  });
+  const write: AttendanceSettingsWrite<Awaited<ReturnType<typeof prisma.globalAttendanceSettings.upsert>>> = (db) =>
+    db.globalAttendanceSettings.upsert({
+      where: { id: "global" },
+      update: { ...data, updatedById: actorId },
+      create: { id: "global", ...data, updatedById: actorId }
+    });
+  if (!saveWrapper && body.probationMonths !== undefined && body.probationMonths !== null) {
+    console.error("[settings-save] no probation-length freeze is registered: probationMonths saved without freezing current probation ends (app.ts must import hr-probation/probation-months-freeze.js)");
+  }
+  const updated = await (saveWrapper?.(actorId, body, write) ?? write(prisma));
   await audit(actorId, "attendance.settings_updated", "GlobalAttendanceSettings", "global", body);
   return updated;
+}
+
+/** The settings write, run on the client given (the root client, or a wrapper's transaction). */
+export type AttendanceSettingsWrite<T> = (db: Pick<Prisma.TransactionClient, "globalAttendanceSettings">) => Promise<T>;
+/** A wrapper around the write: null = not this save's business (the plain write runs). */
+export type AttendanceSettingsSaveWrapper = <T>(actorId: string, body: AttendanceSettingsInput, write: AttendanceSettingsWrite<T>) => Promise<T> | null;
+
+let saveWrapper: AttendanceSettingsSaveWrapper | null = null;
+
+/**
+ * HRMS gap fix C4: the probation-length freeze (hr-probation/probation-months-freeze.ts) registers itself here at module load
+ * (app.ts imports it for its side effect, like the HR change handlers), so this file imports nothing of probation: the policy
+ * import reaches it from modules the HR AI boundary guards (hr-documents-ai-boundary.test.ts, plan 5 D14). Re-registering
+ * replaces; null unregisters (tests). A save carrying probationMonths with none registered still saves, and logs an error.
+ */
+export function registerAttendanceSettingsSaveWrapper(wrapper: AttendanceSettingsSaveWrapper | null): void {
+  saveWrapper = wrapper;
 }
 
 /**

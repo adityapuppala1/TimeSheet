@@ -33,7 +33,8 @@ export { HR_ACCESS_LOG_ACTIONS, type HrAccessLogAction };
 export type HrAccessLogSubjectFrom =
   /** metadata.subjectUserId; a row without one (a workspace-scope request) counts as the whole workspace. */
   | "subjectUserId"
-  /** The document's owner: metadata.subjectUserId (a user) or metadata.preJoinerId (a candidate). */
+  /** The document's or candidate record's owner: metadata.subjectUserId (a user) or metadata.preJoinerId (a candidate; a
+   *  converted candidate is the person they became). */
   | "documentOwner"
   /** The whole workspace; metadata.rows is the people count when the row has one. */
   | "workspace"
@@ -52,14 +53,25 @@ const REGISTRY: Record<HrAccessLogAction, HrAccessLogActionInfo> = {
   "hr.profile_revealed": { category: "REVEAL", label: "Revealed a profile field", subjectFrom: "subjectUserId", sensitive: false },
   "hr.change_revealed": { category: "REVEAL", label: "Revealed a value in an HR request", subjectFrom: "subjectUserId", sensitive: false },
   "hr.document_viewed": { category: "DOCUMENT", label: "Opened an HR document", subjectFrom: "documentOwner", sensitive: false },
-  "hr.data_exported": { category: "EXPORT", label: "Downloaded HR data", subjectFrom: "subjectUserId", sensitive: false },
+  // documentOwner: a person export carries subjectUserId; a candidate export (Lane C3, hr-export/candidate-export.ts) carries
+  // preJoinerId, so its row shows the candidate (or the person they became).
+  "hr.data_exported": { category: "EXPORT", label: "Downloaded HR data", subjectFrom: "documentOwner", sensitive: false },
   "hr.transfer_exported": { category: "EXPORT", label: "Exported a data-transfer file", subjectFrom: "workspace", sensitive: false },
   "hr.payroll_exported": { category: "PAYROLL", label: "Downloaded a payroll file", subjectFrom: "workspace", sensitive: false },
   "hr.payroll_sensitive_exported": { category: "PAYROLL", label: "Downloaded a payroll file with bank and PAN", subjectFrom: "workspace", sensitive: true },
   "hr.payroll_fnf_exported": { category: "PAYROLL", label: "Downloaded full and final inputs", subjectFrom: "workspace", sensitive: false },
   "hr.access_log_viewed": { category: "LOG", label: "Looked at this log", subjectFrom: "none", sensitive: false },
-  "hr.access_log_exported": { category: "LOG", label: "Downloaded this log", subjectFrom: "none", sensitive: false }
+  "hr.access_log_exported": { category: "LOG", label: "Downloaded this log", subjectFrom: "none", sensitive: false },
+  // Gap fix A2 (services/hr-access-report/record-views.ts).
+  "hr.profile_viewed": { category: "VIEW", label: "Opened a person's HR profile", subjectFrom: "subjectUserId", sensitive: false },
+  "hr.pre_joiner_viewed": { category: "VIEW", label: "Opened a candidate's details", subjectFrom: "documentOwner", sensitive: false },
+  "hr.exit_viewed": { category: "VIEW", label: "Opened an exit record", subjectFrom: "subjectUserId", sensitive: false },
+  // Gap fix A5 (services/hr-access-report/access-log-retention.ts).
+  "hr.access_log_pruned": { category: "LOG", label: "Removed rows past the keep period", subjectFrom: "none", sensitive: false }
 };
+
+/** The actions whose subject may be a candidate record (metadata.preJoinerId). */
+export const HR_ACCESS_LOG_CANDIDATE_ACTIONS: readonly HrAccessLogAction[] = ["hr.document_viewed", "hr.pre_joiner_viewed", "hr.data_exported"];
 
 /** The registry entry, or null for any action outside the D2 allowlist. */
 export function accessLogActionOf(action: string): HrAccessLogActionInfo | null {
@@ -166,7 +178,7 @@ function rangeDetail(meta: AuditMetadata): string | null {
   return from && to ? `${from} to ${to}` : null;
 }
 
-const EDITION_LABELS: Record<string, string> = { self: "Their own copy", hr: "HR copy" };
+const EDITION_LABELS: Record<string, string> = { self: "Their own copy", hr: "HR copy", candidate: "Candidate copy" };
 
 function changeDetail(meta: AuditMetadata): string | null {
   const kind = inList<HrChangeKind>(hrChangeKinds, textOf(meta, "kind"));
@@ -186,6 +198,17 @@ function transferDetail(meta: AuditMetadata): string | null {
   return dataset !== null && Object.hasOwn(TRANSFER_DATASET_LABELS, dataset) ? TRANSFER_DATASET_LABELS[dataset] : null;
 }
 
+/** Gap fix A2: an exit open that showed the exit interview's answers says so (metadata.interview === true only). */
+const exitViewDetail = (meta: AuditMetadata): string | null => (meta?.interview === true ? "Including the exit interview" : null);
+
+/** Gap fix A5: "Older than 16 Dec 2019 · 120 rows". */
+function pruneDetail(meta: AuditMetadata): string | null {
+  const before = hrAccessLogDayLabel(textOf(meta, "to"));
+  const rows = countOf(meta, "rows");
+  const rowsText = rows === 1 ? "1 row" : `${rows} rows`;
+  return joined([before ? `Older than ${before}` : null, rows === null ? null : rowsText]);
+}
+
 function logExportDetail(meta: AuditMetadata): string | null {
   const rows = countOf(meta, "rows");
   const rowsText = rows === 1 ? "1 row" : `${rows} rows`;
@@ -203,7 +226,11 @@ const DETAIL_BUILDERS: Record<HrAccessLogAction, (meta: AuditMetadata, documentT
   "hr.payroll_sensitive_exported": (meta) => payrollDetail(meta, false),
   "hr.payroll_fnf_exported": (meta) => monthLabel(textOf(meta, "month")),
   "hr.access_log_viewed": rangeDetail,
-  "hr.access_log_exported": logExportDetail
+  "hr.access_log_exported": logExportDetail,
+  "hr.profile_viewed": () => null,
+  "hr.pre_joiner_viewed": () => null,
+  "hr.exit_viewed": exitViewDetail,
+  "hr.access_log_pruned": pruneDetail
 };
 
 /**

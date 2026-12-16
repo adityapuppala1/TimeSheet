@@ -306,6 +306,13 @@ export interface LockRequestClaim {
   reviewHash: string;
   /** The checker lacks hr:payroll (an approver-only checker, D13): a pending-items refusal carries counts only. */
   pendingCountsOnly?: boolean;
+  /**
+   * Gap fix B2 (2026-12-16): the checker judged again on the SETTLED month, inside the claim window (after the hash
+   * matched), with facts read now. A throw releases the claim back as it was and leaves the request in place (never
+   * marked stale: the figures did not move, the checker may not approve them); the answer says whether the approval
+   * went through the S2 fallback (audited as viaFallback).
+   */
+  verifySettled?: (settled: { report: PayrollReport; register: PayrollRegister }) => Promise<{ viaFallback: boolean }>;
 }
 
 /** Plan 7 D4: the request columns, cleared when the month locks, is sent back or the request is cancelled. */
@@ -536,9 +543,19 @@ async function announceHrmsLock(
   version: number,
   stored: { id: string; contentHash: string },
   preparedById: string,
-  forced: boolean
+  forced: boolean,
+  viaFallback = false
 ): Promise<void> {
-  await audit(actorId, "hr.payroll_month_locked", "PayrollMonthLock", month, { month, version, snapshotId: stored.id, contentHash: stored.contentHash, preparedById, forced });
+  // B1/B2: whether the approval went through the S2 super-admin fallback.
+  await audit(actorId, "hr.payroll_month_locked", "PayrollMonthLock", month, {
+    month,
+    version,
+    snapshotId: stored.id,
+    contentHash: stored.contentHash,
+    preparedById,
+    forced,
+    viaFallback
+  });
   runInBackground(
     import("./hr-payroll/payroll-notices.js").then((n) => n.noticeLockOutcome(month, "locked", actorId, preparedById)),
     "hr-payroll-locked-notice"
@@ -569,12 +586,14 @@ export async function lockMonth(
 
   const { version, restore } = await claimLock(month, actor, now, request ?? undefined);
   let stored: { id: string; contentHash: string; pendingItems: number };
+  let viaFallback = false;
   try {
     // The claim is in place: every guard refuses changes from here. What is still in flight settles
     // before the month is taken as locked (see IN-FLIGHT WRITES in the header).
     const { report, register, reportJson } = await settledMonth(month, now, opts.settleMs ?? SETTLE_MS, opts);
     // Plan 7 D4: the checker approved these exact figures; anything else is refused, never locked.
     if (request && payrollRowsHash(report, register) !== request.reviewHash) throw changedSinceReview();
+    if (request?.verifySettled) viaFallback = (await request.verifySettled({ report, register })).viaFallback;
     if (!force && report.pending.total > 0) throw pendingRefusal(month, report.pending, request?.pendingCountsOnly === true);
     const actorName = actor.name?.trim() || (await namesOf([actor.id])).get(actor.id) || "An administrator";
     const stamp: LockStamp = { version, lockedByName: actorName, lockedAt: now.toISOString() };
@@ -595,7 +614,7 @@ export async function lockMonth(
 
   const forced = force && stored.pendingItems > 0;
   if (request) {
-    await announceHrmsLock(actor.id, month, version, stored, request.requestedById, forced);
+    await announceHrmsLock(actor.id, month, version, stored, request.requestedById, forced, viaFallback);
     return { state: await getLockState(month, now), contentHash: stored.contentHash, version, forced };
   }
   await audit(actor.id, "attendance.payroll_month_locked", "PayrollMonthLock", month, {

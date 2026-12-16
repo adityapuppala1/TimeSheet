@@ -18,7 +18,14 @@
  *         tenant client (TENANT_CLIENT_OMIT) and served by no view: no response here carries it. The audit row
  *         carries it the way every audit row does, in its own provenance column; the audit METADATA is ids only
  *         ({ policyId, versionId }).
- *       - the server does not check that the person opened the file first: the click is their statement.
+ *       - gap fix D3 (2026-12-16): a NEW acceptance of a POLICY version needs that version's file to have been
+ *         SERVED to the person first: an HrPolicyVersionOpen row (versionId, userId), which only the download
+ *         route writes, when it sends the bytes (policy.service.ts#downloadHrPolicyVersion). No row is 409
+ *         POLICY_NOT_OPENED "Open the policy and read it before you accept it." and writes nothing. Checked
+ *         AFTER the stale check (a stale version's answer is to load the new one) and AFTER the repeat check,
+ *         so an acceptance recorded before this rule existed stays valid and a repeat of it is still a success.
+ *         The privacy notice has no file: its text is in the item the person accepts from, so it needs none.
+ *         Each item carries `opened` (always true for the notice) so the web can enable Accept.
  *   - D8: a policy is asked while the documents module is on, the notice while core is on (`requested`).
  *     With documents off, "mine" lists no policies; with core off, the notice is shown but not requested.
  *     pendingCount counts requested PENDING items only (the app-wide banner). Accepting needs the item's
@@ -77,6 +84,8 @@ const isUniqueViolation = (error: unknown) => (error as { code?: unknown } | nul
 
 const personNotFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 const staleVersion = () => new AppError(409, "This policy was updated. Read the new version, then accept it.", { code: "HR_POLICY_VERSION_STALE" });
+/** Gap fix D3: the version's file was never served to this person. */
+const notOpened = () => new AppError(409, "Open the policy and read it before you accept it.", { code: "POLICY_NOT_OPENED" });
 
 /** A person as the audience test sees them, and whether anything may be asked of them (an active human). */
 interface Asked extends AudiencePerson {
@@ -132,13 +141,16 @@ async function askedRows(person: AudiencePerson, documentsOn: boolean): Promise<
 async function itemsFor(person: Asked, rows: readonly PolicyRow[], modules: ModulesOn, withBody: boolean): Promise<HrMyPolicyItem[]> {
   if (rows.length === 0) return [];
   const currentIds = rows.map((p) => p.currentVersionId).filter((id): id is string => id !== null);
-  const [acks, currents] = await Promise.all([
+  const [acks, currents, opens] = await Promise.all([
     prisma.hrPolicyAcknowledgement.findMany({
       where: { userId: person.id, policyId: { in: rows.map((p) => p.id) } },
       select: { policyId: true, versionId: true, acknowledgedAt: true }
     }),
-    prisma.hrCompanyPolicyVersion.findMany({ where: { id: { in: currentIds } }, select: VERSION_SELECT })
+    prisma.hrCompanyPolicyVersion.findMany({ where: { id: { in: currentIds } }, select: VERSION_SELECT }),
+    // Gap fix D3: which current versions' files were served to this person.
+    prisma.hrPolicyVersionOpen.findMany({ where: { userId: person.id, versionId: { in: currentIds } }, select: { versionId: true } })
   ]);
+  const openedIds = new Set(opens.map((o) => o.versionId.toLowerCase()));
   const ackedVersionIds = [...new Set(acks.map((a) => a.versionId))];
   const [views, numbers] = await Promise.all([
     hrPolicyVersionViews(prisma, currents),
@@ -162,7 +174,8 @@ async function itemsFor(person: Asked, rows: readonly PolicyRow[], modules: Modu
       description: p.description,
       version: withBody ? view : { ...view, body: null },
       ...ackStatusFor(p.currentVersionId, mine),
-      requested: person.active && (moduleOf(p) === "core" ? modules.core : modules.documents)
+      requested: person.active && (moduleOf(p) === "core" ? modules.core : modules.documents),
+      opened: p.kind === "PRIVACY_NOTICE" || openedIds.has(view.id.toLowerCase())
     });
   }
   return items;
@@ -209,6 +222,11 @@ async function acceptTransaction(actor: HrActor, me: Asked, policyId: string, ve
       if (!version) throw staleVersion();
       const existing = await tx.hrPolicyAcknowledgement.findFirst({ where: { versionId: version.id, userId: me.id }, select: { id: true } });
       if (existing) return null;
+      // Gap fix D3: a new acceptance of a policy file needs the file served to this person first (a plain read, no lock).
+      if (policy.kind === "POLICY") {
+        const opened = await tx.hrPolicyVersionOpen.findFirst({ where: { versionId: version.id, userId: me.id }, select: { id: true } });
+        if (!opened) throw notOpened();
+      }
       const row = await tx.hrPolicyAcknowledgement.create({
         data: { policyId: policy.id, versionId: version.id, userId: me.id, ipAddress: storedIp(actor.ip) },
         select: { acknowledgedAt: true }
@@ -245,13 +263,16 @@ function acceptedFallback(accepted: Accepted): HrMyPolicyItem {
     status: "ACKNOWLEDGED",
     acknowledgedAt: accepted.acknowledgedAt.toISOString(),
     acknowledgedVersion: version.number,
-    requested: true
+    requested: true,
+    // Only an opened version (or the notice) can have been accepted by this request.
+    opened: true
   };
 }
 
 /** hrPolicyAcceptSchema. The policy must be visible to the actor exactly as listMyHrPolicies would show it (switches aside), else 404
  *  HR_POLICY_NOT_FOUND. Its module must be on (HRMS_MODULE_OFF / HRMS_NOT_IN_PLAN). tx: SELECT policy LOCK IN SHARE MODE (D15);
- *  versionId !== currentVersionId -> 409 HR_POLICY_VERSION_STALE; create the ack { ipAddress: actor.ip ?? null }; auditTx
+ *  versionId !== currentVersionId -> 409 HR_POLICY_VERSION_STALE; already accepted -> the existing item; a POLICY version whose file
+ *  was never served to the actor -> 409 POLICY_NOT_OPENED (gap fix D3); create the ack { ipAddress: actor.ip ?? null }; auditTx
  *  hr.policy_acknowledged { policyId, versionId } with the IP provenance. A repeat (or a P2002) returns the existing item and writes no
  *  second audit row. Returns the actor's HrMyPolicyItem. */
 export async function acknowledgeHrPolicy(actor: HrActor, policyId: string, body: unknown): Promise<HrMyPolicyItem> {

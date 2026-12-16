@@ -15,9 +15,10 @@ function Group({ heading, lines }: Readonly<{ heading: string; lines: HrPayrollP
       <h3 className="text-sm font-medium">{heading}</h3>
       <ul className="grid min-w-0 gap-1.5" aria-label={heading}>
         {lines.map((p) => (
-          <li key={p.user.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <li key={p.user.id} data-viewer={p.isViewer ? "true" : undefined} className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm${p.isViewer ? " -mx-2 rounded-md border border-primary/40 bg-primary/5 px-2 py-1" : ""}`}>
             <PersonAvatar name={p.user.name} avatarUrl={p.user.avatarUrl} />
             <span className="min-w-0 break-words font-medium">{p.user.name}</span>
+            {p.isViewer && <Badge variant="default">You</Badge>}
             {p.employeeCode && <span className="text-xs text-muted-foreground">{p.employeeCode}</span>}
             <Badge variant="outline">{personStatusLabel(p.status, p)}</Badge>
             <span className="text-xs text-muted-foreground">{personDayLine(p)}</span>

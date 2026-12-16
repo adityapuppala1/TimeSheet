@@ -27,6 +27,8 @@ export const ratingText = (rating: number): string => `${rating} - ${HR_PROBATIO
 
 const FALLBACK = "Something went wrong. Try again.";
 const MESSAGES: Record<string, string> = {
+  PROBATION_FINAL_REVIEW_REQUIRED: "This probation was extended, so the final review is needed before confirming. Ask the reviewer to submit it. An HR approver can also confirm with a reason.",
+  PROBATION_OVERRIDE_FORBIDDEN: "Only an HR approver can confirm without the final review.",
   HR_PERSON_NOT_FOUND: "This person isn't available.",
   HR_PROBATION_REVIEW_FORBIDDEN: "You can't review this person.",
   HR_PROBATION_SELF_REVIEW: "You can't review yourself.",

@@ -13,7 +13,7 @@ import { Lock, Save, ShieldCheck, SlidersHorizontal, UserCheck } from "lucide-re
 import { useEffect, useState } from "react";
 import type { EmploymentTypeKey, HrPayrollProfile, HrmsSettingsInput, HrmsSettingsView } from "@timesheet/shared";
 import { HR_PAYROLL_PROFILE_LABELS, hrPayrollProfiles } from "@timesheet/shared";
-import { HR_RETENTION_DEFAULT_YEARS, HR_RETENTION_MAX_YEARS, HR_RETENTION_MIN_YEARS, HR_RETENTION_YEARS_MESSAGE, canConfigureHrms } from "@timesheet/shared";
+import { HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS, HR_ACCESS_LOG_RETENTION_MAX_YEARS, HR_ACCESS_LOG_RETENTION_MESSAGE, HR_ACCESS_LOG_RETENTION_MIN_YEARS, HR_RETENTION_DEFAULT_YEARS, HR_RETENTION_MAX_YEARS, HR_RETENTION_MIN_YEARS, HR_RETENTION_YEARS_MESSAGE, canConfigureHrms } from "@timesheet/shared";
 import { SectionBoard, SettingsSection, useOpenSections, type BoardEntry } from "../../components/settings/settings-sections";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -49,6 +49,7 @@ interface Draft {
   notice: Record<EmploymentTypeKey, string>;
   checkpoints: string;
   retentionYears: string;
+  accessLogYears: string;
 }
 
 function toDraft(s: HrmsSettingsView): Draft {
@@ -59,7 +60,8 @@ function toDraft(s: HrmsSettingsView): Draft {
     checkerFallbackToSuperAdmin: s.checkerFallbackToSuperAdmin,
     notice: Object.fromEntries(TYPES.map((t) => [t.key, s.noticeDaysByType[t.key] === undefined ? "" : String(s.noticeDaysByType[t.key])])) as Draft["notice"],
     checkpoints: s.probationReviewCheckpoints.join(", "),
-    retentionYears: String(s.hrRecordRetentionYears ?? HR_RETENTION_DEFAULT_YEARS)
+    retentionYears: String(s.hrRecordRetentionYears ?? HR_RETENTION_DEFAULT_YEARS),
+    accessLogYears: String(s.accessLogRetentionYears ?? HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS)
   };
 }
 
@@ -77,9 +79,12 @@ function toInput(d: Draft): { ok: true; input: HrmsSettingsInput } | { ok: false
   const years = d.retentionYears.trim();
   const yearsNumber = Number(years);
   if (!/^\d+$/.test(years) || yearsNumber < HR_RETENTION_MIN_YEARS || yearsNumber > HR_RETENTION_MAX_YEARS) return { ok: false, message: HR_RETENTION_YEARS_MESSAGE };
+  const logYears = d.accessLogYears.trim();
+  const logYearsNumber = Number(logYears);
+  if (!/^\d+$/.test(logYears) || logYearsNumber < HR_ACCESS_LOG_RETENTION_MIN_YEARS || logYearsNumber > HR_ACCESS_LOG_RETENTION_MAX_YEARS) return { ok: false, message: HR_ACCESS_LOG_RETENTION_MESSAGE };
   return {
     ok: true,
-    input: { ...d.switches, noticeDaysByType, probationReviewCheckpoints: cp.days, includeBankInPayrollExport: d.includeBankInPayrollExport, payrollExportProfile: d.payrollExportProfile, checkerFallbackToSuperAdmin: d.checkerFallbackToSuperAdmin, hrRecordRetentionYears: yearsNumber }
+    input: { ...d.switches, noticeDaysByType, probationReviewCheckpoints: cp.days, includeBankInPayrollExport: d.includeBankInPayrollExport, payrollExportProfile: d.payrollExportProfile, checkerFallbackToSuperAdmin: d.checkerFallbackToSuperAdmin, hrRecordRetentionYears: yearsNumber, accessLogRetentionYears: logYearsNumber }
   };
 }
 
@@ -300,6 +305,11 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
           <Label htmlFor="hrms-retention">Keep HR records for this many years after someone leaves</Label>
           <Input id="hrms-retention" className="min-h-11 sm:min-h-9 sm:max-w-40" inputMode="numeric" disabled={locked} value={draft.retentionYears} onChange={(e) => set({ retentionYears: e.target.value })} aria-describedby="hrms-retention-hint" />
           <p id="hrms-retention-hint" className="text-xs text-muted-foreground">{`${HR_RETENTION_SETTING_HELP} Whole years from ${HR_RETENTION_MIN_YEARS} to ${HR_RETENTION_MAX_YEARS}.`}</p>
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="hrms-access-log-retention">Keep data access log rows for this many years</Label>
+          <Input id="hrms-access-log-retention" className="min-h-11 sm:min-h-9 sm:max-w-40" inputMode="numeric" disabled={locked} value={draft.accessLogYears} onChange={(e) => set({ accessLogYears: e.target.value })} aria-describedby="hrms-access-log-retention-hint" />
+          <p id="hrms-access-log-retention-hint" className="text-xs text-muted-foreground">{`Older rows in People > Data access log are deleted each night. Other audit records are not affected. Whole years from ${HR_ACCESS_LOG_RETENTION_MIN_YEARS} to ${HR_ACCESS_LOG_RETENTION_MAX_YEARS}. The default is ${HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS}.`}</p>
         </div>
       </SettingsSection>
 

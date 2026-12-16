@@ -56,6 +56,8 @@ vi.mock("../../src/services/virus-scan.service.js", async (importOriginal) => {
 
 /** Every Buffer the real store's readHrDocumentFile handed the service, so a test can look at it afterwards. */
 const reads = vi.hoisted(() => ({ buffers: [] as Buffer[] }));
+/** Gap fix D1: a file write that fails (a full disk), to prove the reservation is released. */
+const writes = vi.hoisted(() => ({ fail: false }));
 
 vi.mock("../../src/services/hr-documents/document-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/services/hr-documents/document-store.js")>();
@@ -65,6 +67,10 @@ vi.mock("../../src/services/hr-documents/document-store.js", async (importOrigin
       const bytes = await actual.readHrDocumentFile(...args);
       reads.buffers.push(bytes);
       return bytes;
+    }),
+    writeHrDocumentFile: vi.fn(async (...args: Parameters<typeof actual.writeHrDocumentFile>) => {
+      if (writes.fail) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      return actual.writeHrDocumentFile(...args);
     })
   };
 });
@@ -199,6 +205,7 @@ beforeEach(async () => {
   gate.coreOn = true;
   gate.docsOn = true;
   gate.quotaMb = 100;
+  writes.fail = false;
   scan.refuse = false;
   scan.labels = [];
   notices.sent = [];
@@ -505,14 +512,22 @@ describe("uploadHrDocument", () => {
       return w;
     })();
     await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
-    expect(raw).toHaveLength(2);
-    expect(raw[0].sql).toMatch(/^SELECT id FROM `HrDocumentType` WHERE id = \? LOCK IN SHARE MODE$/);
-    expect(raw[0].values).toEqual([T_DEGREE]);
+    // Gap fix D1: the storage reservation's meter lock is its OWN earlier transaction, before the file is written; the
+    // storing transaction's order below is unchanged by it.
+    const meterAt = raw.findIndex((r) => r.sql.includes("`HrStorageMeter`"));
+    expect(meterAt).toBe(0);
+    expect(raw[meterAt].sql).toMatch(/FOR UPDATE$/);
+    const storing = raw.filter((r) => !r.sql.includes("`HrStorageMeter`"));
+    expect(storing).toHaveLength(2);
+    expect(storing[0].sql).toMatch(/^SELECT id FROM `HrDocumentType` WHERE id = \? LOCK IN SHARE MODE$/);
+    expect(storing[0].values).toEqual([T_DEGREE]);
     // The owner's own upload: the subject alone (the actor is the subject).
-    expect(raw[1].sql).toMatch(/^SELECT id FROM `User` WHERE id = \? FOR UPDATE$/);
-    expect(raw[1].values).toEqual(["asha"]);
-    const txAt = calls.indexOf("$transaction");
-    const typeLockAt = calls.indexOf("$queryRaw");
+    expect(storing[1].sql).toMatch(/^SELECT id FROM `User` WHERE id = \? FOR UPDATE$/);
+    expect(storing[1].values).toEqual(["asha"]);
+    expect(calls.filter((c) => c === "$transaction")).toHaveLength(2);
+    const txAt = calls.lastIndexOf("$transaction");
+    expect(calls.indexOf("hrStorageReservation.create")).toBeLessThan(txAt);
+    const typeLockAt = calls.indexOf("$queryRaw", txAt);
     const userLockAt = calls.indexOf("$queryRaw", typeLockAt + 1);
     expect(typeLockAt).toBeGreaterThan(txAt);
     expect(userLockAt).toBeGreaterThan(typeLockAt);
@@ -520,6 +535,9 @@ describe("uploadHrDocument", () => {
     const dupCheckAt = calls.indexOf("hrDocument.findFirst", userLockAt);
     expect(dupCheckAt).toBeGreaterThan(userLockAt);
     expect(calls.indexOf("hrDocument.create")).toBeGreaterThan(dupCheckAt);
+    // The reservation is deleted inside the storing transaction, and nothing is left reserved.
+    expect(calls.indexOf("hrStorageReservation.deleteMany", txAt)).toBeGreaterThan(userLockAt);
+    expect(world.hrStorageReservation).toEqual([]);
   });
 
   it("HR's upload for someone else locks the subject's and the uploader's User rows together, ascending, in one statement (the D10/D12 order)", async () => {
@@ -530,10 +548,12 @@ describe("uploadHrDocument", () => {
       return w;
     })();
     await run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_DEGREE })));
-    expect(raw).toHaveLength(2);
-    expect(raw[0].sql).toMatch(/LOCK IN SHARE MODE$/);
-    expect(raw[1].sql).toMatch(/^SELECT id FROM `User` WHERE id IN \(\?(, \?)*\) ORDER BY id FOR UPDATE$/);
-    expect(raw[1].values).toEqual(["asha", "hal"]);
+    // The storing transaction's statements (gap fix D1's meter lock is its own earlier transaction).
+    const storing = raw.filter((r) => !r.sql.includes("`HrStorageMeter`"));
+    expect(storing).toHaveLength(2);
+    expect(storing[0].sql).toMatch(/LOCK IN SHARE MODE$/);
+    expect(storing[1].sql).toMatch(/^SELECT id FROM `User` WHERE id IN \(\?(, \?)*\) ORDER BY id FOR UPDATE$/);
+    expect(storing[1].values).toEqual(["asha", "hal"]);
   });
 
   describe("a type edited between the early check and the lock: the locked row is re-checked in full (carry-over A)", () => {
@@ -619,13 +639,14 @@ describe("uploadHrDocument", () => {
       calls = w.calls;
       // The ordering on a successful upload: the quota is read under the subject's lock, before the duplicate check.
       await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
-      const userLockAt = calls.indexOf("$queryRaw", calls.indexOf("$queryRaw") + 1);
-      expect(w.raw[1].sql).toMatch(/FROM `User` .*FOR UPDATE$/);
+      const storingAt = calls.lastIndexOf("$transaction");
+      const userLockAt = calls.indexOf("$queryRaw", calls.indexOf("$queryRaw", storingAt) + 1);
+      expect(w.raw.filter((r) => !r.sql.includes("`HrStorageMeter`"))[1].sql).toMatch(/FROM `User` .*FOR UPDATE$/);
       const quotaAt = calls.indexOf("hrDocument.aggregate", userLockAt);
       expect(quotaAt).toBeGreaterThan(userLockAt);
       expect(calls.indexOf("hrDocument.findFirst", userLockAt)).toBeGreaterThan(quotaAt);
-      // An early read happened too, before the transaction.
-      expect(calls.indexOf("hrDocument.aggregate")).toBeLessThan(calls.indexOf("$transaction"));
+      // An early read happened too, before the storing transaction: the reservation's (gap fix D1).
+      expect(calls.indexOf("hrDocument.aggregate")).toBeLessThan(storingAt);
       const stored = await storedFiles();
       expect(stored).toHaveLength(1);
 
@@ -646,6 +667,45 @@ describe("uploadHrDocument", () => {
       expect(world.hrDocument).toHaveLength(rowsBefore);
       expect(world.auditLog).toHaveLength(auditsBefore);
       expect(await storedFiles()).toEqual(stored);
+    });
+
+    it("gap fix D1: every failure path releases the reservation, and a success leaves none behind", async () => {
+      // Refused at the reservation: nothing reserved, no file.
+      gate.quotaMb = 1;
+      addDoc({ userId: "eve", uploadedById: "eve", sizeBytes: MB });
+      expect((await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }))))).code).toBe("HR_STORAGE_FULL");
+      expect(world.hrStorageReservation).toEqual([]);
+      gate.quotaMb = 100;
+      // The file write fails after the reservation: released, the write's error stands.
+      writes.fail = true;
+      await expect(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })))).rejects.toMatchObject({ code: "ENOSPC" });
+      writes.fail = false;
+      expect(world.hrDocument.filter((d) => d.userId === "asha")).toEqual([]);
+      expect(world.hrStorageReservation).toEqual([]);
+      expect(await storedFiles()).toEqual([]);
+      // The storing transaction refuses (a duplicate stored meanwhile): its file is removed and the reservation released.
+      const kept = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
+      expect(world.hrStorageReservation).toEqual([]);
+      const original = client.$queryRaw;
+      client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        // The kept row is soft-deleted before the early duplicate check and restored at the lock: only the in-tx check refuses.
+        if (strings.join("?").includes("FROM `User`")) world.hrDocument.find((d) => d.id === kept.id)!.deletedAt = null;
+        return original(strings, ...values);
+      };
+      world.hrDocument.find((d) => d.id === kept.id)!.deletedAt = new Date();
+      const dup = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }))));
+      client.$queryRaw = original;
+      expect(dup.code).toBe("HR_DOCUMENT_DUPLICATE");
+      expect(world.hrStorageReservation).toEqual([]);
+      expect(await storedFiles()).toEqual([`${kept.id}.bin`]);
+      // A reservation that is gone by the time the row is stored (the sweep took a dead one): 409 HR_REQUEST_BUSY, no row, no file.
+      const originalDelete = client.hrStorageReservation.deleteMany;
+      client.hrStorageReservation.deleteMany = async () => ({ count: 0 });
+      const lost = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("lost")))));
+      client.hrStorageReservation.deleteMany = originalDelete;
+      expect([lost.statusCode, lost.code]).toEqual([409, "HR_REQUEST_BUSY"]);
+      expect(await storedFiles()).toEqual([`${kept.id}.bin`]);
+      expect(world.hrDocument.filter((d) => d.userId === "asha").map((d) => d.id)).toEqual([kept.id]);
     });
 
     it("a refused upload removes nothing it did not write, and a written file is removed when the in-tx check refuses (3a D15)", async () => {

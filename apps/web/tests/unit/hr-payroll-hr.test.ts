@@ -116,6 +116,52 @@ describe("pure helpers", () => {
   });
 });
 
+const withRequest = (over: Record<string, unknown> = {}) => monthView({ state: "LOCK_REQUESTED", lockRequest: request(), ...over });
+async function openPage(v: Record<string, unknown>): Promise<void> {
+  serve({ "/hr/payroll/2026-11": v, "/leave/payroll": report() });
+  mount(createElement(HrPayrollMonthPage, { month: "2026-11" }));
+  await flush();
+}
+
+describe("gap fixes B1/B2 and the new codes", () => {
+  it("says plainly when no one can approve, and what to do", async () => {
+    await openPage(withRequest({ approvers: { eligible: 0, viaFallback: false, none: true } }));
+    expect(text()).toContain("No one can approve this: every approver's own figures changed.");
+    expect(text()).toContain("Turn on \"Let a super admin approve\" in HR settings, or give the approver role to someone else.");
+    expect(document.querySelector("[role=alert]")).toBeTruthy();
+  });
+  it("shows the fallback badge when only a super admin can approve, and nothing when regular approvers exist", async () => {
+    await openPage(withRequest({ approvers: { eligible: 0, viaFallback: true, none: false } }));
+    expect(text()).toContain("Fallback");
+    expect(text()).toContain("Only a super admin can approve this (fallback).");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    await openPage(withRequest({ approvers: { eligible: 2, viaFallback: false, none: false } }));
+    expect(text()).not.toContain("super admin can approve");
+    expect(text()).not.toContain("No one can approve");
+  });
+  it("highlights the viewer's own row in the people check and shows Your row with the changed warning", async () => {
+    const me = { user: asha, employeeCode: "E-101", status: "NEW", joinDate: "2026-11-03", lastWorkingDate: null, isViewer: true };
+    await openPage(monthView({
+      peopleCheck: { joined: [me], leaving: [], inactiveWithoutLastDay: 0, withoutBankDetails: 0 },
+      viewerRow: { ...me, paidDays: 20, lopDays: 1, changedSinceLastLock: true }
+    }));
+    expect(document.querySelectorAll('[data-viewer="true"]').length).toBe(2);
+    expect(text()).toContain("Your row");
+    expect(text()).toContain("You");
+    expect(text()).toContain("Your figures changed since the last lock. Someone else must approve this lock.");
+  });
+  it("has no Your row when the viewer is not in the month", async () => {
+    await openPage(monthView({ viewerRow: null }));
+    expect(text()).not.toContain("Your row");
+  });
+  it("shows plain messages for the two new codes and the unavailable allowance", () => {
+    expect(payrollServerMessage(fail(403, "HR_PAYROLL_LOCK_OWN_CHANGE", ""))).toBe("Your own payroll figures changed since the last lock. Someone else must approve this lock.");
+    expect(payrollServerMessage(fail(409, "HR_NO_ELIGIBLE_CHECKER", ""))).toContain("No approver is free to decide this");
+    expect(payrollServerMessage(fail(503, "HR_RATE_LIMIT_UNAVAILABLE", "x"))).toBe("We couldn't check your allowance just now. Try again in a moment.");
+  });
+});
+
 describe("month list", () => {
   it("shows states, counts and 'Waiting for you', as cards and as a table", async () => {
     serve({ "/hr/payroll/months": [summary({ state: "LOCK_REQUESTED", waitingForCaller: true }), summary({ month: "2026-10", state: "LOCKED", version: 2, lockedAt: "2026-11-03T10:00:00.000Z", lockedBy: ravi })] });
@@ -188,12 +234,6 @@ describe("send for lock approval", () => {
 });
 
 describe("approve, send back, cancel", () => {
-  const withRequest = (over: Record<string, unknown> = {}) => monthView({ state: "LOCK_REQUESTED", lockRequest: request(), ...over });
-  const openPage = async (v: Record<string, unknown>) => {
-    serve({ "/hr/payroll/2026-11": v, "/leave/payroll": report() });
-    mount(createElement(HrPayrollMonthPage, { month: "2026-11" }));
-    await flush();
-  };
   it("the requester sees 'Waiting for ...' and no approve button", async () => {
     await openPage(withRequest({ can: can({ cancelRequest: true }) }));
     expect(button("Approve and lock")).toBeUndefined();

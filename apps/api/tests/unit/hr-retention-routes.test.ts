@@ -62,6 +62,13 @@ vi.mock("../../src/services/hr-retention/retention-erase.handler.js", async (imp
 vi.mock("../../src/services/hr-retention/pre-joiner-erase.js", () => ({
   eraseHrPreJoinerNow: (a: unknown, id: string, b: unknown) => eraseHrPreJoinerNow(a, id, b)
 }));
+const listHrRetentionNeedsExitDate = vi.fn(async (_a: unknown) => ({ items: [], total: 0 }));
+const setHrFormerEmployeeExitDate = vi.fn(async (_a: unknown, id: string, b: { lastWorkingDate: string }) => ({ userId: id, lastWorkingDate: b.lastWorkingDate }));
+vi.mock("../../src/services/hr-retention/retention-exit-date.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/hr-retention/retention-exit-date.js")>()),
+  listHrRetentionNeedsExitDate: (a: unknown) => listHrRetentionNeedsExitDate(a),
+  setHrFormerEmployeeExitDate: (a: unknown, id: string, b: { lastWorkingDate: string }) => setHrFormerEmployeeExitDate(a, id, b)
+}));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler, AppError } = await import("../../src/middleware/error.js");
@@ -143,7 +150,7 @@ describe("/api/hr/retention: who reaches what", () => {
       expect(res.status, name).toBe(200);
       expect(res.headers["cache-control"], name).toContain("no-store");
       expect(res.headers.pragma, name).toBe("no-cache");
-      const [actor, second, third] = SERVICE[name].mock.calls[0] as [Record<string, unknown>, unknown, unknown];
+      const [actor, second] = SERVICE[name].mock.calls[0] as [Record<string, unknown>, unknown, unknown];
       expect(actor).toMatchObject({ id: currentUserId });
       if (name !== "queue") expect(second, name).toBe(CASE);
     }
@@ -197,5 +204,50 @@ describe("/api/hr/retention: parsing and errors", () => {
     const res = await ROUTES.eraseNow();
     expect(res.status).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain("MARKER");
+  });
+});
+
+describe("gap fix C2: Needs an exit date", () => {
+  const PERSON = "8b3f1c2e-7777-4a5b-9c8d-000000000001";
+  const list = () => request(app()).get("/api/hr/retention/needs-exit-date");
+  const setDay = (body: unknown = { lastWorkingDate: "2019-06-30" }, id = PERSON) => request(app()).post(`/api/hr/retention/people/${id}/exit-date`).send(body as object);
+
+  beforeEach(() => {
+    listHrRetentionNeedsExitDate.mockClear();
+    setHrFormerEmployeeExitDate.mockClear();
+  });
+
+  it("the list is hr:config (HR without it, an ADMIN, an employee: 403); the write is hr:manage (an ADMIN, an employee: 403)", async () => {
+    for (const perms of [HR, ADMIN, EMPLOYEE_BASELINE]) {
+      currentPermissions = perms;
+      expect((await list()).status).toBe(403);
+    }
+    for (const perms of [ADMIN, EMPLOYEE_BASELINE]) {
+      currentPermissions = perms;
+      expect((await setDay()).status).toBe(403);
+    }
+    expect(listHrRetentionNeedsExitDate).not.toHaveBeenCalled();
+    expect(setHrFormerEmployeeExitDate).not.toHaveBeenCalled();
+
+    currentPermissions = HR;
+    const res = await setDay();
+    expect([res.status, res.body]).toEqual([200, { userId: PERSON, lastWorkingDate: "2019-06-30" }]);
+    expect(res.headers["cache-control"]).toContain("no-store");
+    expect(setHrFormerEmployeeExitDate.mock.calls[0][0]).toMatchObject({ id: currentUserId });
+
+    currentPermissions = HR_ADMIN;
+    expect((await list()).body).toEqual({ items: [], total: 0 });
+  });
+
+  it("a bad body or an unknown key is 422 HR_RETENTION_INVALID; a malformed id is 404; no service runs", async () => {
+    for (const body of [{}, { lastWorkingDate: "2019-02-30" }, { lastWorkingDate: "2019-06-30", userId: "x" }]) {
+      const res = await setDay(body);
+      expect([res.status, res.body.code], JSON.stringify(body)).toEqual([422, "HR_RETENTION_INVALID"]);
+    }
+    expect((await request(app()).get("/api/hr/retention/needs-exit-date?take=5")).status).toBe(422);
+    const long = await setDay(undefined, "x".repeat(192));
+    expect([long.status, long.body.code]).toEqual([404, "HR_PERSON_NOT_FOUND"]);
+    expect(setHrFormerEmployeeExitDate).not.toHaveBeenCalled();
+    expect(listHrRetentionNeedsExitDate).not.toHaveBeenCalled();
   });
 });

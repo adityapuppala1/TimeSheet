@@ -305,3 +305,105 @@ describe("no value, free text or shown id ever reaches a row (D3)", () => {
     for (const row of page.rows) expect(w.state.audit.some((a) => a.id === row.key)).toBe(false);
   });
 });
+
+describe("gap fix A1: the device", () => {
+  it("shows the recorded user agent decoded on the server, never raw; no user agent reads as null", async () => {
+    w.add({
+      action: "hr.profile_revealed",
+      entity: "EmployeeProfile",
+      entityId: "asha",
+      metadata: { subjectUserId: "asha", field: "pan" },
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    });
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: "ravi", metadata: { subjectUserId: "ravi", field: "pan" }, userAgent: "curl/8.4.0" });
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: "ravi", metadata: { subjectUserId: "ravi", field: "uan" } });
+    const page = await list();
+    expect(page.rows.map((r) => r.device)).toEqual(["Chrome on Windows 10/11", "Unknown device", null]);
+    expect(JSON.stringify(page)).not.toContain("Mozilla");
+    expect(JSON.stringify(page)).not.toContain("curl");
+  });
+});
+
+describe("gap fix A2: opened records", () => {
+  beforeEach(() => {
+    w.state.preJoiners.push({ id: "pj-1", name: "Asha Candidate", erasedAt: null, userId: "asha" }, { id: "pj-3", name: "Ravi Candidate", erasedAt: null, userId: null });
+  });
+
+  it("lists the person page, candidate and exit opens under VIEW, with their own labels and whose data", async () => {
+    w.add({ action: "hr.profile_viewed", entity: "EmployeeProfile", entityId: "asha", metadata: { subjectUserId: "asha" } });
+    w.add({ action: "hr.pre_joiner_viewed", entity: "HrPreJoiner", entityId: "pj-3", metadata: { preJoinerId: "pj-3" } });
+    w.add({ action: "hr.exit_viewed", entity: "HrExit", entityId: "exit-r", metadata: { exitId: "exit-r", subjectUserId: "ravi", interview: true } });
+    w.add({ action: "hr.exit_viewed", entity: "HrExit", entityId: "exit-a", metadata: { exitId: "exit-a", subjectUserId: "asha", interview: false } });
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: "asha", metadata: { subjectUserId: "asha", field: "pan" } });
+    const page = await list({ category: "VIEW" });
+    expect(page.rows.map((r) => [r.category, r.label, r.subject.kind === "person" || r.subject.kind === "candidate" ? r.subject.name : r.subject.kind, r.detail])).toEqual([
+      ["VIEW", "Opened a person's HR profile", "Asha Test", null],
+      ["VIEW", "Opened a candidate's details", "Ravi Candidate", null],
+      ["VIEW", "Opened an exit record", "Ravi Test", "Including the exit interview"],
+      ["VIEW", "Opened an exit record", "Asha Test", null]
+    ]);
+    expect(page.rows[1].subject).toEqual({ kind: "candidate", name: "Ravi Candidate" });
+  });
+
+  it("the subject filter finds a converted candidate's opened details too", async () => {
+    w.add({ action: "hr.pre_joiner_viewed", entity: "HrPreJoiner", entityId: "pj-1", metadata: { preJoinerId: "pj-1" } });
+    w.add({ action: "hr.pre_joiner_viewed", entity: "HrPreJoiner", entityId: "pj-3", metadata: { preJoinerId: "pj-3" } });
+    const page = await list({ subjectUserId: "asha" });
+    expect(page.rows.map((r) => [r.label, r.subject])).toEqual([["Opened a candidate's details", { kind: "person", userId: "asha", name: "Asha Test", linkable: true }]]);
+  });
+
+  it("Lane C3: a candidate export shows its candidate (or the person they became) and says 'Candidate copy'; the subject filter finds it", async () => {
+    w.add({ action: "hr.data_exported", entity: "HrPreJoiner", entityId: "pj-3", metadata: { preJoinerId: "pj-3", edition: "candidate", format: "pdf" } });
+    w.add({ action: "hr.data_exported", entity: "HrPreJoiner", entityId: "pj-1", metadata: { preJoinerId: "pj-1", edition: "candidate", format: "json" } });
+    w.add({ action: "hr.data_exported", entityId: "ravi", metadata: { subjectUserId: "ravi", edition: "hr", format: "json" } });
+    const page = await list({ category: "EXPORT" });
+    expect(page.rows.map((r) => [r.label, r.subject, r.detail])).toEqual([
+      ["Downloaded HR data", { kind: "candidate", name: "Ravi Candidate" }, "Candidate copy · PDF"],
+      ["Downloaded HR data", { kind: "person", userId: "asha", name: "Asha Test", linkable: true }, "Candidate copy · JSON"],
+      ["Downloaded HR data", { kind: "person", userId: "ravi", name: "Ravi Test", linkable: true }, "HR copy · JSON"]
+    ]);
+    const asha = await list({ subjectUserId: "asha" });
+    expect(asha.rows.map((r) => r.detail)).toEqual(["Candidate copy · JSON"]);
+  });
+});
+
+describe("gap fix A4: rows about the caller's own data are hidden from the caller", () => {
+  it("hides every row whose subject is the caller (by user id or a converted candidate record), in the database query, for own=include too", async () => {
+    w.state.preJoiners.push({ id: "pj-me", name: "Kiran Candidate", erasedAt: null, userId: ME });
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: ME, metadata: { subjectUserId: ME, field: "bank" } });
+    w.add({ action: "hr.profile_viewed", entity: "EmployeeProfile", entityId: ME, metadata: { subjectUserId: ME } });
+    w.add({ action: "hr.data_exported", actorId: ME, entityId: ME, metadata: { subjectUserId: ME, edition: "self", format: "pdf" } });
+    w.add({ action: "hr.document_viewed", entity: "HrDocument", entityId: "doc-x", metadata: { preJoinerId: "pj-me", documentId: "doc-x" } });
+    w.add({ action: "hr.pre_joiner_viewed", entity: "HrPreJoiner", entityId: "pj-me", metadata: { preJoinerId: "pj-me" } });
+    // Kept: about someone else, and rows with no subject at all (a workspace file, this log's own rows, a candidate).
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: "asha", metadata: { subjectUserId: "asha", field: "bank" } });
+    w.add({ action: "hr.payroll_exported", entity: "PayrollReport", entityId: "2026-11", metadata: { month: "2026-11", rows: 4 } });
+    w.add({ action: "hr.access_log_viewed", entity: "HrAccessLog", metadata: { from: "2026-11-01", to: "2026-11-30", category: "ALL", own: "exclude" } });
+    w.add({ action: "hr.change_revealed", entity: "HrChangeRequest", entityId: "req-ws", metadata: { requestId: "req-ws", kind: "PAYROLL_REOPEN", field: "2026-11" } });
+    w.add({ action: "hr.pre_joiner_viewed", entity: "HrPreJoiner", entityId: "pj-9", metadata: { preJoinerId: "pj-9" } });
+    for (const own of ["exclude", "include"]) {
+      const page = await list({ own });
+      expect(page.rows.map((r) => r.label), own).toEqual([
+        "Revealed a profile field",
+        "Downloaded a payroll file",
+        "Looked at this log",
+        "Revealed a value in an HR request",
+        "Opened a candidate's details"
+      ]);
+      expect(JSON.stringify(page), own).not.toContain(ME);
+    }
+    // The same rows ARE shown to another admin.
+    const other = await list({ own: "include" }, { id: "actor-hr", role: "HR_ADMIN", permissions: HR_ADMIN_PERMS, ip: "198.51.100.5" });
+    expect(other.rows.filter((r) => r.subject.kind === "person" && r.subject.userId === ME).length).toBe(5);
+    expect(other.rows.filter((r) => r.label === "Opened a candidate's details")).toHaveLength(2);
+  });
+
+  it("the CSV hides them too", async () => {
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: ME, metadata: { subjectUserId: ME, field: "bank" } });
+    w.add({ action: "hr.profile_revealed", entity: "EmployeeProfile", entityId: "asha", metadata: { subjectUserId: "asha", field: "bank" } });
+    const { exportHrAccessLog } = await import("../../src/services/hr-access-report/access-report.service.js");
+    const file = await exportHrAccessLog(caller(), { own: "include" }, NOW);
+    expect(file.rows).toBe(1);
+    expect(file.body.toString("utf8")).not.toContain("Kiran Test");
+  });
+});

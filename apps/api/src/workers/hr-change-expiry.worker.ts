@@ -23,6 +23,11 @@
  * failing row is logged by document id and error code by the sweep itself). It needs no module gate: the
  * purge was already approved.
  *
+ * Then the dead storage reservations (gap fix D1: sweepDeadHrStorageReservations in document-quota.ts): an
+ * upload that crashed between reserving its bytes and storing its row leaves a reservation (dead after an
+ * hour, so it already stopped counting) and maybe an orphan file. This deletes the reservation and, when no
+ * document has its id, the file. Never throws; logs a count only.
+ *
  * Outside any SLA_ENABLED gate on purpose: this is not an SLA feature. Mail goes through the normal
  * mail service, so a dev box sends real mail only when a request actually expired.
  */
@@ -32,6 +37,7 @@ import { runOncePerTick } from "../services/job-claim.service.js";
 import { expireDueHrChangeRequests, notifyExpiredHrChanges } from "../services/hr-change/hr-change.service.js";
 import { forgetExpiredWorkEmailSwaps } from "../services/hr-profile/email-swap.js";
 import { sweepPurgedHrDocumentFiles } from "../services/hr-documents/document-purge.handler.js";
+import { sweepDeadHrStorageReservations } from "../services/hr-documents/document-quota.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { errorCodeOf } from "../utils/error-code.js";
 
@@ -73,6 +79,19 @@ export async function sweepPurgedDocumentFiles(): Promise<number> {
   }
 }
 
+/** One org's dead storage reservations (gap fix D1: a crash between an upload's reservation and its commit). Never throws (a failure
+ *  is logged by code only). Exported for tests and a manual run. */
+export async function sweepDeadStorageReservations(now: Date = new Date()): Promise<number> {
+  try {
+    const released = await sweepDeadHrStorageReservations(now);
+    if (released > 0) console.info(`[hr-change-expiry] ${requireTenantContext().orgSlug}: released ${released} dead HR storage reservation(s).`);
+    return released;
+  } catch (error) {
+    console.error(`[hr-change-expiry] the HR storage reservation sweep failed: ${errorCodeOf(error)}`);
+    return 0;
+  }
+}
+
 export function startHrChangeExpiryWorker(): void {
   if (started) return;
   started = true;
@@ -82,6 +101,7 @@ export function startHrChangeExpiryWorker(): void {
     runOncePerTick("hr-change-expiry", "day", () => runForEveryOrg("hr-change-expiry", async () => {
         await forgetWorkEmailSwaps();
         await sweepPurgedDocumentFiles();
+        await sweepDeadStorageReservations();
         await runHrChangeExpiry();
       }))
       .catch((error) => console.error(`[hr-change-expiry] run failed: ${errorCodeOf(error)}`))

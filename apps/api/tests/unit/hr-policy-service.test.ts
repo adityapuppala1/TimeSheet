@@ -503,6 +503,8 @@ describe("quota", () => {
     expect(versionsOf(id)).toHaveLength(0);
     expect(policyRow(id).currentVersionId).toBeNull();
     expect(world.auditLog.filter((a) => a.action === "hr.policy_version_published")).toHaveLength(0);
+    // Gap fix D1: neither refusal leaves bytes reserved.
+    expect(world.hrStorageReservation).toEqual([]);
   });
 
   it("a policy archived after the early check is refused under its lock: 409 HR_POLICY_ARCHIVED, no stored file, no version", async () => {
@@ -512,6 +514,8 @@ describe("quota", () => {
     };
     expect(await refusedWith(run(() => svc.publishHrPolicyVersion(HR_ADMIN(), id, upload())))).toMatchObject({ statusCode: 409, code: "HR_POLICY_ARCHIVED" });
     expect(await storedFiles()).toEqual([]);
+    // Gap fix D1: the refused transaction's reservation is released.
+    expect(world.hrStorageReservation).toEqual([]);
     expect(versionsOf(id)).toHaveLength(0);
     expect(world.hrDocument).toHaveLength(0);
     expect(policyRow(id).currentVersionId).toBeNull();
@@ -671,10 +675,17 @@ describe("lock order", () => {
     raw.length = 0;
     calls.length = 0;
     await run(() => svc.publishHrPolicyVersion(HR_ADMIN(), id, upload()));
-    // The lock is the FIRST call inside the transaction: before the document insert and anything else.
-    const inTx = calls.slice(calls.indexOf("$transaction") + 1);
+    // Gap fix D1: the storage reservation is its own earlier transaction (the meter row only), before the file is written.
+    expect(calls.filter((c) => c === "$transaction")).toHaveLength(2);
+    expect(raw.findIndex((s) => s.sql.includes("`HrStorageMeter`"))).toBe(0);
+    // The lock is the FIRST call inside the storing transaction: before the document insert and anything else.
+    const inTx = calls.slice(calls.lastIndexOf("$transaction") + 1);
     expect(inTx[0]).toBe("$queryRaw");
     expect(inTx.indexOf("$queryRaw")).toBeLessThan(inTx.indexOf("hrDocument.create"));
+    // The reservation is deleted in the same commit as the rows.
+    expect(inTx).toContain("hrStorageReservation.deleteMany");
+    const storing = raw.filter((s) => !s.sql.includes("`HrStorageMeter`"));
+    raw.splice(0, raw.length, ...storing);
     const policyLock = raw.findIndex((s) => /FROM `HrCompanyPolicy` WHERE id = \? FOR UPDATE/.test(s.sql));
     expect(policyLock).toBe(0);
     expect(raw[policyLock].values).toEqual([id]);

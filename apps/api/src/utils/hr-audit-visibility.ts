@@ -157,7 +157,13 @@ export const HR_ACCESS_LOG_ACTIONS = [
   "hr.payroll_sensitive_exported",
   "hr.payroll_fnf_exported",
   "hr.access_log_viewed",
-  "hr.access_log_exported"
+  "hr.access_log_exported",
+  // Gap fix A2: opening a person's HR page, a candidate's details or an exit record (one row per viewer, record and hour).
+  "hr.profile_viewed",
+  "hr.pre_joiner_viewed",
+  "hr.exit_viewed",
+  // Gap fix A5: the nightly worker's note that it deleted rows past the keep period (a system row, counts and a day only).
+  "hr.access_log_pruned"
 ] as const;
 export type HrAccessLogAction = (typeof HR_ACCESS_LOG_ACTIONS)[number];
 
@@ -212,6 +218,10 @@ function ownEntityRows(prefix: string, entity: string, ids: readonly string[] | 
   return { action: { startsWith: prefix }, OR: [{ entity: { not: entity } }, { entityId: { in: [...ids] } }] };
 }
 
+/** Gap fix C2's row, HR recording a former employee's exit day (services/hr-retention/retention-exit-date.ts writes it, with
+ *  metadata.subjectUserId). A literal here so this file imports nothing from services/; a test pins the two together. */
+export const HR_FORMER_EMPLOYEE_EXIT_DATE_AUDIT_ACTION = "hr.former_employee_exit_date_set";
+
 /**
  * Plan 5 D4 and plan 6 D5 on the Audit log page (and in the person's own Download my data): the rows ABOUT the caller which an hr:view holder must not read about themselves
  * (their reviews, their confirm note, the dates and decisions of an extension asked about them). How each names its subject:
@@ -221,6 +231,8 @@ function ownEntityRows(prefix: string, entity: string, ids: readonly string[] | 
  *     kinds, plan 6 D5): `metadata.subjectUserId` (requested, approved, rejected, cancelled, expired and revealed write it);
  *   - plan 6 D5: an `hr.exit_*` row on one of the caller's exits, an `hr.retention_*` row on one of the caller's retention cases
  *     (by entity id, `own`; ownEntityRows). Without `own`, every exit and retention row (fails closed).
+ *   - final review fix: `hr.former_employee_exit_date_set` (HR recording a former employee's exit day): `metadata.subjectUserId`
+ *     (the action name is the scalar beside it; one without the path is hidden from every hr:view holder).
  * NULL, AND FAILING CLOSED: a JSON path missing from a row compares as NULL, and NOT(NULL) drops the row for EVERY caller. So each
  * JSON comparison sits beside a scalar one that is FALSE for the rows it must leave alone (entity not User for the second branch,
  * the request entity and a probation kind for the third): a row of those shapes WITHOUT a subjectUserId is hidden from every hr:view
@@ -232,6 +244,8 @@ export function hrOwnSubjectRows(callerId: string, own?: HrOwnAuditRefs): Prisma
     OR: [
       { action: { startsWith: HR_PROBATION_AUDIT_PREFIX }, entity: "User", entityId: callerId },
       { AND: [{ action: { startsWith: HR_PROBATION_AUDIT_PREFIX }, entity: { not: "User" } }, aboutCaller] },
+      // Final review fix: HR recording a former employee's exit day (gap fix C2) is HR's administrative action about them.
+      { AND: [{ action: HR_FORMER_EMPLOYEE_EXIT_DATE_AUDIT_ACTION }, aboutCaller] },
       ...hiddenKindChangeRows().map((rows) => ({ AND: [rows, aboutCaller] })),
       ownEntityRows(HR_EXIT_AUDIT_PREFIX, HR_EXIT_AUDIT_ENTITY, own?.exitIds),
       ownEntityRows(HR_RETENTION_AUDIT_PREFIX, HR_RETENTION_AUDIT_ENTITY, own?.retentionCaseIds)

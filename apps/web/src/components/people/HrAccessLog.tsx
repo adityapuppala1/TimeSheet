@@ -6,7 +6,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Download, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import type { HrAccessLogRow } from "@timesheet/shared";
+import { HR_ACCESS_LOG_OWN_ROWS_NOTE, type HrAccessLogRow } from "@timesheet/shared";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { ACCESS_LOG_EMPTY, ACCESS_LOG_FOOTNOTE, ACCESS_LOG_LOAD_ERROR, ACCESS_LOG_TABLE_CAPTION, KIND_OPTIONS, NO_FILTERS, accessLogError, accessLogWhen, activeFilterCount, subjectText } from "../../lib/hr-access-log";
 import { runInBackground } from "../../lib/run-in-background";
@@ -135,6 +135,7 @@ function LogCard({ r }: Readonly<{ r: HrAccessLogRow }>) {
         {r.ownData && <span className="text-muted-foreground"> (their own data)</span>}
       </p>
       {r.detail && <p className="min-w-0 break-words text-muted-foreground">{r.detail}</p>}
+      <p className="text-xs text-muted-foreground">{`Device: ${r.device ?? "Not recorded"}`}</p>
       <p className="text-xs text-muted-foreground">{`IP address: ${r.ip ?? "Not recorded"}`}</p>
     </li>
   );
@@ -152,6 +153,7 @@ function LogTable({ rows }: Readonly<{ rows: HrAccessLogRow[] }>) {
             <TableHead>What</TableHead>
             <TableHead>Whose data</TableHead>
             <TableHead>Detail</TableHead>
+            <TableHead>Device</TableHead>
             <TableHead>IP address</TableHead>
           </TableRow>
         </TableHeader>
@@ -171,6 +173,7 @@ function LogTable({ rows }: Readonly<{ rows: HrAccessLogRow[] }>) {
                 {r.ownData && <span className="text-muted-foreground"> (their own data)</span>}
               </TableCell>
               <TableCell className="min-w-0 break-words text-muted-foreground">{r.detail ?? "-"}</TableCell>
+              <TableCell className="min-w-0 break-words text-muted-foreground">{r.device ?? "Not recorded"}</TableCell>
               <TableCell className="whitespace-nowrap text-muted-foreground">{r.ip ?? "Not recorded"}</TableCell>
             </TableRow>
           ))}
@@ -292,6 +295,7 @@ export function HrAccessLog() {
           </Button>
         </div>
       )}
+      <p className="text-xs text-muted-foreground">{HR_ACCESS_LOG_OWN_ROWS_NOTE}</p>
       <p className="text-xs text-muted-foreground">{ACCESS_LOG_FOOTNOTE}</p>
     </div>
   );

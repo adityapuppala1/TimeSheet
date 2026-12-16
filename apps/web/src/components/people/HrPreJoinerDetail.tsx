@@ -18,6 +18,8 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { HrChecklistStartDialog } from "./HrChecklistStartDialog";
+import { HrExportRecordMenu } from "./HrExportRecordMenu";
+import { HR_CANDIDATE_EXPORT_NOTE } from "../../lib/hr-offboarding";
 import { HrDocumentsTab } from "./HrDocumentsTab";
 import { HrPreJoinerConvertDialog } from "./HrPreJoinerConvertDialog";
 import { HrPreJoinerDialog } from "./HrPreJoinerDialog";
@@ -128,6 +130,15 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
                   </Button>
                 </div>
               )}
+            </div>
+          )}
+
+          {status?.enabled.core === true && held.includes(permissions.HR_VIEW) && held.includes(permissions.HR_MANAGE) && p.status !== "JOINED" && (
+            <div className="grid min-w-0 gap-1" data-testid="candidate-export">
+              <div>
+                <HrExportRecordMenu userId={p.id} candidate />
+              </div>
+              <p className="text-xs text-muted-foreground">{HR_CANDIDATE_EXPORT_NOTE}</p>
             </div>
           )}
 

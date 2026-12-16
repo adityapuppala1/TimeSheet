@@ -92,6 +92,15 @@
  *     sealed payload SERVER-SIDE (checkerRefusals): the payload itself is never served, and any failure
  *     (no keys, a damaged row, a throwing handler) fails closed (canDecide false). This is the one place
  *     a view reads a sealed column.
+ *   - Gap fix B1 (2026-12-16), refused checkers and the S2 fallback: a regular checker the handler REFUSES
+ *     for a request is not free to decide it, so it does not count as "someone else can decide". In
+ *     create (who is told; 409 HR_NO_ELIGIBLE_CHECKER when the refusals leave nobody), in the views
+ *     (canDecide; "waiting" adds the few such rows a fallback super admin can decide, judged row by
+ *     row), and in approve and reject (lockAndJudge, under the locks, on the payload read there). The
+ *     super admin still meets every rule (never the maker or subject, never refused by the handler, the
+ *     setting share-locked) and the decision is stored and audited with viaFallback: true. A refusal
+ *     the engine cannot trust (HR_CHECKER_UNVERIFIED) narrows nothing, so a faulty handler or an
+ *     unreadable payload never opens the fallback. hrChangeDeciderSummary tells HR who can still decide.
  *
  * pendingKey FORMAT: "<kind>:<subjectUserId>:<field>" when that fits the column (191 characters);
  * otherwise "sha256:" + the hex SHA-256 of that same text (71 characters). Neither kind nor field
@@ -365,19 +374,23 @@ const scopeOf = (subjectUserId: string): HrChangeScope => (isWorkspaceSubject(su
 /**
  * The view of one request for one caller. Pure. `refusal` (plan 7 D5) is the handler's refuseChecker answer for this
  * caller (checkerRefusals), applied only when the engine's own verdict is ok: canDecide false with its message.
+ * `refusedCheckers` (gap fix B1) are the kind's regular checkers the handler refuses for this request: they do not count
+ * as "someone else can decide", so a super admin on the fallback can decide a request no regular checker is free for.
  */
 export function toHrChangeView(
   row: HrChangeRow,
   names: Map<string, HrPersonRef>,
   caller: CallerFacts,
   now: Date,
-  refusal: HrCheckerRefusal | null = null
+  refusal: HrCheckerRefusal | null = null,
+  refusedCheckers: readonly string[] = []
 ): HrChangeRequestView {
   const status = row.status === "PENDING" && now.getTime() >= row.expiresAt.getTime() ? "EXPIRED" : row.status;
   let canDecide = false;
   let blockedReason: string | null = null;
   if (status === "PENDING" && caller.permissions.includes(permissions.HR_APPROVE)) {
-    const excluded = [row.makerId, row.subjectUserId, caller.id];
+    // B1: a regular checker the handler refuses for this request (refusedCheckers) is not free to decide it either.
+    const excluded = [row.makerId, row.subjectUserId, caller.id, ...refusedCheckers];
     const pool = poolForKind(caller, row.kind);
     const verdict = checkerVerdict({
       actorId: caller.id,
@@ -509,28 +522,62 @@ function runRefuseChecker(handler: HrChangeHandler, checkerId: string, payload: 
   }
 }
 
-/** One row's refusal for a view: its sealed payload opened server-side (never served), hash-checked and parsed. */
-function viewRefusal(row: HrChangeRow, payloadEnc: string | undefined, checkerId: string, ring: HrKeyRing): HrCheckerRefusal | null {
+/**
+ * Gap fix B1 (2026-12-16): the ids, of `ids`, that the handler's refuseChecker turns away for this payload. A refused
+ * regular checker cannot approve, so it is not "someone else who can decide" for the S2 fallback; without this, a request
+ * whose every regular checker is refused (a PAYROLL_REOPEN where every approver's own figures changed) could never be
+ * approved. Only a REAL refusal counts: a refuser that throws or answers out of shape (HR_CHECKER_UNVERIFIED) narrows
+ * nothing, so a faulty handler can never open the fallback. Pure.
+ */
+function refusedCheckerIds(handler: HrChangeHandler | null | undefined, ids: readonly string[], payload: unknown): string[] {
+  if (!handler?.refuseChecker) return [];
+  return ids.filter((id) => {
+    const refusal = runRefuseChecker(handler, id, payload);
+    return refusal !== null && refusal.code !== REFUSAL_UNAVAILABLE.code;
+  });
+}
+
+/** A row's sealed payload, opened, hash-checked and parsed; throws on any failure (callers fail closed). */
+function openRowPayload(handler: HrChangeHandler, row: Pick<HrChangeRow, "id" | "payloadHash">, payloadEnc: string, ring: HrKeyRing): unknown {
+  const opened = openPayload(payloadEnc, hrChangeAad(row.id, "payload"), ring);
+  if (!payloadHashMatches(opened.hash, row.payloadHash)) throw new Error("payload hash mismatch");
+  const parsed = handler.payloadSchema.safeParse(opened.payload);
+  if (!parsed.success) throw new Error("payload no longer parses");
+  return parsed.data;
+}
+
+/** A view's judgement of one row from its handler's refuseChecker: the caller's own refusal, and (B1) which of the
+ *  kind's regular checkers are refused, so the fallback can see that none of them is free. */
+interface RowRefusals {
+  refusal: HrCheckerRefusal | null;
+  refusedCheckers: string[];
+}
+
+const UNVERIFIED_ROW: RowRefusals = Object.freeze({ refusal: REFUSAL_UNAVAILABLE, refusedCheckers: [] });
+
+/** One row's refusals for a view: its sealed payload opened server-side (never served), hash-checked and parsed. */
+function viewRefusal(row: HrChangeRow, payloadEnc: string | undefined, caller: CallerFacts, ring: HrKeyRing): RowRefusals {
   const handler = hrChangeHandler(row.kind);
-  if (!handler || payloadEnc === undefined) return REFUSAL_UNAVAILABLE;
+  if (!handler || payloadEnc === undefined) return UNVERIFIED_ROW;
   try {
-    const opened = openPayload(payloadEnc, hrChangeAad(row.id, "payload"), ring);
-    if (!payloadHashMatches(opened.hash, row.payloadHash)) return REFUSAL_UNAVAILABLE;
-    const parsed = handler.payloadSchema.safeParse(opened.payload);
-    return parsed.success ? runRefuseChecker(handler, checkerId, parsed.data) : REFUSAL_UNAVAILABLE;
+    const payload = openRowPayload(handler, row, payloadEnc, ring);
+    return {
+      refusal: runRefuseChecker(handler, caller.id, payload),
+      refusedCheckers: refusedCheckerIds(handler, [...poolForKind(caller, row.kind).regularCheckerIds], payload)
+    };
   } catch (error) {
     console.error(`[hr-change] checker refusal unavailable for request ${row.id}: ${errorTag(error)}`);
-    return REFUSAL_UNAVAILABLE;
+    return UNVERIFIED_ROW;
   }
 }
 
 /**
- * Plan 7 D5: the refuseChecker answers for the rows a caller could decide, keyed by request id (only refusals are in the
- * map). Only an hr:approve holder's PENDING, unexpired rows of a kind whose handler has refuseChecker are looked at, so a
- * list without such a kind reads no sealed column at all. One query for the payloads; any failure fails every row closed.
+ * Plan 7 D5: the refuseChecker answers for the rows a caller could decide, keyed by request id. Only an hr:approve
+ * holder's PENDING, unexpired rows of a kind whose handler has refuseChecker are looked at, so a list without such a kind
+ * reads no sealed column at all. One query for the payloads; any failure fails every row closed (and narrows nothing).
  */
-async function checkerRefusals(rows: readonly HrChangeRow[], caller: CallerFacts, now: Date): Promise<Map<string, HrCheckerRefusal>> {
-  const out = new Map<string, HrCheckerRefusal>();
+async function checkerRefusals(rows: readonly HrChangeRow[], caller: CallerFacts, now: Date): Promise<Map<string, RowRefusals>> {
+  const out = new Map<string, RowRefusals>();
   if (!caller.permissions.includes(permissions.HR_APPROVE)) return out;
   const due = rows.filter((r) => r.status === "PENDING" && now.getTime() < r.expiresAt.getTime() && hrChangeHandler(r.kind)?.refuseChecker !== undefined);
   if (due.length === 0) return out;
@@ -539,15 +586,67 @@ async function checkerRefusals(rows: readonly HrChangeRow[], caller: CallerFacts
     // N3: the tenant client omits the sealed column; asked for by name, for these rows only.
     const sealed = await prisma.hrChangeRequest.findMany({ where: { id: { in: due.map((r) => r.id) } }, select: { id: true, payloadEnc: true } });
     const byId = new Map(sealed.map((r) => [r.id, r.payloadEnc]));
-    for (const row of due) {
-      const refusal = viewRefusal(row, byId.get(row.id), caller.id, ring);
-      if (refusal) out.set(row.id, refusal);
-    }
+    for (const row of due) out.set(row.id, viewRefusal(row, byId.get(row.id), caller, ring));
   } catch (error) {
     console.error(`[hr-change] checker refusals unavailable: ${errorTag(error)}`);
-    for (const row of due) out.set(row.id, REFUSAL_UNAVAILABLE);
+    for (const row of due) out.set(row.id, UNVERIFIED_ROW);
   }
   return out;
+}
+
+/** toHrChangeView of a row with its refusals (checkerRefusals' answer for it, if any). */
+function viewWithRefusals(row: HrChangeRow, names: Map<string, HrPersonRef>, caller: CallerFacts, now: Date, judged: RowRefusals | undefined): HrChangeRequestView {
+  return toHrChangeView(row, names, caller, now, judged?.refusal ?? null, judged?.refusedCheckers ?? []);
+}
+
+/* ------------------------------------------------------------------ *
+ * Who can still decide (gap fix B1, 2026-12-16)
+ * ------------------------------------------------------------------ */
+
+/** Who can decide a waiting request: `eligible` regular checkers; with none, `viaFallback` when a free super admin can
+ *  decide through the fallback; `none` when nobody can. */
+export interface HrDeciderSummary {
+  eligible: number;
+  viaFallback: boolean;
+  none: boolean;
+}
+
+/** Pure: the summary from the counts of free regular checkers and free fallback super admins (0 when the setting is off). */
+export function deciderSummary(regular: number, fallbackSuperAdmins: number): HrDeciderSummary {
+  return { eligible: regular, viaFallback: regular === 0 && fallbackSuperAdmins > 0, none: regular === 0 && fallbackSuperAdmins === 0 };
+}
+
+/** The free checkers of a request: the pool minus the maker, the subject and (B1) everyone the handler refuses. */
+function freeCheckers(pool: CheckerPool, excluded: readonly string[], refused: readonly string[]): { regular: string[]; superAdmins: string[] } {
+  const out = [...excluded, ...refused];
+  return { regular: withoutIds(pool.regularIds, out), superAdmins: withoutIds(pool.superAdminIds, out) };
+}
+
+/**
+ * B1: who can still decide this PENDING, unexpired request, for HR's "no eligible approver" state (People > Payroll's
+ * re-open). Server-side only: the payload is opened here and never served. Null when the request is not waiting or its
+ * payload can't be read (unknown, never a guess). Not a gate: approve judges again under its locks.
+ */
+export async function hrChangeDeciderSummary(id: string, now: Date = new Date()): Promise<HrDeciderSummary | null> {
+  const row = await prisma.hrChangeRequest.findUnique({ where: { id }, select: VIEW_SELECT });
+  if (row?.status !== "PENDING" || now.getTime() >= row.expiresAt.getTime()) return null;
+  const handler = hrChangeHandler(row.kind);
+  if (!handler) return null;
+  const [pool, settings] = await Promise.all([loadCheckerPool(prisma, handler.viewPermission), getHrmsSettings()]);
+  let refused: string[] = [];
+  if (handler.refuseChecker) {
+    try {
+      const sealed = await prisma.hrChangeRequest.findUnique({ where: { id: row.id }, select: { payloadEnc: true } });
+      if (!sealed) return null;
+      const payload = openRowPayload(handler, row, sealed.payloadEnc, getHrKeyRing());
+      refused = refusedCheckerIds(handler, [...pool.regularIds, ...pool.superAdminIds], payload);
+    } catch (error) {
+      console.error(`[hr-change] decider summary unavailable for request ${row.id}: ${errorTag(error)}`);
+      return null;
+    }
+  }
+  const free = freeCheckers(pool, [row.makerId, row.subjectUserId], refused);
+  return deciderSummary(free.regular.length, settings.checkerFallbackToSuperAdmin ? free.superAdmins.length : 0);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1016,6 +1115,27 @@ async function requestSubject(handler: HrChangeHandler, subjectUserId: unknown):
 }
 
 /**
+ * D7: refuse what nobody could approve, rather than let it sit until it expires. `free` counts the regular checkers and
+ * the fallback super admins (0 with the setting off) left after the maker, the subject and (B1) the handler's refusals.
+ * When refusals are what emptied the pool, the 409 says so (HR_NO_ELIGIBLE_CHECKER) instead of the generic HR_NO_CHECKER.
+ */
+function assertSomeoneCanDecide(regular: number, fallbackSuperAdmins: number, someoneRefused: boolean, fallbackOn: boolean): void {
+  if (regular > 0 || fallbackSuperAdmins > 0) return;
+  if (someoneRefused) {
+    // Neutral on purpose: who is not free may be the maker, the subject or someone the handler refuses.
+    const message = fallbackOn
+      ? "No approver is free to decide this: each one asked for it or is part of the change. Give the approver role to someone else."
+      : 'No approver is free to decide this: each one asked for it or is part of the change. Turn on "Let a super admin approve" in HR settings, or give the approver role to someone else.';
+    throw new AppError(409, message, { code: "HR_NO_ELIGIBLE_CHECKER" });
+  }
+  throw new AppError(
+    409,
+    'Nobody else can approve this yet. A super admin can give someone the HR admin role, or turn on "Let a super admin approve" in HR settings.',
+    { code: "HR_NO_CHECKER" }
+  );
+}
+
+/**
  * Asks for an HR change. Called by a module's own route (there is no generic create route, D1).
  * Refusals, in order: 422 HR_KIND_UNAVAILABLE, the module gate (403 HRMS_*), the handler's
  * assertAvailable (plan 5 D7), 403 HR_NOT_MAKER,
@@ -1064,15 +1184,10 @@ export async function createHrChangeRequest(actor: HrActor, input: CreateHrChang
   // viewPermission counts only checkers whose roles can see it too (plan 3a Task 7).
   const [pool, settings] = await Promise.all([loadCheckerPool(prisma, handler.viewPermission), getHrmsSettings()]);
   const excluded = [makerActor.id, subject.id];
-  const regular = withoutIds(pool.regularIds, excluded);
-  const superAdmins = withoutIds(pool.superAdminIds, excluded);
-  if (regular.length === 0 && (!settings.checkerFallbackToSuperAdmin || superAdmins.length === 0)) {
-    throw new AppError(
-      409,
-      'Nobody else can approve this yet. A super admin can give someone the HR admin role, or turn on "Let a super admin approve" in HR settings.',
-      { code: "HR_NO_CHECKER" }
-    );
-  }
+  // B1: a checker the handler refuses for this payload is not free to approve it (and is not told of it).
+  const refused = refusedCheckerIds(handler, [...pool.regularIds, ...pool.superAdminIds], payload);
+  const { regular, superAdmins } = freeCheckers(pool, excluded, refused);
+  assertSomeoneCanDecide(regular.length, settings.checkerFallbackToSuperAdmin ? superAdmins.length : 0, withoutIds(refused, excluded).length > 0, settings.checkerFallbackToSuperAdmin);
 
   // Fails closed (D2) before anything is written; one ring for the whole request.
   const ring = getHrKeyRing();
@@ -1296,8 +1411,17 @@ async function assertOpen(row: HrChangeRow, now: Date): Promise<void> {
   }
 }
 
-/** The S2 facts for one decision, read through `tx` (inside the decision transaction). */
-async function deciderFacts(tx: Prisma.TransactionClient, actorId: string, row: HrChangeRow): Promise<{ me: ActivePerson | null; facts: CheckerFacts }> {
+/** B1: which of a pool's ids the handler refuses for the request being decided (refusedCheckerIds on its payload). */
+type CheckerRefuser = (ids: readonly string[]) => string[];
+
+/** The S2 facts for one decision, read through `tx` (inside the decision transaction). With `refuser` (B1), the regular
+ *  checkers the handler refuses are not counted as others who could decide. */
+async function deciderFacts(
+  tx: Prisma.TransactionClient,
+  actorId: string,
+  row: HrChangeRow,
+  refuser: CheckerRefuser | null = null
+): Promise<{ me: ActivePerson | null; facts: CheckerFacts }> {
   const me = await activePerson(actorId, tx);
   // Plan 3a Task 7: a kind with a viewPermission is judged on the pool that can see it too.
   const pool = await loadCheckerPool(tx, hrChangeHandler(row.kind)?.viewPermission);
@@ -1311,7 +1435,7 @@ async function deciderFacts(tx: Prisma.TransactionClient, actorId: string, row: 
       makerId: row.makerId,
       subjectUserId: row.subjectUserId,
       approveRoleNames: pool.approveRoleNames,
-      otherCheckerCount: withoutIds(pool.regularIds, [row.makerId, row.subjectUserId, id]).length,
+      otherCheckerCount: withoutIds(pool.regularIds, [row.makerId, row.subjectUserId, id, ...(refuser ? refuser(pool.regularIds) : [])]).length,
       fallbackOn: settings?.checkerFallbackToSuperAdmin ?? false
     }
   };
@@ -1346,6 +1470,10 @@ interface LockedDecision {
  * id is locked or returned; the raw `actorRawId` is used only to judge a caller with no row, who
  * holds no roles and is always refused.
  *
+ * B1: when the verdict is HR_FALLBACK_NOT_NEEDED and the handler has refuseChecker, the request's sealed
+ * payload is read (through `tx`, under the locks; it never changes) and the caller judged again without
+ * the regular checkers the handler refuses (rowRefuser); the share-locked re-judge keeps that narrowing.
+ *
  * Every read here runs after the locks at READ COMMITTED (HR_TX_OPTIONS), so it sees what committed
  * while the locks were awaited. ACCEPTED RESIDUAL RACE: the checker pool (otherCheckerCount) counts
  * OTHER users, whose rows are not locked. A role granted to, or taken from, a third person by a
@@ -1362,7 +1490,8 @@ async function lockAndJudge(
   actorRawId: string,
   actorCanonicalId: string | null,
   row: HrChangeRow,
-  now: Date
+  now: Date,
+  handler: HrChangeHandler | null = null
 ): Promise<LockedDecision> {
   await lockUsersInOrder(tx, [subjectLockId(row), ...(actorCanonicalId ? [actorCanonicalId] : [])]);
   await tx.$queryRaw`SELECT id FROM \`HrChangeRequest\` WHERE id = ${row.id} FOR UPDATE`;
@@ -1374,20 +1503,46 @@ async function lockAndJudge(
   await decisionPause?.(current.id);
 
   const actorId = actorCanonicalId ?? actorRawId;
+  let refuser: CheckerRefuser | null = null;
   let judged = await deciderFacts(tx, actorId, current);
   let verdict = checkerVerdict(judged.facts);
+  if (!verdict.ok && verdict.code === FALLBACK_NOT_NEEDED && handler?.refuseChecker) {
+    // B1: the other regular checkers may all be refused by the handler for this payload (read here, under the locks;
+    // the sealed payload never changes). Judged again without them; a payload that can't be read narrows nothing.
+    refuser = await rowRefuser(tx, handler, current);
+    if (refuser) {
+      judged = await deciderFacts(tx, actorId, current, refuser);
+      verdict = checkerVerdict(judged.facts);
+    }
+  }
   if (verdict.ok && verdict.viaFallback) {
     // N6: hold the setting still (a concurrent "turn fallback off" waits on this share lock) and
     // judge again on the facts read after taking it. MariaDB 10.4, the dev box's server, has no
     // FOR SHARE; LOCK IN SHARE MODE is the same lock and MySQL 8 accepts it too.
     await tx.$queryRaw`SELECT id FROM \`HrmsSettings\` WHERE id = ${HRMS_SETTINGS_ROW} LOCK IN SHARE MODE`;
-    judged = await deciderFacts(tx, actorId, current);
+    judged = await deciderFacts(tx, actorId, current, refuser);
     verdict = checkerVerdict(judged.facts);
   }
   if (!verdict.ok) throw new AppError(403, verdict.message, { code: verdict.code });
   // An ok verdict needs held roles, and only an active human (a row read just now) holds any.
   if (!judged.me) throw new AppError(403, "You can't decide HR changes.", { code: "HR_NOT_CHECKER" });
   return { checkerId: judged.me.id, viaFallback: verdict.viaFallback, current };
+}
+
+const FALLBACK_NOT_NEEDED = "HR_FALLBACK_NOT_NEEDED";
+
+/** B1: the refuser of the request being decided, from its sealed payload read through `tx`. Null (narrow nothing, so the
+ *  fallback stays shut) when the keys, the row, the hash or the parse fail: logged by code only. */
+async function rowRefuser(tx: Prisma.TransactionClient, handler: HrChangeHandler, row: HrChangeRow): Promise<CheckerRefuser | null> {
+  try {
+    const sealed = await tx.hrChangeRequest.findUnique({ where: { id: row.id }, select: { payloadEnc: true } });
+    if (!sealed) return null;
+    const payload = openRowPayload(handler, row, sealed.payloadEnc, getHrKeyRing());
+    return (ids) => refusedCheckerIds(handler, ids, payload);
+  } catch (error) {
+    console.error(`[hr-change] checker refusals unavailable for request ${row.id}: ${errorTag(error)}`);
+    return null;
+  }
 }
 
 /** The User row a decision or a cancel locks beside the actor's: the subject's, or for a workspace request (plan 7 D5),
@@ -1409,7 +1564,7 @@ async function claim(tx: Prisma.TransactionClient, id: string, now: Date, data: 
 async function viewFor(actor: HrActor, row: HrChangeRow, now: Date): Promise<HrChangeRequestView> {
   const [facts, names] = await Promise.all([loadHrCallerFacts(actor), namesFor([row.subjectUserId, row.makerId, ...(row.checkerId ? [row.checkerId] : [])])]);
   const refusals = await checkerRefusals([row], facts, now);
-  return toHrChangeView(row, names, facts, now, refusals.get(row.id) ?? null);
+  return viewWithRefusals(row, names, facts, now, refusals.get(row.id));
 }
 
 async function reread(tx: Prisma.TransactionClient, id: string): Promise<HrChangeRow> {
@@ -1467,7 +1622,7 @@ export async function approveHrChangeRequest(actor: HrActor, id: string, body: u
 
   type Approved = { flagged: false; row: HrChangeRow; after: HrAfterApprovedContext<unknown> };
   const outcome = await hrTransaction(async (tx): Promise<{ flagged: true } | Approved> => {
-    const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now);
+    const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now, handler);
     if (!payloadHashMatches(input.payloadHash, current.payloadHash)) throw payloadChanged();
     // NIT 8: the module gate again, its switches read in this transaction after the locks: a module
     // switched off while this decision waited does not apply. The plan's entitlements are the ones
@@ -1563,7 +1718,7 @@ export async function rejectHrChangeRequest(actor: HrActor, id: string, body: un
   const actorId = await canonicalUserId(actor.id);
 
   const decided = await hrTransaction(async (tx) => {
-    const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now);
+    const { checkerId, viaFallback, current } = await lockAndJudge(tx, actor.id, actorId, row, now, hrChangeHandler(row.kind));
     await claim(tx, current.id, now, { status: "REJECTED", checkerId, decisionNote: note, viaFallback });
     await auditTx(
       tx,
@@ -1834,6 +1989,46 @@ function narrowed(where: Prisma.HrChangeRequestWhereInput, within: Prisma.HrChan
   return within === ALL ? where : { AND: [where, within] };
 }
 
+/** The PENDING rows a fallback list may read when waitingWhere's SQL cannot see them (B1). Bounded: such kinds allow one
+ *  pending request per field (a PAYROLL_REOPEN: one per month). */
+const FALLBACK_WAITING_MAX = 100;
+
+/**
+ * Gap fix B1 (2026-12-16): the open requests of a refuseChecker kind that this caller, a super admin on the fallback,
+ * may decide only because every other regular checker is refused by the handler. waitingWhere's SQL cannot see those
+ * refusals (they live in the sealed payload), so these few rows are judged here, row by row, by toHrChangeView itself
+ * (the same verdict as the "waiting" items), and returned by id. Empty for anyone not on a fallback.
+ */
+async function fallbackOnlyWaitingIds(
+  f: CallerFacts,
+  open: Prisma.HrChangeRequestWhereInput,
+  scoped: (w: Prisma.HrChangeRequestWhereInput) => Prisma.HrChangeRequestWhereInput,
+  now: Date
+): Promise<string[]> {
+  if (!f.permissions.includes(permissions.HR_APPROVE) || !f.heldRoles.includes(SUPER_ADMIN) || !f.fallbackOn) return [];
+  const kinds = hrChangeKinds.filter((k) => {
+    const pool = poolForKind(f, k);
+    return hrChangeHandler(k)?.refuseChecker !== undefined && pool.approveRoleNames.includes(SUPER_ADMIN) && waitingWithin(f, pool) !== ALL;
+  });
+  if (kinds.length === 0) return [];
+  const rows = await prisma.hrChangeRequest.findMany({
+    where: scoped({ AND: [open, { kind: { in: [...kinds] } }, { NOT: [{ makerId: f.id }, { subjectUserId: f.id }] }] }),
+    orderBy: { createdAt: "asc" },
+    take: FALLBACK_WAITING_MAX,
+    select: VIEW_SELECT
+  });
+  if (rows.length === 0) return [];
+  const refusals = await checkerRefusals(rows, f, now);
+  return rows.filter((r) => viewWithRefusals(r, new Map(), f, now, refusals.get(r.id)).canDecide).map((r) => r.id);
+}
+
+/** waitingWhere's answer widened by the fallback-only ids (B1). */
+function withFallbackWaiting(waiting: Prisma.HrChangeRequestWhereInput | null, ids: readonly string[]): Prisma.HrChangeRequestWhereInput | null {
+  if (ids.length === 0) return waiting;
+  const byId: Prisma.HrChangeRequestWhereInput = { id: { in: [...ids] } };
+  return waiting ? { OR: [waiting, byId] } : byId;
+}
+
 /**
  * The approvals inbox. Holders of hr:view see every request (but a kind hidden from them, and a probation request about
  * themselves, plan 5 D4); anyone else only the ones they made.
@@ -1855,7 +2050,7 @@ export async function listHrChangeRequests(actor: HrActor, query: unknown): Prom
   );
   const scoped = (w: Prisma.HrChangeRequestWhereInput): Prisma.HrChangeRequestWhereInput => (filters.length > 0 ? { AND: [w, ...filters] } : w);
   const open: Prisma.HrChangeRequestWhereInput = { status: "PENDING", expiresAt: { gt: now } };
-  const waiting = waitingWhere(facts, open);
+  const waiting = withFallbackWaiting(waitingWhere(facts, open), await fallbackOnlyWaitingIds(facts, open, scoped, now));
   const mine: Prisma.HrChangeRequestWhereInput = { makerId: facts.id };
   // `mine` needs no visibility filter: a maker always sees their own requests (D4 hides only requests the caller did not make).
   const byScope: Record<HrApprovalScope, Prisma.HrChangeRequestWhereInput | null> = { waiting, pending: open, mine, decided: { NOT: open } };
@@ -1886,7 +2081,7 @@ export async function listHrChangeRequests(actor: HrActor, query: unknown): Prom
   const page = rows.slice(0, take);
   const names = await namesFor(page.flatMap((r) => [r.subjectUserId, r.makerId, ...(r.checkerId ? [r.checkerId] : [])]));
   const refusals = await checkerRefusals(page, facts, now);
-  const items = page.map((r) => toHrChangeView(r, names, facts, now, refusals.get(r.id) ?? null)).filter((v) => q.scope !== "waiting" || v.canDecide);
+  const items = page.map((r) => viewWithRefusals(r, names, facts, now, refusals.get(r.id))).filter((v) => q.scope !== "waiting" || v.canDecide);
   return { items, counts, nextCursor: rows.length > take ? page[page.length - 1].id : null };
 }
 

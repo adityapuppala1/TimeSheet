@@ -196,6 +196,11 @@ export interface HrProbationPersonView {
   /** By dueOn. */
   checkpoints: HrProbationCheckpointView[];
   pendingExtension: boolean;
+  /** Gap fix C5: after an approved extension, before the new end, the extended final review is not submitted yet, so a confirm
+   *  is refused (409 PROBATION_FINAL_REVIEW_REQUIRED) unless it carries an override reason. */
+  finalReviewRequired: boolean;
+  /** Gap fix C5: the caller may confirm with `overrideReason` (hr:approve). False when no override is needed. */
+  canOverrideFinalReview: boolean;
   can: { submit: boolean; requestExtension: boolean; confirm: boolean };
 }
 

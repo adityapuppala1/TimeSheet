@@ -936,6 +936,11 @@ model AuditLog {
   aiInteractionId String? @db.VarChar(64)
   agentRunId      String? @db.VarChar(64)
 
+  /// HRMS gap fix A1: the request's user agent, sanitised (printable ASCII) and cut to 255 characters, written by
+  /// audit()/auditTx() on `hr.*` rows only (from the request's tenant context). The data access log shows it decoded,
+  /// never raw; an erase clears it with the IP. Migration 20261216120000_hrms_access_log_hardening.
+  userAgent String? @db.VarChar(255)
+
   @@index([actorId, entity, createdAt])
   @@index([actorType, createdAt])
   @@index([agentRunId])
@@ -6333,10 +6338,27 @@ model HrmsSettings {
   /// Plan 7 D9: the provider profile the payroll export pre-selects (GENERIC, KEKA, GREYTHR, ZOHO, RAZORPAYX; the
   /// service reads anything else as GENERIC). Migration 20261215180000_hrms_payroll.
   payrollExportProfile        String   @default("GENERIC") @db.VarChar(16)
+  /// HRMS gap fix A5: years a data access log row is kept (1-50); the nightly worker deletes only the access log's own
+  /// actions past it (workers/hr-access-log-retention.worker.ts). Migration 20261216120000_hrms_access_log_hardening.
+  accessLogRetentionYears     Int      @default(7)
   /// Who saved last. A plain id, not a relation: the row must outlive the account.
   updatedById                 String?  @db.VarChar(191)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
+}
+
+/// HRMS gap fix A3: the shared HR rate-limit counters, so an HR allowance (reveals, documents, exports, payroll files, the
+/// HR write allowance, ...) is per workspace and person across every API replica, not per process. One row per limiter
+/// key; `hits` counts inside the window that ends at `resetAt` (the window opens at the key's first hit, like the
+/// in-memory store it replaces). Written only by services/hr-rate-limit-counter.ts with one atomic
+/// INSERT ... ON DUPLICATE KEY UPDATE. Never audited, never read by AI. Migration 20261216120000_hrms_access_log_hardening.
+model HrRateLimitCounter {
+  /// `<bucket>:<orgId>:<userId>` (or `...:ip:<subnet>`), or `sha256:<hex>` of a key longer than 191 characters.
+  key     String   @id @db.VarChar(191)
+  hits    Int
+  resetAt DateTime @db.DateTime(3)
+
+  @@index([resetAt])
 }
 
 /// What a maker-checker request changes. Each phase from 2 on registers a handler for its kinds
@@ -6546,6 +6568,9 @@ model HrDocument {
   expiresOn          DateTime?        @db.Date
   /// 3b D9: the smallest expiry reminder stage already sent (30 or 7); claimed before the notice goes.
   expiryRemindedDays Int?             @db.TinyInt
+  /// Gap fix D2 (migration 20261216130000): failed sends of the claimed stage. A failed notice gives its claim back
+  /// while this stays under the bound (document-expiry.ts); a sent one resets it to 0.
+  expiryReminderAttempts Int          @default(0) @db.TinyInt
   uploadedById       String           @db.VarChar(191)
   /// Who verified or rejected it (spec's verifiedById; a rejection records who too, D9).
   decidedById        String?          @db.VarChar(191)
@@ -6637,6 +6662,41 @@ model HrPolicyAcknowledgement {
   @@unique([versionId, userId])
   @@index([userId])
   @@index([policyId, userId])
+}
+
+/// Gap fix D3 (migration 20261216130000): this version's file was SERVED to this person. Written by the download
+/// route when it sends the bytes, never by a separate client call. Accepting a POLICY version needs one (409
+/// POLICY_NOT_OPENED); acceptances made before this existed stay valid. No FKs (1b D6).
+model HrPolicyVersionOpen {
+  id        String   @id @default(uuid()) @db.VarChar(191)
+  policyId  String   @db.VarChar(191)
+  versionId String   @db.VarChar(191)
+  userId    String   @db.VarChar(191)
+  openedAt  DateTime @default(now())
+
+  @@unique([versionId, userId])
+  @@index([userId])
+}
+
+/// Gap fix D1 (migration 20261216130000): the one row ('workspace') a storage reservation locks, so two uploads
+/// can never both reserve the last of the quota. Holds no data.
+model HrStorageMeter {
+  id        String   @id @db.VarChar(20)
+  touchedAt DateTime @default(now())
+}
+
+/// Gap fix D1: bytes held for an upload in flight. id = the document id the upload will store. Taken under the
+/// meter lock before the file is written, deleted in the transaction that stores the row (or on any failure). A
+/// row older than the TTL is dead (a crash): it no longer counts, and the daily sweep deletes it and its orphan file.
+model HrStorageReservation {
+  id             String   @id @db.VarChar(191)
+  bytes          Int
+  /// Set on a person's upload to their own record (the self-upload cap, 3b D13); null otherwise.
+  selfUploaderId String?  @db.VarChar(191)
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([selfUploaderId])
 }
 
 /// HRMS phase 4a (spec 3.3; plan 4a D1, D4, D7). Pinned to the shared `hrChecklistKinds`,

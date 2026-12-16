@@ -50,7 +50,12 @@ const ACCESS_LOG_ACTIONS = [
   "hr.payroll_sensitive_exported",
   "hr.payroll_fnf_exported",
   "hr.access_log_viewed",
-  "hr.access_log_exported"
+  "hr.access_log_exported",
+  // Gap fixes A2 and A5.
+  "hr.profile_viewed",
+  "hr.pre_joiner_viewed",
+  "hr.exit_viewed",
+  "hr.access_log_pruned"
 ];
 /** Plan 7 D16: the payroll audit entities (the lock row, the snapshot, the legacy export's report). */
 const PAYROLL_ENTITIES = ["PayrollMonthLock", "PayrollMonthSnapshot", "PayrollReport"];
@@ -136,12 +141,15 @@ const ticketFindFirst = vi.fn(async () => ({ id: "t-1", projectId: "p-1", delete
 /** Plan 6 D5: the Audit log page loads the caller's own exit and retention case ids before it reads audit rows. */
 const exitFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
 const retentionFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
+/** Gap fix A4: the Audit log page loads the caller's own (converted) candidate ids too. */
+const preJoinerFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     auditLog: { findMany: (args: { where: Record<string, unknown> }) => findMany(args) },
     ticket: { findFirst: () => ticketFindFirst() },
     hrExit: { findMany: (args: unknown) => exitFindMany(args) },
     hrRetentionCase: { findMany: (args: unknown) => retentionFindMany(args) },
+    hrPreJoiner: { findMany: (args: unknown) => preJoinerFindMany(args) },
     user: { findMany: async () => [] },
     userProjectAssignment: { findMany: async () => [{ projectId: "p-1" }] }
   }
@@ -360,26 +368,42 @@ describe("Ask AI audit_log tool", () => {
         expect(andClauses(lastWhere()), label).toContainEqual(AI_HIDE_DOCS);
       }
     }
-    // The pages keep their permission rule: a full holder still sees the rows there.
+    // The pages keep their permission rule: a full holder still sees the rows there (no S3 document clause; the gap fix A4
+    // own-row clause names hr.document_viewed in its access log list, which hides only rows about the caller).
     currentPerms = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
     await request(app()).get("/api/audit?entity=HrDocument");
-    expect(JSON.stringify(lastWhere())).not.toContain("hr.document_");
+    expect(JSON.stringify(lastWhere())).not.toContain('"startsWith":"hr.document_"');
+    expect(andClauses(lastWhere())).not.toContainEqual(HIDE_DOCS);
   });
 });
+
+/** Would a row with this action and entity be DROPPED by the Ask AI exclusion? Evaluates the NOT-OR's action-prefix and
+ *  entity-in clauses (the purge clause needs a metadata path, which these rows never match). */
+function askAiDropped(row: { action: string; entity: string }): boolean {
+  const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
+  return clauses.some((c) => {
+    const action = c.action as { startsWith?: string } | undefined;
+    const entity = c.entity as { in?: string[] } | undefined;
+    if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
+    if (entity?.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
+    return false;
+  });
+}
+
+/** Every .ts file under `dir`, skipping generated clients. */
+function walkTsFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (name === "generated") return [];
+    if (statSync(full).isDirectory()) return walkTsFiles(full);
+    return full.endsWith(".ts") ? [full] : [];
+  });
+}
 
 describe("askAiAuditExclusion and the checklists (plan 4a D16)", () => {
   /** Would a row with this action and entity be DROPPED by the exclusion? Evaluates the NOT-OR's action-prefix and entity-in
    *  clauses (the purge clause needs a metadata path, which these rows never match). */
-  const dropped = (row: { action: string; entity: string }) => {
-    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
-    return clauses.some((c) => {
-      const action = c.action as { startsWith?: string } | undefined;
-      const entity = c.entity as { in?: string[] } | undefined;
-      if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
-      if (entity?.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
-      return false;
-    });
-  };
+  const dropped = askAiDropped;
 
   it("askAiAuditExclusion drops hr.checklist_* actions and the checklist entities", () => {
     expect(visibility.askAiAuditExclusion()).toEqual(AI_HIDE_DOCS);
@@ -416,16 +440,7 @@ describe("askAiAuditExclusion and the checklists (plan 4a D16)", () => {
 });
 
 describe("askAiAuditExclusion and the pre-joiners (plan 4b D15)", () => {
-  const dropped = (row: { action: string; entity: string }) => {
-    const clauses = (visibility.askAiAuditExclusion() as { NOT: { OR: Array<Record<string, unknown>> } }).NOT.OR;
-    return clauses.some((c) => {
-      const action = c.action as { startsWith?: string } | undefined;
-      const entity = c.entity as { in?: string[] } | undefined;
-      if (action?.startsWith !== undefined && Object.keys(c).length === 1) return row.action.startsWith(action.startsWith);
-      if (entity?.in !== undefined && Object.keys(c).length === 1) return entity.in.includes(row.entity);
-      return false;
-    });
-  };
+  const dropped = askAiDropped;
 
   it("askAiAuditExclusion drops hr.pre_joiner_* actions, hr.checklist_moved and the HrPreJoiner entity", () => {
     expect(visibility.askAiAuditExclusion()).toEqual(AI_HIDE_DOCS);
@@ -548,8 +563,11 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
           return inner === null ? null : !inner;
         }
         if (key === "metadata") {
-          const { path, equals } = cond as { path: string; equals: string };
-          return scalar(row.metadata?.[path.replace(/^\$\./, "")], { equals });
+          const { path, equals } = cond as { path: string; equals: unknown };
+          const value = row.metadata?.[path.replace(/^\$\./, "")];
+          // Prisma.DbNull on a path: JSON_EXTRACT(...) IS NULL, TRUE exactly for a row without the path (never NULL itself).
+          if (typeof equals === "object" && equals !== null) return value === undefined || value === null;
+          return scalar(value, { equals });
         }
         return scalar((row as Record<string, unknown>)[key], cond);
       })
@@ -703,6 +721,78 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
     expect(exitFindMany).not.toHaveBeenCalled();
     expect(retentionFindMany).not.toHaveBeenCalled();
   });
+
+  // Gap fix A4 on the Audit log page: the data access log's rows about the caller (their user id, or one of their converted
+  // candidate records) are hidden from the caller here too, in the query. Only HR_ACCESS_LOG_ACTIONS: every other row is
+  // untouched, and hrAuditWhere itself is NOT narrowed (Download my data reads the person's own reveals and exports).
+  const accessRow = (action: string, metadata: Record<string, unknown> | null): AuditRow => ({ action, entity: "User", entityId: "x", metadata });
+
+  it("gap fix A4: the Audit log page hides the access log rows whose subject is the caller, NULL-safe, and nothing else", async () => {
+    currentPerms = FULL;
+    preJoinerFindMany.mockClear();
+    preJoinerFindMany.mockResolvedValueOnce([{ id: "pj-u1" }]);
+    const res = await request(app()).get("/api/audit");
+    expect(res.status).toBe(200);
+    expect(preJoinerFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "u-1" } }));
+    const where = { AND: andClauses(lastWhere()) } as Record<string, unknown>;
+    const rowShown = (row: AuditRow) => evaluate(row, where) === true;
+    for (const action of ["hr.profile_revealed", "hr.profile_viewed", "hr.data_exported", "hr.change_revealed"]) {
+      expect(rowShown(accessRow(action, { subjectUserId: "u-1", field: "pan" })), action).toBe(false);
+      expect(rowShown(accessRow(action, { subjectUserId: "u-2", field: "pan" })), action).toBe(true);
+    }
+    // A converted candidate record of the caller's: the details open and a candidate export.
+    expect(rowShown(accessRow("hr.pre_joiner_viewed", { preJoinerId: "pj-u1" }))).toBe(false);
+    expect(rowShown(accessRow("hr.data_exported", { preJoinerId: "pj-u1", edition: "candidate", format: "pdf" }))).toBe(false);
+    expect(rowShown(accessRow("hr.pre_joiner_viewed", { preJoinerId: "pj-other" }))).toBe(true);
+    // NULL-safe: a row without the path (a workspace file, the log's own rows, no metadata at all) is kept.
+    expect(rowShown(accessRow("hr.transfer_exported", { dataset: "holidays" }))).toBe(true);
+    expect(rowShown(accessRow("hr.access_log_viewed", null))).toBe(true);
+    // Not an access log action: untouched, even about the caller.
+    expect(rowShown(accessRow("hr.transfer_completed", { subjectUserId: "u-1" }))).toBe(true);
+    expect(rowShown(accessRow("hr.change_requested", { subjectUserId: "u-1", kind: "PROFILE_SENSITIVE" }))).toBe(true);
+    // Without hr:view nothing is loaded (every hr.* row is hidden anyway).
+    preJoinerFindMany.mockClear();
+    currentPerms = [permissions.AUDIT_VIEW];
+    await request(app()).get("/api/audit");
+    expect(preJoinerFindMany).not.toHaveBeenCalled();
+  });
+
+  it("gap fix A4 stays out of hrAuditWhere and the own-row rule: Download my data still reads the caller's own reveals, opens and exports", () => {
+    for (const action of ["hr.profile_revealed", "hr.profile_viewed", "hr.data_exported"]) {
+      const row = accessRow(action, { subjectUserId: "u-1" });
+      expect(shownWith(row, "u-1", { exitIds: [], retentionCaseIds: [] }), action).toBe(true);
+      expect(evaluate(row, visibility.hrOwnSubjectRows("u-1", { exitIds: [], retentionCaseIds: [] }) as Record<string, unknown>), action).not.toBe(true);
+    }
+  });
+
+  // Final review fix: HR recording a former employee's exit day is HR's administrative action about them, hidden from the
+  // person on the Audit log page as it is in their Download my data (one rule, in hrOwnSubjectRows).
+  it("hides hr.former_employee_exit_date_set about the caller on the Audit log page, shows it to another hr:view holder, fails closed without a subject", async () => {
+    const none = { exitIds: [], retentionCaseIds: [] };
+    const exitDay = (subject: string | null): AuditRow => ({
+      action: "hr.former_employee_exit_date_set",
+      entity: "User",
+      entityId: subject,
+      metadata: subject ? { subjectUserId: subject, to: "2019-06-30" } : { to: "2019-06-30" }
+    });
+    expect(shownWith(exitDay("u-1"), "u-1", none)).toBe(false);
+    expect(shownWith(exitDay("u-2"), "u-1", none)).toBe(true);
+    expect(shownWith(exitDay(null), "u-1", none)).toBe(false);
+    // Another hr.* row about the caller on the User entity is untouched.
+    expect(shownWith(user("hr.transfer_completed", "u-1", { subjectUserId: "u-1" }), "u-1", none)).toBe(true);
+    currentPerms = FULL;
+    const res = await request(app()).get("/api/audit");
+    expect(res.status).toBe(200);
+    expect(evaluate(exitDay("u-1"), { AND: andClauses(lastWhere()) } as Record<string, unknown>)).not.toBe(true);
+  });
+
+  it("final review fix: the Audit log page never returns the raw user agent (the data access log shows the parsed Device label)", async () => {
+    currentPerms = FULL;
+    await request(app()).get("/api/audit");
+    const args = findMany.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(args.omit).toEqual({ userAgent: true });
+    expect(JSON.stringify(args.include ?? {})).not.toContain("userAgent");
+  });
 });
 
 describe("askAiAuditExclusion and offboarding (plan 6 D15)", () => {
@@ -850,6 +940,8 @@ const SAFE = [
   "services/attendance-analytics.service.ts", // action in LOGIN_ACTIONS
   "services/attendance-team.service.ts", // LOGIN_ACTIONS, and TIMESHEET_ACTIONS on entity Timesheet
   "services/email-intake.service.ts", // action: email_intake.automated_dropped
+  // Gap fix A5 (Lane A): the keep-period worker counts and selects ids of expired access log rows only to delete them; returns counts.
+  "services/hr-access-report/access-log-retention.ts",
   "services/hr-retention/audit-scrub.ts", // plan 6 erasure: reads rows only to rewrite their metadata/IP, never returns one to a person
   "services/practice-analytics.service.ts", // ticket.status_changed
   "services/security-report.service.ts", // ticket.status_changed on one ticket
@@ -872,12 +964,7 @@ describe("every auditLog read is accounted for", () => {
       String.raw`\b(FROM|JOIN)\s+\x60?AuditLog\b`
     ].join("|")
   );
-  const walk = (dir: string): string[] =>
-    readdirSync(dir).flatMap((name) => {
-      const full = join(dir, name);
-      if (name === "generated") return [];
-      return statSync(full).isDirectory() ? walk(full) : full.endsWith(".ts") ? [full] : [];
-    });
+  const walk = walkTsFiles;
 
   it("recognises every shape of read, and not the control plane's own platformAuditLog", () => {
     for (const read of [
@@ -909,12 +996,7 @@ describe("every auditLog read is accounted for", () => {
 
 describe("plan 8 D8: Ask AI drops every hr.* audit row, failing closed (Task 4 privacy review)", () => {
   const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
-  const walk = (dir: string): string[] =>
-    readdirSync(dir).flatMap((name) => {
-      const full = join(dir, name);
-      if (name === "generated") return [];
-      return statSync(full).isDirectory() ? walk(full) : full.endsWith(".ts") ? [full] : [];
-    });
+  const walk = walkTsFiles;
 
   it("the allowlist of hr.* actions Ask AI may read is empty (spec 3.12: no HR data in v1); widening it is a product decision", () => {
     expect([...visibility.ASK_AI_ALLOWED_HR_AUDIT_ACTIONS]).toEqual([]);

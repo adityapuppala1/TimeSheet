@@ -12,6 +12,7 @@ import {
   type HrPayrollPersonStatus
 } from "@timesheet/shared";
 import { hrExpiryDay } from "./hr-documents";
+import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 export type PayrollTone = "default" | "warning" | "success" | "muted";
 
@@ -140,6 +141,18 @@ export function requesterWaitingLine(requestedBy: string): string {
 }
 
 const FALLBACK = "Something went wrong. Try again.";
+
+export const HR_PAYROLL_NO_APPROVER = "No one can approve this: every approver's own figures changed. Turn on \"Let a super admin approve\" in HR settings, or give the approver role to someone else.";
+export const HR_PAYROLL_FALLBACK_APPROVER = "Only a super admin can approve this (fallback).";
+export const HR_PAYROLL_YOUR_FIGURES_CHANGED = "Your figures changed since the last lock. Someone else must approve this lock.";
+
+/** What to tell HR about who can approve the waiting request; null when nothing needs saying. `none` wins over the fallback. */
+export function approversNote(a: HrPayrollMonthView["approvers"]): { tone: "warning" | "info"; text: string } | null {
+  if (!a) return null;
+  if (a.none) return { tone: "warning", text: HR_PAYROLL_NO_APPROVER };
+  if (a.viaFallback) return { tone: "info", text: HR_PAYROLL_FALLBACK_APPROVER };
+  return null;
+}
 const MESSAGES: Record<string, string> = {
   HR_PAYROLL_FORBIDDEN: "Payroll is run by HR in People > Payroll.",
   HR_PAYROLL_BANK_FORBIDDEN: "Exporting bank details needs the workspace setting and sensitive-field access.",
@@ -149,6 +162,8 @@ const MESSAGES: Record<string, string> = {
   HR_PAYROLL_SELF_RATE_LIMITED: "You've opened this a lot in the last hour. Try again later.",
   HR_PAYROLL_SELF_APPROVE: "Someone else must approve the lock you asked for.",
   HR_PAYROLL_NOT_CHECKER: "You can't approve this lock.",
+  HR_PAYROLL_LOCK_OWN_CHANGE: "Your own payroll figures changed since the last lock. Someone else must approve this lock.",
+  HR_NO_ELIGIBLE_CHECKER: "No approver is free to decide this: each one asked for it or is part of the change. Turn on \"Let a super admin approve\" in HR settings, or give the approver role to someone else.",
   HR_PAYROLL_OWN_CHANGE: "Your own payroll figures changed in this month. Someone else must approve the re-open.",
   PAYROLL_PENDING_ITEMS: "Some items are still waiting. Decide them first, or lock anyway.",
   PAYROLL_LOCK_REQUEST_EXISTS: "This month was already sent for lock approval.",
@@ -171,6 +186,7 @@ const MESSAGES: Record<string, string> = {
 /** The server's own fixed message for every payroll code (plan 7 Tasks 1-5), else a 4xx's own message (fixed texts, never
  *  echoed input), else a fixed fallback. A 5xx never shows server text. */
 export function payrollServerMessage(error: unknown): string {
+  if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const r = (error as { response?: { status?: number; data?: { code?: unknown; message?: unknown } } } | null)?.response;
   const code = r?.data?.code;
   if (r?.status === 429 && code !== "HR_PAYROLL_SELF_RATE_LIMITED") return MESSAGES.HR_PAYROLL_EXPORT_LIMIT;

@@ -86,7 +86,8 @@ These numbers are starting points. **None has been checked with counsel.** Each 
 | Each document type, after exit | 8 years | On each document type (`retentionYearsAfterExit`). The screen says to confirm it with counsel |
 | Candidates who never join | 180 days | After a withdrawal, or after the planned join date <!-- code: services/hr-retention/retention-rules.ts (hrPreJoinerRetentionDay) --> |
 | Payroll snapshots | Never removed. Kept as wage records | Confirm the statutory period with counsel. Nothing in TimeSphere removes them <!-- code: services/hr-retention/subject-inventory.ts --> |
-| Audit rows, including the data access log | **No period.** TimeSphere never deletes audit rows on a schedule | An erase removes their free text (section 6). Decide a period with counsel <!-- code: no auditLog delete exists in apps/api/src --> |
+| Data access log rows | 7 years | "Keep data access log rows for this many years" in HR settings (`accessLogRetentionYears`, 1 to 50). A daily job deletes only the log's own rows that are older, and records that it did <!-- code: workers/hr-access-log-retention.worker.ts, services/hr-access-report/access-log-retention.ts --> |
+| Other audit rows | **No period.** TimeSphere never deletes them on a schedule | An erase removes their free text (section 6). Decide a period with counsel |
 
 ## 6. What an erase removes and what it keeps
 
@@ -123,7 +124,7 @@ These numbers are starting points. **None has been checked with counsel.** Each 
 - **HR's edition.** Needs `hr:view` and `hr:manage`, and is never about yourself. Use it to answer a request for reviews or the exit interview. HR should read it before handing it over. It is also always masked.
 - **Every download of either edition is audited** (`hr.data_exported`), and shows in the data access log.
 - **Payroll days.** Both editions carry the person's own rows from every payroll snapshot held, including older versions and re-opened months. The person also sees their current locked months on My HR profile ("My payroll days"). Never live figures, never another person's row. <!-- code: services/hr-payroll/payroll-self.ts -->
-- **No candidate self-export.** A candidate has no account. HR has to answer a candidate's request by hand.
+- **No candidate self-export.** A candidate has no account. HR answers a candidate's request with "Download candidate data" on the candidate's page (masked, audited). <!-- code: controllers/hr-pre-joiners.controller.ts -->
 - **Payroll files** need `hr:payroll`. Every download is audited with a fingerprint of the file. The full and final inputs file holds days and dates only, no amounts. <!-- code: services/hr-payroll/payroll-render.ts, services/hr-payroll/payroll-fnf.ts -->
 - **Bank and PAN.** The payroll file is the only file that can carry a full bank account number or PAN. All three must hold: the HR setting "Include bank details in the payroll export" is on (it is off by default), the person downloading holds `hr:sensitive:view`, and they ask for it. At most 10 such files an hour per person. Each one is audited and flagged, and every other approver gets an in-app notice. The numbers are decrypted only while the file is built. They are never stored in a snapshot, a log or an audit row. <!-- code: services/hr-payroll/payroll-render.ts (exportPayrollCsv), controllers/hr-payroll-export.controller.ts -->
 
@@ -133,53 +134,54 @@ These numbers are starting points. **None has been checked with counsel.** Each 
 
 People > Data access log. Only `hr:config` and `hr:view` holders together can open it (HR Admin and Super Admin). HR cannot. It lists who revealed, opened or downloaded people's personal data, and when.
 
-**It shows:** reveals of profile fields and of values in HR requests, opened HR documents, "Download my data" files, data-transfer exports, payroll files (files with bank and PAN are flagged), full and final inputs files, and every visit to and download of the log itself. Each row has the time, who, what, whose data, a detail (such as a field name or a month), and the IP address where one was recorded (data-transfer exports have none). It never shows a value.
+**It shows:** reveals of profile fields and of values in HR requests, opened HR documents, opened records (a person's HR page, a candidate's detail, an exit's detail; at most one row per viewer and record each hour, and never your own), "Download my data" files, data-transfer exports, payroll files (files with bank and PAN are flagged), full and final inputs files, and every visit to and download of the log itself. Each row has the time, who, what, whose data, a detail (such as a field name or a month), the IP address, and the device (browser and system) where one was recorded. It never shows a value.
 
 **How to use it:** filter by dates (up to a year), by who, by whose data, and by kind. People's own use of their own data (such as Download my data) is hidden unless you switch them on. Download it as CSV (at most 10,000 rows, 10 downloads an hour, each download recorded in the log). Use it for a periodic review.
 
-**It does not show:** ordinary page views; policy views; retention previews; views of payroll changes; and reads of unmasked data that is not sensitive (the directory, the person page, the pre-joiner detail with personal email and phone, and the exit detail with the interview). It has no device or user agent. It follows the same visibility rules as the Audit log: an HR Admin never sees rows about their own exit, probation or retention.
+**It does not show:** ordinary page views; lists such as the directory; policy views; retention previews; and views of payroll changes. Nobody sees rows about their own data here or on the Audit log page: other HR Admins, if there are any, see them. If you are the only HR Admin, add a second one to review rows about you. Download my data still lists them for the person, except opens of the person's own exit, which stay hidden there too. <!-- code: services/hr-access-report/access-report.service.ts, controllers/audit.controller.ts -->
+
+**How long rows are kept:** the HR setting "Keep data access log rows for this many years" (default 7, section 5).
 
 ## 9. Deactivation of leavers
 
-When an exit has been accepted, the person is deactivated by a daily job that runs at 00:30 server time, on the first run after their last working day. Their sessions, reset links and other access are revoked straight after. This happens **even if offboarding was switched off after the exit was accepted**. <!-- code: services/hr-offboarding/exit-deactivation.ts, workers/hr-exit.worker.ts -->
+When an exit has been accepted, the person is deactivated by a job that runs every hour (at :30), on the first run after their last working day has ended at midnight in their own time zone (or the server's time zone if they have not set one). Their sessions, reset links and other access are revoked straight after. This happens **even if offboarding was switched off after the exit was accepted**. <!-- code: services/hr-offboarding/exit-deactivation.ts, workers/hr-exit.worker.ts -->
 
 - Only an accepted exit counts. A last working day typed into Users > Edit or a CSV import deactivates nobody.
-- The workspace's only active Super Admin is never deactivated this way. HR is told, and the job checks again each day.
+- The workspace's only active Super Admin is never deactivated this way. HR is told once, and the job checks again on every run.
 
 ## 10. Known limits
 
 **Payroll**
 
 - **Ghost employee.** HR converts a candidate into an employee without a second person. The control is the payroll lock: one person sends the month for approval, a different person with `hr:approve` approves it, and the approval screen lists every new joiner and leaver to check. <!-- code: services/hr-payroll/payroll-lock-flow.ts -->
-- **Lock checker's own row.** The checker's own row is in the month they lock, like everyone's. The figures come from attendance and leave, which have their own approvals.
+- **Lock checker's own row.** The checker's own row is in the month they lock, like everyone's, and the review highlights it. If the checker's own figures changed since the month's last lock, they cannot approve the re-lock (someone else must). A first lock has no earlier lock to compare with. <!-- code: services/hr-payroll/payroll-lock-flow.ts -->
 - **Vendor export profiles** (Keka, greytHR, Zoho, RazorpayX) are starting points. Check each against your provider's import template before the first upload. <!-- code: services/hr-payroll/provider-profiles.ts -->
-- **A re-open can get stuck.** Nobody whose own figures changed after the lock may approve a re-open. If that is true of every approver, the request waits until someone new gets the role, expires, or is cancelled. <!-- code: services/hr-payroll/payroll-reopen.handler.ts -->
-- **The re-open's list of changed people** is fixed when the request is made. People whose figures change later are judged on that list.
+- **Nobody left to approve a re-open.** Nobody whose own figures changed after the lock may approve a re-open. If that leaves no approver, a super admin can approve when "Let a super admin approve" is on in HR settings; otherwise HR is told when they ask, and must give the approver role to someone else. The approval checks the full list of changes again at the moment it applies. <!-- code: services/hr-change/hr-change.service.ts, services/hr-payroll/payroll-reopen.handler.ts -->
 - **Re-open notices** follow the HR request notice settings, not the payroll ones.
 - **Two internal limits:** a month locked while HR payroll was off keeps an unused lock-request mark, and the cache behind "My payroll days" is limited by count, not size.
 
 **Access and logs**
 
-- **Per-replica limiters.** The limits on exports, reveals and the log's download count per server process, not across replicas.
-- **No device or user agent** in the data access log.
-- **An HR Admin sees log rows about their own data**, except rows about their own probation, exit and retention requests (those stay hidden from them). So an HR Admin can see that another admin downloaded the HR copy of their record. Decide with counsel whether that is acceptable for your organisation.
-- **Unaudited unmasked reads** (section 8).
-- **No audit retention period** (section 5).
+- **Shared limits.** The limits on exports, reveals, downloads and the log's own download are counted in the database, so they hold across replicas. If the count cannot be checked, those downloads are refused ("Try again in a moment"); uploads and ordinary HR changes go ahead. <!-- code: middleware/hr-shared-rate-limit.ts -->
+- **Opened records** are logged at most once an hour per viewer and record. Lists (the directory, queues) are not logged.
+- **The only HR Admin.** Rows about your own data are hidden from you. If no other HR Admin exists, nobody sees them in the app until you add one.
+- **Other audit rows have no retention period** (section 5).
 - **The acceptance IP** is stored on the acknowledgement (no screen shows it) and also sits in the Audit log row, which `hr:view` holders can read.
 - **Another person's pending document purge** can be inferred by an HR user without the medical documents key (a 409 answer).
 
 **Documents and policies**
 
-- **Policy acceptance** does not prove the file was opened. The click is the person's statement.
-- **Document expiry reminders** are claimed before sending, so a failed one is not sent again.
-- **The daily document expiry check** looks at most 5,000 documents a run, and the expiring list shows at most 500.
-- **Concurrent uploads** for different people can pass the storage quota. The storage meter counts medical files, which some viewers cannot see.
+- **Policy acceptance** needs the file to have been sent to the person (the download records it). It proves the file reached them, not that they read it. Acceptances made before this check existed stay valid.
+- **Document expiry reminders** that fail to send are tried again on the next two daily runs, then given up. A failed HR digest is not sent again.
+- **The expiring list** shows at most 500 documents (the daily check now looks at all of them).
+- **The storage meter** counts medical files, which some viewers cannot see. It is one total for the workspace, so it shows only that some file is stored.
 
 **Probation and exits**
 
-- **Probation:** shortening an end date onto a submitted interim review makes it count as the final. Changing the default probation length moves every default end date.
-- **Exports:** there is no candidate self-export.
-- **Deactivation** runs on the server's time zone (section 9).
+- **Probation:** shortening an end date onto a submitted interim review makes it count as the final. Changing the default probation length applies only to people who start probation afterwards; everyone already on probation keeps their end date. After an extension, confirming needs the final review, or an HR approver's override with a reason (recorded).
+- **Former employees with no exit date** are listed under "Needs an exit date" on Retention so HR can set one.
+- **Exports:** there is no candidate self-export. HR can download a candidate's data for them (masked, audited, shown in the data access log as "Candidate copy").
+- **Deactivation** uses the person's own time zone. Someone who has not set one is judged on the server's time zone (section 9).
 
 **Hosting**
 

@@ -21,6 +21,7 @@ const row = (over: Partial<HrAccessLogRow> = {}): HrAccessLogRow => ({
   sensitive: false,
   ownData: false,
   ip: "203.0.113.7",
+  device: "Chrome on Windows 10/11",
   ...over
 });
 const lines = (csv: string) => csv.replace(BOM, "").split("\r\n");
@@ -31,39 +32,40 @@ describe("buildHrAccessLogCsv", () => {
     expect(csv.startsWith(BOM)).toBe(true);
     expect(csv.replace(/\r\n/g, "")).not.toContain("\n");
     expect(csv.endsWith("\r\n")).toBe(true);
-    expect([...HR_ACCESS_LOG_CSV_COLUMNS]).toEqual(["When (UTC)", "Who", "What", "Whose data", "Rows", "Detail", "IP address"]);
-    expect(lines(csv)[0]).toBe("When (UTC),Who,What,Whose data,Rows,Detail,IP address");
-    expect(lines(csv)[1]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Revealed a profile field,Asha Test,,PAN,203.0.113.7");
+    // Gap fix A1 adds "Device" last.
+    expect([...HR_ACCESS_LOG_CSV_COLUMNS]).toEqual(["When (UTC)", "Who", "What", "Whose data", "Rows", "Detail", "IP address", "Device"]);
+    expect(lines(csv)[0]).toBe("When (UTC),Who,What,Whose data,Rows,Detail,IP address,Device");
+    expect(lines(csv)[1]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Revealed a profile field,Asha Test,,PAN,203.0.113.7,Chrome on Windows 10/11");
   });
 
-  it("writes each subject kind as plain text, the row count for a workspace file, and 'Not recorded' for a missing IP", () => {
+  it("writes each subject kind as plain text, the row count for a workspace file, and 'Not recorded' for a missing IP or device", () => {
     const csv = buildHrAccessLogCsv([
-      row({ subject: { kind: "workspace", rows: 42 }, label: "Downloaded a payroll file with bank and PAN", sensitive: true, detail: "November 2026 · Keka · version 1", ip: null }),
+      row({ subject: { kind: "workspace", rows: 42 }, label: "Downloaded a payroll file with bank and PAN", sensitive: true, detail: "November 2026 · Keka · version 1", ip: null, device: null }),
       row({ subject: { kind: "candidate", name: "Ravi Candidate" }, detail: null }),
       row({ subject: { kind: "candidate", name: "Former candidate" } }),
       row({ subject: { kind: "none" }, category: "LOG", label: "Looked at this log", detail: "1 Dec 2026 to 14 Dec 2026" }),
       row({ ownData: true })
     ]);
     const body = lines(csv).slice(1, -1);
-    expect(body[0]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Downloaded a payroll file with bank and PAN,Whole workspace,42,November 2026 · Keka · version 1,Not recorded");
-    expect(body[1]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Revealed a profile field,Candidate: Ravi Candidate,,,203.0.113.7");
+    expect(body[0]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Downloaded a payroll file with bank and PAN,Whole workspace,42,November 2026 · Keka · version 1,Not recorded,Not recorded");
+    expect(body[1]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Revealed a profile field,Candidate: Ravi Candidate,,,203.0.113.7,Chrome on Windows 10/11");
     expect(body[2]).toContain(",Former candidate,");
-    expect(body[3]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Looked at this log,,,1 Dec 2026 to 14 Dec 2026,203.0.113.7");
+    expect(body[3]).toBe("2026-12-10T04:35:00.000Z,Meera Test,Looked at this log,,,1 Dec 2026 to 14 Dec 2026,203.0.113.7,Chrome on Windows 10/11");
     expect(body[4]).toContain(",Asha Test (their own data),");
   });
 
   it("an empty log is the header alone", () => {
-    expect(buildHrAccessLogCsv([])).toBe(`${BOM}When (UTC),Who,What,Whose data,Rows,Detail,IP address\r\n`);
+    expect(buildHrAccessLogCsv([])).toBe(`${BOM}When (UTC),Who,What,Whose data,Rows,Detail,IP address,Device\r\n`);
   });
 
   it("neutralises a formula in every column, the Whose column included, and quotes commas", () => {
     const csv = buildHrAccessLogCsv([
-      row({ actor: { userId: null, name: "=HYPERLINK(\"http://x\",\"click\")" }, subject: { kind: "person", userId: "u-2", name: "+SUM(A1)", linkable: true }, detail: "@cmd", ip: "-1+1" }),
+      row({ actor: { userId: null, name: "=HYPERLINK(\"http://x\",\"click\")" }, subject: { kind: "person", userId: "u-2", name: "+SUM(A1)", linkable: true }, detail: "@cmd", ip: "-1+1", device: "=cmd" }),
       row({ subject: { kind: "candidate", name: "=1+2" } }),
       row({ subject: { kind: "person", userId: "u-3", name: "Test, Asha", linkable: true } })
     ]);
     const body = lines(csv).slice(1, -1);
-    expect(body[0]).toBe(`2026-12-10T04:35:00.000Z,"'=HYPERLINK(""http://x"",""click"")",Revealed a profile field,'+SUM(A1),,'@cmd,'-1+1`);
+    expect(body[0]).toBe(`2026-12-10T04:35:00.000Z,"'=HYPERLINK(""http://x"",""click"")",Revealed a profile field,'+SUM(A1),,'@cmd,'-1+1,'=cmd`);
     // "Candidate: =1+2" starts with C, so it is safe as written; a bare formula never starts a cell.
     expect(body[1]).toContain(",Candidate: =1+2,");
     expect(body[2]).toContain(',"Test, Asha",');

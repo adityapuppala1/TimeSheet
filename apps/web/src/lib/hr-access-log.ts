@@ -2,9 +2,10 @@
 import { format } from "date-fns";
 import { HR_ACCESS_LOG_CATEGORIES, HR_ACCESS_LOG_CATEGORY_LABELS, type HrAccessLogRow } from "@timesheet/shared";
 import type { HrAccessLogFilters } from "../services/hr-api";
+import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 export const ACCESS_LOG_PAGE_DESCRIPTION = "Who revealed, opened or exported people's personal data, and when. Only HR admins see this page, and every visit is recorded here too.";
-export const ACCESS_LOG_FOOTNOTE = "The log shows reveals of masked fields, opened HR documents and every HR data or payroll download. It does not show ordinary page views. Records follow your audit log retention.";
+export const ACCESS_LOG_FOOTNOTE = "The log shows reveals of masked fields, opened HR documents, opened person, candidate and exit records (logged once an hour for each person you open) and every HR data or payroll download. The directory list is not logged. Rows are kept for the number of years set in HR settings.";
 export const ACCESS_LOG_TABLE_CAPTION = "Personal data access, newest first";
 export const ACCESS_LOG_LOAD_ERROR = "We couldn't load the data access log.";
 export const ACCESS_LOG_EMPTY = "Nobody opened personal data in these dates.";
@@ -48,6 +49,7 @@ export function subjectText(s: HrAccessLogRow["subject"]): string {
 
 /** A coded 4xx shows the server's own sentence (422 range, 429 limit, 403); anything else gets the fallback. */
 export function accessLogError(error: unknown, fallback: string): string {
+  if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const r = (error as { response?: { status?: number; data?: { message?: unknown } } } | null)?.response;
   const text = typeof r?.data?.message === "string" && r.data.message.trim() !== "" ? r.data.message : null;
   if (r?.status === 403) return "Only HR admins can see the data access log.";

@@ -92,6 +92,12 @@ async function policyWith(versions: number, title = "Test leave policy", siteIds
   return created.id;
 }
 
+/** Gap fix D3: the person opens (downloads) the version's file, which is what records "opened". */
+const openFile = (who: ReturnType<typeof actor>, policyId: string, versionId: string) => run(() => svc.downloadHrPolicyVersion(who, policyId, versionId));
+const openRows = () => world.hrPolicyVersionOpen;
+/** The tests written before gap fix D3 accept a version the person has opened: its row, written straight into the world. */
+const markOpened = (userId: string, policyId: string, versionId: string) =>
+  world.hrPolicyVersionOpen.push({ id: randomUUID(), policyId, versionId, userId, openedAt: new Date() });
 const versionsOf = (id: string) => world.hrCompanyPolicyVersion.filter((v) => v.policyId === id).sort((a, b) => a.number - b.number);
 const ackRows = () => world.hrPolicyAcknowledgement;
 const auditsOf = (action: string) => world.auditLog.filter((a) => a.action === action);
@@ -147,6 +153,96 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("accepting needs the file opened (gap fix D3)", () => {
+  const notOpened = { statusCode: 409, code: "POLICY_NOT_OPENED", message: "Open the policy and read it before you accept it." };
+
+  it("accept before the file was served is 409 POLICY_NOT_OPENED and writes nothing; the download records the open; then accept works", async () => {
+    const id = await policyWith(1);
+    const [v1] = versionsOf(id);
+    expect((await run(() => acks.listMyHrPolicies(EMPLOYEE()))).policies[0]).toMatchObject({ status: "PENDING", opened: false });
+    const audits = world.auditLog.length;
+    expect(await refusedWith(run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id })))).toMatchObject(notOpened);
+    expect(ackRows()).toEqual([]);
+    expect(world.auditLog).toHaveLength(audits);
+
+    // Someone else opening it, or HR opening it, does not count for Asha.
+    await openFile(OTHER_SITE(), id, v1.id);
+    await openFile(HR(), id, v1.id);
+    expect(openRows().map((o) => o.userId).sort()).toEqual(["eve", "hal"]);
+    expect(await refusedWith(run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id })))).toMatchObject(notOpened);
+
+    // Asha's own download is served AND recorded, in the same commit as its hr.policy_viewed row.
+    const served = await openFile(EMPLOYEE(), id, v1.id);
+    expect(served.bytes.equals(pdf("v1"))).toBe(true);
+    expect(openRows().filter((o) => o.userId === "asha")).toEqual([expect.objectContaining({ policyId: id, versionId: v1.id, userId: "asha" })]);
+    expect(auditsOf("hr.policy_viewed").filter((a) => a.actorId === "asha")).toHaveLength(1);
+    // A second download keeps one row (the first open's time).
+    const firstOpenedAt = openRows().find((o) => o.userId === "asha")!.openedAt;
+    await openFile(EMPLOYEE(), id, v1.id);
+    expect(openRows().filter((o) => o.userId === "asha").map((o) => o.openedAt)).toEqual([firstOpenedAt]);
+    expect((await run(() => acks.listMyHrPolicies(EMPLOYEE()))).policies[0]).toMatchObject({ status: "PENDING", opened: true });
+
+    const item = await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
+    expect(item).toMatchObject({ status: "ACKNOWLEDGED", opened: true });
+  });
+
+  it("opening version 1 does not count for version 2", async () => {
+    const id = await policyWith(1);
+    const [v1] = versionsOf(id);
+    await openFile(EMPLOYEE(), id, v1.id);
+    await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
+    await run(() => svc.publishHrPolicyVersion(HR_ADMIN(), id, upload("v2")));
+    const [, v2] = versionsOf(id);
+    expect((await run(() => acks.listMyHrPolicies(EMPLOYEE()))).policies[0]).toMatchObject({ status: "PENDING", opened: false, version: { id: v2.id } });
+    expect(await refusedWith(run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v2.id })))).toMatchObject(notOpened);
+    // The stale check comes first: an old version's answer is "load the new one", never "open it".
+    expect(await refusedWith(run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id })))).toMatchObject({ code: "HR_POLICY_VERSION_STALE" });
+    await openFile(EMPLOYEE(), id, v2.id);
+    expect(await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v2.id }))).toMatchObject({ status: "ACKNOWLEDGED", acknowledgedVersion: 2 });
+  });
+
+  it("an acceptance recorded before this rule stays valid, and repeating it is still a success", async () => {
+    const id = await policyWith(1);
+    const [v1] = versionsOf(id);
+    // An acceptance from before gap fix D3: no opened row exists for it.
+    world.hrPolicyAcknowledgement.push({ id: randomUUID(), policyId: id, versionId: v1.id, userId: "asha", acknowledgedAt: new Date("2026-12-15T09:00:00Z"), ipAddress: null });
+    const mine = (await run(() => acks.listMyHrPolicies(EMPLOYEE()))).policies[0];
+    expect(mine).toMatchObject({ status: "ACKNOWLEDGED", acknowledgedVersion: 1, opened: false });
+    const audits = world.auditLog.length;
+    expect(await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }))).toMatchObject({ status: "ACKNOWLEDGED", acknowledgedVersion: 1 });
+    expect(ackRows()).toHaveLength(1);
+    expect(world.auditLog).toHaveLength(audits);
+  });
+
+  it("the privacy notice has no file: it is opened by definition and accepted without a download", async () => {
+    await run(() => notice.publishHrPrivacyNotice(HR_ADMIN(), { body: NOTICE_TEXT, changeNote: null }));
+    const item = (await run(() => acks.listMyHrPolicies(EMPLOYEE()))).privacyNotice!;
+    expect(item).toMatchObject({ status: "PENDING", opened: true });
+    expect(await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), item.policyId, { versionId: item.version.id }))).toMatchObject({ status: "ACKNOWLEDGED" });
+    expect(openRows()).toEqual([]);
+  });
+
+  it("a download whose open cannot be recorded serves nothing, and records neither the open nor the view", async () => {
+    const id = await policyWith(1);
+    const [v1] = versionsOf(id);
+    const create = client.hrPolicyVersionOpen.create;
+    client.hrPolicyVersionOpen.create = async () => {
+      throw Object.assign(new Error("db gone"), { code: "P1017" });
+    };
+    const views = auditsOf("hr.policy_viewed").length;
+    await expect(openFile(EMPLOYEE(), id, v1.id)).rejects.toMatchObject({ code: "P1017" });
+    client.hrPolicyVersionOpen.create = create;
+    expect(openRows()).toEqual([]);
+    expect(auditsOf("hr.policy_viewed")).toHaveLength(views);
+    expect(await refusedWith(run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id })))).toMatchObject(notOpened);
+    // A lost insert race (another tab opened it at the same moment) is a success: the row exists.
+    client.hrPolicyVersionOpen.findFirst = async () => null;
+    await openFile(EMPLOYEE(), id, v1.id);
+    await openFile(EMPLOYEE(), id, v1.id);
+    expect(openRows()).toHaveLength(1);
+  });
+});
+
 describe("accepting a policy", () => {
   it("an employee in scope sees the policy PENDING, accepts the current version, and sees ACKNOWLEDGED with the time; the ack row stores the IP; the audit carries ids only", async () => {
     const id = await policyWith(1, "Test leave policy", [SITE_A]);
@@ -168,6 +264,7 @@ describe("accepting a policy", () => {
       requested: true
     });
 
+    markOpened("asha", id, v1.id);
     const item = await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
     expect(item).toMatchObject({ policyId: id, status: "ACKNOWLEDGED", acknowledgedVersion: 1, requested: true, version: { id: v1.id } });
     expect(item.acknowledgedAt).toBe(ackRows()[0].acknowledgedAt.toISOString());
@@ -190,6 +287,7 @@ describe("accepting a policy", () => {
   it("accepting a version that is no longer current is 409 HR_POLICY_VERSION_STALE and writes nothing; after reading v2 they accept v2 and acknowledgedVersion becomes 2 (Review Focus 2)", async () => {
     const id = await policyWith(1);
     const [v1] = versionsOf(id);
+    markOpened("asha", id, v1.id);
     await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
     await run(() => svc.publishHrPolicyVersion(HR_ADMIN(), id, upload("v2")));
     const [, v2] = versionsOf(id);
@@ -208,6 +306,7 @@ describe("accepting a policy", () => {
     expect(ackRows()).toHaveLength(rows);
     expect(world.auditLog).toHaveLength(audits);
 
+    markOpened("asha", id, v2.id);
     const item = await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v2.id }));
     expect(item).toMatchObject({ status: "ACKNOWLEDGED", acknowledgedVersion: 2, version: { id: v2.id } });
     expect(ackRows().map((a) => a.versionId)).toEqual([v1.id, v2.id]);
@@ -216,6 +315,7 @@ describe("accepting a policy", () => {
   it("a second accept of the same version returns the first record and writes no second ack or audit row (Review Focus 2)", async () => {
     const id = await policyWith(1);
     const [v1] = versionsOf(id);
+    markOpened("asha", id, v1.id);
     const first = await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
     const again = await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id.toUpperCase() }));
     expect(again).toEqual(first);
@@ -294,6 +394,7 @@ describe("accepting a policy", () => {
     await run(() => notice.publishHrPrivacyNotice(HR_ADMIN(), { body: NOTICE_TEXT, changeNote: null }));
 
     expect((await run(() => acks.listMyHrPolicies(EMPLOYEE()))).pendingCount).toBe(3);
+    markOpened("asha", leave, versionsOf(leave)[0].id);
     await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), leave, { versionId: versionsOf(leave)[0].id }));
     const mine = await run(() => acks.listMyHrPolicies(EMPLOYEE()));
     expect(mine.pendingCount).toBe(2);
@@ -328,6 +429,7 @@ describe("HR's view of one person", () => {
   it("listPersonHrPolicies needs hr:view, never returns the notice body, and is 404 for someone the caller may not see", async () => {
     const id = await policyWith(1, "Test leave policy", [SITE_A]);
     await run(() => notice.publishHrPrivacyNotice(HR_ADMIN(), { body: NOTICE_TEXT, changeNote: null }));
+    markOpened("asha", id, versionsOf(id)[0].id);
     await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: versionsOf(id)[0].id }));
 
     const items = await run(() => acks.listPersonHrPolicies(HR(), "ASHA"));
@@ -364,6 +466,7 @@ describe("HR's view with documents off (D8)", () => {
     const accepted = await policyWith(1, "Test leave policy", [SITE_A]);
     const pending = await policyWith(1, "Test travel policy");
     await run(() => notice.publishHrPrivacyNotice(HR_ADMIN(), { body: NOTICE_TEXT, changeNote: null }));
+    markOpened("asha", accepted, versionsOf(accepted)[0].id);
     await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), accepted, { versionId: versionsOf(accepted)[0].id }));
     gate.docsOn = false;
 
@@ -385,6 +488,7 @@ describe("locks and privacy", () => {
     const [v1] = versionsOf(id);
     raw.length = 0;
     calls.length = 0;
+    markOpened("asha", id, v1.id);
     await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
     const inTx = calls.slice(calls.indexOf("$transaction") + 1);
     expect(inTx[0]).toBe("$queryRaw");
@@ -398,6 +502,7 @@ describe("locks and privacy", () => {
     const id = await policyWith(1);
     const [v1] = versionsOf(id);
     await run(() => notice.publishHrPrivacyNotice(HR_ADMIN(), { body: NOTICE_TEXT, changeNote: null }));
+    markOpened("asha", id, v1.id);
     const accepted = await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
     const responses = [
       accepted,

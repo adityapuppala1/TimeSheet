@@ -387,7 +387,7 @@ describe("confirm and extend racing (Review Focus 1)", () => {
     }
   });
 
-  it("an approval holding her row while a confirm waits: the approval commits, then the confirm lands (extended, then confirmed: accepted on purpose)", async () => {
+  it("an approval holding her row while a confirm waits: the approval commits, then the confirm is refused for the extended final review (gap fix C5); an HR override with a reason lands", async () => {
     const asha = await addAsha("Approve First");
     const req = await askExtension(asha);
     const hold = holdDecision(req.id);
@@ -398,21 +398,29 @@ describe("confirm and extend racing (Review Focus 1)", () => {
     hold.release();
     const [approved, confirmed] = [await approving, await confirming];
     expect(approved).toMatchObject({ ok: true, value: { status: "APPROVED" } });
-    expect(confirmed.ok).toBe(true);
-    expect(await stored(asha)).toEqual({ end: LATER, confirmed: true, requests: ["APPROVED"] });
-    expect(await auditActions(asha)).toEqual(["hr.probation_confirmed", "hr.probation_extended"]);
+    // Gap fix C5: the confirm re-reads under her lock, sees the approved extension, and asks for the extended final review.
+    expect(confirmed.ok).toBe(false);
+    if (!confirmed.ok) expect(confirmed.error).toMatchObject({ statusCode: 409, code: "PROBATION_FINAL_REVIEW_REQUIRED" });
+    expect(await stored(asha)).toEqual({ end: LATER, confirmed: false, requests: ["APPROVED"] });
+    expect(await auditActions(asha)).toEqual(["hr.probation_extended"]);
     // The extension's apply audit carries the request, never a reason.
     const extended = await tenant.auditLog.findFirstOrThrow({ where: { entity: "User", entityId: asha, action: "hr.probation_extended" }, select: { metadata: true } });
     expect(extended.metadata).toEqual({ from: END, to: LATER, requestId: req.id });
+    // hr:approve may confirm anyway, with a reason, which is audited.
+    await run(() => probation.confirmProbation(hrAdmin(), asha, null, new Date(), { overrideReason: "Reviewer left the company" }));
+    expect(await stored(asha)).toEqual({ end: LATER, confirmed: true, requests: ["APPROVED"] });
+    const confirmedRow = await tenant.auditLog.findFirstOrThrow({ where: { entity: "User", entityId: asha, action: "hr.probation_confirmed" }, select: { metadata: true } });
+    expect(confirmedRow.metadata).toEqual({ note: null, overrideReason: "Reviewer left the company" });
   });
 
-  it("an approval and a confirm at once: never a 500, and approve-then-confirm may both land (accepted, plan 5 Task 2 notes)", async () => {
+  it("an approval and a confirm at once: never a 500, and never both (gap fix C5: approve-then-confirm is refused for the final review)", async () => {
     for (let i = 0; i < 3; i += 1) {
       const asha = await addAsha(`Approve Free ${i}`);
       const req = await askExtension(asha);
       const [approved, confirmed] = await Promise.all([settled(approve(req)), settled(confirm(asha))]);
+      expect(approved.ok && confirmed.ok, `round ${i}`).toBe(false);
       for (const o of [approved, confirmed]) if (!o.ok) expect(o.error, `round ${i}`).toMatchObject({ statusCode: 409 });
-      if (!confirmed.ok) expect(confirmed.error.code, `round ${i}`).toMatch(/^(PROBATION_EXTENSION_PENDING|HR_REQUEST_BUSY)$/);
+      if (!confirmed.ok) expect(confirmed.error.code, `round ${i}`).toMatch(/^(PROBATION_EXTENSION_PENDING|HR_REQUEST_BUSY|PROBATION_FINAL_REVIEW_REQUIRED)$/);
       const s = await stored(asha);
       // Never confirmed with the request still waiting, and the end moves exactly when the request was approved.
       expect(s.confirmed && s.requests.includes("PENDING"), `round ${i}`).toBe(false);

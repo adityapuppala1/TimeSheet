@@ -60,6 +60,7 @@ import {
   withdrawExit,
   withdrawMyResignation
 } from "../services/hr-offboarding/exit.service.js";
+import { recordHrRecordView } from "../services/hr-access-report/record-views.js";
 import { parseHrExitInterviewBody } from "../services/hr-offboarding/exit-rules.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, isHrRouteId } from "./hr-documents.controller.js";
 
@@ -133,7 +134,9 @@ exitRoute("post", "/people/:userId", [userIdCheck, manages, writeLimiter], async
 
 exitRoute("get", "/:exitId", [exitIdCheck, views], async (req, res) => {
   noQuery.parse(req.query);
-  res.json(await getHrExit(hrActorOf(req), exitOf(req)));
+  const view = await getHrExit(hrActorOf(req), exitOf(req));
+  await recordHrRecordView(hrActorOf(req), { area: "exit", exitId: view.id, subjectUserId: view.subject.id, interview: view.interview !== null });
+  res.json(view);
 });
 
 exitRoute("post", "/:exitId/manager-accept", [exitIdCheck, writeLimiter], async (req, res) => {

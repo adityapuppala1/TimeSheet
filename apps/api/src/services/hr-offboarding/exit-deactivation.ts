@@ -1,14 +1,24 @@
 /**
- * HRMS phase 6: deactivation on the last working day (spec 3.8, C6, C11; plan 6 D1, D8, D9, D14, D17). The daily exit
- * worker's per-org run (workers/hr-exit.worker.ts, 00:30 server time).
+ * HRMS phase 6: deactivation on the last working day (spec 3.8, C6, C11; plan 6 D1, D8, D9, D14, D17). The exit worker's
+ * per-org run (workers/hr-exit.worker.ts, hourly at :30).
+ *
+ * WHOSE MIDNIGHT (gap fix C1, 2026-12-16; replaces D17's "the server zone's midnight"): the last working day is over at
+ * midnight in the PERSON'S zone (User.timezone, the zone their attendance days are counted in), else the workspace zone
+ * (serverTimezone: this codebase has no per-workspace zone column, and the daily reminders use the same fallback). A
+ * calendar day ends at a different instant in every zone, so the worker runs every hour and each exit is judged on its
+ * own person's day (exitDayIsOver): UTC+14 is deactivated up to 8.5 hours before Kolkata, UTC-11 up to 16.5 hours after,
+ * DST zones follow their own offset on the day. An unknown zone string falls back to the workspace zone (zonedParts).
+ * RESIDUAL: the person sets their own zone (Profile), so a leaver can move their midnight west, at most to UTC-12's end
+ * of the same calendar day; the access they keep is never past that day anywhere on Earth.
  *
  * WHAT IT DOES, per org:
- *   1. For each ACCEPTED exit whose last working day is BEFORE the server's today (the end of the last working day is the
- *      server zone's midnight, D17), oldest first and at most DEACTIVATION_MAX per run, ONE READ COMMITTED transaction:
+ *   1. For each ACCEPTED exit whose last working day is over in its person's zone (see above), oldest first and at most
+ *      DEACTIVATION_MAX per run, ONE READ COMMITTED transaction:
  *        - the subject's User row FOR UPDATE, then the HrExit row FOR UPDATE (D14; the same User-then-HrExit order as every
  *          exit write and every exit request's apply, so an LWD_CHANGE approved at the same moment queues behind it or
  *          ahead of it and never deadlocks with it);
- *        - re-check ACCEPTED and the day under the locks: a rescind or an LWD_CHANGE that committed first wins;
+ *        - re-check ACCEPTED and the day under the locks, the zone re-read from the locked User row: a rescind, an LWD_CHANGE
+ *          or a zone change that committed first wins;
  *        - the last-super-admin guard: the only ACTIVE holder of SUPER_ADMIN (primary role or a UserRole row) is never
  *          deactivated. The exit stays ACCEPTED; deactivationBlockedAt is written ONCE, with one audit row and one notice
  *          to the HR set; later runs re-check quietly until someone else holds the role;
@@ -17,7 +27,8 @@
  *          { cause: "exit" }. SYSTEM actor "hr-exit-worker", no actor id: the insert share-locks no User row.
  *      AFTER the commit: revokeUserAccess(userId, "exit") (sessions, feed, reset links, MCP credentials, delegations),
  *      then the "completed" notice. One syncSeatsAfterChange per org run when anyone was completed.
- *   2. The checklist reconcile (D9), repairing a missed post-commit hook: an ACCEPTED exit with no OFFBOARDING run created
+ *   2. The checklist reconcile (D9), once a day (the worker asks for it on the first tick of the server's day that runs), repairing
+ *      a missed post-commit hook: an ACCEPTED exit with no OFFBOARDING run created
  *      since its acceptance gets ensureExitChecklist (idempotent: it starts nothing when one exists or HR cancelled one);
  *      an OPEN OFFBOARDING run whose subject's latest exit is WITHDRAWN gets cancelExitChecklist.
  *
@@ -72,6 +83,17 @@ type Outcome = "completed" | "blocked" | "skipped";
 
 const dayKey = (d: Date): string => d.toISOString().slice(0, 10);
 
+/** C1: the person's today (their zone, else the workspace zone), as YYYY-MM-DD. */
+const personToday = (now: Date, timeZone: string | null | undefined): string => todayKeyFor(now, timeZone, serverTimezone);
+
+/** C1: is `lastWorkingDay` (YYYY-MM-DD) over at `now` for a person in `timeZone`? Their midnight, else the workspace's. */
+export function exitDayIsOver(lastWorkingDay: string, now: Date, timeZone: string | null | undefined): boolean {
+  return lastWorkingDay < personToday(now, timeZone);
+}
+
+/** The latest calendar day anywhere (UTC+14 is the furthest ahead): no last day on or after it can be over yet. */
+const latestTodayAnywhere = (now: Date): string => todayKeyFor(now, "Pacific/Kiritimati", serverTimezone);
+
 /**
  * Is `userId` the only ACTIVE holder of SUPER_ADMIN (primary role or a UserRole row)? Plain reads through `tx`, after the
  * subject's lock (D14). The same definition as user-authority.service.ts#countActiveSuperAdmins, read in the transaction.
@@ -92,15 +114,19 @@ async function isOnlyActiveSuperAdmin(tx: Prisma.TransactionClient, userId: stri
 }
 
 /** One exit's transaction (step 1 of the header). The caller does the post-commit work. */
-async function completeExitTx(tx: Prisma.TransactionClient, exitId: string, userId: string, today: string, now: Date): Promise<Outcome> {
+async function completeExitTx(tx: Prisma.TransactionClient, exitId: string, userId: string, now: Date): Promise<Outcome> {
   await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM \`HrExit\` WHERE id = ${exitId} FOR UPDATE`;
   const exit = await tx.hrExit.findUnique({
     where: { id: exitId },
     select: { status: true, userId: true, lastWorkingDate: true, deactivationBlockedAt: true }
   });
-  // Re-checked under the locks: withdrawn, rescinded, completed by a racing run, or a last day moved to today or later.
-  if (exit?.status !== "ACCEPTED" || exit.userId !== userId || !exit.lastWorkingDate || dayKey(exit.lastWorkingDate) >= today) return "skipped";
+  // C1: the zone from the locked row (a plain read after the lock sees what committed before it).
+  const person = await tx.user.findUnique({ where: { id: userId }, select: { timezone: true } });
+  // Re-checked under the locks: withdrawn, rescinded, completed by a racing run, or a last day not over in their zone.
+  if (exit?.status !== "ACCEPTED" || exit.userId !== userId || !exit.lastWorkingDate || !exitDayIsOver(dayKey(exit.lastWorkingDate), now, person?.timezone)) {
+    return "skipped";
+  }
 
   if (await isOnlyActiveSuperAdmin(tx, userId)) {
     if (exit.deactivationBlockedAt) return "skipped";
@@ -117,10 +143,10 @@ async function completeExitTx(tx: Prisma.TransactionClient, exitId: string, user
 }
 
 /** One exit: its transaction, then (after the commit) the revocation and the notice. Never throws. */
-async function completeExit(exit: { id: string; userId: string }, today: string, now: Date): Promise<Outcome> {
+async function completeExit(exit: { id: string; userId: string }, now: Date): Promise<Outcome> {
   let outcome: Outcome;
   try {
-    outcome = await prisma.$transaction((tx) => completeExitTx(tx, exit.id, exit.userId, today, now), HR_TX_OPTIONS);
+    outcome = await prisma.$transaction((tx) => completeExitTx(tx, exit.id, exit.userId, now), HR_TX_OPTIONS);
   } catch (error) {
     console.error(`[hr-exit] exit ${exit.id} not completed: ${errorCodeOf(error)}`);
     return "skipped";
@@ -224,23 +250,42 @@ async function reconcileExitChecklists(counts: HrExitDeactivationCounts): Promis
   });
 }
 
-/** D8 per org: ACCEPTED exits with lastWorkingDate < today (server day), at most 500; then the D9 reconcile. Ignores the module switches (D1). */
-export async function runHrExitDeactivation(now: Date = new Date()): Promise<HrExitDeactivationCounts> {
-  const today = todayKeyFor(now, null, serverTimezone);
+/** C1: of these ACCEPTED exits, the ones whose last day is over in their person's zone (one batched read of the zones). */
+async function overInTheirZone(exits: ReadonlyArray<{ id: string; userId: string; lastWorkingDate: Date | null }>, now: Date): Promise<Array<{ id: string; userId: string }>> {
+  if (exits.length === 0) return [];
+  const people = await prisma.user.findMany({ where: { id: { in: [...new Set(exits.map((e) => e.userId))] } }, select: { id: true, timezone: true } });
+  const zoneOf = new Map(people.map((p) => [p.id.toLowerCase(), p.timezone]));
+  return exits
+    .filter((e) => e.lastWorkingDate !== null && exitDayIsOver(dayKey(e.lastWorkingDate), now, zoneOf.get(e.userId.toLowerCase())))
+    .map((e) => ({ id: e.id, userId: e.userId }));
+}
+
+export interface HrExitDeactivationOptions {
+  /** Run the D9 checklist reconcile too (the worker: on the first tick of the server's day that runs). Default true. */
+  reconcile?: boolean;
+}
+
+/** D8 per org: ACCEPTED exits whose last working day is over in their person's zone (C1), at most 500; then, when asked, the
+ *  D9 reconcile. Ignores the module switches (D1). */
+export async function runHrExitDeactivation(now: Date = new Date(), options: HrExitDeactivationOptions = {}): Promise<HrExitDeactivationCounts> {
   const counts: HrExitDeactivationCounts = { completed: 0, blocked: 0, checklistsStarted: 0, checklistsCancelled: 0 };
-  const due = await prisma.hrExit.findMany({
-    where: { status: "ACCEPTED", lastWorkingDate: { lt: dateKeyToUtc(today) } },
-    select: { id: true, userId: true },
+  // Candidates: a last day before the latest calendar day anywhere. Those not yet over in their own zone (at most the last
+  // day or two) sort last, so they never crowd out a due one; they are dropped before any transaction.
+  const candidates = await prisma.hrExit.findMany({
+    where: { status: "ACCEPTED", lastWorkingDate: { lt: dateKeyToUtc(latestTodayAnywhere(now)) } },
+    select: { id: true, userId: true, lastWorkingDate: true },
     orderBy: [{ lastWorkingDate: "asc" }, { id: "asc" }],
     take: HR_EXIT_DEACTIVATION_MAX
   });
+  const due = await overInTheirZone(candidates, now);
   await forEachInOrder(due, async (exit) => {
-    const outcome = await completeExit(exit, today, now);
+    const outcome = await completeExit(exit, now);
     if (outcome === "completed") counts.completed += 1;
     if (outcome === "blocked") counts.blocked += 1;
   });
   // Once per org run, not per person: the billed seat count needs the final headcount.
   if (counts.completed > 0) await syncSeatsAfterChange();
+  if (options.reconcile === false) return counts;
   try {
     await reconcileExitChecklists(counts);
   } catch (error) {

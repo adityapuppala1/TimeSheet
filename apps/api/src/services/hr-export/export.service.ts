@@ -727,3 +727,10 @@ export async function exportPersonHrData(actor: HrActor, userId: string, format:
   await audit(actor.id, "hr.data_exported", "User", subjectUserId, { subjectUserId, edition: "hr", format: chosen }, actor.ip ? { ipAddress: actor.ip } : undefined);
   return file;
 }
+
+/* ------------------------------------------------------------------ *
+ * Gap fix C3: the pieces the candidate export reuses (candidate-export.ts), so the two never drift
+ * ------------------------------------------------------------------ */
+
+export type HrExportNames = Names;
+export const hrExportParts = { rowOf, section, selectOf, plainCell, personName, fileOf, parseFormat, idsOf, PERSON_COLUMNS } as const;

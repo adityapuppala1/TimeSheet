@@ -31,6 +31,18 @@ vi.mock("../../src/services/hrms-settings.service.js", async () => {
   };
 });
 
+/** Gap fix D1: the sweep's file removal is recorded, never run against a disk. */
+const removedFiles = vi.hoisted(() => [] as Array<[string, string]>);
+vi.mock("../../src/services/hr-documents/document-store.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/services/hr-documents/document-store.js")>();
+  return {
+    ...real,
+    removeHrDocumentFile: vi.fn(async (storageKey: string, documentId: string) => {
+      removedFiles.push([storageKey, documentId]);
+    })
+  };
+});
+
 const quota = await import("../../src/services/hr-documents/document-quota.js");
 
 const ORG = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
@@ -39,6 +51,7 @@ const T_DEGREE = "a1000000-0000-4000-8000-000000000002";
 
 let world: HrChangeWorld;
 let client: Record<string, any>;
+let raw: Array<{ sql: string; values: unknown[] }>;
 let logged: string[];
 
 const actor = (id: string, permissions: string[]) => ({ id, role: "X", permissions, ip: "10.0.0.9" });
@@ -96,7 +109,8 @@ beforeEach(() => {
   gate.quotaMb = 1;
   world = emptyHrWorld();
   seedHrRoles(world);
-  ({ client } = hrWorldClient(world));
+  ({ client, raw } = hrWorldClient(world));
+  removedFiles.length = 0;
   addHrUser(world, { id: "asha", role: "EMPLOYEE", name: "Asha Test" });
   addHrUser(world, { id: "hal", role: "HR", name: "Hal Test" });
   addHrUser(world, { id: "hope", role: "HR", name: "Hope Test" });
@@ -218,5 +232,116 @@ describe("getHrDocumentStorage", () => {
     gate.docsOn = false;
     gate.quotaMb = 0;
     expect(await run(() => quota.getHrDocumentStorage(HR()))).toEqual({ usedBytes: 1024, quotaBytes: 0 });
+  });
+});
+
+describe("storage reservations (gap fix D1)", () => {
+  const TTL = quota.HR_STORAGE_RESERVATION_TTL_MS;
+  const reserve = (documentId: string, bytes: number, selfUploaderId: string | null = null, quotaMb = 1, now?: Date) =>
+    run(() => quota.reserveHrStorage({ documentId, quotaMb, bytes, selfUploaderId }, now));
+
+  it("a reservation counts until it is released: the second upload that would cross the quota is refused while the first is in flight", async () => {
+    addDoc(MB - 100, { userId: "hope", uploadedById: "hope" });
+    await reserve("doc-a", 60);
+    expect(world.hrStorageReservation.map((r) => [r.id, r.bytes, r.selfUploaderId])).toEqual([["doc-a", 60, null]]);
+    // 60 held + 50 > the 100 bytes left: refused with the workspace's answer, nothing reserved.
+    const full = await refusedWith(reserve("doc-b", 50));
+    expect([full.statusCode, full.code]).toEqual([409, "HR_STORAGE_FULL"]);
+    expect(world.hrStorageReservation).toHaveLength(1);
+    // The first upload fails: its release gives the room back.
+    await run(() => quota.releaseHrStorageReservation("doc-a"));
+    await reserve("doc-b", 50);
+    expect(world.hrStorageReservation.map((r) => r.id)).toEqual(["doc-b"]);
+  });
+
+  it("the reservation is taken under the meter's row lock, in its own transaction", async () => {
+    await reserve("doc-a", 10, null, 5);
+    const locks = raw.filter((r) => r.sql.includes("HrStorageMeter"));
+    expect(locks.some((r) => /SELECT .*`HrStorageMeter`.* FOR UPDATE/.test(r.sql))).toBe(true);
+  });
+
+  it("the quota's own refusals still come first: none and a plain full workspace refuse without a reservation", async () => {
+    expect((await refusedWith(reserve("doc-a", 1, null, 0))).code).toBe("HR_STORAGE_NONE");
+    addDoc(MB);
+    expect((await refusedWith(reserve("doc-a", 1))).code).toBe("HR_STORAGE_FULL");
+    expect(world.hrStorageReservation).toEqual([]);
+  });
+
+  it("the self cap counts the person's own reservations, never HR's for them", async () => {
+    const cap = HR_DOCUMENT_SELF_UPLOAD_CAP_MB * MB;
+    addDoc(cap - 30);
+    await reserve("self-1", 20, "asha", 10_000);
+    expect((await refusedWith(reserve("self-2", 20, "asha", 10_000))).code).toBe("HR_DOCUMENT_PERSON_CAP");
+    // HR's reservation for Asha's record is judged on the workspace only.
+    await reserve("hr-1", 20, null, 10_000);
+    expect(world.hrStorageReservation.map((r) => r.id).sort()).toEqual(["hr-1", "self-1"]);
+  });
+
+  it("a reservation older than the TTL is dead: it no longer counts, and it cannot be consumed (409 HR_REQUEST_BUSY)", async () => {
+    addDoc(MB - 100, { userId: "hope", uploadedById: "hope" });
+    const now = new Date("2026-12-16T12:00:00Z");
+    world.hrStorageReservation.push({ id: "crashed", bytes: 90, selfUploaderId: null, createdAt: new Date(now.getTime() - TTL - 1) });
+    await reserve("doc-a", 100, null, 1, now);
+    await run(() => client.$transaction((tx: never) => quota.consumeHrStorageReservation(tx, "doc-a", now)));
+    expect(world.hrStorageReservation.map((r) => r.id)).toEqual(["crashed"]);
+    const lost = await refusedWith(run(() => client.$transaction((tx: never) => quota.consumeHrStorageReservation(tx, "crashed", now))));
+    expect([lost.statusCode, lost.code]).toEqual([409, "HR_REQUEST_BUSY"]);
+    // Unknown is the same answer.
+    expect((await refusedWith(run(() => client.$transaction((tx: never) => quota.consumeHrStorageReservation(tx, "never", now))))).code).toBe("HR_REQUEST_BUSY");
+  });
+
+  it("release never throws: a failing delete is logged by id and code only", async () => {
+    client.hrStorageReservation.deleteMany = async () => {
+      throw Object.assign(new Error("boom asha"), { code: "P1001" });
+    };
+    await expect(run(() => quota.releaseHrStorageReservation("doc-x"))).resolves.toBeUndefined();
+    expect(logged.join("\n")).toContain("doc-x");
+    expect(logged.join("\n")).toContain("P1001");
+    expect(logged.join("\n")).not.toContain("boom");
+  });
+
+  it("the sweep deletes dead reservations, removes the file of one that never became a document, and keeps live ones and stored files", async () => {
+    const now = new Date("2026-12-16T12:00:00Z");
+    const old = new Date(now.getTime() - TTL - 1);
+    const stored = addDoc(10);
+    const orphan = randomUUID();
+    world.hrStorageReservation.push(
+      { id: orphan, bytes: 5, selfUploaderId: "asha", createdAt: old },
+      // A dead reservation whose document is stored (a commit can never leave one, but the sweep must not touch its file).
+      { id: stored, bytes: 10, selfUploaderId: null, createdAt: old },
+      { id: "in-flight", bytes: 7, selfUploaderId: null, createdAt: new Date(now.getTime() - 1000) }
+    );
+    expect(await run(() => quota.sweepDeadHrStorageReservations(now))).toBe(2);
+    expect(world.hrStorageReservation.map((r) => r.id)).toEqual(["in-flight"]);
+    expect(removedFiles).toEqual([[`${ORG}/${orphan}.bin`, orphan]]);
+    // A second run finds nothing.
+    expect(await run(() => quota.sweepDeadHrStorageReservations(now))).toBe(0);
+  });
+});
+
+describe("the dead-reservation sweep on the hr-change-expiry tick (gap fix D1)", () => {
+  it("runs after the purged-file sweep, logs a count only, and never throws", async () => {
+    const fsp = await import("node:fs/promises");
+    const path = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = await fsp.readFile(path.resolve(here, "../../src/workers/hr-change-expiry.worker.ts"), "utf8");
+    const purged = src.indexOf("await sweepPurgedDocumentFiles();");
+    const reservations = src.indexOf("await sweepDeadStorageReservations();");
+    expect(purged).toBeGreaterThan(-1);
+    expect(reservations).toBeGreaterThan(purged);
+
+    const { sweepDeadStorageReservations } = await import("../../src/workers/hr-change-expiry.worker.js");
+    world.hrStorageReservation.push({ id: randomUUID(), bytes: 1, selfUploaderId: "asha", createdAt: new Date("2020-01-01T00:00:00Z") });
+    expect(await run(() => sweepDeadStorageReservations())).toBe(1);
+    expect(logged.some((l) => /released 1 dead HR storage reservation/.test(l))).toBe(true);
+    expect(logged.join("\n")).not.toContain("asha");
+    client.hrStorageReservation.findMany = vi.fn(async () => {
+      throw Object.assign(new Error("connection lost to /var/lib/secret"), { code: "P1017" });
+    });
+    logged = [];
+    expect(await run(() => sweepDeadStorageReservations())).toBe(0);
+    expect(logged.join("\n")).toContain("P1017");
+    expect(logged.join("\n")).not.toContain("/var/lib/secret");
   });
 });

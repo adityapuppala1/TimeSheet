@@ -250,6 +250,12 @@ export interface HrMyPolicyItem {
   acknowledgedVersion: number | null;
   /** The module is on, so this is being asked of the person (D8). */
   requested: boolean;
+  /**
+   * Gap fix D3: the current version's file has been SERVED to this person (the download route records it when it
+   * sends the bytes). Accepting a POLICY version before that is 409 POLICY_NOT_OPENED. Always true for the privacy
+   * notice, whose text is in this item.
+   */
+  opened: boolean;
 }
 
 export interface HrMyPoliciesView {

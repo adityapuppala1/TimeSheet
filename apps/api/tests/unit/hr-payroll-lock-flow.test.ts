@@ -264,7 +264,7 @@ describe("approve and lock (D4)", () => {
     });
     const [a] = audits("hr.payroll_month_locked");
     expect(a).toMatchObject({ actorId: "kiran", entityId: MONTH });
-    expect(a.metadata).toEqual({ month: MONTH, version: 1, snapshotId: snap.id, contentHash: snap.contentHash, preparedById: "meera", forced: false });
+    expect(a.metadata).toEqual({ month: MONTH, version: 1, snapshotId: snap.id, contentHash: snap.contentHash, preparedById: "meera", forced: false, viaFallback: false });
     expect(audits("attendance.payroll_month_locked")).toEqual([]);
     expect(view.versions).toEqual([expect.objectContaining({ version: 1, lockedBy: expect.objectContaining({ id: "kiran" }), preparedBy: expect.objectContaining({ id: "meera" }) })]);
 

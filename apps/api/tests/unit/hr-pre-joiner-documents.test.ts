@@ -530,12 +530,15 @@ describe("pre-joiner documents (plan 4b D12)", () => {
     const pj = addPreJoiner();
     const locks = watchLocks();
     const { id } = await uploadFor(pj, { typeId: T_DEGREE });
-    expect(locks.map((s) => s.sql)).toEqual([
+    // Gap fix D1: the storage reservation's meter lock is its own earlier transaction; the storing transaction's order is unchanged.
+    const storing = locks.filter((s) => !s.sql.includes("`HrStorageMeter`"));
+    expect(locks.length).toBeGreaterThan(storing.length);
+    expect(storing.map((s) => s.sql)).toEqual([
       "SELECT id FROM `HrDocumentType` WHERE id = ? LOCK IN SHARE MODE",
       "SELECT id FROM `HrPreJoiner` WHERE id = ? FOR UPDATE",
       "SELECT id FROM `User` WHERE id = ? FOR UPDATE"
     ]);
-    expect(locks.map((s) => s.values)).toEqual([[T_DEGREE], [pj], ["hal"]]);
+    expect(storing.map((s) => s.values)).toEqual([[T_DEGREE], [pj], ["hal"]]);
 
     for (const action of [() => svc.verifyHrDocument(HANA(), id), () => svc.deleteHrDocument(HANA(), id)]) {
       raw.length = 0;

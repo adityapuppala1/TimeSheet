@@ -319,6 +319,59 @@ describe("People > Retention", () => {
     expect(text()).toContain("2 former employees have no exit date");
     expect(text()).toContain("Confirm them with your legal counsel");
   });
+  it("C2: lists people needing an exit date, sets one, and refreshes", async () => {
+    const list = { items: [{ userId: "u-old", name: "Old Timer", employeeCode: "E-9", status: "INACTIVE", joinDate: "2019-01-01" }], total: 3 };
+    serve({ "/hr/retention/cases?view=due": { items: [], noExitDateCount: 3 }, "/hr/retention/needs-exit-date": list });
+    post.mockResolvedValue({ data: { userId: "u-old", lastWorkingDate: "2024-05-31" } });
+    mount(createElement(PeopleRetentionPage));
+    await flush();
+    expect(text()).toContain("Needs an exit date");
+    expect(text()).toContain("Old Timer");
+    expect(text()).toContain("Showing 1 of 3");
+    await click(button("Set exit date"));
+    await click(button("Save exit date"));
+    expect(post).not.toHaveBeenCalled();
+    expect(dialog()?.textContent).toContain("Choose the last working day.");
+    await setValue(dialog()?.querySelector("input") ?? null, "2024-05-31");
+    await click(button("Save exit date"));
+    expect(post).toHaveBeenCalledWith("/hr/retention/people/u-old/exit-date", { lastWorkingDate: "2024-05-31" });
+  });
+  it("C2: shows a server refusal in the dialog, and no action without hr:manage", async () => {
+    const list = { items: [{ userId: "u-old", name: "Old Timer", employeeCode: null, status: "DELETED", joinDate: null }], total: 1 };
+    serve({ "/hr/retention/cases?view=due": { items: [], noExitDateCount: 1 }, "/hr/retention/needs-exit-date": list });
+    post.mockRejectedValue({ response: { status: 422, data: { code: "HR_RETENTION_INVALID", message: "Choose a day on or before today." } } });
+    mount(createElement(PeopleRetentionPage));
+    await flush();
+    await click(button("Set exit date"));
+    await setValue(dialog()?.querySelector("input") ?? null, "2999-01-01");
+    await click(button("Save exit date"));
+    expect(dialog()?.textContent).toContain("Choose a day on or before today.");
+  });
+  it("C2: no Set exit date action without hr:manage", async () => {
+    const list = { items: [{ userId: "u-old", name: "Old Timer", employeeCode: null, status: "DELETED", joinDate: null }], total: 1 };
+    useAuthStore.setState({ user: { id: "u-meera", permissions: ["hr:view", "hr:config"] } as never });
+    serve({ "/hr/retention/cases?view=due": { items: [], noExitDateCount: 1 }, "/hr/retention/needs-exit-date": list });
+    mount(createElement(PeopleRetentionPage));
+    await flush();
+    expect(text()).toContain("Old Timer");
+    expect(button("Set exit date")).toBeUndefined();
+  });
+  it("C3: the pre-joiner page offers the candidate export to hr:view + hr:manage, never for a joined candidate", () => {
+    const s = src("components/people/HrPreJoinerDetail.tsx");
+    expect(s).toMatch(/HR_VIEW\) && held\.includes\(permissions\.HR_MANAGE\) && p\.status !== "JOINED"/);
+    expect(s).toContain("<HrExportRecordMenu userId={p.id} candidate />");
+  });
+  it("C3: the candidate export uses the candidate route and shows the 503 message", async () => {
+    get.mockRejectedValue({ response: { status: 503, data: { code: "HR_RATE_LIMIT_UNAVAILABLE", message: "x" } } });
+    mount(createElement(HrExportRecordMenu, { userId: "pj1", candidate: true }));
+    await act(async () => { button("Download candidate data")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await flush();
+    expect(text()).toContain("it is never sent to the candidate");
+    const item = [...document.querySelectorAll("[role=menuitem]")].find((i) => i.textContent === "Download as JSON");
+    await act(async () => { item!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    await flush();
+    expect(get.mock.calls.at(-1)![0]).toBe("/hr/exports/candidates/pj1");
+  });
   it("empty and error states", async () => {
     serve({ "/hr/retention/cases?view=due": new Error("x") as never });
     get.mockImplementation(async (url: string) => {
@@ -431,6 +484,26 @@ describe("settings, export, templates and wiring", () => {
     await setValue(input, "10");
     await click(button("Save changes"));
     expect(put.mock.calls[0][1]).toMatchObject({ hrRecordRetentionYears: 10 });
+  });
+  it("HR settings has the access log years field: default 7, refuses 0 and 51, saves accessLogRetentionYears", async () => {
+    get.mockImplementation(async (url: string) => ({ data: url.endsWith("/hr/status") ? status() : settings({ accessLogRetentionYears: 7 }) }));
+    put.mockResolvedValue({ data: settings({ accessLogRetentionYears: 9 }) });
+    mount(createElement(HrmsSettingsCard, { readOnly: false }));
+    await flush();
+    const header = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Notice, probation and retention"));
+    if (header && !document.getElementById("hrms-access-log-retention")) await click(header);
+    const input = document.getElementById("hrms-access-log-retention") as HTMLInputElement;
+    expect(input.value).toBe("7");
+    expect(text()).toContain("Keep data access log rows for this many years");
+    for (const bad of ["0", "51"]) {
+      await setValue(input, bad);
+      await click(button("Save changes"));
+      expect(put).not.toHaveBeenCalled();
+      expect(text()).toContain("Keep data access log rows for 1 to 50 years.");
+    }
+    await setValue(input, "9");
+    await click(button("Save changes"));
+    expect(put.mock.calls[0][1]).toMatchObject({ accessLogRetentionYears: 9 });
   });
   it("Export HR record downloads with the note", async () => {
     const blob = new Blob(["x"]);

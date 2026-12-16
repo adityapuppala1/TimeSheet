@@ -11,6 +11,9 @@
  *   - hrAuditWhere(the caller's keys, the caller's id, the caller's own exit and retention case ids) (D5): the Audit log page's
  *     rule, so the plan 5 and 6 "own hidden" rules hold here too (an HR_ADMIN never sees a reveal about their own pending
  *     termination) and document rows still need hr:documents:sensitive.
+ *   - gap fix A4: no row whose subject is the caller (metadata.subjectUserId, or metadata.preJoinerId of the caller's own
+ *     converted candidate record), whatever `own` says; other admins still see them. Written NULL-safe: a row WITHOUT the path
+ *     (a workspace file, this log's own rows) is kept, never dropped by NOT(NULL) (callerSubjectHidden).
  * Paging never counts a row the caller may not see: every security rule is in that where.
  *
  * OWN DATA (D3) is the one rule applied after the read: "the actor is the subject" compares a column with a JSON path, which a
@@ -19,7 +22,8 @@
  * is bounded: a page reads at most HR_ACCESS_LOG_SCAN_CAP rows, so a page can come back short, even empty, with a next cursor.
  *
  * WHAT A ROW CARRIES (D3): access-actions.ts builds the label and the detail from closed label maps; names come from the user,
- * pre-joiner and document type tables. Never a value, a free text, or a shown id. The raw metadata never leaves this file.
+ * pre-joiner and document type tables. Never a value, a free text, or a shown id. The raw metadata never leaves this file, and
+ * neither does the raw user agent: a row carries only its decoded device ("Chrome on Windows 10/11", gap fix A1).
  *
  * THE LOG RECORDS ITS OWN USE (D7): hr.access_log_viewed once per first page (no cursor) and hr.access_log_exported per file,
  * with the range, the category, the own mode, the filters as filter* keys (never subjectUserId: the own-row rule and the subject
@@ -31,7 +35,7 @@
  * (askAiAuditExclusion, D8).
  */
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import {
   HR_ACCESS_LOG_CURSOR_MESSAGE,
   HR_ACCESS_LOG_DEFAULT_DAYS,
@@ -55,9 +59,19 @@ import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
 import { hrAuditWhere } from "../../utils/hr-audit-visibility.js";
 import { zonedParts, zonedWallTimeToUtc } from "../../utils/recipient-time.js";
+import { parseUserAgent } from "../../utils/user-agent.js";
 import { audit } from "../audit.service.js";
 import { loadHrOwnAuditRefs } from "../hr-export/subject-audit.js";
-import { accessLogActionOf, accessLogActionsIn, accessLogDetailOf, metaPersonId, metaRows, type AuditMetadata, type HrAccessLogAction } from "./access-actions.js";
+import {
+  HR_ACCESS_LOG_CANDIDATE_ACTIONS,
+  accessLogActionOf,
+  accessLogActionsIn,
+  accessLogDetailOf,
+  metaPersonId,
+  metaRows,
+  type AuditMetadata,
+  type HrAccessLogAction
+} from "./access-actions.js";
 import { buildHrAccessLogCsv } from "./access-report-csv.js";
 
 /** Rows read per batch while own rows are being skipped. */
@@ -164,31 +178,51 @@ function decodeCursor(cursor: string): CursorPosition {
 
 const metadataEquals = (key: string, value: string): Prisma.AuditLogWhereInput => ({ metadata: { path: `$.${key}`, equals: value } });
 
-/** D4: rows about the person: metadata.subjectUserId, or a document open of one of their (converted) candidate records. */
+/** The person's own (converted) candidate records. */
+const candidateIdsOf = async (userId: string) => (await prisma.hrPreJoiner.findMany({ where: { userId }, select: { id: true } })).map((p) => p.id);
+
+/** D4: rows about the person: metadata.subjectUserId, or a document or details open of one of their (converted) candidate
+ *  records. */
 async function subjectWhere(subjectUserId: string): Promise<Prisma.AuditLogWhereInput> {
-  const preJoiners = await prisma.hrPreJoiner.findMany({ where: { userId: subjectUserId }, select: { id: true } });
+  const preJoinerIds = await candidateIdsOf(subjectUserId);
   return {
     OR: [
       metadataEquals("subjectUserId", subjectUserId),
-      ...preJoiners.map((p) => ({ AND: [{ action: "hr.document_viewed" }, metadataEquals("preJoinerId", p.id)] }))
+      ...preJoinerIds.map((id) => ({ AND: [{ action: { in: [...HR_ACCESS_LOG_CANDIDATE_ACTIONS] } }, metadataEquals("preJoinerId", id)] }))
     ]
   };
 }
 
+/**
+ * Gap fix A4: "the metadata path `key` is not `value`", NULL-safe. `JSON_EXTRACT(...) IS NULL` (Prisma.DbNull on a path,
+ * pinned as real SQL by the integration tier) is TRUE exactly for a row without the path, so such a row is kept; a bare
+ * NOT(equals) would compare NULL and drop it for every caller.
+ */
+const metadataNot = (key: string, value: string): Prisma.AuditLogWhereInput => ({
+  OR: [{ metadata: { path: `$.${key}`, equals: Prisma.DbNull } }, { NOT: metadataEquals(key, value) }]
+});
+
+/** Gap fix A4: no row whose subject is the caller (their user id, or one of their converted candidate records). */
+function callerSubjectHidden(callerId: string, callerCandidateIds: readonly string[]): Prisma.AuditLogWhereInput[] {
+  return [metadataNot("subjectUserId", callerId), ...callerCandidateIds.map((id) => metadataNot("preJoinerId", id))];
+}
+
 async function baseWhere(caller: HrAccessLogCaller, query: HrAccessLogExportQuery, range: ResolvedRange): Promise<Prisma.AuditLogWhereInput> {
-  const own = await loadHrOwnAuditRefs(caller.id);
+  const [own, callerCandidateIds] = await Promise.all([loadHrOwnAuditRefs(caller.id), candidateIdsOf(caller.id)]);
   const clauses: Prisma.AuditLogWhereInput[] = [{ action: { in: accessLogActionsIn(query.category) } }, { createdAt: { gte: range.gte, lt: range.lt } }];
   if (query.actorId) clauses.push({ actorId: query.actorId });
   if (query.subjectUserId) clauses.push(await subjectWhere(query.subjectUserId));
   // D5: the caller's own visibility, exactly as the Audit log page applies it.
   clauses.push(hrAuditWhere(caller.permissions, caller.id, own));
+  // Gap fix A4: and never a row about the caller's own data, here (the Audit log page keeps its own rules).
+  clauses.push(...callerSubjectHidden(caller.id, callerCandidateIds));
   return { AND: clauses };
 }
 
 const after = (base: Prisma.AuditLogWhereInput, position: CursorPosition | null): Prisma.AuditLogWhereInput =>
   position ? { AND: [base, { OR: [{ createdAt: { lt: position.at } }, { createdAt: position.at, id: { lt: position.id } }] }] } : base;
 
-const ROW_SELECT = { id: true, actorId: true, actorType: true, actorLabel: true, action: true, metadata: true, ipAddress: true, createdAt: true } as const;
+const ROW_SELECT = { id: true, actorId: true, actorType: true, actorLabel: true, action: true, metadata: true, ipAddress: true, userAgent: true, createdAt: true } as const;
 const NEWEST_FIRST: Prisma.AuditLogOrderByWithRelationInput[] = [{ createdAt: "desc" }, { id: "desc" }];
 
 interface RawRow {
@@ -199,6 +233,7 @@ interface RawRow {
   action: string;
   metadata: unknown;
   ipAddress: string | null;
+  userAgent: string | null;
   createdAt: Date;
 }
 
@@ -226,7 +261,8 @@ const rowKey = (id: string) => createHash("sha256").update(`hr-access-log:${id}`
 
 async function viewsOf(rows: readonly RawRow[]): Promise<HrAccessLogRow[]> {
   const docRows = rows.filter((r) => r.action === "hr.document_viewed");
-  const preJoinerIds = unique(docRows.map((r) => (metaPersonId(metaOf(r), "subjectUserId") ? null : metaPersonId(metaOf(r), "preJoinerId"))));
+  const candidateRows = rows.filter((r) => (HR_ACCESS_LOG_CANDIDATE_ACTIONS as readonly string[]).includes(r.action));
+  const preJoinerIds = unique(candidateRows.map((r) => (metaPersonId(metaOf(r), "subjectUserId") ? null : metaPersonId(metaOf(r), "preJoinerId"))));
   const documentIds = unique(docRows.map((r) => metaPersonId(metaOf(r), "documentId")));
   const [preJoiners, documents] = await Promise.all([
     preJoinerIds.length ? prisma.hrPreJoiner.findMany({ where: { id: { in: preJoinerIds } }, select: { id: true, name: true, erasedAt: true, userId: true } }) : [],
@@ -299,7 +335,9 @@ async function viewsOf(rows: readonly RawRow[]): Promise<HrAccessLogRow[]> {
         detail: accessLogDetailOf(action, metaOf(row), documentId ? (docTypeBy.get(lower(documentId)) ?? null) : null),
         sensitive: info.sensitive,
         ownData: isOwnRow(row),
-        ip: row.ipAddress || null
+        ip: row.ipAddress || null,
+        // Gap fix A1: decoded here, never sent raw (the session panel's rule, utils/user-agent.ts).
+        device: row.userAgent ? parseUserAgent(row.userAgent).label : null
       }
     ];
   });

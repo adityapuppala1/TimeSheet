@@ -34,10 +34,12 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import {
+  HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS,
   HR_PAYROLL_DEFAULT_PROFILE,
   HR_RETENTION_DEFAULT_YEARS,
   HRMS_DEFAULT_CHECKPOINTS,
   hrmsModules,
+  hrAccessLogRetentionYearsSchema,
   hrPayrollProfiles,
   isHrPayrollProfile,
   hrRetentionYearsSchema,
@@ -104,7 +106,9 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
     // Plan 6 D10: optional on a save, so an older client that does not send it keeps the stored value.
     hrRecordRetentionYears: hrRetentionYearsSchema.optional(),
     // Plan 7 D9: optional on a save, like the retention period.
-    payrollExportProfile: z.enum(hrPayrollProfiles, "Choose one of the export formats.").optional()
+    payrollExportProfile: z.enum(hrPayrollProfiles, "Choose one of the export formats.").optional(),
+    // Gap fix A5: optional on a save, like the two above.
+    accessLogRetentionYears: hrAccessLogRetentionYearsSchema.optional()
   })
   .strict();
 
@@ -157,6 +161,7 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
   const notice = noticeDaysSchema.safeParse(row.noticeDaysByType);
   const checkpoints = checkpointsSchema.safeParse(row.probationReviewCheckpoints);
   const retention = hrRetentionYearsSchema.safeParse(row.hrRecordRetentionYears);
+  const accessLogRetention = hrAccessLogRetentionYearsSchema.safeParse(row.accessLogRetentionYears);
   return {
     enabled: row.enabled,
     documentsEnabled: row.documentsEnabled,
@@ -171,6 +176,8 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
     hrRecordRetentionYears: retention.success ? retention.data : HR_RETENTION_DEFAULT_YEARS,
     // Plan 7 D9: anything outside the list (never written by this service) reads as the default.
     payrollExportProfile: isHrPayrollProfile(row.payrollExportProfile) ? row.payrollExportProfile : HR_PAYROLL_DEFAULT_PROFILE,
+    // Gap fix A5: a value outside 1-50 (never written by this service) reads as the default.
+    accessLogRetentionYears: accessLogRetention.success ? accessLogRetention.data : HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS,
     // Never saved = null, so the screen can say "not configured yet" rather than a creation time.
     updatedAt: row.updatedById ? row.updatedAt.toISOString() : null,
     encryptionKeysConfigured: hrKeyRingConfigured()
@@ -190,16 +197,18 @@ export async function getHrmsSettings(): Promise<HrmsSettingsView> {
   return toView(await readRow());
 }
 
-/** Plain on/off switches: their audit row records {from, to}. Everything else (the notice days, the
- *  probation checkpoints and the retention period) is HR policy and is audited by key name only. */
-const SWITCH_KEYS = [
+/** Their audit row records {from, to}: the plain on/off switches, and (final review fix) the data access log keep period, a
+ *  workspace number about no person, so "who shortened the access log" is answerable. Everything else (the notice days, the
+ *  probation checkpoints, the retention period) is HR policy and is audited by key name only. */
+const FROM_TO_KEYS = [
   "enabled",
   "documentsEnabled",
   "onboardingEnabled",
   "offboardingEnabled",
   "payrollEnabled",
   "includeBankInPayrollExport",
-  "checkerFallbackToSuperAdmin"
+  "checkerFallbackToSuperAdmin",
+  "accessLogRetentionYears"
 ] as const satisfies readonly (keyof HrmsSettingsInput)[];
 
 const INPUT_KEYS = [
@@ -213,7 +222,8 @@ const INPUT_KEYS = [
   "includeBankInPayrollExport",
   "checkerFallbackToSuperAdmin",
   "hrRecordRetentionYears",
-  "payrollExportProfile"
+  "payrollExportProfile",
+  "accessLogRetentionYears"
 ] as const satisfies readonly (keyof HrmsSettingsInput)[];
 
 /** Order-insensitive for the notice map ({FULL_TIME, INTERN} equals {INTERN, FULL_TIME}). */
@@ -255,7 +265,8 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
   const input = {
     ...parsed,
     hrRecordRetentionYears: parsed.hrRecordRetentionYears ?? current.hrRecordRetentionYears,
-    payrollExportProfile: parsed.payrollExportProfile ?? current.payrollExportProfile
+    payrollExportProfile: parsed.payrollExportProfile ?? current.payrollExportProfile,
+    accessLogRetentionYears: parsed.accessLogRetentionYears ?? current.accessLogRetentionYears
   };
 
   const switchedOn = hrmsModules.filter((m) => input[MODULE_SWITCH[m]] && !current[MODULE_SWITCH[m]]);
@@ -300,6 +311,7 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
       checkerFallbackToSuperAdmin: input.checkerFallbackToSuperAdmin,
       hrRecordRetentionYears: input.hrRecordRetentionYears,
       payrollExportProfile: input.payrollExportProfile,
+      accessLogRetentionYears: input.accessLogRetentionYears,
       updatedById: actor.id
     }
   });
@@ -313,11 +325,11 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
   );
   const lockSwitch = lock.value;
 
-  // {from, to} for the on/off switches, so "who turned payroll on" is answerable from the log. Key
-  // names only for the notice days and checkpoints: HR policy values, and audit metadata is read
+  // {from, to} for the on/off switches and the access log keep period, so "who turned payroll on" is answerable from the
+  // log. Key names only for the notice days, checkpoints and retention period: HR policy values, and audit metadata is read
   // more widely than the settings themselves.
   const switches = {
-    ...Object.fromEntries(SWITCH_KEYS.filter((k) => changed.includes(k)).map((k) => [k, { from: current[k], to: input[k] }])),
+    ...Object.fromEntries(FROM_TO_KEYS.filter((k) => changed.includes(k)).map((k) => [k, { from: current[k], to: input[k] }])),
     ...(lockSwitch ? { payrollLockEnabled: lockSwitch } : {})
   };
   await audit(

@@ -123,8 +123,22 @@ describe("the My team card", () => {
     expect(document.getElementById("probation-reviews")).not.toBeNull();
     expect(text).not.toContain("u-asha");
   });
-  it("renders nothing with no items, on an error, or with People (HR) core off", async () => {
-    for (const [items, core] of [[[], true], [new Error("x"), true], [[item()], false]] as const) {
+  it("shows the standard error state with Try again when loading fails, and Try again reloads", async () => {
+    serve(new Error("x"), true);
+    mount(createElement(HrProbationReviewsCard));
+    await flush();
+    const card = document.getElementById("probation-reviews");
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('[role="alert"]')?.textContent).toContain("We couldn't load the probation reviews.");
+    const retry = [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+    expect(retry).toBeTruthy();
+    serve([item()], true);
+    await act(async () => retry!.click());
+    await flush();
+    expect(document.body.textContent).toContain("Final review");
+  });
+  it("renders nothing with no items, or with People (HR) core off", async () => {
+    for (const [items, core] of [[[], true], [[item()], false]] as const) {
       serve(items as HrMyProbationReviewItem[] | Error, core);
       mount(createElement(HrProbationReviewsCard));
       await flush();

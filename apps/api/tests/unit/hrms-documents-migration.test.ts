@@ -26,9 +26,9 @@ const MIGRATIONS_DIR = path.join(PRISMA_DIR, "migrations");
 const TABLES = ["HrDocumentType", "HrDocument"] as const;
 /** Later migrations that add `HrDocument` columns and indexes with their own guarded DDL (and pin them in
  *  their own tests): `expiryRemindedDays` and the `expiresOn` index (plan 3b D9, hrms-policies-migration.test.ts),
- *  and the `preJoinerId` index (plan 4b D12, the 3a carry-over; hrms-pre-joiners-migration.test.ts). The column
- *  and index checks below read the UNION of these migrations, so the model still has to match the SQL. */
-const LATER = ["20261214150000_hrms_policies_expiry", "20261215120000_hrms_pre_joiners"];
+ *  and the `preJoinerId` index (plan 4b D12, the 3a carry-over; hrms-pre-joiners-migration.test.ts), and `expiryReminderAttempts` (gap fix D2, the bounded
+ *  reminder retries; 20261216130000_hrms_gap_fixes_documents). The column and index checks below read the UNION of these migrations, so the model still has to match the SQL. */
+const LATER = ["20261214150000_hrms_policies_expiry", "20261215120000_hrms_pre_joiners", "20261216130000_hrms_gap_fixes_documents"];
 
 /** `--` comments stripped (they describe the very SQL being matched), case kept. Read lazily so a
  *  missing file fails these tests by name rather than the whole suite at collection. */

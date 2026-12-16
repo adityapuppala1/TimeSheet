@@ -260,3 +260,15 @@ export function diffPayrollRows(before: readonly PayrollRow[], after: readonly P
   for (const row of before) if (!newIds.has(row.userId)) out.push(oneSided(row, "REMOVED", leaveCodes));
   return out.sort(byCodeThenName);
 }
+
+/**
+ * Gap fix B2 (2026-12-16): the people (user ids, lower-cased) whose own row differs between a month's last locked version
+ * (`previous`, the snapshot's report) and `live`: ADDED, REMOVED or CHANGED in any compared column. `live` is compared the
+ * way the previous lock was built: a lock taken without the HR columns (rules.hrColumns) is compared without them, so
+ * switching the module on is nobody's own change. Pure.
+ */
+export function changedPayrollUserIds(previous: Pick<PayrollReport, "rows" | "rules">, live: Pick<PayrollReport, "rows">): Set<string> {
+  const hrColumns = (previous.rules as PayrollReport["rules"] & { hrColumns?: boolean }).hrColumns === true;
+  const comparable = (rows: readonly PayrollRow[]): PayrollRow[] => (hrColumns ? [...rows] : rows.map(({ hr: _hr, ...rest }) => rest));
+  return new Set(diffPayrollRows(comparable(previous.rows), comparable(live.rows)).map((d) => d.userId.toLowerCase()));
+}

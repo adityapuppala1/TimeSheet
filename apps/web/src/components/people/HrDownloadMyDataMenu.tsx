@@ -38,7 +38,7 @@ export function HrDownloadMyDataMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-[18rem]">
-        <DropdownMenuLabel className="whitespace-normal font-normal text-muted-foreground">{EXPORT_HELP}</DropdownMenuLabel>
+        <DropdownMenuLabel className="whitespace-normal font-normal normal-case tracking-normal text-muted-foreground">{EXPORT_HELP}</DropdownMenuLabel>
         <DropdownMenuItem className="min-h-[44px]" onSelect={() => runInBackground(download("json"))}>
           Download as JSON
         </DropdownMenuItem>

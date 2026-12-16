@@ -23,6 +23,8 @@ import type {
   HrProbationTerminationInput,
   HrResignInput,
   HrRetentionCaseView,
+  HrRetentionExitDateResult,
+  HrRetentionNeedsExitDate,
   HrRetentionPreview,
   HrRetentionQueue,
   HrRetentionHoldReason,
@@ -150,7 +152,7 @@ export interface ProbationList {
 export const probationApi = {
   me: async () => (await api.get<{ probation: ProbationPerson | null }>("/attendance/probation/me")).data.probation,
   list: async () => (await api.get<ProbationList>("/attendance/probation")).data,
-  confirm: async (userId: string, note?: string) => (await api.post(`/attendance/probation/${userId}/confirm`, note ? { note } : {})).data,
+  confirm: async (userId: string, note?: string, overrideReason?: string) => (await api.post(`/attendance/probation/${userId}/confirm`, { ...(note ? { note } : {}), ...(overrideReason ? { overrideReason } : {}) })).data,
   extend: async (userId: string, endDate: string, reason: string) => (await api.post(`/attendance/probation/${userId}/extend`, { endDate, reason })).data
 };
 
@@ -249,7 +251,7 @@ export const hrDocumentsApi = {
     return (await api.post<HrDocumentView>(documentsBase(userId), body, { headers: { "Content-Type": "multipart/form-data" } })).data;
   },
   download: async (doc: Pick<HrDocumentView, "id" | "fileName">): Promise<void> => {
-    const res = await api.get<Blob>(`/hr/documents/${encodeURIComponent(doc.id)}/download`, { responseType: "blob" });
+    const res = await api.get<Blob>(`/hr/documents/${encodeURIComponent(doc.id)}/download`, { responseType: "blob" }).catch(unwrapBlobError);
     saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? doc.fileName);
   },
   verify: async (id: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/verify`, {})).data,
@@ -280,7 +282,7 @@ export const hrPoliciesApi = {
   person: async (userId: string) => (await api.get<HrMyPolicyItem[]>(`/hr/people/${encodeURIComponent(userId)}/policies`)).data,
   accept: async (policyId: string, versionId: string) => (await api.post<HrMyPolicyItem>(`${policyBase(policyId)}/acknowledge`, { versionId })).data,
   download: async (policyId: string, version: Pick<HrPolicyVersionView, "id" | "file">): Promise<void> => {
-    const res = await api.get<Blob>(`${policyBase(policyId)}/versions/${encodeURIComponent(version.id)}/download`, { responseType: "blob" });
+    const res = await api.get<Blob>(`${policyBase(policyId)}/versions/${encodeURIComponent(version.id)}/download`, { responseType: "blob" }).catch(unwrapBlobError);
     saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? version.file?.fileName ?? "policy");
   },
   list: async (includeArchived = false) => (await api.get<HrPolicyAdminView[]>("/hr/policies", { params: { includeArchived } })).data,
@@ -434,7 +436,10 @@ export const hrExitsApi = {
 
 const caseBase = (id: string) => `/hr/retention/cases/${encodeURIComponent(id)}`;
 
+export const hrRetentionNeedsExitDateKey = ["hr", "retention", "needs-exit-date"] as const;
 export const hrRetentionApi = {
+  needsExitDate: async () => (await api.get<HrRetentionNeedsExitDate>("/hr/retention/needs-exit-date")).data,
+  setExitDate: async (userId: string, lastWorkingDate: string) => (await api.post<HrRetentionExitDateResult>(`/hr/retention/people/${encodeURIComponent(userId)}/exit-date`, { lastWorkingDate })).data,
   queue: async (view: "due" | "coming_up" | "held") => (await api.get<HrRetentionQueue>("/hr/retention/cases", { params: { view } })).data,
   preview: async (caseId: string) => (await api.get<HrRetentionPreview>(`${caseBase(caseId)}/preview`)).data,
   hold: async (caseId: string, body: { reason: HrRetentionHoldReason; until: string | null }) => (await api.post<HrRetentionCaseView>(`${caseBase(caseId)}/hold`, body)).data,
@@ -461,6 +466,10 @@ export const hrExportApi = {
   mine: async (format: HrExportFormat): Promise<void> => {
     const res = await api.get<Blob>("/hr/exports/me", { params: { format }, responseType: "blob" }).catch(unwrapBlobError);
     saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? `my-hr-data.${format}`);
+  },
+  candidate: async (preJoinerId: string, format: HrExportFormat): Promise<void> => {
+    const res = await api.get<Blob>(`/hr/exports/candidates/${encodeURIComponent(preJoinerId)}`, { params: { format }, responseType: "blob" }).catch(unwrapBlobError);
+    saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? `candidate-data.${format}`);
   },
   person: async (userId: string, format: HrExportFormat): Promise<void> => {
     const res = await api.get<Blob>(`/hr/exports/people/${encodeURIComponent(userId)}`, { params: { format }, responseType: "blob" }).catch(unwrapBlobError);

@@ -30,7 +30,6 @@
  *   - Nothing AI, search or analytics imports this file (hr-documents-ai-boundary.test.ts, D16).
  */
 import { Router, type Request, type RequestHandler, type Response } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import {
   HR_PAYROLL_PROFILE_MESSAGE,
   hrPayrollExportQuerySchema,
@@ -39,8 +38,8 @@ import {
   isHrPayrollProfile,
   permissions
 } from "@timesheet/shared";
-import { tenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
+import { hrSharedRateLimit } from "../middleware/hr-shared-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { getHrmsSettings } from "../services/hrms-settings.service.js";
 import { assertPayrollAccess, payrollModeOf } from "../services/hr-payroll/payroll-access.js";
@@ -56,16 +55,14 @@ export const HR_PAYROLL_BANK_EXPORTS_PER_HOUR = 10;
 const LIMIT_MESSAGE = "You've downloaded a lot of payroll files in the last hour. Try again later.";
 const noQuery = hrStrictObject({});
 
+/** Shared across API replicas (gap fix A3); fails CLOSED (503) when the shared counter cannot be reached. */
 function limiter(bucket: string, limit: number, skip?: (req: Request) => boolean): RequestHandler {
-  return rateLimit({
+  return hrSharedRateLimit({
+    bucket,
     windowMs: 60 * 60_000,
     limit,
-    standardHeaders: true,
-    skip,
-    keyGenerator: (req: Request) => {
-      const org = tenantContext.getStore()?.orgId ?? "-";
-      return req.user ? `${bucket}:${org}:${req.user.id}` : `${bucket}:${org}:ip:${ipKeyGenerator(req.ip ?? "unknown", 64)}`;
-    },
+    failMode: "closed",
+    ...(skip ? { skip } : {}),
     handler: (_req, _res, next) => {
       next(new AppError(429, LIMIT_MESSAGE, { code: "HR_PAYROLL_EXPORT_LIMIT" }));
     }

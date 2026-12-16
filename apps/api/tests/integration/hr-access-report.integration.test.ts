@@ -130,3 +130,58 @@ describe("the index (D9)", () => {
     expect(plan[0].key).toBe(INDEX);
   });
 });
+
+describe("gap fixes as real SQL", () => {
+  it("A4: hides rows about the caller (subjectUserId, and a converted candidate record) and keeps rows WITHOUT the path (JSON_EXTRACT IS NULL)", async () => {
+    const mine = await tenant.hrPreJoiner.create({
+      data: { name: "Me Candidate", plannedJoinDate: new Date("2023-01-02"), createdById: ids.hr, status: "JOINED", userId: ids.me },
+      select: { id: true }
+    });
+    try {
+      await row("hr.profile_revealed", "2023-06-10", { subjectUserId: ids.me, field: "bank" });
+      await row("hr.pre_joiner_viewed", "2023-06-11", { preJoinerId: mine.id }, "HrPreJoiner");
+      await row("hr.profile_revealed", "2023-06-12", { subjectUserId: ids.asha, field: "bank" });
+      await row("hr.payroll_exported", "2023-06-13", { month: "2023-05", rows: 3 }, "PayrollReport");
+      await row("hr.change_revealed", "2023-06-14", { requestId: randomUUID(), kind: "PAYROLL_REOPEN", field: "2023-05" }, "HrChangeRequest");
+      const page = await run(() => listHrAccessLog(me(), { from: "2023-06-01", to: "2023-06-30", actorId: ids.hr, own: "include" }));
+      expect(page.rows.map((r) => r.label)).toEqual(["Revealed a value in an HR request", "Downloaded a payroll file", "Revealed a profile field"]);
+      expect(page.rows[2].subject).toMatchObject({ kind: "person", userId: ids.asha });
+      const other = await run(() => listHrAccessLog({ ...me(), id: ids.ravi }, { from: "2023-06-01", to: "2023-06-30", actorId: ids.hr, own: "include" }));
+      expect(other.rows).toHaveLength(5);
+    } finally {
+      await tenant.hrPreJoiner.deleteMany({ where: { id: mine.id } });
+    }
+  });
+
+  it("A1: the migration added AuditLog.userAgent; a row's device is decoded from it", async () => {
+    await tenant.auditLog.create({
+      data: {
+        actorId: ids.hr,
+        action: "hr.profile_revealed",
+        entity: "EmployeeProfile",
+        entityId: ids.asha,
+        metadata: { subjectUserId: ids.asha, field: "pan" },
+        ipAddress: "203.0.113.9",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+        createdAt: at("2023-07-10")
+      }
+    });
+    const page = await run(() => listHrAccessLog(me(), { from: "2023-07-01", to: "2023-07-31", actorId: ids.hr }));
+    expect(page.rows.map((r) => [r.ip, r.device])).toEqual([["203.0.113.9", "Safari on macOS"]]);
+  });
+
+  it("A5: the keep period deletes only the access log's own old rows (a dry run deletes nothing)", async () => {
+    const { pruneHrAccessLog } = await import("../../src/services/hr-access-report/access-log-retention.js");
+    const old = new Date("2015-03-10T12:00:00.000Z");
+    await tenant.auditLog.create({ data: { actorId: ids.hr, action: "hr.profile_revealed", entity: "EmployeeProfile", metadata: { subjectUserId: ids.asha }, createdAt: old } });
+    await tenant.auditLog.create({ data: { actorId: ids.hr, action: "hr.exit_viewed", entity: "HrExit", metadata: { subjectUserId: ids.asha }, createdAt: old } });
+    await tenant.auditLog.create({ data: { actorId: ids.hr, action: "hr.settings_updated", entity: "HrmsSettings", metadata: {}, createdAt: old } });
+    await tenant.auditLog.create({ data: { actorId: ids.hr, action: "user.updated", entity: "User", metadata: {}, createdAt: old } });
+    const now = new Date("2026-12-16T03:25:00.000Z");
+    expect(await run(() => pruneHrAccessLog(now, { dryRun: true }))).toMatchObject({ rows: 2, dryRun: true });
+    expect(await tenant.auditLog.count({ where: { actorId: ids.hr, createdAt: old } })).toBe(4);
+    expect(await run(() => pruneHrAccessLog(now))).toMatchObject({ rows: 2, dryRun: false });
+    expect((await tenant.auditLog.findMany({ where: { actorId: ids.hr, createdAt: old }, select: { action: true } })).map((r) => r.action).sort()).toEqual(["hr.settings_updated", "user.updated"]);
+    await tenant.auditLog.deleteMany({ where: { action: "hr.access_log_pruned" } });
+  });
+});

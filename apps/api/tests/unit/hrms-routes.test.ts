@@ -58,6 +58,8 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 
+// Gap fix A2: opening a record writes a deduplicated "viewed" access log row; its own tests are hr-record-views.test.ts.
+vi.mock("../../src/services/hr-access-report/record-views.js", () => ({ recordHrRecordView: vi.fn(async () => undefined) }));
 vi.mock("../../src/services/hrms-settings.service.js", () => ({
   getHrmsStatusCached: () => getHrmsStatusCached(),
   getHrmsSettings: () => getHrmsSettings(),

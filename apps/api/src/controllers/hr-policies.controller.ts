@@ -133,7 +133,7 @@ probationRouter.get("/", async (req, res) => {
 
 probationRouter.post("/:userId/confirm", validate(z.object({ params: userParams, body: confirmBody })), async (req, res) => {
   const body = confirmBody.parse(req.body);
-  res.json(await confirmProbation(probationActor(req), String(req.params.userId), body.note ?? null));
+  res.json(await confirmProbation(probationActor(req), String(req.params.userId), body.note ?? null, new Date(), { overrideReason: body.overrideReason ?? null }));
 });
 
 probationRouter.post("/:userId/extend", validate(z.object({ params: userParams, body: extendBody })), async (req, res) => {

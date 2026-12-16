@@ -92,6 +92,8 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 
+// Gap fix A2: opening a record writes a deduplicated "viewed" access log row; its own tests are hr-record-views.test.ts.
+vi.mock("../../src/services/hr-access-report/record-views.js", () => ({ recordHrRecordView: vi.fn(async () => undefined) }));
 vi.mock("../../src/services/hrms-settings.service.js", () => ({
   getHrmsStatusCached: vi.fn(),
   getHrmsSettings: vi.fn(),
@@ -540,5 +542,18 @@ describe("limits, errors and what leaves", () => {
     for (const path of [`/api/hr/pre-joiners/${"a".repeat(192)}`, `/api/hr/pre-joiners/${"a".repeat(192)}/documents`, "/api/hr/pre-joiners?x=1"]) {
       expect((await request(app()).get(path)).headers["cache-control"], path).toBe("no-store");
     }
+  });
+});
+
+describe("gap fix A2: opening a candidate writes a viewed row", () => {
+  it("logs against the LOADED pre-joiner id", async () => {
+    const { recordHrRecordView } = await import("../../src/services/hr-access-report/record-views.js");
+    const record = vi.mocked(recordHrRecordView);
+    record.mockClear();
+    as("HR", HR);
+    getHrPreJoiner.mockResolvedValueOnce({ ...VIEW, id: "loaded-pj" });
+    expect((await ROUTES.get()).status).toBe(200);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0][1]).toEqual({ area: "pre_joiner", preJoinerId: "loaded-pj" });
   });
 });

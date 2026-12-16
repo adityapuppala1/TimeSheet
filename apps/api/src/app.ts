@@ -78,6 +78,8 @@ import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-pol
 import { hrmsRouter } from "./controllers/hrms.controller.js";
 // Side effect: registers the HR maker-checker handlers (none in phase 1b, plan decision D1).
 import "./services/hr-change/handlers/index.js";
+// Side effect: HRMS gap fix C4, the probation-length freeze wraps the attendance settings save (settings-save.service.ts).
+import "./services/hr-probation/probation-months-freeze.js";
 import { dataTransferRouter } from "./controllers/data-transfer.controller.js";
 import { attendanceWebhookRouter } from "./controllers/attendance-webhook.controller.js";
 import { WEBHOOK_BODY_LIMIT } from "./services/attendance-webhook.service.js";

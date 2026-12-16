@@ -29,8 +29,11 @@
  *      b. the pre-joiner's joining checklist: the OPEN run; else the most recent DONE run (re-owned only); else (none, or only
  *         CANCELLED ones) a run started now (the body's template, else defaultHrJoiningTemplateId) with the pre-joiner as subject and
  *         anchorDate = joinDate (startHrChecklistRunTx: template S, then the actor's User row S); else none. Never two;
- *      c. insertUserTx (strictIndex: an unnamed P2002 is contention, never guessed to be the employee ID): the User row (its foreign
- *         keys share-lock the manager, role and site rows), the held role and user.created;
+ *      c. gap fix D4: the manager's User row LOCK IN SHARE MODE (where the insert's foreign key takes it anyway), then re-read: no
+ *         longer an active human is 422 HR_PRE_JOINER_MANAGER_INVALID and nothing is written. The early check ran before the
+ *         transaction, so a deactivation committed in between used to slip through; holding the share lock, no deactivation can
+ *         commit until this transaction does. Then insertUserTx (strictIndex: an unnamed P2002 is contention, never guessed to be
+ *         the employee ID): the User row (its foreign keys share-lock the manager, role and site rows), the held role and user.created;
  *      d. EmployeeProfile with the personal email, when the pre-joiner had one (D2: it moves to the profile);
  *      e. moveHrPreJoinerDocumentsTx: every document row of the pre-joiner, deleted and purged ones too, becomes the user's;
  *      f. moveHrChecklistRunToUserTx (it locks the run FOR UPDATE itself): the run becomes the user's, re-dated to joinDate, and
@@ -256,6 +259,8 @@ async function preparedAccount(actor: HrActor, row: HrPreJoinerRow, input: HrPre
 interface ConvertPlan {
   actor: HrActor;
   actorId: string;
+  /** The canonical manager id the account will carry (checkedManagerAndSite), or null. */
+  managerId: string | null;
   early: HrPreJoinerRow;
   input: HrPreJoinerConvertInput;
   prepared: PreparedUserCreate;
@@ -275,6 +280,16 @@ function assertUnchanged(current: HrPreJoinerRow, early: HrPreJoinerRow): void {
     sameId(current.managerId, early.managerId) &&
     sameId(current.siteId, early.siteId);
   if (!same) throw hrPreJoinerChanged();
+}
+
+/** Step c, gap fix D4 (the 4b T6 NIT3 residual): the manager re-checked under a SHARE lock on their row, taken where the account's insert
+ *  takes it through its foreign key (so the D13 order is unchanged). A plain read after the lock sees the latest commit (READ COMMITTED),
+ *  and no deactivation can commit until this transaction ends. Never FOR UPDATE: conversion takes no existing User row exclusively. */
+async function assertManagerStillActive(tx: Prisma.TransactionClient, managerId: string | null): Promise<void> {
+  if (managerId === null) return;
+  await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${managerId} LOCK IN SHARE MODE`;
+  const manager = await tx.user.findFirst({ where: { id: managerId, ...HR_CHECKLIST_ACTIVE_HUMAN_WHERE }, select: { id: true } });
+  if (!manager) throw hrPreJoinerManagerInvalid();
 }
 
 /** Step b: the run to move, starting one when there is none (D8). Holds the pre-joiner FOR UPDATE, so no start can race it. */
@@ -306,6 +321,7 @@ async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
   const personal = await tx.hrPreJoiner.findUnique({ where: { id: current.id }, select: { personalEmail: true } });
 
   const run = await joiningRunTx(tx, plan);
+  await assertManagerStillActive(tx, plan.managerId);
   const user = await insertUserTx(tx, plan.prepared, actorId, { strictIndex: true });
   if (personal?.personalEmail) {
     await tx.employeeProfile.create({ data: { userId: user.id, personalEmail: personal.personalEmail, updatedById: actorId }, select: { userId: true } });
@@ -402,7 +418,7 @@ export async function convertHrPreJoiner(actor: HrActor, preJoinerId: string, bo
 
   let done: Awaited<ReturnType<typeof convertTx>>;
   try {
-    done = await prisma.$transaction((tx) => convertTx(tx, { actor, actorId, early, input, prepared, hrms, today }), HR_TX_OPTIONS);
+    done = await prisma.$transaction((tx) => convertTx(tx, { actor, actorId, managerId: ids.managerId, early, input, prepared, hrms, today }), HR_TX_OPTIONS);
   } catch (error) {
     throw transactionRefusal(error);
   }

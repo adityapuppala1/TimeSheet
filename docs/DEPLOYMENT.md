@@ -1745,9 +1745,16 @@ with its own key, and that key is stored wrapped by `HR_DATA_KEYS` in the file's
   uploads claim. With more than one API replica, use a `ReadWriteMany` storage class or run one
   replica, or HR files will not be visible on every pod. The pod's `fsGroup` must match the image's
   `app` user so the owner-only tree stays writable.
-- **Limiters are per replica.** The HR export, reveal and download allowances and the data access
-  log's export limiter are in memory in each API process, so N replicas allow N times the limit.
-  Put a shared limit at the ingress if you need a hard ceiling.
+- **Limiters are shared across replicas.** The HR export, reveal, download and write allowances, and
+  the data access log's export limiter, count in the tenant database (`HrRateLimitCounter`), so N
+  replicas share one limit. If that count cannot be read, downloads, reveals and exports fail closed
+  (`503 HR_RATE_LIMIT_UNAVAILABLE`), while uploads and HR writes fail open (the request goes through
+  uncounted and a warning is logged). Upload admission slots stay per process, because they bound
+  that process's memory.
+- **Two HR jobs.** The exit worker runs hourly at :30 and deactivates a leaver once their last working
+  day is over in their own time zone. The access log retention worker runs daily at 03:25 and deletes
+  data access log rows older than the HR setting "Keep data access log rows for this many years".
+  Both follow the once-per-tick rule above.
 
 ## Log files
 

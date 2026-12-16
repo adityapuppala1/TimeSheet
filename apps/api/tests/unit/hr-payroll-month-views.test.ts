@@ -112,7 +112,7 @@ describe("the people check", () => {
       ["E008", "NEW"]
     ]);
     // Not a user of this workspace: the row's own name is shown.
-    expect(view.peopleCheck.leaving).toEqual([{ user: { id: "omar", name: "Omar Test", avatarUrl: null }, employeeCode: "E007", status: "LEAVER", joinDate: "2025-04-01", lastWorkingDate: "2026-11-20" }]);
+    expect(view.peopleCheck.leaving).toEqual([{ user: { id: "omar", name: "Omar Test", avatarUrl: null }, employeeCode: "E007", status: "LEAVER", joinDate: "2025-04-01", lastWorkingDate: "2026-11-20", isViewer: false }]);
     expect(view.peopleCheck.withoutBankDetails).toBe(7);
     // The page never carries bank values.
     expect(JSON.stringify(view)).not.toContain("4321");

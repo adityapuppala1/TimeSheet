@@ -11,6 +11,11 @@
  * THE LOCK CHECKER (D4, judgeLockChecker): an hr:approve holder (the active role) who is not the requester, judged by the
  * engine's S2 rule (checkerVerdict, HELD roles; a SUPER_ADMIN only through the fallback, with nobody else able). The
  * requester never approves, even as SUPER_ADMIN: 403 HR_PAYROLL_SELF_APPROVE. Facts are read fresh from the database.
+ * Gap fixes B1/B2 (2026-12-16): lockApproverVerdict adds the re-lock rule (HR_PAYROLL_LOCK_OWN_CHANGE for someone whose
+ * own figures changed since the last lock, who also stops counting against the fallback). The page carries viewerRow
+ * (the caller's own row, highlighted; changedSinceLastLock), isViewer on the people-check lines, and, for hr:payroll,
+ * approvers: who can still approve the waiting lock request or re-open (eligible / viaFallback / none). The month list
+ * judges a waiting re-lock the same way, computing the month only for an approver with such a request.
  *
  * WHO SEES WHAT (D13, D19):
  *   - hr:payroll: every month in the window, the page, the version history, the send-back, the re-open request id;
@@ -26,11 +31,13 @@ import {
   HR_PAYROLL_LIST_MONTHS,
   permissions,
   resolveHeldRoles,
+  type HrPayrollApprovers,
   type HrPayrollMonthState,
   type HrPayrollMonthSummary,
   type HrPayrollMonthView,
   type HrPayrollPersonLine,
   type HrPayrollPersonStatus,
+  type HrPayrollViewerRow,
   type HrPersonRef,
   type RoleName
 } from "@timesheet/shared";
@@ -39,16 +46,17 @@ import { prisma } from "../../config/prisma.js";
 import { serverTimezone } from "../../config/env.js";
 import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
+import { errorCodeOf } from "../../utils/error-code.js";
 import { zonedParts } from "../../utils/recipient-time.js";
 import { checkerVerdict, sameUserId } from "../hr-change/eligibility.js";
-import { eligibleCheckerIds, getHrChangeRequestView } from "../hr-change/hr-change.service.js";
+import { deciderSummary, eligibleCheckerIds, getHrChangeRequestView, hrChangeDeciderSummary } from "../hr-change/hr-change.service.js";
 import type { HrActor, HrCheckerRefusal } from "../hr-change/registry.js";
 import { HR_WORKSPACE_SUBJECT_ID } from "../hr-change/workspace-subject.js";
 import { getHrmsSettings } from "../hrms-settings.service.js";
 import { computePayrollMonth, monthRange, type PayrollReport, type PayrollRow } from "../payroll-export.service.js";
 import { isPayrollLockRequired, monthIsOver } from "../payroll-lock.service.js";
 import { HR_PAYROLL_FORBIDDEN_MESSAGE, payrollModeOf, type PayrollMode } from "./payroll-access.js";
-import { readLockedMonth } from "./payroll-changes.js";
+import { changedSinceLastLock, hasPreviousLock, readLockedMonth } from "./payroll-changes.js";
 import { payrollChecklistOf } from "./payroll-checklist.js";
 import { payrollComputeOptions } from "./payroll-options.js";
 
@@ -65,6 +73,11 @@ export const HR_PAYROLL_SELF_APPROVE: HrCheckerRefusal = Object.freeze({
 export const HR_PAYROLL_NOT_CHECKER: HrCheckerRefusal = Object.freeze({
   code: "HR_PAYROLL_NOT_CHECKER",
   message: "You can't approve payroll locks."
+});
+/** Gap fix B2 (2026-12-16): the same rule as the re-open (D5), for a re-lock. */
+export const HR_PAYROLL_LOCK_OWN_CHANGE: HrCheckerRefusal = Object.freeze({
+  code: "HR_PAYROLL_LOCK_OWN_CHANGE",
+  message: "Your own payroll figures changed since the last lock. Someone else must approve this lock."
 });
 
 export interface LockCheckerFacts {
@@ -99,24 +112,57 @@ export async function loadLockCheckerFacts(actor: HrActor): Promise<LockCheckerF
   return { permissions: actor.permissions, me, approveRoleNames: roles.map((r) => r.name), regularIds: pool.regular, fallbackOn: settings.checkerFallbackToSuperAdmin };
 }
 
-/** D4: may this caller approve (or send back) a lock asked for by `requesterId`? Null = yes. Pure. */
-export function judgeLockChecker(f: LockCheckerFacts, requesterId: string): HrCheckerRefusal | null {
-  if (!f.permissions.includes(permissions.HR_APPROVE) || !f.me) return HR_PAYROLL_NOT_CHECKER;
+export type LockApproverVerdict = { refusal: HrCheckerRefusal; viaFallback: false } | { refusal: null; viaFallback: boolean };
+
+/** `id` is in the changed set (lower-cased ids; null = no baseline, nobody). */
+const inChanged = (changed: ReadonlySet<string> | null, id: string): boolean => changed?.has(id.toLowerCase()) === true;
+
+/**
+ * D4 + gap fixes B1/B2 (2026-12-16): may this caller APPROVE a lock asked for by `requesterId`, and through the fallback?
+ * `ownChanged` is changedSinceLastLock (null for a first lock): those people may not approve (403
+ * HR_PAYROLL_LOCK_OWN_CHANGE, after the S2 rule) and are not counted as others who could, so with every regular approver
+ * changed a free super admin decides through the fallback (never one whose own figures changed). Pure.
+ */
+export function lockApproverVerdict(f: LockCheckerFacts, requesterId: string, ownChanged: ReadonlySet<string> | null = null): LockApproverVerdict {
+  const refused = (refusal: HrCheckerRefusal): LockApproverVerdict => ({ refusal, viaFallback: false });
+  if (!f.permissions.includes(permissions.HR_APPROVE) || !f.me) return refused(HR_PAYROLL_NOT_CHECKER);
+  const me = f.me;
   // Before the S2 rule: the requester never approves, whatever roles they hold (SUPER_ADMIN included).
-  if (sameUserId(f.me.id, requesterId)) return HR_PAYROLL_SELF_APPROVE;
-  const others = f.regularIds.filter((id) => !sameUserId(id, requesterId) && !sameUserId(id, f.me!.id));
+  if (sameUserId(me.id, requesterId)) return refused(HR_PAYROLL_SELF_APPROVE);
+  const others = f.regularIds.filter((id) => !sameUserId(id, requesterId) && !sameUserId(id, me.id) && !inChanged(ownChanged, id));
   const verdict = checkerVerdict({
-    actorId: f.me.id,
-    actorHeldRoles: f.me.heldRoles,
+    actorId: me.id,
+    actorHeldRoles: me.heldRoles,
     makerId: requesterId,
     subjectUserId: HR_WORKSPACE_SUBJECT_ID,
     approveRoleNames: f.approveRoleNames,
     otherCheckerCount: others.length,
     fallbackOn: f.fallbackOn
   });
-  if (verdict.ok) return null;
-  if (verdict.code === "HR_NOT_CHECKER") return HR_PAYROLL_NOT_CHECKER;
-  return { code: verdict.code, message: verdict.message };
+  if (!verdict.ok) return refused(verdict.code === "HR_NOT_CHECKER" ? HR_PAYROLL_NOT_CHECKER : { code: verdict.code, message: verdict.message });
+  if (inChanged(ownChanged, me.id)) return refused(HR_PAYROLL_LOCK_OWN_CHANGE);
+  return { refusal: null, viaFallback: verdict.viaFallback };
+}
+
+/** D4: may this caller approve (or send back) a lock asked for by `requesterId`? Null = yes. Pure. Send back and page
+ *  access use it without `ownChanged` (a checker whose own figures changed may still send the request back). */
+export function judgeLockChecker(f: LockCheckerFacts, requesterId: string, ownChanged: ReadonlySet<string> | null = null): HrCheckerRefusal | null {
+  return lockApproverVerdict(f, requesterId, ownChanged).refusal;
+}
+
+/** B1/B2: who can approve this lock request: the regular approvers and (fallback on) the super admins, minus the
+ *  requester and everyone whose own figures changed since the last lock. Pure. */
+export function lockApprovers(pool: { regular: readonly string[]; superAdmins: readonly string[] }, requesterId: string, ownChanged: ReadonlySet<string> | null, fallbackOn: boolean): HrPayrollApprovers {
+  const free = (ids: readonly string[]) => ids.filter((id) => !sameUserId(id, requesterId) && !inChanged(ownChanged, id)).length;
+  return deciderSummary(free(pool.regular), fallbackOn ? free(pool.superAdmins) : 0);
+}
+
+/** B2: changedSinceLastLock for the month as it is now (the module-on computation an approval uses); null for a month
+ *  never locked, without computing anything. */
+export async function lockOwnChangesNow(month: string, now: Date): Promise<Set<string> | null> {
+  if (!(await hasPreviousLock(month))) return null;
+  const { report } = await computePayrollMonth(month, { now, ...payrollComputeOptions({ hrms: true }) });
+  return changedSinceLastLock(month, report);
 }
 
 /* ------------------------------------------------------------------ *
@@ -244,9 +290,12 @@ export function clearPayrollViewCachesForTests(): void {
 
 const forbidden = () => new AppError(403, HR_PAYROLL_FORBIDDEN_MESSAGE, { code: "HR_PAYROLL_FORBIDDEN" });
 
-/** Can the caller decide this lock request right now (a checker, unexpired, not stale)? */
-function waitsFor(facts: LockCheckerFacts, row: LockRow | null, now: Date): boolean {
-  return isRequested(row) && judgeLockChecker(facts, row.lockRequestedById) === null && !lockRequestExpired(row, now) && !row.lockReviewStaleAt;
+/** Can the caller approve this lock request right now (a checker, unexpired, not stale)? A re-lock is judged on who
+ *  changed since the last lock (B1/B2), which needs the month computed: only for an approver with such a request. */
+async function waitsFor(facts: LockCheckerFacts, row: LockRow | null, now: Date): Promise<boolean> {
+  if (!isRequested(row) || lockRequestExpired(row, now) || row.lockReviewStaleAt) return false;
+  if (!facts.permissions.includes(permissions.HR_APPROVE) || !facts.me) return false;
+  return lockApproverVerdict(facts, row.lockRequestedById, await lockOwnChangesNow(row.month, now)).refusal === null;
 }
 
 /** Whether the engine would let this caller decide the re-open (its own S2 rules and refuseChecker). Never throws. */
@@ -306,7 +355,7 @@ interface SummaryContext {
 async function summaryOf(month: string, row: LockRow | null, c: SummaryContext): Promise<HrPayrollMonthSummary> {
   const reopenId = c.reopens.get(month);
   const state = monthStateOf(row, Boolean(reopenId));
-  const waiting = waitsFor(c.facts, row, c.now) || (state === "REOPEN_REQUESTED" && (await canDecideReopen(c.actor, reopenId)));
+  const waiting = (await waitsFor(c.facts, row, c.now)) || (state === "REOPEN_REQUESTED" && (await canDecideReopen(c.actor, reopenId)));
   const snapshotId = row?.status === "LOCKED" ? row.snapshotId : null;
   return {
     month,
@@ -341,7 +390,7 @@ async function monthFigures(month: string, row: LockRow | null, mode: PayrollMod
   return (await computePayrollMonth(month, { now, ...flags })).report;
 }
 
-async function peopleCheckOf(month: string, report: PayrollReport | null): Promise<HrPayrollMonthView["peopleCheck"]> {
+async function peopleCheckOf(month: string, report: PayrollReport | null, viewerId: string): Promise<HrPayrollMonthView["peopleCheck"]> {
   if (!report) return { joined: [], leaving: [], inactiveWithoutLastDay: 0, withoutBankDetails: 0 };
   const lines = report.rows.map((r) => ({ row: r, status: personStatusOf(r, month) }));
   const shown = lines.filter((l) => l.status !== "ACTIVE");
@@ -356,7 +405,9 @@ async function peopleCheckOf(month: string, report: PayrollReport | null): Promi
     employeeCode: l.row.employeeCode,
     status: l.status,
     joinDate: l.row.joinDate,
-    lastWorkingDate: l.row.hr?.lastWorkingDate ?? null
+    lastWorkingDate: l.row.hr?.lastWorkingDate ?? null,
+    // B2: the caller's own line is highlighted.
+    isViewer: sameUserId(l.row.userId, viewerId)
   });
   const inactiveWithoutLastDay = (report as PayrollReport & { inactiveWithoutLastDay?: number }).inactiveWithoutLastDay ?? 0;
   return {
@@ -383,8 +434,22 @@ export async function getPayrollMonthView(
   const state = monthStateOf(row, Boolean(reopenId));
   const over = monthIsOver(month, now);
   const current = row?.status === "LOCKED" && row.snapshotId ? (snaps.find((s) => s.id === row.snapshotId) ?? null) : null;
-  const request = requested ? requestFacts(row as RequestedRow, facts.me?.id ?? actor.id, now) : null;
-  const approveRefusal = request && approver ? approveRefusalOf(checkerRefusal, request.expired, request.stale) : null;
+  const viewerId = facts.me?.id ?? actor.id;
+  const { request, approveRefusal, approvers, viewerRow } = await reviewOf({
+    month,
+    row,
+    report,
+    facts,
+    viewerId,
+    requested,
+    approver,
+    payroll,
+    state,
+    reopenId,
+    fallbackOn: settings.checkerFallbackToSuperAdmin,
+    hrms: mode.hrms,
+    now
+  });
   const reopenWaiting = state === "REOPEN_REQUESTED" && (await canDecideReopen(actor, reopenId ?? undefined));
 
   return {
@@ -394,9 +459,9 @@ export async function getPayrollMonthView(
     ...lockedFacts(row, refs, current?.version ?? null),
     ...countsOrNull(report ? peopleCounts(report) : null),
     checklist: payroll ? await payrollChecklistOf(month) : null,
-    waitingForCaller: (requested && approveRefusal === null && checkerRefusal === null) || reopenWaiting,
+    waitingForCaller: (requested && approver && approveRefusal === null) || reopenWaiting,
     totals: totalsOfView(report),
-    peopleCheck: await peopleCheckOf(month, report),
+    peopleCheck: await peopleCheckOf(month, report, viewerId),
     lockRequest: request ? lockRequestOf(request.row, refs, now, request) : null,
     sentBack: payroll && state === "OPEN" ? sentBackOf(row, refs) : null,
     reopenRequestId: payroll ? reopenId : null,
@@ -415,8 +480,80 @@ export async function getPayrollMonthView(
       approveOk: approveRefusal === null,
       exportBank: actor.permissions.includes(permissions.HR_SENSITIVE_VIEW) && settings.includeBankInPayrollExport
     }),
-    approveRefusal
+    approveRefusal,
+    viewerRow,
+    approvers
   };
+}
+
+interface ReviewContext {
+  month: string;
+  row: LockRow | null;
+  report: PayrollReport | null;
+  facts: LockCheckerFacts;
+  viewerId: string;
+  requested: boolean;
+  approver: boolean;
+  payroll: boolean;
+  state: HrPayrollMonthState;
+  reopenId: string | null;
+  fallbackOn: boolean;
+  /** The page's figures were computed with the module on (payrollComputeOptions({ hrms: true })). */
+  hrms: boolean;
+  now: Date;
+}
+
+/** The waiting request as this caller reviews it, with gap fixes B1/B2: who changed since the month's last lock (on the
+ *  figures shown, live while the month is not locked), the approve refusal that implies, who can still approve, and the
+ *  caller's own row. */
+async function reviewOf(c: ReviewContext) {
+  const locked = c.row?.status === "LOCKED";
+  const request = c.requested ? requestFacts(c.row as RequestedRow, c.viewerId, c.now) : null;
+  // Judged on the module-on computation an approval uses: the page's own figures are that only while the module is on
+  // (with it off they lack the HR columns and leavers, and would read as everyone's change).
+  let sinceLastLock: Set<string> | null = null;
+  if (!locked && c.report) sinceLastLock = c.hrms ? await changedSinceLastLock(c.month, c.report) : await lockOwnChangesNow(c.month, c.now);
+  const approveRefusal =
+    request && c.approver ? approveRefusalOf(judgeLockChecker(c.facts, request.row.lockRequestedById, sinceLastLock), request.expired, request.stale) : null;
+  const approvers = c.payroll ? await approversOf(c.state, request?.row ?? null, c.reopenId, sinceLastLock, c.fallbackOn, c.now) : null;
+  return { request, approveRefusal, approvers, viewerRow: viewerRowOf(c.month, c.report, c.viewerId, sinceLastLock, locked) };
+}
+
+/** B2: the caller's own row in the month, highlighted in the review. Pure. */
+function viewerRowOf(month: string, report: PayrollReport | null, viewerId: string, sinceLastLock: ReadonlySet<string> | null, locked: boolean): HrPayrollViewerRow | null {
+  const r = report?.rows.find((x) => sameUserId(x.userId, viewerId));
+  if (!r) return null;
+  return {
+    // The person's own row: their name as the month carries it (they are the caller, so always someone the workspace holds).
+    user: { id: r.userId, name: r.name, avatarUrl: null },
+    employeeCode: r.employeeCode,
+    status: personStatusOf(r, month),
+    joinDate: r.joinDate,
+    lastWorkingDate: r.hr?.lastWorkingDate ?? null,
+    isViewer: true,
+    paidDays: r.payableDays,
+    lopDays: r.lossOfPayDays,
+    changedSinceLastLock: locked || sinceLastLock === null ? null : inChanged(sinceLastLock, r.userId)
+  };
+}
+
+/** B1/B2: who can approve what waits on this month (hr:payroll callers only). Null when nothing waits, or the re-open's
+ *  answer is unknown (its payload unreadable). Never throws: a failure reads as unknown. */
+async function approversOf(
+  state: HrPayrollMonthState,
+  request: RequestedRow | null,
+  reopenId: string | null,
+  sinceLastLock: ReadonlySet<string> | null,
+  fallbackOn: boolean,
+  now: Date
+): Promise<HrPayrollApprovers | null> {
+  try {
+    if (state === "LOCK_REQUESTED" && request) return lockApprovers(await eligibleCheckerIds([]), request.lockRequestedById, sinceLastLock, fallbackOn);
+    if (state === "REOPEN_REQUESTED" && reopenId) return await hrChangeDeciderSummary(reopenId, now);
+  } catch (error) {
+    console.error(`[hr-payroll] approvers unavailable: ${errorCodeOf(error)}`);
+  }
+  return null;
 }
 
 const totalsOfView = (report: PayrollReport | null): HrPayrollMonthView["totals"] => ({

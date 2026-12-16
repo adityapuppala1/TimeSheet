@@ -16,10 +16,9 @@
  *     access). Errors: AppErrors pass through; then hrRouteErrors("hr-my-payroll").
  *   - D16: nothing AI, search or analytics imports this file.
  */
-import { Router, type Request } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { tenantContext } from "../config/tenant-context.js";
+import { Router } from "express";
 import { AppError } from "../middleware/error.js";
+import { hrSharedRateLimit } from "../middleware/hr-shared-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { getMyPayrollView } from "../services/hr-payroll/payroll-self.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn } from "./hr-documents.controller.js";
@@ -28,14 +27,12 @@ const ROUTE_TAG = "hr-my-payroll";
 /** Reads one person may make per hour, per workspace (plan 7 Task 5). */
 export const HR_MY_PAYROLL_PER_HOUR = 30;
 
-export const hrMyPayrollRateLimit = rateLimit({
+/** Shared across API replicas (gap fix A3). Fails OPEN (the caller's own locked figures; a warning is logged). */
+export const hrMyPayrollRateLimit = hrSharedRateLimit({
+  bucket: "hr-my-payroll",
   windowMs: 60 * 60_000,
   limit: HR_MY_PAYROLL_PER_HOUR,
-  standardHeaders: true,
-  keyGenerator: (req: Request) => {
-    const org = tenantContext.getStore()?.orgId ?? "-";
-    return req.user ? `hr-my-payroll:${org}:${req.user.id}` : `hr-my-payroll:${org}:ip:${ipKeyGenerator(req.ip ?? "unknown", 64)}`;
-  },
+  failMode: "open",
   handler: (_req, _res, next) => {
     next(new AppError(429, "You've opened this a lot in the last hour. Try again later.", { code: "HR_PAYROLL_SELF_RATE_LIMITED" }));
   }

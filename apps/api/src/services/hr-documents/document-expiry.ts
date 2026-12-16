@@ -27,11 +27,25 @@
  *     query, so long-expired documents can never fill the cap and push out the urgent coming ones. An item's expiryState is "expired" below 0 days left, else "soon" (a 60- or 90-day
  *     window lists documents the badges would call "ok": here they are all "coming up").
  *   - The sweep (D9) runs only while documents is enabled, and reads nothing beyond the status when it is
- *     not. Candidates expire in [today, today + 30] (the longest stage), nearest first, at most SWEEP_TAKE;
- *     the rest are reached on a later day (a missed day still sends the stage a document is now in). The
+ *     not. Candidates expire in [today, today + 30] (the longest stage), nearest first, read SWEEP_PAGE at a
+ *     time until none are left (gap fix D4: it used to stop at 5000 and leave the rest for a later day). The
  *     stage is CLAIMED before any notice by a conditional updateMany on expiryRemindedDays (NULL or a larger
  *     stage) and the on-file conditions, so two sweeps at once (two replicas, a manual run) remind each
- *     document once: a lost notice is better than a repeated one. Only a count-1 claim is notified.
+ *     document once. Only a count-1 claim is notified.
+ *   - A FAILED PERSON NOTICE GIVES ITS CLAIMS BACK (gap fix D2; this closes the 3b "a claimed reminder is lost
+ *     if the send fails" residual). When dispatchNotification throws for a person, each of their documents
+ *     claimed in this run is released: expiryRemindedDays back to what the run read, expiryReminderAttempts + 1,
+ *     by an updateMany conditional on the claim it gives back (the stage AND the attempt count it read), so a
+ *     release never overwrites another sweep's newer claim. The next daily run claims it again. BOUNDED: the
+ *     HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS-th failed send of a stage keeps the claim (given up, logged by count) and
+ *     clears the counter for the next stage. A sent notice clears the counter too, and a sent stage is never
+ *     claimed again, so a success is never repeated. HR's digest counts a document on its FIRST attempt only
+ *     (attempts 0 when read): a retry is the person's, and HR, already told, is not told twice. A failed HR
+ *     digest is logged and not retried (the claim is the person's reminder; the Expiring view is always there).
+ *     What a retry covers: the email leg is detached and retried by the mail queue on its own, so a failure here
+ *     is the recipient lookup, the bell row, or the settings read after it. The last one leaves a bell row, so a
+ *     person whose claims are ALL retries and who already has this reminder's bell row since the first failed
+ *     attempt is not dispatched again (settled as sent; no second bell row, and no email for that one stage).
  *   - D10: one notice per person per run and one digest per HR recipient per run, never one per document.
  *     FIXED copy: never a type name, a date, a count, a document id or a file name (metadata {}). HR
  *     recipients are active humans holding, by their primary or a held role, ONE role granting both hr:view and hr:manage (can see AND act). A recipient who holds
@@ -73,8 +87,10 @@ import { HR_DOCUMENT_VIEW_SELECT, buildHrDocumentViews } from "./document.servic
 const CATEGORY = "hr.document_expiring" satisfies NotificationCategory;
 /** The Expiring view serves at most this many items (D11). */
 const LIST_MAX = 500;
-/** The sweep's candidates per org per run (D9). */
-const SWEEP_TAKE = 5000;
+/** The sweep reads its candidates a page at a time (D9; gap fix D4: paged, no longer capped at 5000 per run). */
+const SWEEP_PAGE = 1000;
+/** Gap fix D2: the most sends one stage of one document gets (the first, then retries on later daily runs). */
+export const HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS = 3;
 const LONGEST_STAGE = Math.max(...HR_DOCUMENT_EXPIRY_STAGES);
 const LAST_STAGE = Math.min(...HR_DOCUMENT_EXPIRY_STAGES);
 const DAY_MS = 86_400_000;
@@ -269,8 +285,8 @@ async function noticeHr(claimed: readonly { typeId: string }[]): Promise<number>
 }
 
 /** One org's sweep (D9, D10). Returns { claimed, personNotices, hrNotices }. Zero and no reads beyond the status when documents is off.
- *  Candidates: on-file, owner active, expiresOn in [today, today+30], take 5000; superseded ones via ONE query over the candidates'
- *  (userId, typeId) pairs. Per candidate with expiryReminderDue(...) !== null: updateMany WHERE id AND (expiryRemindedDays IS NULL OR
+ *  Candidates: on-file, owner active, expiresOn in [today, today+30], paged by SWEEP_PAGE; superseded ones via ONE query per page over the
+ *  candidates' (userId, typeId) pairs. Per candidate with expiryReminderDue(...) !== null: updateMany WHERE id AND (expiryRemindedDays IS NULL OR
  *  expiryRemindedDays > stage) SET expiryRemindedDays = stage; only a count-1 claim is notified. Then one person notice per subject and one
  *  HR notice per hr:manage holder whose visible claimed count > 0 (MEDICAL claimed ones count only for holders of hr:documents:sensitive). */
 export async function runHrDocumentExpiryReminders(now: Date = new Date()): Promise<{ claimed: number; personNotices: number; hrNotices: number }> {
@@ -278,37 +294,124 @@ export async function runHrDocumentExpiryReminders(now: Date = new Date()): Prom
   if (!(await getHrmsStatus()).enabled.documents) return none;
   const today = serverToday(now);
   const owners = await activeHumans();
-  const rows = await prisma.hrDocument.findMany({
+  const claimed: Claim[] = [];
+  // Gap fix D4: every candidate, a page at a time (keyset on expiresOn, id), never capped. A claim changes expiryRemindedDays,
+  // not the keyset columns, so a page boundary never skips or repeats a row.
+  let after: { expiresOn: Date; id: string } | null = null;
+  for (;;) {
+    const rows = await sweepPage(owners, today, after);
+    claimed.push(...(await claimPage(rows, owners, today)));
+    const last = rows.at(-1);
+    if (rows.length < SWEEP_PAGE || !last?.expiresOn) break;
+    after = { expiresOn: last.expiresOn, id: last.id };
+  }
+  if (claimed.length === 0) return none;
+  const personNotices = await noticePeople(claimed, now);
+  // D2: HR is told about a document on its first attempt only; a retry is the person's.
+  const hrNotices = await noticeHr(claimed.filter((c) => c.attempts === 0));
+  return { claimed: claimed.length, personNotices, hrNotices };
+}
+
+type SweepRow = Awaited<ReturnType<typeof sweepPage>>[number];
+
+/** D9: the due, not superseded documents of one page, each claimed (count-1 claims only). */
+async function claimPage(rows: readonly SweepRow[], owners: Map<string, { id: string; name: string }>, today: string): Promise<Claim[]> {
+  const live = rows.filter((r) => r.userId !== null && owners.has(lower(r.userId)));
+  const superseded = await supersededAmong(live);
+  const claimed: Claim[] = [];
+  for (const row of live) {
+    const owner = row.userId ? owners.get(lower(row.userId)) : undefined;
+    if (!owner || !row.expiresOn || superseded.has(row.id)) continue;
+    const stage = expiryReminderDue(hrDaysUntil(dateKey(row.expiresOn), today), row.expiryRemindedDays);
+    if (stage !== null && (await claimStage(row.id, stage))) {
+      claimed.push({ id: row.id, owner, typeId: row.typeId, stage, previous: row.expiryRemindedDays, attempts: row.expiryReminderAttempts });
+    }
+  }
+  return claimed;
+}
+
+/** D10 + D2: one notice per person, however many of their documents were claimed; a failure gives that person's claims back. Returns
+ *  how many were sent. A person whose claims are all retries and whose bell row from the failed attempt landed anyway (the dispatch
+ *  writes it first, then fails on a later step) is not dispatched again: the claims settle as sent, so the bell never doubles. */
+async function noticePeople(claimed: readonly Claim[], now: Date): Promise<number> {
+  const byPerson = new Map<string, Claim[]>();
+  for (const c of claimed) byPerson.set(lower(c.owner.id), [...(byPerson.get(lower(c.owner.id)) ?? []), c]);
+  let sent = 0;
+  for (const claims of byPerson.values()) {
+    if (await bellAlreadyLeft(claims, now)) {
+      await settleClaims(claims, "sent");
+    } else if (await sendNotice(claims[0].owner, PERSON_NOTICE)) {
+      sent++;
+      await settleClaims(claims.filter((c) => c.attempts > 0), "sent");
+    } else {
+      await settleClaims(claims, "failed");
+    }
+  }
+  return sent;
+}
+
+/** Gap fix D2: did a failed earlier attempt of these claims still leave the person's bell row? Only when EVERY claim is a retry (a
+ *  first-attempt claim is owed its own notice), looking back to the first failed attempt (one run a day, so `attempts` + 1 days). */
+async function bellAlreadyLeft(claims: readonly Claim[], now: Date): Promise<boolean> {
+  if (!claims.every((c) => c.attempts > 0)) return false;
+  const since = new Date(now.getTime() - (Math.max(...claims.map((c) => c.attempts)) + 1) * 86_400_000);
+  const bell = await prisma.notification.findFirst({
+    where: { userId: claims[0].owner.id, category: CATEGORY, title: PERSON_NOTICE.title, createdAt: { gte: since } },
+    select: { id: true }
+  });
+  return bell !== null;
+}
+
+/** One page of the sweep's candidates (D9): on file, an active owner, expiring in [today, today + 30], not already reminded at the last
+ *  stage (nothing more is ever due for those), after `after` in (expiresOn, id) order. */
+async function sweepPage(owners: Map<string, { id: string }>, today: string, after: { expiresOn: Date; id: string } | null) {
+  return prisma.hrDocument.findMany({
     where: {
       AND: [
         ON_FILE,
         { userId: { in: [...owners.values()].map((h) => h.id) } },
         { expiresOn: { gte: atDay(today), lte: atDay(addDays(today, LONGEST_STAGE)) } },
-        // Already reminded at the last stage: nothing more is ever due, so it never uses up SWEEP_TAKE.
-        { OR: [{ expiryRemindedDays: null }, { expiryRemindedDays: { gt: LAST_STAGE } }] }
+        { OR: [{ expiryRemindedDays: null }, { expiryRemindedDays: { gt: LAST_STAGE } }] },
+        ...(after === null ? [] : [{ OR: [{ expiresOn: { gt: after.expiresOn } }, { expiresOn: after.expiresOn, id: { gt: after.id } }] }])
       ]
     },
     orderBy: [{ expiresOn: "asc" }, { id: "asc" }],
-    take: SWEEP_TAKE,
-    select: { id: true, userId: true, typeId: true, expiresOn: true, expiryRemindedDays: true }
+    take: SWEEP_PAGE,
+    select: { id: true, userId: true, typeId: true, expiresOn: true, expiryRemindedDays: true, expiryReminderAttempts: true }
   });
-  if (rows.length === 0) return none;
-  const live = rows.filter((r) => r.userId !== null && owners.has(lower(r.userId)));
-  const superseded = await supersededAmong(live);
+}
 
-  const claimed: { owner: { id: string; name: string }; typeId: string }[] = [];
-  for (const row of live) {
-    const owner = row.userId ? owners.get(lower(row.userId)) : undefined;
-    if (!owner || !row.expiresOn || superseded.has(row.id)) continue;
-    const stage = expiryReminderDue(hrDaysUntil(dateKey(row.expiresOn), today), row.expiryRemindedDays);
-    if (stage !== null && (await claimStage(row.id, stage))) claimed.push({ owner, typeId: row.typeId });
+/** One claim this run made: the stage, and the state it read before claiming (what a release gives back). */
+interface Claim {
+  id: string;
+  owner: { id: string; name: string };
+  typeId: string;
+  stage: number;
+  previous: number | null;
+  attempts: number;
+}
+
+/** D2, after a person's notice. "sent": the counter of a retried claim is cleared. "failed": each claim is released for the next
+ *  run (stage back, attempts + 1) until the HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS-th failure, which keeps it (given up) and clears the
+ *  counter. Every update is conditional on the claim this run made (the stage AND the attempt count it read), so a newer claim by
+ *  another sweep is never overwritten. Never throws: a failure is logged by error code; the logs carry counts only. */
+async function settleClaims(claims: readonly Claim[], outcome: "sent" | "failed"): Promise<void> {
+  let released = 0;
+  let givenUp = 0;
+  for (const c of claims) {
+    const giveUp = outcome === "failed" && c.attempts + 1 >= HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS;
+    const data: Prisma.HrDocumentUpdateManyMutationInput =
+      outcome === "sent" || giveUp ? { expiryReminderAttempts: 0 } : { expiryRemindedDays: c.previous, expiryReminderAttempts: c.attempts + 1 };
+    try {
+      const { count } = await prisma.hrDocument.updateMany({ where: { id: c.id, expiryRemindedDays: c.stage, expiryReminderAttempts: c.attempts }, data });
+      if (count === 1 && outcome === "failed") {
+        if (giveUp) givenUp++;
+        else released++;
+      }
+    } catch (error) {
+      console.error(`[hr-document-expiry] settling a reminder failed: ${errorCodeOf(error)}`);
+    }
   }
-  if (claimed.length === 0) return none;
-
-  // One notice per person, however many of their documents were claimed.
-  const people = new Map(claimed.map((c) => [lower(c.owner.id), c.owner]));
-  let personNotices = 0;
-  for (const person of people.values()) if (await sendNotice(person, PERSON_NOTICE)) personNotices++;
-  const hrNotices = await noticeHr(claimed);
-  return { claimed: claimed.length, personNotices, hrNotices };
+  if (released > 0) console.warn(`[hr-document-expiry] ${released} reminder(s) will be retried on the next run.`);
+  if (givenUp > 0) console.warn(`[hr-document-expiry] ${givenUp} reminder(s) given up after ${HR_DOCUMENT_EXPIRY_SEND_ATTEMPTS} failed sends.`);
 }

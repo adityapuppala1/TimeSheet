@@ -447,6 +447,35 @@ export interface HrRetentionQueue {
   noExitDateCount: number;
 }
 
+/** Gap fix C2: a former employee (INACTIVE or deleted, never an agent, never erased) with no exit day, so never reviewed until
+ *  HR records one. The retention page's "Needs an exit date" list. */
+export interface HrRetentionNeedsExitDateItem {
+  userId: string;
+  name: string;
+  employeeCode: string | null;
+  /** DELETED wins over INACTIVE. */
+  status: "INACTIVE" | "DELETED";
+  /** YYYY-MM-DD, or null. The exit day may not be before it. */
+  joinDate: string | null;
+}
+
+export interface HrRetentionNeedsExitDate {
+  /** By name, at most 500. */
+  items: HrRetentionNeedsExitDateItem[];
+  /** Everyone on the list (the queue's noExitDateCount), even past the 500 shown. */
+  total: number;
+}
+
+/** Gap fix C2: HR records a former employee's last working day (YYYY-MM-DD, on or before today, not before the join date). */
+export const hrRetentionExitDateSchema: z.ZodType<{ lastWorkingDate: string }> = hrStrictObject({
+  lastWorkingDate: calendarDay("Enter the last working day as a real date.")
+});
+
+export interface HrRetentionExitDateResult {
+  userId: string;
+  lastWorkingDate: string;
+}
+
 export interface HrRetentionPreview {
   caseId: string;
   /** sha256 over the sorted ids of the due items; an erase must send it back (D10). */

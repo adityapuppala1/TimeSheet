@@ -1953,11 +1953,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "You were asked to accept a policy, or a new version of one, or the HR privacy notice.",
     steps: [
       "Open My HR profile → Policies. The privacy notice is first, then the company policies that apply to you.",
-      "Open the policy to read it.",
-      "Choose Accept. The date and time are recorded against that version.",
+      "Choose Open the policy and read the file. Accept stays off until you have opened it.",
+      "Tick the box, then choose Accept. The date and time are recorded against that version.",
       "When HR publishes a new version you are asked again; the earlier acceptance stays on record."
     ],
-    notes: "Accepting is your own statement that you have read it; the app asks you to open the file first but cannot prove you read it. Which policies appear depends on your employment type and site. Policies you are not in scope for never show.",
+    notes: "Accepting is your own statement that you have read it. The app records that you opened the file and will not let you accept before that, but it cannot prove you read it. If a reload says Open the policy and read it before you accept it, open the file and try again. Which policies appear depends on your employment type and site. Policies you are not in scope for never show.",
     keywords: ["policy", "accept", "acknowledge", "privacy notice", "terms", "handbook", "new version", "acceptance"]
   },
   {
@@ -1986,7 +1986,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Pick your proposed last working day. It defaults to the day your notice period ends. You may propose an earlier one, and you may add a reason.",
       "Send it. Your manager accepts first, then HR accepts and confirms the last day.",
       "The card shows the type, status and dates while it moves along. You can withdraw the resignation yourself while it is still Submitted.",
-      "On the day after your last working day your account is switched off and you are signed out."
+      "After the end of your last working day, in your own time zone, your account is switched off and you are signed out. This is checked every hour."
     ],
     notes: "A last day earlier than your notice period allows is not refused outright: HR needs a second person to approve a waiver of the notice, so it can take longer to be accepted. You never see HR's notes, the exit interview or whether you would be rehired. If HR started an exit for you, the card shows its type and dates once it is approved. Exits are part of Enterprise plans.",
     keywords: ["resign", "resignation", "notice period", "last working day", "last day", "exit", "withdraw", "leaving", "quit"]
@@ -2113,7 +2113,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "The joiner becomes an employee, receives a one-time password and must choose their own on first sign-in. Their joiner documents and checklist carry over.",
       "If they do not join, choose Withdraw."
     ],
-    notes: "A joiner is not yet a user, so their personal contact details are personal data of someone outside the workspace. Only people with HR view access can see them. Converting happens once: a joiner already converted cannot be converted again. Starting this needs HR manage and view permissions. The onboarding module is part of Team and Enterprise plans.",
+    notes: "A joiner is not yet a user, so their personal contact details are personal data of someone outside the workspace. Only people with HR view access can see them. Converting happens once: a joiner already converted cannot be converted again. Starting this needs HR manage and view permissions. To answer a candidate who asks for their data, choose Download candidate data on the joiner's page (JSON or PDF; needs HR view and manage, and not for someone who has already joined). HR hands the file over: TimeSphere never sends it to the candidate, and each download is recorded in the data access log. If it says We couldn't check your allowance just now, try again in a moment. The onboarding module is part of Team and Enterprise plans.",
     keywords: ["pre-joiner", "joiner", "offer", "onboarding", "convert", "new hire", "employee code", "join date", "seat", "candidate"]
   },
   {
@@ -2147,7 +2147,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "To end employment during probation, choose End employment. It becomes an exit of type Ended during probation, after a second person approves it.",
       "Once an extension is approved the end date and the final review move with it."
     ],
-    notes: "You can confirm or request an extension without any review submitted; the app warns you but does not stop you. An already confirmed person cannot be extended. A probation request about you never appears in your inbox, and you cannot make or approve one about yourself. Changing the workspace probation months later does not move existing people's end dates.",
+    notes: "You can confirm or request an extension without any review submitted; the app warns you but does not stop you. The exception: once an extension is approved and its new end has not passed, confirming needs the extended final review to be submitted. Otherwise you see \"This probation was extended, so the final review is needed before confirming\", and an HR approver can choose Confirm anyway with a reason (3 to 500 characters), which is recorded. An already confirmed person cannot be extended. A probation request about you never appears in your inbox, and you cannot make or approve one about yourself. Changing the workspace probation months later does not move existing people's end dates: the current end date is kept for everyone still on probation.",
     keywords: ["probation", "confirm", "extend", "terminate", "end probation", "extension", "hr", "end date", "probation review"]
   },
   {
@@ -2165,7 +2165,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "To change the last day later, choose Change last day on the exit. To end a contract or start a termination, choose Record an exit and pick the kind; both need a second person's approval.",
       "Choose Record interview for the exit interview (five fixed questions) and whether they are eligible for rehire. Only HR can see these.",
       "When the last day is near, choose Mark inputs handed off, then Ask for sign-off, for the full and final settlement. A second person signs off.",
-      "On the day after the last working day, the person's account is deactivated and their sessions end."
+      "Once the last working day is over in the person's own time zone (checked every hour, not at a fixed time), the account is deactivated and their sessions end."
     ],
     notes: "You cannot act on your own exit, and your own exit never appears in the list for you. An exit that is no longer open is refused with \"already decided or withdrawn\". After acceptance you can rescind it before the last day: a resignation by any HR manager, an HR-started exit by an approver who did not ask for it. Rescinding clears the last day. Once a person's records are erased under retention, exit changes for them are refused. Exits are part of Enterprise plans.",
     keywords: ["exit", "resignation", "termination", "notice period", "waiver", "last day", "exit interview", "full and final", "f&f", "rehire", "offboarding", "deactivate"]
@@ -2181,12 +2181,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open People > Payroll and choose the month. A month that is not over everywhere shows Not over yet and cannot be sent.",
       "Review the figures. Resolve anything pending, or choose to send anyway with a note (up to 500 characters) for the checker.",
       "Choose Send for lock approval. The state becomes Waiting for lock approval.",
-      "A second person with approval rights opens the month. They see who joined and who left in the month, then approve or send it back with a reason. You can cancel your own request.",
+      "A second person with approval rights opens the month. They see who joined and who left in the month (their own row is highlighted if they are in it), then approve or send it back with a reason. You can cancel your own request.",
       "On approval the month becomes Locked, with a version number. The figures are saved and cannot change.",
       "Choose Export, pick your provider's format, and download the file. Bank and PAN columns appear only if the workspace allows them and you have permission; every such download is recorded and the other approvers are told.",
       "If a locked month must change, choose Ask to re-open on the locked month. A second person approves it, the month goes back to Open, and the next lock is a new version. Changes after a lock are shown as corrections, and the full and final inputs file covers leavers."
     ],
-    notes: "TimeSphere sends days, not pay: it never calculates salary or produces a payslip. You can never approve the lock you asked for, even as super admin. If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
+    notes: "TimeSphere sends days, not pay: it never calculates salary or produces a payslip. You can never approve the lock you asked for, even as super admin. If you lock or re-open a month you are in yourself and your own figures changed since the last lock, someone else must approve. If no approver is left, the month shows No one can approve this: turn on Let a super admin approve in HR settings or give the approver role to someone else; with that setting on it shows Only a super admin can approve this (fallback). If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
     keywords: ["payroll", "lock month", "re-open", "export", "provider", "payslip", "loss of pay", "f&f", "leavers", "bank", "pan", "hand-off", "two person"]
   },
   {
@@ -2221,7 +2221,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Choose whether a super admin may stand in as the second person when no one else can approve.",
       "Save. Changes apply to future requests, not to ones already pending."
     ],
-    notes: "Plans: Team includes core, documents and onboarding; Enterprise adds probation reviews (they need the HR policies plan feature), offboarding and payroll. Switching a module off pauses changes; reads and Download my data keep working. The default retention period is a placeholder: confirm it with your counsel before relying on it. An exit's notice end is stored when it is submitted, so a later change does not move a pending exit.",
+    notes: "Plans: Team includes core, documents and onboarding; Enterprise adds probation reviews (they need the HR policies plan feature), offboarding and payroll. Switching a module off pauses changes; reads and Download my data keep working. The default retention period is a placeholder: confirm it with your counsel before relying on it. An exit's notice end is stored when it is submitted, so a later change does not move a pending exit. In the same way, changing the number of probation months only applies to people who start probation afterwards: everyone already on probation keeps the end date they had.",
     keywords: ["settings", "switch on", "enable", "modules", "notice period", "probation months", "retention", "payroll format", "bank in export", "hrms setup"]
   },
   {
@@ -2251,9 +2251,10 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open People > Retention. The queue lists former employees whose records are due, with what is due.",
       "Open a case. Check what would be erased: only the due categories, never anything still within retention.",
       "Choose Hold to keep it for now with a reason, or open the preview and Erase.",
-      "An erase needs a second person with approval rights. After approval it runs and is final."
+      "An erase needs a second person with approval rights. After approval it runs and is final.",
+      "Below the queue, Needs an exit date lists former employees with no last working day. Choose Set exit date, pick the day (not in the future, not before they joined) and save; the change is recorded and they then follow the normal clock."
     ],
-    notes: "Erasing replaces personal details with anonymised placeholders and removes files; it cannot be undone. The clock starts at the person's exit day. People with no exit date are counted but not reviewed. Other records follow the record retention period in HR settings; documents follow their own type's period. Confirm periods with your counsel. You never see a case about yourself.",
+    notes: "Erasing replaces personal details with anonymised placeholders and removes files; it cannot be undone. The clock starts at the person's exit day. People with no exit date are listed under Needs an exit date (up to 500 are shown) and are not reviewed until HR sets one. Other records follow the record retention period in HR settings; documents follow their own type's period. Confirm periods with your counsel. You never see a case about yourself.",
     keywords: ["retention", "erase", "delete", "anonymise", "hold", "former employee", "dpdp", "gdpr", "right to erasure", "records"]
   },
   {
@@ -2265,12 +2266,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "You need to know who revealed, opened or downloaded someone's personal data, and when.",
     steps: [
       "Open People > Data access log. It lists the last 30 days, newest first.",
-      "Use Dates, Who, Whose data and Kind to narrow it. Kind can be All kinds, Revealed fields, Opened documents, Downloads and exports, Payroll files or This log. On a phone, these are under the Filters button.",
+      "Use Dates, Who, Whose data and Kind to narrow it. Kind can be All kinds, Revealed fields, Opened records, Opened documents, Downloads and exports, Payroll files or This log. On a phone, these are under the Filters button.",
       "People looking at their own data are hidden by default; turn on Include people's own data to see them.",
       "Choose Load more for older rows.",
       "Choose Download CSV to save what the filters match (up to 10,000 rows, and ten downloads an hour; narrow the filters if it is more)."
     ],
-    notes: "The log shows what was accessed, never the value. Each row shows the time, who, what, whose data, a detail such as a field name or document type, and the IP address if known. It does not show ordinary page views. Payroll files that include bank and PAN carry a Bank and PAN mark. Only HR admins can read it, and every visit and download of the log is itself recorded in the log. Ask AI can never read it. Rows follow your audit log retention.",
+    notes: "The log shows what was accessed, never the value. Each row shows the time, who, what, whose data, a detail such as a field name or document type, the device (for example Chrome on Windows) and the IP address, each shown as Not recorded when unknown. Opening a person's HR profile, a candidate or an exit record is logged as Opened a person's HR profile, Opened a candidate's details or Opened an exit record, once an hour for each person you open; the People list itself is not logged. Rows about your own personal data are hidden from you; other HR admins, if there are any, can see them. Payroll files that include bank and PAN carry a Bank and PAN mark. Only HR admins can read it, and every visit and download of the log is itself recorded in the log. Ask AI can never read it. Rows are deleted after the number of years set in HR settings under Keep data access log rows for this many years (default 7, from 1 to 50); other audit records are not affected. If a download or reveal says We couldn't check your allowance just now, wait a moment and try again.",
     keywords: ["access log", "audit", "who opened", "reveal", "export log", "pii", "personal data", "data access", "report", "csv"]
   },
   {

@@ -11,8 +11,8 @@
  *        documents, exits, reviews, requests about them).
  *      A JSON comparison on a row without that path is NULL, and an OR of NULL with TRUE is TRUE, so a row is caught by
  *      any one branch. Exported for Task 6 (Download my data's HR history): it is the subject-only set.
- *   2. hrAuditRowsWrittenByWhere(actorIds): every `hr.*` row the person WROTE that still carries an IP address. Only
- *      that IP is cleared (their network address is their personal data; an acceptance row carries it, D11). The
+ *   2. hrAuditRowsWrittenByWhere(actorIds): every `hr.*` row the person WROTE that still carries an IP address or a device
+ *      (gap fix A1: AuditLog.userAgent). Only those are cleared (their network address is their personal data; an acceptance row carries it, D11). The
  *      metadata of these rows is about whoever they acted on (an approval, a confirmation note about someone else)
  *      and is never touched.
  *
@@ -36,10 +36,11 @@ import { HR_AUDIT_PREFIX } from "../../utils/hr-audit-visibility.js";
  * Per hr.* action, the metadata keys an erase removes. Everything else an hr.* row carries is an id, a code, a count, a
  * day or a field name (the source scan in hr-audit-scrub.test.ts keeps it that way).
  *   - hr.probation_confirmed.note, hr.probation_extended.reason: the 7.6 free text (plan 5 D4; the legacy extend reason);
+ *   - hr.probation_confirmed.overrideReason: why an hr:approve holder confirmed without the extended final review (gap fix C5);
  *   - the engine's beforeMasked / afterMasked: masked values of the person's own data ("XXXX1234", a masked date).
  */
 export const HR_AUDIT_FREE_TEXT_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  "hr.probation_confirmed": Object.freeze(["note"]),
+  "hr.probation_confirmed": Object.freeze(["note", "overrideReason"]),
   "hr.probation_extended": Object.freeze(["reason"]),
   "hr.change_requested": Object.freeze(["beforeMasked", "afterMasked"]),
   "hr.change_approved": Object.freeze(["beforeMasked", "afterMasked"]),
@@ -62,10 +63,11 @@ export function hrAuditRowsAboutSubjectWhere(userId: string | null, preJoinerIds
   return { AND: [HR_ROWS, { OR: branches }] };
 }
 
-/** Set 2: every hr.* audit row these people WROTE that still has an IP address (only the IP is cleared). */
+/** Set 2: every hr.* audit row these people WROTE that still has an IP address or a device (gap fix A1: the user agent);
+ *  only those two are cleared. */
 export function hrAuditRowsWrittenByWhere(actorIds: readonly string[]): Prisma.AuditLogWhereInput {
   if (actorIds.length === 0) return EMPTY;
-  return { AND: [HR_ROWS, { actorId: { in: [...actorIds] } }, { ipAddress: { not: null } }] };
+  return { AND: [HR_ROWS, { actorId: { in: [...actorIds] } }, { OR: [{ ipAddress: { not: null } }, { userAgent: { not: null } }] }] };
 }
 
 interface ScrubRow {
@@ -127,9 +129,9 @@ export async function scrubHrAuditRowsTx(tx: Prisma.TransactionClient, about: Pr
     await tx.auditLog.update({ where: { id: row.id }, data: { metadata }, select: { id: true } });
     changed.add(row.id);
   });
-  // Only the IP: what these rows say about someone else stays exactly as written.
+  // Only the IP and the device: what these rows say about someone else stays exactly as written.
   await forEachRow(tx, hrAuditRowsWrittenByWhere(ipActorIds), async (row) => {
-    await tx.auditLog.update({ where: { id: row.id }, data: { ipAddress: null }, select: { id: true } });
+    await tx.auditLog.update({ where: { id: row.id }, data: { ipAddress: null, userAgent: null }, select: { id: true } });
     changed.add(row.id);
   });
   return changed.size;

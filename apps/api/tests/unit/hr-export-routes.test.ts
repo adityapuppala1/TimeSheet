@@ -36,6 +36,10 @@ vi.mock("../../src/services/hrms-settings.service.js", () => ({
   isHrmsModuleOn: vi.fn(async () => true),
   getHrmsStatus: vi.fn()
 }));
+const exportCandidateHrData = vi.fn(async (_a: unknown, _id: string, _f: unknown) => ({ ...FILE, fileName: "candidate-record-2026-12-15.json" }));
+vi.mock("../../src/services/hr-export/candidate-export.js", () => ({
+  exportCandidateHrData: (a: unknown, id: string, f: unknown) => exportCandidateHrData(a, id, f)
+}));
 vi.mock("../../src/services/hr-export/export.service.js", () => ({
   exportMyHrData: (a: unknown, f: unknown) => exportMyHrData(a, f),
   exportPersonHrData: (a: unknown, id: string, f: unknown) => exportPersonHrData(a, id, f)
@@ -66,6 +70,7 @@ function as(perms: string[] | undefined) {
 beforeEach(() => {
   exportMyHrData.mockClear();
   exportPersonHrData.mockClear();
+  exportCandidateHrData.mockClear();
 });
 
 describe("GET /api/hr/exports/me", () => {
@@ -155,5 +160,56 @@ describe("GET /api/hr/exports/people/:userId", () => {
       expect(res.body.code, id).toBe("HR_PERSON_NOT_FOUND");
     }
     expect(exportPersonHrData).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/hr/exports/candidates/:preJoinerId (gap fix C3)", () => {
+  const CANDIDATE = "pj-0f8e7d6c-5b4a-4321";
+
+  it("needs hr:view AND hr:manage, like the person export: everyone else is 403 and spends no allowance", async () => {
+    for (const perms of [ADMIN, [...EMPLOYEE, "hr:view"], [...EMPLOYEE, "hr:manage"], undefined]) {
+      as(perms);
+      const res = await request(app()).get(`/api/hr/exports/candidates/${CANDIDATE}?format=json`);
+      expect(res.status, JSON.stringify(perms)).toBe(403);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.headers["ratelimit-remaining"]).toBeUndefined();
+    }
+    expect(exportCandidateHrData).not.toHaveBeenCalled();
+  });
+
+  it("HR gets the file as an attachment; the session's actor, the id and the format reach the service; a bad format is 422", async () => {
+    as(HR);
+    const res = await request(app()).get(`/api/hr/exports/candidates/${CANDIDATE}?format=json`);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="candidate-record-2026-12-15.json"');
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(exportCandidateHrData).toHaveBeenCalledWith(expect.objectContaining({ id: currentUserId }), CANDIDATE, "json");
+    const bad = await request(app()).get(`/api/hr/exports/candidates/${CANDIDATE}?format=csv`);
+    expect(bad.status).toBe(422);
+    expect(bad.body.code).toBe("HR_EXPORT_INVALID");
+  });
+
+  it("shares the person export's hourly bucket: the person export plus the candidate export never pass the limit together", async () => {
+    as(HR);
+    const a = app();
+    for (let i = 0; i < HR_EXPORTS_PER_HOUR; i++) expect((await request(a).get(`/api/hr/exports/people/${PERSON}?format=json`)).status).toBe(200);
+    const over = await request(a).get(`/api/hr/exports/candidates/${CANDIDATE}?format=json`);
+    expect(over.status).toBe(429);
+    expect(over.body.code).toBe("HR_EXPORT_RATE_LIMITED");
+    expect(exportCandidateHrData).not.toHaveBeenCalled();
+  });
+
+  it("a malformed or 192-character id is 404 HR_PRE_JOINER_NOT_FOUND before the gate; a joined candidate is the service's 409", async () => {
+    as(ADMIN);
+    for (const id of ["x".repeat(192), "u.1", "u-1%20"]) {
+      const res = await request(app()).get(`/api/hr/exports/candidates/${id}?format=json`);
+      expect(res.status, id).toBe(404);
+      expect(res.body.code, id).toBe("HR_PRE_JOINER_NOT_FOUND");
+    }
+    as(HR);
+    exportCandidateHrData.mockRejectedValueOnce(new AppError(409, "This candidate has joined.", { code: "HR_EXPORT_USE_PERSON" }));
+    const joined = await request(app()).get(`/api/hr/exports/candidates/${CANDIDATE}?format=pdf`);
+    expect(joined.status).toBe(409);
+    expect(joined.body.code).toBe("HR_EXPORT_USE_PERSON");
   });
 });

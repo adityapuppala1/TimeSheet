@@ -166,6 +166,53 @@ describe("the Probation view with People (HR) on", () => {
     await click(button("Confirm probation"));
     expect(post.mock.calls[0][0]).toBe("/attendance/probation/u-asha/confirm");
   });
+  it("C5: a 409 PROBATION_FINAL_REVIEW_REQUIRED shows the message; an hr:approve user can confirm anyway with a reason, others cannot", async () => {
+    const refuse = { response: { status: 409, data: { code: "PROBATION_FINAL_REVIEW_REQUIRED", message: "This probation was extended, so the final review is needed before confirming. Ask the reviewer to submit it, or confirm with an override and a reason." } } };
+    post.mockRejectedValueOnce(refuse);
+    await mount();
+    await click(button("Confirm"));
+    await click(button("Confirm probation"));
+    expect(text()).toContain("This probation was extended, so the final review is needed before confirming.");
+    expect(document.getElementById("prob-override")).toBeNull();
+    expect(button("Confirm anyway")).toBeUndefined();
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+    useAuthStore.setState({ user: { id: "hr1", role: "HR_ADMIN", permissions: ["hr:view", "hr:manage", "hr:approve"] } as never });
+    post.mockReset();
+    post.mockRejectedValueOnce(refuse).mockResolvedValueOnce({ data: {} });
+    await mount();
+    await click(button("Confirm"));
+    await click(button("Confirm probation"));
+    expect(document.getElementById("prob-override")).not.toBeNull();
+    expect(button("Confirm anyway")!.disabled).toBe(true);
+    await typeInto(document.getElementById("prob-override") as HTMLTextAreaElement, "Final review lost; manager on leave");
+    await click(button("Confirm anyway"));
+    expect(post.mock.calls[1]).toEqual(["/attendance/probation/u-asha/confirm", { overrideReason: "Final review lost; manager on leave" }]);
+  });
+  it("C5: the Confirm dialog says up front the final review is missing; an approver sees the override, others a disabled Confirm", async () => {
+    const withFinal = (canOverrideFinalReview: boolean) => get.mockImplementation(async (url: string) => {
+      if (url.endsWith("/hr/status")) return { data: { entitled: { core: true }, enabled: { core: true }, documentStorageMb: 0, hasChangeRequests: false } };
+      if (url.includes("/hr/probation/people/")) return { data: { ...personView(true), finalReviewRequired: true, canOverrideFinalReview } };
+      return { data: { months: 3, reminderDays: 7, counts: { overdue: 0, due: 0, onProbation: 1, unknown: 0 }, people: rows } };
+    });
+    withFinal(false);
+    await mount();
+    await click(button("Confirm"));
+    expect(text()).toContain("The final review after the extension isn't in yet.");
+    expect(document.getElementById("prob-override")).toBeNull();
+    expect(button("Confirm probation")!.disabled).toBe(true);
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+    withFinal(true);
+    await mount();
+    await click(button("Confirm"));
+    expect(document.getElementById("prob-override")).not.toBeNull();
+    await typeInto(document.getElementById("prob-override") as HTMLTextAreaElement, "Reviewer left the company");
+    await click(button("Confirm anyway"));
+    expect(post.mock.calls.at(-1)).toEqual(["/attendance/probation/u-asha/confirm", { overrideReason: "Reviewer left the company" }]);
+  });
   it("the Reviews dialog lists checkpoints, a submitted review in full, and the phase 6 End employment note (the old D10 line is gone)", async () => {
     await mount();
     await click(button("Reviews"));

@@ -296,6 +296,26 @@ export interface HrPayrollPersonLine {
   status: HrPayrollPersonStatus;
   joinDate: string | null;
   lastWorkingDate: string | null;
+  /** Gap fix B2 (2026-12-16): this line is the caller's own row (highlight it). The API always sends it. */
+  isViewer?: boolean;
+}
+
+/** Gap fix B2: the caller's own row in the month (a checker sees what they would lock for themselves). */
+export interface HrPayrollViewerRow extends HrPayrollPersonLine {
+  isViewer: true;
+  paidDays: number;
+  lopDays: number;
+  /** Changed since the month's last lock (a re-lock); null when the month was never locked or is locked now. */
+  changedSinceLastLock: boolean | null;
+}
+
+/** Gap fixes B1/B2: who can still approve the month's waiting lock request or re-open. `eligible` regular approvers
+ *  (not the requester, own figures unchanged); with none, `viaFallback` when a free super admin can approve through
+ *  "Let a super admin approve"; `none` when nobody can. */
+export interface HrPayrollApprovers {
+  eligible: number;
+  viaFallback: boolean;
+  none: boolean;
 }
 
 export interface HrPayrollMonthView extends HrPayrollMonthSummary {
@@ -327,6 +347,11 @@ export interface HrPayrollMonthView extends HrPayrollMonthSummary {
   };
   /** Why approveLock is false for a checker (self, not eligible). Fixed copy. */
   approveRefusal: { code: string; message: string } | null;
+  /** Gap fix B2: the caller's own row in the month, or null when they are not in it. The API always sends it. */
+  viewerRow?: HrPayrollViewerRow | null;
+  /** Gap fixes B1/B2: who can approve the waiting lock request (LOCK_REQUESTED) or re-open (REOPEN_REQUESTED), for
+   *  hr:payroll callers; null otherwise, or when it can't be worked out. The API always sends it. */
+  approvers?: HrPayrollApprovers | null;
 }
 
 export interface HrPayrollChange {

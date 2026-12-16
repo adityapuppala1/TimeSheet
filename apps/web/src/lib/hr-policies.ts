@@ -1,13 +1,14 @@
 /** Pure helpers for My HR profile > Policies, the accept dialog, the banner and the expiry badges (phase 3b Task 7). Every message is fixed text. */
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting, type HrDocumentView, type HrMyPolicyItem, type HrPolicyPersonRow } from "@timesheet/shared";
 import { documentErrorMessage } from "./hr-documents";
+import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const dayText = (iso: string) => DAY.format(new Date(iso));
 
 export const HR_POLICY_EMPTY = "No policies to show yet.";
 export const HR_POLICY_STALE_MESSAGE = "This policy was updated. Read the new version, then accept it.";
-export const HR_POLICY_OPEN_FIRST = "Open the policy first. Then you can accept it.";
+export const HR_POLICY_OPEN_FIRST = "Open the policy to read it before you accept.";
 
 /** "Accepted on 14 Dec 2026" | "Needs your acceptance" | "Accepted version 1. Version 2 needs your acceptance." */
 export function policyStatusLabel(item: Pick<HrMyPolicyItem, "status" | "acknowledgedAt" | "acknowledgedVersion" | "version">): string {
@@ -43,6 +44,7 @@ export function expiryBadge(doc: Pick<HrDocumentView, "expiryState" | "expiryDay
 }
 
 const MESSAGES: Record<string, string> = {
+  POLICY_NOT_OPENED: "Open the policy and read it before you accept it.",
   HR_POLICY_NOT_FOUND: "This policy is no longer available.",
   HR_POLICY_VERSION_STALE: HR_POLICY_STALE_MESSAGE,
   HR_POLICY_EXISTS: "A policy with this title already exists.",
@@ -58,6 +60,7 @@ const MESSAGES: Record<string, string> = {
 
 /** A friendly FIXED message by `code`, then by status, never the server's own text. */
 export function policyErrorMessage(error: unknown, fallback: string): string {
+  if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const r = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response;
   const code = r?.data?.code;
   if (typeof code === "string" && MESSAGES[code]) return MESSAGES[code];

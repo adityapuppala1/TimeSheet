@@ -54,6 +54,7 @@ import { requireHrAccess } from "../middleware/hr-access.js";
 import { hrPreJoinerConvertRateLimit, hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { hrDocumentUpload } from "../middleware/upload.js";
+import { recordHrRecordView } from "../services/hr-access-report/record-views.js";
 import { listHrPreJoinerDocuments, uploadHrPreJoinerDocument } from "../services/hr-documents/document.service.js";
 import { convertHrPreJoiner } from "../services/hr-pre-joiners/pre-joiner-convert.js";
 import { hrPreJoinerNotFound } from "../services/hr-pre-joiners/pre-joiner-lock.js";
@@ -110,7 +111,9 @@ hrPreJoinersRouter.get("/seats", views, async (req, res) => {
 
 hrPreJoinersRouter.get("/:preJoinerId", views, async (req, res) => {
   noQuery.parse(req.query);
-  res.json(await getHrPreJoiner(hrActorOf(req), preJoinerIdOf(req)));
+  const view = await getHrPreJoiner(hrActorOf(req), preJoinerIdOf(req));
+  await recordHrRecordView(hrActorOf(req), { area: "pre_joiner", preJoinerId: view.id });
+  res.json(view);
 });
 
 hrPreJoinersRouter.post("/", manages, writeLimiter, async (req, res) => {

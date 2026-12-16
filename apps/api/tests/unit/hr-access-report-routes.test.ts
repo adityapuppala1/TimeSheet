@@ -144,7 +144,7 @@ describe("GET /api/hr/access-report/export.csv (D6, D7)", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
     const body = res.body as Buffer;
     const text = body.toString("utf8");
-    expect(text.startsWith("﻿When (UTC),Who,What,Whose data,Rows,Detail,IP address\r\n")).toBe(true);
+    expect(text.startsWith("﻿When (UTC),Who,What,Whose data,Rows,Detail,IP address,Device\r\n")).toBe(true);
     expect(text.split("\r\n")).toHaveLength(4);
     expect(exported()).toHaveLength(1);
     expect(exported()[0]).toMatchObject({ actorId: currentUserId, entity: "HrAccessLog" });

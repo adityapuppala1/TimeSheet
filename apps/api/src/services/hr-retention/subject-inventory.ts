@@ -52,7 +52,14 @@ export const HR_INVENTORY_NON_SUBJECT_MODELS: readonly string[] = Object.freeze(
   "HrCompanyPolicy",
   "HrCompanyPolicyVersion",
   "HrDocumentType",
-  "HrmsSettings"
+  "HrmsSettings",
+  // Gap fix D1: the storage meter's lock row, and the bytes an upload in flight holds (a reservation lives for seconds, an hour at
+  // most after a crash, and names only the document id and the self-uploader's id until the daily sweep deletes it).
+  "HrStorageMeter",
+  "HrStorageReservation",
+  // Gap fix A3 (Lane A): the shared rate-limit counters. A row is a bucket name, an org and a user id (or an IP), a hit count and
+  // a reset time; it lives for one limiter window (an hour at most) and the daily worker sweeps the expired ones. No HR data.
+  "HrRateLimitCounter"
 ]);
 
 /** [erase, exportSelf, exportHr] per column. */
@@ -155,6 +162,8 @@ export const HR_SUBJECT_INVENTORY: readonly HrInventoryColumn[] = Object.freeze(
       rejectReason: NULL_BOTH,
       expiresOn: KEEP_BOTH,
       expiryRemindedDays: KEEP_HIDDEN,
+      // Gap fix D2: a send-attempt counter, no data about the person.
+      expiryReminderAttempts: KEEP_HIDDEN,
       uploadedById: KEEP_HIDDEN,
       decidedById: KEEP_HIDDEN,
       decidedAt: KEEP_BOTH,
@@ -174,6 +183,16 @@ export const HR_SUBJECT_INVENTORY: readonly HrInventoryColumn[] = Object.freeze(
       userId: KEEP_HIDDEN,
       acknowledgedAt: KEEP_BOTH,
       ipAddress: NULL_BOTH
+    }),
+
+    // Gap fix D3: the policy file was served to the person (what accepting it needs). Evidence next to the acceptance: ids and a time
+    // only, kept like the acceptance; HR-internal, as the hr.policy_viewed audit row it is written with.
+    ...model("HrPolicyVersionOpen", "userId", "record", {
+      id: KEEP_HIDDEN,
+      policyId: KEEP_HIDDEN,
+      versionId: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      openedAt: KEEP_HIDDEN
     }),
 
     // The subject's checklist runs (closed by then: a blocker rule). The cancel reason is HR's (D12).

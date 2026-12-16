@@ -137,7 +137,7 @@ let storeDir: string;
 /** entityIds of the audit rows the purge test writes itself (the "other rows" the purge clause must keep). */
 const syntheticAuditIds: string[] = [];
 const ids = { owner: "", hr: "", hrNoSens: "", admin: "" };
-const typeIds = { pan: "", lowerRace: "", raiseRace: "", dupRace: "", decideRace: "", expiry: "" };
+const typeIds = { pan: "", lowerRace: "", raiseRace: "", dupRace: "", decideRace: "", expiry: "", quotaEdge: "" };
 const run = <T>(fn: () => Promise<T>) => runInTenant(tenant, fn, ORG, "hr-documents-integration");
 const employee = (id: string) => ({ id, role: "EMPLOYEE", permissions: [] as string[], ip: "127.0.0.1" });
 const hrNoSens = (id: string) => ({ id, role: "HR", permissions: ["hr:view", "hr:manage"], ip: "127.0.0.1" });
@@ -233,6 +233,7 @@ beforeAll(async () => {
   await addType("dupRace", { sensitive: false, category: "OTHER" });
   await addType("decideRace", { sensitive: false, category: "OTHER" });
   await addType("expiry", { sensitive: false, category: "OTHER" });
+  await addType("quotaEdge", { sensitive: false, category: "OTHER" });
 });
 
 afterEach(() => {
@@ -293,6 +294,97 @@ describe("HR documents: real database and disk", () => {
     } finally {
       await tenant.hrDocument.delete({ where: { id: fillerId } });
     }
+  });
+
+  describe("gap fix D1: the quota is reserved atomically before the file is written", () => {
+    const MB = 1024 * 1024;
+    const dir = () => path.join(storeDir, ORG);
+    const filesNow = async () => (fs.existsSync(dir()) ? (await fsp.readdir(dir())).sort((a, b) => a.localeCompare(b)) : []);
+    const selfUpload = (who: string, tag: string) =>
+      run(() => svc.uploadHrDocument(employee(who), who, "self", { buffer: pdf(tag), originalName: `${tag}.pdf`, fields: { typeId: typeIds.quotaEdge } }));
+
+    /** An owner-less filler (as a policy file is) leaving `room` bytes under a quota of whole MB; returns its id. */
+    async function fillTo(room: number): Promise<string> {
+      const used = await quota.hrDocumentUsageBytes(tenant);
+      const quotaMb = Math.ceil((used + room) / MB) + 1;
+      const id = randomUUID();
+      await tenant.hrDocument.create({
+        data: { id, userId: null, typeId: typeIds.pan, fileName: "filler-2026-12-16.pdf", mime: "application/pdf", sizeBytes: quotaMb * MB - used - room, status: "NOT_REQUIRED", uploadedById: ids.admin }
+      });
+      storage.mb = quotaMb;
+      return id;
+    }
+
+    it("two people at the quota edge: the second is refused while the first is still in flight, and the quota is never crossed", async () => {
+      const size = pdf("edge-owner").length;
+      // Room for exactly one of the two uploads (both are the same size).
+      const fillerId = await fillTo(size + Math.floor(size / 2));
+      const before = await filesNow();
+      try {
+        // The first upload is held INSIDE its storing transaction (reserved, file written, row inserted, not committed).
+        const hold = holdAudit("hr.document_uploaded");
+        const first = selfUpload(ids.owner, "edge-owner");
+        await hold.reached;
+        // Before the fix the second (another person: another User-row lock) passed both checks, as the first had not committed.
+        await expect(selfUpload(ids.hrNoSens, "edge-hrnos")).rejects.toMatchObject({ statusCode: 409, code: "HR_STORAGE_FULL" });
+        hold.release();
+        const stored = await first;
+        expect(await quota.hrDocumentUsageBytes(tenant)).toBeLessThanOrEqual(storage.mb * MB);
+        expect(await filesNow()).toEqual([...before, `${stored.id}.bin`].sort((a, b) => a.localeCompare(b)));
+        expect(await tenant.hrStorageReservation.count()).toBe(0);
+      } finally {
+        await tenant.hrDocument.delete({ where: { id: fillerId } });
+      }
+    });
+
+    it("an unstaged race of six uploads by two people for room that fits one stores exactly one", async () => {
+      const size = pdf("race-0").length;
+      const fillerId = await fillTo(size + 1);
+      const before = await filesNow();
+      try {
+        const results = await Promise.allSettled([0, 1, 2, 3, 4, 5].map((i) => selfUpload(i % 2 === 0 ? ids.owner : ids.hrNoSens, `race-${i}`)));
+        const ok = results.filter((r) => r.status === "fulfilled");
+        expect(ok).toHaveLength(1);
+        for (const r of results) if (r.status === "rejected") expect((r.reason as { code?: string }).code).toMatch(/^(HR_STORAGE_FULL|HR_REQUEST_BUSY)$/);
+        expect(await quota.hrDocumentUsageBytes(tenant)).toBeLessThanOrEqual(storage.mb * MB);
+        expect(await filesNow()).toHaveLength(before.length + 1);
+        expect(await tenant.hrStorageReservation.count()).toBe(0);
+      } finally {
+        await tenant.hrDocument.delete({ where: { id: fillerId } });
+      }
+    });
+
+    it("a crash's leftovers: a live reservation counts, a dead one does not, and the sweep removes a dead one with its orphan file", async () => {
+      const size = pdf("crash").length;
+      const fillerId = await fillTo(size);
+      const live = randomUUID();
+      const dead = randomUUID();
+      try {
+        // A live reservation (an upload in flight elsewhere) holds the last bytes: this upload is refused.
+        await tenant.hrStorageReservation.create({ data: { id: live, bytes: 1, selfUploaderId: null } });
+        await expect(selfUpload(ids.owner, "crash")).rejects.toMatchObject({ code: "HR_STORAGE_FULL" });
+        await tenant.hrStorageReservation.delete({ where: { id: live } });
+        // A crash two hours ago left a huge reservation and its file: dead, so it no longer counts.
+        await tenant.hrStorageReservation.create({ data: { id: dead, bytes: 50 * MB, selfUploaderId: ids.owner, createdAt: new Date(Date.now() - 2 * 3_600_000) } });
+        await fsp.mkdir(dir(), { recursive: true });
+        await fsp.writeFile(path.join(dir(), `${dead}.bin`), "orphan");
+        const stored = await selfUpload(ids.owner, "crash");
+        // An upload still in flight during the sweep: its reservation and its half-written file must survive.
+        await tenant.hrStorageReservation.create({ data: { id: live, bytes: 1, selfUploaderId: null } });
+        await fsp.writeFile(path.join(dir(), `${live}.bin`), "in flight");
+        expect(await run(() => quota.sweepDeadHrStorageReservations())).toBe(1);
+        expect(fs.existsSync(path.join(dir(), `${dead}.bin`))).toBe(false);
+        expect(fs.existsSync(path.join(dir(), `${stored.id}.bin`))).toBe(true);
+        expect(fs.existsSync(path.join(dir(), `${live}.bin`))).toBe(true);
+        expect(await tenant.hrStorageReservation.findMany({ select: { id: true } })).toEqual([{ id: live }]);
+        expect(await run(() => quota.sweepDeadHrStorageReservations())).toBe(0);
+        expect(await tenant.hrStorageReservation.count()).toBe(1);
+      } finally {
+        await tenant.hrStorageReservation.deleteMany({ where: { id: { in: [live, dead] } } });
+        await fsp.rm(path.join(dir(), `${live}.bin`), { force: true });
+        await tenant.hrDocument.delete({ where: { id: fillerId } });
+      }
+    });
   });
 
   it("ciphertext at rest: the file on disk starts with HR_FILE_MAGIC and does not contain TS-PLAINTEXT-MARKER; the row holds no plaintext name", async () => {

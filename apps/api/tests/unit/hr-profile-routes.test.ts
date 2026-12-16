@@ -64,6 +64,8 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 
+// Gap fix A2: opening a record writes a deduplicated "viewed" access log row; its own tests are hr-record-views.test.ts.
+vi.mock("../../src/services/hr-access-report/record-views.js", () => ({ recordHrRecordView: vi.fn(async () => undefined) }));
 vi.mock("../../src/services/hrms-settings.service.js", () => ({
   getHrmsStatusCached: vi.fn(),
   getHrmsSettings: vi.fn(),
@@ -441,5 +443,20 @@ describe("what leaves", () => {
     expect(logged).toContain("P1001");
     expect(logged).toContain("[hr-profile]");
     spy.mockRestore();
+  });
+});
+
+describe("gap fix A2: opening a person's profile writes a viewed row", () => {
+  it("logs against the LOADED profile's user id; My profile logs nothing", async () => {
+    const { recordHrRecordView } = await import("../../src/services/hr-access-report/record-views.js");
+    const record = vi.mocked(recordHrRecordView);
+    record.mockClear();
+    as("HR", HR);
+    getHrProfileView.mockResolvedValueOnce({ ...PROFILE, userId: "loaded-user" });
+    expect((await ROUTES.person()).status).toBe(200);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0][1]).toEqual({ area: "profile", subjectUserId: "loaded-user" });
+    expect((await ROUTES.me()).status).toBe(200);
+    expect(record).toHaveBeenCalledTimes(1);
   });
 });

@@ -22,7 +22,8 @@ const RESIGN_BODY = { proposedLastDay: "2027-02-13", reason: "Moving cities" };
 const RECORD_BODY = { submittedOn: "2026-12-10", proposedLastDay: "2027-02-13", reason: null };
 const ACCEPT_BODY = { lastWorkingDate: "2027-02-13", withoutManager: true, rehireEligible: null };
 const INTERVIEW_BODY = { mainReason: "RELOCATION", wentWell: "The team", improve: null, managerSupport: 4, wouldReturn: "YES" };
-const VIEW = { id: EXIT, status: "SUBMITTED" };
+// subject and interview: the detail route logs the opened record against the loaded subject (gap fix A2).
+const VIEW = { id: EXIT, status: "SUBMITTED", subject: { id: "u-subject" }, interview: null };
 
 const svc = {
   getMyExitState: vi.fn(async (..._a: unknown[]) => ({ exit: null, canResign: true, noticeDays: 60, policyLastDayIfToday: "2027-02-13" })),
@@ -54,6 +55,8 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 
+// Gap fix A2: opening a record writes a deduplicated "viewed" access log row; its own tests are hr-record-views.test.ts.
+vi.mock("../../src/services/hr-access-report/record-views.js", () => ({ recordHrRecordView: vi.fn(async () => undefined) }));
 vi.mock("../../src/services/hrms-settings.service.js", () => ({
   getHrmsStatusCached: vi.fn(),
   getHrmsSettings: vi.fn(),
@@ -429,5 +432,21 @@ describe("limits, errors and what leaves", () => {
     }
     as("EMPLOYEE", EMPLOYEE_BASELINE);
     for (const name of ALL) expect((await ROUTES[name]()).headers["cache-control"], name).toBe("no-store");
+  });
+});
+
+describe("gap fix A2: opening an exit writes a viewed row", () => {
+  it("logs against the LOADED exit and subject ids, with whether the interview was in the view; the list logs nothing", async () => {
+    const { recordHrRecordView } = await import("../../src/services/hr-access-report/record-views.js");
+    const record = vi.mocked(recordHrRecordView);
+    record.mockClear();
+    as("VIEW_ONLY", VIEW_ONLY);
+    svc.getHrExit.mockResolvedValueOnce({ ...VIEW, id: "loaded-exit", subject: { id: "loaded-subject" }, interview: { mainReason: "RELOCATION" } } as never);
+    expect((await ROUTES.detail()).status).toBe(200);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0][0]).toMatchObject({ id: currentUserId });
+    expect(record.mock.calls[0][1]).toEqual({ area: "exit", exitId: "loaded-exit", subjectUserId: "loaded-subject", interview: true });
+    expect((await ROUTES.list()).status).toBe(200);
+    expect(record).toHaveBeenCalledTimes(1);
   });
 });

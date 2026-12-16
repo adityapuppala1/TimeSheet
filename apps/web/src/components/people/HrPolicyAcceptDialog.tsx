@@ -59,7 +59,9 @@ function AcceptBody({ item, stale, onStale, onClose }: Readonly<{ item: HrMyPoli
   const qc = useQueryClient();
   const isNotice = item.kind === "PRIVACY_NOTICE";
   const accepted = item.status === "ACKNOWLEDGED";
-  const [opened, setOpened] = useState(false);
+  const [openedHere, setOpenedHere] = useState(false);
+  // The server records the open when the file is served, so Accept follows `item.opened` after a refetch.
+  const opened = item.opened || openedHere;
   const [opening, setOpening] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [sending, setSending] = useState(false);
@@ -73,7 +75,8 @@ function AcceptBody({ item, stale, onStale, onClose }: Readonly<{ item: HrMyPoli
     setProblem(null);
     try {
       await hrPoliciesApi.download(item.policyId, item.version);
-      setOpened(true);
+      setOpenedHere(true);
+      await qc.invalidateQueries({ queryKey: hrMyPoliciesKey });
     } catch (err) {
       setProblem(downloadErrorMessage(err));
     } finally {
@@ -137,10 +140,10 @@ function AcceptBody({ item, stale, onStale, onClose }: Readonly<{ item: HrMyPoli
       {!accepted && (
         <div className="grid gap-1">
           <div className="flex min-h-[44px] items-center gap-2">
-            <Checkbox id="hr-policy-agree" checked={agreed} disabled={readFirst || sending} onCheckedChange={(v) => setAgreed(v === true)} />
+            <Checkbox id="hr-policy-agree" checked={agreed} disabled={readFirst || sending} aria-describedby={readFirst ? "hr-policy-open-first" : undefined} onCheckedChange={(v) => setAgreed(v === true)} />
             <Label htmlFor="hr-policy-agree">I have read and accept this</Label>
           </div>
-          {readFirst && <p className="text-xs text-muted-foreground">{HR_POLICY_OPEN_FIRST}</p>}
+          {readFirst && <p id="hr-policy-open-first" className="text-xs text-muted-foreground">{HR_POLICY_OPEN_FIRST}</p>}
         </div>
       )}
       <DialogFooter className="gap-2">

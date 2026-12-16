@@ -9,7 +9,8 @@
 import type { HrAccessLogRow, HrAccessLogSubject } from "@timesheet/shared";
 import { CSV_EOL, UTF8_BOM, csvCell } from "../../utils/csv.js";
 
-export const HR_ACCESS_LOG_CSV_COLUMNS = ["When (UTC)", "Who", "What", "Whose data", "Rows", "Detail", "IP address"] as const;
+/** Gap fix A1 adds "Device" last, so a reader keyed on the first seven columns is unchanged. */
+export const HR_ACCESS_LOG_CSV_COLUMNS = ["When (UTC)", "Who", "What", "Whose data", "Rows", "Detail", "IP address", "Device"] as const;
 
 /** The anonymiser's name for an erased candidate (hr-retention/anonymiser.ts HR_FORMER_CANDIDATE_NAME). */
 const FORMER_CANDIDATE = "Former candidate";
@@ -36,7 +37,8 @@ function lineOf(row: HrAccessLogRow): string {
     hrAccessLogWhoseText(row.subject, row.ownData),
     row.subject.kind === "workspace" && row.subject.rows !== null ? String(row.subject.rows) : "",
     row.detail ?? "",
-    row.ip ?? "Not recorded"
+    row.ip ?? "Not recorded",
+    row.device ?? "Not recorded"
   ]
     .map(csvCell)
     .join(",");

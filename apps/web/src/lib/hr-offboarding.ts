@@ -1,6 +1,7 @@
 /** Phase 6 offboarding helpers (pure). Days are the server's, shown in UTC; never the browser clock (plan 6 D17). */
 import { HR_EXIT_STATUS_LABELS, HR_EXIT_TYPE_LABELS, type HrExitStatus, type HrExitType } from "@timesheet/shared";
 import { hrExpiryDay } from "./hr-documents";
+import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 export type ExitTone = "default" | "warning" | "success" | "muted";
 
@@ -69,6 +70,9 @@ const MESSAGES: Record<string, string> = {
   HR_RETENTION_BLOCKED: "This record can't be erased right now.",
   HR_RETENTION_WRONG_SUBJECT: "That action isn't for this kind of record.",
   HR_RETENTION_INVALID: "Check the details and try again.",
+  HR_PERSON_ERASED: "This person's record has already been erased.",
+  HR_EXPORT_USE_PERSON: "This candidate has joined. Use Export HR record on their person page.",
+  HR_PRE_JOINER_NOT_FOUND: "This candidate isn't available.",
   HR_EXPORT_INVALID: "Choose JSON or PDF.",
   HR_EXPORT_USE_SELF: "Use Download my data on your own HR profile."
 };
@@ -76,6 +80,7 @@ const MESSAGES: Record<string, string> = {
 /** The server's own fixed message for every offboarding code (Tasks 2-6), else the 4xx's own message (its texts are
  *  fixed, never echoed input), else a fixed fallback. A 5xx never shows server text. */
 export function offboardingServerMessage(error: unknown): string {
+  if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const r = (error as { response?: { status?: number; data?: { code?: unknown; message?: unknown } } } | null)?.response;
   if (r?.status === 429) return "Too many tries in a short time. Wait a moment, then try again.";
   const code = r?.data?.code;
@@ -157,6 +162,9 @@ export function retentionDueLine(c: { state: "due" | "coming_up" | "held"; nextD
   return c.state === "due" ? `Due since ${exitDayText(c.nextDueOn)}` : `Due ${exitDayText(c.nextDueOn)}`;
 }
 
+export const HR_CANDIDATE_EXPORT_NOTE = "Prepared for a candidate's request to see their data. HR hands the file over: it is never sent to the candidate. Read it first.";
+export const HR_NEEDS_EXIT_DATE_HELP = "These former employees have no last working day, so their retention clock has not started. Set one and they follow the normal clock.";
+export const needsExitDateShown = (shown: number, total: number): string | null => (total > shown ? `Showing ${shown} of ${total}` : null);
 export const noExitDateLine = (n: number): string => (n === 1 ? "1 former employee has no exit date and is not reviewed." : `${n} former employees have no exit date and are not reviewed.`);
 
 /** The server's own codes for a retention change of mind ask the person to preview again. */

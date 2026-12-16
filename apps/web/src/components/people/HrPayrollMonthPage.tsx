@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { permissions, type HrPayrollMonthView } from "@timesheet/shared";
 import { useAuthStore } from "../../store/auth";
-import { HR_PAYROLL_OFF_BANNER, HR_PAYROLL_PREVIEW_ADMIN_ONLY, canLoadPayrollPreview, checklistLine, lockedLine, monthStateText, monthStateTone, monthTitle, payrollServerMessage, requesterWaitingLine, waitingLine } from "../../lib/hr-payroll";
+import { HR_PAYROLL_OFF_BANNER, HR_PAYROLL_YOUR_FIGURES_CHANGED, approversNote, personDayLine, personStatusLabel, HR_PAYROLL_PREVIEW_ADMIN_ONLY, canLoadPayrollPreview, checklistLine, lockedLine, monthStateText, monthStateTone, monthTitle, payrollServerMessage, requesterWaitingLine, waitingLine } from "../../lib/hr-payroll";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -56,6 +56,8 @@ function Tiles({ v }: Readonly<{ v: HrPayrollMonthView }>) {
 
 function StateLines({ v, onResend, resending }: Readonly<{ v: HrPayrollMonthView; onResend: () => void; resending: boolean }>) {
   const req = v.lockRequest;
+  const waiting = v.state === "LOCK_REQUESTED" || v.state === "REOPEN_REQUESTED";
+  const approvers = waiting ? approversNote(v.approvers) : null;
   return (
     <div className="grid min-w-0 gap-2 text-sm">
       <p className="flex min-w-0 flex-wrap items-center gap-2">
@@ -71,6 +73,12 @@ function StateLines({ v, onResend, resending }: Readonly<{ v: HrPayrollMonthView
       )}
       {req && !v.can.approveLock && v.approveRefusal === null && v.can.cancelRequest && <p className="text-muted-foreground">{requesterWaitingLine(req.requestedBy.name)}</p>}
       {req && v.approveRefusal && <p className="text-muted-foreground">{v.approveRefusal.message}</p>}
+      {approvers && (
+        <p role={approvers.tone === "warning" ? "alert" : "status"} className={`min-w-0 break-words rounded-md border p-2 ${approvers.tone === "warning" ? "border-warning/40 bg-warning/10" : "border-border bg-muted/40"}`}>
+          {approvers.tone === "info" && <Badge variant="outline" className="mr-2">Fallback</Badge>}
+          {approvers.text}
+        </p>
+      )}
       {req && v.can.cancelRequest && (req.stale || req.expired) && (
         <div>
           <Button variant="outline" className="min-h-[44px]" disabled={resending} onClick={onResend}>
@@ -93,6 +101,27 @@ function StateLines({ v, onResend, resending }: Readonly<{ v: HrPayrollMonthView
         </p>
       )}
     </div>
+  );
+}
+
+function ViewerRow({ row }: Readonly<{ row: NonNullable<HrPayrollMonthView["viewerRow"]> }>) {
+  return (
+    <SectionCard title="Your row" description="You are in this month's payroll too. This is what would be locked for you.">
+      <div data-viewer="true" className="grid min-w-0 gap-1.5 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm">
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 break-words font-medium">{row.user.name}</span>
+          <Badge>You</Badge>
+          {row.employeeCode && <span className="text-xs text-muted-foreground">{row.employeeCode}</span>}
+          <Badge variant="outline">{personStatusLabel(row.status, row)}</Badge>
+        </p>
+        <p className="text-muted-foreground">{[personDayLine(row), `Paid days ${row.paidDays}`, `Loss of pay days ${row.lopDays}`].filter(Boolean).join(". ")}.</p>
+        {row.changedSinceLastLock === true && (
+          <p role="status" className="min-w-0 break-words font-medium text-warning-ink">
+            {HR_PAYROLL_YOUR_FIGURES_CHANGED}
+          </p>
+        )}
+      </div>
+    </SectionCard>
   );
 }
 
@@ -213,6 +242,7 @@ export function HrPayrollMonthPage({ month }: Readonly<{ month: string }>) {
         <>
           <StateLines v={v} onResend={() => resend.mutate()} resending={resend.isPending} />
           <Tiles v={v} />
+          {v.viewerRow && <ViewerRow row={v.viewerRow} />}
           <HrPayrollPeopleCheck check={v.peopleCheck} />
           {can?.export && (
             <SectionCard title="Figures" description="One row per person. The files carry everyone.">

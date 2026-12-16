@@ -4119,7 +4119,7 @@ Every response is `Cache-Control: no-store`, and no body or error ever quotes a 
 |---|---|---|
 | `GET /status` | signed in | Booleans the web uses to show People (entitled, enabled, has requests) |
 | `GET /settings` | `hr:view` | The HR settings; still readable after a downgrade |
-| `PUT /settings` | `hr:config` | Save settings; refuses a switch-on the plan lacks |
+| `PUT /settings` | `hr:config` | Save settings; refuses a switch-on the plan lacks. Includes `accessLogRetentionYears` (1 to 50, default 7): how long data access log rows are kept |
 
 ### Approvals (the maker-checker inbox)
 
@@ -4167,14 +4167,14 @@ Sensitive document kinds also need `hr:documents:sensitive`. Not-found: `HR_DOCU
 | `GET /policies/scope-options` | `hr:config` | Sites for a policy's scope |
 | `POST /policies/:policyId/versions` | `hr:config` | Publish a version (multipart) |
 | `GET /policies/:policyId/people` | `hr:view` | Who has accepted and who is pending |
-| `GET /policies/:policyId/versions/:versionId/download` | signed in | Download a version |
-| `POST /policies/:policyId/acknowledge` | signed in | Accept the current version, as yourself |
+| `GET /policies/:policyId/versions/:versionId/download` | signed in | Download a version (records that it was opened by you) |
+| `POST /policies/:policyId/acknowledge` | signed in | Accept the current version, as yourself. 409 `POLICY_NOT_OPENED` until you have downloaded that version |
 | `GET /privacy-notice` | `hr:view` or own scope | The notice |
 | `POST /privacy-notice/versions` | `hr:config` | Publish a version |
 | `GET /profile/me/policies` | signed in | Your policies and notice |
 | `GET /people/:userId/policies` | `hr:view` | A person's statuses |
 
-Not-found: `HR_POLICY_NOT_FOUND`.
+Not-found: `HR_POLICY_NOT_FOUND`. Each item from `GET /profile/me/policies` carries `opened` (always true for the privacy notice).
 
 ### Checklists and onboarding
 
@@ -4207,6 +4207,8 @@ Not-found: `HR_CHECKLIST_TEMPLATE_NOT_FOUND`, `HR_CHECKLIST_RUN_NOT_FOUND`, `HR_
 
 The earlier list, confirm and legacy extend routes stay at `/api/attendance/probation`.
 
+`POST /api/attendance/probation/:userId/confirm` takes `{ note?, overrideReason? }`. If the probation was extended and its final review is not submitted, a plain confirm is `409 PROBATION_FINAL_REVIEW_REQUIRED`. `overrideReason` (3 to 500 characters) confirms anyway. It needs `hr:approve` (else `403 PROBATION_OVERRIDE_FORBIDDEN`) and is recorded in the audit row.
+
 ### Exits
 
 | Route | Permission | Purpose |
@@ -4230,8 +4232,11 @@ Not-found: `HR_EXIT_NOT_FOUND`. Writes on an erased person are `409 HR_PERSON_ER
 | `POST /retention/cases/:caseId/hold`, `/release` | `hr:config` | Legal hold on or off |
 | `POST /retention/cases/:caseId/erase-requests` | `hr:config` | Request an erase of a former employee (two-person) |
 | `POST /retention/cases/:caseId/erase-now` | `hr:config` + `hr:approve` | Erase a candidate (confirm with `ERASE`) |
-| `GET /exports/me` | signed in | Download my data (JSON and PDF; rate limited per replica) |
+| `GET /retention/needs-exit-date` | `hr:config` | Former employees with no exit date: `{ items, total }` (first 500 by name; each item has `userId`, `name`, `employeeCode`, `status`, `joinDate`) |
+| `POST /retention/people/:userId/exit-date` | `hr:manage` | Set the last working day `{ lastWorkingDate: "YYYY-MM-DD" }`: not in the future, not before the join date |
+| `GET /exports/me` | signed in | Download my data (JSON and PDF; rate limited across replicas) |
 | `GET /exports/people/:userId` | `hr:view` + `hr:manage` | HR's fuller edition, made on the person's request |
+| `GET /exports/candidates/:preJoinerId?format=json or pdf` | `hr:view` + `hr:manage` | A candidate's data for HR to hand over by hand (nothing is sent to them). Shares the person export's limit of 5 an hour. A candidate who has joined is `409 HR_EXPORT_USE_PERSON` |
 
 Not-found: `HR_RETENTION_CASE_NOT_FOUND`.
 
@@ -4269,6 +4274,14 @@ Errors: `HR_PAYROLL_MONTH_NOT_FOUND`, `HR_PAYROLL_VERSION_NOT_FOUND`, `HR_PAYROL
 | `HR_SELF_MAKER` | 403 | You cannot decide your own request |
 | `HR_NO_CHECKER` | 409 | No second person can check this request |
 | `HR_KEYS_MISSING` | 503 | `HR_DATA_KEYS` is not set |
+| `HR_RATE_LIMIT_UNAVAILABLE` | 503 | The shared allowance could not be checked; a download, reveal or export is refused (uploads and writes go through) |
+| `HR_NO_ELIGIBLE_CHECKER` | 409 | Everyone who could check is barred, for example by a change to their own figures |
+| `HR_PAYROLL_LOCK_OWN_CHANGE` | 403 | Your own payroll figures changed since the last lock, so someone else must approve the re-lock |
+| `HR_PAYROLL_OWN_CHANGE` | 403 | Your own payroll figures changed since the lock, so you cannot approve its re-open |
+| `PROBATION_FINAL_REVIEW_REQUIRED` | 409 | An extended probation needs its final review before confirming |
+| `PROBATION_OVERRIDE_FORBIDDEN` | 403 | A confirm override needs `hr:approve` |
+| `POLICY_NOT_OPENED` | 409 | Open the policy before accepting it |
+| `SETTINGS_BUSY` | 409 | Someone else is saving the attendance settings; try again |
 | `HR_*_NOT_FOUND` | 404 | The record does not exist **or** the caller may not see it |
 
 **403 or 404.** A caller without the route's permission gets the gate's 403 before any id is read, so it reveals nothing about whether a row exists. A caller with the permission who may not see that row gets the resource's 404.

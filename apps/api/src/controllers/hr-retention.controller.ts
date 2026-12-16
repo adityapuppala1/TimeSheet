@@ -9,10 +9,14 @@
  *   POST   /cases/:caseId/erase-requests         hr:config, write limiter       requestHrRetentionErase { previewHash, reason } (USER cases)
  *   POST   /cases/:caseId/erase-now              hr:config, write limiter       eraseHrPreJoinerNow { previewHash, confirm: "ERASE" }
  *                                                                               (PRE_JOINER cases; the service also needs hr:approve)
+ *   GET    /needs-exit-date                      hr:config                      listHrRetentionNeedsExitDate (gap fix C2)
+ *   POST   /people/:userId/exit-date             hr:manage, write limiter       setHrFormerEmployeeExitDate { lastWorkingDate }
+ *                                                                               (gap fix C2; audited, never about yourself)
  *
  * THE RULES (the 3a-5 HR route rules, the pieces reused from hr-documents.controller.ts):
  *   - Every route is hr:config FIRST (requireHrAccess, a permission key, never a role name): an ADMIN, HR without
- *     hr:config, a manager or an employee gets 403 and no service runs. The services judge the rest (core on, 403
+ *     hr:config, a manager or an employee gets 403 and no service runs. The one exception is the C2 exit-day write, hr:manage
+ *     (an HR records action; the service checks it again). The services judge the rest (core on, 403
  *     HRMS_MODULE_OFF; hr:approve for the erase-now; the case's kind and visibility; blockers and the preview hash).
  *   - The actor is always req.user with req.ip; nothing in a body names an actor (an unknown key is the fixed 422).
  *   - A :caseId that is not 1-191 characters is the SAME 404 as an unknown id, before any gate (no oracle).
@@ -27,7 +31,8 @@
  */
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { hrPreJoinerEraseSchema, hrRetentionEraseRequestSchema, hrRetentionHoldSchema, hrStrictObject, permissions } from "@timesheet/shared";
+import { hrPreJoinerEraseSchema, hrRetentionEraseRequestSchema, hrRetentionExitDateSchema, hrRetentionHoldSchema, hrStrictObject, permissions } from "@timesheet/shared";
+import { AppError } from "../middleware/error.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
 import { hrWriteRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
@@ -36,6 +41,7 @@ import { requestHrRetentionErase } from "../services/hr-retention/retention-eras
 import { holdHrRetentionCase, listHrRetentionQueue, releaseHrRetentionCase } from "../services/hr-retention/retention-cases.js";
 import { previewHrRetentionCase } from "../services/hr-retention/retention-preview.js";
 import { eraseHrPreJoinerNow } from "../services/hr-retention/pre-joiner-erase.js";
+import { listHrRetentionNeedsExitDate, setHrFormerEmployeeExitDate } from "../services/hr-retention/retention-exit-date.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, isHrRouteId } from "./hr-documents.controller.js";
 
 const ROUTE_TAG = "hr-retention";
@@ -55,6 +61,9 @@ export const hrRetentionRouter = Router();
 hrRetentionRouter.use(hrNoStore, hrSignedIn);
 hrRetentionRouter.param("caseId", (_req, _res, next, id: unknown) => {
   next(isHrRouteId(id) ? undefined : hrRetentionCaseNotFound());
+});
+hrRetentionRouter.param("userId", (_req, _res, next, id: unknown) => {
+  next(isHrRouteId(id) ? undefined : new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" }));
 });
 
 hrRetentionRouter.get("/cases", configures, async (req, res) => {
@@ -85,6 +94,16 @@ hrRetentionRouter.post("/cases/:caseId/erase-requests", configures, writeLimiter
 hrRetentionRouter.post("/cases/:caseId/erase-now", configures, writeLimiter, async (req, res) => {
   const body = hrPreJoinerEraseSchema.parse(bodyOf(req));
   res.json(await eraseHrPreJoinerNow(hrActorOf(req), caseIdOf(req), body));
+});
+
+hrRetentionRouter.get("/needs-exit-date", configures, async (req, res) => {
+  noQuery.parse(req.query);
+  res.json(await listHrRetentionNeedsExitDate(hrActorOf(req)));
+});
+
+hrRetentionRouter.post("/people/:userId/exit-date", requireHrAccess(permissions.HR_MANAGE), writeLimiter, async (req, res) => {
+  const body = hrRetentionExitDateSchema.parse(bodyOf(req));
+  res.json(await setHrFormerEmployeeExitDate(hrActorOf(req), String(req.params.userId), body));
 });
 
 hrRetentionRouter.use(hrFormErrors("HR_RETENTION_INVALID"), hrRouteErrors(ROUTE_TAG));

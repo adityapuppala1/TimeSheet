@@ -46,7 +46,8 @@ export interface HrSubjectAuditScope {
 
 const HR_CHANGE_REQUEST_ENTITY = "HrChangeRequest";
 
-/** The self edition: the rows about the person that D5 lets them see. */
+/** The self edition: the rows about the person that D5 lets them see. Gap fix C2's exit day recorded by HR
+ *  (hr.former_employee_exit_date_set) is out through hrOwnSubjectRows, the same rule as on the Audit log page (final review fix). */
 export function hrSelfHistoryWhere(scope: HrSubjectAuditScope): Prisma.AuditLogWhereInput {
   return {
     AND: [

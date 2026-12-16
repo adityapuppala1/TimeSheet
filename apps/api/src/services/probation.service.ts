@@ -41,7 +41,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import type { HrProbationListExtras } from "@timesheet/shared";
+import { permissions, type HrProbationListExtras } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -54,7 +54,7 @@ import { templates } from "./mail-templates.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
-import { isHrmsModuleOn } from "./hrms-settings.service.js";
+import { getHrmsSettings, isHrmsModuleOn } from "./hrms-settings.service.js";
 import { loadHrDigestRecipients } from "./hr-recipients.js";
 import { auditTx } from "./audit.service.js";
 import { hrSubjectTransaction, lockProfileSubject } from "./hr-profile/profile.service.js";
@@ -70,12 +70,19 @@ import {
 import { hrExitOpen } from "./hr-offboarding/exit-writes.js";
 import { noticeProbationConfirmed, noticeProbationExtended } from "./hr-probation/probation-notices.js";
 import { hrProbationListExtras } from "./hr-probation/review-summary.js";
+import { isFinalReviewMissing, probationFinalReviewRequired, probationOverrideForbidden } from "./hr-probation/final-review-gate.js";
 import { runInBackground } from "../utils/run-in-background.js";
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const dayStart = (k: string) => new Date(`${k}T00:00:00.000Z`);
 
-export const confirmBody = z.object({ note: z.string().trim().max(1000).optional() }).strict();
+export const confirmBody = z
+  .object({
+    note: z.string().trim().max(1000).optional(),
+    /** Gap fix C5: confirm without the extended final review (hr:approve only; recorded on the audit row). */
+    overrideReason: z.string().trim().min(3, "Give a reason of at least 3 characters.").max(500, "Keep the reason under 500 characters.").optional()
+  })
+  .strict();
 export const extendBody = z.object({ endDate: isoDate, reason: z.string().trim().min(3).max(1000) }).strict();
 
 export type ProbationStatus = "CONFIRMED" | "ON_PROBATION" | "DUE" | "OVERDUE" | "UNKNOWN";
@@ -334,15 +341,33 @@ async function assertNoProbationDecisionPending(tx: Prisma.TransactionClient, us
   }
 }
 
+export interface ConfirmProbationOptions {
+  /** Gap fix C5: confirm without the extended final review. Needs hr:approve; recorded on the audit row only when used. */
+  overrideReason?: string | null;
+}
+
+/** Gap fix C5: the settings the final-review rule reads, before the transaction (plain tenant reads). */
+async function finalReviewSettings() {
+  const [{ months }, hrms] = await Promise.all([settingsOf(), getHrmsSettings()]);
+  return { months, checkpoints: hrms.probationReviewCheckpoints };
+}
+
 /**
  * Plan 5 D8. The gate, the actor and the self rule first; then ONE READ COMMITTED transaction: the subject's and
  * the actor's User rows FOR UPDATE in one ascending statement (D13: the actor's row too, because the audit insert
  * share-locks it), the re-read, the already-confirmed and pending-extension refusals, the write and its audit row.
  * The notices go after the commit.
+ *
+ * Gap fix C5 (People (HR) on): after an APPROVED extension, a confirm before the new end needs the extended final review
+ * submitted (hr-probation/final-review-gate.ts, read under the subject's lock), else 409 PROBATION_FINAL_REVIEW_REQUIRED, unless
+ * an hr:approve holder sends `overrideReason` (403 PROBATION_OVERRIDE_FORBIDDEN for anyone else, before any read). A used
+ * override puts the reason on the hr.probation_confirmed row; an unneeded one is dropped.
  */
-export async function confirmProbation(actor: ProbationActor, userId: string, note: string | null, now: Date = new Date()) {
+export async function confirmProbation(actor: ProbationActor, userId: string, note: string | null, now: Date = new Date(), options: ConfirmProbationOptions = {}) {
   await assertProbationOn();
   assertProbationActor(actor);
+  const overrideReason = options.overrideReason?.trim() || null;
+  if (overrideReason !== null && !actor.permissions.includes(permissions.HR_APPROVE)) throw probationOverrideForbidden();
   // Control plane: read before the transaction, never under the lock (D1). With probation asserted on above, it is
   // People (HR) core's switch.
   const strict = await probationNeedsRequest();
@@ -350,6 +375,8 @@ export async function confirmProbation(actor: ProbationActor, userId: string, no
   const found = await loadPerson(userId);
   // Again on the LOADED row's id (Task 6 review): a route id the collation pads or folds can find your own row.
   assertNotSelf(actor, found.id, strict);
+  const reviewRule = strict ? await finalReviewSettings() : null;
+  const today = todayKeyFor(now, null, serverTimezone);
   const p = await hrSubjectTransaction(async (tx) => {
     await lockProfileSubject(tx, found.id, actor.id);
     const locked = await tx.user.findFirst({ where: { id: found.id, ...COUNTED_PEOPLE }, select: PERSON_SELECT });
@@ -360,10 +387,24 @@ export async function confirmProbation(actor: ProbationActor, userId: string, no
     if (strict) await assertNoProbationDecisionPending(tx, locked.id, now);
     // Plan 6 D7, D8: an open exit refuses a confirm whatever the switches (an accepted exit outlives a switch-off, D1).
     if (await hasOpenHrExit(locked.id, tx)) throw hrExitOpen();
+    // Gap fix C5: the extended final review, under the lock (a review submit takes no User lock: one landing meanwhile is
+    // simply not seen, and the confirm is refused; trying again sees it).
+    const facts = factsOf(locked);
+    const overridden =
+      reviewRule !== null &&
+      (await isFinalReviewMissing(tx, {
+        userId: locked.id,
+        joinDate: facts.joinDate,
+        confirmed: false,
+        state: probationState(facts, reviewRule.months, today, 0),
+        checkpoints: reviewRule.checkpoints,
+        today
+      }));
+    if (overridden && overrideReason === null) throw probationFinalReviewRequired();
     // The row is locked FOR UPDATE and was just read unconfirmed, so this conditional update always lands (the old
     // "changed while you were confirming" 409 was unreachable and is gone).
     await tx.user.updateMany({ where: { id: locked.id, probationConfirmedAt: null }, data: { probationConfirmedAt: now } });
-    await auditTx(tx, actor.id, "hr.probation_confirmed", "User", locked.id, { note: note?.trim() || null });
+    await auditTx(tx, actor.id, "hr.probation_confirmed", "User", locked.id, { note: note?.trim() || null, overrideReason: overridden ? overrideReason : null });
     return locked;
   }, probationBusy);
   const dateLabel = todayKeyFor(now, p.timezone, serverTimezone);

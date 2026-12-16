@@ -28,12 +28,12 @@
  *      copies of the buffer the pipeline makes. The rest wait their turn in arrival order (no timer: each
  *      waits only for an upload already running). Admission caps the queue at HR_DOCUMENT_UPLOADS_QUEUED;
  *      the slot's own 503 is only a backstop.
- * The cap wraps the service call at the route, so no reviewed service changes. All of this is per process.
+ * The cap wraps the service call at the route, so no reviewed service changes. All of this is per process: it bounds this
+ * process's memory. The per-minute allowances are NOT per process since gap fix A3 (one shared store across replicas).
  */
-import type { Request, RequestHandler, Response } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { tenantContext } from "../config/tenant-context.js";
+import type { RequestHandler, Response } from "express";
 import { AppError } from "./error.js";
+import { hrRateLimitKey, hrSharedRateLimit } from "./hr-shared-rate-limit.js";
 
 /** Documents one person may open per minute. Enough to review a batch; a script walking every file trips it,
  *  and each download it did make is already in the audit log (hr.document_viewed). */
@@ -58,28 +58,27 @@ export const HR_DOCUMENT_BUSY_CODE = "HR_DOCUMENT_BUSY";
 
 /** Per user per workspace (the tenant resolved for this request), never per IP: an office behind one NAT must
  *  not share one allowance. The IP bucket is only for a request with no user, which the gates make unreachable. */
-function keyFor(bucket: string) {
-  return (req: Request) => {
-    const org = tenantContext.getStore()?.orgId ?? "-";
-    return req.user ? `${bucket}:${org}:${req.user.id}` : `${bucket}:${org}:ip:${ipKeyGenerator(req.ip ?? "unknown", 64)}`;
-  };
-}
+const keyFor = hrRateLimitKey;
 
-export const hrDocumentDownloadRateLimit = rateLimit({
+/* Gap fix A3: each per-minute allowance below counts through the shared store (middleware/hr-shared-rate-limit.ts), so it
+ * holds across API replicas. A file open fails CLOSED when the shared counter cannot be reached (503); an upload, an HR
+ * write and a conversion fail OPEN (through, uncounted, a warning logged). */
+
+export const hrDocumentDownloadRateLimit = hrSharedRateLimit({
+  bucket: "hr-doc-download",
   windowMs: 60_000,
   limit: HR_DOCUMENT_DOWNLOADS_PER_MINUTE,
-  standardHeaders: true,
-  keyGenerator: keyFor("hr-doc-download"),
+  failMode: "closed",
   handler: (_req, _res, next) => {
     next(new AppError(429, "Too many documents opened in a minute. Wait a moment and try again.", { code: "HR_DOCUMENT_RATE_LIMITED" }));
   }
 });
 
-export const hrDocumentUploadRateLimit = rateLimit({
+export const hrDocumentUploadRateLimit = hrSharedRateLimit({
+  bucket: "hr-doc-upload",
   windowMs: 60_000,
   limit: HR_DOCUMENT_UPLOADS_PER_MINUTE,
-  standardHeaders: true,
-  keyGenerator: keyFor("hr-doc-upload"),
+  failMode: "open",
   handler: (_req, _res, next) => {
     next(new AppError(429, "Too many uploads in a minute. Wait a moment and try again.", { code: "HR_DOCUMENT_RATE_LIMITED" }));
   }
@@ -108,11 +107,11 @@ export type HrWriteArea = keyof typeof HR_WRITE_RATE_LIMIT_MESSAGES;
 /** Where hrWriteRateLimit leaves the area's words for the shared handler (per response, never shared between requests). */
 const AREA_LOCAL = "hrWriteRateLimitArea";
 
-export const hrChecklistTaskRateLimit = rateLimit({
+export const hrChecklistTaskRateLimit = hrSharedRateLimit({
+  bucket: "hr-checklist-task",
   windowMs: 60_000,
   limit: HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE,
-  standardHeaders: true,
-  keyGenerator: keyFor("hr-checklist-task"),
+  failMode: "open",
   handler: (_req, res, next) => {
     const area = res.locals[AREA_LOCAL] as HrWriteArea | undefined;
     const message = HR_WRITE_RATE_LIMIT_MESSAGES[area ?? "checklists"] ?? HR_WRITE_RATE_LIMIT_MESSAGES.checklists;
@@ -133,11 +132,11 @@ export function hrWriteRateLimit(area: HrWriteArea): RequestHandler {
  *  creates an account and sends an email. The other pre-joiner writes spend the checklist allowance above. */
 export const HR_PRE_JOINER_CONVERTS_PER_MINUTE = 10;
 
-export const hrPreJoinerConvertRateLimit = rateLimit({
+export const hrPreJoinerConvertRateLimit = hrSharedRateLimit({
+  bucket: "hr-pre-joiner-convert",
   windowMs: 60_000,
   limit: HR_PRE_JOINER_CONVERTS_PER_MINUTE,
-  standardHeaders: true,
-  keyGenerator: keyFor("hr-pre-joiner-convert"),
+  failMode: "open",
   handler: (_req, _res, next) => {
     next(new AppError(429, "Too many conversions in a minute. Wait a moment, then try again.", { code: "HR_PRE_JOINER_RATE_LIMITED" }));
   }
