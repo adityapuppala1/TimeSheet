@@ -110,7 +110,7 @@ test.describe("planning layer", () => {
     await page.goto("/app/my-work");
     await expect(page.getByRole("heading", { name: /my work/i })).toBeVisible();
     // Either buckets or the empty state, never an error boundary.
-    await expect(page.getByText(/nothing assigned to you|overdue|due today|this week|later|blocked/i).first()).toBeVisible({
+    await expect(page.getByText(/no project work assigned to you|overdue|due today|this week|later|blocked/i).first()).toBeVisible({
       timeout: 15_000
     });
   });
