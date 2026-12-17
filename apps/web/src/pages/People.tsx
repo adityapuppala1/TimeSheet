@@ -8,10 +8,11 @@ import { useProbationEnabled } from "../components/attendance/WorkFromHome";
 import { canManageProbation } from "../lib/attendance-analytics";
 import { useAuthStore } from "../store/auth";
 import { HrDirectory } from "../components/people/HrDirectory";
+import { HrPageHeader, HrTabsList } from "../components/people/ui";
 import { HrApprovalsInbox } from "../components/people/HrApprovalsInbox";
 import { HrDocumentExpiring } from "../components/people/HrDocumentExpiring";
 import { HrDocumentStorageMeter } from "../components/people/HrDocumentStorageMeter";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HrDocumentQueue } from "../components/people/HrDocumentQueue";
 import { HrChecklistTemplates } from "../components/people/HrChecklistTemplates";
 import { HrDocumentTypes } from "../components/people/HrDocumentTypes";
@@ -25,7 +26,7 @@ export function PeopleDirectoryPage() {
   const showProbation = probationOn && Boolean(user) && canManageProbation({ role: user?.role ?? "", permissions: user?.permissions ?? [] });
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader
+      <HrPageHeader
         title="People directory"
         icon={Users}
         description="Everyone's HR record. Open a person to see or update their profile."
@@ -58,10 +59,10 @@ export function PeopleDocumentsPage() {
           else next.delete("view");
           setParams(next, { replace: true });
         }} className="grid min-w-0 gap-4">
-        <TabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
+        <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           <TabsTrigger value="waiting" className="min-h-[44px]">Waiting to be checked</TabsTrigger>
           <TabsTrigger value="expiring" className="min-h-[44px]">Expiring</TabsTrigger>
-        </TabsList>
+        </HrTabsList>
         <TabsContent value="waiting" className="mt-0">
           <HrDocumentQueue />
         </TabsContent>

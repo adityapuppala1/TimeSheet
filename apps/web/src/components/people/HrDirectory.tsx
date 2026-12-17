@@ -4,7 +4,7 @@
  */
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import type { HrDirectoryEntry } from "@timesheet/shared";
-import { Search } from "lucide-react";
+import { ChevronRight, Search, SearchX, Users } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
@@ -19,7 +19,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 
 export const HR_DIRECTORY_MIN_SEARCH = 2;
 const STATUS_TEXT: Record<HrDirectoryEntry["status"], string> = { ACTIVE: "Active", INACTIVE: "Deactivated", PENDING_VERIFICATION: "Invited" };
@@ -52,7 +52,7 @@ export function HrDirectory() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end">
+      <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-xs sm:flex-row sm:items-end">
         <div className="grid min-w-0 flex-1 gap-1.5">
           <Label htmlFor={searchId}>Search people</Label>
           <div className="relative">
@@ -91,25 +91,28 @@ export function HrDirectory() {
         </div>
       )}
 
-      {!list.isLoading && !list.isError && items.length === 0 && <EmptyState compact title={searching ? "No people match your search." : "No people yet."} />}
+      {!list.isLoading && !list.isError && items.length === 0 && <HrEmptyState icon={searching ? SearchX : Users} title={searching ? "No people match your search." : "No people yet."} />}
 
       {items.length > 0 && (
         <>
           <ul className={`grid gap-2 md:hidden${stale ? " opacity-50" : ""}`} aria-label="People">
-            {items.map((p) => (
-              <li key={p.id} className="min-w-0">
-                <Link to={personPath(p.id)} className="focus-ring flex min-h-[44px] min-w-0 items-center gap-3 rounded-lg border border-border bg-card p-3">
+            {items.map((p, i) => (
+              <li key={p.id} {...revealProps(i, "min-w-0")}>
+                <HrSpotlightCard asChild className="focus-ring pressable flex min-h-[44px] min-w-0 items-center gap-3 rounded-xl p-3">
+                <Link to={personPath(p.id)}>
                   <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} className="h-9 w-9" />
                   <span className="grid min-w-0 flex-1 gap-0.5">
                     <span className="truncate text-sm font-semibold">{p.name}</span>
                     <span className="truncate text-xs text-muted-foreground">{[p.employeeCode, p.designation, p.department].filter(Boolean).join(" · ") || p.workEmail}</span>
                   </span>
                   {p.status !== "ACTIVE" && <Badge variant="secondary">{STATUS_TEXT[p.status]}</Badge>}
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 </Link>
+                </HrSpotlightCard>
               </li>
             ))}
           </ul>
-          <div className={`hidden min-w-0 overflow-x-auto rounded-lg border border-border md:block${stale ? " opacity-50" : ""}`}>
+          <div className={`hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block${stale ? " opacity-50" : ""}`}>
             <Table aria-label="People directory">
               <TableHeader>
                 <TableRow>
@@ -121,18 +124,20 @@ export function HrDirectory() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.map((p) => (
-                  <TableRow key={p.id}>
+                {items.map((p, i) => (
+                  <TableRow key={p.id} {...revealProps(i, "group transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
                     <TableCell>
                       <Link to={personPath(p.id)} className="focus-ring flex min-h-[44px] min-w-0 items-center gap-2 rounded font-medium hover:underline">
-                        <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} />
+                        <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} className="ring-2 ring-transparent transition-shadow group-hover:ring-primary/30" />
                         <span className="truncate">{p.name}</span>
                       </Link>
                     </TableCell>
                     <TableCell>{p.employeeCode ?? "-"}</TableCell>
                     <TableCell>{p.designation ?? "-"}</TableCell>
                     <TableCell>{p.department ?? "-"}</TableCell>
-                    <TableCell>{STATUS_TEXT[p.status]}</TableCell>
+                    <TableCell>
+                      <Badge variant={p.status === "ACTIVE" ? "success" : "secondary"}>{STATUS_TEXT[p.status]}</Badge>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
