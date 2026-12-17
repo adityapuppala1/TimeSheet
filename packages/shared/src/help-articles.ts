@@ -670,7 +670,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "When you need to fill in or correct a person's details, or load or download many people at once.",
     steps: [
       "Open People and press a person's name. The profile dialog has sections for identity, work (job title, department, employee ID, manager, work site), contact (phone, GitHub username) and dates (join date; date of birth for super admins).",
-      "Change what you need and press Save. Inviting someone uses the same dialog.",
+      "Change what you need and press Save. The table and the person's other screens update as soon as the dialog closes. Inviting someone uses the same dialog.",
+      "While People (HR) is on, the birthday is shown read-only here because it is part of the person's HR profile: press Open their HR profile and change it through an HR request.",
       "To download everyone, press Export CSV. The file carries every field above, so you can edit it and upload it again.",
       "To load people, press Import CSV and choose a file. Headers are matched loosely (Designation or Job title, Employee ID, DOB); a column the import does not know is ignored. Every row is checked on its own: one bad date does not block the other rows, and the result lists what was skipped and why."
     ],
@@ -1867,10 +1868,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Press Test on a destination before relying on it. The result is recorded, never enforced: a bucket unreachable from your laptop can be perfectly reachable from the API host.",
       "Configure gives one workspace its schedule, its destination, its retention rules and who is alerted. Retention is Keep-newest-N, Keep-by-age, or Grandfather-Father-Son \u2014 GFS keeps ONE object per slot and tags it, rather than storing four copies.",
       "Dry run the pass shows what the 09:05 hourly scheduler would do right now, including any policy that has drifted above its tier.",
-      "Back up now runs one immediately. Test restore (Enterprise) downloads a backup, checks its SHA-256 against what was written, imports it into a scratch database, counts the tables and drops it."
+      "Back up now runs one immediately. Test restore (Enterprise) downloads a backup, checks its SHA-256 against what was written, imports it into a scratch database, counts the tables and drops it.",
+      "Each backup also writes the workspace's files beside the dump, as <dump>.files.tar.gz: attachments, HR documents (still encrypted; the HR keys are never in it), profile pictures and the logo. Face images are never included. If the archive fails or is larger than BACKUP_FILES_MAX_MB, the run still succeeds with the database, its badge in Recent runs says “files failed” or “files too large”, and the failure alert reports it as PARTIAL. Test restore also unpacks the archive into a scratch folder and checks every file against its manifest.",
+      "The Disk space card on the Backups page shows free space for the temp folder and each storage folder, one meter per disk: amber under 15% free and red under 5%. Building a files archive needs about its own size free in the temp folder."
     ],
-    notes: "Nothing is ever deleted before a newer backup has succeeded, and the newest backup is never pruned however old it is. Alerts go through the PLATFORM relay rather than the workspace's own mail \u2014 the workspace's SMTP may be the thing that is broken. mysqldump and mysql must exist on the API host; the Backups page probes for them and says so.",
-    keywords: ["scheduled backups", "s3", "azure", "google drive", "onedrive", "sftp", "retention", "gfs", "grandfather father son", "cadence", "daily", "weekly", "alerts", "slack", "test restore", "pitr", "destination"]
+    notes: "Nothing is ever deleted before a newer backup has succeeded, and the newest backup is never pruned however old it is. Set BACKUP_INCLUDE_FILES=false to write the database dump only, as before 8.1.0; restoring files by hand is in docs/DEPLOYMENT.md § Restoring a managed backup by hand. Alerts go through the PLATFORM relay rather than the workspace's own mail \u2014 the workspace's SMTP may be the thing that is broken. mysqldump and mysql must exist on the API host; the Backups page probes for them and says so.",
+    keywords: ["scheduled backups", "s3", "azure", "google drive", "onedrive", "sftp", "retention", "gfs", "grandfather father son", "cadence", "daily", "weekly", "alerts", "slack", "test restore", "pitr", "destination", "files archive", "tar.gz", "hr documents", "attachments", "disk space", "free space", "too_large"]
   },
   {
     id: "platform-admin-maintenance",
