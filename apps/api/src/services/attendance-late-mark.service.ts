@@ -360,13 +360,10 @@ async function loadLateDates(people: readonly LatePerson[], from: string, to: st
 const isUnique = (error: unknown) => (error as { code?: string } | null)?.code === "P2002";
 
 async function claimSlot(userId: string, insightId: string, period: string): Promise<boolean> {
-  try {
-    await prisma.attendanceInsightDismissal.create({ data: { userId, insightId, period } });
-    return true;
-  } catch (error) {
-    if (isUnique(error)) return false;
-    throw error;
-  }
+  // skipDuplicates, not create + catch P2002: "already claimed" is the normal answer on every tick, and Prisma logs a
+  // thrown unique violation as an error before any catch runs. The unique key still decides the race.
+  const { count } = await prisma.attendanceInsightDismissal.createMany({ data: [{ userId, insightId, period }], skipDuplicates: true });
+  return count === 1;
 }
 
 /* ------------------------------------------------------------------ *

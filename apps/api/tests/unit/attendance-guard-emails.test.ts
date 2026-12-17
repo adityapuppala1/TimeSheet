@@ -12,7 +12,6 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { Prisma } from "@prisma/client";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 type Row = { userId: string; date: string };
@@ -61,10 +60,11 @@ vi.mock("../../src/config/prisma.js", () => ({
         const all = [...h.dismissals, ...[...h.claims].map((k) => ({ userId: k.split("|")[0], insightId: k.split("|")[1], period: k.split("|")[2] }))];
         return all.filter((d) => users.includes(d.userId) && where.insightId.in.includes(d.insightId));
       }),
-      create: vi.fn(async ({ data }: any) => {
-        const k = `${data.userId}|${data.insightId}|${data.period}`;
-        if (h.claims.has(k)) throw new Prisma.PrismaClientKnownRequestError("dup", { code: "P2002", clientVersion: "test" });
+      createMany: vi.fn(async ({ data }: any) => {
+        const k = `${data[0].userId}|${data[0].insightId}|${data[0].period}`;
+        if (h.claims.has(k)) return { count: 0 };
         h.claims.add(k);
+        return { count: 1 };
       })
     }
   }

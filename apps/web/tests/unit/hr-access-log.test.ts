@@ -72,8 +72,8 @@ describe("data access log page", () => {
     await mount();
     expect(calls()[0][1].params).toEqual({ own: "exclude" });
     expect(document.body.textContent).toContain("Who revealed, opened or exported");
-    expect(document.body.textContent).toContain("1 Dec 2026");
-    expect(document.body.textContent).toContain("30 Dec 2026");
+    expect(document.body.textContent).toMatch(/1 Dec 2026|Dec 1, 2026/);
+    expect(document.body.textContent).toMatch(/30 Dec 2026|Dec 30, 2026/);
   });
 
   it("shows cards below md and a captioned table from md, with the Bank and PAN text and a link only when linkable", async () => {

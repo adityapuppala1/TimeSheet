@@ -18,7 +18,6 @@
  * Team Activity scope (peopleWhere), so a manager sees direct reports and nobody else.
  */
 import { withTeamFilters, type TeamFilters } from "./attendance-team-filters.service.js";
-import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { zonedParts } from "../utils/recipient-time.js";
@@ -476,13 +475,10 @@ export const DIGEST_FROM_HOUR = 9;
 
 /** Insert a (person, claim id, period) row; false when it already exists. The unique key IS the lock. */
 async function claimSlot(userId: string, insightId: string, period: string): Promise<boolean> {
-  try {
-    await prisma.attendanceInsightDismissal.create({ data: { userId, insightId, period } });
-    return true;
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false;
-    throw error;
-  }
+  // skipDuplicates, not create + catch P2002: "already claimed" is the normal answer on every tick, and Prisma logs a
+  // thrown unique violation as an error before any catch runs. The unique key still decides the race.
+  const { count } = await prisma.attendanceInsightDismissal.createMany({ data: [{ userId, insightId, period }], skipDuplicates: true });
+  return count === 1;
 }
 
 /** Claim the (manager, ISO week) slot. False when it was already claimed: at most one digest per week. */

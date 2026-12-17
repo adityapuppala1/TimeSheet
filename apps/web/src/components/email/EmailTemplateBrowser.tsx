@@ -370,7 +370,7 @@ function TemplateCard({
     <button
       type="button"
       onClick={onOpen}
-      className="group grid content-start gap-2.5 rounded-lg border border-border bg-card p-3.5 text-left shadow-xs transition hover:border-primary/40 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="group grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2.5 rounded-lg border border-border bg-card p-3.5 text-left shadow-xs transition hover:border-primary/40 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <div className="flex items-start gap-2.5">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary" title={categoryLabel(id)}>
