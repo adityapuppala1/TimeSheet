@@ -46,7 +46,13 @@ describe("grantableRoles", () => {
 
   it("is every role for a super admin, EMPLOYEE first", () => {
     expect(grantableRoles("SUPER_ADMIN")[0]).toBe("EMPLOYEE");
-    expect(grantableRoles("SUPER_ADMIN")).toEqual(expect.arrayContaining(["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN"]));
+    expect(grantableRoles("SUPER_ADMIN", { hrmsCore: true })).toEqual(expect.arrayContaining(["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN", "HR", "HR_ADMIN"]));
+  });
+
+  it("offers a super admin HR roles only with HRMS core", () => {
+    expect(grantableRoles("SUPER_ADMIN")).not.toContain("HR");
+    expect(grantableRoles("SUPER_ADMIN", { hrmsCore: false })).not.toContain("HR_ADMIN");
+    expect(grantableRoles("ADMIN", { hrmsCore: true })).toEqual(["EMPLOYEE"]);
   });
 });
 

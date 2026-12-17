@@ -24,6 +24,7 @@ import { prisma } from "../config/prisma.js";
 import { openBreachedWhere } from "./workspace-metrics.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
+import { askAiAuditExclusion, hrAuditWhere } from "../utils/hr-audit-visibility.js";
 import type { AiChatToolContext } from "./ai-chat-tools.js";
 import type { ToolAccess } from "./ai-chat-guardrails.js";
 
@@ -132,7 +133,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
       const from = since(args);
       const rows = await prisma.emailLog.groupBy({
         by: ["template", "status"],
-        where: { createdAt: { gte: from } },
+        // HR notices (hr.document_decided, hr.change_* incl. purges) stay out of Ask AI, even as counts (plan 3a D8).
+        where: { createdAt: { gte: from }, NOT: { template: { startsWith: "hr." } } },
         _count: true
       });
       if (rows.length === 0) return "No email sent in that window.";
@@ -151,7 +153,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
         .slice(0, 25);
       // The failure REASONS, deduplicated — the actual question behind "what is bouncing".
       const failures = await prisma.emailLog.findMany({
-        where: { createdAt: { gte: from }, status: "FAILED", errorMessage: { not: null } },
+        // The same rule as the groupBy above: an HR notice's failure (its SMTP text can name the recipient) stays out of Ask AI.
+        where: { createdAt: { gte: from }, status: "FAILED", errorMessage: { not: null }, NOT: { template: { startsWith: "hr." } } },
         select: { errorMessage: true },
         take: 60
       });
@@ -251,13 +254,18 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
     args: '{ "days"?: number, "action"?: string, "entity"?: string }',
     group: "Operations",
     access: { permission: permissions.AUDIT_VIEW },
-    run: async (args) => {
+    run: async (args, ctx) => {
       const from = since(args, 7);
       const rows = await prisma.auditLog.findMany({
         where: {
           createdAt: { gte: from },
           ...(typeof args.action === "string" && args.action ? { action: { contains: args.action } } : {}),
-          ...(typeof args.entity === "string" && args.entity ? { entity: { contains: args.entity } } : {})
+          ...(typeof args.entity === "string" && args.entity ? { entity: { contains: args.entity } } : {}),
+          // HRMS S4, the same rule as the Audit log page: `hr.*` rows only with `hr:view`. Through AND,
+          // so the model asking for `action: "hr."` narrows inside the clause rather than replacing it.
+          // Plus plan 3a D8 and 3b D18, stricter than the page: no HR document, policy or privacy notice row
+          // (acceptances carry the person's IP) reaches the chat, whoever asks.
+          AND: [hrAuditWhere(ctx.req.user.permissions, ctx.req.user.id), askAiAuditExclusion()]
         },
         select: { action: true, entity: true, createdAt: true, actorLabel: true, actor: { select: { name: true } } },
         orderBy: { createdAt: "desc" },

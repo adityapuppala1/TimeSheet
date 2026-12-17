@@ -21,6 +21,8 @@ import {
   XAxis,
   YAxis
 } from "recharts";
+import { HrTeamExitsCard } from "../components/people/HrTeamExitsCard";
+import { HrProbationReviewsCard } from "../components/people/HrProbationReviewsCard";
 import { OrgChartTree } from "../components/OrgChartTree";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { Badge } from "../components/ui/badge";
@@ -264,6 +266,9 @@ export function Team() {
             : "Reporting lines, built from each person's assigned manager."
         }
       />
+
+      <HrTeamExitsCard />
+      <HrProbationReviewsCard />
 
       {/* Top stats — approver only: every figure here is about approving other people's work. */}
       {canApprove && (

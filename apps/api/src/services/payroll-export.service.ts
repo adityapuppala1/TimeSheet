@@ -21,8 +21,9 @@
  *   present       punched on a working day (0.5 on a half day of leave)
  *   absent        a working day that is OVER with no punch and no leave (0.5 on a half day of leave),
  *                 "absent (unapproved)": NOT unpaid unless payrollAbsentIsUnpaid is on
- *   notApplicable before the person's joining date (User.joinDate). There is no last-working-day
- *                 field, so a leaver is not cut off here (and deactivated people are not listed)
+ *   notApplicable before the person's joining date (User.joinDate); with `leavers` (HRMS plan 7 D8, the
+ *                 payroll module on) also every day AFTER the last working day of a person who has LEFT
+ *                 (INACTIVE with User.lastWorkingDate). See WHO IS IN THE MONTH below.
  *   notYetDue     a working day that is not over yet in the person's own timezone
  *   untracked     a working day with no punch while attendance is off (a leave-only workspace)
  *
@@ -43,9 +44,25 @@
  * be treated as final; the flag says so rather than silently returning numbers that may differ from
  * an earlier export.
  *
+ * WHO IS IN THE MONTH (HRMS plan 7 D8). Two modes, chosen by the caller (hr-payroll/payroll-options.ts):
+ *   - without `leavers` (the payroll module off, and every caller before HRMS): the counted people (active,
+ *     not deleted, not an AI agent) whose joining date is not after the month. Deactivated people are not
+ *     listed, and a last working day cuts nothing. This is today's behaviour, byte for byte.
+ *   - with `leavers` (the payroll module on): also the people who LEFT in or after the month (INACTIVE, not
+ *     deleted, human, User.lastWorkingDate on or after the month's first day), and for them only the days
+ *     after the last working day are not applicable. An ACTIVE person's lastWorkingDate never cuts a day
+ *     (spec C11: stale values exist), and a deactivated person with no last working day stays out; the
+ *     report counts those (`inactiveWithoutLastDay`, people last changed since the month began) so the
+ *     month page can say so. `rules.leavers` / `rules.hrColumns` record how the month was built.
+ * With `hrColumns` (D9) each row carries `hr`: the person's status in the month (NEW joined in it, LEAVER
+ * their last working day is in it, else ACTIVE), their last working day (when on or after the month's
+ * first day) and their approved work-from-home days on working days of the month. Never on the public API.
+ *
  * Never a reason, a note, a location, a birth date or face data: payroll needs counts. Employee code,
  * name, email, department, designation and joining date are the only personal columns.
  */
+import type { Prisma } from "@prisma/client";
+import type { HrPayrollPersonStatus } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
@@ -63,6 +80,7 @@ import { expectedMinutesOn } from "./attendance-work-window.js";
 import { workDayOf, workHoursRulesOf, workTotals } from "./attendance-work-hours.js";
 import { lateMarkMonthSummary, type LateMarkMonthSummary } from "./attendance-late-mark.service.js";
 import { withTeamFilters, type TeamFilters } from "./attendance-team-filters.service.js";
+import { dayKeysOf } from "./wfh-calc.js";
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -152,6 +170,17 @@ export interface PayrollRow {
   payableDays: number;
   pending: PendingCounts;
   pendingTotal: number;
+  /** HRMS plan 7 D8, D9: the HR columns, present only when the month was built with `hrColumns` (the payroll module on).
+   *  Never on the public API (publicPayrollReport strips it from a locked snapshot's rows). */
+  hr?: PayrollRowHr;
+}
+
+/** Plan 7 D9: the HR columns of one row: the person's status in the month, their last working day and WFH days. */
+export interface PayrollRowHr {
+  status: HrPayrollPersonStatus;
+  /** YYYY-MM-DD, or null when no last working day is set. */
+  lastWorkingDate: string | null;
+  wfhDays: number;
 }
 
 export interface PayrollTotals {
@@ -198,7 +227,19 @@ export interface PayrollReport {
   /* ---- 7.x payroll-ready (Round 5) ---- */
   generatedAt: string;
   /** What shaped the numbers, so a reader of a stored snapshot knows the rules it was built under. */
-  rules: { absentIsUnpaid: boolean; workHours: boolean; lateMarks: boolean; lateness: boolean; attendance: boolean };
+  rules: {
+    absentIsUnpaid: boolean;
+    workHours: boolean;
+    lateMarks: boolean;
+    lateness: boolean;
+    attendance: boolean;
+    /** HRMS plan 7 D8: present (both keys) only when the month was built with `leavers` or `hrColumns`. */
+    leavers?: boolean;
+    hrColumns?: boolean;
+  };
+  /** HRMS plan 7 D8: with `leavers` only. Deactivated people with no last working day (not in the month), counted
+   *  among those last changed since the month began. */
+  inactiveWithoutLastDay?: number;
   pending: PendingCounts & { total: number; items: PendingItem[] };
   totals: PayrollTotals;
 }
@@ -245,6 +286,12 @@ export const REGISTER_LEGEND: ReadonlyArray<[string, string]> = [
   ["NY", "Not yet due: the day is not over in the person's own timezone"],
   ["NT", "Not tracked: attendance is off, so no punch was expected"]
 ];
+
+/** D8: with leavers, "NA" also covers the days after a leaver's last working day. Without, the legend as before. Pure. */
+export function registerLegendFor(rules: Pick<PayrollReport["rules"], "leavers">): ReadonlyArray<[string, string]> {
+  if (!rules.leavers) return REGISTER_LEGEND;
+  return REGISTER_LEGEND.map(([code, meaning]): [string, string] => (code === "NA" ? [code, "Not applicable: before the joining date, or after the last working day of someone who has left"] : [code, meaning]));
+}
 
 export interface DayClass {
   code: string;
@@ -348,6 +395,10 @@ export interface PayrollOptions {
   employee?: string;
   /** Department / manager / location, ANDed onto everyone counted (attendance-team-filters.service.ts). */
   filters?: TeamFilters | null;
+  /** HRMS plan 7 D8: list the people who left in the month (true exactly when the payroll module is on). */
+  leavers?: boolean;
+  /** HRMS plan 7 D9: add each row's `hr` columns (true exactly when the payroll module is on, never on the public API). */
+  hrColumns?: boolean;
 }
 
 export async function buildPayrollReport(month: string, opts: PayrollOptions = {}): Promise<PayrollReport> {
@@ -365,18 +416,90 @@ const PERSON_SELECT = {
   weeklyCapacityHours: true,
   department: true,
   designation: true,
-  joinDate: true
+  joinDate: true,
+  // HRMS plan 7 D8: who has left (status) and their last working day. Read by the leavers mode and the HR columns only.
+  status: true,
+  lastWorkingDate: true
 } as const;
 
 const LINK_APPROVALS = "/app/attendance/team";
 
-/** Counted people (filters ANDed on), minus anyone whose joining date is after the month. */
-async function loadPeople(to: string, opts: PayrollOptions) {
+const dayStart = (key: string) => new Date(`${key}T00:00:00Z`);
+
+/** D8: a human who has left (deactivated, not deleted) with a last working day on or after `from`. */
+const leftSince = (from: string) => ({ status: "INACTIVE" as const, deletedAt: null, isAgent: false, lastWorkingDate: { gte: dayStart(from) } });
+
+/** The one-person filter of the public API: an email or an employee code. */
+function employeeMatch(opts: PayrollOptions): { OR: Array<{ email: string } | { employeeCode: string }> } | null {
   const employee = opts.employee?.trim().slice(0, 191);
-  const base = { ...COUNTED_PEOPLE, ...(employee ? { OR: [{ email: employee.toLowerCase() }, { employeeCode: employee }] } : {}) };
-  const people = await prisma.user.findMany({ where: withTeamFilters(base, opts.filters), select: PERSON_SELECT, orderBy: { name: "asc" }, take: 10_000 });
+  return employee ? { OR: [{ email: employee.toLowerCase() }, { employeeCode: employee }] } : null;
+}
+
+/** Who the month is about, before the join-date cut: the counted people, plus (D8) the people who left. */
+function peopleWhere(from: string, opts: PayrollOptions): Prisma.UserWhereInput {
+  const match = employeeMatch(opts);
+  // Without leavers: the where clause exactly as before HRMS.
+  if (!opts.leavers) return { ...COUNTED_PEOPLE, ...(match ?? {}) };
+  const who: Prisma.UserWhereInput = { OR: [{ ...COUNTED_PEOPLE }, leftSince(from)] };
+  return match ? { AND: [who, match] } : who;
+}
+
+/** Counted people (filters ANDed on), and with `leavers` the people who left (D8), minus anyone whose joining date is
+ *  after the month. */
+async function loadPeople(from: string, to: string, opts: PayrollOptions) {
+  const people = await prisma.user.findMany({ where: withTeamFilters(peopleWhere(from, opts), opts.filters), select: PERSON_SELECT, orderBy: { name: "asc" }, take: 10_000 });
   // Not employed yet: not in this month's payroll.
   return people.filter((p) => !p.joinDate || toKey(p.joinDate) <= to);
+}
+
+/**
+ * D8: deactivated humans with no last working day, not employed after the month, and last changed since the month began
+ * (there is no deactivation date, so this bounds the count to people who may have worked in it). Not in the month; the
+ * month page counts them. The same team filters and one-person filter as the month.
+ */
+async function countInactiveWithoutLastDay(from: string, to: string, opts: PayrollOptions): Promise<number> {
+  const match = employeeMatch(opts);
+  const base: Prisma.UserWhereInput = {
+    status: "INACTIVE",
+    deletedAt: null,
+    isAgent: false,
+    lastWorkingDate: null,
+    updatedAt: { gte: dayStart(from) },
+    OR: [{ joinDate: null }, { joinDate: { lte: dayStart(to) } }]
+  };
+  return prisma.user.count({ where: withTeamFilters(match ? { AND: [base, match] } : base, opts.filters) });
+}
+
+/** D9: approved work-from-home days per person inside [from, to] (the request's own working-day list). */
+async function loadWfhDays(ids: readonly string[], from: string, to: string): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  if (ids.length === 0) return out;
+  const rows = await prisma.workFromHomeRequest.findMany({
+    where: { userId: { in: [...ids] }, status: "APPROVED", startDate: { lte: dayStart(to) }, endDate: { gte: dayStart(from) } },
+    // The days only: never the reason or the decision note.
+    select: { userId: true, dayKeys: true },
+    take: 50_000
+  });
+  for (const r of rows) {
+    const set = out.get(r.userId) ?? new Set<string>();
+    for (const d of dayKeysOf(r.dayKeys)) if (d >= from && d <= to) set.add(d);
+    out.set(r.userId, set);
+  }
+  return out;
+}
+
+/** A stored day: a Date from the database, a "YYYY-MM-DD" from a snapshot row, or not set. */
+type DayValue = Date | string | null;
+
+/** D8, D9: a person's status in the month and the last working day shown (a stale one before the month is not). Pure. */
+export function personStatusOf(p: { joinDate: DayValue; lastWorkingDate: DayValue }, from: string, to: string): { status: HrPayrollPersonStatus; lastWorkingDate: string | null } {
+  const key = (v: DayValue) => (v instanceof Date ? toKey(v) : v);
+  const join = key(p.joinDate);
+  const last = key(p.lastWorkingDate);
+  const lastShown = last && last >= from ? last : null;
+  if (lastShown && lastShown <= to) return { status: "LEAVER", lastWorkingDate: lastShown };
+  if (join && join >= from && join <= to) return { status: "NEW", lastWorkingDate: lastShown };
+  return { status: "ACTIVE", lastWorkingDate: lastShown };
 }
 
 type MonthPerson = Awaited<ReturnType<typeof loadPeople>>[number];
@@ -427,6 +550,8 @@ interface MonthContext {
   days: readonly string[];
   now: Date;
   attendanceOn: boolean;
+  /** D8: the days after a leaver's last working day are not applicable. */
+  leavers: boolean;
   workingDays: number[];
   holidayOf: Awaited<ReturnType<typeof loadHolidays>>;
   recordBy: ReadonlyMap<string, MonthRecord>;
@@ -445,12 +570,15 @@ interface PersonDay {
   status: ReturnType<typeof resolveDayStatus>;
   window: ReturnType<MonthContext["windowOf"]>;
   c: DayClass;
-  beforeJoin: boolean;
+  /** Before the joining date, or (D8, leavers only) after a leaver's last working day: not applicable. */
+  notEmployed: boolean;
 }
 
 /** Each calendar day of the month for one person: its status (shift-aware) and its bucket. */
 function personDays(p: MonthPerson, ctx: MonthContext): PersonDay[] {
   const joinKey = p.joinDate ? toKey(p.joinDate) : null;
+  // D8: only a person who has LEFT (INACTIVE) is cut after their last working day; an ACTIVE one never is (C11).
+  const lastKey = ctx.leavers && p.status === "INACTIVE" && p.lastWorkingDate ? toKey(p.lastWorkingDate) : null;
   return ctx.days.map((d) => {
     const key = `${p.id}|${d}`;
     const record = ctx.recordBy.get(key);
@@ -467,9 +595,9 @@ function personDays(p: MonthPerson, ctx: MonthContext): PersonDay[] {
       fallbackZone: serverTimezone,
       shift: window.source === "SHIFT" ? window : null
     });
-    const beforeJoin = Boolean(joinKey && d < joinKey);
-    const c = classifyDay({ status: status.status, beforeJoin, leave, punched: Boolean(record), autoClosed: Boolean(record?.autoClosedAt), attendanceOn: ctx.attendanceOn });
-    return { d, key, record, status, window, c, beforeJoin };
+    const notEmployed = Boolean(joinKey && d < joinKey) || Boolean(lastKey && d > lastKey);
+    const c = classifyDay({ status: status.status, beforeJoin: notEmployed, leave, punched: Boolean(record), autoClosed: Boolean(record?.autoClosedAt), attendanceOn: ctx.attendanceOn });
+    return { d, key, record, status, window, c, notEmployed };
   });
 }
 
@@ -491,7 +619,7 @@ function workInputOf(x: PersonDay, p: MonthPerson) {
 
 /** The day buckets and day flags of one person's month. */
 function dayFacts(list: readonly PersonDay[], p: MonthPerson, ctx: MonthContext) {
-  const employed = list.filter((x) => !x.beforeJoin);
+  const employed = list.filter((x) => !x.notEmployed);
   const unexplained = (x: PersonDay) =>
     isUnexplainedDay(x.status.status, { punched: Boolean(x.record), reason: ctx.reasonDays.has(x.key), correction: ctx.correctionDays.has(x.key), pendingLeave: ctx.pendingLeaveDays.has(x.key) });
   const rules = ctx.rules;
@@ -535,8 +663,11 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
   const attendanceOn = Boolean(settings.attendanceEnabled);
   const absentIsUnpaid = Boolean(settings.payrollAbsentIsUnpaid);
 
-  const people = await loadPeople(to, opts);
+  const leavers = opts.leavers === true;
+  const hrColumns = opts.hrColumns === true;
+  const people = await loadPeople(from, to, opts);
   const f = await loadMonthFacts(people, from, to, leaveYear, Boolean(settings.leaveEnabled));
+  const wfh = hrColumns ? await loadWfhDays(f.ids, from, to) : null;
   const overtime = await overtimeHoursForPeriod(f.ids, from, to);
   const late = await lateFacts(month, f.ids, settings, now);
 
@@ -552,6 +683,7 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
     days,
     now,
     attendanceOn,
+    leavers,
     workingDays: planning.workingDays,
     holidayOf: f.holidayOf,
     recordBy: new Map(f.records.map((r) => [`${r.userId}|${toKey(r.workDate)}`, r])),
@@ -587,6 +719,7 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
     const pay = payableOf({ calendarDays: facts.calendarDays, notApplicable: facts.notApplicable, unpaidLeave, absent: facts.absent, lateMarkUnpaidDays: extra.lateMarkUnpaidDays }, absentIsUnpaid);
     const pending = pendingBy(p.id);
     const department = p.department?.trim() || null;
+    const hr = wfh ? hrColumnsOf(p, list, wfh.get(p.id), from, to) : null;
     registerRows.push({ userId: p.id, employeeCode: p.employeeCode ?? null, name: p.name, department, codes: list.map((x) => x.c.code) });
     return {
       userId: p.id,
@@ -622,7 +755,8 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
       ...extra,
       ...pay,
       pending,
-      pendingTotal: pending.leave + pending.corrections + pending.lateMarks + pending.openPunches
+      pendingTotal: pending.leave + pending.corrections + pending.lateMarks + pending.openPunches,
+      ...(hr ? { hr } : {})
     };
   });
 
@@ -638,11 +772,49 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
     ...(sandwichRule ? { sandwichRule: true } : {}),
     rows,
     generatedAt: now.toISOString(),
-    rules: { absentIsUnpaid, workHours: Boolean(ctx.rules), lateMarks: late.marks, lateness: late.lateness, attendance: attendanceOn },
+    rules: {
+      absentIsUnpaid,
+      workHours: Boolean(ctx.rules),
+      lateMarks: late.marks,
+      lateness: late.lateness,
+      attendance: attendanceOn,
+      // D8: how the month was built, only when it was built the HRMS way (module off: the keys as before).
+      ...(leavers || hrColumns ? { leavers, hrColumns } : {})
+    },
     pending: pendingSummary(rows, pendingItems({ pendingLeave: f.pendingLeave, corrections: f.corrections, records: f.records, late: late.byUser, nameOf })),
-    totals: totalsOf(rows)
+    totals: totalsOf(rows),
+    ...(leavers ? { inactiveWithoutLastDay: await countInactiveWithoutLastDay(from, to, opts) } : {})
   };
   return { report, register: { month, days, rows: registerRows } };
+}
+
+/** D9: one row's HR columns. WFH days count only working days of the month the person was employed on and not on a
+ *  full day of leave. */
+function hrColumnsOf(p: MonthPerson, list: readonly PersonDay[], wfhDays: ReadonlySet<string> | undefined, from: string, to: string): PayrollRowHr {
+  const { status, lastWorkingDate } = personStatusOf(p, from, to);
+  const days = wfhDays ? list.filter((x) => wfhDays.has(x.d) && x.c.working && x.c.leave < 1).length : 0;
+  return { status, lastWorkingDate, wfhDays: days };
+}
+
+/** D2: the public API never carries the HR fields. A locked snapshot built the HRMS way still holds `hr` on its rows,
+ *  `rules.leavers` / `rules.hrColumns` and `inactiveWithoutLastDay`, so the public path strips all of them. A report
+ *  with none of them (module off) is returned as it is. Pure. */
+export function publicPayrollReport(report: PayrollReport): PayrollReport {
+  const hasHr = report.rows.some((r) => r.hr !== undefined);
+  const hasRules = "leavers" in report.rules || "hrColumns" in report.rules;
+  if (!hasHr && !hasRules && !("inactiveWithoutLastDay" in report)) return report;
+  const out: Partial<PayrollReport> = { ...report };
+  delete out.inactiveWithoutLastDay;
+  const rules = { ...report.rules };
+  delete rules.leavers;
+  delete rules.hrColumns;
+  out.rules = rules;
+  out.rows = report.rows.map((r) => {
+    const rest: Partial<PayrollRow> = { ...r };
+    delete rest.hr;
+    return rest as PayrollRow;
+  });
+  return out as PayrollReport;
 }
 
 const span = (r: { startDate: Date; endDate: Date; startHalf: LeaveHalf; endHalf: LeaveHalf }) => ({ startDate: toKey(r.startDate), endDate: toKey(r.endDate), startHalf: r.startHalf, endHalf: r.endHalf });
@@ -848,7 +1020,7 @@ export function payrollNotes(report: Pick<PayrollReport, "month" | "rules" | "ge
     `Absent (unapproved) = working days that are over with no punch and no approved leave. ${report.rules.absentIsUnpaid ? "They ARE counted as unpaid (the workspace setting is on)." : "They are NOT counted as unpaid (the workspace setting is off): payroll decides."}`,
     `Loss of pay days = Unpaid leave + Late-mark unpaid days${report.rules.absentIsUnpaid ? " + Absent" : ""}.`,
     "Payable days = Calendar days - Not applicable - Loss of pay days.",
-    "Not applicable = days before the joining date. Not yet due = days not over yet in the person's timezone. Not tracked = attendance is off.",
+    `Not applicable = days before the joining date${report.rules.leavers ? ", and days after the last working day of someone who has left" : ""}. Not yet due = days not over yet in the person's timezone. Not tracked = attendance is off.`,
     "Half days = days with half a day of approved leave. Worked on day off = punched on a weekly off or a holiday.",
     "Auto-closed days: punch-outs closed automatically; their hours are estimates and never count as overtime or short hours.",
     "Pending items = leave requests and corrections still waiting, proposed late marks and punch-ins with no punch-out, when this file was made."
@@ -1007,7 +1179,7 @@ export function payrollRegisterCsv(register: PayrollRegister, report: Pick<Payro
   const line = (cells: unknown[]) => cells.map(csvCell).join(",");
   const head = ["Employee code", "Name", "Department", ...register.days.map((d) => `${d.slice(8)} ${WEEKDAY[weekday(d)]}`), "P", "A", "L", "H", "WO", "NA"];
   const lines = [line(head), ...register.rows.map((x) => line([x.employeeCode, x.name, x.department, ...x.codes, ...registerCounts(x.codes)]))];
-  lines.push("", line(["Legend"]), ...REGISTER_LEGEND.map(([code, meaning]) => line([code, meaning])));
+  lines.push("", line(["Legend"]), ...registerLegendFor(report.rules).map(([code, meaning]) => line([code, meaning])));
   lines.push("", line(["Notes"]), ...payrollNotes(report, lock).map((n) => line([n])));
   return UTF8_BOM + lines.join(CSV_EOL) + CSV_EOL;
 }

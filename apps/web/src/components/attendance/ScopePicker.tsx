@@ -16,8 +16,10 @@ export interface ScopeValue {
 
 const toggle = (list: string[], value: string, on: boolean) => (on ? [...new Set([...list, value])] : list.filter((v) => v !== value));
 
-export function ScopePicker({ id, value, onChange, disabled = false, what }: Readonly<{ id: string; value: ScopeValue; onChange: (v: ScopeValue) => void; disabled?: boolean; what: string }>) {
-  const sites = useQuery({ queryKey: ["attendance", "admin", "sites"], queryFn: sitesApi.list, retry: false });
+export function ScopePicker({ id, value, onChange, disabled = false, what, sites: given }: Readonly<{ id: string; value: ScopeValue; onChange: (v: ScopeValue) => void; disabled?: boolean; what: string; sites?: { id: string; name: string }[] }>) {
+  // HR people cannot list sites through the attendance API, so a caller may hand them in; then no query runs of its own.
+  const own = useQuery({ queryKey: ["attendance", "admin", "sites"], queryFn: sitesApi.list, retry: false, enabled: given === undefined });
+  const sites = { data: given ?? own.data };
   const siteName = (sid: string) => sites.data?.find((s) => s.id === sid)?.name;
   return (
     <fieldset className="grid min-w-0 gap-3 rounded-md border border-border p-3" aria-describedby={`${id}-summary`}>

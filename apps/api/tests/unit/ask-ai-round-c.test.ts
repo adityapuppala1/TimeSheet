@@ -265,7 +265,10 @@ describe("my_notifications", () => {
     };
     const out = text(await tool("my_notifications").run({ unreadOnly: true }, ctx("EMPLOYEE", [], "me")));
     const q = m.prisma.notification.findMany.mock.calls[0][0];
-    expect(q.where).toEqual({ userId: "me", handledAt: null, readAt: null });
+    // Plan 3b D18: never an hr.* notice (uncategorised ones kept), in the list and in the unread count.
+    const notHr = { OR: [{ category: null }, { NOT: { category: { startsWith: "hr." } } }] };
+    expect(q.where).toEqual({ AND: [{ userId: "me", handledAt: null }, notHr], readAt: null });
+    expect(m.prisma.notification.count.mock.calls[0][0].where).toEqual({ AND: [{ userId: "me", handledAt: null }, notHr], readAt: null });
     expect(q.select.body).toBeUndefined();
     expect(out).toContain("2026-12-08 · timesheet.approved · Timesheet approved · UNREAD");
     expectClean(out);

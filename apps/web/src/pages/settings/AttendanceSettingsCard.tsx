@@ -13,6 +13,7 @@
  * Leave types and approvals are placeholders until phase B. Sources & integrations (A3) live in
  * AttendanceSourcesSection.
  */
+import { calendarAssignmentLine, groupHolidaysByMonth, holidayDateLabel, holidaySummary } from "../../lib/holiday-groups";
 import { ScopePicker } from "../../components/attendance/ScopePicker";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -83,6 +84,8 @@ import { CompOffSettingsSection } from "../../components/attendance/CompOff";
 import { ShiftsSettingsSection } from "../../components/attendance/Shifts";
 import { WorkSitesSection } from "../../components/attendance/WorkSites";
 import { KioskDevicesSection } from "../../components/attendance/Kiosk";
+import { DataTransferSection } from "./DataTransferSection";
+import { ExitEncashmentField, ProbationFields, WfhFields } from "./HrPolicySections";
 import { BalanceAdjustments, LEAVE_SETTINGS_KEY, LEAVE_TYPES_KEY, LeaveSettingsFields, LeaveTypesSection } from "./LeaveSettingsSections";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
@@ -114,7 +117,14 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
   const changes = useMemo(() => (saved ? diffSettings(saved, draft) : []), [saved, draft]);
   const leaveChanges = useMemo(() => (savedLeave ? diffLeaveSettings(savedLeave, leaveDraft) : []), [savedLeave, leaveDraft]);
   const dirty = changes.length + leaveChanges.length;
-  const sections = useMemo(() => settingsSections(leaveEntitled), [leaveEntitled]);
+  const sections = useMemo(() => settingsSections(leaveEntitled, !readOnly), [leaveEntitled, readOnly]);
+
+  // WFH and probation screens key off the HR status, so a switch must reach them at once, not after staleTime.
+  const refreshHrViews = () => {
+    for (const queryKey of [["attendance", "hr"], ["attendance", "wfh"], ["attendance", "probation"], ["leave", "types"], ["leave", "preview"]]) {
+      runInBackground(queryClient.invalidateQueries({ queryKey }));
+    }
+  };
 
   const afterSave = () => {
     setDraft({});
@@ -126,6 +136,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
     // The sidebar and the leave screens key off these, so they must notice the switch at once.
     runInBackground(queryClient.invalidateQueries({ queryKey: LEAVE_STATUS_KEY }));
     runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
+    refreshHrViews();
   };
 
   const saveAll = useMutation({
@@ -147,6 +158,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
       setConfirm(null);
       runInBackground(queryClient.invalidateQueries({ queryKey: SETTINGS_KEY }));
       runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
+      refreshHrViews();
       toast.error("Attendance settings saved; leave settings were not", {
         description: serverMessage(outcome.error, "Your leave changes are still staged. Try saving again.")
       });
@@ -163,6 +175,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
     onSuccess: () => {
       toast.success("Saved");
       runInBackground(queryClient.invalidateQueries({ queryKey: SETTINGS_KEY }));
+      refreshHrViews();
     },
     onError: (err: unknown) => toast.error("Could not save", { description: serverMessage(err, "Try again.") })
   });
@@ -207,6 +220,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
     });
   const changed = (key: keyof AttendanceSettings) => key in draft;
   const on = config.data.effective;
+  const hrEntitled = Boolean(entitlements.hrPoliciesEnabled);
   const enabledTypes = (leaveTypes.data ?? []).filter((t) => t.enabled).length;
 
   const requestSave = async () => {
@@ -502,6 +516,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
             />
           )}
           {section === "absence" && <AbsenceInsightFields values={values} saved={saved} disabled={disabled} changed={changed} stage={stage} />}
+          {section === "wfh" && <WfhFields values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />}
+          {section === "probation" && <ProbationFields values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />}
           {section === "payroll" && (
             <>
               <StagedToggle
@@ -516,7 +532,7 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               <StagedToggle
                 id="att-payroll-lock"
                 label="Lock payroll months"
-                hint="Off by default. On: an admin who runs the payroll export can lock a month after review (Attendance, Organisation). A locked month keeps its exported figures exactly, and punches, corrections, leave decisions and late-mark decisions for it are refused until it is unlocked with a reason. Admins are told when a month is locked or unlocked."
+                hint="Off by default. On: an admin who runs the payroll export can lock a month after review (Attendance, Organisation). A locked month keeps its exported figures exactly, and punches, corrections, leave decisions and late-mark decisions for it are refused until it is unlocked with a reason. Admins are told when a month is locked or unlocked. It stays on, and cannot be turned off here, while HR payroll is switched on in People settings."
                 checked={values.payrollLockEnabled}
                 disabled={disabled}
                 changed={changed("payrollLockEnabled")}
@@ -525,14 +541,17 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
             </>
           )}
 
-          {section === "leave-types" && <LeaveTypesSection readOnly={readOnly} />}
+          {section === "leave-types" && <LeaveTypesSection readOnly={readOnly} hrEntitled={hrEntitled} />}
           {section === "leave-settings" && (
             <div className="grid min-w-0 gap-4">
               <LeaveSettingsPanel query={leaveCfg} saved={savedLeave} values={leaveValues} readOnly={readOnly} enabledTypes={enabledTypes} onChange={stageLeave} />
+              <ExitEncashmentField values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />
               <CompOffSettingsSection readOnly={readOnly} />
             </div>
           )}
           {section === "leave-balances" && <BalanceAdjustments readOnly={readOnly} />}
+
+          {section === "import-export" && !readOnly && <DataTransferSection />}
 
           {section === "sources" && (
             <AttendanceSourcesSection readOnly={readOnly} locked={!entitlements.attendanceIntegrationsEnabled} settings={saved} onSaveSettings={(p) => saveNow.mutate(p)} />
@@ -744,7 +763,16 @@ function dirtySections(changes: Array<{ key: string }>, leaveChanges: unknown[])
     aiAttendanceSummaryEnabled: "absence",
     attendanceAnomalyAlertsEnabled: "absence",
     anomalyLocationKm: "absence",
-    anomalyPunchShiftMinutes: "absence"
+    anomalyPunchShiftMinutes: "absence",
+    wfhEnabled: "wfh",
+    wfhDaysPerQuarter: "wfh",
+    wfhWorkModes: "wfh",
+    wfhRequiresApproval: "wfh",
+    wfhOverQuotaRule: "wfh",
+    probationEnabled: "probation",
+    probationMonths: "probation",
+    probationReminderDays: "probation",
+    exitEncashmentMaxDays: "leave-settings"
   };
   const out = new Set(changes.map((c) => map[c.key]).filter(Boolean));
   if (leaveChanges.length > 0) out.add("leave-settings");
@@ -773,7 +801,7 @@ function SectionNav({ sections, value, onChange, dirtySections: dirtySet }: Read
           </SelectContent>
         </Select>
       </div>
-      <nav aria-label="Settings sections" className="hidden content-start gap-4 lg:grid">
+      <nav aria-label="Settings sections" className="hidden content-start gap-4 lg:sticky lg:top-20 lg:grid lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto">
         {groups.map((g) => {
           const items = sections.filter((s) => s.group === g);
           if (items.length === 0) return null;
@@ -897,7 +925,7 @@ function HolidayCalendarsEditor({ readOnly, query }: { readOnly: boolean; query:
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="min-w-0 truncate font-medium">{calendar.name}</span>
             {calendar.isDefault && <Badge variant="success">Default</Badge>}
-            <span className="text-xs text-muted-foreground">{calendar.holidays.length} days · {calendar._count.users} assigned</span>
+            <span className="text-xs text-muted-foreground">{calendarAssignmentLine(calendar.isDefault, calendar._count.users)}</span>
             <div className="ml-auto flex flex-wrap gap-2">
               {!calendar.isDefault && (
                 <Button size="sm" variant="outline" disabled={readOnly || makeDefault.isPending} onClick={() => makeDefault.mutate(calendar.id)}>
@@ -919,7 +947,7 @@ function HolidayCalendarsEditor({ readOnly, query }: { readOnly: boolean; query:
           </div>
           <OptionalHolidayCapField calendarId={calendar.id} value={calendar.maxOptionalPerYear} readOnly={readOnly} onSaved={refresh} />
           {!calendar.isDefault && <CalendarScopeField calendar={calendar} readOnly={readOnly} onSaved={refresh} />}
-          <HolidayList calendarId={calendar.id} holidays={calendar.holidays} readOnly={readOnly} onChanged={refresh} />
+          <HolidayList calendarId={calendar.id} holidays={calendar.holidays} maxOptionalPerYear={calendar.maxOptionalPerYear} readOnly={readOnly} onChanged={refresh} />
         </div>
       ))}
       {!readOnly && (
@@ -970,7 +998,7 @@ function CalendarScopeField({ calendar, readOnly, onSaved }: { calendar: Holiday
   );
 }
 
-function HolidayList({ calendarId, holidays, readOnly, onChanged }: { calendarId: string; holidays: HolidayRow[]; readOnly: boolean; onChanged: () => void }) {
+function HolidayList({ calendarId, holidays, maxOptionalPerYear, readOnly, onChanged }: { calendarId: string; holidays: HolidayRow[]; maxOptionalPerYear?: number | null; readOnly: boolean; onChanged: () => void }) {
   const [draft, setDraft] = useState({ date: "", name: "", isOptional: false });
   const [editing, setEditing] = useState<{ id: string; date: string; name: string; isOptional: boolean } | null>(null);
   const onError = (err: any) => toast.error("Could not save", { description: serverMessage(err, "Try again.") });
@@ -996,44 +1024,6 @@ function HolidayList({ calendarId, holidays, readOnly, onChanged }: { calendarId
 
   return (
     <div className="grid min-w-0 gap-2">
-      {holidays.length > 0 && (
-        <ul className="grid min-w-0 gap-1">
-          {holidays.map((h) =>
-            editing?.id === h.id ? (
-              <li key={h.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-muted/40 p-2">
-                <Input type="date" aria-label="Date" className="w-auto" value={editing.date} onChange={(e) => setEditing({ ...editing, date: e.target.value })} />
-                <Input aria-label="Name" className="min-w-0 flex-1" maxLength={120} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-                <label className="flex items-center gap-2 text-xs">
-                  <Switch checked={editing.isOptional} onCheckedChange={(v) => setEditing({ ...editing, isOptional: v })} />
-                  Optional
-                </label>
-                <Button size="sm" disabled={!editing.date || !editing.name.trim() || save.isPending} onClick={() => save.mutate(editing)}>Save</Button>
-                <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
-              </li>
-            ) : (
-              <li key={h.id} className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/40">
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">{h.date}</span>
-                <span className="min-w-0 flex-1 truncate">{h.name}</span>
-                {h.isOptional && <Badge variant="secondary">Optional</Badge>}
-                {!readOnly && (
-                  <>
-                    <Button size="sm" variant="ghost" aria-label={`Edit ${h.name}`} onClick={() => setEditing({ id: h.id, date: h.date, name: h.name, isOptional: h.isOptional })}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <AttendanceConfirmDelete
-                      label={`Delete ${h.name}`}
-                      title={`Delete "${h.name}"?`}
-                      description={`${h.date} stops counting as a holiday for everyone on this calendar.`}
-                      disabled={remove.isPending}
-                      onConfirm={() => remove.mutate(h.id)}
-                    />
-                  </>
-                )}
-              </li>
-            )
-          )}
-        </ul>
-      )}
       {!readOnly && (
         <form
           className="flex min-w-0 flex-wrap items-center gap-2"
@@ -1042,17 +1032,67 @@ function HolidayList({ calendarId, holidays, readOnly, onChanged }: { calendarId
             if (draft.date && draft.name.trim()) create.mutate();
           }}
         >
-          <Input type="date" aria-label="Holiday date" className="w-auto" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
-          <Input aria-label="Holiday name" className="min-w-0 flex-1" maxLength={120} placeholder="Holiday name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          <Input type="date" aria-label="Holiday date" className="h-[44px] w-full sm:h-9 sm:w-auto" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+          <Input aria-label="Holiday name" className="h-[44px] w-full min-w-0 sm:h-9 sm:w-auto sm:flex-1" maxLength={120} placeholder="Holiday name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           <label className="flex items-center gap-2 text-xs">
             <Switch checked={draft.isOptional} onCheckedChange={(v) => setDraft({ ...draft, isOptional: v })} />
             Optional
           </label>
-          <Button type="submit" size="sm" variant="outline" disabled={!draft.date || !draft.name.trim() || create.isPending}>
+          <Button type="submit" size="sm" variant="outline" className="min-h-[44px] w-full sm:min-h-8 sm:w-auto" disabled={!draft.date || !draft.name.trim() || create.isPending}>
             <Plus className="mr-1 h-4 w-4" />
             Add holiday
           </Button>
         </form>
+      )}
+      {holidays.length > 0 && (
+        <div className="grid min-w-0 gap-3">
+          <p className="text-xs text-muted-foreground">{holidaySummary(holidays, maxOptionalPerYear)}</p>
+          {groupHolidaysByMonth(holidays).map((month) => (
+            <section key={month.key} aria-labelledby={`hol-month-${month.key}`} className="grid min-w-0 gap-1">
+              <h4 id={`hol-month-${month.key}`} className="px-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{month.label}</h4>
+              <ul className="grid min-w-0 gap-1">
+                {month.items.map((h) =>
+                  editing?.id === h.id ? (
+                    <li key={h.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-muted/40 p-2">
+                      <Input type="date" aria-label="Date" className="w-full sm:w-auto" value={editing.date} onChange={(e) => setEditing({ ...editing, date: e.target.value })} />
+                      <Input aria-label="Name" className="w-full min-w-0 sm:w-auto sm:flex-1" maxLength={120} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                      <label className="flex items-center gap-2 text-xs">
+                        <Switch checked={editing.isOptional} onCheckedChange={(v) => setEditing({ ...editing, isOptional: v })} />
+                        Optional
+                      </label>
+                      <Button size="sm" disabled={!editing.date || !editing.name.trim() || save.isPending} onClick={() => save.mutate(editing)}>Save</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                    </li>
+                  ) : (
+                    <li key={h.id} className="flex min-w-0 items-start gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/40">
+                      <span className="w-20 shrink-0 text-xs text-muted-foreground">{holidayDateLabel(h.date)}</span>
+                      {/* Below sm the badge sits under the name: beside it, the name column was ~70px
+                          and long names broke mid-word ("Mahashivara / tri"). */}
+                      <span className="flex min-w-0 flex-1 flex-col items-start gap-1 sm:flex-row sm:items-center">
+                        <span className="min-w-0 break-words sm:flex-1">{h.name}</span>
+                        {h.isOptional && <Badge variant="secondary">Optional</Badge>}
+                      </span>
+                      {!readOnly && (
+                        <>
+                          <Button size="sm" variant="ghost" aria-label={`Edit ${h.name}`} onClick={() => setEditing({ id: h.id, date: h.date, name: h.name, isOptional: h.isOptional })}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <AttendanceConfirmDelete
+                            label={`Delete ${h.name}`}
+                            title={`Delete "${h.name}"?`}
+                            description={`${holidayDateLabel(h.date)} ${h.date.slice(0, 4)} stops counting as a holiday for everyone on this calendar.`}
+                            disabled={remove.isPending}
+                            onConfirm={() => remove.mutate(h.id)}
+                          />
+                        </>
+                      )}
+                    </li>
+                  )
+                )}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
     </div>
   );

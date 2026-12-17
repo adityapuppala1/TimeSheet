@@ -27,6 +27,8 @@ export interface PayrollRowDto {
   name: string;
   employeeCode: string | null;
   department: string | null;
+  /** Plan 7 D9: present only while HR payroll is on. */
+  hr?: { status: "NEW" | "LEAVER" | "ACTIVE"; lastWorkingDate: string | null; wfhDays: number };
   calendarDays: number;
   workingDays: number;
   present: number;

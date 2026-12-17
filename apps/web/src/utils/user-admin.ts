@@ -7,12 +7,32 @@
  * reporting-line.service.ts). The server is what enforces them; this only keeps the screen from
  * offering what the API would refuse, and says why instead of letting a click fail.
  */
-import { roles, type RoleName } from "@timesheet/shared";
+import { HR_ROLES, isHrRole, roles, type RoleName } from "@timesheet/shared";
 
-/** Every role except SUPER_ADMIN, unless the viewer is a super admin: only a super admin may grant
- *  it. An ADMIN keeps every other grant. */
-export function assignableRoles(viewerRole: string | undefined): RoleName[] {
-  return viewerRole === "SUPER_ADMIN" ? [...roles] : roles.filter((role) => role !== "SUPER_ADMIN");
+/** Mirrors the server: SUPER_ADMIN, HR and HR_ADMIN are a super admin's to grant (HR roles only while
+ *  the plan includes HRMS core). A role the account already holds stays listed so an edit select
+ *  can still show its current value. `self`: the viewer is editing their own account, and nobody
+ *  grants themselves an HR role (the server refuses it). */
+export function assignableRoles(
+  viewerRole: string | undefined,
+  opts: { hrmsCore?: boolean; alreadyHeld?: readonly string[]; self?: boolean } = {}
+): RoleName[] {
+  const isSuper = viewerRole === "SUPER_ADMIN";
+  const held = new Set(opts.alreadyHeld ?? []);
+  return roles.filter((role) => {
+    if (held.has(role)) return true;
+    if (role === "SUPER_ADMIN") return isSuper;
+    if (isHrRole(role)) return isSuper && Boolean(opts.hrmsCore) && !opts.self;
+    return true;
+  });
+}
+
+/** Why a role cannot be granted by this viewer, or null when it can (CSV rows and the pickers). */
+export function roleRefusalReason(viewerRole: string | undefined, role: string, opts: { hrmsCore?: boolean } = {}): string | null {
+  if (role !== "SUPER_ADMIN" && !isHrRole(role)) return null;
+  if (viewerRole !== "SUPER_ADMIN") return `Only a super admin can grant ${role}`;
+  if (isHrRole(role) && !opts.hrmsCore) return "HR roles need HRMS core in your plan";
+  return null;
 }
 
 export interface RowActionLocks {
@@ -24,6 +44,8 @@ export interface RowActionLocks {
   resetPassword: boolean;
   signOut: boolean;
   remove: boolean;
+  /** The server refuses it on accounts the viewer may not act on (assertMayActOn). */
+  resendWelcome: boolean;
 }
 
 interface RowTarget {
@@ -33,12 +55,13 @@ interface RowTarget {
   heldRoles?: string[];
 }
 
-const UNLOCKED: RowActionLocks = { reason: null, edit: false, toggleStatus: false, resetPassword: false, signOut: false, remove: false };
+const UNLOCKED: RowActionLocks = { reason: null, edit: false, toggleStatus: false, resetPassword: false, signOut: false, remove: false, resendWelcome: false };
 
 /**
  * What the viewer may not do from this row.
  *  - A super admin's account (held, not only active: someone switched into another role can switch
- *    back) is a super admin's to change. Resend-welcome stays open — it changes nobody's access.
+ *    back) is a super admin's to change, and so is an HR holder's. Resend-welcome is locked there too:
+ *    the server refuses it for accounts the viewer may not act on.
  *  - Your own row: no deactivating or deleting yourself. Editing stays open (the server refuses
  *    only a self-demotion), and so does signing yourself out everywhere.
  */
@@ -51,7 +74,19 @@ export function rowActionLocks(viewer: { id?: string; role?: string }, target: R
       toggleStatus: true,
       resetPassword: true,
       signOut: true,
-      remove: true
+      remove: true,
+      resendWelcome: true
+    };
+  }
+  if (held.some((r) => (HR_ROLES as readonly string[]).includes(r)) && viewer.role !== "SUPER_ADMIN") {
+    return {
+      reason: "Only a super admin can change an HR account.",
+      edit: true,
+      toggleStatus: true,
+      resetPassword: true,
+      signOut: true,
+      remove: true,
+      resendWelcome: true
     };
   }
   if (viewer.id && viewer.id === target.id) {

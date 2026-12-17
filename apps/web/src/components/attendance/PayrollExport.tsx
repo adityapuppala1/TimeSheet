@@ -15,12 +15,13 @@
  * All rules live in lib/payroll.ts (unit-tested); the API is the authority for every one of them.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Download, Lock, LockOpen } from "lucide-react";
+import { Download, Lock, LockOpen } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router";
+import { permissions } from "@timesheet/shared";
 import { saveBlob } from "../../lib/download";
+import { HR_PAYROLL_POINTER_LOCK } from "../../lib/hr-payroll";
 import {
-  PREVIEW_ROWS,
   UNLOCK_REASON,
   exportFilename,
   isMonthKey,
@@ -28,15 +29,11 @@ import {
   lockActions,
   lockedLine,
   monthLabel,
-  optionalColumns,
   pendingBreakdown,
   pendingFromError,
-  pendingKindLabel,
   serverMessage,
   unlockReasonProblem,
-  type PayrollReportDto,
-  type PayrollRowDto,
-  type PendingItem
+  type PayrollReportDto
 } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { useTeamFilters } from "../../lib/team-filters";
@@ -51,16 +48,22 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
+import { PayrollPendingPanel } from "./PayrollPendingPanel";
+import { PayrollPreviewTable } from "./PayrollPreviewTable";
 import { TeamFilterBar } from "./TeamFilterBar";
 
 /** Kept for existing imports: the month before `today` as YYYY-MM. */
 export { lastMonth };
 
-type Num = (r: PayrollRowDto) => number | undefined;
-
-export function PayrollExportCard() {
+/**
+ * `hrPayroll` (plan 7 D2/D20): payroll is run by HR in People > Payroll. The card then follows the hr:payroll key instead of
+ * the workspace role, keeps the preview and both downloads, and swaps the lock controls for a pointer to People > Payroll
+ * (the direct lock and unlock are refused by the server in that mode).
+ */
+export function PayrollExportCard({ hrPayroll = false }: Readonly<{ hrPayroll?: boolean }> = {}) {
   const role = useAuthStore((s) => s.user?.role);
-  const admin = role === "ADMIN" || role === "SUPER_ADMIN";
+  const mayHr = useAuthStore((s) => s.user?.permissions.includes(permissions.HR_PAYROLL) ?? false);
+  const admin = hrPayroll ? mayHr : role === "ADMIN" || role === "SUPER_ADMIN";
   const [month, setMonth] = useState(lastMonth(todayKey()));
   const valid = isMonthKey(month);
   const filters = useTeamFilters();
@@ -89,7 +92,7 @@ export function PayrollExportCard() {
 
   if (!admin) return null;
   const report = q.data;
-  const actions = lockActions(report?.lock, admin);
+  const actions = lockActions(report?.lock, admin && !hrPayroll);
 
   return (
     <SectionCard
@@ -123,6 +126,14 @@ export function PayrollExportCard() {
             </Button>
           )}
         </div>
+        {hrPayroll && (
+          <p className="text-xs text-muted-foreground">
+            {HR_PAYROLL_POINTER_LOCK}{" "}
+            <Link to="/app/people/payroll" className="focus-ring inline-flex min-h-[44px] items-center rounded text-primary underline-offset-2 hover:underline">
+              Open People &gt; Payroll
+            </Link>
+          </p>
+        )}
         <TeamFilterBar filters={filters} showSort={false} showGroup={false} />
 
         {q.isLoading && <Skeleton className="h-40 w-full" />}
@@ -131,8 +142,8 @@ export function PayrollExportCard() {
           <>
             <StatusLines report={report} why={actions.show ? actions.why : null} filtered={active > 0} />
             <Totals report={report} />
-            {report.pending.total > 0 && <PendingPanel pending={report.pending} locked={report.lock.status === "LOCKED"} />}
-            <PreviewTable report={report} />
+            {report.pending.total > 0 && <PayrollPendingPanel pending={report.pending} locked={report.lock.status === "LOCKED"} />}
+            <PayrollPreviewTable report={report} />
           </>
         )}
       </div>
@@ -216,111 +227,6 @@ function Totals({ report }: Readonly<{ report: PayrollReportDto }>) {
         </div>
       ))}
     </dl>
-  );
-}
-
-function PendingPanel({ pending, locked }: Readonly<{ pending: PayrollReportDto["pending"]; locked: boolean }>) {
-  const shown = pending.items.slice(0, 8);
-  return (
-    <div role="status" className="grid gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
-      <p className="flex items-start gap-1.5 font-medium">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" aria-hidden="true" />
-        {pending.total} item(s) still waiting: {pendingBreakdown(pending)}.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        {locked ? "These were waiting when the month was locked." : "Decide them before locking, or the figures may still change. Locking with items pending needs a second confirmation."}
-      </p>
-      <ul className="grid gap-1 text-xs">
-        {shown.map((item: PendingItem) => (
-          <li key={`${item.kind}-${item.id}`} className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="warning">{pendingKindLabel(item.kind)}</Badge>
-            <span className="min-w-0 truncate">
-              {item.name || "Someone"}, {item.date}
-            </span>
-            <Link to={item.link} className="text-primary underline-offset-2 hover:underline">
-              Open
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {pending.total > shown.length && <p className="text-xs text-muted-foreground">and {pending.total - shown.length} more. All of them are under Attendance, Team, in Approvals.</p>}
-    </div>
-  );
-}
-
-function PreviewTable({ report }: Readonly<{ report: PayrollReportDto }>) {
-  const opt = optionalColumns(report);
-  const cols: Array<[string, Num]> = [
-    ["Working", (r) => r.workingDays],
-    ["Present", (r) => r.present],
-    ["Leave", (r) => r.leaveDays],
-    ["Unpaid leave", (r) => r.unpaidLeave],
-    ["Holidays", (r) => r.holidays],
-    ["Weekly offs", (r) => r.weeklyOffs],
-    ["Absent", (r) => r.absent],
-    ...(opt.late ? ([["Late", (r) => r.lateCount]] as Array<[string, Num]>) : []),
-    ...(opt.lateMarks ? ([["Late-mark unpaid", (r) => r.lateMarkUnpaidDays]] as Array<[string, Num]>) : []),
-    ...(opt.workHours ? ([["Overtime h", (r) => r.workOvertimeHours], ["Short h", (r) => r.workShortHours]] as Array<[string, Num]>) : []),
-    ["Auto-closed", (r) => r.autoClosedDays],
-    ["Loss of pay", (r) => r.lossOfPayDays],
-    ["Payable", (r) => r.payableDays],
-    ["Pending", (r) => r.pendingTotal]
-  ];
-  const rows = report.rows.slice(0, PREVIEW_ROWS);
-  const total = (pick: Num) => Math.round(report.rows.reduce((s, r) => s + (pick(r) ?? 0), 0) * 100) / 100;
-  if (report.rows.length === 0) return <p className="text-xs text-muted-foreground">Nobody to pay for this month with these filters.</p>;
-  return (
-    <div className="grid gap-1">
-      <div className="max-h-[28rem] min-w-0 overflow-auto rounded-md border border-border">
-        <table className="w-full text-xs">
-          <caption className="sr-only">Payroll preview for {monthLabel(report.month)}</caption>
-          <thead className="sticky top-0 bg-muted text-left">
-            <tr>
-              <th scope="col" className="px-3 py-2 font-medium">
-                Person
-              </th>
-              {cols.map(([h]) => (
-                <th key={h} scope="col" className="whitespace-nowrap px-2 py-2 text-right font-medium">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.userId} className="border-t border-border">
-                <th scope="row" className="max-w-[14rem] truncate px-3 py-1.5 text-left font-normal">
-                  {r.name}
-                  {r.employeeCode ? <span className="ml-1 text-muted-foreground">({r.employeeCode})</span> : null}
-                </th>
-                {cols.map(([h, pick]) => (
-                  <td key={h} className="px-2 py-1.5 text-right tabular-nums">
-                    {pick(r) ?? 0}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-          <tfoot className="sticky bottom-0 bg-muted font-semibold">
-            <tr className="border-t border-border">
-              <th scope="row" className="px-3 py-2 text-left">
-                Total ({report.totals.people})
-              </th>
-              {cols.map(([h, pick]) => (
-                <td key={h} className="px-2 py-2 text-right tabular-nums">
-                  {total(pick)}
-                </td>
-              ))}
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-      {report.rows.length > PREVIEW_ROWS && (
-        <p className="text-xs text-muted-foreground">
-          Showing the first {PREVIEW_ROWS} of {report.rows.length} people; the totals and both files include everyone.
-        </p>
-      )}
-    </div>
   );
 }
 

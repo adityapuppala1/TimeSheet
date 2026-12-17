@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import { dbTimingStore } from "./db-timing.js";
 import { requireTenantContext } from "./tenant-context.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
@@ -143,6 +143,50 @@ async function evictLeastRecentlyUsed() {
 }
 
 /**
+ * Columns every tenant read leaves out unless the query names them (`select: { x: true }` or
+ * `omit: { x: false }`), so no list, include or update response can leak them by accident.
+ *   - 7.0.0: a birth YEAR is private (the person and super admins only).
+ *   - 7.6: gender is private the same way (admins with USERS_MANAGE and leave eligibility only).
+ *   - HRMS phase 1b: an HR change request's sealed payload and before value (S3, D5). Only the decision
+ *     and reveal paths ask for them; lists, views and audits work from the masked columns.
+ *   - HRMS phase 2: an HR profile's ciphertexts (PAN, UAN, bank account), the bank blind index, the
+ *     plain-but-sensitive fields (legal name, Aadhaar last 4, IFSC, bank name, account holder) and the
+ *     previous work email (plan 2 D1). Only the profile service, which names them, reads them. And
+ *     an HR change request's matchIdx (plan 2 D10), the blind index of the requested bank account.
+ *   - HRMS phase 3a: an HR document's wrapped data key, its plaintext sha256 and its storage path
+ *     (plan 3a D2, D14). Only services/hr-documents/, which names them, reads them; no view serves them.
+ *   - HRMS phase 3b: a policy acceptance's IP address (plan 3b D7). Evidence for the database and the
+ *     audit trail, served by no route. Policy files reuse HrDocument.dataKeyEnc: no new sealed column.
+ *   - HRMS phase 4b: a pre-joiner's personal email and phone, personal data of a non-user (plan 4b D2).
+ *     Only the pre-joiner detail view and conversion name them; lists, checklist views, audits and logs never do.
+ *   - HRMS phase 5: a probation review's strengths and improvements, HR free text (plan 5 D4). Only the review
+ *     views name them; the list extras, the reminder worker, audits, notices, logs and Ask AI never do.
+ *   - HRMS phase 6: an exit's resignation reason and exit interview answers, both ciphertext (plan 6 D2, D6).
+ *     Only the exit detail view decrypts them; lists, the workers, audits, notices, logs and Ask AI never do.
+ */
+export const TENANT_CLIENT_OMIT = {
+  user: { dateOfBirth: true, gender: true },
+  hrChangeRequest: { payloadEnc: true, beforeEnc: true, matchIdx: true },
+  employeeProfile: {
+    panEnc: true,
+    uanEnc: true,
+    bankAccountEnc: true,
+    bankAccountIdx: true,
+    legalName: true,
+    aadhaarLast4: true,
+    bankIfsc: true,
+    bankName: true,
+    accountHolderName: true,
+    previousWorkEmail: true
+  },
+  hrDocument: { dataKeyEnc: true, sha256: true, storageKey: true },
+  hrPolicyAcknowledgement: { ipAddress: true },
+  hrPreJoiner: { personalEmail: true, phone: true },
+  hrProbationReview: { strengths: true, improvements: true },
+  hrExit: { reasonEnc: true, interviewEnc: true }
+} satisfies Prisma.GlobalOmitConfig;
+
+/**
  * Returns a cached PrismaClient for the given org, constructing (and initializing) one on
  * first use. `dsn` is the already-decrypted connection string (see middleware/tenant.ts /
  * workers/run-for-every-org.ts, the only two callers) — never logged, never cached in
@@ -162,10 +206,7 @@ export async function getTenantClient(orgId: string, dsn: string): Promise<Prism
       // Prisma 7 connects through a driver adapter; the pool size rides in the URL as before.
       adapter: mysqlAdapter(withConnectionLimit(dsn)),
       log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-      // 7.0.0: a birth YEAR is private (the person and super admins only). Omitted from every User
-      // read unless a query asks for it by name (`select: { dateOfBirth: true }`), so no list,
-      // include or update response can leak it by accident.
-      omit: { user: { dateOfBirth: true } }
+      omit: TENANT_CLIENT_OMIT
     }) as unknown as PrismaClient
   ));
   clientCache.set(orgId, { client, lastUsedAt: Date.now() });

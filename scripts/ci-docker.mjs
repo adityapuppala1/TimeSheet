@@ -85,6 +85,8 @@ const env = {
   PLATFORM_ADMIN_JWT_SECRET: "ci-only-platform-admin-secret-not-for-real-use-0123456789",
   PLATFORM_ADMIN_BOOTSTRAP_PASSWORD: `local-console-${Date.now()}`,
   ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  // CI-only HR key ring (a fixed pattern, not a credential); differs from ENCRYPTION_KEY on purpose.
+  HR_DATA_KEYS: "v1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
   WEB_ORIGIN: "http://localhost:5173",
   APP_BASE_URL: "http://localhost:5173",
   DEFAULT_ORG_SLUG: "default"

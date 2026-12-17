@@ -35,6 +35,7 @@ export const SETTINGS_TABS = new Set([
   "security-devops",
   "face-verification",
   "attendance",
+  "people",
   "integrations",
   "billing",
   "public-api",

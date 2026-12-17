@@ -13,9 +13,15 @@ export function toCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyAr
   return [headers, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
-/** Saves `content` through a temporary object URL (a plain `<a href>` cannot download here). */
-export function downloadText(filename: string, content: string, mime = "text/csv;charset=utf-8"): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+/**
+ * Saves `content` through a temporary object URL (a plain `<a href>` cannot download here).
+ *
+ * `bom: true` prefixes a UTF-8 byte-order mark. Excel guesses the legacy code page for a BOM-less
+ * CSV and mangles non-ASCII names ("Zoë" becomes "ZoÃ«"). It is opt-in because this helper also
+ * saves non-CSV text and callers that were never BOM'd must stay byte-identical.
+ */
+export function downloadText(filename: string, content: string, mime = "text/csv;charset=utf-8", options: { bom?: boolean } = {}): void {
+  const url = URL.createObjectURL(new Blob([options.bom ? "\uFEFF" : "", content], { type: mime }));
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;

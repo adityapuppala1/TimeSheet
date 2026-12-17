@@ -74,7 +74,10 @@ beforeEach(() => {
           { id: TARGET, name: "Victim", email: "v@x.io", status: "ACTIVE", deletedAt: null, role: { name: "EMPLOYEE" }, userRoles: [] }
         ])
     },
-    session: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) }
+    session: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
+    // The password write re-checks the target under its row lock (user.controller.ts#writeUnderActOnLock).
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client))
   } as unknown as PrismaClient;
 });
 

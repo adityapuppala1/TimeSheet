@@ -9,7 +9,7 @@
  * tenant token must never be usable against `/platform-admin`, and vice versa).
  * WHO renders this: `main.tsx`.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect } from "react";
 import { AppLoader } from "./components/ui/app-loader";
@@ -17,6 +17,7 @@ import { createBrowserRouter, Navigate, RouterProvider, useLocation, useSearchPa
 import { permissions, type Permission, type PlatformRole } from "@timesheet/shared";
 import { AppLayout } from "./layouts/AppLayout";
 import { authApi } from "./services/api";
+import { HR_STATUS_KEY, hrApi } from "./services/hr-api";
 import { platformAdminAuthApi } from "./services/platform-admin-api";
 import { useAuthStore } from "./store/auth";
 import { loginUrlFor, safeReturnTo } from "./utils/return-to";
@@ -47,6 +48,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default:
 const Timesheet = lazy(() => import("./pages/Timesheet").then((m) => ({ default: m.Timesheet })));
 const Tickets = lazy(() => import("./pages/Tickets").then((m) => ({ default: m.Tickets })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
+const MyHrProfilePage = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfilePage })));
 const WhatsNewPage = lazy(() => import("./pages/WhatsNew").then((m) => ({ default: m.WhatsNewPage })));
 const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 const TimelinePage = lazy(() => import("./pages/Timeline").then((m) => ({ default: m.TimelinePage })));
@@ -78,6 +80,31 @@ const Insights = lazy(() => import("./pages/Insights").then((m) => ({ default: m
 const SecurityInsightsPage = lazy(() => import("./pages/SecurityInsights").then((m) => ({ default: m.SecurityInsightsPage })));
 const Team = lazy(() => import("./pages/Team").then((m) => ({ default: m.Team })));
 const CelebrationsPage = lazy(() => import("./pages/Celebrations").then((m) => ({ default: m.CelebrationsPage })));
+const peoplePages = () => import("./pages/People");
+const PeopleDirectoryPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDirectoryPage })));
+const PeoplePersonPage = lazy(() => import("./pages/PeoplePerson").then((m) => ({ default: m.PeoplePersonPage })));
+const PeopleApprovalsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleApprovalsPage })));
+const PeopleDocumentsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDocumentsPage })));
+const PeopleDocumentTypesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleDocumentTypesPage })));
+const peoplePolicyPages = () => import("./pages/PeoplePolicies");
+const PeoplePoliciesPage = lazy(() => peoplePolicyPages().then((m) => ({ default: m.PeoplePoliciesPage })));
+const PeoplePolicyPage = lazy(() => peoplePolicyPages().then((m) => ({ default: m.PeoplePolicyPage })));
+const peopleChecklistPages = () => import("./pages/PeopleChecklists");
+const PeopleChecklistsPage = lazy(() => peopleChecklistPages().then((m) => ({ default: m.PeopleChecklistsPage })));
+const PeopleChecklistRunPage = lazy(() => peopleChecklistPages().then((m) => ({ default: m.PeopleChecklistRunPage })));
+const peopleOnboardingPages = () => import("./pages/PeopleOnboarding");
+const PeopleOnboardingPage = lazy(() => peopleOnboardingPages().then((m) => ({ default: m.PeopleOnboardingPage })));
+const PeopleOnboardingPersonPage = lazy(() => peopleOnboardingPages().then((m) => ({ default: m.PeopleOnboardingPersonPage })));
+const peopleExitPages = () => import("./pages/PeopleExits");
+const PeopleExitsPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitsPage })));
+const PeopleExitPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitPage })));
+const peoplePayrollPages = () => import("./pages/PeoplePayroll");
+const PeoplePayrollPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollPage })));
+const PeoplePayrollMonthPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollMonthPage })));
+const PeopleAccessLogPage = lazy(() => import("./pages/PeopleAccessLog").then((m) => ({ default: m.PeopleAccessLogPage })));
+const PeopleRetentionPage = lazy(() => import("./pages/PeopleRetention").then((m) => ({ default: m.PeopleRetentionPage })));
+const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
+const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
 const WorkspaceSettingsPage = lazy(() =>
   import("./pages/WorkspaceSettings").then((m) => ({ default: m.WorkspaceSettingsPage }))
@@ -241,6 +268,8 @@ const router = createBrowserRouter([
       // would leave most users with an empty nav entry.
       { path: "my-work", element: <PageShell><MyWorkPage /></PageShell> },
       { path: "profile", element: <PageShell><Profile /></PageShell> },
+      // No permission gate (S8): every signed-in person has an HR record. Reads stay open when People (HR) is off.
+      { path: "profile/hr", element: <PageShell><MyHrProfilePage /></PageShell> },
       // Version details + release notes. No permission gate: notes describe features people use,
       // and the page itself hides the admin-only update card from non-admins.
       { path: "whats-new", element: <PageShell><WhatsNewPage /></PageShell> },
@@ -260,6 +289,37 @@ const router = createBrowserRouter([
       { path: "attendance/leave", element: <PageShell><AttendancePage /></PageShell> },
       { path: "attendance/leave/requests", element: <PageShell><AttendancePage /></PageShell> },
       { path: "attendance/leave/holidays", element: <PageShell><AttendancePage /></PageShell> },
+      { path: "attendance/leave/wfh", element: <PageShell><AttendancePage /></PageShell> },
+      // People (HR). The API enforces every route; these gates only keep the wrong person off a blank page.
+      { path: "people", element: <RequirePermission permission={permissions.HR_VIEW}><RequireHrms><PageShell><PeopleDirectoryPage /></PageShell></RequireHrms></RequirePermission> },
+      // Not behind RequireHrms (D9): after a downgrade or with core switched off, the inbox still lists,
+      // reveals, rejects and cancels, so open requests stay readable and closable. The API agrees.
+      // Not behind RequireHrms either: a link from the inbox must still work after a switch-off. The API gates by hr:view.
+      // Documents data stays readable when the module is off (no RequireHrms); the pages show a read-only banner. Types: hr:view reads, hr:config edits (inside).
+      { path: "people/documents", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDocumentsPage /></PageShell></RequirePermission> },
+      { path: "people/document-types", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDocumentTypesPage /></PageShell></RequirePermission> },
+      // Reads stay available when core is off (D8), so no RequireHrms; the pages hide write controls. Declared before people/:userId.
+      { path: "people/policies", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePoliciesPage /></PageShell></RequirePermission> },
+      { path: "people/policies/:policyId", element: <RequirePermission permission={permissions.HR_VIEW} anyOf={[permissions.HR_VIEW, permissions.HR_CONFIG]}><PageShell><PeoplePolicyPage /></PageShell></RequirePermission> },
+      // Reads stay available with onboarding off (D12, D18), so no RequireHrms. Declared before people/:userId.
+      { path: "people/onboarding", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleOnboardingPage /></PageShell></RequirePermission> },
+      { path: "people/onboarding/:preJoinerId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleOnboardingPersonPage /></PageShell></RequirePermission> },
+      { path: "people/checklists", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleChecklistsPage /></PageShell></RequirePermission> },
+      { path: "people/checklists/:runId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleChecklistRunPage /></PageShell></RequirePermission> },
+      // Reads stay available with offboarding off, so no RequireHrms. Declared before people/:userId.
+      { path: "people/exits", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleExitsPage /></PageShell></RequirePermission> },
+      { path: "people/exits/:exitId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleExitPage /></PageShell></RequirePermission> },
+      // The month page also opens for an hr:approve holder (a lock or re-open waiting on them); the server decides what it shows. Reads stay available with payroll off, so no RequireHrms; the pages hide write controls. Declared before people/:userId.
+      { path: "people/payroll", element: <RequirePermission permission={permissions.HR_PAYROLL}><PageShell><PeoplePayrollPage /></PageShell></RequirePermission> },
+      { path: "people/payroll/:month", element: <RequirePermission permission={permissions.HR_PAYROLL} anyOf={[permissions.HR_PAYROLL, permissions.HR_APPROVE]}><PageShell><PeoplePayrollMonthPage /></PageShell></RequirePermission> },
+      { path: "people/retention", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleRetentionPage /></PageShell></RequirePermission> },
+      // Needs hr:config AND hr:view (the API requires both). Reads stay available with core off, so no RequireHrms. Declared before people/:userId.
+      { path: "people/access-log", element: <RequirePermission permission={permissions.HR_CONFIG}><RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleAccessLogPage /></PageShell></RequirePermission></RequirePermission> },
+      { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
+      { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
+      // Templates: reads stay available when onboarding is off (D12), so no RequireHrms; the page hides writes.
+      { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleTemplatesPage /></PageShell></RequirePermission> },
+      { path: "people/settings", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleSettingsPage /></PageShell></RequirePermission> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },
       { path: "users", element: <RequirePermission permission={permissions.USERS_MANAGE}><PageShell><UsersPage /></PageShell></RequirePermission> },
       { path: "projects", element: <RequirePermission permission={permissions.PROJECTS_MANAGE}><PageShell><ProjectsPage /></PageShell></RequirePermission> },
@@ -436,7 +496,7 @@ function RedirectIfAuthenticated({ children }: { children: ReactNode }) {
   return children;
 }
 
-function RequirePermission({ permission, children }: { permission: Permission; children: ReactNode }) {
+function RequirePermission({ permission, anyOf, children }: { permission: Permission; anyOf?: Permission[]; children: ReactNode }) {
   const user = useAuthStore((s) => s.user);
   const hydrated = useAuthStore((s) => s.hydrated);
   const location = useLocation();
@@ -446,7 +506,26 @@ function RequirePermission({ permission, children }: { permission: Permission; c
   // Carries the destination, so signing in returns them to the link they followed instead of
   // dumping them on the dashboard — see utils/return-to.ts.
   if (!user) return <Navigate to={loginUrlFor(location)} replace />;
-  if (!user.permissions.includes(permission)) return <Navigate to="/app" replace />;
+  if (!(anyOf ?? [permission]).some((p) => user.permissions.includes(p))) return <Navigate to="/app" replace />;
+  return children;
+}
+
+/**
+ * The People pages that need the HR module live (entitled by the plan AND switched on). The
+ * settings page is deliberately outside this gate: it is where an entitled-but-off module is
+ * switched on. Waits on the status query, so a direct link never flashes the page first.
+ */
+function RequireHrms({ children }: { children: ReactNode }) {
+  const signedIn = useAuthStore((s) => Boolean(s.user));
+  const status = useQuery({ queryKey: HR_STATUS_KEY, queryFn: hrApi.status, enabled: signedIn, staleTime: 60_000, retry: false });
+  if (status.isLoading) {
+    return (
+      <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+        <AppLoader label="Loading…" />
+      </div>
+    );
+  }
+  if (!status.data?.entitled.core || !status.data.enabled.core) return <Navigate to="/app" replace />;
   return children;
 }
 

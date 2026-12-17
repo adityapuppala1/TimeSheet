@@ -54,7 +54,8 @@ import {
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
-import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
+import { RankedBars } from "../components/RankedBars";
+import { inFixedOrder, topNWithOther } from "../lib/ranked-bars";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -102,6 +103,8 @@ import {
   DropdownMenuTrigger
 } from "../components/ui/dropdown-menu";
 import { copyText } from "../lib/clipboard";
+import { useHrmsStatus } from "../lib/use-hrms";
+import { roles } from "@timesheet/shared";
 import {
   Dialog,
   DialogContent,
@@ -156,9 +159,8 @@ import { ProfileCard, ProfileCardBadge } from "../components/ProfileCard";
 import { FormField, FormSection, PersonFormDialogContent } from "../components/PersonFormDialog";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
 import { runInBackground } from "../lib/run-in-background";
-import { assignableRoles, eligibleManagers as activeManagers, rowActionLocks, usersTabFrom } from "../utils/user-admin";
+import { assignableRoles, eligibleManagers as activeManagers, roleRefusalReason, rowActionLocks, usersTabFrom } from "../utils/user-admin";
 
-const roles = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"];
 
 /* The user CSV's columns, sample sheet and header aliases live in lib/user-csv.ts (and the server's
    own copy in services/user-csv.service.ts): the export's headers upload again unchanged. */
@@ -262,7 +264,8 @@ function UsersPeopleTab() {
   const viewerIsSuperAdmin = viewerRole === "SUPER_ADMIN";
   // SUPER_ADMIN is a super admin's to grant; the server refuses it from anyone else, so it is not
   // offered to them either (utils/user-admin.ts).
-  const pickableRoles = assignableRoles(viewerRole);
+  const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
+  const pickableRoles = assignableRoles(viewerRole, { hrmsCore });
   // 30s refetch keeps the presence dots honest — the server's picture itself moves in 5-minute
   // lastSeenAt increments, so polling faster would only pretend to more precision.
   // Server-side filtering, sorting and pagination. The old call fetched the first 50 users and
@@ -455,9 +458,21 @@ function UsersPeopleTab() {
 
   const update = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: any }) => userApi.update(id, payload),
-    onSuccess: () => {
-      toast.success("User updated");
+    onSuccess: (data: { rekey?: { linkSent: boolean } } | undefined) => {
+      // A new HR grant re-keys the account and mails a set-password link (user.controller.ts#rekeyNewHrHolder).
+      if (data?.rekey?.linkSent === false) {
+        toast.warning("HR role granted, but the set-password email could not be sent.", {
+          description: "Ask them to use Forgot password.",
+          duration: 10_000
+        });
+      } else {
+        toast.success("User updated");
+      }
       runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
+      // Work mode, probation end and last working day feed these views.
+      for (const queryKey of [["attendance", "probation"], ["attendance", "wfh"], ["leave", "liability"]]) {
+        runInBackground(queryClient.invalidateQueries({ queryKey }));
+      }
     },
     onError: (err: any) => toast.error("Update failed", { description: serverMessage(err, "Try again.") })
   });
@@ -673,7 +688,7 @@ function UsersPeopleTab() {
                     <Pencil /> Edit details
                   </GuardedMenuItem>
                   <DropdownMenuItem
-                    disabled={resendWelcome.isPending && resendWelcome.variables === user.id}
+                    disabled={locks.resendWelcome || (resendWelcome.isPending && resendWelcome.variables === user.id)}
                     onClick={() => resendWelcome.mutate(user.id)}
                   >
                     <Mail /> Resend welcome email
@@ -813,7 +828,7 @@ function UsersPeopleTab() {
                 <Select value={draft.role} onValueChange={(value) => setDraft({ ...draft, role: value })}>
                   <SelectTrigger id="invite-role"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {pickableRoles.map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
+                    {pickableRoles.map((role) => <SelectItem key={role} value={role}>{role.replaceAll("_", " ")}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </FormField>
@@ -838,7 +853,7 @@ function UsersPeopleTab() {
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
                   <div className="flex flex-wrap gap-4">
-                    {roles
+                    {pickableRoles
                       .filter((role) => role !== draft.role)
                       .map((role) => (
                         <label key={role} className="flex items-center gap-1.5 text-sm">
@@ -960,7 +975,7 @@ function UsersPeopleTab() {
           // name, so an ADMIN's file says "only a super admin…" rather than "invalid role".
           const role = String(row.role ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
           if (!(pickableRoles as string[]).includes(role)) {
-            return roles.includes(role) ? `Only a super admin can grant ${role}` : `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
+            return (roles as readonly string[]).includes(role) ? (roleRefusalReason(viewerRole, role, { hrmsCore }) ?? `Role ${role} can't be granted here`) : `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
           }
           return userCsvDateProblem(row);
         }}
@@ -1156,6 +1171,8 @@ function UserEditDialog({
   onSubmit: (payload: any) => void;
 }) {
   const viewerRole = useAuthStore((s) => s.user?.role);
+  // entitled, not enabled: the server's grant rule is "the plan includes HRMS core".
+  const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
   const viewerIsSuperAdmin = viewerRole === "SUPER_ADMIN";
   const [form, setForm] = useState({
     name: "",
@@ -1172,7 +1189,11 @@ function UserEditDialog({
     employmentType: "none",
     siteId: "none",
     joinDate: "",
-    dateOfBirth: ""
+    dateOfBirth: "",
+    workMode: "none",
+    probationEndDate: "",
+    lastWorkingDate: "",
+    gender: "none"
   });
   // 7.0.0 celebrations: the join date, read on its own (the user list never carries it). The birthday
   // arrives in the same response ONLY for a super admin (the API omits it for everyone else), so its
@@ -1208,7 +1229,11 @@ function UserEditDialog({
         employmentType: user.employmentType ?? "none",
         siteId: user.siteId ?? "none",
         joinDate: "",
-        dateOfBirth: ""
+        dateOfBirth: "",
+        workMode: user.workMode ?? "none",
+        probationEndDate: user.probationEndDate?.slice(0, 10) ?? "",
+        lastWorkingDate: user.lastWorkingDate?.slice(0, 10) ?? "",
+        gender: user.gender ?? "none"
       });
       setExtraRoles(user.heldRoles.filter((r) => r !== user.role.name));
     }
@@ -1248,6 +1273,11 @@ function UserEditDialog({
       employmentType: form.employmentType === "none" ? null : form.employmentType,
       ...(sites.data ? { siteId: form.siteId === "none" ? null : form.siteId } : {}),
       ...(celebrationFields.data ? { joinDate: form.joinDate || null } : {}),
+      // 7.6 HR policies: only what changed, so an unrelated save never rewrites them.
+      ...(form.workMode !== (user?.workMode ?? "none") ? { workMode: form.workMode === "none" ? null : form.workMode } : {}),
+      ...(form.probationEndDate !== (user?.probationEndDate?.slice(0, 10) ?? "") ? { probationEndDate: form.probationEndDate || null } : {}),
+      ...(form.lastWorkingDate !== (user?.lastWorkingDate?.slice(0, 10) ?? "") ? { lastWorkingDate: form.lastWorkingDate || null } : {}),
+      ...(form.gender !== (user?.gender ?? "none") ? { gender: form.gender === "none" ? null : (form.gender as "FEMALE" | "MALE" | "OTHER") } : {}),
       // Only when it was shown AND changed: an unchanged save must not rewrite a private field.
       ...(celebrationFields.data && "dateOfBirth" in celebrationFields.data && form.dateOfBirth !== (celebrationFields.data.dateOfBirth ?? "")
         ? { dateOfBirth: form.dateOfBirth || null }
@@ -1347,6 +1377,34 @@ function UserEditDialog({
                   <Input id="ue-join-date" type="date" value={form.joinDate} onChange={(e) => setForm({ ...form, joinDate: e.target.value })} />
                 </FormField>
               )}
+              <FormField label="Work mode" htmlFor="ue-work-mode" hint="Decides who may ask for work from home, when that policy is on.">
+                <Select value={form.workMode} onValueChange={(value) => setForm({ ...form, workMode: value })}>
+                  <SelectTrigger id="ue-work-mode"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Not set</SelectItem>
+                    <SelectItem value="OFFICE">Office</SelectItem>
+                    <SelectItem value="REMOTE">Remote</SelectItem>
+                    <SelectItem value="HYBRID">Hybrid</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <FormField label="Gender" htmlFor="ue-gender" hint="Decides who can take women-only or men-only leave, such as maternity and paternity. Visible only to people who manage users.">
+                <Select value={form.gender} onValueChange={(value) => setForm({ ...form, gender: value })}>
+                  <SelectTrigger id="ue-gender"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Not recorded</SelectItem>
+                    <SelectItem value="FEMALE">Female</SelectItem>
+                    <SelectItem value="MALE">Male</SelectItem>
+                    <SelectItem value="OTHER">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <FormField label="Probation end date" htmlFor="ue-probation-end" hint="Leave empty to use the join date plus the workspace probation length.">
+                <Input id="ue-probation-end" type="date" value={form.probationEndDate} onChange={(e) => setForm({ ...form, probationEndDate: e.target.value })} />
+              </FormField>
+              <FormField label="Last working day" htmlFor="ue-last-working" hint="Set when someone is leaving. Used for the leavers list and exit encashment.">
+                <Input id="ue-last-working" type="date" value={form.lastWorkingDate} onChange={(e) => setForm({ ...form, lastWorkingDate: e.target.value })} />
+              </FormField>
               <FormField label="Employee ID" htmlFor="ue-employee-code" hint="Unique in the workspace. Also set by the CSV upload.">
                 <Input id="ue-employee-code" value={form.employeeCode} maxLength={64} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} placeholder="e.g. E-1042" />
               </FormField>
@@ -1357,7 +1415,7 @@ function UserEditDialog({
                 <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value })}>
                   <SelectTrigger id="ue-role"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {assignableRoles(viewerRole).map((role) => <SelectItem key={role} value={role}>{role.replace("_", " ")}</SelectItem>)}
+                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles, self: user?.id === viewerId }).map((role) => <SelectItem key={role} value={role}>{role.replaceAll("_", " ")}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </FormField>
@@ -1385,7 +1443,7 @@ function UserEditDialog({
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
                   <div className="flex flex-wrap gap-4">
-                    {roles
+                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles, self: user?.id === viewerId })
                       .filter((role) => role !== form.role)
                       .map((role) => (
                         <label key={role} className="flex items-center gap-1.5 text-sm">
@@ -3390,14 +3448,19 @@ export function ReportsPage() {
   // scale of hours. React Query already pauses an interval while the tab is hidden.
   const analytics = useQuery({ queryKey: ["admin-summary"], queryFn: () => reportApi.admin(), refetchInterval: 120_000, refetchIntervalInBackground: false });
   const ticketAnalytics = useQuery({ queryKey: ["ticket-summary"], queryFn: reportApi.tickets, refetchInterval: 120_000, refetchIntervalInBackground: false });
-  // Codes on the axis, full names in the tooltip — same convention as the Dashboard utilization
-  // chart, for the same reason: long names starved the axis of labels.
-  const projectData = (analytics.data?.byProject ?? []).map((row) => ({
-    name: row.project,
-    code: row.projectCode || String(row.project ?? "").slice(0, 10),
-    hours: Number(row._sum?.totalHours ?? 0)
-  }));
-  const priorityData = (ticketAnalytics.data?.byPriority ?? []).map((row) => ({ name: row.priority, count: row._count }));
+  // Top 10 by hours plus one "Other" bar: 60 projects made the old per-project axis unreadable.
+  // The full list stays one click away in the chart's Table view.
+  const projectRank = topNWithOther(
+    (analytics.data?.byProject ?? []).map((row) => ({ label: String(row.project ?? "—"), value: Number(row._sum?.totalHours ?? 0) })),
+    10,
+    "project"
+  );
+  // Fixed severity order, not API order, so the bars read the same on every load; a priority with no
+  // tickets keeps its row at zero instead of vanishing.
+  const priorityData = inFixedOrder(
+    (ticketAnalytics.data?.byPriority ?? []).map((row) => ({ label: row.priority, value: row._count })),
+    ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+  );
   // "now" tiles carry no delta; period tiles carry a printed comparison; a failed load is a dash —
   // see lib/admin-tiles.ts for why each of the old "vs yesterday" badges was wrong.
   const summaryTiles = reportsAdminTiles(analytics.data);
@@ -3433,33 +3496,14 @@ export function ReportsPage() {
           </div>
         </CardHeader>
         <CardContent>
-          <div
-            className="h-80"
-            role="img"
-            aria-label={"Logged hours per project: " + projectData.map((p) => p.name + " " + formatHours(p.hours)).join(", ") + "."}
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={projectData} margin={{ top: 18 }} accessibilityLayer>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="code" stroke="hsl(var(--muted-foreground))" fontSize={11} interval={0} />
-                <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                <RTooltip
-                  contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 8, color: "hsl(var(--popover-foreground))" }}
-                  labelFormatter={(_, payload: any) => payload?.[0]?.payload?.name ?? ""}
-                  formatter={(value: number) => [formatHours(Number(value)), "Logged hours"]}
-                />
-                <Bar dataKey="hours" fill="hsl(var(--primary))" radius={[6, 6, 0, 0]}>
-                  <LabelList
-                    dataKey="hours"
-                    position="top"
-                    fill="hsl(var(--muted-foreground))"
-                    fontSize={11}
-                    formatter={(value: number) => (value > 0 ? formatHours(Number(value)) : "")}
-                  />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <RankedBars
+            bars={projectRank.bars}
+            tableRows={projectRank.all}
+            ariaLabel={"Logged hours per project, top " + projectRank.bars.length + " bars: " + projectRank.bars.map((p) => p.label + " " + formatHours(p.value)).join(", ") + "."}
+            formatValue={formatHours}
+            labelHeading="Project"
+            valueHeading="Logged hours"
+          />
         </CardContent>
       </Card>
 
@@ -3475,23 +3519,13 @@ export function ReportsPage() {
           <CardDescription>Every ticket in the workspace, open and closed, by priority — critical first.</CardDescription>
         </CardHeader>
         <CardContent>
-          <div
-            className="h-72"
-            role="img"
-            aria-label={"Tickets by priority: " + priorityData.map((p) => p.name + " " + formatNumber(p.count)).join(", ") + "."}
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={priorityData} accessibilityLayer>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="name" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} allowDecimals={false} />
-                <RTooltip
-                  contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 8, color: "hsl(var(--popover-foreground))" }}
-                />
-                <Bar dataKey="count" fill="hsl(var(--accent))" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <RankedBars
+            bars={priorityData}
+            ariaLabel={"Tickets by priority: " + priorityData.map((p) => p.label + " " + formatNumber(p.value)).join(", ") + "."}
+            formatValue={formatNumber}
+            labelHeading="Priority"
+            valueHeading="Tickets"
+          />
         </CardContent>
       </Card>
       <StatusReportCard />

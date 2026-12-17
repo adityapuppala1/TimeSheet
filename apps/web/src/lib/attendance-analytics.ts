@@ -9,6 +9,13 @@ export type RangeDays = (typeof RANGE_OPTIONS)[number];
 /** The admin roles that see the Organisation tab — mirrors the server's assertOrgScope. */
 export const ORG_VIEW_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
 
+/** Who manages probation (plan 5 D5): the two admin roles, and anyone holding hr:manage (HR, HR Admin by key,
+ *  never by name). Mirrors the server's mayManageProbation. HR sees ONLY the Probation view inside
+ *  Organisation; the analytics and WFH report stay admin-only. */
+export function canManageProbation(user: { role: string; permissions: readonly string[] }): boolean {
+  return user.role === "SUPER_ADMIN" || user.role === "ADMIN" || user.permissions.includes("hr:manage");
+}
+
 /** A rate as a whole percent, or an em dash when there was nothing to divide by. */
 export function pctText(rate: number | null | undefined): string {
   return rate == null ? "—" : `${Math.round(rate * 100)}%`;

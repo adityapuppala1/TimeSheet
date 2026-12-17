@@ -12,7 +12,12 @@
  * SMTP rejections, so both directions are pinned.
  */
 import { describe, expect, it } from "vitest";
-import { normalizeErrorMessage, resolveLogTemplate } from "../../src/services/email-analytics.service.js";
+import {
+  buildHourlyBreakdown,
+  normalizeErrorMessage,
+  reconcilePerTemplate,
+  resolveLogTemplate
+} from "../../src/services/email-analytics.service.js";
 
 describe("resolveLogTemplate", () => {
   it("maps a category that is spelled like its template key straight through", () => {
@@ -95,5 +100,70 @@ describe("normalizeErrorMessage", () => {
   it("collapses whitespace and caps runaway multi-line SMTP transcripts", () => {
     expect(normalizeErrorMessage("  550   line one\n  line two  ")).toBe("550 line one line two");
     expect(normalizeErrorMessage("x".repeat(1000)).length).toBe(300);
+  });
+});
+
+describe("reconcilePerTemplate", () => {
+  const g = (template: string, status: string, n: number) => ({ template, status, n });
+
+  it("counts a range's sends, and still trends a template whose only traffic is today", () => {
+    // The range ends before today, so `welcome` has no window rows at all — its trend must not
+    // vanish with them (the old all-time loop only visited templates present in the main counts).
+    const { perTemplate, totals } = reconcilePerTemplate(
+      [g("timesheet.approved", "SENT", 4), g("timesheet.approved", "FAILED", 1)],
+      [g("welcome", "SENT", 2)],
+      [g("welcome", "SENT", 1)]
+    );
+    const approved = perTemplate.find((r) => r.key === "timesheet.approved")!;
+    expect(approved).toMatchObject({ total: 5, sent: 4, failed: 1, today: 0 });
+    expect(perTemplate.find((r) => r.key === "welcome")).toMatchObject({ total: 0, today: 2, yesterday: 1 });
+    expect(totals).toMatchObject({ total: 5, sent: 4, failed: 1 });
+  });
+
+  it("attributes a shared category to both cards and flags them, without double-counting the totals", () => {
+    const { perTemplate, totals } = reconcilePerTemplate([g("reminder.escalation", "SENT", 3)], [], []);
+    expect(perTemplate.find((r) => r.key === "reminder.escalation.employee")).toMatchObject({ total: 3, shared: true });
+    expect(perTemplate.find((r) => r.key === "reminder.escalation.manager")).toMatchObject({ total: 3, shared: true });
+    expect(totals.total).toBe(3);
+  });
+
+  it("keeps test sends and unmapped values visible", () => {
+    const { perTemplate, unmapped, totals } = reconcilePerTemplate([g("welcome.test", "SENT", 2), g("ad-hoc", "FAILED", 1)], [], []);
+    expect(perTemplate.find((r) => r.key === "welcome")).toMatchObject({ total: 2, test: 2 });
+    expect(unmapped).toEqual([expect.objectContaining({ template: "ad-hoc", total: 1, failed: 1 })]);
+    expect(totals).toMatchObject({ total: 3, test: 2, unmapped: 1 });
+  });
+});
+
+describe("buildHourlyBreakdown", () => {
+  it("zero-fills 24 hours and folds rows per hour and per template", () => {
+    const day = buildHourlyBreakdown("2026-12-11", [
+      { hour: 9, template: "welcome", status: "SENT", n: 3 },
+      { hour: 9, template: "welcome", status: "FAILED", n: 1 },
+      { hour: 14, template: "timesheet.submitted", status: "SENT", n: 2 }
+    ]);
+    expect(day.hours).toHaveLength(24);
+    expect(day.hours[9]).toEqual({ hour: 9, sent: 3, failed: 1, queued: 0, total: 4 });
+    expect(day.hours[0].total).toBe(0);
+    expect(day.totals).toEqual({ sent: 5, failed: 1, queued: 0, total: 6 });
+    // Busiest first.
+    expect(day.templates.map((t) => t.key)).toEqual(["welcome", "timesheet.submitted"]);
+    const welcome = day.templates[0];
+    expect(welcome.hours[9]).toBe(4);
+    expect(welcome.failedHours[9]).toBe(1);
+    expect(welcome.hours.reduce((a, b) => a + b, 0)).toBe(welcome.total);
+  });
+
+  it("labels shared and unmapped rows the same way the per-template table does", () => {
+    const day = buildHourlyBreakdown("2026-12-11", [
+      { hour: 8, template: "reminder.escalation", status: "SENT", n: 2 },
+      { hour: 8, template: "ad-hoc", status: "SENT", n: 1 },
+      { hour: 8, template: "reset.test", status: "SENT", n: 1 }
+    ]);
+    expect(day.templates.find((t) => t.key === "reminder.escalation.manager")).toMatchObject({ shared: true, sharedWith: ["reminder.escalation.employee"] });
+    expect(day.templates.find((t) => t.key === "ad-hoc")).toMatchObject({ mapped: false, total: 1 });
+    expect(day.templates.find((t) => t.key === "reset")).toMatchObject({ mapped: true, test: 1 });
+    // The day total counts each log row once, even though the shared row appears on two cards.
+    expect(day.totals.total).toBe(4);
   });
 });

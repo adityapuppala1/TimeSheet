@@ -17,7 +17,7 @@ import { closeFileLogging, initFileLogging } from "./config/logger.js";
 import { app } from "./app.js";
 import { controlPrisma } from "./config/control-prisma.js";
 import { env, serverTimezone } from "./config/env.js";
-import { productionSecretsToCheck, reusedSecretProblem } from "./config/production-secrets.js";
+import { knownWeakSecretProblem, productionSecretsToCheck, reusedSecretProblem } from "./config/production-secrets.js";
 import { applyDatabaseTimezone, disconnectAllTenantClients, getTenantClient } from "./config/prisma.js";
 import { tenantContext } from "./config/tenant-context.js";
 import { decryptSecret } from "./utils/encryption.js";
@@ -35,6 +35,14 @@ import { startSecurityWeeklyDigestWorker } from "./workers/security-weekly-diges
 import { startVerificationSweepWorker } from "./workers/verification-sweep.worker.js";
 import { startFaceRetentionWorker } from "./workers/face-retention.worker.js";
 import { startLeaveAccrualWorker } from "./workers/leave-accrual.worker.js";
+import { startHrChangeExpiryWorker } from "./workers/hr-change-expiry.worker.js";
+import { startHrDocumentExpiryWorker } from "./workers/hr-document-expiry.worker.js";
+import { startHrChecklistDigestWorker } from "./workers/hr-checklist-digest.worker.js";
+import { startHrProbationReviewWorker } from "./workers/hr-probation-review.worker.js";
+import { startHrExitWorker } from "./workers/hr-exit.worker.js";
+import { startHrPayrollWorker } from "./workers/hr-payroll.worker.js";
+import { startHrRetentionWorker } from "./workers/hr-retention.worker.js";
+import { startHrAccessLogRetentionWorker } from "./workers/hr-access-log-retention.worker.js";
 import { startWebhookRetryWorker } from "./workers/webhook-retry.worker.js";
 import { startBugPatternDigestWorker } from "./workers/bug-pattern-digest.worker.js";
 import { startAIEvalWorker } from "./workers/ai-eval.worker.js";
@@ -123,7 +131,7 @@ function assertProductionSafety() {
   if (env.NODE_ENV !== "production") return;
 
   for (const [name, value] of productionSecretsToCheck(env)) {
-    const weakness = looksLikeWeakSecret(value);
+    const weakness = looksLikeWeakSecret(value) ?? knownWeakSecretProblem(value);
     if (weakness) {
       console.error(`[boot] FATAL: ${name} ${weakness}.`);
       console.error("[boot] Generate a strong one with: openssl rand -hex 32  (or -base64 48 for JWT secrets)");
@@ -251,6 +259,14 @@ server.on("listening", async () => {
   startVerificationSweepWorker();
   startFaceRetentionWorker();
   startLeaveAccrualWorker();
+  startHrChangeExpiryWorker();
+  startHrDocumentExpiryWorker();
+  startHrChecklistDigestWorker();
+  startHrProbationReviewWorker();
+  startHrExitWorker();
+  startHrPayrollWorker();
+  startHrRetentionWorker();
+  startHrAccessLogRetentionWorker();
   startIdentityWeeklyDigestWorker();
   startWebhookRetryWorker();
   startBugPatternDigestWorker();

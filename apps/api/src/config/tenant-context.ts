@@ -14,11 +14,15 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PrismaClient } from "../generated/control-client/index.js";
+import type { TenantRequestProvenance } from "./request-provenance.js";
 
 export interface TenantContext {
   orgId: string;
   orgSlug: string;
   client: import("@prisma/client").PrismaClient;
+  /** HRMS gap fix A1: the request's IP and sanitised user agent (set by middleware/tenant.ts for a request; absent in a
+   *  worker tick). services/audit.service.ts stamps them on `hr.*` rows (config/request-provenance.ts). */
+  request?: TenantRequestProvenance;
 }
 
 export const tenantContext = new AsyncLocalStorage<TenantContext>();

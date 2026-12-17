@@ -104,7 +104,10 @@ COPY --chown=app:app apps/api/package.json apps/api/package.json
 # The generated Prisma clients are plain JS that tsc does not compile into dist/, but
 # config/control-prisma.js's compiled relative import expects them at dist/src/generated. A symlink
 # to the copy src/ already carries, instead of a second COPY of the same tree (and its engine).
-RUN ln -s ../../src/generated apps/api/dist/src/generated && chown -h app:app apps/api/dist/src/generated  && mkdir -p /app/uploads/avatars && chown -R app:app /app/uploads
+# /app/hr-private is the HR documents tree (STORAGE_HR_DIR's default here, spec C8): a sibling of
+# /app/uploads, never under it, owner-only. compose mounts its own named volume on it; created here
+# so a first boot on a fresh volume inherits app ownership and mode 700.
+RUN ln -s ../../src/generated apps/api/dist/src/generated && chown -h app:app apps/api/dist/src/generated  && mkdir -p /app/uploads/avatars /app/hr-private && chown -R app:app /app/uploads /app/hr-private && chmod 700 /app/hr-private
 USER app
 EXPOSE 4000
 CMD ["node", "apps/api/dist/src/server.js"]

@@ -14,7 +14,8 @@
  *    the fourteen days a request may wait;
  *  - someone who became a member meanwhile is LINKED, never given a second account or a second seat;
  *  - a new account is an EMPLOYEE unless a super admin chooses otherwise (the same rule as `roles`
- *    on user create), and it has no password anybody knows: approval mails a single-use 72-hour link;
+ *    on user create; HR and HR_ADMIN also need the plan's HRMS core, user-authority.service.ts), and
+ *    it has no password anybody knows: approval mails a single-use 72-hour link;
  *  - expiry is lazy — a PENDING row past `expiresAt` is written EXPIRED the next time anything reads
  *    it, so no job has to run for the Requests tab to be right.
  */
@@ -28,9 +29,11 @@ import { audit } from "./audit.service.js";
 import { syncSubscriptionSeats } from "./billing-sync.service.js";
 import { templates } from "./mail-templates.js";
 import { dispatchInAppToMany, dispatchTransactional } from "./notify.service.js";
+import { passwordSignInRefused } from "./password-sign-in.js";
 import { getEffectiveSeatLimit } from "./plan-limits.service.js";
 import { countActiveSeats } from "./seat-count.service.js";
 import { issueSetPasswordLink } from "./set-password-link.service.js";
+import { grantRefusal, resolveGrantContext } from "./user-authority.service.js";
 import { rememberWorkspaceMembership, tenantBaseUrl } from "./workspace-directory.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -168,6 +171,11 @@ export async function approveJoinRequest(
   if (role !== "EMPLOYEE" && actor.role !== "SUPER_ADMIN") {
     throw new AppError(403, "Only a super admin can approve someone as more than an Employee.");
   }
+  // The same grant rule User Management applies (user-authority.service.ts): HR and HR_ADMIN have
+  // their own grantors and need the plan's HRMS core. A new account, so nothing is held yet. Checked
+  // before anything is read or written; the linked-member path below grants nothing either way.
+  const grantRefused = grantRefusal(actor, [role], await resolveGrantContext([role], { id: null }));
+  if (grantRefused) throw new AppError(403, grantRefused);
 
   const row = await loadPending(id, now);
   const org = await workspaceOrThrow(options.orgId);
@@ -240,12 +248,6 @@ export async function approveJoinRequest(
     await mailApproved(row, org.name, actionUrl, "Choose your password");
   }
   return { userId, linked: false };
-}
-
-/** The same test auth.service.ts#login refuses a password sign-in on — keep the two in step. */
-async function passwordSignInRefused(orgId: string): Promise<boolean> {
-  const method = await controlPrisma.orgAuthMethod.findUnique({ where: { organizationId: orgId }, select: { requireSsoOnly: true, passwordLoginEnabled: true } });
-  return Boolean(method && (method.requireSsoOnly || !method.passwordLoginEnabled));
 }
 
 async function linkExistingMember(row: { id: string; email: string; name: string }, userId: string, actorId: string, workspaceName: string, now: Date) {

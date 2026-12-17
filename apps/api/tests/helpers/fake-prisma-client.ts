@@ -95,6 +95,8 @@ export function createFakeTenantClient(): PrismaClient {
     maintenanceSettings: { upsert: vi.fn() },
     session: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     $queryRaw: vi.fn(),
+    // Plan 6 D20: the SCIM reactivation reads whether the person's HR data was erased (no case, by default).
+    hrRetentionCase: { findFirst: vi.fn().mockResolvedValue(null) },
     user: {
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn(),

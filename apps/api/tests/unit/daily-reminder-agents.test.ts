@@ -30,6 +30,10 @@ const PEOPLE: Person[] = [
   // An AI teammate owned by Meera: an ACTIVE EMPLOYEE row that will never fill a timesheet.
   { id: "bot", name: "Triage bot", email: "bot@acme.test", status: "ACTIVE", deletedAt: null, isAgent: true, role: "EMPLOYEE", timezone: null, manager: MEERA },
   // A person whose manager field points at an agent identity.
+  // HR staff hold the EMPLOYEE baseline, so they log time too. An ADMIN does not (unchanged).
+  { id: "hana", name: "Hana", email: "hana@acme.test", status: "ACTIVE", deletedAt: null, isAgent: false, role: "HR", timezone: "Asia/Kolkata", manager: null },
+  { id: "hadi", name: "Hadi", email: "hadi@acme.test", status: "ACTIVE", deletedAt: null, isAgent: false, role: "HR_ADMIN", timezone: "Asia/Kolkata", manager: null },
+  { id: "adam", name: "Adam", email: "adam@acme.test", status: "ACTIVE", deletedAt: null, isAgent: false, role: "ADMIN", timezone: "Asia/Kolkata", manager: null },
   { id: "riya", name: "Riya", email: "riya@acme.test", status: "ACTIVE", deletedAt: null, isAgent: false, role: "EMPLOYEE", timezone: "Asia/Kolkata", manager: MAX }
 ];
 
@@ -77,7 +81,8 @@ describe("the daily reminder", () => {
   it("reminds people, never an AI agent identity", async () => {
     // Thursday 1 October 2026, 16:00 IST.
     await runDailyReminders(new Date("2026-10-01T10:30:00.000Z"));
-    expect(sent.map((s) => s.userId).sort()).toEqual(["asha", "riya"]);
+    expect(sent.map((s) => s.userId).sort()).toEqual(["asha", "hadi", "hana", "riya"]);
+    expect(sent.map((s) => s.userId)).not.toContain("adam");
   });
 });
 
@@ -87,10 +92,10 @@ describe("the next-morning escalation", () => {
     const result = await runEscalationReminders(new Date("2026-10-02T03:30:00.000Z"));
     const recipients = sent.map((s) => s.userId);
     // Asha and Riya are told; Meera hears about Asha — not about her agent, which never logs time.
-    expect(recipients.filter((id) => id !== "meera").sort()).toEqual(["asha", "riya"]);
+    expect(recipients.filter((id) => id !== "meera").sort()).toEqual(["asha", "hadi", "hana", "riya"]);
     expect(recipients.filter((id) => id === "meera")).toHaveLength(1);
     expect(recipients).not.toContain("bot");
     expect(recipients).not.toContain("max");
-    expect(result).toEqual({ employees: 2, managers: 1 });
+    expect(result).toEqual({ employees: 4, managers: 1 });
   });
 });

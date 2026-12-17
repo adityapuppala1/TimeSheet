@@ -18,7 +18,11 @@ export default defineConfig({
     env: {
       NODE_ENV: "test",
       DATABASE_URL: tenantUrl,
-      CONTROL_DATABASE_URL: controlUrl
+      CONTROL_DATABASE_URL: controlUrl,
+      // Test-only HR key ring (utils/hr-crypto.ts), not a credential. Set here rather than inherited
+      // from apps/api/.env so the integration tier always has one; it must differ from the
+      // ENCRYPTION_KEY that .env supplies (env.ts refuses to boot when a ring key equals it).
+      HR_DATA_KEYS: "v1:7e44dff877728ea858fee936c0471128ff0767cdfcbecf2603de1bc9a7443e46"
       // JWT_*_SECRET / ENCRYPTION_KEY / ANTHROPIC_API_KEY are deliberately NOT overridden here —
       // they fall through from the developer's real apps/api/.env (dotenv.config() in env.ts
       // never clobbers an already-set process.env var), so encryptSecret/decryptSecret used by

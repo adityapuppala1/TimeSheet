@@ -83,6 +83,68 @@ describe("leave service", () => {
   });
 });
 
+describe("gender-restricted types (7.6: maternity for women, paternity for men)", () => {
+  beforeEach(() => {
+    addUser(world, { id: "she", managerId: "mgr", gender: "FEMALE" });
+    addUser(world, { id: "he", managerId: "mgr", gender: "MALE" });
+    addUser(world, { id: "they", managerId: "mgr", gender: "OTHER" });
+    addType(world, { code: "ML", annualQuota: 0, scopeGenders: ["FEMALE"] });
+    addType(world, { code: "PAT", annualQuota: 5, scopeGenders: ["MALE"] });
+  });
+
+  it("the pure rule: a restricted gender must match; not recorded is out", () => {
+    expect(calc.inPolicyScope({ scopeGenders: ["FEMALE"] }, { gender: "FEMALE" })).toBe(true);
+    expect(calc.inPolicyScope({ scopeGenders: ["FEMALE"] }, { gender: "MALE" })).toBe(false);
+    expect(calc.inPolicyScope({ scopeGenders: ["FEMALE"] }, { gender: null })).toBe(false);
+    expect(calc.inPolicyScope({ scopeGenders: ["FEMALE"] }, {})).toBe(false);
+    expect(calc.inPolicyScope({ scopeGenders: [] }, {})).toBe(true);
+    expect(calc.inPolicyScope({ scopeGenders: ["FEMALE", "OTHER"] }, { gender: "OTHER" })).toBe(true);
+    // Calendars have no gender axis: a calendar scope never excludes on gender.
+    expect(calc.hasScope({ scopeGenders: ["FEMALE"] } as never)).toBe(false);
+  });
+
+  it("each person sees and holds a balance only for the types that apply to them", async () => {
+    const codes = async (id: string) => (await leave.listLeaveTypes(false, id)).map((t) => t.code).sort();
+    expect(await codes("she")).toEqual(["CL", "ML"]);
+    expect(await codes("he")).toEqual(["CL", "PAT"]);
+    expect(await codes("they")).toEqual(["CL"]);
+    expect(await codes("unset")).toEqual(["CL"]);
+    expect((await leave.getBalances("he", { now: NOW })).balances.map((b) => b.leaveType.code).sort()).toEqual(["CL", "PAT"]);
+  });
+
+  it("refuses maternity leave for a man and paternity leave for a woman or someone not recorded", async () => {
+    const apply = (userId: string, code: string) =>
+      leave.applyLeave({ userId, leaveTypeCode: code, startDate: "2026-11-25", endDate: "2026-11-25", source: "WEB", actorId: userId, now: NOW });
+    credit(world, "he", "type-ML", 2026, 5);
+    credit(world, "she", "type-PAT", 2026, 5);
+    credit(world, "unset", "type-PAT", 2026, 5);
+    await expect(apply("he", "ML")).rejects.toMatchObject({ statusCode: 422, code: "LEAVE_TYPE_OUT_OF_SCOPE" });
+    await expect(apply("she", "PAT")).rejects.toMatchObject({ statusCode: 422, code: "LEAVE_TYPE_OUT_OF_SCOPE" });
+    await expect(apply("unset", "PAT")).rejects.toMatchObject({ statusCode: 422, code: "LEAVE_TYPE_OUT_OF_SCOPE" });
+    expect(world.leaveRequest).toHaveLength(0);
+    credit(world, "he", "type-PAT", 2026, 5);
+    expect((await apply("he", "PAT")).request.days).toBe(1);
+  });
+
+  it("accrues paternity leave for men only", async () => {
+    await runLeaveAccrual(NOW);
+    const accrued = (user: string) => world.leaveBalanceLedger.filter((l) => l.userId === user && l.leaveTypeId === "type-PAT").length;
+    expect(accrued("he")).toBe(1);
+    expect(accrued("she")).toBe(0);
+    expect(accrued("they")).toBe(0);
+    expect(accrued("unset")).toBe(0);
+  });
+
+  it("the type body takes a gender list and stores an empty one as everyone", () => {
+    expect(leave.leaveTypeBody.partial().safeParse({ scopeGenders: ["FEMALE"] }).success).toBe(true);
+    expect(leave.leaveTypeBody.partial().safeParse({ scopeGenders: ["WOMEN"] }).success).toBe(false);
+    expect(leave.leaveTypeColumns({ scopeGenders: ["MALE", "MALE"] }).scopeGenders).toEqual(["MALE"]);
+    expect(leave.leaveTypeColumns({ scopeGenders: [] }).scopeGenders).not.toEqual([]);
+    expect(leave.leaveTypeColumns({}).scopeGenders).toBeUndefined();
+    expect(leave.publicLeaveType({ ...world.leaveType.find((t) => t.code === "ML") } as never).scopeGenders).toEqual(["FEMALE"]);
+  });
+});
+
 describe("accrual", () => {
   it("skips people outside a type's scope", async () => {
     await runLeaveAccrual(NOW);

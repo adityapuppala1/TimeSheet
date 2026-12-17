@@ -67,12 +67,15 @@ export interface PageHeaderProps {
   actions?: ReactNode;
   /** Off by default on pages that are their own landmark (the dashboard); on everywhere else. */
   breadcrumb?: boolean;
+  /** Replaces the last crumb's label when the sidebar's name for the route is not what this view shows (leave off, work from home on). */
+  crumbLabel?: string;
   className?: string;
 }
 
-export function PageHeader({ title, description, icon: Icon, actions, breadcrumb = true, className }: Readonly<PageHeaderProps>) {
+export function PageHeader({ title, description, icon: Icon, actions, breadcrumb = true, crumbLabel, className }: Readonly<PageHeaderProps>) {
   const { pathname } = useLocation();
   const crumbs = breadcrumb ? crumbsFor(pathname) : [];
+  if (crumbLabel && crumbs.length > 0) crumbs[crumbs.length - 1] = { ...crumbs[crumbs.length - 1], label: crumbLabel };
 
   return (
     <div className={cn("grid gap-2", className)}>

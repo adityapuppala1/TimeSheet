@@ -123,7 +123,10 @@ const audit = vi.fn(async () => undefined);
 vi.mock("../../src/services/audit.service.js", () => ({ audit }));
 let seatLimit = 10;
 let activeSeats = 3;
-vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: vi.fn(async () => seatLimit) }));
+/** The plan's hrmsCoreEnabled: approving someone as HR or HR_ADMIN needs it. */
+let hrmsCore = true;
+const isPlanningCapabilityAllowed = vi.fn(async (_org: string, key: string) => key === "hrmsCoreEnabled" && hrmsCore);
+vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: vi.fn(async () => seatLimit), isPlanningCapabilityAllowed }));
 vi.mock("../../src/services/seat-count.service.js", () => ({ countActiveSeats: vi.fn(async () => activeSeats) }));
 const syncSubscriptionSeats = vi.fn(async () => undefined);
 vi.mock("../../src/services/billing-sync.service.js", () => ({ syncSubscriptionSeats }));
@@ -149,6 +152,7 @@ beforeEach(() => {
   orgStatus = "ACTIVE";
   seatLimit = 10;
   activeSeats = 3;
+  hrmsCore = true;
   vi.clearAllMocks();
   users.set("sa-1", { id: "sa-1", email: "boss@acme.com", name: "Boss", status: "ACTIVE", deletedAt: null, roleName: "SUPER_ADMIN" });
 });
@@ -242,6 +246,42 @@ describe("approving", () => {
     expect(tenant.role.findUniqueOrThrow).toHaveBeenLastCalledWith({ where: { name: "MANAGER" } });
     expect(requests.get(id!)?.roleGranted).toBe("MANAGER");
     expect(result.linked).toBe(false);
+  });
+
+  it("refuses approving someone as HR or HR_ADMIN while the plan lacks HRMS core", async () => {
+    const { id } = await ask();
+    hrmsCore = false;
+    for (const role of ["HR", "HR_ADMIN"] as const) {
+      await expect(approveJoinRequest(id!, superAdmin, { orgId: "org-1", role, now })).rejects.toMatchObject({
+        statusCode: 403,
+        message: expect.stringMatching(/plan/i)
+      });
+    }
+    expect(tenant.user.create).not.toHaveBeenCalled();
+    expect(requests.get(id!)?.status).toBe("PENDING");
+  });
+
+  it("refuses an ADMIN approving someone as HR or HR_ADMIN, whatever the plan", async () => {
+    const { id } = await ask();
+    for (const role of ["HR", "HR_ADMIN"] as const) {
+      await expect(approveJoinRequest(id!, admin, { orgId: "org-1", role, now })).rejects.toMatchObject({ statusCode: 403 });
+    }
+    expect(tenant.user.create).not.toHaveBeenCalled();
+  });
+
+  it("lets a super admin approve someone as HR when the plan includes HRMS core", async () => {
+    const { id } = await ask();
+    const result = await approveJoinRequest(id!, superAdmin, { orgId: "org-1", role: "HR", now });
+    expect(result.linked).toBe(false);
+    expect(isPlanningCapabilityAllowed).toHaveBeenCalledWith("org-1", "hrmsCoreEnabled");
+    expect(tenant.role.findUniqueOrThrow).toHaveBeenLastCalledWith({ where: { name: "HR" } });
+    expect(requests.get(id!)?.roleGranted).toBe("HR");
+  });
+
+  it("does not read the HRMS entitlement for an ordinary approval", async () => {
+    const { id } = await ask();
+    await approveJoinRequest(id!, superAdmin, { orgId: "org-1", role: "MANAGER", now });
+    expect(isPlanningCapabilityAllowed).not.toHaveBeenCalled();
   });
 
   it("refuses a request that has already been decided", async () => {

@@ -251,6 +251,22 @@ describe("the workforce card (H4)", () => {
   });
 });
 
+describe("the workforce population is one role set on both sides (HRMS 1a)", () => {
+  it("the raw person-day COUNT names exactly the roles WORKFORCE_WHERE does, HR and HR_ADMIN included", async () => {
+    const { WORKFORCE_WHERE } = await import("../../src/services/admin-summary.service.js");
+    await request(app).get(`/reports/admin-summary?${week}`).expect(200);
+    const ALL_ROLES = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE", "HR", "HR_ADMIN"];
+    expect(state.rawCalls.length).toBeGreaterThan(0);
+    for (const call of state.rawCalls) {
+      // A role named inline ('EMPLOYEE') or bound as a parameter (Prisma.join) counts the same.
+      const text = `${call.sql} ${JSON.stringify(call.values)}`;
+      const named = ALL_ROLES.filter((role) => new RegExp(`['"]${role}['"]`).test(text));
+      expect(named.sort()).toEqual([...WORKFORCE_WHERE.role.name.in].sort());
+    }
+    expect(WORKFORCE_WHERE.role.name.in).toEqual(expect.arrayContaining(["HR", "HR_ADMIN"]));
+  });
+});
+
 describe("the stat tiles (M4)", () => {
   it("reports the period's approved hours, not the all-time total", async () => {
     state.timesheets = [entry("asha", "2026-08-25", 8), entry("asha", "2026-07-02", 5), entry("ben", "2026-08-18", 3)];

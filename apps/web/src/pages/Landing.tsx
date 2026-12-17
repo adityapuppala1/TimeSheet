@@ -384,6 +384,13 @@ const FEATURES: Feature[] = [
     body: "Off until an admin switches it on. Then a punch-in after login — optional (a banner) or mandatory — with location and a face check as separate, off-by-default options; managers see a map of who punched near which site but only a distance, and only a super admin ever sees coordinates; a street map is a separate opt-in. Holiday calendars adjust expected hours, an 11:00 reminder email can be muted per role, and a past working day with no entries asks for a reason from a dropdown (or Other). Punches arrive from the web, the API, a signed webhook, MCP, CSV or an HRMS/biometric feed, each record keeping its source, with source priority settling conflicts. Shifts (night shifts included) set each person's expected hours, and work sites can label, flag or block a punch by place. Employees can request a correction for a missed punch and claim weekly overtime, both approved by their manager, and a rotating single-use QR code on a kiosk screen lets people punch in from their own phone. Worked hours, overtime and short days, late-mark proposals a super admin confirms, forgotten punch-outs reminded or closed, a payroll-ready summary and daily register with a month lock, an absence score and pattern flag for managers, and an AI weekly summary that never sees names. Once it is on, the home dashboard and Reports show leave, holidays and missed punch-ins, and a day off is never counted as a gap."
   },
   {
+    icon: UsersRound,
+    group: "Track the work",
+    gate: "hrmsCoreEnabled",
+    title: "People (HR), opt-in and plan-tiered",
+    body: "An HR module that stays off until a workspace switches it on. Team plans get an encrypted HR profile where a second person checks every bank, ID or legal-name change, a private document store with verification and expiry reminders, policy and privacy-notice acknowledgements, joining checklists for pre-joiners, retention reviews with a two-person erase, and a Download my data export for each person. Enterprise adds probation reviews, exits with notice rules and deactivation on the last day, and a payroll hand-off file for your provider. No salary is ever calculated, and Ask AI never reads HR data."
+  },
+  {
     icon: CalendarCheck,
     group: "Track the work",
     gate: "leaveManagementEnabled",

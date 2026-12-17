@@ -60,6 +60,8 @@ spec:
           volumeMounts:
             - name: uploads
               mountPath: /app/uploads
+            - name: hr-private
+              mountPath: {{ .Values.storage.hrDir | default "/app/hr-private" }}
             {{- if and .Values.nativeAi.enabled (eq .Values.nativeAi.mode "embedded") }}
             - name: models
               mountPath: {{ .Values.nativeAi.modelDir }}
@@ -68,6 +70,9 @@ spec:
         - name: uploads
           persistentVolumeClaim:
             claimName: {{ include "timesphere.fullname" . }}-api-uploads
+        - name: hr-private
+          persistentVolumeClaim:
+            claimName: {{ include "timesphere.fullname" . }}-api-hr-private
         {{- if and .Values.nativeAi.enabled (eq .Values.nativeAi.mode "embedded") }}
         - name: models
           persistentVolumeClaim:

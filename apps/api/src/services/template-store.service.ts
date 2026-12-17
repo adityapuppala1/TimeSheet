@@ -60,6 +60,26 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // Comp-off, attendance corrections and overtime claims share one pair, with the kind as a variable.
   "attendance.requested": ["approverName", "employeeName", "requestKind", "summary", "appUrl"],
   "attendance.decided": ["name", "requestKind", "decision", "decidedBy", "summary", "note", "appUrl"],
+  "hr.probation": ["name", "subject", "message", "appUrl"],
+  // HRMS 6 (D16): fixed copy; the exit and retention notices never hand them a name, a type, a date or a reason.
+  "hr.exit": ["name", "subject", "message", "appUrl"],
+  "hr.retention_due": ["name", "subject", "message", "appUrl"],
+  // HRMS 7 (D17): fixed copy; the payroll notices never hand them a figure, a name of someone in the month or a reason.
+  "hr.payroll": ["name", "subject", "message", "appUrl"],
+  "hr.payroll_action": ["name", "subject", "message", "appUrl"],
+  "hr.change_requested": ["name", "subject", "message", "appUrl"],
+  "hr.change_decided": ["name", "subject", "message", "appUrl"],
+  // HRMS 3a (D16): fixed copy; the service never hands it a document type, a reason or a file name.
+  "hr.document_decided": ["name", "subject", "message", "appUrl"],
+  // HRMS 3b (D10): fixed copy; the sweep never hands it a document type, a date or a count.
+  "hr.document_expiring": ["name", "subject", "message", "appUrl"],
+  // Deliberately absent: "hr.policy_published" (in-app only, plan 3b D16). No email leg, so nothing to edit.
+  // HRMS 4a (D10): fixed copy; the digest never hands it a person, a task or a count.
+  "hr.checklist_overdue": ["name", "subject", "message", "appUrl"],
+  // Deliberately absent: hr.checklist_assigned (in-app only, plan 4a D10). No email leg, so nothing to edit.
+  // Deliberately absent: "hr.change_notice", the subject's fraud-guard email (HRMS 1b D8). It is
+  // sent with fixed copy straight through sendMail, so no super admin can reword or blank it.
+  "hr.wfh_cancelled": ["name", "subject", "message", "appUrl"],
 
   // Ticketing
   "ticket.assigned": ["assigneeName", "ticketKey", "title", "priority", "assignedBy", "type", "module", "description", "appUrl"],
@@ -98,6 +118,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "workspace.join_request": ["requesterName", "requesterEmail", "message", "workspaceName", "reviewUrl", "appUrl"],
   "workspace.join_approved": ["name", "workspaceName", "actionUrl", "actionLabel", "appUrl"],
   "workspace.join_declined": ["name", "workspaceName", "note", "appUrl"],
+  // HRMS 4b (D7): an account made for someone else (an HR conversion). Sent sensitive: the body carries a set-password link.
+  "user.invite": ["name", "workspaceName", "actionUrl", "actionLabel", "appUrl"],
   "account.password_changed": ["name", "changedAt", "how", "forgotUrl", "appUrl"]
 };
 
@@ -124,6 +146,19 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "leave.decided": "Sent to the person who asked for leave when their request is approved or rejected.",
   "attendance.requested": "Sent to the approver when a comp-off request, attendance correction or overtime claim needs a decision.",
   "attendance.decided": "Sent to the person who made a comp-off request, attendance correction or overtime claim when it is approved or rejected.",
+  "hr.wfh_cancelled": "Work from home: an administrator cancelled someone's approved or pending work-from-home day(s) (to that person, with the reason).",
+  "hr.change_requested": "HR change approvals: an HR change (for example a bank or ID detail) is waiting for a checker. No value is ever included.",
+  "hr.change_decided": "HR change approvals: the person who asked for an HR change is told it was approved, rejected or expired. No value is ever included.",
+  "hr.document_decided": "HR documents: the person is told one of their documents was verified or not accepted. Never the document type, the reason or a file name.",
+  "hr.document_expiring": "HR documents: a person or HR is told some documents expire soon. Never a type, a date or a count.",
+  "hr.checklist_overdue": "HR checklists: a person or HR is told some checklist tasks are overdue. Never a person, a task or a count.",
+  "hr.probation": "Probation notices: confirmation and extension (to the person and their manager), and the reminder before a probation ends (to the manager, else HR: super admins, HR and HR admins).",
+  "hr.exit": "Exit notices: a resignation to accept, an exit accepted, withdrawn or rescinded, a last working day changed, and a blocked deactivation. Never a name, a type, a date or a reason.",
+  "hr.payroll":
+    "Payroll outcomes: a month locked, a lock request sent back, or a month re-opened (to whoever asked and the payroll team). Never a figure, a name of someone in the month or a reason.",
+  "hr.payroll_action":
+    "Payroll requests: a month waiting for lock approval or a re-open waiting (to the HR approvers), and last month ready to export (to the payroll team). Never a figure, a name of someone in the month or a reason.",
+  "hr.retention_due": "HR record retention: the weekly note to HR that some former employees' or candidates' records are due for review, with how many (plan 6 D10). Never a name, a date or a reason.",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
   "reminder.punch_out":
@@ -196,6 +231,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "workspace.join_approved":
     "To the person whose join request was approved — with a single-use, 72-hour link to choose a password, or a sign-in link if they already had an account or the workspace signs in through SSO only.",
   "workspace.join_declined": "To the person whose join request was declined, with the decider's note if they left one.",
+  "user.invite":
+    "A new account made for someone (for example an HR conversion). The link lets them choose a password, or sign in with the company account.",
   // Reviewed: a template KEY containing the word "password", described in prose — not a credential.
   // eslint-disable-next-line sonarjs/no-hardcoded-passwords -- a description string, not a secret
   "account.password_changed": "To the account holder whenever their password changes — from Profile, or through a reset or welcome link — with a reset link in case it was not them."
@@ -408,6 +445,50 @@ export function sampleVariables(key: string): Record<string, string> {
       name: "Aanya Sharma", requestKind: "comp-off request", decision: "approved", decidedBy: "Mira Kapoor",
       summary: "Worked 2026-06-06, 1 day(s)", note: "Thanks for covering.", appUrl: "https://timesphere.local"
     },
+    "hr.wfh_cancelled": {
+      name: "Aanya Sharma", subject: "Your work-from-home day(s) were cancelled",
+      message: "An administrator cancelled your work from home on 2026-12-23 to 2026-12-24 (2 day(s)). Reason: office audit those days.", appUrl: "https://timesphere.local"
+    },
+    "hr.change_requested": {
+      name: "Mira Kapoor", subject: "HR change waiting for approval",
+      message: "Dev Rao asked to change Bank account number for Aanya Sharma.", appUrl: "https://timesphere.local"
+    },
+    "hr.change_decided": {
+      name: "Dev Rao", subject: "Your HR change was approved",
+      message: "Bank account number for Aanya Sharma: approved by Mira Kapoor.", appUrl: "https://timesphere.local"
+    },
+    "hr.document_decided": {
+      name: "Aanya Sharma", subject: "An HR document needs another look",
+      message: "HR couldn't accept one of your documents. Open My HR profile > Documents to see why.", appUrl: "https://timesphere.local"
+    },
+    "hr.document_expiring": {
+      name: "Aanya Sharma", subject: "Some of your HR documents expire soon",
+      message: "Open My HR profile > Documents to see which ones and upload new copies.", appUrl: "https://timesphere.local"
+    },
+    "hr.checklist_overdue": {
+      name: "Aanya Sharma", subject: "You have overdue checklist tasks",
+      message: "Open My work to see them.", appUrl: "https://timesphere.local"
+    },
+    "hr.probation": {
+      name: "Aanya Sharma", subject: "Your employment has been confirmed",
+      message: "Your probation is complete and your employment is confirmed with effect from 2026-06-30.", appUrl: "https://timesphere.local"
+    },
+    "hr.exit": {
+      name: "Aanya Sharma", subject: "There's an update about your employment",
+      message: "Open TimeSphere to read it.", appUrl: "https://timesphere.local"
+    },
+    "hr.retention_due": {
+      name: "Aanya Sharma", subject: "Some HR records are due for review",
+      message: "Open People > Retention to review them.", appUrl: "https://timesphere.local"
+    },
+    "hr.payroll": {
+      name: "Aanya Sharma", subject: "Payroll for November 2026 was locked",
+      message: "Open TimeSphere to see it.", appUrl: "https://timesphere.local"
+    },
+    "hr.payroll_action": {
+      name: "Aanya Sharma", subject: "Payroll for November 2026 is waiting for your approval",
+      message: "Open TimeSphere to check it.", appUrl: "https://timesphere.local"
+    },
     "reminder.escalation.manager": {
       managerName: "Mira Kapoor", employeeName: "Aanya Sharma",
       employeeEmail: "aanya@example.com", missedDate: "2026-05-26",
@@ -573,6 +654,12 @@ export function sampleVariables(key: string): Record<string, string> {
       actionLabel: "Choose your password"
     },
     "workspace.join_declined": { name: "Sam Patel", workspaceName: "Northwind", note: "Please use your client's workspace instead." },
+    "user.invite": {
+      name: "Sam Patel",
+      workspaceName: "Northwind",
+      actionUrl: "https://northwind.timesphere.local/reset-password?token=demo&welcome=1",
+      actionLabel: "Choose your password"
+    },
     "account.password_changed": {
       name: "Sam Patel",
       changedAt: "Thu, 02 Oct 2026 09:41:00 GMT",
@@ -631,6 +718,10 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "account.password_changed": {
     subject: "Your TimeSphere password was changed",
     html: compiledTemplates.passwordChanged({ name: V("name"), changedAt: V("changedAt"), how: V("how"), forgotUrl: V("forgotUrl") })
+  },
+  "user.invite": {
+    subject: "Your {{workspaceName}} account is ready",
+    html: compiledTemplates.userInvite({ name: V("name"), workspaceName: V("workspaceName"), actionUrl: V("actionUrl"), actionLabel: V("actionLabel") })
   },
   "workspace.join_declined": {
     subject: "Your request to join {{workspaceName}}",
@@ -735,6 +826,57 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
       name: V("name"), requestKind: V("requestKind"), decision: V("decision"), decidedBy: V("decidedBy"),
       summary: V("summary"), note: V("note")
     })
+  },
+  "hr.wfh_cancelled": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.change_requested": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.change_decided": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // The button opens the person's own HR profile, where the document (and a reject reason) is shown.
+  "hr.document_decided": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/profile/hr" })
+  },
+  // One template for both audiences (the person and HR), so its button opens the app; the code's own copy
+  // (the fallback) sends each audience to its page.
+  "hr.document_expiring": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // One template for both audiences (an assignee and HR), like hr.document_expiring: its button opens the app; the
+  // code's own copy (the fallback) sends each audience to its page.
+  "hr.checklist_overdue": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.probation": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // HRMS 6 (D16): fixed copy from the service, like hr.probation.
+  "hr.exit": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.retention_due": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // HRMS 7 (D17): fixed copy from the service, like hr.exit.
+  "hr.payroll": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.payroll_action": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },
   "reminder.punch_in": {
     subject: "You haven't punched in yet ({{date}})",

@@ -227,6 +227,8 @@ describe("PATCH /:orgSlug/v2/Users/:id — deprovision/reactivate", () => {
 
     expect(res.status).toBe(200);
     expect(client.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "INACTIVE" } }));
+    // Plan 6 D8 (C6): deprovisioning ends the person's sessions (and every other credential), so a reactivation brings none back.
+    expect(client.session.updateMany).toHaveBeenCalledWith({ where: { userId: "user-1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
   });
 
   it("replace active:true reactivates the user", async () => {
@@ -241,6 +243,29 @@ describe("PATCH /:orgSlug/v2/Users/:id — deprovision/reactivate", () => {
 
     expect(res.status).toBe(200);
     expect(client.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "ACTIVE" } }));
+    // Plan 6 review SF1: the old credentials are revoked BEFORE the reactivation is written, so none comes back with it.
+    expect(client.session.updateMany).toHaveBeenCalledWith({ where: { userId: "user-1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(vi.mocked(client.session.updateMany).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.user.update).mock.invocationCallOrder[0]);
+  });
+
+  it("plan 6 D20: active:true for a person whose HR data was erased is 409, revokes and writes nothing; checked again under the row lock", async () => {
+    vi.mocked(client.user.findFirst).mockResolvedValue({ ...existingUser, status: "INACTIVE" } as never);
+    vi.mocked(client.user.count).mockResolvedValue(3);
+    vi.mocked(client.hrRetentionCase.findFirst).mockResolvedValue({ id: "case-1" } as never);
+    const body = { Operations: [{ op: "replace", path: "active", value: true }] };
+    const res = await request(buildScimApp()).patch(`/api/scim/${ORG_SLUG}/v2/Users/user-1`).set(scimAuthHeader()).send(body);
+    expect(res.status).toBe(409);
+    expect(res.body.detail).toBe("This person's HR data was erased under the retention policy, so the account can't be reactivated.");
+    expect(client.hrRetentionCase.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { subjectUserId: "user-1", lastErasedAt: { not: null } } }));
+    expect(client.user.update).not.toHaveBeenCalled();
+    expect(client.session.updateMany).not.toHaveBeenCalled();
+
+    // An erase that committed between the plain read and the lock: refused under the lock, nothing written.
+    vi.mocked(client.hrRetentionCase.findFirst).mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "case-1" } as never);
+    const late = await request(buildScimApp()).patch(`/api/scim/${ORG_SLUG}/v2/Users/user-1`).set(scimAuthHeader()).send(body);
+    expect(late.status).toBe(409);
+    expect(client.$queryRaw).toHaveBeenCalled();
+    expect(client.user.update).not.toHaveBeenCalled();
   });
 
   /**
@@ -378,6 +403,8 @@ describe("DELETE /:orgSlug/v2/Users/:id — soft-deactivate", () => {
     expect(res.status).toBe(204);
     expect(client.user.update).toHaveBeenCalledWith({ where: { id: "user-1" }, data: { status: "INACTIVE" } });
     expect(mockSyncSubscriptionSeats).toHaveBeenCalledWith("org-1");
+    // Plan 6 D8 (C6): the same revocation as the PATCH deprovision.
+    expect(client.session.updateMany).toHaveBeenCalledWith({ where: { userId: "user-1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
   });
 
   it("404s when the target user doesn't exist", async () => {
@@ -495,5 +522,57 @@ describe("SCIM deprovisioning and the workspace's last super admin", () => {
 
     expect(res.status).toBe(200);
     expect(client.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "ACTIVE" } }));
+  });
+});
+
+/**
+ * HRMS phase 1a (spec 3.1): SCIM can never assign HR or HR_ADMIN. It needs no guard of its own because
+ * it never reads a role from the payload at all; this pins that, so a future "map IdP groups to roles"
+ * change cannot quietly become a way round the super-admin-only grant rule.
+ */
+describe("SCIM never assigns a role", () => {
+  it("never takes a role from a SCIM payload: roles: [{ value: 'HR_ADMIN' }] still creates an EMPLOYEE and writes no role on PATCH", async () => {
+    vi.mocked(client.user.findUnique).mockResolvedValue(null);
+    vi.mocked(client.user.count).mockResolvedValue(0);
+    vi.mocked(client.role.findUniqueOrThrow).mockResolvedValue({ id: "role-employee", name: "EMPLOYEE" } as never);
+    vi.mocked(client.user.create).mockResolvedValue({ id: "user-1", name: "N", email: "new.person@example.com", status: "ACTIVE", scimExternalId: null } as never);
+    const userRoleCreate = vi.fn();
+    (client.userRole as unknown as Record<string, unknown>).create = userRoleCreate;
+
+    const created = await request(buildScimApp())
+      .post(`/api/scim/${ORG_SLUG}/v2/Users`)
+      .set(scimAuthHeader())
+      .send({ userName: "new.person@example.com", roles: [{ value: "HR_ADMIN", primary: true }], groups: [{ value: "HR_ADMIN" }] });
+
+    expect(created.status).toBe(201);
+    expect(client.role.findUniqueOrThrow).toHaveBeenCalledTimes(1);
+    expect(client.role.findUniqueOrThrow).toHaveBeenCalledWith({ where: { name: "EMPLOYEE" } });
+    expect(client.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ roleId: "role-employee", userRoles: { create: { roleId: "role-employee" } } }) })
+    );
+
+    const existing = { id: "user-1", name: "N", email: "new.person@example.com", status: "INACTIVE", scimExternalId: null, deletedAt: null, role: { name: "EMPLOYEE" }, userRoles: [] };
+    vi.mocked(client.user.findFirst).mockResolvedValue(existing as never);
+    vi.mocked(client.user.update).mockResolvedValue({ ...existing, status: "ACTIVE" } as never);
+
+    const patched = await request(buildScimApp())
+      .patch(`/api/scim/${ORG_SLUG}/v2/Users/user-1`)
+      .set(scimAuthHeader())
+      .send({
+        Operations: [
+          { op: "add", path: "roles", value: [{ value: "HR_ADMIN" }] },
+          { op: "replace", path: "roles", value: [{ value: "HR" }] },
+          { op: "replace", value: { active: true, roles: [{ value: "HR_ADMIN" }] } }
+        ]
+      });
+
+    expect(patched.status).toBe(200);
+    for (const [args] of vi.mocked(client.user.update).mock.calls) {
+      expect((args as { data: Record<string, unknown> }).data).not.toHaveProperty("roleId");
+      expect((args as { data: Record<string, unknown> }).data).not.toHaveProperty("role");
+      expect((args as { data: Record<string, unknown> }).data).not.toHaveProperty("userRoles");
+    }
+    expect(userRoleCreate).not.toHaveBeenCalled();
+    expect(client.userRole.createMany).not.toHaveBeenCalled();
   });
 });

@@ -91,7 +91,7 @@ interface Row {
 let rows: Map<string, Row>;
 let client: PrismaClient;
 /** The payroll month lock (payroll-month-guard.service.ts): off unless a case turns it on. */
-let payroll: { enabled: boolean; locked: string[] } = { enabled: false, locked: [] };
+let payroll: { enabled: boolean; locked: string[]; switchOn?: boolean } = { enabled: false, locked: [] };
 
 function entry(id: string, userId: string, status = "SUBMITTED"): Row {
   return {
@@ -139,6 +139,8 @@ function fakeClient(): PrismaClient {
       upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled })),
       findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled }))
     },
+    // Plan 7: the stored payroll switch makes the lock required even with the attendance flag off.
+    hrmsSettings: { findUnique: vi.fn(async () => ({ enabled: Boolean(payroll.switchOn), payrollEnabled: Boolean(payroll.switchOn) })) },
     payrollMonthLock: {
       findMany: vi.fn(async ({ where }: any) => payroll.locked.filter((m) => where.month.in.includes(m)).map((month) => ({ month })))
     },
@@ -525,6 +527,15 @@ describe("a locked payroll month", () => {
     expect((await decideBulk("reject")).body).toEqual({ done: 2, failed: [] });
     expect(vi.mocked((client as any).payrollMonthLock.findMany)).not.toHaveBeenCalled();
     expect(client.timesheet.findMany).not.toHaveBeenCalled();
+  });
+
+  it("bulk: with the attendance flag off but the stored payroll switch on, a locked month still refuses the batch", async () => {
+    rows.set(ID_2, { ...entry(ID_2, EMPLOYEE.id), workDate: new Date("2026-10-02T00:00:00.000Z") });
+    payroll = { enabled: false, switchOn: true, locked: ["2026-10"] };
+    const res = await decideBulk("approve");
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.code).toBe("PAYROLL_MONTH_LOCKED");
+    expect(client.timesheet.updateMany).not.toHaveBeenCalled();
   });
 
   it("bulk: one entry in a locked month refuses the whole batch, naming its date, and writes nothing", async () => {

@@ -403,6 +403,25 @@ The essentials for a production go-live, roughly in the order a new customer wou
       (shown once), press *Send test event*, then watch the delivery log. API keys need the
       `attendance:write` / `attendance:read` grant. See [docs/API.md](API.md#attendance-endpoints).
 
+### People (HR), if the organization will use it
+
+Off by default. In order:
+
+1. **Entitlements.** Starter has none. Team has profiles, documents, policies, onboarding and retention reviews;
+   Download my data has no plan gate. Enterprise adds probation reviews and extensions (they need the HR policies plan feature and
+   the attendance probation setting), exits and the payroll hand-off (which also needs attendance). A platform admin can override a tier per workspace in the platform console.
+2. **Keys and storage.** Set `HR_DATA_KEYS` (`v1:` and 64 hex characters) and make sure
+   `STORAGE_HR_DIR` is its own volume. Back up both together with the database. See
+   [DEPLOYMENT.md § People (HR)](DEPLOYMENT.md#people-hr-keys-replicas-and-upgrading); an existing
+   install must add the key by hand.
+3. **Switch it on.** People > HR settings, the core switch first, then each module the plan allows.
+4. **Roles.** Assign HR and HR Admin to the right people (Users). HR works the records and the
+   inbox; HR Admin configures, approves and reads the data access log.
+5. **Publish the privacy notice** (People > Policy library) before anyone is asked to accept it.
+6. **Settings.** The notice period, probation length and review checkpoints, the retention period and
+   the payroll provider format.
+7. **Read [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md)** with your counsel.
+
 ---
 
 ## Go-live verification checklist

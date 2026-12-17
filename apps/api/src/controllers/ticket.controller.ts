@@ -65,6 +65,7 @@ import {
   ticketProjectScope
 } from "../services/ticket.service.js";
 import { htmlToPlainText, sanitizeRichText } from "../utils/sanitize.js";
+import { hrAuditWhere } from "../utils/hr-audit-visibility.js";
 import { bindVerificationToRecord, consumeVerification, isFaceVerificationRequired } from "../services/face.service.js";
 import { canBeAddressed, notifyCommentAssigned, postTicketComment } from "../services/ticket-comment.service.js";
 
@@ -1043,8 +1044,11 @@ ticketRouter.get("/:id/activity", requirePermission(permissions.TICKETS_VIEW), a
   const scope = await ticketProjectScope(req);
   if (!scope.unrestricted && !scope.projectIds.includes(ticket.projectId)) throw new AppError(403, "Forbidden");
 
+  // HRMS S4: the same `hr.*` rule as GET /api/audit. Nothing writes an hr.* action against a Ticket
+  // today; this keeps the one other route that returns raw audit rows from becoming the side door
+  // the day something does.
   const activity = await prisma.auditLog.findMany({
-    where: { entity: "Ticket", entityId: ticket.id },
+    where: { entity: "Ticket", entityId: ticket.id, AND: [hrAuditWhere(req.user!.permissions, req.user!.id)] },
     orderBy: { createdAt: "desc" },
     take: 100,
     include: { actor: { select: { id: true, name: true, email: true } } }

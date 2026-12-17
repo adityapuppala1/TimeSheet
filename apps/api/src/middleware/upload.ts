@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import multer from "multer";
 import type { RequestHandler } from "express";
+import { HR_DOCUMENT_MAX_BYTES, HR_POLICY_TEXT_MAX } from "@timesheet/shared";
 import { tenantContext } from "../config/tenant-context.js";
 import { ensureStorageDirectories, stagingDir } from "../config/storage-paths.js";
 import { AppError } from "./error.js";
@@ -111,7 +112,9 @@ const allowedImportExtensions = new Set([".pdf", ".docx", ".txt", ".md"]);
  */
 export const requirementsImportUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  // One file and almost nothing else: Requirements Studio sends only `file`, the policy AI draft
+  // `file` + `mode`. The field caps stop a body of thousands of tiny or huge text fields being parsed.
+  limits: { fileSize: 15 * 1024 * 1024, files: 1, fields: 4, fieldSize: 1024, parts: 5 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (!allowedImportExtensions.has(ext)) {
@@ -168,6 +171,34 @@ export const faceCaptureUpload = multer({
 });
 
 /**
+ * HR documents (plan 3a D3, Task 8): memoryStorage, so the plaintext never touches disk (C8); the bytes go
+ * to services/hr-documents, which encrypts them before anything is written. NO fileFilter on purpose: the
+ * client's MIME type and file name are not evidence (D3, D4), so the service sniffs magic bytes and reads
+ * only the name's extension. The limits: one file of at most HR_DOCUMENT_MAX_BYTES (10 MB), and room for
+ * the three text fields (typeId, expiresOn, maskedCopyConfirmed) and nothing more: 4 fields of at most 64
+ * bytes, 5 parts in all, so a body of thousands of tiny or huge fields is never parsed. The route maps
+ * every multer refusal to a fixed code (hr-documents.controller.ts), never multer's text or a field name.
+ */
+export const hrDocumentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 4, fieldSize: 64, parts: 5 }
+});
+
+/**
+ * A policy version (plan 3b D2): the same file rules as hrDocumentUpload, but its one text field is the change note
+ * (up to HR_POLICY_TEXT_MAX characters, so up to 4 bytes each in UTF-8), which the 64-byte document field limit would
+ * refuse. Two fields at most (the note, and room for one unknown field, which the route's strict schema then refuses
+ * with its fixed message), 3 parts in all.
+ */
+export const hrPolicyVersionUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 2, fieldSize: HR_POLICY_TEXT_MAX * 4, parts: 3 }
+});
+
+/** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */
+const multerStatus = (e: multer.MulterError) => (e.code === "LIMIT_FILE_SIZE" ? 413 : 422);
+
+/**
  * Wraps a multer middleware so the tenant AsyncLocalStorage context survives it.
  *
  * WHY THIS IS NECESSARY (a real, previously-shipping bug — do not remove):
@@ -191,7 +222,10 @@ export const faceCaptureUpload = multer({
 export function preserveTenantContext(handler: RequestHandler): RequestHandler {
   return (req, res, next) => {
     const store = tenantContext.getStore();
-    handler(req, res, (err?: unknown) => {
+    handler(req, res, (raw?: unknown) => {
+      // A multer limit (file too large, too many fields) is the client's mistake: 413/422 with
+      // multer's own plain message, not a 500 with a stack trace in the log.
+      const err = raw instanceof multer.MulterError ? new AppError(multerStatus(raw), raw.message) : raw;
       // No store to begin with (a route mounted before tenant resolution, e.g. the SCIM/webhook
       // surfaces) — nothing to restore, behave exactly as before.
       if (!store) return next(err as Error | undefined);

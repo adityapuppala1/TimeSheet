@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { cn } from "../../lib/utils";
+import { useReturnFocus } from "../../lib/use-return-focus";
 import { buttonVariants } from "./button";
 
 export const AlertDialog = AlertDialogPrimitive.Root;
@@ -22,13 +23,22 @@ export const AlertDialogOverlay = React.forwardRef<
 ));
 AlertDialogOverlay.displayName = AlertDialogPrimitive.Overlay.displayName;
 
+/** Mounts only while open (the portal renders it lazily), so the hook sees the element that opened the dialog. */
+const ReturnFocusContent = React.forwardRef<
+  React.ElementRef<typeof AlertDialogPrimitive.Content>,
+  React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
+>(({ onCloseAutoFocus, ...props }, ref) => (
+  <AlertDialogPrimitive.Content ref={ref} onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)} {...props} />
+));
+ReturnFocusContent.displayName = "ReturnFocusContent";
+
 export const AlertDialogContent = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
 >(({ className, ...props }, ref) => (
   <AlertDialogPortal>
     <AlertDialogOverlay />
-    <AlertDialogPrimitive.Content
+    <ReturnFocusContent
       ref={ref}
       className={cn(
         // See components/ui/dialog.tsx's DialogContent for why this is w-[calc(100%-2rem)]

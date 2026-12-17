@@ -13,7 +13,8 @@ image:
 # The Secret (created by you, NOT this chart - see secrets.example.yaml) holding every value
 # apps/api/src/config/env.ts requires with no default: DATABASE_URL, CONTROL_DATABASE_URL,
 # JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PLATFORM_ADMIN_JWT_SECRET, ENCRYPTION_KEY, and
-# (if mysql.enabled) MYSQL_ROOT_PASSWORD. Keeping secret creation out of `helm install` is
+# (if mysql.enabled) MYSQL_ROOT_PASSWORD. Optional: HR_DATA_KEYS (People (HR) key ring; without it the
+# module cannot be switched on) and HR_DATA_KEY_ACTIVE. Keeping secret creation out of `helm install` is
 # deliberate - a chart value or a `helm history` entry is not where long-lived credentials
 # belong; use your cluster's actual secret manager (sealed-secrets, External Secrets, Vault, or
 # plain `kubectl create secret` for a first pass) and just point this chart at the result.
@@ -64,6 +65,10 @@ api:
   # in production, point UPLOAD_DIR-equivalent storage at S3-compatible object storage instead -
   # not something this chart does for you yet.
   uploadsVolumeSize: 10Gi
+  # The HR documents tree's own ReadWriteOnce claim (People (HR) documents, encrypted at rest),
+  # mounted at storage.hrDir. Back it up WITH the database: a file without its row's wrapped key
+  # is unreadable. Same multi-node caveat as the uploads claim above.
+  hrVolumeSize: 5Gi
 
 web:
   replicaCount: 2
@@ -128,7 +133,7 @@ env:
   mysqldumpPath: ""
   # The only directory the console's retention "Snapshot directory" may point into, checked by
   # realpath. Empty = /var/backups/timesphere-retention. It must be on a mounted volume to survive
-  # a pod restart; api-deployment.yaml mounts only the uploads PVC, so add one if you take snapshots.
+  # a pod restart; api-deployment.yaml mounts only the uploads and HR-documents PVCs, so add one if you take snapshots.
   snapshotRoot: ""
   webOrigin: https://timesphere.example.com
   appBaseUrl: https://timesphere.example.com
@@ -253,6 +258,9 @@ storage:
   documentsDir: ""
   avatarsDir: ""
   faceDir: ""
+  # HR documents tree (STORAGE_HR_DIR). Never under /app/uploads: the api refuses to boot if it is
+  # inside the storage root. api-deployment.yaml mounts the hr-private PVC exactly here.
+  hrDir: "/app/hr-private"
 
 # Rotating file logs. Empty logDir = OFF, which is the right default on Kubernetes: stdout is
 # what `kubectl logs` and every cluster log shipper already collect, and files inside a pod are

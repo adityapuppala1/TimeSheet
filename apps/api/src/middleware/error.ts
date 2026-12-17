@@ -33,6 +33,9 @@ export class AppError extends Error {
   }
 }
 
+/** 5xx codes that are a deliberate refusal, never logged as a fault (see errorHandler). */
+const DELIBERATE_5XX_CODES = new Set(["MAINTENANCE", "HR_DOCUMENT_BUSY"]);
+
 export const notFound = () => {
   throw new AppError(404, "Route not found");
 };
@@ -101,8 +104,9 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   // The maintenance lockout is a 503 by protocol but a DELIBERATE state, not a fault — during a
   // real window every locked-out user's polling would otherwise flood the log with identical
   // stack traces and bury any actual 500 that happens mid-maintenance (the worst possible time
-  // to lose one).
-  const deliberateLockout = error instanceof AppError && error.code === "MAINTENANCE";
+  // to lose one). The HR document upload cap's 503 HR_DOCUMENT_BUSY is the same kind: a burst
+  // refused on purpose (middleware/hr-document-rate-limit.ts), not a fault.
+  const deliberateLockout = error instanceof AppError && error.code !== undefined && DELIBERATE_5XX_CODES.has(error.code);
   if (statusCode >= 500 && !deliberateLockout) {
     // Redacted: a feed token in the path or a query value (an OIDC code) must not reach the log.
     console.error(`[error] ${req.method} ${redactUrlForLog(req.originalUrl)}`, error);

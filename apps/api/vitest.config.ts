@@ -29,6 +29,9 @@ export default defineConfig({
       JWT_REFRESH_SECRET: "unit-test-refresh-secret-not-for-real-use-0123456789",
       PLATFORM_ADMIN_JWT_SECRET: "unit-test-platform-admin-secret-not-for-real-use-0123456789",
       ENCRYPTION_KEY: "6e74a4d4d87c469904ac4d9f7cd499934a54566bf7b8ee322364b36e60f84458",
+      // Test-only HR key ring (utils/hr-crypto.ts), not a credential. Must differ from ENCRYPTION_KEY above:
+      // env.ts refuses to boot when a ring key equals it.
+      HR_DATA_KEYS: "v1:7e44dff877728ea858fee936c0471128ff0767cdfcbecf2603de1bc9a7443e46",
       WEB_ORIGIN: "http://localhost:5173",
       APP_BASE_URL: "http://localhost:5173",
       DEFAULT_ORG_SLUG: "default",

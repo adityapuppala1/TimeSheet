@@ -33,6 +33,10 @@ export type UserCsvKey =
   | "employmentType"
   | "workSite"
   | "joinDate"
+  | "workMode"
+  | "probationEndDate"
+  | "lastWorkingDate"
+  | "gender"
   | "dateOfBirth"
   | "githubUsername"
   | "faceVerification"
@@ -62,6 +66,10 @@ export const USER_CSV_FIELDS: readonly UserCsvField[] = [
   { key: "employmentType", header: "Employment type" },
   { key: "workSite", header: "Work site", aliases: ["site"] },
   { key: "joinDate", header: "Join date", aliases: ["joining date", "date of joining", "start date"] },
+  { key: "workMode", header: "Work mode", aliases: ["work location mode", "mode"] },
+  { key: "probationEndDate", header: "Probation end", aliases: ["probation end date", "probation ends"] },
+  { key: "lastWorkingDate", header: "Last working day", aliases: ["last working date", "exit date", "relieving date"] },
+  { key: "gender", header: "Gender", aliases: ["sex"] },
   { key: "dateOfBirth", header: "Date of birth", aliases: ["dob", "birthday", "birth date"], superAdminOnly: true },
   { key: "githubUsername", header: "GitHub username", aliases: ["github"] },
   { key: "faceVerification", header: "Face verification", aliases: ["face verification required"] },
@@ -120,6 +128,10 @@ export function userCsvHeader(isSuperAdmin: boolean): string[] {
     "Employment type",
     "Work site",
     "Join date",
+    "Work mode",
+    "Probation end",
+    "Last working day",
+    "Gender",
     ...(isSuperAdmin ? ["Date of birth"] : []),
     "GitHub username",
     "Face verification",
@@ -146,6 +158,10 @@ export interface UserCsvExportPerson {
   employmentType: string | null;
   siteName: string | null;
   joinDate: Date | null;
+  workMode?: string | null;
+  probationEndDate?: Date | null;
+  lastWorkingDate?: Date | null;
+  gender?: string | null;
   dateOfBirth?: Date | null;
   githubUsername: string | null;
   faceVerificationRequired: boolean;
@@ -171,6 +187,10 @@ export function userCsvCells(p: UserCsvExportPerson, isSuperAdmin: boolean): str
     p.employmentType ?? "",
     p.siteName ?? "",
     dayKey(p.joinDate),
+    p.workMode ?? "",
+    dayKey(p.probationEndDate),
+    dayKey(p.lastWorkingDate),
+    p.gender ?? "",
     ...(isSuperAdmin ? [dayKey(p.dateOfBirth)] : []),
     p.githubUsername ?? "",
     p.faceVerificationRequired ? "Required" : "Workspace default",
@@ -198,6 +218,10 @@ export interface UserCsvRow {
   employmentType?: EmploymentTypeValue;
   workSite?: string;
   joinDate?: string;
+  workMode?: "OFFICE" | "REMOTE" | "HYBRID";
+  probationEndDate?: string;
+  lastWorkingDate?: string;
+  gender?: "FEMALE" | "MALE" | "OTHER";
   dateOfBirth?: string;
   githubUsername?: string;
   faceVerificationRequired?: boolean;
@@ -228,6 +252,14 @@ export function isRealIsoDate(s: string): boolean {
 
 /** "Team lead", "team-lead", "TEAM_LEAD" → "TEAM_LEAD". */
 const enumWord = (s: string) => s.trim().toUpperCase().replace(/[\s-]+/g, "_");
+
+/** 7.6: the spellings HR files use for gender. Anything else is an error, never a guess. */
+const GENDER_WORDS: Record<string, "FEMALE" | "MALE" | "OTHER"> = {
+  FEMALE: "FEMALE", F: "FEMALE", WOMAN: "FEMALE",
+  MALE: "MALE", M: "MALE", MAN: "MALE",
+  OTHER: "OTHER", O: "OTHER"
+};
+const genderWord = (s: string) => GENDER_WORDS[enumWord(s)] ?? null;
 
 const TRUE_WORDS = new Set(["required", "yes", "y", "true", "1", "on"]);
 const FALSE_WORDS = new Set(["workspace default", "default", "no", "n", "false", "0", "off", "not required"]);
@@ -312,6 +344,36 @@ const FIELD_CHECKS: ReadonlyArray<[UserCsvKey, (value: string, row: UserCsvRow, 
     (value, row) => {
       if (!isRealIsoDate(value)) return { error: `Join date "${value}" is not a real date. Use YYYY-MM-DD.` };
       row.joinDate = value;
+    }
+  ],
+  [
+    "workMode",
+    (value, row) => {
+      const mode = enumWord(value);
+      if (!["OFFICE", "REMOTE", "HYBRID"].includes(mode)) return { error: `Unknown work mode "${value}". Use OFFICE, REMOTE or HYBRID.` };
+      row.workMode = mode as UserCsvRow["workMode"];
+    }
+  ],
+  [
+    "probationEndDate",
+    (value, row) => {
+      if (!isRealIsoDate(value)) return { error: `Probation end "${value}" is not a real date. Use YYYY-MM-DD.` };
+      row.probationEndDate = value;
+    }
+  ],
+  [
+    "lastWorkingDate",
+    (value, row) => {
+      if (!isRealIsoDate(value)) return { error: `Last working day "${value}" is not a real date. Use YYYY-MM-DD.` };
+      row.lastWorkingDate = value;
+    }
+  ],
+  [
+    "gender",
+    (value, row) => {
+      const gender = genderWord(value);
+      if (!gender) return { error: `Unknown gender "${value}". Use FEMALE, MALE or OTHER.` };
+      row.gender = gender;
     }
   ],
   [
@@ -411,6 +473,10 @@ export function profileData(row: UserCsvRow, siteId: string | undefined) {
     ...(row.employmentType !== undefined ? { employmentType: row.employmentType } : {}),
     ...(siteId !== undefined ? { siteId } : {}),
     ...(row.joinDate !== undefined ? { joinDate: day(row.joinDate) } : {}),
+    ...(row.workMode !== undefined ? { workMode: row.workMode } : {}),
+    ...(row.probationEndDate !== undefined ? { probationEndDate: day(row.probationEndDate) } : {}),
+    ...(row.lastWorkingDate !== undefined ? { lastWorkingDate: day(row.lastWorkingDate) } : {}),
+    ...(row.gender !== undefined ? { gender: row.gender } : {}),
     ...(row.dateOfBirth !== undefined ? { dateOfBirth: day(row.dateOfBirth) } : {}),
     ...(row.faceVerificationRequired !== undefined ? { faceVerificationRequired: row.faceVerificationRequired } : {})
   };

@@ -24,7 +24,7 @@ import morgan from "morgan";
 import { isWorkspaceOrigin, originLooksLikeWorkspace } from "./config/origins.js";
 import { requestOriginAllowed, webOriginAllowList } from "./middleware/origin-check.js";
 import { env } from "./config/env.js";
-import { avatarsDir, documentReadDirs, isInsideNonPublicSubtree, isOrgSegment, resolveWithin, storageRoot } from "./config/storage-paths.js";
+import { avatarsDir, documentReadDirs, isOrgSegment, uploadsPathIsPrivate } from "./config/storage-paths.js";
 import { tenantContext } from "./config/tenant-context.js";
 import { appVersion } from "./config/version.js";
 import { decodeFileKey, signFileUrlsDeep, verifyFileGrant } from "./utils/file-url.js";
@@ -74,6 +74,13 @@ import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
 import { redactUrlForLog } from "./utils/log-redact.js";
 import { attendanceSourcesRouter } from "./controllers/attendance-sources.controller.js";
+import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-policies.controller.js";
+import { hrmsRouter } from "./controllers/hrms.controller.js";
+// Side effect: registers the HR maker-checker handlers (none in phase 1b, plan decision D1).
+import "./services/hr-change/handlers/index.js";
+// Side effect: HRMS gap fix C4, the probation-length freeze wraps the attendance settings save (settings-save.service.ts).
+import "./services/hr-probation/probation-months-freeze.js";
+import { dataTransferRouter } from "./controllers/data-transfer.controller.js";
 import { attendanceWebhookRouter } from "./controllers/attendance-webhook.controller.js";
 import { WEBHOOK_BODY_LIMIT } from "./services/attendance-webhook.service.js";
 import { goalRouter } from "./controllers/goal.controller.js";
@@ -305,6 +312,13 @@ app.use(express.json({ limit: "2mb" }));
  * handler so it applies to the avatar mount, the gzip handler and the documents mount alike, and
  * expressed as containment against the RESOLVED directory rather than a "/face" string match, so
  * it keeps holding when an operator relocates the tree with STORAGE_FACE_DIR.
+ *
+ * C8 (HRMS phase 3a): the guard now resolves the request path against EVERY directory a static
+ * mount below serves (the storage root, each documents read dir, and avatars), not the root alone,
+ * and the private subtrees include the HR documents tree. A private tree nested inside a relocated
+ * documents dir (e.g. STORAGE_FACE_DIR=<docs>/face) was served by a PLAIN path, `/uploads/face/...`,
+ * that a root-only check resolved to a harmless `<root>/face/...` and let through. See
+ * storage-paths.ts#uploadsPathIsPrivate.
  */
 app.use("/uploads", (req, _res, next) => {
   let decoded: string;
@@ -315,8 +329,7 @@ app.use("/uploads", (req, _res, next) => {
     // URIError propagate would turn a bad URL into a 500 in the error log.
     return next(new AppError(404, "Not found"));
   }
-  const target = resolveWithin(storageRoot(), decoded.replace(/^\/+/, ""));
-  if (target && isInsideNonPublicSubtree(target)) return next(new AppError(404, "Not found"));
+  if (uploadsPathIsPrivate(decoded.replace(/^\/+/, ""))) return next(new AppError(404, "Not found"));
   next();
 });
 
@@ -599,6 +612,9 @@ app.use("/api/portfolios", portfolioRouter);
 // planning.service.ts#assertGoalsEnabled), and reading them needs no permission at all.
 app.use("/api/goals", goalRouter);
 app.use("/api/changes", changeRouter);
+// HRMS: settings and status (1a), the approvals inbox (1b), My HR profile and the People directory
+// (phase 2); later phases add their routes under /api/hr (controllers/hrms.controller.ts).
+app.use("/api/hr", hrmsRouter);
 // Before the settings router: its prefix is longer, and its own entitlement gate must not run for
 // /settings requests (it would lock the tab's read on a plan without integrations).
 app.use("/api/attendance/admin/kiosks", kioskAdminRouter);
@@ -612,6 +628,11 @@ app.use("/api/attendance/punch-in", rateLimit({ windowMs: 60_000, limit: 120, st
 app.use("/api/attendance/kiosk", kioskRouter);
 // 7.x late marks: before the attendance router, whose prefix is shorter.
 app.use("/api/attendance/late-marks", lateMarkRouter);
+// 7.6 HR policies (work from home, probation): before the attendance router, whose prefix is shorter.
+app.use("/api/attendance/hr", hrStatusRouter);
+app.use("/api/attendance/wfh", wfhRouter);
+app.use("/api/attendance/probation", probationRouter);
+app.use("/api/attendance/transfer", dataTransferRouter);
 app.use("/api/attendance", attendanceRouter);
 // V17 Phase B leave: employee, approver and super-admin routes, all behind the leave gate.
 app.use("/api/leave", leaveRouter);

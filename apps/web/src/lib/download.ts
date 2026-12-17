@@ -15,7 +15,8 @@ export function saveBlob(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  // After the click has been handed to the browser; revoking in the same tick can cancel the download.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** The date every export filename carries, so two files downloaded on the same day sort together. */

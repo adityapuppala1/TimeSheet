@@ -26,6 +26,8 @@ import { resolveActiveOrgBySlug } from "../middleware/tenant.js";
 import { AppError } from "../middleware/error.js";
 import { hasRoomFor, seatHeadroom, syncSeatsAfterChange, takesASeat } from "../services/seats.service.js";
 import { AUTHORITY_TARGET_SELECT, assertNotLastSuperAdmin, toAuthorityTarget } from "../services/user-authority.service.js";
+import { revokeUserAccess } from "../services/user-access.service.js";
+import { HR_PERSON_ERASED_MESSAGE, isHrUserErased } from "../services/hr-erased.js";
 import { rememberWorkspaceMembership } from "../services/workspace-directory.service.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { constantTimeEqual, hashPassword, opaqueToken } from "../utils/security.js";
@@ -297,8 +299,12 @@ scimRouter.patch("/:orgSlug/v2/Users/:id", async (req, res, next) => {
         const seats = await seatHeadroom();
         if (!hasRoomFor(seats, 1)) return res.status(403).json(scimError(403, `Seat limit reached (${seats.limit} seats on the current plan).`));
       }
-      const updated = await prisma.user.update({ where: { id: user.id }, data: { status: nextStatus }, select: USER_SELECT });
+      // Reactivating revokes the old credentials BEFORE the write (plan 6 review SF1); never an erased person (D20).
+      const updated = await writeScimStatus(user, nextStatus);
+      if (!updated) return res.status(409).json(scimError(409, HR_PERSON_ERASED_MESSAGE));
       if (nextStatus !== user.status) await syncSeatsAfterChange();
+      // Deprovisioning ends every credential the person holds (plan 6 D8, C6), so a later reactivation brings none back.
+      if (nextStatus === "INACTIVE") await revokeUserAccess(user.id, "scim");
 
       res.json(toScimUser(updated, orgSlug));
     });
@@ -306,6 +312,23 @@ scimRouter.patch("/:orgSlug/v2/Users/:id", async (req, res, next) => {
     next(error);
   }
 });
+
+/**
+ * The PATCH's status write. Reactivating (plan 6 D20): an erased former employee is never reactivated, so a plain read first
+ * (the usual answer, nothing revoked), then the old credentials are revoked BEFORE the write (plan 6 review SF1: had the
+ * deprovision's revocation failed, they must not come back with the account), then the check again under the User row lock
+ * the erase's apply also takes, so the two serialise. Null: refused as erased, nothing written.
+ */
+async function writeScimStatus(user: { id: string; status: string }, nextStatus: "ACTIVE" | "INACTIVE"): Promise<ScimUserRow | null> {
+  const reactivating = nextStatus === "ACTIVE" && user.status !== "ACTIVE";
+  if (reactivating && (await isHrUserErased(prisma, user.id))) return null;
+  if (reactivating) await revokeUserAccess(user.id, "scim");
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${user.id} FOR UPDATE`;
+    if (reactivating && (await isHrUserErased(tx, user.id))) return null;
+    return tx.user.update({ where: { id: user.id }, data: { status: nextStatus }, select: USER_SELECT });
+  });
+}
 
 /** DELETE /Users/:id — same soft-deprovision semantics as the PATCH active:false path above,
  *  since RFC 7644 leaves the actual server-side effect of DELETE to the implementation and a
@@ -321,6 +344,8 @@ scimRouter.delete("/:orgSlug/v2/Users/:id", async (req, res, next) => {
       if (refusal) return res.status(409).json(scimError(409, refusal));
       await prisma.user.update({ where: { id: user.id }, data: { status: "INACTIVE" } });
       await syncSeatsAfterChange();
+      // As the PATCH deprovision above (plan 6 D8, C6).
+      await revokeUserAccess(user.id, "scim");
       res.status(204).send();
     });
   } catch (error) {

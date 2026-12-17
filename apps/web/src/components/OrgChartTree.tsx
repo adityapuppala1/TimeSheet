@@ -19,7 +19,8 @@ import { select } from "d3-selection";
 // patch `.transition()` itself relies on.
 import "d3-transition";
 import { zoom, zoomIdentity, type D3ZoomEvent } from "d3-zoom";
-import { ChevronsDownUp, ChevronsUpDown, Crown, Maximize2, Minus, Plus, Shield, ShieldCheck, User, UserCog } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Crown, HeartHandshake, Maximize2, Minus, Plus, Shield, ShieldCheck, User, UserCog, UsersRound } from "lucide-react";
+import { roles } from "@timesheet/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { OrgChartNode } from "../services/api";
 import { fileUrl } from "../services/api";
@@ -41,6 +42,8 @@ interface LayoutNode {
 const ROLE_STYLES: Record<string, { icon: typeof Crown; badge: string; ring: string }> = {
   SUPER_ADMIN: { icon: Crown, badge: "bg-rose-500/15 text-rose-600 dark:text-rose-400", ring: "border-rose-500/40" },
   ADMIN: { icon: ShieldCheck, badge: "bg-violet-500/15 text-violet-600 dark:text-violet-400", ring: "border-violet-500/40" },
+  HR_ADMIN: { icon: UsersRound, badge: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400", ring: "border-fuchsia-500/40" },
+  HR: { icon: HeartHandshake, badge: "bg-teal-500/15 text-teal-600 dark:text-teal-400", ring: "border-teal-500/40" },
   MANAGER: { icon: Shield, badge: "bg-amber-500/15 text-amber-600 dark:text-amber-400", ring: "border-amber-500/40" },
   TEAM_LEAD: { icon: UserCog, badge: "bg-sky-500/15 text-sky-600 dark:text-sky-400", ring: "border-sky-500/40" },
   EMPLOYEE: { icon: User, badge: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400", ring: "border-emerald-500/40" }
@@ -220,7 +223,7 @@ export function OrgChartTree({ roots }: { roots: OrgChartNode[] }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-muted-foreground">
-        {(["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"] as const).map((role) => {
+        {roles.map((role) => {
           const style = ROLE_STYLES[role];
           const Icon = style.icon;
           return (

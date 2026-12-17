@@ -95,6 +95,9 @@ function escape(input: string | number | undefined | null): string {
 }
 
 const appUrl = (path = "") => `${tenantBaseUrl()}${path}`;
+/** An in-app path for an HR notice button: /app, then segments of letters, digits, "_" and "-"
+ *  (no query, no "..", no host). The same shape the HR change registry accepts for a subjectLink. */
+const HR_NOTICE_PATH = /^\/app(?:\/[A-Za-z0-9_-]+)*$/;
 
 /**
  * A numeric field that may arrive as a `{{placeholder}}`.
@@ -529,6 +532,18 @@ export const templates = {
         paragraph(`Your ${escape(params.requestKind)} (${escape(params.summary)}) was <strong>${escape(params.decision)}</strong> by ${escape(params.decidedBy)}.`) +
         paragraph(`Note: ${escape(params.note)}`) +
         paragraph(button("Open TimeSphere", appUrl("/app/attendance"), ACCENT))
+    ),
+
+  /** 7.6 HR notices (probation confirmed / extended / ending soon). The message is plain text from the service. */
+  /** HRMS notices. `path` (plan 2 D7: a handler's subjectLink, or the approvals inbox) is where the
+   *  button opens; anything that is not a plain in-app path under /app falls back to /app, so the
+   *  button can never point off the workspace. */
+  hrNotice: (params: { name: string; subject: string; message: string; path?: string }) =>
+    shell(
+      { title: params.subject, preheader: params.message, accentColor: ACCENT },
+      heading(`Hi ${escape(params.name.split(" ")[0])}`) +
+        paragraph(escape(params.message)) +
+        paragraph(button("Open TimeSphere", appUrl(params.path && HR_NOTICE_PATH.test(params.path) ? params.path : "/app"), ACCENT))
     ),
 
   /** V17 A4: the punch-in reminder — sent only on a working day with no punch from ANY source yet. */
@@ -1306,6 +1321,18 @@ export const templates = {
       { title: `You're in: ${params.workspaceName}`, preheader: `Your request to join ${params.workspaceName} was approved.` },
       heading(`Welcome to ${params.workspaceName}`) +
         paragraph(`Hi ${escape(params.name.split(" ")[0])}, your request to join <strong>${escape(params.workspaceName)}</strong> was approved.`) +
+        paragraph(button(params.actionLabel, params.actionUrl)) +
+        paragraph(`<span style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
+    ),
+
+  /** To a person whose account somebody else made for them (an HR conversion, HRMS plan 4b D7). `actionUrl` is
+   *  a single-use set-password link, or the sign-in page when the workspace signs in through SSO only. Fixed
+   *  copy: no role, no manager, no date, nothing HR typed. */
+  userInvite: (params: { name: string; workspaceName: string; actionUrl: string; actionLabel: string }) =>
+    shell(
+      { title: `Your ${params.workspaceName} account is ready`, preheader: "Your account is ready." },
+      heading(`Your ${params.workspaceName} account is ready`) +
+        paragraph(`Hi ${escape(params.name.split(" ")[0])}, your account is ready. ${escape(params.actionLabel)} to get started.`) +
         paragraph(button(params.actionLabel, params.actionUrl)) +
         paragraph(`<span style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
     ),

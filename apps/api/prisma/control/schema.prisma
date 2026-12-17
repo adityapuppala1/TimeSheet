@@ -845,6 +845,22 @@ model PlanTierLimit {
   leaveManagementEnabled        Boolean @default(false)
   attendanceIntegrationsEnabled Boolean @default(false)
   attendanceAiInsightsEnabled   Boolean @default(false)
+  /// 7.6 HR policies: work from home, probation, exit encashment (migration 20261213100000).
+  hrPoliciesEnabled             Boolean @default(false)
+
+  /// --- HRMS (8.x) ----------------------------------------------------------------------------
+  /// Same restrictive-default rule as every block above: a tier row that misses its initialisation
+  /// under-entitles rather than over-entitles. The migration that adds these
+  /// (20261214100000_hrms_entitlements) runs the guarded UPDATE with the real Team/Enterprise values
+  /// from PLAN_TIER_LIMITS; a fresh install gets them from the control seed's `...limits` spread.
+  hrmsCoreEnabled        Boolean @default(false)
+  hrmsDocumentsEnabled   Boolean @default(false)
+  hrmsOnboardingEnabled  Boolean @default(false)
+  hrmsOffboardingEnabled Boolean @default(false)
+  /// Also needs attendanceEnabled: the payroll hand-off exports attendance.
+  hrmsPayrollEnabled     Boolean @default(false)
+  /// Megabytes of encrypted HR document storage per workspace. 0 = no HR documents at all.
+  hrDocumentStorageMb    Int     @default(0)
 
   /// --- Managed backups (3.14.0) --------------------------------------------------------------
   /// The most frequent AUTOMATIC backup this tier may schedule. `NONE` means the tier cannot use

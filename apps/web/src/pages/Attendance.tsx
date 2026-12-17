@@ -10,7 +10,7 @@
  *
  * MOTION: opacity/transform only, behind `motion-safe:`.
  */
-import { CalendarCheck, Fingerprint, Plane, Users2 } from "lucide-react";
+import { CalendarCheck, Fingerprint, Home, Plane, Users2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import { teamViewFromSearch } from "../lib/ai-summary";
@@ -32,21 +32,37 @@ import { Segmented } from "../components/attendance/attendance-ui";
 import { TeamAttendanceCalendar } from "../components/attendance/TeamAttendanceCalendar";
 import { WhosInBoard } from "../components/attendance/TeamViews";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
+import { ProbationAdminView } from "../components/attendance/Probation";
+import { MyWfh, WfhInbox, WfhReportView, useProbationEnabled, useWfhEnabled } from "../components/attendance/WorkFromHome";
 import { useMyToday } from "../components/PunchIn";
 import { EmptyState } from "../components/ui/empty-state";
-import { ORG_VIEW_ROLES } from "../lib/attendance-analytics";
+import { ORG_VIEW_ROLES, canManageProbation } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useMediaQuery } from "../lib/use-media-query";
 import { useTeamFilters } from "../lib/team-filters";
 import { cn } from "../lib/utils";
 import { useAuthStore } from "../store/auth";
 
+const LEAVE_HEADER = { title: "Leave", description: "Request time off, track your requests and see your holidays.", icon: Plane };
+// Leave off but work from home on: the same route shows the work-from-home screen, so it is named and iconed for that.
+const WFH_HEADER = { title: "Work from home", description: "Request days to work from home and track your quota.", icon: Home };
+const ATTENDANCE_HEADER = { title: "Attendance", description: "Punch-ins, day status and timesheet activity.", icon: Fingerprint };
+
+function headerFor(onLeave: boolean, leaveOn: boolean) {
+  if (!onLeave) return ATTENDANCE_HEADER;
+  return leaveOn ? LEAVE_HEADER : WFH_HEADER;
+}
+
 export function AttendancePage() {
   const role = useAuthStore((s) => s.user?.role ?? "");
   const { pathname } = useLocation();
   const leaveOn = useLeaveEnabled();
+  const wfhOn = useWfhEnabled();
   const canSeeTeam = TEAM_VIEW_ROLES.has(role);
-  const canSeeOrg = ORG_VIEW_ROLES.has(role);
+  const probationOn = useProbationEnabled();
+  // HR roles reach Organisation only for the Probation view, so the tab shows once that is on.
+  const authUser = useAuthStore((s) => s.user);
+  const canSeeOrg = ORG_VIEW_ROLES.has(role) || (Boolean(authUser) && canManageProbation({ role, permissions: authUser?.permissions ?? [] }) && probationOn);
   const onTeam = pathname.startsWith("/app/attendance/team");
   const onOrg = pathname.startsWith("/app/attendance/org");
   const onLeave = pathname.startsWith("/app/attendance/leave");
@@ -54,12 +70,15 @@ export function AttendancePage() {
     { to: "/app/attendance", label: "My attendance", end: true },
     ...(canSeeTeam ? [{ to: "/app/attendance/team", label: "Team", end: false }] : []),
     ...(canSeeOrg ? [{ to: "/app/attendance/org", label: "Organisation", end: false }] : []),
-    ...(leaveOn ? [{ to: "/app/attendance/leave", label: "Leave", end: false }] : [])
+    // Work from home has its own screen, so the tab stays when only that is on.
+    ...(leaveOn || wfhOn ? [{ to: leaveOn ? "/app/attendance/leave" : "/app/attendance/leave/wfh", label: leaveOn ? "Leave" : "Work from home", end: false }] : [])
   ];
+
+  const header = headerFor(onLeave, leaveOn);
 
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title={onLeave ? "Leave" : "Attendance"} description={onLeave ? "Request time off, track your requests and see your holidays." : "Punch-ins, day status and timesheet activity."} icon={onLeave ? Plane : Fingerprint} />
+      <PageHeader title={header.title} description={header.description} icon={header.icon} crumbLabel={onLeave && !leaveOn ? header.title : undefined} />
       {tabs.length > 1 && (
         <nav aria-label="Attendance views" className="flex gap-1 overflow-x-auto border-b border-border">
           {tabs.map((tab) => (
@@ -82,9 +101,9 @@ export function AttendancePage() {
 
       {onTeam && canSeeTeam && <TeamPanel leaveOn={leaveOn} />}
       {onTeam && !canSeeTeam && <EmptyState icon={Users2} title="Team attendance is for managers" description="Ask an admin if you need to see your team's attendance." />}
-      {onOrg && canSeeOrg && <OrgAnalyticsView />}
+      {onOrg && canSeeOrg && <OrgPanel />}
       {onOrg && !canSeeOrg && <EmptyState icon={Users2} title="Organisation analytics are for admins" description="Ask an admin if you need workspace-wide attendance figures." />}
-      {onLeave && <LeavePanel leaveOn={leaveOn} />}
+      {onLeave && <LeavePanel leaveOn={leaveOn} wfhOn={wfhOn} />}
       {!onTeam && !onOrg && !onLeave && (
         <div className="grid min-w-0 gap-6">
           <MyAttendanceView />
@@ -95,8 +114,10 @@ export function AttendancePage() {
   );
 }
 
-function LeavePanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
+function LeavePanel({ leaveOn, wfhOn }: Readonly<{ leaveOn: boolean; wfhOn: boolean }>) {
   const { pathname } = useLocation();
+  // Leave off but work from home on: the work-from-home screen stands alone, leave-only screens stay hidden.
+  if (!leaveOn && wfhOn) return <MyWfh />;
   if (!leaveOn) {
     return <EmptyState icon={CalendarCheck} title="Leave is not switched on" description="Your workspace has not turned leave on. Ask an admin if you expected to see it." />;
   }
@@ -105,7 +126,38 @@ function LeavePanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
       <LeaveNav />
       {pathname.startsWith("/app/attendance/leave/requests") && <MyLeaveRequests />}
       {pathname.startsWith("/app/attendance/leave/holidays") && <HolidayCalendarView />}
-      {!pathname.startsWith("/app/attendance/leave/requests") && !pathname.startsWith("/app/attendance/leave/holidays") && <ApplyLeave />}
+      {pathname.startsWith("/app/attendance/leave/wfh") && <MyWfh />}
+      {!pathname.startsWith("/app/attendance/leave/requests") && !pathname.startsWith("/app/attendance/leave/holidays") && !pathname.startsWith("/app/attendance/leave/wfh") && <ApplyLeave />}
+    </div>
+  );
+}
+
+type OrgTab = "analytics" | "wfh" | "probation";
+
+/** Organisation: analytics, plus the HR policy views when those are on. ?view=wfh|probation opens one directly. */
+function defaultOrgTab(isAdmin: boolean): OrgTab {
+  return isAdmin ? "analytics" : "probation";
+}
+
+function OrgPanel() {
+  const wfhOn = useWfhEnabled();
+  const probationOn = useProbationEnabled();
+  const isAdmin = ORG_VIEW_ROLES.has(useAuthStore((s) => s.user?.role ?? ""));
+  const { search } = useLocation();
+  const viewParam = new URLSearchParams(search).get("view");
+  const [tab, setTab] = useState<OrgTab>(viewParam === "wfh" || viewParam === "probation" ? viewParam : defaultOrgTab(isAdmin));
+  const options = [
+    ...(isAdmin ? [{ value: "analytics" as const, label: "Analytics" }] : []),
+    ...(isAdmin && wfhOn ? [{ value: "wfh" as const, label: "Work from home" }] : []),
+    ...(probationOn ? [{ value: "probation" as const, label: "Probation" }] : [])
+  ];
+  const active: OrgTab = options.some((o) => o.value === tab) ? tab : (options[0]?.value ?? "analytics");
+  return (
+    <div className="grid min-w-0 gap-4">
+      {options.length > 1 && <Segmented label="Organisation view" value={active} onChange={setTab} options={options} className="w-full sm:w-fit" />}
+      {isAdmin && active === "analytics" && <OrgAnalyticsView />}
+      {active === "wfh" && <WfhReportView />}
+      {active === "probation" && <ProbationAdminView />}
     </div>
   );
 }
@@ -132,7 +184,8 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
   const otClaims = Boolean(useOvertime()?.requireApproval);
   // 7.x late marks: proposals from repeated late punch-ins (a super admin decides; others read).
   const lateMarksOn = useLateMarksOn();
-  const rail = leaveOn || regOn || otClaims || lateMarksOn;
+  const wfhOn = useWfhEnabled();
+  const rail = leaveOn || regOn || otClaims || lateMarksOn || wfhOn;
   // Department / manager / location filters, sort and group live in the URL and follow every tab.
   const filters = useTeamFilters();
 
@@ -158,6 +211,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
             <div className="grid min-w-0 content-start gap-4">
               {leaveOn && <ApprovalsInbox />}
               {leaveOn && <CompOffInbox />}
+              <WfhInbox />
               <RegularizationInbox />
               <ApprovedCorrections />
               <OvertimeInbox />
@@ -169,6 +223,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
       )}
       {tab === "approvals" && leaveOn && <ApprovalsInbox />}
       {tab === "approvals" && leaveOn && <CompOffInbox />}
+      {tab === "approvals" && <WfhInbox />}
       {tab === "approvals" && <RegularizationInbox />}
       {tab === "approvals" && <ApprovedCorrections />}
       {tab === "approvals" && <OvertimeInbox />}

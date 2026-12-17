@@ -59,6 +59,10 @@ services:
       PLATFORM_ADMIN_JWT_SECRET: ${PLATFORM_ADMIN_JWT_SECRET:?PLATFORM_ADMIN_JWT_SECRET must be set}
       # 32 random bytes, hex-encoded (64 hex chars). Generate with: openssl rand -hex 32
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY must be set}
+      # People (HR) key ring, "v1:<64 hex>[,v2:...]". Optional: unset means People (HR) cannot be
+      # switched on. Generate: echo "v1:$(openssl rand -hex 32)". Never ':?' - upgrades must boot.
+      HR_DATA_KEYS: ${HR_DATA_KEYS:-}
+      HR_DATA_KEY_ACTIVE: ${HR_DATA_KEY_ACTIVE:-}
       ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-14}
       # Minutes without activity before a session can no longer be refreshed. 0 = off.
@@ -112,6 +116,10 @@ services:
       STORAGE_DOCUMENTS_DIR: ${STORAGE_DOCUMENTS_DIR:-}
       STORAGE_AVATARS_DIR: ${STORAGE_AVATARS_DIR:-}
       STORAGE_FACE_DIR: ${STORAGE_FACE_DIR:-}
+      # HR documents: encrypted, never under /uploads; back this volume up with the database.
+      # Defaults to the api-hr-private volume mounted below. A file without its row's wrapped key
+      # is unreadable, so the volume and the database are one backup (docs/DEPLOYMENT.md).
+      STORAGE_HR_DIR: ${STORAGE_HR_DIR:-/app/hr-private}
       # Rotating file logs. Empty LOG_DIR = off (console only), which is what `docker compose logs`
       # already reads — same volume caveat as the storage paths above when you do set it.
       LOG_DIR: ${LOG_DIR:-}
@@ -196,6 +204,9 @@ services:
     volumes:
       # Persistent uploads — avatars + timesheet attachments survive container restarts.
       - api-uploads:/app/uploads
+      # HR documents: encrypted, never under /uploads; back this volume up with the database.
+      # Its own named volume (not a folder of api-uploads) so no /uploads mount can ever reach it.
+      - api-hr-private:/app/hr-private
       # GGUF weights and the llama.cpp binary. Separate from uploads because the two have nothing
       # in common but a filesystem: this one is large, re-downloadable and machine-specific, and
       # somebody moving uploads to an NFS share or a backup rotation should not drag gigabytes of
@@ -244,4 +255,5 @@ services:
 volumes:
   mysql-data:
   api-uploads:
+  api-hr-private:
   api-models:

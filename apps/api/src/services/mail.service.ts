@@ -356,6 +356,9 @@ interface SendArgs {
    * the queue would get to it anyway. The recipient's remedy is to ask for another link, which is
    * one click and always works.
    *
+   * It is also never copied to the super-admin audit BCC (`getBccList`): a copy of a live link is
+   * the credential itself, in an inbox that is not its owner's.
+   *
    * Belt and braces: `looksSensitive()` below re-checks the rendered HTML for token-shaped
    * content regardless of this flag, so a future template that carries a secret and forgets to
    * set it is still not stored.
@@ -675,7 +678,15 @@ export async function sendMail(
     return { ok: false, status: "SKIPPED", errorMessage: "Recipient is an automation identity with no mailbox" };
   }
 
-  const computedBcc = args.skipBcc ? [] : await getBccList(args.to, args.preferenceKey);
+  // A credential-bearing body is never written to the row — see SendArgs.sensitive. The row
+  // itself still exists (who, what, when, and the outcome), it simply has nothing to retry with,
+  // which is what `attemptEmailDelivery` reads as "terminal".
+  const sensitive = args.sensitive === true || looksSensitive(args.html);
+
+  // Nor is it copied to the super-admin audit BCC: for a reset or set-password link that copy IS the
+  // credential, usable by whoever opens it first, and the HR-grant re-key (user.controller.ts
+  // #rekeyNewHrHolder) exists precisely so nobody in the granting chain holds one.
+  const computedBcc = args.skipBcc || sensitive ? [] : await getBccList(args.to, args.preferenceKey);
   const recipients = new Set(args.to.split(",").map((a) => a.trim().toLowerCase()).filter(Boolean));
   const bcc = [...new Set([...computedBcc, ...(args.alwaysBcc ?? [])])].filter(
     (address) => address && !recipients.has(address.trim().toLowerCase())
@@ -691,11 +702,6 @@ export async function sendMail(
 
   // Written BEFORE the attempt, as it always was — a process that dies mid-send leaves a QUEUED
   // row the worker picks up, rather than an email nobody can account for.
-  // A credential-bearing body is never written to the row — see SendArgs.sensitive. The row
-  // itself still exists (who, what, when, and the outcome), it simply has nothing to retry with,
-  // which is what `attemptEmailDelivery` reads as "terminal".
-  const sensitive = args.sensitive === true || looksSensitive(args.html);
-
   const log = await prisma.emailLog.create({
     data: {
       to: args.to,

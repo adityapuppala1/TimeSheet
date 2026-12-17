@@ -21,6 +21,7 @@ date on its own, and then the two copies disagree.
 | Call the REST API, receive webhooks, or connect an AI assistant over MCP | [API.md](API.md) |
 | Change the code and get it merged | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | See what changed, or what is coming | [CHANGELOG.md](../CHANGELOG.md), then [ROADMAP.md](ROADMAP.md) |
+| Answer a privacy or data-protection question about HR records | [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md) |
 | Report a vulnerability | [.github/SECURITY.md](../.github/SECURITY.md). Report privately, not as an issue |
 
 ## All documents
@@ -50,6 +51,7 @@ The **Type** column follows [Diátaxis](https://diataxis.fr/): a *how-to* gets a
 |---|---|---|---|
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Reference + how-to | Operators | The two deployment shapes, environment profiles, HTTPS, reverse proxies, outbound and header security, CI/CD, **updating, with version-specific upgrade notes**, telemetry, the MCP server, storage and logs, Kubernetes, sizing, a self-hosted model, **the environment variable reference** |
 | [NEW_ORGANIZATION_SETUP.md](NEW_ORGANIZATION_SETUP.md) | Runbook | Platform operators | The one-time production-hardening checklist (secrets, TLS, patching, backups, logs), then the repeatable steps to bring an organization online, configure it and verify go-live |
+| [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md) | Explanation + checklist | Workspace owners and their counsel | What People (HR) holds, who sees it, what the app does per DPDP/GDPR duty, the unverified retention defaults, what an erase keeps, the data access log, known limits, the owner's checklist |
 
 ### Understanding and changing the code
 

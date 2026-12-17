@@ -53,13 +53,20 @@ export const OVERRIDABLE_FEATURES = {
   leaveManagementEnabled: "boolean",
   attendanceIntegrationsEnabled: "boolean",
   attendanceAiInsightsEnabled: "boolean",
+  hrPoliciesEnabled: "boolean",
+  hrmsCoreEnabled: "boolean",
+  hrmsDocumentsEnabled: "boolean",
+  hrmsOnboardingEnabled: "boolean",
+  hrmsOffboardingEnabled: "boolean",
+  hrmsPayrollEnabled: "boolean",
   maxPortfolios: "quota",
   maxRequestForms: "quota",
   maxBlueprints: "quota",
   maxCustomFields: "quota",
   maxDashboards: "quota",
   maxGoals: "quota",
-  maxChangePolicies: "quota"
+  maxChangePolicies: "quota",
+  hrDocumentStorageMb: "quota"
 } as const;
 
 export type FeatureOverrideKey = keyof typeof OVERRIDABLE_FEATURES;

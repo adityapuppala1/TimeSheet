@@ -157,6 +157,16 @@ describe("the allowlist is a security boundary, not a config list", () => {
     expect(getPromptSpec("attendance_insights")!.required).toEqual(["facts"]);
   });
 
+  it("lists hr_policy_import_draft as instructions only: the document and its delimiters stay in code", () => {
+    // The one JSON capability on the list. It is safe only because its template has NO placeholder:
+    // the uploaded document, the <untrusted-document-content> delimiters and the output contract are
+    // appended in code (hr-policy-ai-draft-prompt.ts), so no edit can remove the injection defence.
+    expect(editable.has("hr_policy_import_draft")).toBe(true);
+    const spec = getPromptSpec("hr_policy_import_draft")!;
+    expect(spec.placeholders).toEqual([]);
+    expect(spec.defaultTemplate).not.toContain("untrusted-document-content");
+  });
+
   it("excludes the face capabilities", () => {
     // These sit inside the biometric compliance regime, and their prompts are part of what it
     // promises. Same reasoning as their place on the content-capture denylist.

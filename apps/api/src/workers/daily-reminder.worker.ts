@@ -31,7 +31,7 @@ import { runPunchOutSweep } from "../services/attendance-punch-out.service.js";
  * at runtime without restarting the API.
  *
  * Two distinct firings per weekday:
- *  - At `dailyReminderHour`: email every active EMPLOYEE / TEAM_LEAD who
+ *  - At `dailyReminderHour`: email every active EMPLOYEE / TEAM_LEAD / HR / HR_ADMIN who
  *    has NOT logged a timesheet for *today*.
  *  - At `escalationReminderHour`: for the previous business day, if a
  *    user still hasn't logged, send them a "this has been escalated"
@@ -104,7 +104,7 @@ async function getTargetUsers() {
       // timesheet, so it was reminded every afternoon and its owner was emailed an escalation every
       // morning. The same population as the workforce card (admin-summary.service.ts#WORKFORCE_WHERE).
       isAgent: false,
-      role: { name: { in: ["EMPLOYEE", "TEAM_LEAD"] } }
+      role: { name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] } }
     },
     // `timezone` is the whole point of this worker's scheduling — see the header. It is nullable,
     // and a null follows the workspace zone rather than being skipped.
@@ -493,6 +493,19 @@ async function leaveLapseTick(now: Date = new Date()) {
   }
 }
 
+let probationRunning = false;
+
+/** 7.6 probation reminders (probation.service.ts): once per person per end date. A no-op while probation is off. */
+async function probationTick(now: Date = new Date()) {
+  try {
+    const { runProbationReminders } = await import("../services/probation.service.js");
+    const sent = await runProbationReminders(now);
+    if (sent > 0) console.info(`[hr.probation] reminded about ${sent} probation(s) ending soon`);
+  } catch (error) {
+    console.error("[hr.probation] failed:", (error as Error).message);
+  }
+}
+
 let weeklySummaryRunning = false;
 
 /** The weekly team summary (attendance-ai-summary.service.ts): Monday 08:00 in each manager's zone, claimed per manager and week. */
@@ -600,6 +613,18 @@ export function startDailyReminderWorker() {
       .catch((error) => console.error("[leave.lapse] tick failed:", (error as Error).message))
       .finally(() => {
         leaveLapseRunning = false;
+      });
+  });
+
+  // 7.6 probation reminders: daily at 09:15 server time. Claimed per person and end date
+  // (User.probationReminderFor), so a missed or doubled run reminds once. A no-op while off.
+  cron.schedule("15 9 * * *", () => {
+    if (probationRunning) return;
+    probationRunning = true;
+    runOncePerTick("probation-reminders", "minute", () => runForEveryOrg("probation-reminders", () => probationTick()))
+      .catch((error) => console.error("[hr.probation] tick failed:", (error as Error).message))
+      .finally(() => {
+        probationRunning = false;
       });
   });
 

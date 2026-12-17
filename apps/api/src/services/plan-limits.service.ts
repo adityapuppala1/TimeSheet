@@ -116,7 +116,13 @@ export type PlanningCapability =
   | "attendanceEnabled"
   | "leaveManagementEnabled"
   | "attendanceIntegrationsEnabled"
-  | "attendanceAiInsightsEnabled";
+  | "attendanceAiInsightsEnabled"
+  | "hrPoliciesEnabled"
+  | "hrmsCoreEnabled"
+  | "hrmsDocumentsEnabled"
+  | "hrmsOnboardingEnabled"
+  | "hrmsOffboardingEnabled"
+  | "hrmsPayrollEnabled";
 
 export type PlanningQuota =
   | "maxPortfolios"
@@ -125,7 +131,8 @@ export type PlanningQuota =
   | "maxCustomFields"
   | "maxDashboards"
   | "maxGoals"
-  | "maxChangePolicies";
+  | "maxChangePolicies"
+  | "hrDocumentStorageMb";
 
 /** One boolean capability. Callers should 403 with an upgrade message when this is false. */
 export async function isPlanningCapabilityAllowed(orgId: string, capability: PlanningCapability): Promise<boolean> {
@@ -155,13 +162,20 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     leaveManagementEnabled: Boolean(value("leaveManagementEnabled")),
     attendanceIntegrationsEnabled: Boolean(value("attendanceIntegrationsEnabled")),
     attendanceAiInsightsEnabled: Boolean(value("attendanceAiInsightsEnabled")),
+    hrPoliciesEnabled: Boolean(value("hrPoliciesEnabled")),
+    hrmsCoreEnabled: Boolean(value("hrmsCoreEnabled")),
+    hrmsDocumentsEnabled: Boolean(value("hrmsDocumentsEnabled")),
+    hrmsOnboardingEnabled: Boolean(value("hrmsOnboardingEnabled")),
+    hrmsOffboardingEnabled: Boolean(value("hrmsOffboardingEnabled")),
+    hrmsPayrollEnabled: Boolean(value("hrmsPayrollEnabled")),
     maxPortfolios: value<number>("maxPortfolios"),
     maxRequestForms: value<number>("maxRequestForms"),
     maxBlueprints: value<number>("maxBlueprints"),
     maxCustomFields: value<number>("maxCustomFields"),
     maxDashboards: value<number>("maxDashboards"),
     maxGoals: value<number>("maxGoals"),
-    maxChangePolicies: value<number>("maxChangePolicies")
+    maxChangePolicies: value<number>("maxChangePolicies"),
+    hrDocumentStorageMb: value<number>("hrDocumentStorageMb")
   };
 }
 

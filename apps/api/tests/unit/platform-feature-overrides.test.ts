@@ -41,9 +41,25 @@ const STARTER = {
   maxCustomFields: 0,
   maxDashboards: 0,
   maxGoals: 0,
-  maxChangePolicies: 0
+  maxChangePolicies: 0,
+  hrmsCoreEnabled: false,
+  hrmsDocumentsEnabled: false,
+  hrmsOnboardingEnabled: false,
+  hrmsOffboardingEnabled: false,
+  hrmsPayrollEnabled: false,
+  hrDocumentStorageMb: 0
 };
-const TEAM = { ...STARTER, tier: "TEAM", seatLimit: 25, ganttEnabled: true, goalsEnabled: true, maxGoals: 20, maxDashboards: 5 };
+const TEAM = {
+  ...STARTER,
+  tier: "TEAM",
+  seatLimit: 25,
+  ganttEnabled: true,
+  goalsEnabled: true,
+  maxGoals: 20,
+  maxDashboards: 5,
+  hrmsCoreEnabled: true,
+  hrDocumentStorageMb: 2048
+};
 
 let orgRow: Record<string, unknown> | null = null;
 let tierRows: Record<string, Record<string, unknown>> = { STARTER, TEAM };
@@ -130,6 +146,20 @@ describe("classifyOverrides — what an override actually DOES", () => {
     expect(classifyOverrides(STARTER, { ganttEnabled: true })[0].effect).toBe("grant");
     expect(classifyOverrides(TEAM, { ganttEnabled: true })[0].effect).toBe("noop");
   });
+
+  it("reads hrmsCoreEnabled on STARTER as a GRANT and an hrDocumentStorageMb above the tier's as a GRANT", () => {
+    // The HRMS entitlements (8.x) ride the same rule as every other key: they are only overridable,
+    // and only classified, because they are in OVERRIDABLE_FEATURES with the right kind.
+    const core = classifyOverrides(STARTER, { hrmsCoreEnabled: true });
+    expect(core.map((entry) => [entry.key, entry.kind, entry.effect])).toEqual([["hrmsCoreEnabled", "boolean", "grant"]]);
+    for (const key of ["hrmsDocumentsEnabled", "hrmsOnboardingEnabled", "hrmsOffboardingEnabled", "hrmsPayrollEnabled"] as const) {
+      expect(classifyOverrides(STARTER, { [key]: true })[0]?.effect, key).toBe("grant");
+    }
+    const storage = classifyOverrides(TEAM, { hrDocumentStorageMb: 4096 });
+    expect(storage.map((entry) => [entry.key, entry.kind, entry.effect])).toEqual([["hrDocumentStorageMb", "quota", "grant"]]);
+    expect(classifyOverrides(TEAM, { hrDocumentStorageMb: 512 })[0].effect).toBe("restrict");
+    expect(grantingKeys(classifyOverrides(TEAM, { hrmsCoreEnabled: true, hrDocumentStorageMb: 2048 }))).toEqual([]);
+  });
 });
 
 describe("readFeatureOverrides — fails quiet and closed", () => {
@@ -194,6 +224,22 @@ describe("validateOverrideInput — the WRITE path, which refuses what the read 
     // Deliberate and documented: the allowlist is the authority, nothing reads an unknown key, and
     // a key from a rolled-back build must not be able to fail somebody's save.
     expect(validateOverrideInput({ seatLimit: 9999, maxGoals: 4 })).toEqual({ clean: { maxGoals: 4 }, errors: [] });
+  });
+
+  it("accepts the HRMS keys through validateOverrideInput", () => {
+    const input = {
+      hrmsCoreEnabled: true,
+      hrmsDocumentsEnabled: true,
+      hrmsOnboardingEnabled: false,
+      hrmsOffboardingEnabled: true,
+      hrmsPayrollEnabled: false,
+      hrDocumentStorageMb: 4096
+    };
+    expect(validateOverrideInput(input)).toEqual({ clean: input, errors: [] });
+    // The storage quota is a number like every quota: a boolean or a negative is refused, not dropped.
+    expect(validateOverrideInput({ hrDocumentStorageMb: true }).errors[0]).toMatch(/hrDocumentStorageMb/);
+    expect(validateOverrideInput({ hrDocumentStorageMb: -1 }).errors[0]).toMatch(/negative/i);
+    expect(validateOverrideInput({ hrmsCoreEnabled: 1 }).errors[0]).toMatch(/true or false/i);
   });
 
   it("reports every bad value, not just the first", () => {

@@ -15,6 +15,7 @@
 .vscode
 .idea
 apps/api/uploads
+apps/api/hr-private
 README.md
 docs
 *.md

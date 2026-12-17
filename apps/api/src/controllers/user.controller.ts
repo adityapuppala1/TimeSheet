@@ -9,12 +9,14 @@
  */
 import { Router } from "express";
 import { adminCelebrationFields, joinDateSchema } from "../services/celebrations.service.js";
-import { checkUserCsvRow, cleanProfileFields, duplicateInFile, mapUserCsvRecord, profileData, userCsvCells, userCsvHeader, type UserCsvRow } from "../services/user-csv.service.js";
+import { checkUserCsvRow, duplicateInFile, mapUserCsvRecord, profileData, userCsvCells, userCsvHeader, type UserCsvRow } from "../services/user-csv.service.js";
 import { todayKeyFor } from "../services/attendance-day-status.js";
 import { serverTimezone } from "../config/env.js";
 import { z } from "zod";
-import { permissions, resolveHeldRoles, roles, type RoleName } from "@timesheet/shared";
+import { isHrRole, permissions, resolveHeldRoles, roles, type RoleName } from "@timesheet/shared";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { issueSetPasswordLink } from "../services/set-password-link.service.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
@@ -32,6 +34,22 @@ import { forEachInOrder } from "../utils/in-order.js";
 import { assertPasswordPolicy, passwordPolicyProblem } from "../utils/password-policy.js";
 import { forgetWorkspaceMembership, rememberWorkspaceMembership, tenantBaseUrl } from "../services/workspace-directory.service.js";
 import { requireTenantContext } from "../config/tenant-context.js";
+import { withoutUserSecrets } from "../utils/user-secrets.js";
+import { isHrmsModuleOn } from "../services/hrms-settings.service.js";
+import { hrSubjectTransaction, lockProfileSubject } from "../services/hr-profile/profile.service.js";
+import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
+import { syncHrChecklistSubjectSafely } from "../services/hr-checklists/checklist-sync.js";
+import { deactivateUserTx, revokeUserAccess, type UserAccessCause } from "../services/user-access.service.js";
+import { assertNotReactivatingErased } from "../services/hr-erased.js";
+import {
+  ANY_ROLE,
+  checkedProfileFields,
+  createUser,
+  employeeCodeClash,
+  replaceHeldRoles,
+  sendWelcomeEmail,
+  type CreateUserInput
+} from "../services/user-create.service.js";
 import {
   actOnRefusal,
   assertMayActOn,
@@ -41,8 +59,10 @@ import {
   AUTHORITY_TARGET_SELECT,
   grantRefusal,
   loadAuthorityTarget,
+  resolveGrantContext,
   toAuthorityTarget,
-  type AuthorityTarget
+  type AuthorityTarget,
+  type GrantContext
 } from "../services/user-authority.service.js";
 
 export const userRouter = Router();
@@ -52,33 +72,80 @@ userRouter.use(requireAuth, requirePermission(permissions.USERS_MANAGE));
  *  file. The response says whether it truncated, in a header a script can read. */
 const USER_EXPORT_ROW_CAP = 10_000;
 
-async function sendWelcomeEmail(user: { id: string; name: string; email: string }) {
-  const result = await dispatchTransactional({
-    to: user.email,
-    templateKey: "welcome",
-    vars: { name: user.name, appUrl: tenantBaseUrl() },
-    fallback: { subject: "Welcome to TimeSphere", html: templates.welcome(user.name) }
-  });
-  if (result.ok) {
-    console.info(`[user.welcome] sent to ${user.email} (emailLogId=${result.emailLogId})`);
-  } else {
-    console.warn(`[user.welcome] NOT sent to ${user.email}: ${result.errorMessage}`);
+/** As long as a join-request approval's set-password link (join-request.service.ts#SET_PASSWORD_TTL_MS). */
+const HR_GRANT_LINK_TTL_MS = 72 * 60 * 60 * 1000;
+
+/**
+ * Separation of duties for an existing account that has just been NEWLY granted HR or HR_ADMIN: its
+ * current password may be known to whoever set or reset it (an admin, the granting super admin), who
+ * could then sign in and read HR data as the holder. So every session ends, and the holder is mailed a
+ * single-use link to choose a password nobody in the granting chain knows (`mustChangePassword` is set
+ * in the same write as the role). Run only after the role write has committed.
+ *
+ * Never throws: the grant has already committed (and with it a random password nobody knows), so a
+ * failure here must not turn the PATCH into a 500 the super admin reads as "nothing happened". The
+ * answer says whether the link went out, so the UI can tell them to point the person at Forgot password.
+ */
+async function rekeyNewHrHolder(actorId: string, user: { id: string; name: string; email: string }): Promise<{ linkSent: boolean }> {
+  let sessionsEnded = false;
+  let linkSent = false;
+  try {
+    await endSessionsOf(user.id);
+    sessionsEnded = true;
+    const resetUrl = await issueSetPasswordLink(user.id, HR_GRANT_LINK_TTL_MS);
+    const result = await dispatchTransactional({
+      to: user.email,
+      templateKey: "reset",
+      vars: { resetUrl, appUrl: tenantBaseUrl() },
+      fallback: { subject: "Choose a new password for your HR access", html: templates.reset(resetUrl) },
+      // The body carries a live single-use link — see mail.service.ts#SendArgs.sensitive (which also
+      // keeps it out of the super-admin audit BCC).
+      sensitive: true
+    });
+    linkSent = result.ok;
+    if (!result.ok) console.warn(`[user.hr_grant] set-password link NOT sent to ${user.email}: ${result.errorMessage}`);
+  } catch (err) {
+    console.error(`[user.hr_grant] re-key of ${user.id} failed after the grant committed: ${(err as Error)?.message ?? err}`);
   }
-  return result;
+  await audit(actorId, "hr.grant_rekeyed", "User", user.id, { sessionsEnded, linkSent });
+  return { linkSent };
+}
+
+/** PATCH's `rekey` field: present only on a new HR grant, where `linkSent: false` tells the super
+ *  admin the person must use Forgot password. Empty otherwise, so the response shape is unchanged. */
+async function rekeyIfNewHrHolder(
+  grantsHrRole: boolean,
+  actorId: string,
+  user: { id: string; name: string; email: string }
+): Promise<{ rekey?: { linkSent: boolean } }> {
+  return grantsHrRole ? { rekey: await rekeyNewHrHolder(actorId, user) } : {};
 }
 
 /**
- * Writes a user's held-role set to exactly `roleNames` — a full replace, not an incremental add.
- * Deliberately not additive: the plain single-`role` field (available to ADMIN too) means "this
- * account now has exactly one role", matching its exact pre-multi-role behavior; only the
- * SUPER_ADMIN-only `roles` array can produce more than one held role. Run after the `roleId`
- * write so the caller's transaction (if any) covers both.
+ * Runs `write` while holding the target's User row lock, after re-reading the roles it holds and
+ * re-running the act-on rule against them. The route's guard judged a row read earlier; a super
+ * admin's concurrent PATCH may have granted HR or SUPER_ADMIN since (re-keying the account), and a
+ * write landing after that would act on an account this actor may no longer touch — a password
+ * reset would hand an ADMIN a password to a fresh HR account. So it is refused (409), not re-judged.
+ * Keep `write` to database work on `tx`: hash before calling, so the lock is held briefly.
  */
-async function replaceHeldRoles(userId: string, roleNames: RoleName[]) {
-  const roleRows = await prisma.role.findMany({ where: { name: { in: roleNames } }, select: { id: true } });
-  await prisma.userRole.deleteMany({ where: { userId } });
-  await prisma.userRole.createMany({ data: roleRows.map((r) => ({ userId, roleId: r.id })) });
+async function writeUnderActOnLock<T>(
+  actor: Parameters<typeof actOnRefusal>[0],
+  targetId: string,
+  write: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${targetId} FOR UPDATE`;
+    const locked = await tx.user.findUnique({ where: { id: targetId }, select: AUTHORITY_TARGET_SELECT });
+    if (!locked) throw new AppError(404, "User not found");
+    const refusal = actOnRefusal(actor, toAuthorityTarget(locked));
+    if (refusal) throw new AppError(409, `This person's roles changed while you were working. ${refusal}`);
+    return write(tx);
+  });
 }
+
+/** Same members, any order. */
+const sameRoleSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((role) => b.includes(role));
 
 userRouter.get("/roles", async (_req, res) => {
   const roles = await prisma.role.findMany({ orderBy: { name: "asc" } });
@@ -115,7 +182,7 @@ userRouter.get("/", async (req, res) => {
     getOnlineSeenByUser()
   ]);
   res.json(
-    users.map(({ passwordHash: _passwordHash, ...user }) => ({
+    users.map(withoutUserSecrets).map((user) => ({
       ...user,
       online: onlineSeen.has(user.id),
       lastSeenAt: onlineSeen.get(user.id) ?? null
@@ -151,7 +218,8 @@ userRouter.get("/export.csv", async (req, res) => {
         site: { select: { name: true } },
         userRoles: { select: { role: { select: { name: true } } } }
       },
-      ...(isSuperAdmin ? { omit: { dateOfBirth: false } } : {}),
+      // 7.6: gender is omitted by default too (config/prisma.ts); this file is for USERS_MANAGE holders.
+      omit: { gender: false, ...(isSuperAdmin ? { dateOfBirth: false } : {}) },
       orderBy: { name: "asc" },
       take: USER_EXPORT_ROW_CAP
     }),
@@ -185,6 +253,10 @@ userRouter.get("/export.csv", async (req, res) => {
         employmentType: u.employmentType,
         siteName: u.site?.name ?? null,
         joinDate: u.joinDate,
+        workMode: u.workMode,
+        probationEndDate: u.probationEndDate,
+        lastWorkingDate: u.lastWorkingDate,
+        gender: (u as { gender?: string | null }).gender ?? null,
         dateOfBirth: (u as { dateOfBirth?: Date | null }).dateOfBirth ?? null,
         githubUsername: u.githubUsername,
         faceVerificationRequired: u.faceVerificationRequired,
@@ -296,6 +368,8 @@ userRouter.get("/paged", validate(pagedQuerySchema), async (req, res) => {
         _count: { select: { projectAssignments: true } },
         userRoles: { select: { role: { select: { name: true } } } }
       },
+      // 7.6: the edit dialog shows gender (leave eligibility); omitted by default elsewhere.
+      omit: { gender: false },
       orderBy,
       skip: (page - 1) * pageSize,
       take: pageSize
@@ -311,7 +385,7 @@ userRouter.get("/paged", validate(pagedQuerySchema), async (req, res) => {
     })
   ]);
 
-  let items = rows.map(({ passwordHash: _passwordHash, userRoles, ...user }) => ({
+  let items = rows.map(withoutUserSecrets).map(({ userRoles, ...user }) => ({
     ...user,
     online: onlineSeen.has(user.id),
     lastSeenAt: onlineSeen.get(user.id) ?? null,
@@ -389,6 +463,8 @@ function bulkSkipReason(actor: { id: string; role: string }, target: Parameters<
 
 type BulkTarget = { id: string; name: string; email: string; status: string };
 type BulkContext = {
+  /** Re-checked against each target under its row lock (writeUnderActOnLock). */
+  actor: Parameters<typeof actOnRefusal>[0];
   password?: string;
   generatedPasswords: Array<{ id: string; name: string; email: string; password: string }>;
 };
@@ -397,20 +473,30 @@ async function endSessionsOf(userId: string): Promise<void> {
   await prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
-/** One function per bulk action. Each answers null when applied, or the reason it skipped that person. */
+/** One function per bulk action. Each answers null when applied, or the reason it skipped that person.
+ *  Every User-row write goes through writeUnderActOnLock: bulkSkipReason judged a row read before the
+ *  batch started, and a 409 from the lock lands in `skipped`, named, like any other refusal. */
 const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) => Promise<string | null>> = {
-  ACTIVATE: async (target) => {
-    await prisma.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } });
+  ACTIVATE: async (target, { actor }) => {
+    // Review SF1: no credential from before the deactivation comes back with the account.
+    await revokeBeforeReactivation(target.status, "ACTIVE", target.id, "bulk");
+    await writeUnderActOnLock(actor, target.id, async (tx) => {
+      // Plan 6 D20: never an erased former employee (under the row lock writeUnderActOnLock took; the status re-read with it).
+      const current = await tx.user.findUnique({ where: { id: target.id }, select: { status: true } });
+      await assertNotReactivatingErased(tx, target.id, current?.status ?? target.status, "ACTIVE");
+      return tx.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } });
+    });
     return null;
   },
-  DEACTIVATE: async (target) => {
-    await prisma.user.update({ where: { id: target.id }, data: { status: "INACTIVE" } });
-    // Deactivating without ending sessions leaves the person working until their token
-    // expires, which is not what "deactivate" means to the person who clicked it.
-    await endSessionsOf(target.id);
+  DEACTIVATE: async (target, { actor }) => {
+    await writeUnderActOnLock(actor, target.id, (tx) => deactivateUserTx(tx, target.id));
+    // Deactivating without ending access leaves the person working until their token expires, which
+    // is not what "deactivate" means to the person who clicked it. After the commit (plan 6 D8, C6):
+    // sessions, the calendar feed, reset links, MCP credentials and approval delegations.
+    await revokeUserAccess(target.id, "bulk");
     return null;
   },
-  RESET_PASSWORD: async (target, { password, generatedPasswords }) => {
+  RESET_PASSWORD: async (target, { actor, password, generatedPasswords }) => {
     // No explicit password → a per-person random one (never a fixed default: the old
     // "Admin@12345" fallback is documented in this repo's README, and a default anyone
     // can read is not a password). Either way the person is prompted to choose their own
@@ -418,10 +504,11 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     // Throws into `skipped`, named — the rest of the batch still gets the password.
     if (password) assertPasswordPolicy(password, { email: target.email });
     const nextPassword = password || generateTempPassword();
-    await prisma.user.update({
-      where: { id: target.id },
-      data: { passwordHash: await hashPassword(nextPassword), mustChangePassword: true }
-    });
+    // Hashed before the lock is taken: bcrypt is the slow part, and the lock should be short.
+    const passwordHash = await hashPassword(nextPassword);
+    await writeUnderActOnLock(actor, target.id, (tx) =>
+      tx.user.update({ where: { id: target.id }, data: { passwordHash, mustChangePassword: true } })
+    );
     // Same reasoning as the emailed-reset path (auth.service.ts#resetPassword): the reason
     // an admin resets somebody's password is usually that the account is compromised, and
     // a new hash alone evicts nobody — an attacker's refresh token keeps rotating for the
@@ -440,9 +527,11 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     await endSessionsOf(target.id);
     return null;
   },
-  DELETE: async (target) => {
-    await prisma.user.update({ where: { id: target.id }, data: { deletedAt: new Date(), status: "INACTIVE" } });
-    await endSessionsOf(target.id);
+  DELETE: async (target, { actor }) => {
+    await writeUnderActOnLock(actor, target.id, (tx) =>
+      tx.user.update({ where: { id: target.id }, data: { deletedAt: new Date(), status: "INACTIVE" } })
+    );
+    await revokeUserAccess(target.id, "delete");
     // Out of the workspace finder too — see the single DELETE route below.
     await forgetWorkspaceMembership(requireTenantContext().orgId, target.email);
     return null;
@@ -492,7 +581,7 @@ userRouter.post("/bulk-action", validate(bulkActionSchema), async (req, res) => 
       if (action === "DEACTIVATE" || action === "DELETE") {
         await assertNotLastSuperAdmin(toAuthorityTarget(target), { status: "INACTIVE", deleted: action === "DELETE" });
       }
-      const refusal = await BULK_ACTIONS[action](target, { password, generatedPasswords });
+      const refusal = await BULK_ACTIONS[action](target, { actor: req.user!, password, generatedPasswords });
       if (refusal) skipped.push({ id: target.id, name: target.name, reason: refusal });
       else done.push(target.id);
     } catch (err) {
@@ -537,6 +626,30 @@ userRouter.post("/:id/force-logout", async (req, res) => {
   res.json({ revokedSessions: result.count });
 });
 
+/**
+ * The keys POST /users takes, copied only when present. validate() discards its parse, so the raw body still carries
+ * any extra key a caller sent: the C6 fields (joinDate, siteId, employmentType) must not ride in through this route,
+ * and an absent profile field must stay absent (checkedProfileFields reads `key in body`).
+ */
+const CREATE_USER_KEYS = [
+  "name",
+  "email",
+  "role",
+  "roles",
+  "password",
+  "managerId",
+  "designation",
+  "department",
+  "employeeCode",
+  "phoneNumber",
+  "faceVerificationRequired",
+  "githubUsername"
+] as const satisfies ReadonlyArray<keyof CreateUserInput>;
+
+function createUserInputFrom(body: Record<string, unknown>): CreateUserInput {
+  return Object.fromEntries(CREATE_USER_KEYS.filter((key) => key in body).map((key) => [key, body[key]])) as unknown as CreateUserInput;
+}
+
 userRouter.post(
   "/",
   validate(
@@ -570,103 +683,17 @@ userRouter.post(
     })
   ),
   async (req, res) => {
-    const actorIsSuperAdmin = req.user!.role === "SUPER_ADMIN";
-    if (req.body.roles && !actorIsSuperAdmin) {
-      throw new AppError(403, "Only a super admin can grant more than one role.");
-    }
-    if (req.body.roles && !req.body.roles.includes(req.body.role)) {
-      throw new AppError(422, "The active role must be one of the granted roles.");
-    }
-    // `roles` is already super-admin-only above; the plain `role` field was not, so an ADMIN could
-    // create a SUPER_ADMIN — a superior it then had the password of.
-    assertMayGrant(req.user!, [req.body.role]);
-    // An admin-TYPED password meets the same policy a person's own does. It is temporary (the
-    // account must change it at first sign-in), but that gate lets whoever signs in FIRST choose the
-    // real one — so a guessable temporary password is an open door until its owner uses it.
-    if (req.body.password) assertPasswordPolicy(req.body.password, { email: req.body.email });
-    // Plan-tier seat enforcement — re-checked on every creation (not cached) so a platform
-    // admin lowering a tier's seat limit, or an org outgrowing its plan, takes effect
-    // immediately rather than after some reconciliation job. Counts the same population
-    // platform-admin-analytics.service.ts reports as "seats" (ACTIVE, not soft-deleted), so
-    // the number an org sees in the console and the number enforced here always agree.
-    await assertSeatAvailable(
-      1,
-      ({ limit }) => `Seat limit reached (${limit} seats on the current plan). Contact your platform administrator to add more seats.`
-    );
-
-    // Explicit duplicate check instead of letting the unique index throw: a P2002 here used to
-    // surface as an unhandled 500, and the soft-delete case is genuinely non-obvious to the
-    // admin — the colliding account is invisible in every list.
-    const existing = await prisma.user.findUnique({ where: { email: req.body.email }, select: { deletedAt: true } });
-    if (existing) {
-      throw new AppError(
-        409,
-        existing.deletedAt
-          ? "This email belongs to a deleted account (kept for audit history), so it can't be reused."
-          : "A user with this email already exists."
-      );
-    }
-
-    const role = await prisma.role.findUniqueOrThrow({ where: { name: req.body.role } });
-    // Exists, not deleted, and ACTIVE — the same rule PATCH and the CSV import apply.
-    if (req.body.managerId) await assertValidManager(null, req.body.managerId);
-    const profileFields = await checkedProfileFields(req.body, null);
-    // Returned ONCE in the response below and stored nowhere in plaintext, exactly as
-    // /:id/reset-password does it. Null when the admin supplied their own — they already know it.
-    const generatedPassword = req.body.password ? null : generateTempPassword();
-    const user = await prisma.user.create({
-      data: {
-        name: req.body.name,
-        email: req.body.email,
-        roleId: role.id,
-        status: "ACTIVE",
-        passwordHash: await hashPassword(req.body.password ?? generatedPassword!),
-        // The admin knows this password; the person it belongs to should not keep it. Prompts
-        // (never forces) a change at first sign-in.
-        mustChangePassword: true,
-        managerId: req.body.managerId ?? undefined,
-        designation: req.body.designation ?? undefined,
-        faceVerificationRequired: req.body.faceVerificationRequired ?? undefined,
-        githubUsername: req.body.githubUsername ?? undefined,
-        ...profileFields,
-        notificationPreference: { create: {} }
-      }
-    }).catch((e: unknown) => {
-      throw employeeCodeClash(e, profileFields.employeeCode);
+    // Every check (the `roles` shape, grants, password policy, seats, email clash, manager, profile fields), the write
+    // and the welcome mail live in services/user-create.service.ts (spec C6; HRMS plan 4b D6), shared with HR's
+    // conversion. An admin may create any role its grant rules allow: ANY_ROLE says so explicitly.
+    const { user, generatedPassword, welcomeEmail } = await createUser(req.user!, createUserInputFrom(req.body), {
+      allowedRoles: ANY_ROLE,
+      credential: "temporary-password",
+      seatMessage: ({ limit }) => `Seat limit reached (${limit} seats on the current plan). Contact your platform administrator to add more seats.`
     });
-    await replaceHeldRoles(user.id, req.body.roles ?? [req.body.role as RoleName]);
-    await audit(req.user!.id, "user.created", "User", user.id);
-    // The billed seat count follows the real one (services/seats.service.ts — never throws).
-    await syncSeatsAfterChange();
-    // In the "find my workspace" index from today, not from their first sign-in — by which point
-    // they no longer need to find it. Best-effort; never fails the create.
-    await rememberWorkspaceMembership(requireTenantContext().orgId, user.email);
-
-    const welcomeResult = await sendWelcomeEmail(user);
-    await audit(
-      req.user!.id,
-      welcomeResult.ok ? "user.welcome_sent" : "user.welcome_failed",
-      "User",
-      user.id,
-      welcomeResult.errorMessage ? { error: welcomeResult.errorMessage } : undefined
-    );
-
-    // `passwordHash` stripped, matching every list route in this file. Prisma's create returns all
-    // scalars, so spreading the record put the new account's bcrypt hash in the admin's browser and
-    // in whatever proxy logs sit between — a leak with no purpose, since the admin either chose the
-    // password or gets it back below in plaintext.
-    // eslint-disable-next-line sonarjs/no-unused-vars -- rest-sibling omit pattern
-    const { passwordHash: _passwordHash, ...created } = user;
-    res.status(201).json({
-      ...created,
-      generatedPassword,
-      welcomeEmail: {
-        sent: welcomeResult.ok,
-        status: welcomeResult.status,
-        errorMessage: welcomeResult.errorMessage ?? null,
-        emailLogId: welcomeResult.emailLogId ?? null
-      }
-    });
+    // Secrets stripped here as on every route in this file (createUser strips them too; the route does not rely on
+    // it). `generatedPassword` is returned ONCE and stored nowhere in plaintext (null when the admin typed their own).
+    res.status(201).json({ ...withoutUserSecrets(user), generatedPassword, welcomeEmail });
   }
 );
 
@@ -712,12 +739,18 @@ const uniqueClash = (e: unknown, row: UserCsvRow) =>
   isUniqueViolation(e) && row.employeeCode ? new Error(`Employee ID "${row.employeeCode}" is already used by someone else`) : (e as Error);
 
 /** One CSV row → one account, or a thrown reason that becomes that row's error. */
-async function createImportedUser(actor: ImportActor, row: UserCsvRow, roleByName: Map<string, { id: string }>, siteId: string | undefined) {
+async function createImportedUser(
+  actor: ImportActor,
+  row: UserCsvRow,
+  roleByName: Map<string, { id: string }>,
+  siteId: string | undefined,
+  grantCtx: GrantContext
+) {
   const role = roleByName.get(row.role);
   if (!role) throw new Error(`Unknown role "${row.role}"`);
-  // Per row, like every other refusal here: one SUPER_ADMIN line from an ADMIN must not block
-  // the forty employees in the same file.
-  const refusal = grantRefusal(actor, [row.role]);
+  // Per row, like every other refusal here: one SUPER_ADMIN or HR line from an ADMIN must not block
+  // the forty employees in the same file. `grantCtx` is the file's, resolved once (see POST /bulk).
+  const refusal = grantRefusal(actor, [row.role], grantCtx);
   if (refusal) throw new Error(refusal);
   // Same policy as POST /users; one weak line fails that line only. (A password under the
   // minimum is still replaced by a generated one, as it always was.)
@@ -750,17 +783,94 @@ async function createImportedUser(actor: ImportActor, row: UserCsvRow, roleByNam
 }
 
 /**
+ * Plan 5 D9 (C12): with People (HR) core and probation on, an existing person's probation end moves only through an
+ * extension request (PROBATION_EXTEND). A changed one in an import row is skipped with a warning (the rest of the row
+ * still saves); the stored one is no change and is not written either. A new person's end date is initial data.
+ */
+async function probationEndImportWarnings(userId: string, data: { probationEndDate?: Date }, needsRequest: () => Promise<boolean>): Promise<string[]> {
+  if (data.probationEndDate === undefined || !(await needsRequest())) return [];
+  const stored = await prisma.user.findUnique({ where: { id: userId }, select: { probationEndDate: true } });
+  const changed = !sameDay(stored?.probationEndDate, data.probationEndDate);
+  delete data.probationEndDate;
+  return changed ? ["Probation end not changed: with People (HR) on, it changes through an extension request."] : [];
+}
+
+/**
+ * Plan 6 C12: with People (HR) offboarding on, an existing person's last working day moves only through People > Exits. A
+ * changed one in an import row is skipped with a warning (the rest of the row still saves); the stored one is no change and
+ * is not written either. A new person's last working day is initial data.
+ */
+async function lastDayImportWarnings(userId: string, data: { lastWorkingDate?: Date | null }, needsExit: () => Promise<boolean>): Promise<string[]> {
+  if (data.lastWorkingDate === undefined || !(await needsExit())) return [];
+  const stored = await prisma.user.findUnique({ where: { id: userId }, select: { lastWorkingDate: true } });
+  const changed = !sameDay(stored?.lastWorkingDate, data.lastWorkingDate);
+  delete data.lastWorkingDate;
+  return changed ? ["Last working day not changed: with People (HR) offboarding on, it changes through People > Exits."] : [];
+}
+
+/** The import's probation switches, read lazily and once per file (plan 5 D9): does a probation end need a request, and the
+ *  join-date freeze (null while People (HR) core or probation is off). */
+interface ImportProbationGate {
+  needsRequest: () => Promise<boolean>;
+  freezer: () => Promise<ProbationEndFreezer | null>;
+  /** Plan 6 C12: is People (HR) offboarding on (a last working day then moves only through People > Exits)? */
+  lastDayNeedsExit: () => Promise<boolean>;
+}
+
+/**
+ * An existing person's import write. With a freezer (People (HR) core and probation on, a join date in the row) it runs
+ * under the subject's row lock, as the PATCH does, so the freeze reads the very row it writes (plan 5 D9, review SF1).
+ * Otherwise the plain write, as before. Returns whether the probation end was frozen.
+ */
+async function writeImportedUser(userId: string, data: ReturnType<typeof profileData>, row: UserCsvRow, freezer: ProbationEndFreezer | null): Promise<boolean> {
+  const write = (db: Prisma.TransactionClient) =>
+    db.user.update({ where: { id: userId }, data, select: { id: true } }).catch((error: unknown) => {
+      throw uniqueClash(error, row);
+    });
+  if (!freezer) {
+    await write(prisma);
+    return false;
+  }
+  return hrSubjectTransaction(async (tx) => {
+    await lockProfileSubject(tx, userId);
+    const locked = await tx.user.findUnique({ where: { id: userId }, select: PROBATION_FREEZE_SELECT });
+    const frozen = locked ? freezeProbationEnd(freezer, locked, data) : false;
+    await write(tx);
+    return frozen;
+  }, userBusy);
+}
+
+/**
  * An existing person's DETAILS from a row (job title, employee ID, phone, employment type, site,
  * join date, birthday for a super admin, GitHub, face verification; the manager in pass 2). Only
  * the cells the row fills in — an empty cell leaves the field as it is. Name, role, status and
  * password are NOT changed by an import: those go through Edit, with their own guards
  * (last super admin, self-lockout, seats, held roles). The same "may act on" rule PATCH applies.
  */
-async function updateImportedUser(actor: ImportActor, row: UserCsvRow, existing: ExistingAccount, siteId: string | undefined): Promise<string[]> {
+async function updateImportedUser(
+  actor: ImportActor,
+  row: UserCsvRow,
+  existing: ExistingAccount,
+  siteId: string | undefined,
+  dateOfBirthNeedsRequest: () => Promise<boolean>,
+  probation: ImportProbationGate
+): Promise<string[]> {
   const refusal = actOnRefusal(actor, toAuthorityTarget({ ...existing, deletedAt: existing.deletedAt ?? null }));
   if (refusal) throw new Error(refusal);
   const data = profileData(row, siteId);
   const warnings: string[] = [];
+  // Plan 2 D9: with People (HR) on, an existing person's date of birth changes only through an HR
+  // request. A changed one is skipped with a warning (the rest of the row still saves); the stored
+  // one is no change and is not written either.
+  if (data.dateOfBirth !== undefined && (await dateOfBirthNeedsRequest())) {
+    const stored = await prisma.user.findUnique({ where: { id: existing.id }, select: { dateOfBirth: true } });
+    if (!sameDay(stored?.dateOfBirth, data.dateOfBirth)) warnings.push("Date of birth not changed: with People (HR) on, it changes through an HR request.");
+    delete data.dateOfBirth;
+  }
+  // Plan 5 D9 (C12): the same for an existing person's probation end.
+  warnings.push(...(await probationEndImportWarnings(existing.id, data, probation.needsRequest)));
+  // Plan 6 C12: the same for an existing person's last working day.
+  warnings.push(...(await lastDayImportWarnings(existing.id, data, probation.lastDayNeedsExit)));
   const unchanged = [
     row.name !== existing.name ? "name" : null,
     row.role !== existing.role.name ? "role" : null,
@@ -769,11 +879,12 @@ async function updateImportedUser(actor: ImportActor, row: UserCsvRow, existing:
   if (unchanged.length) warnings.push(`The ${unchanged.join(", ")} in the file differ but were not changed: an import only fills in details. Use Edit for those.`);
   if (row.password) warnings.push("Password ignored for an existing person: use Reset password.");
   if (Object.keys(data).length === 0) return warnings;
-  try {
-    await prisma.user.update({ where: { id: existing.id }, data, select: { id: true } });
-  } catch (error) {
-    throw uniqueClash(error, row);
-  }
+  // Plan 5 D9 (review SF1): a corrected join date keeps the probation end in force (frozen under the row lock).
+  const frozen = await writeImportedUser(existing.id, data, row, data.joinDate === undefined ? null : await probation.freezer());
+  await auditProbationEndFrozen(actor.id, existing.id, frozen);
+  // HR checklists (plan 4a D8): a moved join date re-dates the person's open checklist. After the write (its own
+  // committed statement, no lock held); never throws, so the row's outcome stays the import's.
+  if (data.joinDate !== undefined) await syncHrChecklistSubjectSafely(existing.id);
   return warnings;
 }
 
@@ -811,9 +922,31 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
   );
   const roles = await prisma.role.findMany();
   const roleByName = new Map<string, (typeof roles)[number]>(roles.map((r) => [r.name, r]));
+  // Every row creates a NEW account, so nothing is already held: one context for the whole file, and
+  // the plan's HRMS core read once (only when some row names an HR role), not once per row.
+  const grantCtx = await resolveGrantContext(
+    checks.flatMap((c) => (c.row ? [c.row.role] : [])),
+    { id: null }
+  );
 
   const results: ImportResult[] = [];
   const emailToId = new Map<string, string>();
+  // Plan 2 D9: is People (HR) on? Read once for the whole file, and only when an updated row carries
+  // a date of birth (a new row's is initial data entry, never a change).
+  let coreOn: Promise<boolean> | undefined;
+  const dateOfBirthNeedsRequest = () => (coreOn ??= isHrmsModuleOn("core"));
+  // Plan 5 D9: the same for a probation end (People (HR) core AND probation on), read lazily, once per file.
+  // The join-date freeze (review SF1) reads the same switch, plus the probation months, only for a row with a join date.
+  let probationOn: Promise<boolean> | undefined;
+  let freezerOn: Promise<ProbationEndFreezer | null> | undefined;
+  const needsRequest = () => (probationOn ??= probationEndNeedsRequest(true));
+  // Plan 6 C12: the offboarding switch, likewise lazily and once per file, only for an updated row with a last working day.
+  let offboardingOn: Promise<boolean> | undefined;
+  const probationGate: ImportProbationGate = {
+    needsRequest,
+    freezer: () => (freezerOn ??= needsRequest().then((on) => (on ? probationEndFreezer() : null))),
+    lastDayNeedsExit: () => (offboardingOn ??= lastDayNeedsExit(true))
+  };
 
   // Pass 1 — create (or, when asked, update) every valid row without a manager link yet.
   await forEachInOrder(checks, async (check, i) => {
@@ -835,12 +968,12 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       if (existing) {
         if (existing.deletedAt) throw new Error("This email belongs to a deleted account (kept for audit history), so it can't be reused");
         if (!updateExisting) throw new Error("A user with this email already exists (tick “Update people who already exist” to fill in their details)");
-        warnings.push(...(await updateImportedUser(actor, row, existing, siteId)));
+        warnings.push(...(await updateImportedUser(actor, row, existing, siteId, dateOfBirthNeedsRequest, probationGate)));
         emailToId.set(row.email.toLowerCase(), existing.id);
         results.push({ row: i, email, success: true, action: "updated", userId: existing.id, ...(warnings.length ? { warnings } : {}) });
         return;
       }
-      const user = await createImportedUser(actor, row, roleByName, siteId);
+      const user = await createImportedUser(actor, row, roleByName, siteId, grantCtx);
       emailToId.set(row.email.toLowerCase(), user.id);
       results.push({ row: i, email, success: true, action: "created", userId: user.id, ...(warnings.length ? { warnings } : {}) });
     } catch (error) {
@@ -868,6 +1001,8 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       await prisma.user.update({ where: { id: result.userId! }, data: { managerId } });
       const person = reporting.get(result.userId!);
       if (person) person.managerId = managerId;
+      // HR checklists (plan 4a D8): open manager tasks follow the new manager. After the write; never throws.
+      await syncHrChecklistSubjectSafely(result.userId!);
     } catch (error) {
       result.error = `${result.action === "updated" ? "Details saved" : "User created"}, but manager link failed: ${(error as Error).message}`;
     }
@@ -922,7 +1057,14 @@ const patchSchema = z.object({
     siteId: z.string().min(1).max(64).nullable().optional(),
     // 7.0.0 celebrations: the join date (admins), the birthday (super admins only, checked below).
     joinDate: joinDateSchema,
-    dateOfBirth: joinDateSchema
+    dateOfBirth: joinDateSchema,
+    // 7.6 HR policies: where the person works (WFH quota), a non-default probation end, the last
+    // working day. Null clears.
+    workMode: z.enum(["OFFICE", "REMOTE", "HYBRID"]).nullable().optional(),
+    probationEndDate: joinDateSchema,
+    lastWorkingDate: joinDateSchema,
+    // 7.6: gender, for gender-restricted leave types (maternity, paternity). Null = not recorded.
+    gender: z.enum(["FEMALE", "MALE", "OTHER"]).nullable().optional()
   })
 });
 
@@ -981,6 +1123,10 @@ type PatchData = {
   siteId?: string | null;
   joinDate?: Date | null;
   dateOfBirth?: Date | null;
+  workMode?: "OFFICE" | "REMOTE" | "HYBRID" | null;
+  probationEndDate?: Date | null;
+  lastWorkingDate?: Date | null;
+  gender?: "FEMALE" | "MALE" | "OTHER" | null;
   status?: "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION";
   roleId?: string;
   managerId?: string | null;
@@ -990,31 +1136,11 @@ type PatchData = {
   phoneNumber?: string | null;
   faceVerificationRequired?: boolean;
   githubUsername?: string | null;
+  /** Never from the body: set only when the PATCH newly grants an HR role (rekeyNewHrHolder). */
+  mustChangePassword?: boolean;
+  /** Never from the body: a random, never-shown password replaces a known one on a new HR grant. */
+  passwordHash?: string;
 };
-
-/**
- * Department, employee ID and phone from a create or PATCH body, by the CSV's own rules
- * (user-csv.service.ts#cleanProfileFields): 422 with the CSV's message when a value is bad, 409 when
- * the employee ID already belongs to someone else (the column is unique, as the import enforces).
- * Only fields present in the body come back; an empty value clears.
- */
-async function checkedProfileFields(body: Record<string, unknown>, targetId: string | null) {
-  const { data, errors } = cleanProfileFields(body);
-  if (errors.length) throw new AppError(422, errors.join(" "));
-  if (data.employeeCode) {
-    const holder = await prisma.user.findFirst({
-      where: { employeeCode: data.employeeCode, ...(targetId ? { id: { not: targetId } } : {}) },
-      select: { id: true }
-    });
-    if (holder) throw new AppError(409, `Employee ID "${data.employeeCode}" is already used by someone else.`);
-  }
-  return data;
-}
-
-/** A race past checkedProfileFields' lookup still lands on the unique index: same 409, not a 500. */
-function employeeCodeClash(e: unknown, code: string | null | undefined): unknown {
-  return isUniqueViolation(e) && code ? new AppError(409, `Employee ID "${code}" is already used by someone else.`) : e;
-}
 
 /** The fields a PATCH copies across as they are — everything but role and manager, which are checked. */
 function plainPatchFields(body: Record<string, unknown>): PatchData {
@@ -1026,6 +1152,11 @@ function plainPatchFields(body: Record<string, unknown>): PatchData {
   if ("faceVerificationRequired" in body) data.faceVerificationRequired = Boolean(body.faceVerificationRequired);
   if ("githubUsername" in body) data.githubUsername = (body.githubUsername as string | null) ?? null;
   if ("employmentType" in body) data.employmentType = (body.employmentType as PatchData["employmentType"]) ?? null;
+  if ("workMode" in body) data.workMode = (body.workMode as PatchData["workMode"]) ?? null;
+  const day = (v: unknown) => (v ? new Date(`${String(v)}T00:00:00Z`) : null);
+  if ("probationEndDate" in body) data.probationEndDate = day(body.probationEndDate);
+  if ("lastWorkingDate" in body) data.lastWorkingDate = day(body.lastWorkingDate);
+  if ("gender" in body) data.gender = (body.gender as PatchData["gender"]) ?? null;
   return data;
 }
 
@@ -1037,14 +1168,166 @@ async function checkedSiteId(siteId: string | null | undefined): Promise<string 
   return siteId ?? null;
 }
 
-/** Never a birthday in the audit row: it is read far more widely than a profile. */
+/** The keys a PATCH body may carry: anything else never reaches the audit row. */
+const PATCH_KEYS: ReadonlySet<string> = new Set(Object.keys(patchSchema.shape.body.shape));
+
+/**
+ * Personal and HR fields whose VALUE stays out of the audit row (it is read by anyone with
+ * audit:view, far more widely than a profile): the row records `<field>Set` (set, or cleared) instead.
+ */
+const MASKED_PATCH_KEYS: ReadonlySet<string> = new Set(["dateOfBirth", "gender", "probationEndDate", "lastWorkingDate", "employmentType", "workMode"]);
+
+/**
+ * The user.updated audit metadata: known patch keys only (validate() discards its parse, so the raw
+ * body still carries any extra key a caller sent), with the masked fields reduced to whether they
+ * were set.
+ */
 function auditablePatch(body: Record<string, unknown>): Record<string, unknown> {
-  if (!("dateOfBirth" in body)) return body;
-  const { dateOfBirth, ...rest } = body;
-  return { ...rest, dateOfBirthSet: Boolean(dateOfBirth) };
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (!PATCH_KEYS.has(key)) continue;
+    if (MASKED_PATCH_KEYS.has(key)) out[`${key}Set`] = Boolean(value);
+    else out[key] = value;
+  }
+  return out;
 }
 
-/** 7.0.0: join date (any user manager) and birthday (super admins only: the birth year is private). */
+/** Two dates of birth are the same day (null = not recorded). */
+function sameDay(a: Date | null | undefined, b: Date | null | undefined): boolean {
+  return (a ? a.toISOString().slice(0, 10) : null) === (b ? b.toISOString().slice(0, 10) : null);
+}
+
+const dateOfBirthNeedsRequestError = () =>
+  new AppError(409, "With People (HR) on, a date of birth changes through an HR request: People > the person's HR profile.", {
+    code: "HR_FIELD_NEEDS_REQUEST"
+  });
+
+/** Plan 5 D9 (C12): with People (HR) core and probation on (`needsRequest`), a CHANGED probation end is refused here
+ *  (compared with the value read under the row lock); it moves through a PROBATION_EXTEND request that an hr:approve
+ *  holder decides. Re-sending the stored value is no change. */
+function assertProbationEndUnchanged(needsRequest: boolean, stored: Date | null, sent: Date | null | undefined): void {
+  if (!needsRequest || sameDay(stored, sent)) return;
+  throw new AppError(409, "With People (HR) on, a probation end date changes through an extension request: Attendance > Organisation > Probation.", {
+    code: "HR_FIELD_NEEDS_REQUEST"
+  });
+}
+
+/** Plan 5 D1/D9: does a probation end that was `sent` need an extension request instead (probationNeedsRequest)? False,
+ *  with no read, when none was sent. Imported when first needed, so the probation modules load only for a PATCH or an
+ *  import that carries a probation end. A control-plane read: never call it inside a transaction. */
+async function probationEndNeedsRequest(sent: boolean): Promise<boolean> {
+  if (!sent) return false;
+  return (await import("../services/hr-probation/probation-access.js")).probationNeedsRequest();
+}
+
+/** The default probation end from a join date (YYYY-MM-DD), or null when that probation is long settled. */
+type ProbationEndFreezer = (oldJoinDate: string) => string | null;
+
+/**
+ * Plan 5 D9 (review SF1): only call it with People (HR) core and probation on. Reads the probation months (and loads the
+ * probation module, lazily, like probationEndNeedsRequest) before any transaction. The freezer gives the default end the
+ * OLD join date put in force, or null when that end passed more than SETTLED_AFTER_DAYS ago (probationState's `settled`:
+ * no probation in force to protect, and freezing it would list a long-confirmed person as overdue).
+ */
+async function probationEndFreezer(): Promise<ProbationEndFreezer> {
+  const [{ defaultProbationEnd, probationState }, { getAttendanceSettings }] = await Promise.all([
+    import("../services/probation.service.js"),
+    import("../services/attendance-settings.service.js")
+  ]);
+  const months = Number((await getAttendanceSettings()).probationMonths ?? 3);
+  const today = todayKeyFor(new Date(), null, serverTimezone);
+  return (oldJoinDate) => {
+    const state = probationState({ joinDate: oldJoinDate, probationEndDate: null, confirmedAt: null }, months, today, 0);
+    return state.settled ? null : defaultProbationEnd(oldJoinDate, months);
+  };
+}
+
+const PROBATION_FREEZE_SELECT = { joinDate: true, probationEndDate: true, probationConfirmedAt: true } as const;
+
+/**
+ * Plan 5 D9 (review SF1), under the subject's row lock: a join-date edit must not silently move a probation end. When the
+ * locked person is unconfirmed, has no explicit end and a join date that `data` changes, the end the OLD join date put in
+ * force is written with it (`data.probationEndDate`): the join date is corrected, the end stays, and moving it still needs a
+ * PROBATION_EXTEND request. Returns whether it froze one. A confirmed person, an explicit end, no stored join date or no
+ * freezer (People (HR) or probation off): unchanged, false.
+ */
+function freezeProbationEnd(
+  freezer: ProbationEndFreezer | null,
+  locked: { joinDate: Date | null; probationEndDate: Date | null; probationConfirmedAt: Date | null },
+  data: { joinDate?: Date | null; probationEndDate?: Date | null }
+): boolean {
+  if (!freezer || data.joinDate === undefined || locked.probationConfirmedAt || locked.probationEndDate || !locked.joinDate) return false;
+  if (sameDay(locked.joinDate, data.joinDate)) return false;
+  const end = freezer(locked.joinDate.toISOString().slice(0, 10));
+  if (!end) return false;
+  data.probationEndDate = new Date(`${end}T00:00:00Z`);
+  return true;
+}
+
+/** The freeze's audit row, after the commit: field names and the subject's id only, never a date (the `hr.probation_`
+ *  prefix keeps it behind hr:view and out of Ask AI, plan 5 D14). */
+async function auditProbationEndFrozen(actorId: string, userId: string, frozen: boolean): Promise<void> {
+  if (frozen) await audit(actorId, "hr.probation_end_frozen", "User", userId, { field: "probationEndDate", cause: "joinDate" });
+}
+
+/** Plan 6 C12: is People (HR) offboarding on, for a last working day that was `sent`? False, with no read, when none was
+ *  sent. A control-plane read: never call it inside a transaction. */
+async function lastDayNeedsExit(sent: boolean): Promise<boolean> {
+  return sent && isHrmsModuleOn("offboarding");
+}
+
+/** Plan 6 C12: with offboarding on (`exitOnly`), a CHANGED last working day is refused (compared with the value read under
+ *  the row lock); it moves through People > Exits (an accepted exit or an LWD_CHANGE request). Re-sending the stored value
+ *  is no change. Clearing it is allowed while the person has no open exit (review SF2: a stale day left from before
+ *  offboarding, or from a withdrawn exit), read through `tx` after the User lock (D14: a plain read). */
+async function assertLastDayUnchanged(
+  tx: Prisma.TransactionClient,
+  exitOnly: boolean,
+  userId: string,
+  stored: Date | null | undefined,
+  sent: Date | null | undefined
+): Promise<void> {
+  if (!exitOnly || sameDay(stored, sent)) return;
+  if (sent === null && (await tx.hrExit.count({ where: { userId, status: { in: ["SUBMITTED", "ACCEPTED"] } } })) === 0) return;
+  throw new AppError(409, "With People (HR) offboarding on, a last working day changes through People > Exits.", { code: "HR_FIELD_NEEDS_REQUEST" });
+}
+
+/** Plan 6 D8: a PATCH that leaves the person not ACTIVE (INACTIVE, or PENDING_VERIFICATION) revokes their access, after its
+ *  commit (revokeUserAccess never throws). */
+async function revokeAccessAfterPatch(status: PatchData["status"], userId: string): Promise<void> {
+  if (status !== undefined && status !== "ACTIVE") await revokeUserAccess(userId, "admin");
+}
+
+/**
+ * Plan 6 D8 (review SF1): bringing a person back to ACTIVE first revokes every credential they held, BEFORE the write. The
+ * deactivation already revoked them after its commit, but that step never throws: had it failed, the old sessions, feed URL,
+ * reset links and MCP tokens would come back to life with the account. Before the write, while the account is not ACTIVE,
+ * nobody can sign in or refresh, so no credential slips through between the revocation and the reactivation.
+ */
+async function revokeBeforeReactivation(before: string, next: string | undefined, userId: string, cause: UserAccessCause): Promise<void> {
+  if (next === "ACTIVE" && before !== "ACTIVE") await revokeUserAccess(userId, cause);
+}
+
+/** The PATCH's probation switches, read once before its transaction: whether a sent probation end needs a request (D9), and
+ *  the join-date freezer (review SF1). No read at all when neither field was sent. */
+async function probationPatchRules(data: PatchData): Promise<{ endRequestOnly: boolean; freezer: ProbationEndFreezer | null }> {
+  const on = await probationEndNeedsRequest(data.probationEndDate !== undefined || data.joinDate !== undefined);
+  return {
+    endRequestOnly: on && data.probationEndDate !== undefined,
+    freezer: on && data.joinDate !== undefined ? await probationEndFreezer() : null
+  };
+}
+
+/** A PATCH transaction lost to lock contention (it waits on the same User row as an HR change and a
+ *  profile save, D12): 409, nothing written, safe to retry; never a 500. */
+const userBusy = () => new AppError(409, "Someone else is changing this person right now. Try again.", { code: "USER_BUSY" });
+
+/**
+ * 7.0.0: join date (any user manager) and birthday (super admins only: the birth year is private).
+ * Plan 2 D9: while People (HR) is on, a CHANGED birthday is refused (the PATCH compares it with the
+ * stored value under the row lock; the edit dialog sends it only on change, and re-sending the
+ * stored value is accepted).
+ */
 function celebrationPatchFields(body: Record<string, unknown>, actorRole: string): Pick<PatchData, "joinDate" | "dateOfBirth"> {
   const day = (v: unknown) => (v ? new Date(`${String(v)}T00:00:00Z`) : null);
   const out: Pick<PatchData, "joinDate" | "dateOfBirth"> = {};
@@ -1054,6 +1337,16 @@ function celebrationPatchFields(body: Record<string, unknown>, actorRole: string
     out.dateOfBirth = day(body.dateOfBirth);
   }
   return out;
+}
+
+/**
+ * HR checklists (plan 4a D8, D11): a PATCH that sent a join date or a manager re-dates the person's open checklists and
+ * moves their AUTO manager tasks. Called only AFTER the PATCH's transaction committed: that transaction holds the person's
+ * User row FOR UPDATE, and the sync takes a run row FOR UPDATE before it share-locks that User row, so nesting the two could
+ * deadlock with a task action (run, then User). Never throws (syncHrChecklistSubjectSafely logs by id and code).
+ */
+async function syncChecklistsAfterPatch(body: Record<string, unknown>, userId: string): Promise<void> {
+  if ("joinDate" in body || "managerId" in body) await syncHrChecklistSubjectSafely(userId);
 }
 
 userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
@@ -1069,9 +1362,12 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // EVERY field, not only the role: an ADMIN who may change a super admin's email can send that
   // address's password reset to themselves, and one who may set their status can lock them out.
   assertMayActOn(req.user!, target);
-  if (req.body.role) assertMayGrant(req.user!, [req.body.role]);
 
+  // The held set this PATCH leaves, worked out BEFORE the grant check so the check sees every role
+  // the account ends up with (the `roles` array included), diffed against what it already holds:
+  // the edit dialog echoes held roles back, and that is not a grant.
   const newHeldRoleNames = heldRolesAfterPatch(target.heldRoles, req.body);
+  await assertMayGrant(req.user!, newHeldRoleNames ?? (req.body.role ? [req.body.role] : []), { id: targetId, heldRoles: target.heldRoles });
   await assertPatchKeepsAccess(req.user!, target, { heldRoles: newHeldRoleNames, status: req.body.status });
   // Reactivating somebody takes a seat exactly as creating them does — it was checked on creation
   // only, so deactivate-then-reactivate walked straight past a full plan.
@@ -1092,13 +1388,87 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
     data.managerId = req.body.managerId ?? null;
   }
 
-  const user = await prisma.user
-    .update({ where: { id: targetId }, data, include: { role: true } })
-    .catch((e: unknown) => {
-      throw employeeCodeClash(e, data.employeeCode);
-    });
-  if (newHeldRoleNames) await replaceHeldRoles(user.id, newHeldRoleNames);
+  // A NEW HR role on an existing account re-keys it (rekeyNewHrHolder); re-sending held roles does not.
+  const grantsHrRole = (newHeldRoleNames ?? []).some((role) => isHrRole(role) && !target.heldRoles.includes(role));
+  if (grantsHrRole) {
+    // mustChangePassword only prompts at sign-in, so the old password would still open the account
+    // until the holder used the link. Replace it with a random one nobody is shown.
+    data.mustChangePassword = true;
+    data.passwordHash = await hashPassword(generateTempPassword());
+  }
+
+  // Plan 2 D9: read once, and only when a date of birth was sent (after the super-admin check above).
+  const dateOfBirthNeedsRequest = data.dateOfBirth !== undefined && (await isHrmsModuleOn("core"));
+  // Plan 5 D9: likewise for a probation end date (People (HR) core AND probation on), read before the transaction, and
+  // the join-date freeze (review SF1) with it.
+  const probationRules = await probationPatchRules(data);
+  let probationEndFrozen = false;
+  // Plan 6 C12: likewise for a last working day (People (HR) offboarding on), read before the transaction.
+  const lastDayExitOnly = await lastDayNeedsExit(data.lastWorkingDate !== undefined);
+
+  // A non-null manager is a second User row this transaction reaches: the update's
+  // User_managerId_fkey check share-locks it. Taken after the subject's lock, that could deadlock
+  // with an approval that locks {subject, checker} ascending when the checker is the new manager, so
+  // it is locked WITH the subject, in one ascending statement (D12). Locked whenever one is sent, not
+  // only when it differs from the row read above: that read is outside the lock and may be stale.
+  const managerLock = [data.managerId].filter((id): id is string => typeof id === "string");
+  // Review SF1: a reactivation revokes the old credentials before the write.
+  await revokeBeforeReactivation(row.status, data.status, targetId, "admin");
+
+  // READ COMMITTED (hrSubjectTransaction, HR_TX_OPTIONS): every read below runs after the lock and
+  // sees what committed before it was granted, whatever is read first, so the S1 guard always sees a
+  // sensitive request committed while this PATCH waited. Nothing here needs REPEATABLE READ: each
+  // value read is either the locked row itself or a check the lock already serialises.
+  const user = await hrSubjectTransaction(async (tx) => {
+      // The guards above judged the held roles read at the top. Lock the row and re-read them: if a
+      // concurrent PATCH changed them since (granted HR, say, which only a super admin may then act on),
+      // every check above was answered for a different account, so the edit is refused, not re-judged.
+      // The lock is D12's (lockProfileSubject: the subject's User row, plus the new manager's; this
+      // transaction audits nobody, so no actor row): an HR change, a profile save and this PATCH
+      // serialise on it.
+      await lockProfileSubject(tx, targetId, undefined, ...managerLock);
+      const locked = await tx.user.findUnique({
+        where: { id: targetId },
+        select: { ...AUTHORITY_TARGET_SELECT, email: true, dateOfBirth: dateOfBirthNeedsRequest, lastWorkingDate: lastDayExitOnly, ...PROBATION_FREEZE_SELECT }
+      });
+      if (!locked) throw new AppError(404, "User not found");
+      if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
+        throw new AppError(409, "This person's roles changed while you were editing. Reload and try again.");
+      }
+      // Plan 6 D20: an erased former employee is never reactivated (under this lock, which the erase's apply also takes).
+      await assertNotReactivatingErased(tx, targetId, locked.status, data.status);
+      // D9: compared under the lock, so an approved change that landed meanwhile counts as stored.
+      if (dateOfBirthNeedsRequest && !sameDay((locked as { dateOfBirth?: Date | null }).dateOfBirth, data.dateOfBirth)) {
+        throw dateOfBirthNeedsRequestError();
+      }
+      // Plan 5 D9: the same compare for the probation end, so an extension approved while this waited counts as stored.
+      assertProbationEndUnchanged(probationRules.endRequestOnly, locked.probationEndDate, data.probationEndDate);
+      // Plan 6 C12: the same compare for the last working day, so an LWD_CHANGE approved while this waited counts as stored.
+      await assertLastDayUnchanged(tx, lastDayExitOnly, targetId, (locked as { lastWorkingDate?: Date | null }).lastWorkingDate, data.lastWorkingDate);
+      // Review SF1: a corrected join date keeps the default end in force (written with it, from this locked row).
+      probationEndFrozen = freezeProbationEnd(probationRules.freezer, locked, data);
+      // S1 (plan 2 D8): a real change of address (not the same one in another case) is refused while
+      // a sensitive HR request about the person waits, and is recorded for the bank cooling and the
+      // 30-day old-address notices. Through `tx`, after the lock: a request committed before the lock
+      // was granted is seen, and one made after waits for this commit, then meets the cooling.
+      if (data.email && data.email.toLowerCase() !== locked.email.toLowerCase()) {
+        await guardWorkEmailChange(tx, locked.id, locked.email, new Date());
+      }
+      const updated = await tx.user
+        .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
+        .catch((e: unknown) => {
+          throw employeeCodeClash(e, data.employeeCode);
+        });
+      if (newHeldRoleNames) await replaceHeldRoles(updated.id, newHeldRoleNames, tx);
+      return updated;
+    }, userBusy);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
+  await auditProbationEndFrozen(req.user!.id, user.id, probationEndFrozen);
+  // After the transaction above committed (plan 4a D8, D11); it never throws: the save stands.
+  await syncChecklistsAfterPatch(req.body, user.id);
+  // Plan 6 D8: a PATCH that deactivates ends the person's access too, after the commit (it used to leave sessions alive).
+  await revokeAccessAfterPatch(data.status, user.id);
+  const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();
 
   // The person just became individually covered by the face policy — tell them now, not at
@@ -1112,7 +1482,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       .catch(() => undefined);
   }
 
-  res.json(user);
+  // Never the raw row: it carries the password hash and the two-factor secrets.
+  res.json({ ...withoutUserSecrets(user), ...rekeyReport });
 });
 
 /** 7.0.0 celebrations fields for the edit dialog: join date; the full birthday for super admins only. */
@@ -1126,7 +1497,9 @@ userRouter.delete("/:id", async (req, res) => {
   assertMayActOn(req.user!, target);
   assertNotSelfLockout(req.user!, id, "delete");
   await assertNotLastSuperAdmin(target, { deleted: true });
-  const deleted = await prisma.user.update({ where: { id }, data: { deletedAt: new Date(), status: "INACTIVE" } });
+  const deleted = await writeUnderActOnLock(req.user!, id, (tx) =>
+    tx.user.update({ where: { id }, data: { deletedAt: new Date(), status: "INACTIVE" } })
+  );
   // Removing somebody frees a seat, and a customer who is billed for people who left will
   // notice long before they mention it.
   await syncSeatsAfterChange();
@@ -1135,8 +1508,9 @@ userRouter.delete("/:id", async (req, res) => {
   // workspace to whoever holds that mailbox next. Deactivation keeps it: they may come back.
   await forgetWorkspaceMembership(requireTenantContext().orgId, deleted.email);
   // The bulk DELETE path (POST /bulk) already does this; the single-user route didn't, which
-  // left the deleted person's Session rows alive and refreshable.
-  await prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+  // left the deleted person's Session rows alive and refreshable. Every credential, after the commit
+  // (plan 6 D8, C6).
+  await revokeUserAccess(id, "delete");
   await audit(req.user!.id, "user.deleted", "User", id);
   res.status(204).send();
 });
@@ -1155,11 +1529,17 @@ userRouter.post("/:id/reset-password", async (req, res) => {
     assertPasswordPolicy(provided, { email: owner?.email });
   }
   const password = provided ?? generateTempPassword();
-  await prisma.user.update({
-    where: { id: String(req.params.id) },
-    // Admin-known passwords are temporary by definition — prompt the person to pick their own.
-    data: { passwordHash: await hashPassword(password), mustChangePassword: true }
-  });
+  // Hashed before the lock (bcrypt is the slow part). The guard above read the target before this
+  // write; writeUnderActOnLock re-reads it under the row lock, so a super admin's concurrent HR grant
+  // (which re-keys the account) cannot be overwritten with a password this actor is about to be shown.
+  const passwordHash = await hashPassword(password);
+  await writeUnderActOnLock(req.user!, String(req.params.id), (tx) =>
+    tx.user.update({
+      where: { id: String(req.params.id) },
+      // Admin-known passwords are temporary by definition — prompt the person to pick their own.
+      data: { passwordHash, mustChangePassword: true }
+    })
+  );
   // See the bulk RESET_PASSWORD case: a new hash on its own does not evict whoever prompted the
   // reset, so every session of the target ends here — including the one on their own phone.
   await prisma.session.updateMany({
@@ -1181,9 +1561,11 @@ userRouter.post("/:id/reset-password", async (req, res) => {
 userRouter.post("/:id/resend-welcome", async (req, res) => {
   const user = await prisma.user.findUnique({
     where: { id: String(req.params.id) },
-    select: { id: true, name: true, email: true, status: true, deletedAt: true }
+    select: { ...AUTHORITY_TARGET_SELECT, name: true, email: true }
   });
   if (!user || user.deletedAt) throw new AppError(404, "User not found");
+  // The same "may act on" rule bulk RESEND_WELCOME applies (bulkSkipReason).
+  assertMayActOn(req.user!, toAuthorityTarget(user));
   if (user.status !== "ACTIVE") throw new AppError(422, "User is not active");
 
   const result = await sendWelcomeEmail(user);

@@ -17,8 +17,10 @@ import { requireApiGrant, type PublicApiRequest } from "../middleware/public-api
 import { assertIngestAllowed, ingestPunch, publicStatus } from "../services/attendance-ingest.service.js";
 import { externalPunchItem, identifierOf, MAX_ITEMS_PER_REQUEST, type ItemResult } from "../services/attendance-webhook.service.js";
 import { isoDate } from "../services/attendance-settings.service.js";
-import { payrollCsv } from "../services/payroll-export.service.js";
+import { payrollCsv, publicPayrollReport } from "../services/payroll-export.service.js";
 import { payrollExport } from "../services/payroll-lock.service.js";
+import { payrollModeOf } from "../services/hr-payroll/payroll-access.js";
+import { publicPayrollComputeOptions } from "../services/hr-payroll/payroll-options.js";
 
 export const publicAttendanceRouter = Router();
 
@@ -119,14 +121,16 @@ publicAttendanceRouter.get("/attendance/payroll", requireApiGrant("attendance:re
   await assertIngestAllowed("API");
   const month = typeof req.query.month === "string" ? req.query.month : "";
   const employee = typeof req.query.employee === "string" ? req.query.employee : undefined;
-  const { report } = await payrollExport(month, { employee });
+  // HRMS plan 7 D2, D8: the same people as the app (leavers with the payroll module on), never the HR columns.
+  const { report } = await payrollExport(month, { employee, ...publicPayrollComputeOptions(await payrollModeOf()) });
   if (req.query.format === "csv") {
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="payroll-${month}.csv"`);
     res.send(payrollCsv(report));
     return;
   }
-  res.json(report);
+  // HRMS plan 7 D2 (Task 2): a locked snapshot built with the HR columns still holds `hr` on its rows; never served here.
+  res.json(publicPayrollReport(report));
 });
 
 publicAttendanceRouter.get("/holidays", requireApiGrant("attendance:read"), async (req: PublicApiRequest, res) => {

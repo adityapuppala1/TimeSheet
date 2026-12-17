@@ -67,8 +67,17 @@ describe("role filtering — the same predicate the Help page and the Ask AI too
 
   it("treats an absent roles list as everyone — the deliberate default", () => {
     const open = HELP_ARTICLES.find((a) => !a.roles)!;
-    for (const role of ["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN"] as const) {
+    for (const role of ["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN", "HR", "HR_ADMIN"] as const) {
       expect(helpArticleVisible(open, role)).toBe(true);
+    }
+  });
+
+  it("shows HR and HR_ADMIN every article an EMPLOYEE sees, and none of the super-admin SOPs", () => {
+    const employee = visibleHelpArticles("EMPLOYEE").map((a) => a.id);
+    for (const role of ["HR", "HR_ADMIN"] as const) {
+      const ids = visibleHelpArticles(role).map((a) => a.id);
+      expect(ids).toEqual(expect.arrayContaining(employee));
+      for (const gated of ["ai-settings", "sso-setup", "install-sop", "platform-admin", "billing-plans"]) expect(ids).not.toContain(gated);
     }
   });
 });
@@ -99,5 +108,55 @@ describe("search — the questions people will actually type", () => {
 
   it("returns nothing for gibberish rather than everything", () => {
     expect(searchHelpArticles("xyzzy quux", "SUPER_ADMIN")).toHaveLength(0);
+  });
+});
+
+describe("People (HR) chapters", () => {
+  const hr = HELP_ARTICLES.filter((a) => a.category === "People (HR)");
+  const idsFor = (role: Parameters<typeof visibleHelpArticles>[0]) => new Set(visibleHelpArticles(role).map((a) => a.id));
+  const everyone = ["hr-my-profile", "hr-sensitive-change", "hr-my-documents", "hr-policies-ack", "hr-my-tasks", "hr-resign", "hr-download-my-data", "hr-my-payroll-days"];
+  const hrSet = ["hr-directory", "hr-approvals", "hr-documents-verify", "hr-onboarding", "hr-checklists", "hr-probation-hr", "hr-exits", "hr-payroll", "hr-policy-library"];
+  const adminSet = ["hr-settings", "hr-templates", "hr-retention", "hr-access-log"];
+
+  it("has all 24 articles", () => {
+    expect(hr).toHaveLength(24);
+  });
+
+  it("an EMPLOYEE sees every everyone-HR article and no HR, HR-admin or super-admin one", () => {
+    const ids = idsFor("EMPLOYEE");
+    for (const id of everyone) expect(ids.has(id), id).toBe(true);
+    for (const id of [...hrSet, ...adminSet, "hr-roles-setup", "hr-probation-review", "hr-team-resignations"]) expect(ids.has(id), id).toBe(false);
+  });
+
+  it("a MANAGER sees hr-probation-review and hr-team-resignations", () => {
+    const ids = idsFor("MANAGER");
+    expect(ids.has("hr-probation-review")).toBe(true);
+    expect(ids.has("hr-team-resignations")).toBe(true);
+    expect(ids.has("hr-directory")).toBe(false);
+  });
+
+  it("HR sees the HR set and not the HR-admin set", () => {
+    const ids = idsFor("HR");
+    for (const id of hrSet) expect(ids.has(id), id).toBe(true);
+    for (const id of [...adminSet, "hr-roles-setup"]) expect(ids.has(id), id).toBe(false);
+  });
+
+  it("HR_ADMIN sees both sets", () => {
+    const ids = idsFor("HR_ADMIN");
+    for (const id of [...hrSet, ...adminSet]) expect(ids.has(id), id).toBe(true);
+    expect(ids.has("hr-roles-setup")).toBe(false);
+  });
+
+  it("only the super admin sees the roles setup", () => {
+    expect(idsFor("SUPER_ADMIN").has("hr-roles-setup")).toBe(true);
+  });
+
+  it("every where starts with a real entry point", () => {
+    const prefixes = ["My HR profile", "My work", "My team", "People >", "Users", "Attendance >", "Workspace Settings >"];
+    for (const a of hr) expect(prefixes.some((p) => a.where.startsWith(p)), a.id).toBe(true);
+  });
+
+  it("names no screenshot", () => {
+    for (const a of hr) expect(a.screenshot, a.id).toBeUndefined();
   });
 });

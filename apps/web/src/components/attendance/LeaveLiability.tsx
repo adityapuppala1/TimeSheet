@@ -29,9 +29,10 @@ import {
   suppressedText,
   totalsLine
 } from "../../lib/leave-liability";
+import { atRiskHeader, isTooLate, nameMatches, sortRows, tooLateCount, tooLateNote, type SortDir } from "../../lib/insight-tables";
 import { runInBackground } from "../../lib/run-in-background";
 import type { TeamFilterParams } from "../../services/attendance-api";
-import { leaveLiabilityApi, type LiabilityGroupDto, type LiabilityReportDto, type TypeForecastRow } from "../../services/leave-api";
+import { leaveLiabilityApi, type AtRiskDto, type LiabilityGroupDto, type LiabilityReportDto, type TypeForecastRow } from "../../services/leave-api";
 import { useAuthStore } from "../../store/auth";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -42,6 +43,7 @@ import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { CardError, todayKey } from "./attendance-ui";
 import { InsightSection } from "./insights/InsightSection";
+import { nextSort, SortHeader } from "./insights/SortHeader";
 
 type Report = Extract<LiabilityReportDto, { enabled: true }>;
 type GroupTab = "type" | "department" | "manager" | "location";
@@ -157,6 +159,7 @@ function ReportBody({ report, onOpenPerson }: Readonly<{ report: Report; onOpenP
         {report.totals.suppressed ? suppressedText(report.minGroupSize) : totalsLine(report.totals)}
       </p>
       <AtRiskList report={report} onOpenPerson={onOpenPerson} />
+      {report.encashCap != null && <LeaversCard report={report} onOpenPerson={onOpenPerson} />}
       <div className="grid min-w-0 gap-2">
         <div role="tablist" aria-label="Group by" className="flex flex-wrap gap-1">
           {TABS.map((t) => (
@@ -187,27 +190,124 @@ function groupsOf(report: Report, tab: Exclude<GroupTab, "type">): LiabilityGrou
   return report.byLocation;
 }
 
+type AtRiskSortKey = "name" | "department" | "lapse" | "yearEnd" | "lastDay";
+const AT_RISK_PAGE = 10;
+
 function AtRiskList({ report, onOpenPerson }: Readonly<{ report: Report; onOpenPerson: (id: string, name: string) => void }>) {
   const today = todayKey();
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [sort, setSort] = useState<{ key: AtRiskSortKey; dir: SortDir }>({ key: "lapse", dir: "desc" });
   if (report.atRisk.length === 0) return <p className="text-xs text-muted-foreground">No one is set to lose leave at their year end.</p>;
+
+  const keyOf = {
+    name: (p: AtRiskDto) => p.name,
+    department: (p: AtRiskDto) => p.department,
+    lapse: (p: AtRiskDto) => p.totalLapse,
+    yearEnd: (p: AtRiskDto) => p.yearEnd,
+    lastDay: (p: AtRiskDto) => p.lastDayToStart
+  }[sort.key];
+  const matching = report.atRisk.filter((p) => nameMatches(p.name, query));
+  const rows = sortRows(matching, keyOf, sort.dir);
+  const shown = showAll ? rows : rows.slice(0, AT_RISK_PAGE);
+  const lateCount = tooLateCount(report.atRisk, today);
+  const head = (key: AtRiskSortKey, label: string, firstDir: SortDir = "asc") => (
+    <SortHeader label={label} active={sort.key === key} dir={sort.dir} onSort={() => setSort((s) => nextSort(s, key, firstDir))} />
+  );
+
   return (
-    <div className="grid min-w-0 gap-1.5">
-      <h3 className="text-sm font-medium">At risk of lapsing</h3>
-      <ul className="grid gap-1 text-xs" data-testid="liability-at-risk">
-        {report.atRisk.map((p) => (
-          <li key={p.userId} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md border border-border px-2 py-1.5">
-            <button type="button" className="focus-ring rounded font-medium hover:underline" onClick={() => onOpenPerson(p.userId, p.name)}>
-              {p.name}
-            </button>
-            {p.department && <span className="text-muted-foreground">{p.department}</span>}
-            <Badge variant="warning">{formatDays(p.totalLapse)} would lapse</Badge>
-            <span className="text-muted-foreground">{p.types.map((t) => `${t.name} ${formatDays(t.lapse)}`).join(", ")}</span>
-            <span className="text-muted-foreground">
-              Year ends {shortDate(p.yearEnd)}. {lastDayText(p.lastDayToStart, today) ?? ""}
-            </span>
-          </li>
-        ))}
-      </ul>
+    <div className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-medium">At risk of lapsing</h3>
+          <p className="text-xs text-muted-foreground">{atRiskHeader(report.atRisk, formatDays)}</p>
+        </div>
+        <Input type="search" aria-label="Search people at risk" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} className="h-[44px] w-48 sm:h-9" />
+      </div>
+      {lateCount > 0 && <p className="text-xs text-muted-foreground">{tooLateNote(lateCount)}</p>}
+      {rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No one matches.</p>
+      ) : (
+        <div className="min-w-0 overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[40rem] text-left text-xs tabular-nums">
+            <thead className="bg-muted/40 text-muted-foreground">
+              <tr>
+                {head("name", "Person")}
+                {head("department", "Department")}
+                {head("lapse", "Would lapse", "desc")}
+                <th scope="col" className="px-2 py-1.5 font-medium">By type</th>
+                {head("yearEnd", "Year end")}
+                {head("lastDay", "Last day to start")}
+              </tr>
+            </thead>
+            <tbody data-testid="liability-at-risk">
+              {shown.map((p) => (
+                <tr key={p.userId} className="border-t border-border">
+                  <td className="px-2 py-1.5">
+                    <button type="button" className="focus-ring rounded font-medium hover:underline" onClick={() => onOpenPerson(p.userId, p.name)}>
+                      {p.name}
+                    </button>
+                  </td>
+                  <td className="px-2 py-1.5 text-muted-foreground">{p.department ?? "—"}</td>
+                  <td className="px-2 py-1.5">
+                    <Badge variant="warning">{formatDays(p.totalLapse)}</Badge>
+                  </td>
+                  <td className="px-2 py-1.5 text-muted-foreground">{p.types.map((t) => `${t.code} ${formatDays(t.lapse).replace(/ days?$/, "")}`).join(", ")}</td>
+                  <td className="px-2 py-1.5 text-muted-foreground">{shortDate(p.yearEnd)}</td>
+                  <td className="px-2 py-1.5">
+                    {isTooLate(p, today) ? <Badge variant="secondary">Too late</Badge> : <span>{p.lastDayToStart ? shortDate(p.lastDayToStart) : "—"}</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {rows.length > AT_RISK_PAGE && (
+        <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show fewer" : `Show all ${rows.length}`}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Exit encashment: people with a recent or upcoming last working day, and the days that would be paid out. */
+function LeaversCard({ report, onOpenPerson }: Readonly<{ report: Report; onOpenPerson: (id: string, name: string) => void }>) {
+  const leavers = report.leavers ?? [];
+  return (
+    <div className="grid min-w-0 gap-1.5" data-testid="liability-leavers">
+      <h3 className="text-sm font-medium">Leavers</h3>
+      {leavers.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No one has a last working day in the past 30 days or ahead.</p>
+      ) : (
+        <div className="min-w-0 overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[28rem] text-left text-xs">
+            <thead className="bg-muted/40 text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-2 py-1.5 font-medium">Name</th>
+                <th scope="col" className="px-2 py-1.5 font-medium">Department</th>
+                <th scope="col" className="px-2 py-1.5 font-medium">Last working day</th>
+                <th scope="col" className="px-2 py-1.5 text-right font-medium">Encashable days</th>
+              </tr>
+            </thead>
+            <tbody>
+              {leavers.map((l) => (
+                <tr key={l.userId} className="border-t border-border">
+                  <td className="px-2 py-1.5">
+                    <button type="button" className="focus-ring rounded font-medium hover:underline" onClick={() => onOpenPerson(l.userId, l.name)}>
+                      {l.name}
+                    </button>
+                  </td>
+                  <td className="px-2 py-1.5 text-muted-foreground">{l.department ?? "—"}</td>
+                  <td className="px-2 py-1.5">{shortDate(l.lastWorkingDate)}</td>
+                  <td className={NUM}>{l.encashable == null ? "—" : formatDays(l.encashable)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -304,6 +404,12 @@ function PersonForecastDialog({ person, asOf, onClose }: Readonly<{ person: { id
         {q.isError && <CardError message="This forecast could not be loaded." onRetry={() => runInBackground(q.refetch())} />}
         {data && (
           <div className="grid max-h-[65vh] gap-4 overflow-y-auto">
+            {data.encashable != null && (
+              <p className="text-xs" data-testid="liability-person-encashable">
+                <span className="font-medium">Encashable on leaving: {formatDays(data.encashable)}.</span>
+                {data.lastWorkingDate ? ` Last working day ${shortDate(data.lastWorkingDate)}.` : ""} A forecast in days; nothing is paid by this report.
+              </p>
+            )}
             {data.types.map((t) => (
               <TypeForecast key={t.leaveTypeId} t={t} />
             ))}
@@ -334,6 +440,7 @@ function TypeForecast({ t }: Readonly<{ t: TypeForecastRow }>) {
         <Fact label="At year end" value={t.projectedYearEnd} />
         <Fact label="Carry forward" value={t.carryForward} />
         <Fact label="Would lapse" value={t.lapse} />
+        {t.encashable != null && <Fact label="Encashable on exit" value={t.encashable} />}
       </dl>
       {bars.length > 0 && (
         <div className="min-w-0 overflow-x-auto rounded-md border border-border">

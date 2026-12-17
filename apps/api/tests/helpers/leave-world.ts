@@ -387,6 +387,7 @@ export function addType(world: LeaveWorld, t: Partial<Row> & { code: string }): 
     allowNegative: false,
     enabled: true,
     sortOrder: 0,
+    grantedPerEvent: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...t

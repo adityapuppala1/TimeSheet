@@ -6,12 +6,18 @@ datasource db {
   provider = "mysql"
 }
 
+/// HR and HR_ADMIN (HRMS) are APPENDED, not slotted in by privilege: MySQL stores an ENUM as its
+/// index, so appending keeps every existing value's stored index. The privilege order lives in the
+/// shared `roles` list and deliberately differs. Widened on upgrade (both `Role.name` and
+/// `JoinRequest.roleGranted`) by migrations/20261214100000_hrms_roles.
 enum RoleName {
   SUPER_ADMIN
   ADMIN
   MANAGER
   TEAM_LEAD
   EMPLOYEE
+  HR
+  HR_ADMIN
 }
 
 enum UserStatus {
@@ -392,6 +398,27 @@ model User {
   joinDate                         DateTime?                         @db.Date
   /// Leave me out of the birthday / anniversary strip.
   celebrationsOptOut               Boolean                           @default(false)
+  /// --- HR policies (7.6) ----------------------------------------------------------------------
+  /// Where this person normally works. NULL = not recorded; the work-from-home quota treats NULL as
+  /// OFFICE (the policy's default mode) so a workspace that never fills it in still gets a quota.
+  workMode                         WorkMode?
+  /// Probation end. NULL = the workspace default (joinDate + probationMonths). Set when an admin
+  /// extends probation (or records a non-standard one); the extension's reason is on the audit row.
+  probationEndDate                 DateTime?                         @db.Date
+  /// When an admin confirmed the person's employment. NULL = not confirmed (or probation not tracked).
+  probationConfirmedAt             DateTime?
+  /// The probation end date the "probation ends soon" reminder was last sent for. Claimed with a
+  /// conditional update, so two worker runs remind once; extending the probation re-arms it.
+  probationReminderFor             DateTime?                         @db.Date
+  /// Last working day for someone who has left or is leaving. Record only: drives the exit
+  /// encashment figure on the person summary, never deactivates anyone by itself.
+  lastWorkingDate                  DateTime?                         @db.Date
+  /// Gender as recorded by an admin. NULL = not recorded. Only for leave eligibility today
+  /// (LeaveType.scopeGenders: maternity for women, paternity for men); a person whose gender is not
+  /// recorded is OUT of scope for a gender-restricted type. Private: omitted from every User read
+  /// unless a query selects it by name (config/prisma.ts), like dateOfBirth.
+  gender                           Gender?
+  workFromHomeRequests             WorkFromHomeRequest[]
   holidayCalendar                  HolidayCalendar?                  @relation(fields: [holidayCalendarId], references: [id], onDelete: SetNull)
   attendanceRecords                AttendanceRecord[]
   missedDayReasons                 MissedDayReason[]
@@ -428,6 +455,20 @@ enum EmploymentType {
   PART_TIME
   CONTRACT
   INTERN
+}
+
+/// 7.6 HR policies: the person's normal place of work (offer letter). Work from home is a
+/// quota for OFFICE (and, when configured, HYBRID) people; REMOTE people are not "at home" by exception.
+enum WorkMode {
+  OFFICE
+  REMOTE
+  HYBRID
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
 }
 
 model Session {
@@ -895,9 +936,17 @@ model AuditLog {
   aiInteractionId String? @db.VarChar(64)
   agentRunId      String? @db.VarChar(64)
 
+  /// HRMS gap fix A1: the request's user agent, sanitised (printable ASCII) and cut to 255 characters, written by
+  /// audit()/auditTx() on `hr.*` rows only (from the request's tenant context). The data access log shows it decoded,
+  /// never raw; an erase clears it with the IP. Migration 20261216120000_hrms_access_log_hardening.
+  userAgent String? @db.VarChar(255)
+
   @@index([actorId, entity, createdAt])
   @@index([actorType, createdAt])
   @@index([agentRunId])
+  /// HRMS phase 8 (plan 8 D9): the data access log reads a fixed list of actions inside a date range, newest first.
+  /// Migration 20261216100000_hrms_access_log_index.
+  @@index([action, createdAt])
 }
 
 model FormConfiguration {
@@ -1353,61 +1402,61 @@ model GlobalTicketSettings {
 /// every AI capability stays inert until an admin explicitly opts in (and ANTHROPIC_API_KEY
 /// is configured server-side).
 model GlobalAISettings {
-  id                          String  @id
-  aiEnabled                   Boolean @default(false)
-  autoTriageEnabled           Boolean @default(false)
+  id                           String  @id
+  aiEnabled                    Boolean @default(false)
+  autoTriageEnabled            Boolean @default(false)
   /// When true, AI triage suggestions are applied directly on manual ticket creation;
   /// when false, they're surfaced as a one-click "Accept?" suggestion instead.
-  autoTriageAutoApply         Boolean @default(false)
-  duplicateDetectionEnabled   Boolean @default(false)
-  writingAssistantEnabled     Boolean @default(false)
-  commentSummaryEnabled       Boolean @default(false)
-  workspaceSearchEnabled      Boolean @default(false)
-  emailIngestionEnabled       Boolean @default(false)
-  chatIngestionEnabled        Boolean @default(false)
-  weeklyDigestEnabled         Boolean @default(false)
+  autoTriageAutoApply          Boolean @default(false)
+  duplicateDetectionEnabled    Boolean @default(false)
+  writingAssistantEnabled      Boolean @default(false)
+  commentSummaryEnabled        Boolean @default(false)
+  workspaceSearchEnabled       Boolean @default(false)
+  emailIngestionEnabled        Boolean @default(false)
+  chatIngestionEnabled         Boolean @default(false)
+  weeklyDigestEnabled          Boolean @default(false)
   /// Gates ai.service.ts#classifyCiFailure — an AI-authored root-cause comment posted on a
   /// ticket when a CI test run fails with `failureText` attached (see
   /// devops-webhook.controller.ts's /test-runs route). Separate from `autoReopenEnabled`
   /// (IngestionSettings) which is deterministic and doesn't call AI at all.
-  ciFailureTriageEnabled      Boolean @default(false)
+  ciFailureTriageEnabled       Boolean @default(false)
   /// Gates ai.service.ts#summarizePullRequest — an AI-authored summary comment posted on a
   /// ticket when a linked PR opens (controllers/git-webhook.controller.ts's "opened" handler).
   /// Needs the live GitHub connection (GitConnection) AND a repo webhook configured — see
   /// docs/ROADMAP.md's "AI PR-review summaries" item.
-  aiPrReviewSummaryEnabled    Boolean @default(false)
+  aiPrReviewSummaryEnabled     Boolean @default(false)
   /// Gates ai.service.ts#classifySecurityFinding — sibling of ciFailureTriageEnabled, scoped to
   /// ingested SecurityFinding rows instead of CI test-run failures. Only CRITICAL/HIGH findings
   /// are triaged (same severity bar IngestionSettings.fallbackProjectId's auto-ticket-creation
   /// uses) to bound AI spend. See docs/ROADMAP.md's "Competitive parity" Phase 3.
-  findingTriageEnabled        Boolean @default(false)
+  findingTriageEnabled         Boolean @default(false)
   /// Gates ai.service.ts#generateSecurityWeeklyDigest — an AI-authored org-wide security summary
   /// (open-findings trend, newly-critical items, tickets past SLA) emailed to every ADMIN/
   /// SUPER_ADMIN weekly, generalizing weeklyDigestEnabled's per-user pattern to an admin audience.
   /// See workers/security-weekly-digest.worker.ts.
-  securityWeeklyDigestEnabled Boolean @default(false)
+  securityWeeklyDigestEnabled  Boolean @default(false)
   /// Gates ai.service.ts#generateStatusReport — on-demand "generate a stakeholder update" for
   /// one project, triggered synchronously from the Project page rather than a cron worker.
   /// Reuses generateWeeklyDigest's prompt shape (given numbers only, no invented analysis) but
   /// is project-scoped and callable any time, not per-user and not on a schedule.
-  statusReportEnabled         Boolean @default(false)
+  statusReportEnabled          Boolean @default(false)
   /// Gates ai.service.ts#summarizeFaceReviewAttempt — an on-demand AI draft of a flagged
   /// identity-check review: recent attempt history, device/network novelty, and timing pattern,
   /// condensed to a summary + recommendation for the reviewing admin. Only ever sees attempt
   /// METADATA (outcomes, scores, timestamps, device labels) — never a captured image or an
   /// embedding, which stay on this server unconditionally.
-  faceReviewSummaryEnabled    Boolean @default(false)
+  faceReviewSummaryEnabled     Boolean @default(false)
   /// Gates ai.service.ts#recommendMatchThreshold — the "policy copilot". Turns "is 0.75 right for
   /// us?" into a grounded answer using THIS org's own similarity distribution. The recommended
   /// number is computed deterministically (see the service); the LLM only writes the explanation,
   /// because picking a threshold is a statistics problem and a model's opinion about it would be
   /// less reliable and less auditable than arithmetic.
-  facePolicyCopilotEnabled    Boolean @default(false)
+  facePolicyCopilotEnabled     Boolean @default(false)
   /// Gates ai.service.ts#generateBugPatternDigest — a monthly "what keeps breaking" narrative
   /// over recurring TestRun failures, tickets accumulating the most failed runs, and
   /// SecurityFinding clusters by repository. Pure aggregation of data already collected; the AI
   /// only narrates the counts, same discipline every other digest in this app follows.
-  bugPatternDigestEnabled     Boolean @default(false)
+  bugPatternDigestEnabled      Boolean @default(false)
   /// Gates the NARRATIVE half of the Weekly AI/ML Practice Update — the executive summary, the
   /// risks, next week's priorities and the decisions leadership is being asked for.
   ///
@@ -1415,60 +1464,60 @@ model GlobalAISettings {
   /// only decides whether prose is written around them. That division is the correction
   /// weekly-digest.worker.ts carries in its own header: gating the whole digest on the model
   /// succeeding meant an unconfigured or slow one sent nothing at all.
-  practiceUpdateEnabled       Boolean @default(false)
+  practiceUpdateEnabled        Boolean @default(false)
   /// Gates an optional AI-explained tier on top of GET /tickets/suggest-assignee's existing
   /// deterministic ranking (open load + prior resolved-here count) — narrates WHY the top
   /// candidate was ranked there, it never changes the ranking itself.
-  assigneeSuggestionAiEnabled Boolean @default(false)
+  assigneeSuggestionAiEnabled  Boolean @default(false)
   /// Gates a dismissible AI-suggested next action on tickets the SLA sweep already flags as
   /// stale — surfaced from the existing ticket-escalation worker's sweep, not a new cron job.
   /// Never auto-acts, matching every other AI feature's posture in this app.
-  staleTicketNudgeEnabled     Boolean @default(false)
+  staleTicketNudgeEnabled      Boolean @default(false)
   /// --- AI PM copilot (V6 phase 5) ---------------------------------------------------------
   /// Gates ai.service.ts#narrateProjectRisk. The risk SCORE is computed arithmetically by
   /// project-risk.service.ts from signals this app already measures; the model only writes the
   /// sentence that explains it. Same division of labour as facePolicyCopilotEnabled, and for the
   /// same reason: a score a model invented is not reproducible and not defensible in the meeting
   /// where someone asks why their project is red.
-  projectRiskAgentEnabled     Boolean @default(false)
+  projectRiskAgentEnabled      Boolean @default(false)
   /// Gates ai.service.ts#narrateChangeRisk — the same division of labour one module over. A change's
   /// risk score is computed from weighted parameters and STORED; this only turns it into a sentence
   /// an approver can act on. It never scores, and it never approves: see
   /// docs/AI_AND_AUTOMATION_FOR_CHANGE.md §1.3 for why approving is excluded at every level.
-  changeRiskNarrativeEnabled  Boolean @default(false)
+  changeRiskNarrativeEnabled   Boolean @default(false)
   /// Gates ai.service.ts#draftChangeSections — drafts the prose sections that BLOCK a change's
   /// submission. Never writes them: it emits an AiProposal whose rows a human accepts or rejects
   /// individually, and a row whose underlying value moved since is refused rather than clobbering
   /// somebody's edit. Capped at SUGGEST in the registry, permanently.
-  changeDraftAssistEnabled    Boolean @default(false)
+  changeDraftAssistEnabled     Boolean @default(false)
   /// Gates ai.service.ts#briefChangeConflicts — reads the calendar around a change's window and says
   /// what else is booked on the same application, and whether it lands in a freeze. Reports; moves
   /// nothing. The conflicts themselves are computed by findScheduleConflicts, not by the model.
-  changeConflictBriefEnabled  Boolean @default(false)
+  changeConflictBriefEnabled   Boolean @default(false)
   /// Gates ai.service.ts#draftPostImplementationReview — drafts the PIR from what actually happened:
   /// which steps failed, which tests did not pass, the recorded outcome. A proposal, never a write —
   /// the PIR is the record of a failure and its author should be the person accountable for it.
-  changePirAssistEnabled      Boolean @default(false)
+  changePirAssistEnabled       Boolean @default(false)
   /// Gates ai.service.ts#proposePlanBreakdown — turns a goal or an epic into a PROPOSED tree of
   /// child work items. Never writes: it emits an AiProposal whose rows a human accepts or
   /// rejects individually. See ai-proposal.service.ts for why that envelope exists.
-  planBreakdownEnabled        Boolean @default(false)
+  planBreakdownEnabled         Boolean @default(false)
   /// Gates ai.service.ts#conductRequirementsInterviewTurn and #generateRequirementsDocument — the
   /// AI-guided PRD/BRD interview and the document it produces from the transcript. One toggle for
   /// both: they are two steps of the same flow and a workspace either wants the Requirements
   /// Studio or doesn't. Never writes a Project/Ticket/Goal itself — see requirements-doc.service.ts
   /// for the three separate, human-reviewed materialization paths.
-  requirementsStudioEnabled   Boolean @default(false)
+  requirementsStudioEnabled    Boolean @default(false)
   /// Appends the OpenUI component catalogue to the Ask AI prompt (generated KPI/chart/table/button
   /// layouts rendered by apps/web components/ai/openui). Default OFF per workspace.
-  openUiEnabled               Boolean @default(false)
+  openUiEnabled                Boolean @default(false)
   /// V21: lets Ask AI search ticket, comment and help-manual TEXT (AiDocChunk) through the
   /// search_documents tool. Default OFF per workspace; the AI master switch still applies.
-  documentSearchEnabled       Boolean @default(false)
+  documentSearchEnabled        Boolean @default(false)
   /// V24: the embeddings model document search uses (an allow-list in packages/shared,
   /// DOCUMENT_SEARCH_EMBEDDING_MODELS). Changing it clears every chunk's vector so the sweep re-embeds;
   /// chunks carry embeddingModel and ranking only compares vectors of the current model.
-  documentSearchEmbeddingModel String @default("text-embedding-3-small") @db.VarChar(120)
+  documentSearchEmbeddingModel String  @default("text-embedding-3-small") @db.VarChar(120)
 
   /// Separate from aiPrReviewSummaryEnabled on purpose — deeper, per-line review comments on a
   /// PR's actual diff carry real false-positive risk (an AI comment that's wrong or noisy erodes
@@ -2415,7 +2464,7 @@ model GlobalNotificationSettings {
   /// manager (anomalies also to the admins), never to the person an anomaly is about.
   emailAiAttendanceSummary  Boolean @default(true)
   emailAttendanceAnomaly    Boolean @default(true)
-  emailTicketAssigned     Boolean @default(true)
+  emailTicketAssigned       Boolean @default(true)
   emailTicketStatusChanged  Boolean @default(true)
   emailTicketCommented      Boolean @default(true)
   emailTicketSlaBreach      Boolean @default(true)
@@ -6264,6 +6313,783 @@ enum AttendanceMatchField {
   EXTERNAL_ID
 }
 
+/// HRMS (People (HR)) workspace switches. A single row, `id = "global"`, upserted on read
+/// (hrms-settings.service.ts). This is the WORKSPACE half of the gate; the plan half is the
+/// PlanTierLimit hrms*Enabled entitlements, and a module is on only when both say so.
+/// The JSON defaults ({} notice days, [30, 60, 90] checkpoints) live in the service, which also
+/// reads a malformed JSON value as its default rather than failing. Migration
+/// 20261214110000_hrms_settings.
+model HrmsSettings {
+  id                          String   @id
+  enabled                     Boolean  @default(false)
+  documentsEnabled            Boolean  @default(false)
+  onboardingEnabled           Boolean  @default(false)
+  offboardingEnabled          Boolean  @default(false)
+  payrollEnabled              Boolean  @default(false)
+  /// Partial map EmploymentType -> notice days (0-365). Null = no rules.
+  noticeDaysByType            Json?
+  /// Strictly increasing days after joining (1-730, at most 6). Null = the service default.
+  probationReviewCheckpoints  Json?
+  includeBankInPayrollExport  Boolean  @default(false)
+  checkerFallbackToSuperAdmin Boolean  @default(false)
+  /// Plan 6 D10: years an HR record is kept after someone leaves (1-50). Document types keep their own periods
+  /// (HrDocumentType.retentionYearsAfterExit). Migration 20261215160000_hrms_offboarding.
+  hrRecordRetentionYears      Int      @default(8)
+  /// Plan 7 D9: the provider profile the payroll export pre-selects (GENERIC, KEKA, GREYTHR, ZOHO, RAZORPAYX; the
+  /// service reads anything else as GENERIC). Migration 20261215180000_hrms_payroll.
+  payrollExportProfile        String   @default("GENERIC") @db.VarChar(16)
+  /// HRMS gap fix A5: years a data access log row is kept (1-50); the nightly worker deletes only the access log's own
+  /// actions past it (workers/hr-access-log-retention.worker.ts). Migration 20261216120000_hrms_access_log_hardening.
+  accessLogRetentionYears     Int      @default(7)
+  /// Who saved last. A plain id, not a relation: the row must outlive the account.
+  updatedById                 String?  @db.VarChar(191)
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+}
+
+/// HRMS gap fix A3: the shared HR rate-limit counters, so an HR allowance (reveals, documents, exports, payroll files, the
+/// HR write allowance, ...) is per workspace and person across every API replica, not per process. One row per limiter
+/// key; `hits` counts inside the window that ends at `resetAt` (the window opens at the key's first hit, like the
+/// in-memory store it replaces). Written only by services/hr-rate-limit-counter.ts with one atomic
+/// INSERT ... ON DUPLICATE KEY UPDATE. Never audited, never read by AI. Migration 20261216120000_hrms_access_log_hardening.
+model HrRateLimitCounter {
+  /// `<bucket>:<orgId>:<userId>` (or `...:ip:<subnet>`), or `sha256:<hex>` of a key longer than 191 characters.
+  key     String   @id @db.VarChar(191)
+  hits    Int
+  resetAt DateTime @db.DateTime(3)
+
+  @@index([resetAt])
+}
+
+/// What a maker-checker request changes. Each phase from 2 on registers a handler for its kinds
+/// (services/hr-change/registry.ts). Pinned to the shared `hrChangeKinds` list and the migration's
+/// ENUM by tests/unit/hrms-change-requests-migration.test.ts.
+enum HrChangeKind {
+  PROFILE_SENSITIVE
+  PROBATION_EXTEND
+  PROBATION_TERMINATE
+  NOTICE_WAIVE
+  LWD_CHANGE
+  PAYROLL_REOPEN
+  DOCUMENT_PURGE
+  FNF_SIGNOFF
+  /// Phase 6 (plan 6 D7, D10), appended last by 20261215160000_hrms_offboarding.
+  EXIT_INITIATE
+  RETENTION_ERASE
+}
+
+enum HrChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+/// Maker-checker request (spec 3.2, S2, S3, S7). Migration 20261214120000_hrms_change_requests.
+/// No foreign keys (D6): subject, maker and checker are plain ids so this audit-grade record
+/// outlives the accounts; names are resolved at read time.
+/// payloadEnc/beforeEnc are hr-crypto ciphertext with AAD {orgId, "HrChangeRequest", id,
+/// "payload"/"before"}; lists show only the masked copies, so they never decrypt.
+model HrChangeRequest {
+  id            String         @id @default(uuid()) @db.VarChar(191)
+  kind          HrChangeKind
+  subjectUserId String         @db.VarChar(191)
+  /// The handler's field name, "-" when the kind has no field.
+  field         String         @db.VarChar(64)
+  /// Stored so a list never needs the handler (a kind may have none registered, D1).
+  fieldLabel    String         @db.VarChar(80)
+  /// Sealed envelope {v, salt, payload} (envelope.ts).
+  payloadEnc    String         @db.Text
+  beforeEnc     String?        @db.Text
+  /// sha256(salt | canonicalJson(payload)), computed once at creation (D5); the salt lives only
+  /// inside payloadEnc. Approve must send it back (S2).
+  payloadHash   String         @db.Char(64)
+  beforeMasked  String?        @db.VarChar(120)
+  afterMasked   String?        @db.VarChar(120)
+  reason        String         @db.VarChar(500)
+  makerId       String         @db.VarChar(191)
+  checkerId     String?        @db.VarChar(191)
+  status        HrChangeStatus @default(PENDING)
+  decisionNote  String?        @db.VarChar(500)
+  /// A super admin decided it because no other hr:approve holder existed (S2).
+  viaFallback   Boolean        @default(false)
+  /// A handler's fixed warning for the checker (plan 2 D10: the bank account is on another person's
+  /// HR record). Never names who.
+  flag          String?        @db.VarChar(160)
+  /// A handler's keyed blind index of the requested value (plan 2 D10: the bank account), set only
+  /// while PENDING and cleared with pendingKey, so two people's pending requests for the same account
+  /// flag each other. Never plaintext, never served (TENANT_CLIENT_OMIT). Re-keyed by hr:rekey (Task 6).
+  matchIdx      String?        @db.VarChar(80)
+  /// "<kind>:<subjectUserId>:<field>" while PENDING, NULL after any decision (S7): one pending
+  /// request per (kind, subject, field), enforced by the unique key. When that text would exceed
+  /// 191 characters it is stored as "sha256:<hex of the same text>" instead
+  /// (hr-change.service.ts#hrPendingKey).
+  pendingKey    String?        @unique @db.VarChar(191)
+  createdAt     DateTime       @default(now())
+  decidedAt     DateTime?
+  expiresAt     DateTime
+  /// Plan 6 D11: the retention erase removed this request's details (reason "Erased", payload and masks cleared).
+  /// The engine then answers a view or a reveal with 409 HR_REQUEST_ERASED. Migration 20261215160000_hrms_offboarding.
+  erasedAt      DateTime?
+
+  /// The expiry sweep and the pending counts.
+  @@index([status, expiresAt])
+  /// The inbox: waiting/pending in creation order.
+  @@index([status, createdAt])
+  /// Everything about one person (the S1 work-email guard).
+  @@index([subjectUserId, status])
+  /// "My requests".
+  @@index([makerId, status])
+  /// D10: another person's pending request for the same value (plan 2).
+  @@index([matchIdx])
+}
+
+/// HR profile, 1:1 with User (spec 3.4; plan 2 D1). No FK (1b D6). *Enc: hr-crypto, AAD entity "EmployeeProfile", id = userId.
+/// PAN, UAN and the account number are encrypted; their *Last4 copies are what every view masks with, so
+/// a list never decrypts. legalName, aadhaarLast4 and the bank details are stored plain but treated as
+/// sensitive: they and every *Enc/*Idx column are in TENANT_CLIENT_OMIT (config/prisma.ts). A full
+/// Aadhaar number is never stored, only its last 4 digits. dateOfBirth stays on User (C9).
+/// Every write locks the subject's User row FOR UPDATE first, then upserts (plan 2 D12).
+model EmployeeProfile {
+  userId             String    @id @db.VarChar(191)
+  personalEmail      String?   @db.VarChar(254)
+  currentAddress     Json?
+  permanentAddress   Json?
+  emergencyContacts  Json?
+  bloodGroup         String?   @db.VarChar(3)
+  maritalStatus      String?   @db.VarChar(16)
+  nationality        String?   @db.VarChar(60)
+  noticePeriodDays   Int?
+  legalName          String?   @db.VarChar(120)
+  panEnc             String?   @db.Text
+  panLast4           String?   @db.VarChar(4)
+  aadhaarLast4       String?   @db.Char(4)
+  uanEnc             String?   @db.Text
+  uanLast4           String?   @db.VarChar(4)
+  bankAccountEnc     String?   @db.Text
+  bankAccountLast4   String?   @db.VarChar(4)
+  /// hrBlindIndex("bankAccount", digits, orgId): finds the same account on another person (D10).
+  bankAccountIdx     String?   @db.VarChar(80)
+  bankIfsc           String?   @db.VarChar(11)
+  bankName           String?   @db.VarChar(120)
+  accountHolderName  String?   @db.VarChar(120)
+  /// S1: the work email before the last change, and when it changed (bank cooling, dual notices).
+  previousWorkEmail  String?   @db.VarChar(191)
+  workEmailChangedAt DateTime?
+  updatedById        String?   @db.VarChar(191)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([bankAccountIdx])
+}
+
+/// HR document categories (spec 3.5; plan 3a D5). MEDICAL types are always sensitive and are hidden
+/// outright from anyone without hr:documents:sensitive (D7). POLICY_ACK is for the 3b policy library;
+/// the 3a type editor refuses it. Pinned to the shared `hrDocumentCategories` list and the migration's
+/// ENUM by tests/unit/hrms-documents-migration.test.ts.
+enum HrDocumentCategory {
+  IDENTITY
+  ADDRESS
+  EDUCATION
+  EMPLOYMENT
+  MEDICAL
+  POLICY_ACK
+  OTHER
+}
+
+/// NOT_REQUIRED: the type has requiresVerification false ("On file", never "Verified" with nobody behind it; D9).
+enum HrDocumentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  NOT_REQUIRED
+}
+
+/// Document types (spec 3.5; plan 3a D5). Migration 20261214140000_hrms_documents seeds 11 by `code`;
+/// they are editable. Archived, never deleted; a name is unique forever. restricted = sensitive ||
+/// category MEDICAL (shared isRestrictedHrDocumentType), so a MEDICAL type must be sensitive.
+model HrDocumentType {
+  id                      String             @id @default(uuid()) @db.VarChar(191)
+  /// The seeded types' stable code; null for a type HR created.
+  code                    String?            @unique @db.VarChar(40)
+  name                    String             @unique @db.VarChar(80)
+  category                HrDocumentCategory
+  description             String?            @db.VarChar(300)
+  /// Shown before an upload (the masked-Aadhaar warning, D6).
+  uploadNotice            String?            @db.VarChar(300)
+  employeeCanUpload       Boolean            @default(true)
+  requiresVerification    Boolean            @default(true)
+  /// 3b fields added now because they are cheap: an upload of this type needs HrDocument.expiresOn.
+  hasExpiry               Boolean            @default(false)
+  /// An upload needs maskedCopyConfirmed "true" (D6).
+  maskedCopyOnly          Boolean            @default(false)
+  sensitive               Boolean            @default(false)
+  /// 3b enforces it; 3a only stores it.
+  retentionYearsAfterExit Int                @default(8)
+  sortOrder               Int                @default(0)
+  archivedAt              DateTime?
+  updatedById             String?            @db.VarChar(191)
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+
+  @@index([archivedAt, sortOrder])
+}
+
+/// One stored HR document (plan 3a D2, D4, D10, D12, D14). Metadata only: the bytes are an encrypted
+/// file at <STORAGE_HR_DIR>/<orgId>/<id>.bin, under a per-file data key wrapped by the HR key ring
+/// (wrapHrDataKey, AAD {orgId, "HrDocument", id, "dataKey"}). No FKs (1b D6). dataKeyEnc, sha256 and
+/// storageKey are in TENANT_CLIENT_OMIT (config/prisma.ts); only services/hr-documents/ names them.
+/// The uploader's file name is never stored (D4).
+model HrDocument {
+  /// Generated by the service before the file is written (the file's AAD needs it): no default.
+  id                 String           @id @db.VarChar(191)
+  /// The owner when a user: exactly one of userId and preJoinerId on a person's document (plan 4b D12);
+  /// neither on a 3b policy file (D1). Nullable since 3a, so 4b's pre-joiner documents needed no column.
+  userId             String?          @db.VarChar(191)
+  /// Phase 4b. The AAD is keyed by the document id, never the owner, so 4b moves documents without re-encryption.
+  preJoinerId        String?          @db.VarChar(191)
+  typeId             String           @db.VarChar(191)
+  /// Generated `<type-name-slug>-<YYYY-MM-DD>.<ext>` (D4), never the uploader's; also the download name.
+  fileName           String           @db.VarChar(120)
+  /// The sniffed type (D3), never the client's declared one.
+  mime               String           @db.VarChar(40)
+  sizeBytes          Int
+  /// Hex sha256 of the stored plaintext: duplicate detection and the post-decrypt integrity check (D14).
+  /// Omitted; nulled on purge.
+  sha256             String?          @db.Char(64)
+  /// "<orgId>/<id>.bin" under STORAGE_HR_DIR. Omitted; nulled once the purged file is unlinked (D10).
+  storageKey         String?          @db.VarChar(120)
+  /// The wrapped data key. Omitted; nulled on purge (crypto-shred, D10). Re-wrapped by hr:rekey.
+  dataKeyEnc         String?          @db.Text
+  status             HrDocumentStatus
+  /// Shown in-app only, on the document row; never in an email (D16).
+  rejectReason       String?          @db.VarChar(500)
+  expiresOn          DateTime?        @db.Date
+  /// 3b D9: the smallest expiry reminder stage already sent (30 or 7); claimed before the notice goes.
+  expiryRemindedDays Int?             @db.TinyInt
+  /// Gap fix D2 (migration 20261216130000): failed sends of the claimed stage. A failed notice gives its claim back
+  /// while this stays under the bound (document-expiry.ts); a sent one resets it to 0.
+  expiryReminderAttempts Int          @default(0) @db.TinyInt
+  uploadedById       String           @db.VarChar(191)
+  /// Who verified or rejected it (spec's verifiedById; a rejection records who too, D9).
+  decidedById        String?          @db.VarChar(191)
+  decidedAt          DateTime?
+  /// Soft delete: the row and bytes stay; the document leaves every list and download (D10).
+  deletedAt          DateTime?
+  deletedById        String?          @db.VarChar(191)
+  /// Set by an approved DOCUMENT_PURGE request (D10).
+  purgedAt           DateTime?
+  purgedById         String?          @db.VarChar(191)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  /// A person's documents.
+  @@index([userId, deletedAt])
+  /// The verification queue.
+  @@index([status, deletedAt, createdAt])
+  /// "Is this type in use" (D5).
+  @@index([typeId])
+  /// Duplicate detection (D14).
+  @@index([userId, typeId, sha256])
+  /// The purged-file sweep (D10).
+  @@index([purgedAt])
+  /// 3b: the daily expiry sweep and the Expiring view (D9, D11).
+  @@index([expiresOn])
+  /// 4b: a pre-joiner's documents (the 3a D12 carry-over; plan 4b D12).
+  @@index([preJoinerId])
+}
+
+/// HRMS phase 3b (spec 3.5, 7; plan 3b D1, D3). Pinned to the shared `hrPolicyKinds` list and the
+/// migration's ENUM by tests/unit/hrms-policies-migration.test.ts. Import the shared type under an alias
+/// where both are in scope.
+enum HrPolicyKind {
+  POLICY
+  PRIVACY_NOTICE
+}
+
+/// Company policy or the privacy notice (spec 3.5, 7; plan 3b D1, D3, D5, D6). No FKs (1b D6).
+/// Who it applies to is worked out at read time over active people (D6), never snapshotted.
+model HrCompanyPolicy {
+  id                   String       @id @default(uuid()) @db.VarChar(191)
+  kind                 HrPolicyKind
+  /// 'PRIVACY_NOTICE' on the one notice row (unique: a racing first publish loses and re-reads); null for policies.
+  singletonKey         String?      @unique @db.VarChar(20)
+  title                String       @db.VarChar(120)
+  description          String?      @db.VarChar(300)
+  /// leave-calc scope lists; null/[] = everyone (D6).
+  scopeEmploymentTypes Json?
+  scopeSiteIds         Json?
+  /// null until the first version: nobody is asked.
+  currentVersionId     String?      @db.VarChar(191)
+  /// Archived policies are asked of nobody; their versions and acceptances stay (D5).
+  archivedAt           DateTime?
+  createdById          String       @db.VarChar(191)
+  updatedById          String?      @db.VarChar(191)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@unique([kind, title])
+  @@index([archivedAt])
+}
+
+/// One published version (D5: every version asks again). No drafts.
+model HrCompanyPolicyVersion {
+  id            String   @id @default(uuid()) @db.VarChar(191)
+  policyId      String   @db.VarChar(191)
+  number        Int
+  /// POLICY: the owner-less HrDocument row holding the file (D1).
+  documentId    String?  @unique @db.VarChar(191)
+  /// PRIVACY_NOTICE: the plain text (D3). Not personal data.
+  body          String?  @db.MediumText
+  changeNote    String?  @db.VarChar(300)
+  publishedById String   @db.VarChar(191)
+  publishedAt   DateTime @default(now())
+
+  @@unique([policyId, number])
+}
+
+/// "I accept" (spec: user, version, timestamp and IP; plan 3b D7). One row per version and person.
+model HrPolicyAcknowledgement {
+  id             String   @id @default(uuid()) @db.VarChar(191)
+  policyId       String   @db.VarChar(191)
+  versionId      String   @db.VarChar(191)
+  userId         String   @db.VarChar(191)
+  acknowledgedAt DateTime @default(now())
+  /// Omitted (TENANT_CLIENT_OMIT); served by no 3b route (D7).
+  ipAddress      String?  @db.VarChar(45)
+
+  @@unique([versionId, userId])
+  @@index([userId])
+  @@index([policyId, userId])
+}
+
+/// Gap fix D3 (migration 20261216130000): this version's file was SERVED to this person. Written by the download
+/// route when it sends the bytes, never by a separate client call. Accepting a POLICY version needs one (409
+/// POLICY_NOT_OPENED); acceptances made before this existed stay valid. No FKs (1b D6).
+model HrPolicyVersionOpen {
+  id        String   @id @default(uuid()) @db.VarChar(191)
+  policyId  String   @db.VarChar(191)
+  versionId String   @db.VarChar(191)
+  userId    String   @db.VarChar(191)
+  openedAt  DateTime @default(now())
+
+  @@unique([versionId, userId])
+  @@index([userId])
+}
+
+/// Gap fix D1 (migration 20261216130000): the one row ('workspace') a storage reservation locks, so two uploads
+/// can never both reserve the last of the quota. Holds no data.
+model HrStorageMeter {
+  id        String   @id @db.VarChar(20)
+  touchedAt DateTime @default(now())
+}
+
+/// Gap fix D1: bytes held for an upload in flight. id = the document id the upload will store. Taken under the
+/// meter lock before the file is written, deleted in the transaction that stores the row (or on any failure). A
+/// row older than the TTL is dead (a crash): it no longer counts, and the daily sweep deletes it and its orphan file.
+model HrStorageReservation {
+  id             String   @id @db.VarChar(191)
+  bytes          Int
+  /// Set on a person's upload to their own record (the self-upload cap, 3b D13); null otherwise.
+  selfUploaderId String?  @db.VarChar(191)
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([selfUploaderId])
+}
+
+/// HRMS phase 4a (spec 3.3; plan 4a D1, D4, D7). Pinned to the shared `hrChecklistKinds`,
+/// `hrChecklistOwnerRoles`, `hrChecklistRunStatuses` and `hrChecklistTaskStatuses` lists and the
+/// migration's ENUMs by tests/unit/hrms-checklists-migration.test.ts. Import the shared types under an
+/// alias where both are in scope (`type HrChecklistKind as SharedHrChecklistKind`).
+/// All three kinds exist from the start; only ONBOARDING is live in 4a (D1).
+enum HrChecklistKind {
+  ONBOARDING
+  OFFBOARDING
+  PAYROLL
+}
+
+/// Who does the work (D4): labels, not RoleName values and not permissions.
+enum HrChecklistOwnerRole {
+  HR
+  IT
+  MANAGER
+  EMPLOYEE
+  FINANCE
+  ADMIN
+}
+
+enum HrChecklistRunStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+enum HrChecklistTaskStatus {
+  TODO
+  DONE
+  SKIPPED
+  BLOCKED
+}
+
+/// AUTO = resolved at start or by the manager follow; MANUAL = HR chose. Only AUTO manager tasks follow a
+/// manager change (D8).
+enum HrChecklistAssigneeSource {
+  AUTO
+  MANUAL
+}
+
+/// A checklist template (spec 3.3; plan 4a D1, D3). Versioned by copy: runs never read it after start.
+/// Archived, never deleted. No FKs (1b D6).
+model HrChecklistTemplate {
+  id          String          @id @default(uuid()) @db.VarChar(191)
+  /// 'STANDARD_JOINING' on the seeded row; null for HR-made ones.
+  code        String?         @unique @db.VarChar(40)
+  kind        HrChecklistKind
+  name        String          @db.VarChar(80)
+  /// Free text (D14).
+  description String?         @db.VarChar(300)
+  /// +1 on every edit (D3).
+  version     Int             @default(1)
+  archivedAt  DateTime?
+  /// null for the seeded row.
+  createdById String?         @db.VarChar(191)
+  updatedById String?         @db.VarChar(191)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([kind, name])
+  @@index([kind, archivedAt])
+}
+
+/// One task of a template. An edit deletes and re-inserts a template's tasks (D3): ids are not stable
+/// across versions, and nothing outside the template references them.
+model HrChecklistTemplateTask {
+  id                     String               @id @default(uuid()) @db.VarChar(191)
+  templateId             String               @db.VarChar(191)
+  title                  String               @db.VarChar(120)
+  /// Free text (D14).
+  description            String?              @db.VarChar(500)
+  ownerRole              HrChecklistOwnerRole
+  /// HR | IT | FINANCE | ADMIN only (D4).
+  ownerUserId            String?              @db.VarChar(191)
+  /// -90..365, relative to the anchor.
+  offsetDays             Int                  @db.SmallInt
+  required               Boolean              @default(true)
+  /// Never MEDICAL or POLICY_ACK (D9).
+  requiresDocumentTypeId String?              @db.VarChar(191)
+  sortOrder              Int
+
+  @@index([templateId, sortOrder])
+}
+
+/// One person's checklist (spec 3.3). Its subject is exactly one of subjectUserId and preJoinerId (plan 4b D10):
+/// a user, or a pre-joiner until conversion moves the run to the new user. No FKs (1b D6).
+model HrChecklistRun {
+  id              String               @id @default(uuid()) @db.VarChar(191)
+  templateId      String               @db.VarChar(191)
+  templateVersion Int
+  /// A copy: a rename never changes a started run (D3).
+  templateName    String               @db.VarChar(80)
+  kind            HrChecklistKind
+  subjectUserId   String?              @db.VarChar(191)
+  /// 4b: the pre-joiner subject (spec 3.3 `preJoinerId?`); null once conversion moves the run to the user (D10).
+  preJoinerId     String?              @db.VarChar(191)
+  /// Plan 7 D12: the third subject, a payroll month ("YYYY-MM"), for a PAYROLL run (subjectUserId and preJoinerId
+  /// null). Spec 3.3's payrollPeriodId (there is no period table, C1).
+  payrollMonth    String?              @db.VarChar(7)
+  anchorDate      DateTime             @db.Date
+  status          HrChecklistRunStatus @default(OPEN)
+  /// "<kind>:user:<subjectId>" (or 4b's "<kind>:prejoiner:<preJoinerId>") while OPEN; null otherwise (S7 pattern:
+  /// one open run per kind and subject).
+  /// A key longer than 191 characters is stored as "sha256:<hex>" of it (hrChecklistOpenKey, the hrPendingKey rule).
+  openKey         String?              @unique @db.VarChar(191)
+  startedById     String               @db.VarChar(191)
+  cancelledById   String?              @db.VarChar(191)
+  /// Free text (D14): never logged, audited or mailed.
+  cancelReason    String?              @db.VarChar(500)
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([status, kind])
+  @@index([subjectUserId])
+  /// The runs list: by status, newest first (createdAt is the view's startedAt).
+  @@index([status, createdAt])
+  /// 4b: a pre-joiner's runs (D10).
+  @@index([preJoinerId])
+  /// Plan 7 D12: a month's payroll runs.
+  @@index([payrollMonth])
+}
+
+/// A COPY of a template task inside a run (versioning by copy, spec 3.3), with its resolved assignee.
+model HrChecklistTask {
+  id                     String                    @id @default(uuid()) @db.VarChar(191)
+  runId                  String                    @db.VarChar(191)
+  title                  String                    @db.VarChar(120)
+  /// Free text (D14).
+  description            String?                   @db.VarChar(500)
+  ownerRole              HrChecklistOwnerRole
+  /// null = the HR queue (D4).
+  assigneeId             String?                   @db.VarChar(191)
+  assigneeSource         HrChecklistAssigneeSource @default(AUTO)
+  /// A manual due date rewrites it, so the shift survives the next re-date (D8). INTEGER, not SMALLINT:
+  /// a manual date may sit further from the anchor than a template offset can.
+  offsetDays             Int
+  dueDate                DateTime                  @db.Date
+  required               Boolean
+  requiresDocumentTypeId String?                   @db.VarChar(191)
+  sortOrder              Int
+  status                 HrChecklistTaskStatus     @default(TODO)
+  /// Free text (D14).
+  note                   String?                   @db.VarChar(500)
+  doneById               String?                   @db.VarChar(191)
+  doneAt                 DateTime?
+  /// The overdue digest's claim (D10).
+  lastRemindedOn         DateTime?                 @db.Date
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+
+  @@index([runId, sortOrder])
+  @@index([assigneeId, status])
+  @@index([status, dueDate])
+}
+
+/// HRMS phase 4b (spec 3.6; plan 4b D1, D3). Pinned to the shared `hrPreJoinerStatuses` and
+/// `hrPreJoinerWithdrawReasons` lists and the migration's ENUMs by tests/unit/hrms-pre-joiners-migration.test.ts.
+/// Import the shared types under an alias where both are in scope.
+enum HrPreJoinerStatus {
+  OFFERED
+  ACCEPTED
+  JOINED
+  WITHDRAWN
+}
+
+/// D3: a fixed list, never free text (an enum carries no personal detail, D2).
+enum HrPreJoinerWithdrawReason {
+  DECLINED_OFFER
+  OFFER_WITHDRAWN
+  NO_SHOW
+  OTHER
+}
+
+/// A person offered a job who is not a user yet (spec 3.6, G5; plan 4b D1-D3). NOT a User: no seat, no login.
+/// No FKs (1b D6): managerId, siteId, userId and the actor ids are plain ids. personalEmail and phone are personal data of a
+/// non-user (D2): omitted by default (TENANT_CLIENT_OMIT), nulled at conversion, never logged, audited or mailed.
+model HrPreJoiner {
+  id              String                     @id @default(uuid()) @db.VarChar(191)
+  name            String                     @db.VarChar(120)
+  /// D2: omitted; the detail view and conversion name it. Copied to EmployeeProfile.personalEmail, then nulled, at conversion.
+  personalEmail   String?                    @db.VarChar(254)
+  /// D2: omitted; the detail view names it. Never copied to User.phoneNumber; nulled at conversion.
+  phone           String?                    @db.VarChar(40)
+  plannedJoinDate DateTime                   @db.Date
+  designation     String?                    @db.VarChar(120)
+  department      String?                    @db.VarChar(80)
+  managerId       String?                    @db.VarChar(191)
+  siteId          String?                    @db.VarChar(191)
+  employmentType  EmploymentType?
+  status          HrPreJoinerStatus          @default(OFFERED)
+  /// Set on conversion: the account this person became. Unique: one account per pre-joiner (D9).
+  userId          String?                    @unique @db.VarChar(191)
+  acceptedAt      DateTime?
+  joinedAt        DateTime?
+  withdrawnAt     DateTime?
+  withdrawReason  HrPreJoinerWithdrawReason?
+  createdById     String                     @db.VarChar(191)
+  updatedById     String?                    @db.VarChar(191)
+  convertedById   String?                    @db.VarChar(191)
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  /// Plan 6 D10, D11: a candidate's record (or a JOINED one with its user's) was erased under the retention policy:
+  /// name "Former candidate", contact and role details cleared. Migration 20261215160000_hrms_offboarding.
+  erasedAt        DateTime?
+
+  /// The Upcoming list, by planned date (D18).
+  @@index([status, plannedJoinDate])
+  /// The duplicate check (D1) reads by personal email among open rows.
+  @@index([personalEmail])
+}
+
+/// HRMS phase 5 (plan 5 D3, D12): PENDING when the reminder worker claims a due review, SUBMITTED by the review.
+enum HrProbationReviewStatus {
+  PENDING
+  SUBMITTED
+}
+
+/// Plan 5 D3: the reviewer's advisory recommendation. HR decides. Clashes by name with @timesheet/shared's
+/// HrProbationRecommendation: import the shared one under an alias.
+enum HrProbationRecommendation {
+  CONFIRM
+  EXTEND
+  TERMINATE
+}
+
+/// A manager's probation review at one checkpoint (spec 3.7; plan 5 D2-D4). One row per (person, checkpoint): created
+/// PENDING when the reminder worker claims a due review (D12), or SUBMITTED by the review itself. No FKs (1b D6).
+/// strengths and improvements are HR free text: omitted by default (TENANT_CLIENT_OMIT), never logged, audited, mailed or
+/// sent to AI (D4, D14). checkpointDays = days from joinDate to dueOn; the final review's is days(joinDate, endDate).
+/// Migration 20261215140000_hrms_probation_reviews.
+model HrProbationReview {
+  id             String                     @id @default(uuid()) @db.VarChar(191)
+  userId         String                     @db.VarChar(191)
+  checkpointDays Int
+  dueOn          DateTime                   @db.Date
+  final          Boolean                    @default(false)
+  status         HrProbationReviewStatus    @default(PENDING)
+  reviewerId     String?                    @db.VarChar(191)
+  rating         Int?
+  recommendation HrProbationRecommendation?
+  /// D4: omitted; only the review views name it.
+  strengths      String?                    @db.Text
+  /// D4: omitted; only the review views name it. Required for EXTEND and TERMINATE (D3).
+  improvements   String?                    @db.Text
+  remindedAt     DateTime?
+  submittedAt    DateTime?
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+
+  /// One review per person and checkpoint (D3), and the worker's claim (D12).
+  @@unique([userId, checkpointDays])
+}
+
+/// HRMS phase 6 (spec 3.8; plan 6 D2). Pinned to the shared `hrExitTypes`, `hrExitStatuses` and `hrExitFnfStatuses` lists
+/// and the migration's ENUMs by tests/unit/hrms-offboarding-migration.test.ts. These names clash with @timesheet/shared's
+/// types: import the shared ones under an alias where both are in scope.
+enum HrExitType {
+  RESIGNATION
+  TERMINATION
+  PROBATION_TERMINATION
+  END_OF_CONTRACT
+  OTHER
+}
+
+/// D2: SUBMITTED -> ACCEPTED -> COMPLETED (written by the deactivation worker, final), and WITHDRAWN from SUBMITTED or ACCEPTED.
+enum HrExitStatus {
+  SUBMITTED
+  ACCEPTED
+  WITHDRAWN
+  COMPLETED
+}
+
+/// D7: HR hands off the F&F inputs, then a FNF_SIGNOFF request signs them off.
+enum HrExitFnfStatus {
+  PENDING
+  HANDED_OFF
+  SIGNED_OFF
+}
+
+/// Plan 6 D10: whose retention case it is.
+enum HrRetentionSubjectKind {
+  USER
+  PRE_JOINER
+}
+
+enum HrRetentionCaseStatus {
+  OPEN
+  HELD
+  CLOSED
+}
+
+/// D10: a legal hold is a reason CODE, never free text.
+enum HrRetentionHoldReason {
+  LEGAL_CLAIM
+  INVESTIGATION
+  STATUTORY
+  OTHER
+}
+
+/// An exit (spec 3.8; plan 6 D2-D9). No FKs (1b D6). reasonEnc/interviewEnc: hr-crypto, AAD {orgId, "HrExit", id, "reason"/"interview"};
+/// TENANT_CLIENT_OMIT; never listed, logged, audited, mailed or sent to AI (D5, D6, D15). Re-keyed by hr:rekey.
+/// Migration 20261215160000_hrms_offboarding.
+model HrExit {
+  id                    String          @id @default(uuid()) @db.VarChar(191)
+  userId                String          @db.VarChar(191)
+  type                  HrExitType
+  status                HrExitStatus    @default(SUBMITTED)
+  /// "exit:<userId>" while SUBMITTED or ACCEPTED, else NULL (D2; S7 pattern): one open exit per person.
+  openKey               String?         @unique @db.VarChar(191)
+  /// D3: the day the notice was handed in (HR recording one may date it up to 30 days back).
+  submittedOn           DateTime        @db.Date
+  submittedById         String          @db.VarChar(191)
+  /// Set when HR recorded a resignation on the person's behalf (D2).
+  recordedById          String?         @db.VarChar(191)
+  /// D3: the notice in force at submit (profile override, else the type rule); null with no rule.
+  noticeDays            Int?
+  /// D3: noticeStart + noticeDays, stored at submit so a later policy change does not move a pending exit.
+  policyLastDay         DateTime?       @db.Date
+  proposedLastDay       DateTime        @db.Date
+  /// The accepted last working day (mirrored to User.lastWorkingDate in the same transaction, D3).
+  lastWorkingDate       DateTime?       @db.Date
+  managerAcceptedAt     DateTime?
+  managerAcceptedById   String?         @db.VarChar(191)
+  acceptedAt            DateTime?
+  acceptedById          String?         @db.VarChar(191)
+  /// The approved request that created or accepted it (EXIT_INITIATE, PROBATION_TERMINATE, NOTICE_WAIVE).
+  requestId             String?         @db.VarChar(191)
+  makerId               String?         @db.VarChar(191)
+  withdrawnAt           DateTime?
+  withdrawnById         String?         @db.VarChar(191)
+  /// D8: the deactivation worker completed it (the person's access ended).
+  completedAt           DateTime?
+  /// D8: the deactivation was refused once because they were the only active super admin.
+  deactivationBlockedAt DateTime?
+  /// D2: the resignation's own reason, ciphertext. Omitted (TENANT_CLIENT_OMIT).
+  reasonEnc             String?         @db.Text
+  /// D6: the exit interview's answers as one encrypted JSON. Omitted (TENANT_CLIENT_OMIT).
+  interviewEnc          String?         @db.Text
+  interviewAt           DateTime?
+  interviewById         String?         @db.VarChar(191)
+  /// D6: HR's rehire answer; hr:view only.
+  rehireEligible        Boolean?
+  fnfStatus             HrExitFnfStatus @default(PENDING)
+  fnfHandedOffAt        DateTime?
+  fnfHandedOffById      String?         @db.VarChar(191)
+  fnfSignedOffAt        DateTime?
+  fnfSignedOffById      String?         @db.VarChar(191)
+  /// D11: the retention erase cleared the reason, the interview and the rehire answer.
+  erasedAt              DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  /// D8: the deactivation worker's scan (ACCEPTED, lastWorkingDate < today).
+  @@index([status, lastWorkingDate])
+  /// Every per-person read (my exit, the open-exit checks).
+  @@index([userId, status])
+}
+
+/// A retention review case (section 7; plan 6 D10). Exactly one of subjectUserId / preJoinerId. No FKs (1b D6).
+/// Ids, days and codes only: no free text. Migration 20261215160000_hrms_offboarding.
+model HrRetentionCase {
+  id            String                 @id @default(uuid()) @db.VarChar(191)
+  subjectKind   HrRetentionSubjectKind
+  subjectUserId String?                @db.VarChar(191)
+  preJoinerId   String?                @db.VarChar(191)
+  /// "retention:user:<id>" / "retention:prejoiner:<id>" while OPEN or HELD, else NULL: one open case per subject.
+  openKey       String?                @unique @db.VarChar(191)
+  status        HrRetentionCaseStatus  @default(OPEN)
+  /// D10: the clock's start (the latest COMPLETED exit's last day, else User.lastWorkingDate).
+  exitDay       DateTime               @db.Date
+  /// The earliest due day among what remains.
+  nextDueOn     DateTime               @db.Date
+  holdReason    HrRetentionHoldReason?
+  holdUntil     DateTime?              @db.Date
+  heldById      String?                @db.VarChar(191)
+  heldAt        DateTime?
+  lastErasedAt  DateTime?
+  closedAt      DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  /// The queue (Due / Coming up / On hold) and the daily sweep.
+  @@index([status, nextDueOn])
+  /// The lookups by subject (the own-row audit rule, Download my data, the erase paths): migration 20261215170000.
+  @@index([subjectUserId])
+  @@index([preJoinerId])
+}
+
 /// Workspace switches for the module. Singleton (`id = "global"`), upserted on read, mirroring
 /// GlobalChangeSettings and GlobalPlanningSettings.
 model GlobalAttendanceSettings {
@@ -6286,19 +7112,19 @@ model GlobalAttendanceSettings {
 
   /// Local hour (0-23, recipient's timezone) of the "you haven't punched in" reminder. 11 is late
   /// enough that someone on a normal morning has already punched in, early enough to matter.
-  punchInReminderHour    Int     @default(11)
-  punchInReminderEnabled Boolean @default(false)
+  punchInReminderHour              Int     @default(11)
+  punchInReminderEnabled           Boolean @default(false)
   /// Require a reason when someone logs time for a past working day that has no entries at all.
-  missedDayReasonEnabled Boolean @default(false)
+  missedDayReasonEnabled           Boolean @default(false)
   /// Punch/leave guards: the next-day "no punch and no leave" nudge for the person themselves (in-app card).
-  unexplainedDayNudgeEnabled  Boolean @default(true)
+  unexplainedDayNudgeEnabled       Boolean @default(true)
   /// The SAME nudge also delivered as a 9 AM notification (bell, plus email while
   /// emailUnexplainedDayNudge is on) by runUnexplainedNudge. OFF: the card above is the default
   /// surface, and the sweep must never start just because an email toggle is on. Migration
   /// 20261211140000_alert_emails_on_nudge_switch.
   unexplainedDayNudgeNotifyEnabled Boolean @default(false)
   /// Punch/leave guards: at most one in-app weekly "unexplained days" digest per manager. Never email.
-  unexplainedDayDigestEnabled Boolean @default(true)
+  unexplainedDayDigestEnabled      Boolean @default(true)
 
   /// AI suggestions per audience. Separate because "show me my own pattern" and "show a manager
   /// their team's pattern" are different privacy decisions. Aggregates only, never raw GPS/face.
@@ -6420,27 +7246,27 @@ model GlobalAttendanceSettings {
   /// N late punch-ins in a calendar month (the person's own timezone) become a PROPOSED leave
   /// deduction that a super admin confirms or waives (attendance-late-mark.service.ts). Nothing is
   /// ever deducted automatically. OFF by default.
-  lateMarkEnabled        Boolean   @default(false)
+  lateMarkEnabled       Boolean   @default(false)
   /// Lates per month that make one proposal (2..10).
-  lateMarkThreshold      Int       @default(3)
+  lateMarkThreshold     Int       @default(3)
   /// Days each proposal deducts: 0.5 or 1.
-  lateMarkDeductionDays  Decimal   @default(0.5) @db.Decimal(3, 1)
+  lateMarkDeductionDays Decimal   @default(0.5) @db.Decimal(3, 1)
   /// Every further `lateMarkThreshold` lates in the same month proposes again.
-  lateMarkRepeat         Boolean   @default(true)
+  lateMarkRepeat        Boolean   @default(true)
   /// The leave type a confirmed proposal is deducted from. A plain id (a type is disabled, never
   /// deleted). NULL, a type that is gone, or not enough balance: the rest is recorded as unpaid days
   /// on the proposal, for payroll, with no ledger write.
-  lateMarkLeaveTypeId    String?   @db.VarChar(64)
+  lateMarkLeaveTypeId   String?   @db.VarChar(64)
   /// When the rule was last switched on: late days before it never count.
-  lateMarkEnabledAt      DateTime?
+  lateMarkEnabledAt     DateTime?
 
   /// --- Payroll (7.x) -------------------------------------------------------------------------
   /// Absent days with no approved leave count as unpaid (loss of pay) in the payable-days figure.
   /// OFF by default: they are listed as "absent (unapproved)" for payroll to decide.
-  payrollAbsentIsUnpaid  Boolean   @default(false)
+  payrollAbsentIsUnpaid Boolean @default(false)
   /// Month lock (payroll-lock.service.ts): an admin locks a reviewed month; its export is then a
   /// stored snapshot and changes to the month are refused. OFF by default: no lock UI, no guards.
-  payrollLockEnabled     Boolean   @default(false)
+  payrollLockEnabled    Boolean @default(false)
 
   /// --- Absence insights (7.x; absence-score.service.ts, leave-coverage.service.ts) --------------
   /// Read-only analytics about individuals, so every switch is OFF by default. Migration
@@ -6481,12 +7307,12 @@ model GlobalAttendanceSettings {
   /// --- Leave liability and lapse forecast (7.x; leave-liability.service.ts) ------------------
   /// READ-ONLY reporting plus notices: never writes the ledger, never changes how year-end runs.
   /// OFF by default (migration 20261211120000_leave_liability).
-  leaveLiabilityEnabled      Boolean   @default(false)
+  leaveLiabilityEnabled      Boolean @default(false)
   /// Days before the leave-year end at which a person with days that will lapse is told so, once
   /// per lead time per leave year. The first (larger) one also carries the managers' digest.
-  leaveLapseNoticeFirstDays  Int       @default(60)
+  leaveLapseNoticeFirstDays  Int     @default(60)
   /// NULL = only one notice.
-  leaveLapseNoticeSecondDays Int?      @default(30)
+  leaveLapseNoticeSecondDays Int?    @default(30)
 
   /// --- AI weekly summary and anomaly alerts (7.x; migration 20261211130000_ai_attendance_summary) --
   /// Monday 08:00 (each manager's own timezone): one summary of their direct reports' last week, worded
@@ -6503,6 +7329,34 @@ model GlobalAttendanceSettings {
   /// NULL until the first anomaly sweep after the alerts were switched on: that sweep claims what is
   /// already true silently, so switching them on never floods managers about the past.
   anomalyBaselineAt              DateTime?
+
+  /// --- Work from home (7.6; work-from-home.service.ts) -----------------------------------------
+  /// Needs the hrPoliciesEnabled plan capability and attendance on. OFF by default.
+  wfhEnabled          Boolean          @default(false)
+  /// Working days of WFH per calendar quarter (Jan-Mar, Apr-Jun, Jul-Sep, Oct-Dec).
+  wfhDaysPerQuarter   Int              @default(6)
+  /// Work modes that get the quota (JSON array of WorkMode). NULL = ["OFFICE"]. A person with no
+  /// work mode recorded counts as OFFICE.
+  wfhWorkModes        Json?
+  /// false = a request is approved the moment it is made (still counted against the quota).
+  wfhRequiresApproval Boolean          @default(true)
+  /// A request past the quarter's quota: BLOCK refuses it; ALLOW_FLAGGED lets it through marked
+  /// over quota for the approver to see.
+  wfhOverQuotaRule    WfhOverQuotaRule @default(BLOCK)
+
+  /// --- Probation (7.6; probation.service.ts) ---------------------------------------------------
+  /// Needs the hrPoliciesEnabled plan capability. Tracking and notices only: confirmation never
+  /// changes leave accrual (the policy leaves accrual during probation unconfirmed). OFF by default.
+  probationEnabled      Boolean @default(false)
+  probationMonths       Int     @default(3)
+  /// Days before a probation ends that the manager (else the admins) is reminded, once per end date.
+  probationReminderDays Int     @default(14)
+
+  /// --- Exit leave encashment (7.6) -------------------------------------------------------------
+  /// Most leave days paid out on exit, across the types marked encashableOnExit. NULL = no
+  /// encashment (the default). Reporting only: shown on the person summary and the liability
+  /// report, never written to the ledger.
+  exitEncashmentMaxDays Decimal? @db.Decimal(5, 2)
 
   updatedById String?
   updatedAt   DateTime @updatedAt
@@ -6749,9 +7603,9 @@ model AttendanceRecord {
   /// Admin revoke: a SUPER_ADMIN revoked this day's punch, with a reason. The row is kept (evidence), but
   /// every read treats it as "not punched": the person may punch in or file a correction again, and
   /// the next accepted punch takes the row over and clears these three fields.
-  voidedAt    DateTime?
-  voidedById  String?   @db.VarChar(64)
-  voidReason  String?   @db.VarChar(500)
+  voidedAt   DateTime?
+  voidedById String?   @db.VarChar(64)
+  voidReason String?   @db.VarChar(500)
 
   /// 7.x auto punch-out: set when the sweep (attendance-punch-out.service.ts) closed a forgotten
   /// punch-out at the shift end. The punch-out time is a guess, so every view marks it. Cleared by
@@ -6888,40 +7742,40 @@ enum AttendanceLateMarkStatus {
 ///   one ledger row `LATEMARK-REVERSAL:<id>`). A CONFIRMED proposal whose lates are gone is never
 ///   reversed automatically: it is flagged needsReview.
 model AttendanceLateMark {
-  id            String                   @id @default(uuid())
-  userId        String
-  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String                   @id @default(uuid())
+  userId           String
+  user             User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// YYYY-MM, the calendar month in the person's timezone (work dates are already local).
-  month         String                   @db.VarChar(7)
-  sequence      Int
+  month            String                   @db.VarChar(7)
+  sequence         Int
   /// The late work dates (YYYY-MM-DD) behind THIS crossing.
-  lateDates     Json
-  threshold     Int
-  proposedDays  Decimal                  @db.Decimal(4, 2)
+  lateDates        Json
+  threshold        Int
+  proposedDays     Decimal                  @db.Decimal(4, 2)
   /// Snapshot of GlobalAttendanceSettings.lateMarkLeaveTypeId when proposed. A plain id.
-  leaveTypeId   String?                  @db.VarChar(64)
-  status        AttendanceLateMarkStatus @default(PROPOSED)
-  needsReview   Boolean                  @default(false)
-  needsReviewAt DateTime?
+  leaveTypeId      String?                  @db.VarChar(64)
+  status           AttendanceLateMarkStatus @default(PROPOSED)
+  needsReview      Boolean                  @default(false)
+  needsReviewAt    DateTime?
   /// Written on confirm: days taken from the leave type, and the rest recorded as unpaid for payroll.
-  deductedDays  Decimal                  @default(0) @db.Decimal(4, 2)
-  unpaidDays    Decimal                  @default(0) @db.Decimal(4, 2)
-  leaveYear     Int?
-  decidedById   String?                  @db.VarChar(64)
-  decidedAt     DateTime?
+  deductedDays     Decimal                  @default(0) @db.Decimal(4, 2)
+  unpaidDays       Decimal                  @default(0) @db.Decimal(4, 2)
+  leaveYear        Int?
+  decidedById      String?                  @db.VarChar(64)
+  decidedAt        DateTime?
   /// The confirm note or the waive reason.
-  decisionNote  String?                  @db.VarChar(500)
-  reversedById  String?                  @db.VarChar(64)
-  reversedAt    DateTime?
-  reverseReason String?                  @db.VarChar(500)
+  decisionNote     String?                  @db.VarChar(500)
+  reversedById     String?                  @db.VarChar(64)
+  reversedAt       DateTime?
+  reverseReason    String?                  @db.VarChar(500)
   /// "Keep as is" (keepLateMark): a SUPER_ADMIN looked at the needsReview flag and kept the
   /// deduction. Set = never re-flagged. No ledger row. Migration 20261211150000_late_mark_keep.
   reviewKeptAt     DateTime?
-  reviewKeptById   String?               @db.VarChar(64)
-  reviewKeptReason String?               @db.VarChar(500)
-  voidedAt      DateTime?
-  createdAt     DateTime                 @default(now())
-  updatedAt     DateTime                 @updatedAt
+  reviewKeptById   String?                  @db.VarChar(64)
+  reviewKeptReason String?                  @db.VarChar(500)
+  voidedAt         DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
 
   @@unique([userId, month, sequence])
   @@index([status, month])
@@ -6941,19 +7795,38 @@ enum PayrollMonthLockStatus {
 /// snapshot of a lock is the PayrollMonthSnapshot with the same (month, version). LOCKED with no
 /// snapshotId is a lock being taken (or one whose snapshot write failed): it still refuses changes.
 model PayrollMonthLock {
-  id           String                 @id @default(uuid())
+  id                 String                 @id @default(uuid())
   /// YYYY-MM: work dates and leave dates are already each person's own local calendar days.
-  month        String                 @unique @db.VarChar(7)
-  status       PayrollMonthLockStatus @default(LOCKED)
-  version      Int                    @default(1)
-  snapshotId   String?                @db.VarChar(191)
-  lockedById   String?                @db.VarChar(64)
-  lockedAt     DateTime?
-  unlockedById String?                @db.VarChar(64)
-  unlockedAt   DateTime?
-  unlockReason String?                @db.VarChar(500)
-  createdAt    DateTime               @default(now())
-  updatedAt    DateTime               @updatedAt
+  month              String                 @unique @db.VarChar(7)
+  status             PayrollMonthLockStatus @default(LOCKED)
+  version            Int                    @default(1)
+  snapshotId         String?                @db.VarChar(191)
+  lockedById         String?                @db.VarChar(64)
+  lockedAt           DateTime?
+  unlockedById       String?                @db.VarChar(64)
+  unlockedAt         DateTime?
+  unlockReason       String?                @db.VarChar(500)
+  /// HRMS plan 7 D4 (the two-person lock, with the payroll module on): the request to lock this month. Set by an
+  /// hr:payroll holder's "Send for lock approval"; cleared when an hr:approve holder locks it, sends it back or the
+  /// requester cancels. A row at version 0 was never locked (it exists only to carry a first request).
+  lockRequestedById  String?                @db.VarChar(191)
+  lockRequestedAt    DateTime?
+  /// D4: payrollRowsHash of the month the requester reviewed; the approver's body must match, and the settled month
+  /// must still hash to it when it is locked.
+  lockReviewHash     String?                @db.Char(64)
+  /// D4: "lock even though items are pending", as the requester chose it.
+  lockForce          Boolean                @default(false)
+  /// D4: free text for the approver. Never logged, audited or mailed.
+  lockNote           String?                @db.VarChar(500)
+  /// D4: set when the figures changed after the request (the approval refused); "Send again" clears it.
+  lockReviewStaleAt  DateTime?
+  /// D4: the last send-back (who, when and why), shown to the requester in-app.
+  lockSentBackAt     DateTime?
+  lockSentBackById   String?                @db.VarChar(191)
+  /// D4: free text, shown to the requester in-app only. Never logged, audited or mailed.
+  lockSentBackReason String?                @db.VarChar(500)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 }
 
 /// The immutable record of one lock: the summary report (JSON) and the two CSVs exactly as they were
@@ -6974,6 +7847,9 @@ model PayrollMonthSnapshot {
   forced       Boolean  @default(false)
   lockedById   String   @db.VarChar(64)
   lockedAt     DateTime
+  /// HRMS plan 7 D4: who sent this version for lock approval (the maker); lockedById is the approver. Null for a
+  /// single-person lock (payroll module off).
+  preparedById String?  @db.VarChar(191)
   createdAt    DateTime @default(now())
 
   @@unique([month, version])
@@ -7039,38 +7915,58 @@ enum LeaveApprovalFallback {
 /// A kind of leave (Privilege, Casual, Sick ...). Seeded PL/CL/SL by migration, all DISABLED, so
 /// fresh and upgraded installs agree and nothing is offered until an admin opts in.
 model LeaveType {
-  id                        String       @id @default(uuid())
+  id                        String               @id @default(uuid())
   /// Stable short code an HRMS sends ("PL"). Upper-case, unique.
-  code                      String       @unique @db.VarChar(20)
-  name                      String       @db.VarChar(80)
+  code                      String               @unique @db.VarChar(20)
+  name                      String               @db.VarChar(80)
   /// A design-token name (primary, success, warning, info, danger ...), never a raw hex: the UI
   /// themes it for light and dark.
-  colour                    String       @default("primary") @db.VarChar(32)
-  annualQuota               Decimal      @default(0) @db.Decimal(6, 2)
-  accrual                   LeaveAccrual @default(YEARLY_UPFRONT)
+  colour                    String               @default("primary") @db.VarChar(32)
+  annualQuota               Decimal              @default(0) @db.Decimal(6, 2)
+  accrual                   LeaveAccrual         @default(YEARLY_UPFRONT)
   /// Most unused days that roll into the next leave year; the rest expire. 0 = nothing carries.
-  carryForwardMax           Decimal      @default(0) @db.Decimal(6, 2)
-  allowHalfDay              Boolean      @default(true)
-  isPaid                    Boolean      @default(true)
+  carryForwardMax           Decimal              @default(0) @db.Decimal(6, 2)
+  allowHalfDay              Boolean              @default(true)
+  isPaid                    Boolean              @default(true)
   /// false = requests are approved the moment they are made (the ledger is still debited).
-  requiresApproval          Boolean      @default(true)
+  requiresApproval          Boolean              @default(true)
   /// A request LONGER than this many days needs a document (a sick note). NULL = never.
   requiresDocumentAfterDays Int?
   /// Lets the balance go below zero (unpaid leave, or "borrow from next month").
-  allowNegative             Boolean      @default(false)
-  enabled                   Boolean      @default(false)
-  sortOrder                 Int          @default(0)
+  allowNegative             Boolean              @default(false)
+  enabled                   Boolean              @default(false)
+  sortOrder                 Int                  @default(0)
   /// 7.0.0 scope (JSON arrays; NULL or [] = everyone on that axis). Out of scope, a person neither
   /// sees, applies for nor accrues the type (leave-calc.ts#inPolicyScope).
   scopeEmploymentTypes      Json?
   scopeSiteIds              Json?
+  /// 7.6: genders the type applies to (JSON array of Gender; NULL or [] = everyone). Maternity is
+  /// ["FEMALE"], paternity ["MALE"]. A person whose gender is not recorded is out of scope.
+  scopeGenders              Json?
   /// 7.0.0 sandwich rule: weekends and holidays fully enclosed between leave days of the SAME
   /// request are counted as leave (leave-calc.ts#sandwichedDays). OFF by default.
-  sandwichRule              Boolean      @default(false)
+  sandwichRule              Boolean              @default(false)
   /// 7.x absence insights: approved leave of this type counts toward the Bradford factor and the
   /// absence pattern (sickness, unplanned absence). OFF by default: planned leave, and maternity,
   /// parental, bereavement, disability- or pregnancy-related types are simply never flagged.
-  countsTowardAbsenceScore  Boolean      @default(false)
+  countsTowardAbsenceScore  Boolean              @default(false)
+  /// 7.6: every calendar day in the span counts (maternity: "26 weeks"), not just working days.
+  /// Such a request may span up to CALENDAR_SPAN_DAYS instead of MAX_SPAN_DAYS.
+  countCalendarDays         Boolean              @default(false)
+  /// 7.6 notice rule: a request must start at least this many working days after today. NULL = no
+  /// rule. Purposes marked `unplanned` (sickness, emergencies) are exempt; HRMS/imported leave too.
+  minNoticeWorkingDays      Int?
+  /// WARN records the request as short notice (the approver sees it); BLOCK refuses it.
+  shortNoticeRule           LeaveShortNoticeRule @default(WARN)
+  /// 7.6: what the leave is for, picked when applying. JSON [{ "label": "Sick", "unplanned": true }].
+  /// NULL or [] = no purpose is asked.
+  purposes                  Json?
+  /// 7.6: balance of this type counts toward exit encashment (GlobalAttendanceSettings.exitEncashmentMaxDays).
+  encashableOnExit          Boolean              @default(false)
+  /// 7.6: granted per event (maternity, paternity, bereavement), not an annual allowance. Unused days
+  /// are never a lapse or a liability: the forecast, liability report and lapse reminders leave the
+  /// type out (leave-liability.service.ts#computeForecasts). Balances and apply are unchanged.
+  grantedPerEvent           Boolean              @default(false)
 
   ledger   LeaveBalanceLedger[]
   requests LeaveRequest[]
@@ -7302,6 +8198,13 @@ model LeaveRequest {
   /// is a DUPLICATE, never a second request.
   dedupeKey   String?              @unique @db.VarChar(255)
 
+  /// 7.6: the purpose picked from LeaveType.purposes (its label), if the type asks for one.
+  purpose           String? @db.VarChar(80)
+  /// 7.6: made with less notice than LeaveType.minNoticeWorkingDays (WARN rule). Server-computed.
+  shortNotice       Boolean @default(false)
+  /// Working days between the request date and the start, when the notice rule applied.
+  noticeWorkingDays Int?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -7309,6 +8212,67 @@ model LeaveRequest {
   @@index([status, startDate, endDate])
   @@index([approverId, status])
   @@index([leaveTypeId])
+}
+
+/// 7.6: what a leave request with less than the type's notice does.
+enum LeaveShortNoticeRule {
+  WARN
+  BLOCK
+}
+
+/// 7.6: what a work-from-home request past the quarter's quota does.
+enum WfhOverQuotaRule {
+  BLOCK
+  ALLOW_FLAGGED
+}
+
+enum WfhRequestSource {
+  WEB
+  /// Recorded by an admin through Import & export (data-transfer.service.ts). Approved as-is.
+  IMPORT
+}
+
+/// 7.6 work from home: "I will work from home on these days". Counted against the person's quota
+/// for the calendar quarter (GlobalAttendanceSettings.wfhDaysPerQuarter) and decided by the leave
+/// rule (resolveDecisionRight), like a regularisation. A request never spans two quarters.
+/// `days` is the WORKING days in the span (weekends and the person's holidays skipped), computed
+/// server-side; `dayKeys` lists them, so the quota and the calendars never re-derive them.
+model WorkFromHomeRequest {
+  id                     String             @id @default(uuid())
+  userId                 String
+  user                   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startDate              DateTime           @db.Date
+  endDate                DateTime           @db.Date
+  days                   Int
+  /// JSON array of YYYY-MM-DD working days the request covers.
+  dayKeys                Json
+  /// "2026-Q4": the quarter the days count against.
+  quarter                String             @db.VarChar(7)
+  reason                 String?            @db.Text
+  status                 LeaveRequestStatus @default(PENDING)
+  /// Past the quota when made (ALLOW_FLAGGED rule, or an import). Shown to the approver.
+  overQuota              Boolean            @default(false)
+  source                 WfhRequestSource   @default(WEB)
+  /// IMPORT: `IMPORT:<user>:<date>` so the same file twice records nothing new.
+  dedupeKey              String?            @unique @db.VarChar(191)
+  /// Plain ids, like LeaveRequest.approverId.
+  approverId             String?            @db.VarChar(64)
+  decidedById            String?            @db.VarChar(64)
+  onBehalfOfId           String?            @db.VarChar(64)
+  decidedAt              DateTime?
+  decisionNote           String?            @db.Text
+  overriddenBySuperAdmin Boolean            @default(false)
+  cancelledAt            DateTime?
+  cancelledById          String?            @db.VarChar(64)
+  cancelReason           String?            @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, quarter, status])
+  @@index([userId, startDate])
+  @@index([approverId, status])
+  @@index([status, startDate, endDate])
 }
 
 /// 7.0.0 shifts. A named working window. endMinute <= startMinute means it crosses midnight, and

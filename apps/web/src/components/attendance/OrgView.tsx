@@ -8,7 +8,7 @@
  * box; every chart has a "View as table" switch and labels its values directly; one hue plus grey;
  * deltas carry an arrow icon and words; nothing ranks or names individuals.
  */
-import { PayrollExportCard } from "./PayrollExport";
+import { PayrollOrgPanel } from "./PayrollOrgPanel";
 import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, CheckCircle2, Download, Minus, PauseCircle, Plug, ShieldCheck, Table2, BarChart3 } from "lucide-react";
@@ -387,7 +387,7 @@ export function OrgAnalyticsView() {
 
           <h2 className="text-sm font-semibold text-muted-foreground">More detail</h2>
           {/* Full width: the payroll preview is a table with a column per figure. */}
-          <PayrollExportCard />
+          <PayrollOrgPanel />
           <div className="grid min-w-0 gap-3 lg:grid-cols-2">
             <SectionCard title="Sign-in times" description="Successful sign-ins per hour, in each person's timezone.">
               {d.loginHistogram.hours ? (

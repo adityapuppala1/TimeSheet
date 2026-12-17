@@ -43,6 +43,101 @@ export type NotificationCategory =
   | "leave.requested"
   /** V17 Phase B: the requester's leave request was approved or rejected. */
   | "leave.decided"
+  /**
+   * HRMS C10: probation confirm and extend notices (a confidential HR outcome). Never copied to the
+   * audit BCC: every `hr.*` category is exempt (`skipsAuditBcc`). It shares the leave-decided email
+   * toggle and role-mute row (`SETTINGS_FIELD`), so no new preference key exists.
+   */
+  | "hr.probation"
+  /**
+   * HRMS C10: "X's probation ends on D", to the manager or else the hr:manage holders (an action
+   * request, so it shares the leave-requested toggle and role-mute row). Exempt from the audit BCC
+   * like every `hr.*` category.
+   */
+  | "hr.probation_reminder"
+  /**
+   * HRMS 1b: an HR change is waiting on this checker. An action request, so it shares the
+   * leave-requested toggle and role-mute row. Exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.change_requested"
+  /** HRMS 1b: the maker's change was approved, rejected or expired. Shares the leave-decided toggle. */
+  | "hr.change_decided"
+  /**
+   * HRMS 1b (D8): the subject's notice that their own HR record was asked to change / was changed.
+   * No toggle and no role mute (the S1 fraud guard must not be silenceable): an in-app row, and its
+   * email is fixed copy sent by hr-change/notices.ts straight through `sendMail({ skipBcc: true })`
+   * (never BCC'd, not an editable template), never through `dispatchNotification`.
+   */
+  | "hr.change_notice"
+  /**
+   * HRMS 3a (D16): one of the person's own HR documents was verified or not accepted. Fixed copy:
+   * never the document type, the reason or a file name. Shares the leave-decided toggle like
+   * `hr.change_decided`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.document_decided"
+  /**
+   * HRMS 3b (D9, D10): some HR documents expire soon, from the daily expiry sweep: one notice per
+   * person ("Some of your HR documents expire soon") and one digest per hr:manage holder ("Some HR
+   * documents expire soon"). Fixed copy: never a type, a date or a count. It asks someone to act, so
+   * it shares the leave-requested toggle like `hr.probation_reminder`; exempt from the audit BCC like
+   * every `hr.*` category.
+   */
+  | "hr.document_expiring"
+  /**
+   * HRMS 3b (D16): a new policy or privacy notice version asks the people it applies to to accept it.
+   * In-app ONLY (see the `null` in SETTINGS_FIELD): a company-wide email per version is mass mail,
+   * and the app-wide banner carries the request anyway. Fixed copy that names no policy.
+   */
+  | "hr.policy_published"
+  /**
+   * HRMS 4a (D10): someone has new checklist tasks (a checklist started, HR gave them a task, or their
+   * report's manager tasks followed them). In-app ONLY (see the `null` in SETTINGS_FIELD), like
+   * `hr.policy_published`: the overdue digest is the only checklist mail. Fixed copy that names no
+   * person, no task and no count.
+   */
+  | "hr.checklist_assigned"
+  /**
+   * HRMS 4a (D10): the daily overdue digest, one notice per assignee ("You have overdue checklist
+   * tasks") and one per HR digest recipient for tasks nobody owns. Fixed copy: never a person, a task
+   * or a count. It asks someone to act, so it shares the leave-requested toggle like
+   * `hr.document_expiring`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.checklist_overdue"
+  /**
+   * HRMS 6 (D16): an exit's outcome (accepted, withdrawn, rescinded, the last day changed, access ended), to the
+   * person, their manager and the HR set. The email is fixed copy with no name, type, date or reason ("There's an
+   * update about your employment."); the in-app row carries the name and the days, never a reason. Shares the
+   * leave-decided toggle like `hr.probation`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.exit"
+  /**
+   * HRMS 6 (D16): an exit asks someone to act: a resignation for the manager (or the HR set) to accept, or a
+   * deactivation that was blocked. Same fixed-copy rule as `hr.exit`. Shares the leave-requested toggle like
+   * `hr.probation_reminder`; exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.exit_action"
+  /**
+   * HRMS 6 (D10, D16): the weekly retention digest to the hr:config holders ("Some HR records are due for review").
+   * Fixed copy with one count (plan 6 D10: "<n> HR records are past their retention date."): never a name, a date or
+   * a reason. It asks someone to act, so it shares the leave-requested toggle;
+   * exempt from the audit BCC like every `hr.*` category.
+   */
+  | "hr.retention_due"
+  /**
+   * HRMS 7 (D17): a payroll outcome (a month locked, a lock request sent back, a month re-opened), to the requester and
+   * the hr:payroll holders but the actor. The email is fixed copy with no figures, no names of the people in the month
+   * and no reasons ("Payroll for November 2026 was locked. Open TimeSphere to see it."); the in-app row may name the
+   * actor and the month. Shares the leave-decided toggle like `hr.probation`; exempt from the audit BCC like every
+   * `hr.*` category.
+   */
+  | "hr.payroll"
+  /**
+   * HRMS 7 (D17): payroll asks someone to act: a month waits for lock approval or a re-open waits (to the eligible
+   * checkers), or last month is ready (to the hr:payroll holders, with the module on). Same fixed-copy rule as
+   * `hr.payroll`. Shares the leave-requested toggle like `hr.probation_reminder`; exempt from the audit BCC like every
+   * `hr.*` category.
+   */
+  | "hr.payroll_action"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -235,6 +330,30 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "reminder.punch_in": "emailPunchInReminder",
   "leave.requested": "emailLeaveRequested",
   "leave.decided": "emailLeaveDecided",
+  // Same toggle and role-mute row as before the category moved off `leave.decided`.
+  "hr.probation": "emailLeaveDecided",
+  // The reminder asks someone to act, like a leave request does, and used to be sent as one.
+  "hr.probation_reminder": "emailLeaveRequested",
+  "hr.change_requested": "emailLeaveRequested",
+  "hr.change_decided": "emailLeaveDecided",
+  // In-app only here: the subject's email is transactional (D8), outside the toggles and mutes.
+  "hr.change_notice": null,
+  "hr.document_decided": "emailLeaveDecided",
+  // A request to act (renew a document), like hr.probation_reminder.
+  "hr.document_expiring": "emailLeaveRequested",
+  // In-app only (plan 3b D16): no email leg, so no toggle.
+  "hr.policy_published": null,
+  // In-app only (plan 4a D10): the overdue digest is the one checklist mail.
+  "hr.checklist_assigned": null,
+  // A request to act (overdue tasks), like hr.document_expiring.
+  "hr.checklist_overdue": "emailLeaveRequested",
+  // Plan 6 D16: outcomes like hr.probation; requests to act (and the retention digest) like hr.probation_reminder.
+  "hr.exit": "emailLeaveDecided",
+  "hr.exit_action": "emailLeaveRequested",
+  "hr.retention_due": "emailLeaveRequested",
+  // Plan 7 D17: outcomes like hr.probation; requests to act like hr.probation_reminder.
+  "hr.payroll": "emailLeaveDecided",
+  "hr.payroll_action": "emailLeaveRequested",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",
@@ -308,6 +427,9 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
  * inbox flooding the role matrix was built to stop, and it would put an employee's attendance in
  * the inbox of people who are not their manager. A super admin still gets the email when they are
  * the person it is about, or the manager the digest is for, through the ordinary To line.
+ *
+ * Every `hr.*` category is exempt structurally (`skipsAuditBcc` checks the prefix): HR-confidential
+ * mail is never copied to the audit BCC (HRMS anti-goal), and a new hr.* category needs no list edit.
  */
 const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCategory>([
   "reminder.punch_out",
@@ -340,7 +462,7 @@ const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCate
 
 /** True when a category's email goes to its recipient only, never to the audit BCC. */
 export function skipsAuditBcc(category: NotificationCategory): boolean {
-  return NO_AUDIT_BCC.has(category);
+  return NO_AUDIT_BCC.has(category) || category.startsWith("hr.");
 }
 
 const GLOBAL_ID = "global";

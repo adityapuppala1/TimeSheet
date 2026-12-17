@@ -15,6 +15,7 @@
  */
 import { prisma } from "../config/prisma.js";
 import { platformUtcOffset } from "../utils/date-window.js";
+import { platformDayStart, shiftDayKey } from "../utils/platform-time.js";
 import { TEMPLATE_KEYS } from "./template-store.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -148,14 +149,9 @@ export async function getEmailAnalytics(): Promise<EmailAnalytics> {
   // daily, weekly AND monthly series are all folded out of, instead of three scans.
   const seriesSince = new Date(todayStart.getFullYear(), todayStart.getMonth() - 11, 1);
 
-  const [allTime, todayGroups, yesterdayGroups, daily] = await Promise.all([
+  const [allTime, [todayGroups, yesterdayGroups], daily] = await Promise.all([
     prisma.emailLog.groupBy({ by: ["template", "status"], _count: { _all: true } }),
-    prisma.emailLog.groupBy({ by: ["template", "status"], where: { createdAt: { gte: todayStart } }, _count: { _all: true } }),
-    prisma.emailLog.groupBy({
-      by: ["template", "status"],
-      where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
-      _count: { _all: true }
-    }),
+    dayGroups(todayStart, yesterdayStart),
     // Prisma's groupBy cannot bucket a DateTime. `createdAt` is a zone-less DATETIME that Prisma
     // writes in UTC, so the session time_zone does NOT apply to it and DATE(createdAt) was UTC's
     // day: mail sent before 05:30 IST landed on the previous day's bar while the "today" card
@@ -168,45 +164,126 @@ export async function getEmailAnalytics(): Promise<EmailAnalytics> {
     `
   ]);
 
+  const { totals, perTemplate, unmapped } = reconcilePerTemplate(toLogGroups(allTime), todayGroups, yesterdayGroups);
+
+  return {
+    generatedAt: new Date().toISOString(),
+    totals,
+    ...buildSeries(daily, todayStart),
+    perTemplate,
+    unmapped
+  };
+}
+
+/** One `(template, status)` aggregate — what every per-template read model below is folded from. */
+export interface LogGroup {
+  template: string;
+  status: string;
+  n: number;
+}
+
+function toLogGroups(groups: Array<{ template: string; status: string; _count: { _all: number } }>): LogGroup[] {
+  return groups.map((g) => ({ template: g.template, status: g.status, n: g._count._all }));
+}
+
+/** Today's and yesterday's `(template, status)` groups. Both feed the trend column of every
+ *  per-template view, whatever window the main counts cover. */
+async function dayGroups(todayStart: Date, yesterdayStart: Date): Promise<[LogGroup[], LogGroup[]]> {
+  const [today, yesterday] = await Promise.all([
+    prisma.emailLog.groupBy({ by: ["template", "status"], where: { createdAt: { gte: todayStart } }, _count: { _all: true } }),
+    prisma.emailLog.groupBy({
+      by: ["template", "status"],
+      where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
+      _count: { _all: true }
+    })
+  ]);
+  return [toLogGroups(today), toLogGroups(yesterday)];
+}
+
+export interface PerTemplateReconciliation {
+  totals: EmailAnalytics["totals"];
+  perTemplate: TemplateVolumeRow[];
+  unmapped: UnmappedVolumeRow[];
+}
+
+type CardMaps = { byCard: Map<string, Counts>; sourcesByCard: Map<string, Set<string>>; sharedWithByCard: Map<string, Set<string>> };
+
+function addCellToCard(cell: TemplateCell, card: string, cards: readonly string[], isTest: boolean, maps: CardMaps): void {
+  const bucket = maps.byCard.get(card)!;
+  addStatus(bucket, cell.status, cell.n);
+  if (isTest) bucket.test += cell.n;
+  bucket.today += cell.today;
+  bucket.yesterday += cell.yesterday;
+  if (cell.n === 0) return; // trend-only cell: not a source of this window's numbers
+  maps.sourcesByCard.get(card)!.add(cell.template);
+  for (const sibling of cards) if (sibling !== card) maps.sharedWithByCard.get(card)!.add(sibling);
+}
+
+function unmappedRows(byUnmapped: Map<string, Counts>): UnmappedVolumeRow[] {
+  return Array.from(byUnmapped.entries())
+    .map(([template, c]) => ({ template, total: c.total, sent: c.sent, failed: c.failed, queued: c.queued, today: c.today, yesterday: c.yesterday }))
+    .sort((a, b) => b.total - a.total);
+}
+
+type TemplateCell = { template: string; status: string; n: number; today: number; yesterday: number };
+
+/** A value whose only traffic is outside the window is not part of this view's unmapped list. */
+function addUnmappedCell(byUnmapped: Map<string, Counts>, cell: TemplateCell): void {
+  if (cell.n === 0) return;
+  const bucket = byUnmapped.get(cell.template) ?? emptyCounts();
+  addStatus(bucket, cell.status, cell.n);
+  bucket.today += cell.today;
+  bucket.yesterday += cell.yesterday;
+  byUnmapped.set(cell.template, bucket);
+}
+
+/**
+ * Fold raw `(template, status)` groups into one row per template card plus the unmapped list.
+ *
+ * `windowGroups` are the main counts (all time, or a chosen date range); `todayGroups` and
+ * `yesterdayGroups` only feed the trend columns. The three are merged on `(template, status)`
+ * first, so a template whose only traffic is today still gets its trend even when the chosen range
+ * ends before today.
+ */
+export function reconcilePerTemplate(
+  windowGroups: LogGroup[],
+  todayGroups: LogGroup[],
+  yesterdayGroups: LogGroup[]
+): PerTemplateReconciliation {
+  const cells = new Map<string, { template: string; status: string; n: number; today: number; yesterday: number }>();
+  const cellFor = (group: LogGroup) => {
+    const id = `${group.template}|${group.status}`;
+    let cell = cells.get(id);
+    if (!cell) {
+      cell = { template: group.template, status: group.status, n: 0, today: 0, yesterday: 0 };
+      cells.set(id, cell);
+    }
+    return cell;
+  };
+  for (const group of windowGroups) cellFor(group).n += group.n;
+  for (const group of todayGroups) cellFor(group).today += group.n;
+  for (const group of yesterdayGroups) cellFor(group).yesterday += group.n;
+
   const byCard = new Map<string, Counts>(TEMPLATE_KEYS.map((key) => [key, emptyCounts()]));
   const byUnmapped = new Map<string, Counts>();
   const totals = { total: 0, sent: 0, failed: 0, queued: 0, test: 0, unmapped: 0 };
   const sourcesByCard = new Map<string, Set<string>>(TEMPLATE_KEYS.map((key) => [key, new Set<string>()]));
   const sharedWithByCard = new Map<string, Set<string>>(TEMPLATE_KEYS.map((key) => [key, new Set<string>()]));
 
-  const windowCounts = new Map<string, Map<string, number>>([
-    ["today", new Map(todayGroups.map((g) => [`${g.template}|${g.status}`, g._count._all]))],
-    ["yesterday", new Map(yesterdayGroups.map((g) => [`${g.template}|${g.status}`, g._count._all]))]
-  ]);
+  for (const cell of cells.values()) {
+    const { n } = cell;
+    const { cards, isTest } = resolveLogTemplate(cell.template);
 
-  for (const group of allTime) {
-    const n = group._count._all;
-    const { cards, isTest } = resolveLogTemplate(group.template);
-    const todayN = windowCounts.get("today")!.get(`${group.template}|${group.status}`) ?? 0;
-    const yesterdayN = windowCounts.get("yesterday")!.get(`${group.template}|${group.status}`) ?? 0;
-
-    addStatus(totals, group.status, n);
+    addStatus(totals, cell.status, n);
     if (isTest) totals.test += n;
 
     if (cards.length === 0) {
       totals.unmapped += n;
-      const bucket = byUnmapped.get(group.template) ?? emptyCounts();
-      addStatus(bucket, group.status, n);
-      bucket.today += todayN;
-      bucket.yesterday += yesterdayN;
-      byUnmapped.set(group.template, bucket);
+      addUnmappedCell(byUnmapped, cell);
       continue;
     }
 
-    for (const card of cards) {
-      const bucket = byCard.get(card)!;
-      addStatus(bucket, group.status, n);
-      if (isTest) bucket.test += n;
-      bucket.today += todayN;
-      bucket.yesterday += yesterdayN;
-      sourcesByCard.get(card)!.add(group.template);
-      for (const sibling of cards) if (sibling !== card) sharedWithByCard.get(card)!.add(sibling);
-    }
+    for (const card of cards) addCellToCard(cell, card, cards, isTest, { byCard, sourcesByCard, sharedWithByCard });
   }
 
   // Card order follows TEMPLATE_KEYS so the analytics table reads in the same order as the grid.
@@ -218,25 +295,162 @@ export async function getEmailAnalytics(): Promise<EmailAnalytics> {
     ...byCard.get(key)!
   }));
 
-  const unmapped: UnmappedVolumeRow[] = Array.from(byUnmapped.entries())
-    .map(([template, counts]) => ({
-      template,
-      total: counts.total,
-      sent: counts.sent,
-      failed: counts.failed,
-      queued: counts.queued,
-      today: counts.today,
-      yesterday: counts.yesterday
-    }))
-    .sort((a, b) => b.total - a.total);
+  return { totals, perTemplate, unmapped: unmappedRows(byUnmapped) };
+}
+
+/* ============================== Per-template, by date range ============================== */
+
+export interface EmailTemplateBreakdown extends PerTemplateReconciliation {
+  /** Echo of the resolved range: `YYYY-MM-DD` keys on the platform calendar, null = unbounded. */
+  from: string | null;
+  to: string | null;
+}
+
+/**
+ * The per-template table over a chosen platform-calendar range (both ends inclusive, either may be
+ * omitted). Same reconciliation as the all-time view, so a range that covers everything returns the
+ * same rows `getEmailAnalytics` does. Today/yesterday stay today/yesterday whatever the range: they
+ * are the trend column, not part of the window.
+ */
+export async function getEmailTemplateBreakdown(fromKey?: string, toKey?: string): Promise<EmailTemplateBreakdown> {
+  const todayStart = startOfLocalDay();
+  const yesterdayStart = new Date(todayStart.getTime() - DAY_MS);
+  const createdAt: { gte?: Date; lt?: Date } = {};
+  // A timestamp column needs the INSTANT each platform day began (utils/platform-time.ts), not UTC
+  // midnight, or the first hours of the range would be dropped and borrowed from the day after.
+  if (fromKey) createdAt.gte = platformDayStart(fromKey);
+  if (toKey) createdAt.lt = platformDayStart(shiftDayKey(toKey, 1));
+
+  const [windowed, [todayGroups, yesterdayGroups]] = await Promise.all([
+    prisma.emailLog.groupBy({
+      by: ["template", "status"],
+      where: fromKey || toKey ? { createdAt } : undefined,
+      _count: { _all: true }
+    }),
+    dayGroups(todayStart, yesterdayStart)
+  ]);
 
   return {
-    generatedAt: new Date().toISOString(),
-    totals,
-    ...buildSeries(daily, todayStart),
-    perTemplate,
-    unmapped
+    from: fromKey ?? null,
+    to: toKey ?? null,
+    ...reconcilePerTemplate(toLogGroups(windowed), todayGroups, yesterdayGroups)
   };
+}
+
+/* ============================== One day, hour by hour ============================== */
+
+export interface HourBucket {
+  /** 0–23 on the platform's clock. */
+  hour: number;
+  sent: number;
+  failed: number;
+  queued: number;
+  total: number;
+}
+
+export interface HourlyTemplateRow {
+  /** The template-card key, or the raw `EmailLog.template` value when `mapped` is false. */
+  key: string;
+  mapped: boolean;
+  /** Same meaning as on `TemplateVolumeRow`: a combined total for two cards — don't sum them. */
+  shared: boolean;
+  sharedWith: string[];
+  total: number;
+  sent: number;
+  failed: number;
+  queued: number;
+  test: number;
+  /** 24 entries: sends in each hour (all outcomes). */
+  hours: number[];
+  /** 24 entries: failures in each hour. */
+  failedHours: number[];
+}
+
+export interface EmailHourlyBreakdown {
+  /** The platform-calendar day this covers, `YYYY-MM-DD`. */
+  date: string;
+  totals: Omit<HourBucket, "hour">;
+  /** Always 24 buckets, zero-filled. */
+  hours: HourBucket[];
+  /** Busiest first. Shared rows are attributed to both cards, exactly as in the per-template table. */
+  templates: HourlyTemplateRow[];
+}
+
+type HourlyRowAccumulator = HourlyTemplateRow & { siblings: Set<string> };
+
+function emptyHourlyRow(key: string, mapped: boolean): HourlyRowAccumulator {
+  return {
+    key,
+    mapped,
+    shared: false,
+    sharedWith: [],
+    siblings: new Set<string>(),
+    total: 0,
+    sent: 0,
+    failed: 0,
+    queued: 0,
+    test: 0,
+    hours: new Array<number>(24).fill(0),
+    failedHours: new Array<number>(24).fill(0)
+  };
+}
+
+function addToHourlyRow(
+  entry: HourlyRowAccumulator,
+  cell: { hour: number; status: string; n: number; isTest: boolean; siblings: string[] }
+): void {
+  addStatus(entry, cell.status, cell.n);
+  if (cell.isTest) entry.test += cell.n;
+  entry.hours[cell.hour] += cell.n;
+  if (cell.status === "FAILED") entry.failedHours[cell.hour] += cell.n;
+  for (const sibling of cell.siblings) if (sibling !== entry.key) entry.siblings.add(sibling);
+}
+
+/** Fold `(hour, template, status)` groups into the hourly read model. Pure — pinned by a unit test. */
+export function buildHourlyBreakdown(date: string, rows: Array<{ hour: number; template: string; status: string; n: number }>): EmailHourlyBreakdown {
+  const hours: HourBucket[] = Array.from({ length: 24 }, (_, hour) => ({ hour, sent: 0, failed: 0, queued: 0, total: 0 }));
+  const totals = { sent: 0, failed: 0, queued: 0, total: 0 };
+  const byKey = new Map<string, HourlyRowAccumulator>();
+
+  for (const row of rows) {
+    const hour = Math.min(23, Math.max(0, Math.trunc(row.hour)));
+    addStatus(hours[hour], row.status, row.n);
+    addStatus(totals, row.status, row.n);
+
+    const { cards, isTest } = resolveLogTemplate(row.template);
+    const targets = cards.length > 0 ? cards : [row.template];
+    for (const key of targets) {
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = emptyHourlyRow(key, cards.length > 0);
+        byKey.set(key, entry);
+      }
+      addToHourlyRow(entry, { hour, status: row.status, n: row.n, isTest, siblings: cards });
+    }
+  }
+
+  const templates = Array.from(byKey.values())
+    .map(({ siblings, ...entry }) => ({ ...entry, shared: siblings.size > 0, sharedWith: Array.from(siblings).sort() }))
+    .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
+
+  return { date, totals, hours, templates };
+}
+
+/** Every send on one platform-calendar day, by hour and template — the drill-in behind a daily bar. */
+export async function getEmailHourlyBreakdown(dayKey: string): Promise<EmailHourlyBreakdown> {
+  const start = platformDayStart(dayKey);
+  const end = platformDayStart(shiftDayKey(dayKey, 1));
+  // Same platform-offset conversion as the daily series, so the hours add up to the bar clicked.
+  const rows = await prisma.$queryRaw<Array<{ hour: number | bigint; template: string; status: string; n: bigint | number }>>`
+    SELECT HOUR(CONVERT_TZ(createdAt, '+00:00', ${platformUtcOffset()})) AS hour, template, status, COUNT(*) AS n
+    FROM EmailLog
+    WHERE createdAt >= ${start} AND createdAt < ${end}
+    GROUP BY hour, template, status
+  `;
+  return buildHourlyBreakdown(
+    dayKey,
+    rows.map((row) => ({ hour: Number(row.hour), template: row.template, status: row.status, n: Number(row.n) }))
+  );
 }
 
 function emptyBucket(bucket: string): VolumeBucket {

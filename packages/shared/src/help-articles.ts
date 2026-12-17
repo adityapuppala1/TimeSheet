@@ -49,6 +49,7 @@ export const HELP_CATEGORIES = [
   "Change management",
   "Dashboards & reports",
   "People & roles",
+  "People (HR)",
   "AI",
   "Workspace settings",
   "Platform & operations"
@@ -560,6 +561,22 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["employment type", "contractor leave", "intern leave", "part time", "location", "site holidays", "leave policy", "scope", "eligibility"]
   },
   {
+    id: "leave-gender-eligibility",
+    category: "Timesheets",
+    title: "Give maternity leave to women and paternity leave to men",
+    roles: ["SUPER_ADMIN", "ADMIN"],
+    where: "People → Edit (Gender); Workspace Settings → Attendance & Leave → Leave types",
+    when: "When a leave type applies to one gender only, such as maternity or paternity leave.",
+    steps: [
+      "On People, edit each person and set their Gender. You can also fill the Gender column in the user import (FEMALE, MALE or OTHER; F and M work too).",
+      "Under Leave types, edit Maternity leave and choose Women only under Who can take it. Edit Paternity leave and choose Men only. Tick Granted per event on both so they never show as lapsing in the leave liability.",
+      "Each person now sees, applies for and accrues only the types for their gender. Everyone else is refused with \"That leave type does not apply to you.\""
+    ],
+    notes:
+      "Someone whose gender is not recorded cannot take a gender-restricted type, so record gender before you restrict a type. Gender is visible only to people who can manage users; it is never shown on team views. Leave already taken stays in the history.",
+    keywords: ["maternity", "paternity", "gender", "female", "male", "women", "men", "parental leave", "eligibility", "who can take leave"]
+  },
+  {
     id: "leave-sandwich-rule",
     category: "Timesheets",
     title: "Count weekends and holidays inside a leave (sandwich rule)",
@@ -845,7 +862,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "People get an email at each reminder when days would lapse; managers get one digest for their team and admins one summary of totals."
     ],
     notes:
-      "Read-only: nothing here changes a balance. Leave accrual now counts from a person's join date (or account creation date when there is none), for leave years with nothing posted yet; existing balances are not changed. Off by default.",
+      "Types marked Granted per event (maternity, paternity, bereavement) are left out: they are not a yearly allowance, so they never lapse, count as liability or trigger a reminder. Read-only: nothing here changes a balance. Leave accrual now counts from a person's join date (or account creation date when there is none), for leave years with nothing posted yet; existing balances are not changed. Off by default.",
     keywords: ["liability", "lapse", "carry forward", "forecast", "year end", "unused leave", "expire", "accrual", "join date"]
   },
   {
@@ -863,6 +880,48 @@ export const HELP_ARTICLES: HelpArticle[] = [
     notes:
       "The email toggles are on by default, but each only sends once its own feature is switched on, which stay off. The weekly unexplained-days digest was already on and now also goes to managers by email on Monday. These emails do not copy the super admin.",
     keywords: ["email", "alert", "notification", "anomaly", "digest", "attendance email", "weekly digest", "toggle"]
+  },
+  {
+    id: "email-templates",
+    category: "Workspace settings",
+    title: "Email templates: find, edit and test an email",
+    roles: SA,
+    where: "Configuration → Email templates → Templates",
+    when: "When you want to change the wording of an email the workspace sends, or check what a template says before it goes out.",
+    steps: [
+      "Templates are grouped by area: Account & access, Billing, Timesheets & approvals, Attendance, Leave & HR, Tickets, Face verification, Digests & reports, and Workflows & changes. Click a group's heading to fold it away.",
+      "Type in the search box to find a template by its name, description, variable or area. The list narrows as you type and the matching words are highlighted. Press / to jump to the search box and Esc to clear it.",
+      "Click an area chip to show only that area. The number on each chip is how many templates it holds.",
+      "Use the status filter to show only Customized, Using defaults, Disabled, Has sends, Never sent or Has failures templates. Use the sort menu to list by name, most sends or most failures instead of by area.",
+      "Each card shows whether the template is customized, how many emails it has sent, how many failed, and the change since yesterday.",
+      "Click a card to open the editor. Change the subject and body, check the preview, then save. Revert to defaults goes back to the shipped version.",
+      "Once the template is saved, Send test mails it to your own address, or to the address you type above the button."
+    ],
+    notes:
+      "Variables in {{double_braces}} are filled in when the email is sent, and test sends use sample values. Test sends go only to the address you give, are counted as tests and never as real deliveries. Send all templates as test (top right) mails every template to the one address you enter.",
+    screenshot: "email-templates.png",
+    keywords: ["email templates", "email", "template", "search", "filter", "category", "area", "customize", "edit email", "test email", "revert"]
+  },
+  {
+    id: "email-analytics",
+    category: "Workspace settings",
+    title: "Email analytics: volume, failures and a day hour by hour",
+    roles: SA,
+    where: "Configuration → Email templates → Analytics",
+    when: "When you want to know how many emails went out, which ones failed, or what was sent on a particular day.",
+    steps: [
+      "The cards at the top show emails logged, delivered, failed and sent today.",
+      "Send volume & outcome charts every send by month, week or day. On Daily, click a day to open it hour by hour.",
+      "In the day view, the chart shows sends per hour and the table lists each template with its sends, failures and a 24-hour strip. Click an hour on the chart or the strip to see only that hour. Use the arrows to move to the previous or next day.",
+      "On Monthly or Weekly, click a bar to filter the per-template breakdown to that month or week.",
+      "Delivery outcome shows the share delivered, in flight and failed. Today vs. yesterday compares each outcome, with today so far on the top bar and yesterday on the bottom bar.",
+      "In the per-template breakdown, choose dates in the date picker to count only that period. Use the search, area, status and sort controls to narrow the table, and All time to clear the dates.",
+      "Below that, failure reasons are grouped with the people affected, and delivery is broken down by recipient domain."
+    ],
+    notes:
+      "The Today column in the breakdown is always today, whatever dates you choose. Rows marked shared are one log entry that covers two templates, so don't add those two rows together.",
+    screenshot: "email-analytics-hourly.png",
+    keywords: ["email analytics", "email", "delivery", "failed email", "bounce", "hourly", "per hour", "date range", "breakdown", "volume", "today vs yesterday"]
   },
   {
     id: "approval-cover",
@@ -1834,12 +1893,416 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     notes: "Dismissals are kept alongside the ones that were right, because the value of an advisor is not the sentence it produced today but whether its sentences were right — which is only answerable if the wrong ones are still sitting next to them. A malformed or refusing answer produces no advice rather than an error: \"nothing worth flagging\" is a legitimate result.",
     keywords: ["ai advisor", "advisor", "suggestions", "recommendations", "guardrails", "human in the loop", "ollama", "byok", "platform ai", "dismiss", "findings"]
+  },
+  /* ── People (HR) ─────────────────────────────────────────────────────────────────────────── */
+  // Written for the people who click, not the people who built it. Every article describes clicks and
+  // rules, never data. Ask AI reads these same words; it has no HR data tools (spec 3.12).
+  {
+    id: "hr-my-profile",
+    category: "People (HR)",
+    title: "Keep your HR profile up to date",
+    where: "My HR profile (from your Profile page)",
+    when: "If your workspace uses People (HR), this is your own HR record: contact details, emergency contact, address and the sensitive details HR needs.",
+    steps: [
+      "Open My HR profile. The page has tabs: Personal, Contact, Bank & IDs, Documents and Policies.",
+      "Edit an everyday detail such as an address or an emergency contact, then Save. It changes straight away.",
+      "Sensitive details (bank account, PAN, legal name and similar) always show hidden, with only the last few characters visible. Click Show to see one. Each time you do, the app records that you looked, never the value.",
+      "To change a sensitive detail, use the change request described in \"Change your bank details, PAN or legal name\".",
+      "Use Download my data in the page header to get a copy of your record (see \"Download a copy of your HR data\")."
+    ],
+    notes: "Everyone has an HR record, so My HR profile needs no special permission. If People (HR) is switched off for your workspace you can still read your record and download it; you just cannot change it. Which parts of People (HR) your workspace has depends on its plan: Team plans include profiles, documents, policies and onboarding; Enterprise adds exits and the payroll hand-off.",
+    keywords: ["hr profile", "my profile", "emergency contact", "address", "personal details", "people hr", "hrms", "employee record", "reveal", "masked"]
+  },
+  {
+    id: "hr-sensitive-change",
+    category: "People (HR)",
+    title: "Change your bank details, PAN or legal name",
+    where: "My HR profile → Personal (legal name, date of birth) or Bank & IDs (PAN, Aadhaar, UAN, bank) → the field → Add, or Request change when a value is already saved",
+    when: "A sensitive detail is wrong or has changed and you need it updated.",
+    steps: [
+      "Open My HR profile → Bank & IDs and find the field you want to change.",
+      "Click Request change (or Add, when the field is empty), enter the new value and add a short reason if asked, then send it.",
+      "The request shows as Pending. You cannot approve your own request. A second person with HR approval rights checks it. You get a notice when it is approved or rejected.",
+      "Once it is approved the new value replaces the old one. The request itself shows only hidden values, never the full number.",
+      "To take a request back before it is decided, open it and choose Cancel."
+    ],
+    notes: "Why a second person: bank and ID changes are the usual way payroll fraud starts, so one person never changes them alone. You get a notice that a change was asked for, so you would know if someone else asked on your behalf. A bank change is also refused for 72 hours after your work email changes, with the message that bank changes are paused for a short time; wait it out and ask again. A new request on a field that already has one pending is refused until the first is decided. If no one else in the workspace can check requests, the request cannot be approved: ask your workspace admin to give someone the HR Admin role.",
+    keywords: ["bank change", "bank details", "pan", "legal name", "change request", "maker checker", "second person", "approval", "cooling", "72 hours", "sensitive"]
+  },
+  {
+    id: "hr-my-documents",
+    category: "People (HR)",
+    title: "Upload your HR documents and track their checks",
+    where: "My HR profile → Documents",
+    when: "HR asked for a document (ID proof, certificate, signed form) or you want to see which ones are checked.",
+    steps: [
+      "Open My HR profile → Documents. Your uploaded documents are listed with their status.",
+      "Choose Upload a document, pick the type and the file, and confirm. PDF, PNG, JPEG and WebP files up to 10 MB are accepted.",
+      "The status starts as Pending. Someone in HR, never you and never the person who uploaded it, checks it and marks it Verified or Rejected. You get a notice either way.",
+      "If it is Rejected, upload a corrected file. A decision is final for that file; a new upload starts a new check.",
+      "Use Download to open one of your own files again."
+    ],
+    notes: "Files are stored encrypted and the original file name is never kept, so a name such as an ID number cannot leak. Medical documents are visible to HR only if your workspace allows it, and never to your manager. A type that needs no check shows as On file instead of Verified. Documents are part of the plans that include the documents module; if it is off you can still read and download what you already uploaded.",
+    keywords: ["document", "upload", "verify", "verified", "rejected", "id proof", "certificate", "pending", "file", "expiry"]
+  },
+  {
+    id: "hr-policies-ack",
+    category: "People (HR)",
+    title: "Read and accept company policies and the HR privacy notice",
+    where: "My HR profile → Policies",
+    when: "You were asked to accept a policy, or a new version of one, or the HR privacy notice.",
+    steps: [
+      "Open My HR profile → Policies. The privacy notice is first, then the company policies that apply to you.",
+      "Choose Open the policy and read the file. Accept stays off until you have opened it.",
+      "Tick the box, then choose Accept. The date and time are recorded against that version.",
+      "When HR publishes a new version you are asked again; the earlier acceptance stays on record."
+    ],
+    notes: "Accepting is your own statement that you have read it. The app records that you opened the file and will not let you accept before that, but it cannot prove you read it. If a reload says Open the policy and read it before you accept it, open the file and try again. Which policies appear depends on your employment type and site. Policies you are not in scope for never show.",
+    keywords: ["policy", "accept", "acknowledge", "privacy notice", "terms", "handbook", "new version", "acceptance"]
+  },
+  {
+    id: "hr-my-tasks",
+    category: "People (HR)",
+    title: "Do the onboarding, exit or payroll tasks given to you",
+    where: "My work → Checklist tasks",
+    when: "You were assigned a task on a joining, exit or payroll checklist: for example IT setting up a laptop, or a manager signing off a handover.",
+    steps: [
+      "Open My work. The Checklist tasks card shows only when you have open tasks.",
+      "Open a task to see what to do and by when.",
+      "When it is finished, choose Mark done. Add a short note if the task asks for one.",
+      "A task that needs a document stays blocked until that document is on file and verified. The task tells you why."
+    ],
+    notes: "You see only the tasks assigned to you, with no personal records attached beyond what the task needs. You also get an in-app notice when a task is assigned and a reminder when one is overdue.",
+    keywords: ["task", "checklist", "onboarding task", "exit task", "assigned", "my work", "mark done", "overdue"]
+  },
+  {
+    id: "hr-resign",
+    category: "People (HR)",
+    title: "Resign, and follow your notice period and last day",
+    where: "My HR profile → Resignation card → Resign (the card is called Your exit once an exit exists)",
+    when: "You want to resign, or you want to see the state of your notice period and last working day.",
+    steps: [
+      "Open My HR profile and find the Resignation card and choose Resign. Once an exit exists the card is called Your exit.",
+      "Pick your proposed last working day. It defaults to the day your notice period ends. You may propose an earlier one, and you may add a reason.",
+      "Send it. Your manager accepts first, then HR accepts and confirms the last day.",
+      "The card shows the type, status and dates while it moves along. You can withdraw the resignation yourself while it is still Submitted.",
+      "After the end of your last working day, in your own time zone, your account is switched off and you are signed out. This is checked every hour."
+    ],
+    notes: "A last day earlier than your notice period allows is not refused outright: HR needs a second person to approve a waiver of the notice, so it can take longer to be accepted. You never see HR's notes, the exit interview or whether you would be rehired. If HR started an exit for you, the card shows its type and dates once it is approved. Exits are part of Enterprise plans.",
+    keywords: ["resign", "resignation", "notice period", "last working day", "last day", "exit", "withdraw", "leaving", "quit"]
+  },
+  {
+    id: "hr-download-my-data",
+    category: "People (HR)",
+    title: "Download a copy of your HR data",
+    where: "My HR profile → Download my data",
+    when: "You want a copy of the HR information held about you.",
+    steps: [
+      "Open My HR profile and choose Download my data in the page header.",
+      "Choose Download as JSON (for a program) or Download as PDF (for reading).",
+      "The file downloads to your device. It can take a few seconds."
+    ],
+    notes: "The copy holds your account, HR profile, document list, policy acceptances, your own requests, your exit if there is one, probation status and payroll days. Sensitive values show hidden (last four characters) even here. The files themselves are not inside it: download those from Documents. You can download up to five times an hour. It works even when People (HR) is switched off.",
+    keywords: ["download my data", "export", "my data", "copy of data", "subject access", "privacy", "dpdp", "gdpr", "json", "pdf"]
+  },
+  {
+    id: "hr-my-payroll-days",
+    category: "People (HR)",
+    title: "See the days sent to payroll for you",
+    where: "My HR profile → My payroll days",
+    when: "You want to check the days your workspace sent to payroll for a past month.",
+    steps: [
+      "Open My HR profile and find My payroll days (it shows only when the payroll hand-off is on).",
+      "Each locked month lists calendar, working, paid and loss-of-pay days, leave by type, half days, work-from-home days, late marks and overtime hours.",
+      "If a figure looks wrong, ask your manager or HR to look at your attendance and leave for that month."
+    ],
+    notes: "TimeSphere sends days, not pay: it never calculates salary or shows a payslip. Only months that HR has locked appear, newest first. You never see another person's row, and bank details are never shown here.",
+    keywords: ["payroll days", "payslip", "loss of pay", "lop", "paid days", "attendance days", "salary", "locked month"]
+  },
+  {
+    id: "hr-probation-review",
+    category: "People (HR)",
+    title: "Review someone on probation",
+    roles: ["MANAGER", "TEAM_LEAD", "HR", "HR_ADMIN", "ADMIN", "SUPER_ADMIN"],
+    where: "My team → Probation reviews",
+    when: "Someone on your team is on probation and a review is due.",
+    steps: [
+      "Open My team. The Probation reviews card lists reviews that are open or overdue.",
+      "Open a review and give a rating from 1 to 5.",
+      "Pick a recommendation: Confirm, Extend or End employment. Add what went well. If you recommend Extend or End employment, you must say what needs to improve.",
+      "Submit. HR is told and decides what happens next."
+    ],
+    notes: "A review opens a week before it is due, and the last review falls on the day probation ends. Interim reviews that would land within a week of the end are folded into the final one. A review that is more than 30 days late drops off your card and stops reminding, but can still be written from the person's page. Once submitted a review cannot be edited or deleted. Your recommendation is advice: only HR confirms, extends or ends. You cannot review yourself. If a person has no manager, someone in HR writes it.",
+    keywords: ["probation", "review", "confirm", "extend", "rating", "recommendation", "manager", "my team", "interim review", "final review"]
+  },
+  {
+    id: "hr-team-resignations",
+    category: "People (HR)",
+    title: "Accept a resignation from your team",
+    roles: ["MANAGER", "TEAM_LEAD", "HR", "HR_ADMIN", "ADMIN", "SUPER_ADMIN"],
+    where: "My team → Resignations to accept",
+    when: "Someone who reports to you has resigned and is waiting for your acceptance.",
+    steps: [
+      "Open My team. A Resignations to accept card shows each submitted resignation with the person's name, proposed last day and status.",
+      "Choose Accept to record Accepted by the manager.",
+      "HR then confirms the last working day. You do not set the date."
+    ],
+    notes: "You see the name, type, status and dates, never the reason or any HR notes. If you do not respond, HR can accept without you after they are warned, so a manager who is away never stalls an exit. You cannot accept your own resignation: someone else handles it.",
+    keywords: ["resignation", "accept", "manager", "my team", "notice", "exit", "reports", "direct report"]
+  },
+  {
+    id: "hr-directory",
+    category: "People (HR)",
+    title: "Find a person's HR record and reveal a masked field",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > People directory",
+    when: "You need to look up someone's HR record, or see a sensitive value HR is allowed to see.",
+    steps: [
+      "Open People > People directory. Search by name or employee code, and filter by status, department or other filters on the page.",
+      "Open a person to see their profile, documents, policies, checklists and exit.",
+      "Sensitive fields (bank account, PAN, legal name) are hidden. If you hold the permission to view sensitive data, a Show button appears; click it to see one value for a short time.",
+      "Every Show is recorded: who looked, at whose data and when, never the value."
+    ],
+    notes: "Without the sensitive-view permission, the fields stay hidden and there is no Show button. Your own row opens My HR profile instead: nobody uses the People pages on their own record. Revealing is rate-limited, so a burst of Show clicks is slowed down. When People (HR) is switched off, you can still read the directory; changes are paused.",
+    keywords: ["directory", "people", "find person", "reveal", "show", "masked", "hr record", "search", "employee code", "sensitive view"]
+  },
+  {
+    id: "hr-approvals",
+    category: "People (HR)",
+    title: "Approve or reject HR requests (a second person checks every sensitive change)",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > HR approvals",
+    when: "A request is waiting for your decision, or you want to ask for a change on someone's behalf.",
+    steps: [
+      "Open People > HR approvals. Requests are listed with their kind, the person and how long they have waited.",
+      "Open one. Sensitive values show hidden. If you may reveal them and need to compare, use Show; it is recorded.",
+      "Choose Approve or Reject. A rejection needs a reason that the requester can read.",
+      "To make a request yourself, use the person's page. Probation requests are made from the Probation view."
+    ],
+    notes: "The person who asked can never approve it, and neither can the person it is about. If nobody else can approve, only a super admin may, and only if the workspace allowed that fallback and no other approver exists. Approval is checked again at the moment it is applied: a request that no longer matches the record (for example the person's details changed since) is refused with a message to ask again. Requests about you, such as your own exit or probation, never appear in your inbox. A request expires after 14 days.",
+    keywords: ["approve", "reject", "approvals", "request", "maker checker", "second person", "decision", "pending", "inbox", "expire"]
+  },
+  {
+    id: "hr-documents-verify",
+    category: "People (HR)",
+    title: "Verify HR documents and follow expiry dates",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > HR documents",
+    when: "People have uploaded documents that need checking, or you want to see what is about to expire.",
+    steps: [
+      "Open People > HR documents. The list shows each document's person, type and status.",
+      "Open a Pending document, check it, then choose Verify or Don't accept. A rejection needs a reason; the person is told.",
+      "Use the Waiting to be checked and Expiring tabs; Expiring shows documents whose expiry date is coming up. Reminders go out by email without naming the document type or date.",
+      "To set up what people must upload, see \"Edit checklist templates and document types\"."
+    ],
+    notes: "You cannot check a document you uploaded or one about yourself, and a decision is final: the person uploads a new file instead. You can upload on someone's behalf from their own page, but not on your own record: use My HR profile for that. Medical documents need an extra permission. Files stay encrypted, and the original file name is never kept. The workspace has a storage quota; if an upload is refused for size, free space by purging deleted files or ask your admin.",
+    keywords: ["verify document", "reject document", "expiry", "expiring", "document check", "upload for", "storage", "quota", "medical"]
+  },
+  {
+    id: "hr-onboarding",
+    category: "People (HR)",
+    title: "Add a new joiner and turn them into an employee",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Onboarding",
+    when: "Someone has been offered a job and you want to prepare their joining before they have an account.",
+    steps: [
+      "Open People > Onboarding and choose Add joiner and enter name, personal email, phone and planned join date. Status starts as Offered.",
+      "Choose Mark offer accepted when they accept. This needs a free seat on your plan; if none is free the app tells you.",
+      "Optionally start their joining checklist, and upload their documents from the joiner's page.",
+      "When they join, choose Convert to employee. Enter their work email, employee code and join date, and pick a checklist template if you want one.",
+      "The joiner becomes an employee, receives a one-time password and must choose their own on first sign-in. Their joiner documents and checklist carry over.",
+      "If they do not join, choose Withdraw."
+    ],
+    notes: "A joiner is not yet a user, so their personal contact details are personal data of someone outside the workspace. Only people with HR view access can see them. Converting happens once: a joiner already converted cannot be converted again. Starting this needs HR manage and view permissions. To answer a candidate who asks for their data, choose Download candidate data on the joiner's page (JSON or PDF; needs HR view and manage, and not for someone who has already joined). HR hands the file over: TimeSphere never sends it to the candidate, and each download is recorded in the data access log. If it says We couldn't check your allowance just now, try again in a moment. The onboarding module is part of Team and Enterprise plans.",
+    keywords: ["pre-joiner", "joiner", "offer", "onboarding", "convert", "new hire", "employee code", "join date", "seat", "candidate"]
+  },
+  {
+    id: "hr-checklists",
+    category: "People (HR)",
+    title: "Run joining, exit and payroll checklists",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Checklists",
+    when: "You want to see, start or follow a checklist for a person or a payroll month.",
+    steps: [
+      "Open People > Checklists. Runs are listed with progress and what is overdue.",
+      "To start one for an employee, open the person and choose Start joining checklist, then Start checklist in the dialog and pick the template. Joiners start theirs from their own page. An exit checklist starts by itself when an exit is accepted, or from the exit page with Start a checklist, and a payroll checklist when a month is sent for lock.",
+      "Open a run to see its tasks, each with an owner (HR, IT, Manager, Employee, Finance or Admin), due date and status.",
+      "Mark tasks done on behalf of their owners if needed, or reopen one. When every task is done the run completes by itself.",
+      "A task that needs a document stays blocked until it is verified; the task says so."
+    ],
+    notes: "The task owners are labels, not permissions: a task goes to the people the template names. Overdue tasks appear in a daily digest to HR. If a task is blocked because a document is missing, send the person to My HR profile → Documents. Only one open run per person for each kind is allowed. Notes on tasks are HR data: keep them to what the task needs.",
+    keywords: ["checklist", "onboarding checklist", "exit checklist", "payroll checklist", "task", "run", "template", "overdue", "progress"]
+  },
+  {
+    id: "hr-probation-hr",
+    category: "People (HR)",
+    title: "Confirm, extend or end someone's probation",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "Attendance > Organisation > Probation (also linked from People > People directory)",
+    when: "A probation review has come in, or a probation end date is close.",
+    steps: [
+      "Open Attendance > Organisation > Probation (the Organisation tab shows for HR when probation tracking is on in Workspace Settings > Attendance & Leave) and read the manager's reviews. Reviews are advice; you decide.",
+      "To confirm, choose Confirm probation. The person is told.",
+      "To extend, choose Request extension and pick the new end date (it must be later than the current one and within a year of today). A second person with approval rights has to approve it, like any sensitive request.",
+      "To end employment during probation, choose End employment. It becomes an exit of type Ended during probation, after a second person approves it.",
+      "Once an extension is approved the end date and the final review move with it."
+    ],
+    notes: "You can confirm or request an extension without any review submitted; the app warns you but does not stop you. The exception: once an extension is approved and its new end has not passed, confirming needs the extended final review to be submitted. Otherwise you see \"This probation was extended, so the final review is needed before confirming\", and an HR approver can choose Confirm anyway with a reason (3 to 500 characters), which is recorded. An already confirmed person cannot be extended. A probation request about you never appears in your inbox, and you cannot make or approve one about yourself. Changing the workspace probation months later does not move existing people's end dates: the current end date is kept for everyone still on probation.",
+    keywords: ["probation", "confirm", "extend", "terminate", "end probation", "extension", "hr", "end date", "probation review"]
+  },
+  {
+    id: "hr-exits",
+    category: "People (HR)",
+    title: "Record and accept exits, waive notice, hold the exit interview, hand off full and final",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Exits",
+    when: "Someone is leaving: they resigned, you are ending their contract, or you need to finish the paperwork.",
+    steps: [
+      "Open People > Exits. Open exits are listed with type, status, last day and notice.",
+      "To record a resignation for someone, choose Record an exit, pick Resignation and enter the date their letter was handed in (up to 30 days back). Usually the person submits their own resignation from My HR profile.",
+      "To accept one, open it and choose Accept, with the last working day. If their manager has not accepted yet, the app asks \"Accept without the manager?\" and you confirm.",
+      "If the last day is earlier than the notice period allows, choose Ask for a notice waiver. A second person approves it.",
+      "To change the last day later, choose Change last day on the exit. To end a contract or start a termination, choose Record an exit and pick the kind; both need a second person's approval.",
+      "Choose Record interview for the exit interview (five fixed questions) and whether they are eligible for rehire. Only HR can see these.",
+      "When the last day is near, choose Mark inputs handed off, then Ask for sign-off, for the full and final settlement. A second person signs off.",
+      "Once the last working day is over in the person's own time zone (checked every hour, not at a fixed time), the account is deactivated and their sessions end."
+    ],
+    notes: "You cannot act on your own exit, and your own exit never appears in the list for you. An exit that is no longer open is refused with \"already decided or withdrawn\". After acceptance you can rescind it before the last day: a resignation by any HR manager, an HR-started exit by an approver who did not ask for it. Rescinding clears the last day. Once a person's records are erased under retention, exit changes for them are refused. Exits are part of Enterprise plans.",
+    keywords: ["exit", "resignation", "termination", "notice period", "waiver", "last day", "exit interview", "full and final", "f&f", "rehire", "offboarding", "deactivate"]
+  },
+  {
+    id: "hr-payroll",
+    category: "People (HR)",
+    title: "Send a payroll month for lock, export it to your provider, and re-open it",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Payroll",
+    when: "A month is over and you need to send attendance and leave days to your payroll provider.",
+    steps: [
+      "Open People > Payroll and choose the month. A month that is not over everywhere shows Not over yet and cannot be sent.",
+      "Review the figures. Resolve anything pending, or choose to send anyway with a note (up to 500 characters) for the checker.",
+      "Choose Send for lock approval. The state becomes Waiting for lock approval.",
+      "A second person with approval rights opens the month. They see who joined and who left in the month (their own row is highlighted if they are in it), then approve or send it back with a reason. You can cancel your own request.",
+      "On approval the month becomes Locked, with a version number. The figures are saved and cannot change.",
+      "Choose Export, pick your provider's format, and download the file. Bank and PAN columns appear only if the workspace allows them and you have permission; every such download is recorded and the other approvers are told.",
+      "If a locked month must change, choose Ask to re-open on the locked month. A second person approves it, the month goes back to Open, and the next lock is a new version. Changes after a lock are shown as corrections, and the full and final inputs file covers leavers."
+    ],
+    notes: "TimeSphere sends days, not pay: it never calculates salary or produces a payslip. You can never approve the lock you asked for, even as super admin. If you lock or re-open a month you are in yourself and your own figures changed since the last lock, someone else must approve. If no approver is left, the month shows No one can approve this: turn on Let a super admin approve in HR settings or give the approver role to someone else; with that setting on it shows Only a super admin can approve this (fallback). If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
+    keywords: ["payroll", "lock month", "re-open", "export", "provider", "payslip", "loss of pay", "f&f", "leavers", "bank", "pan", "hand-off", "two person"]
+  },
+  {
+    id: "hr-policy-library",
+    category: "People (HR)",
+    title: "Publish a policy and see who still has to accept it",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Policy library",
+    when: "You want to publish or update a company policy or the HR privacy notice and follow who has accepted.",
+    steps: [
+      "Open People > Policy library. HR admins can create a policy: give it a title, description and who it applies to (employment types and sites; empty means everyone).",
+      "Publish a version by uploading the file (PDF, PNG, JPEG or WebP, up to 10 MB). Everyone in scope is asked to accept it.",
+      "For the privacy notice, edit the text and publish. Each new version asks everyone again.",
+      "Open a policy to see who has accepted and who is still pending, by name.",
+      "To stop asking, archive the policy. Past versions and acceptances stay on record."
+    ],
+    notes: "Changing a title, description or scope does not make a new version; only publishing a file does. Counts follow today's people: a joiner, a site move or a leaver shows on the next read. Publishing needs the HR configure permission, and viewing the acceptances needs HR view; HR people without configure can read but not publish. Acceptance records hold the date and the IP address kept as evidence. The screen does not show the IP address, but the matching Audit log row does, to people with HR view. The policy library is part of the documents module.",
+    keywords: ["policy", "publish", "acceptance", "privacy notice", "version", "scope", "archive", "pending", "acknowledge", "library"]
+  },
+  {
+    id: "hr-settings",
+    category: "People (HR)",
+    title: "Switch on People (HR) and set notice, probation, retention and payroll rules",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > HR settings",
+    when: "You are setting up People (HR) for the first time or changing a workspace rule.",
+    steps: [
+      "Open People > HR settings (a super admin can also reach it from Workspace Settings > People (HR)).",
+      "Switch on the modules your plan includes: core, documents, onboarding, offboarding and payroll. A module your plan does not include shows as not included.",
+      "Set the notice period by employment type, and probation: whether it is on, the number of months and the review checkpoints in days.",
+      "Set how many years HR records are kept after someone leaves, and whether payroll exports may include bank and PAN.",
+      "Choose whether a super admin may stand in as the second person when no one else can approve.",
+      "Save. Changes apply to future requests, not to ones already pending."
+    ],
+    notes: "Plans: Team includes core, documents and onboarding; Enterprise adds probation reviews (they need the HR policies plan feature), offboarding and payroll. Switching a module off pauses changes; reads and Download my data keep working. The default retention period is a placeholder: confirm it with your counsel before relying on it. An exit's notice end is stored when it is submitted, so a later change does not move a pending exit. In the same way, changing the number of probation months only applies to people who start probation afterwards: everyone already on probation keeps the end date they had.",
+    keywords: ["settings", "switch on", "enable", "modules", "notice period", "probation months", "retention", "payroll format", "bank in export", "hrms setup"]
+  },
+  {
+    id: "hr-templates",
+    category: "People (HR)",
+    title: "Edit checklist templates and document types",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > HR templates; People > Document types",
+    when: "You want to change what a joining or exit checklist contains, or what documents people must upload.",
+    steps: [
+      "Open People > HR templates. Templates are listed by checklist kind.",
+      "Choose a template and edit its tasks: title, owner (HR, IT, Manager, Employee, Finance or Admin), due offset and, if needed, a document type that must be verified first.",
+      "Save. A new version is created; checklists already running keep the version they started with. Templates are never deleted.",
+      "For document types, open People > Document types. Add a type, say whether it needs verification, whether it expires and how long it is kept after someone leaves."
+    ],
+    notes: "A task cannot require a medical document. Templates and document types are audited but need no second person. Document types and their tasks follow the documents and onboarding modules.",
+    keywords: ["template", "checklist template", "document type", "task owner", "version", "retention years", "requires verification", "edit"]
+  },
+  {
+    id: "hr-retention",
+    category: "People (HR)",
+    title: "Review records past retention: hold or erase them",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Retention",
+    when: "Records of former employees have passed the keep-until date and need a decision.",
+    steps: [
+      "Open People > Retention. The queue lists former employees whose records are due, with what is due.",
+      "Open a case. Check what would be erased: only the due categories, never anything still within retention.",
+      "Choose Hold to keep it for now with a reason, or open the preview and Erase.",
+      "An erase needs a second person with approval rights. After approval it runs and is final.",
+      "Below the queue, Needs an exit date lists former employees with no last working day. Choose Set exit date, pick the day (not in the future, not before they joined) and save; the change is recorded and they then follow the normal clock."
+    ],
+    notes: "Erasing replaces personal details with anonymised placeholders and removes files; it cannot be undone. The clock starts at the person's exit day. People with no exit date are listed under Needs an exit date (up to 500 are shown) and are not reviewed until HR sets one. Other records follow the record retention period in HR settings; documents follow their own type's period. Confirm periods with your counsel. You never see a case about yourself.",
+    keywords: ["retention", "erase", "delete", "anonymise", "hold", "former employee", "dpdp", "gdpr", "right to erasure", "records"]
+  },
+  {
+    id: "hr-access-log",
+    category: "People (HR)",
+    title: "See who opened people's personal data",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Data access log",
+    when: "You need to know who revealed, opened or downloaded someone's personal data, and when.",
+    steps: [
+      "Open People > Data access log. It lists the last 30 days, newest first.",
+      "Use Dates, Who, Whose data and Kind to narrow it. Kind can be All kinds, Revealed fields, Opened records, Opened documents, Downloads and exports, Payroll files or This log. On a phone, these are under the Filters button.",
+      "People looking at their own data are hidden by default; turn on Include people's own data to see them.",
+      "Choose Load more for older rows.",
+      "Choose Download CSV to save what the filters match (up to 10,000 rows, and ten downloads an hour; narrow the filters if it is more)."
+    ],
+    notes: "The log shows what was accessed, never the value. Each row shows the time, who, what, whose data, a detail such as a field name or document type, the device (for example Chrome on Windows) and the IP address, each shown as Not recorded when unknown. Opening a person's HR profile, a candidate or an exit record is logged as Opened a person's HR profile, Opened a candidate's details or Opened an exit record, once an hour for each person you open; the People list itself is not logged. Rows about your own personal data are hidden from you; other HR admins, if there are any, can see them. Payroll files that include bank and PAN carry a Bank and PAN mark. Only HR admins can read it, and every visit and download of the log is itself recorded in the log. Ask AI can never read it. Rows are deleted after the number of years set in HR settings under Keep data access log rows for this many years (default 7, from 1 to 50); other audit records are not affected. If a download or reveal says We couldn't check your allowance just now, wait a moment and try again.",
+    keywords: ["access log", "audit", "who opened", "reveal", "export log", "pii", "personal data", "data access", "report", "csv"]
+  },
+  {
+    id: "hr-roles-setup",
+    category: "People (HR)",
+    title: "Give someone the HR or HR Admin role, and what each can do",
+    roles: ["SUPER_ADMIN"],
+    where: "Users → edit a user → Role",
+    when: "You are choosing who runs People (HR) in your workspace.",
+    steps: [
+      "Open Users and edit the person. Choose HR or HR Admin as their role (or add it as a held role).",
+      "HR can view people and records, verify documents, manage onboarding, checklists, exits, probation and payroll, and read the policy library.",
+      "HR Admin can do everything HR can, and also approve sensitive requests, edit templates and settings, publish policies, review retention and read the data access log.",
+      "Make sure at least two people hold an approval-capable role, so no change waits for someone who is away.",
+      "Check People > HR settings afterwards to switch on the modules you want."
+    ],
+    notes: "HR and HR Admin people also keep everything an employee has. Managers see only their own team's probation reviews and resignations. A plain Admin role has no People (HR) access by default. Nobody can approve a change they asked for. If your workspace is small, you can allow the super admin to be the second person in HR settings.",
+    keywords: ["hr role", "hr admin", "assign role", "permissions", "who can", "approver", "second person", "roles", "set up"]
   }
 ];
 
-/** True when this article is visible to the given role. Absent `roles` means everyone. */
+/** True when this article is visible to the given role. Absent `roles` means everyone.
+ *  HR and HR_ADMIN also see every EMPLOYEE article: HR staff carry the EMPLOYEE baseline (they log
+ *  time and raise tickets like anyone else, spec S8). The two names are inlined rather than taken
+ *  from `HR_ROLES`: `index.ts` re-exports this file, so a VALUE import from it would be an ESM cycle. */
 export function helpArticleVisible(article: HelpArticle, role: RoleName): boolean {
-  return !article.roles || article.roles.includes(role);
+  return (
+    !article.roles ||
+    article.roles.includes(role) ||
+    ((role === "HR" || role === "HR_ADMIN") && article.roles.includes("EMPLOYEE"))
+  );
 }
 
 export function visibleHelpArticles(role: RoleName): HelpArticle[] {

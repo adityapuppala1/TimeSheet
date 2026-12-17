@@ -5,6 +5,7 @@
  */
 import { api } from "./api";
 import type { MissedReasonOption } from "../lib/missed-day-reason";
+import type { PolicyAiDraftResponse } from "../lib/policy-ai-draft";
 
 export type PunchInMode = "OFF" | "OPTIONAL" | "MANDATORY";
 export type AttendanceLocationMode = "OFF" | "OPTIONAL" | "REQUIRED";
@@ -115,7 +116,20 @@ export interface AttendanceSettings {
   attendanceAnomalyAlertsEnabled: boolean;
   anomalyLocationKm: number;
   anomalyPunchShiftMinutes: number;
+  /** 7.6 HR policies (plan capability hrPoliciesEnabled). All OFF by default. */
+  wfhEnabled: boolean;
+  wfhDaysPerQuarter: number;
+  wfhWorkModes: WorkMode[];
+  wfhRequiresApproval: boolean;
+  wfhOverQuotaRule: "BLOCK" | "ALLOW_FLAGGED";
+  probationEnabled: boolean;
+  probationMonths: number;
+  probationReminderDays: number;
+  /** Exit encashment cap in days; null = off. A decimal, so it may arrive as text ("30"). */
+  exitEncashmentMaxDays: number | string | null;
 }
+
+export type WorkMode = "OFFICE" | "REMOTE" | "HYBRID";
 
 /** One day's worked hours from punches (attendance-work-hours.ts). Present only while the feature is on. */
 export interface WorkDay {
@@ -160,6 +174,7 @@ export interface AttendanceEntitlements {
   leaveManagementEnabled: boolean;
   attendanceIntegrationsEnabled: boolean;
   attendanceAiInsightsEnabled: boolean;
+  hrPoliciesEnabled: boolean;
 }
 
 export interface AttendanceSettingsResponse {
@@ -1129,5 +1144,53 @@ export const attendanceAnalyticsApi = {
     (await api.get<InsightsResponse>(`/attendance/analytics/${audience}/insights`, rangeParams(from, to, audience === "team" ? filters : undefined))).data,
   dismissInsight: async (audience: AnalyticsAudience, insightId: string, from: string, to: string) => {
     await api.post(`/attendance/analytics/${audience}/insights/${encodeURIComponent(insightId)}/dismiss`, null, rangeParams(from, to));
+  }
+};
+
+/* ------------------------------ 7.6 HR policies ------------------------------ */
+
+export interface HrStatus {
+  wfhEnabled: boolean;
+  probationEnabled: boolean;
+  exitEncashmentEnabled: boolean;
+  hrPoliciesEntitled: boolean;
+}
+
+export type TransferDataset = "policy" | "holidays" | "leave-balances" | "leave-records" | "wfh" | "optional-holidays" | "attendance";
+
+export interface TransferRow {
+  line: number;
+  subject: string;
+  action: "CREATE" | "UPDATE" | "ADJUST" | "UNCHANGED" | "SKIP";
+  detail: string;
+  errors: string[];
+}
+
+export interface TransferResult {
+  dataset: TransferDataset;
+  dryRun: boolean;
+  rows: TransferRow[];
+  counts: { total: number; applied: number; unchanged: number; skipped: number; errors: number };
+  notes: string[];
+}
+
+export const hrPolicyApi = {
+  status: async () => (await api.get<HrStatus>("/attendance/hr/status")).data
+};
+
+/** Super admin only. Downloads go through the authenticated client as a blob (an <a href> carries no auth). */
+export const dataTransferApi = {
+  exportDataset: async (dataset: TransferDataset, range?: { from?: string; to?: string }) => {
+    const res = await api.get(`/attendance/transfer/${dataset}/export`, { params: { ...(range?.from ? { from: range.from } : {}), ...(range?.to ? { to: range.to } : {}) }, responseType: "blob" });
+    return res.data as Blob;
+  },
+  preview: async (dataset: TransferDataset, content: string) => (await api.post<TransferResult>(`/attendance/transfer/${dataset}/preview`, { content })).data,
+  apply: async (dataset: TransferDataset, content: string) => (await api.post<TransferResult>(`/attendance/transfer/${dataset}/apply`, { content })).data,
+  /** AI draft of the policy from a document. Writes nothing. The AI call can take a minute or more. */
+  aiDraft: async (file: File, mode: "quick" | "careful", signal?: AbortSignal) => {
+    const form = new FormData();
+    form.append("mode", mode);
+    form.append("file", file);
+    return (await api.post<PolicyAiDraftResponse>("/attendance/transfer/policy/ai-draft", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000, signal })).data;
   }
 };

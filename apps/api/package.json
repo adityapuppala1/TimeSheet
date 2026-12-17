@@ -18,6 +18,7 @@
     "control:seed": "tsx prisma/control/seed.ts",
     "control:create-owner": "tsx scripts/control-create-owner.ts",
     "migrate:tenants": "tsx scripts/migrate-all-tenants.ts",
+    "hr:rekey": "tsx scripts/hr-rekey.ts",
     "send-test": "tsx scripts/send-test-email.ts",
     "test": "vitest run --config vitest.config.ts",
     "test:coverage": "vitest run --config vitest.config.ts --coverage",

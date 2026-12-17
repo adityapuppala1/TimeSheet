@@ -17,32 +17,26 @@ import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
 import {
-  ABSENCE_KEYS,
-  absenceSettingsProblem,
-  AI_INSIGHT_KEYS,
   assertAttendanceEntitled,
   attendanceSettingsBody,
   calendarBody,
   getAttendanceEntitlements,
   getAttendanceSettings,
   holidayBody,
-  punchOutSettingsProblem,
   reasonOptionBody,
-  toDateOnly,
-  type AttendanceSettingsInput
+  toDateOnly
 } from "../services/attendance-settings.service.js";
 import { shiftAssignmentBody, shiftBody } from "../services/attendance-shift.service.js";
 import { scopeColumns } from "../utils/scope-columns.js";
-import { assertKnownScopeSites, removeSiteFromScopes } from "../services/policy-scope-sites.service.js";
+import { assertKnownScopeSites, deleteSiteAndScopes } from "../services/policy-scope-sites.service.js";
 import { publicSite, siteBody } from "../services/attendance-site.service.js";
+import { saveAttendanceSettings } from "../services/settings-save.service.js";
 
 export const attendanceSettingsRouter = Router();
 attendanceSettingsRouter.use(requireAuth, requireSuperAdmin);
 
 const idParams = z.object({ id: z.string().min(1).max(64) });
 
-/** The punch-out settings that are checked together (punchOutSettingsProblem). */
-const PUNCH_OUT_KEYS = ["punchOutReminderEnabled", "punchOutReminderAfterMinutes", "autoPunchOutEnabled", "autoPunchOutAfterMinutes"] as const;
 
 function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === "P2002";
@@ -71,84 +65,11 @@ attendanceSettingsRouter.get("/impact", async (_req, res) => {
   res.json({ people: await prisma.user.count({ where: COUNTED_PEOPLE }) });
 });
 
-/**
- * Late marks: the deduction type must be a real one, and switching the rule on stamps when, so late
- * days from before the rule existed never count (attendance-late-mark.service.ts).
- */
-async function lateMarkExtras(body: AttendanceSettingsInput): Promise<{ lateMarkEnabledAt?: Date }> {
-  if (body.lateMarkLeaveTypeId && !(await prisma.leaveType.findUnique({ where: { id: body.lateMarkLeaveTypeId }, select: { id: true } }))) {
-    throw new AppError(422, "That leave type does not exist. Pick another, or none to record late-mark deductions as unpaid days.");
-  }
-  if (body.lateMarkEnabled !== true) return {};
-  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { lateMarkEnabled: true } });
-  return current?.lateMarkEnabled ? {} : { lateMarkEnabledAt: new Date() };
-}
-
-/**
- * Absence insights: the thresholds must rise and a coverage warning needs a threshold (judged on the
- * settings as they would be after this save), and switching the score on clears the alert baseline,
- * so the first sweep afterwards records everyone's band silently instead of alerting on old absence.
- */
-async function absenceExtras(body: AttendanceSettingsInput): Promise<{ bradfordBaselineAt?: null }> {
-  if (!ABSENCE_KEYS.some((key) => key in body) && body.bradfordEnabled !== true) return {};
-  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" } });
-  const problem = absenceSettingsProblem({ ...current, ...body });
-  if (problem) throw new AppError(422, problem);
-  return body.bradfordEnabled === true && !current?.bradfordEnabled ? { bradfordBaselineAt: null } : {};
-}
-
-/**
- * Anomaly alerts: switching them on clears the baseline stamp, so the first sweep afterwards claims
- * what is already true silently instead of alerting managers about the past (attendance-anomaly.service.ts).
- */
-async function anomalyExtras(body: AttendanceSettingsInput): Promise<{ anomalyBaselineAt?: null }> {
-  if (body.attendanceAnomalyAlertsEnabled !== true) return {};
-  const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { attendanceAnomalyAlertsEnabled: true } });
-  return current?.attendanceAnomalyAlertsEnabled ? {} : { anomalyBaselineAt: null };
-}
 
 attendanceSettingsRouter.put("/settings", validate(z.object({ body: attendanceSettingsBody })), async (req, res) => {
   await assertAttendanceEntitled();
   // validate() checks but does not replace req.body, so parse again for the typed, trimmed value.
-  const body: AttendanceSettingsInput = attendanceSettingsBody.parse(req.body);
-
-  const turningOnAi = AI_INSIGHT_KEYS.some((key) => body[key] === true);
-  if (turningOnAi) {
-    const entitlements = await getAttendanceEntitlements();
-    if (!entitlements.attendanceAiInsightsEnabled) {
-      throw new AppError(403, "Attendance AI insights are not included in this plan. Upgrade to Enterprise to use them.");
-    }
-  }
-  if (body.missedDayReasonEnabled === true && (await prisma.missedReasonOption.count({ where: { enabled: true } })) === 0) {
-    throw new AppError(409, "Enable at least one missed-day reason before turning on the missed-day reason rule.");
-  }
-  await assertSiteRuleUsable(body);
-  // Cross-field: judged on what the settings would be after this save, not on the partial body.
-  if (PUNCH_OUT_KEYS.some((key) => key in body)) {
-    const current = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" } });
-    const punchOutProblem = punchOutSettingsProblem({ ...current, ...body });
-    if (punchOutProblem) throw new AppError(422, punchOutProblem);
-  }
-  const lateMark = await lateMarkExtras(body);
-  const absence = await absenceExtras(body);
-  const anomaly = await anomalyExtras(body);
-  const data = {
-    ...body,
-    ...lateMark,
-    ...absence,
-    ...anomaly,
-    locationConsentText: body.locationConsentText === "" ? null : body.locationConsentText,
-    ...(body.streetMapTileUrl === "" ? { streetMapTileUrl: null } : {}),
-    ...(body.streetMapAttribution === "" ? { streetMapAttribution: null } : {})
-  };
-
-  const updated = await prisma.globalAttendanceSettings.upsert({
-    where: { id: "global" },
-    update: { ...data, updatedById: req.user!.id },
-    create: { id: "global", ...data, updatedById: req.user!.id }
-  });
-  await audit(req.user!.id, "attendance.settings_updated", "GlobalAttendanceSettings", "global", body);
-  res.json(updated);
+  res.json(await saveAttendanceSettings(req.user!.id, attendanceSettingsBody.parse(req.body)));
 });
 
 /* ------------------------------------------------------------------ *
@@ -383,17 +304,6 @@ attendanceSettingsRouter.delete("/missed-reasons/:id", validate(z.object({ param
  * 7.0.0: a site rule that is not OFF needs something to match against: location collected, and at
  * least one enabled site. Otherwise BLOCK would refuse every web punch in the workspace.
  */
-async function assertSiteRuleUsable(body: AttendanceSettingsInput): Promise<void> {
-  if (body.requireSite === undefined && body.locationMode === undefined) return;
-  const current = await getAttendanceSettings();
-  const rule = body.requireSite ?? current.requireSite ?? "OFF";
-  const mode = body.locationMode ?? current.locationMode;
-  if (rule === "OFF") return;
-  if (mode === "OFF") throw new AppError(409, "Turn location on before requiring a work site.", { code: "SITE_RULE_NEEDS_LOCATION" });
-  if ((await prisma.attendanceSite.count({ where: { enabled: true } })) === 0) {
-    throw new AppError(409, "Add at least one work site before requiring one.", { code: "SITE_RULE_NEEDS_SITE" });
-  }
-}
 
 /* ------------------------------------------------------------------ *
  * Work sites (7.0.0)
@@ -441,13 +351,11 @@ attendanceSettingsRouter.delete("/sites/:id", validate(z.object({ params: idPara
   if (settings.requireSite !== "OFF" && (await prisma.attendanceSite.count({ where: { enabled: true, id: { not: id } } })) === 0) {
     throw new AppError(409, "This is the last work site and a site is required. Turn the site rule off first.", { code: "SITE_RULE_NEEDS_SITE" });
   }
-  // 7.0.0: the site's id leaves every leave type / calendar scope in the same transaction.
-  const result = await prisma.$transaction(async (tx) => {
-    const deleted = await tx.attendanceSite.deleteMany({ where: { id } });
-    if (deleted.count > 0) await removeSiteFromScopes(id, tx);
-    return deleted;
-  });
-  if (result.count === 0) throw new AppError(404, "Site not found");
+  // 7.0.0: the site's id leaves every leave type / calendar scope in the same transaction. HRMS 3b: and every company
+  // policy scope; a policy left with no site is archived, never widened to everyone (audited with this admin as actor).
+  // 3b D15: the policy rows are locked BEFORE the site delete (whose User.siteId SET NULL locks User rows).
+  const deletedCount = await prisma.$transaction((tx) => deleteSiteAndScopes(id, tx, req.user!.id));
+  if (deletedCount === 0) throw new AppError(404, "Site not found");
   await audit(req.user!.id, "attendance.site_deleted", "AttendanceSite", id);
   res.status(204).end();
 });

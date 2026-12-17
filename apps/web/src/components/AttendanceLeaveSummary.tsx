@@ -62,6 +62,83 @@ export function attendanceSummaryCsv(data: EnabledGrid): string {
   return toCsv(headers, rows);
 }
 
+export interface TeamTotals {
+  present: number;
+  leave: number;
+  absent: number;
+  holiday: number;
+}
+
+/** Day counts summed across everyone in the grid. Present/absent are zero unless attendance is on,
+ *  and are left out of the bar then, so the bar never claims "0 absent" it did not measure. */
+export function teamStatusTotals(people: EnabledGrid["people"]): TeamTotals {
+  const t: TeamTotals = { present: 0, leave: 0, absent: 0, holiday: 0 };
+  for (const p of people) {
+    t.present += p.summary.presentDays;
+    t.absent += p.summary.absentDays;
+    t.holiday += p.summary.holidays;
+    t.leave += Object.values(p.summary.leaveDays).reduce((a, b) => a + b, 0);
+  }
+  return t;
+}
+
+/** Below this share a segment is too narrow to hold its number; the legend carries it instead. */
+const LABEL_MIN_SHARE = 0.1;
+
+/**
+ * One stacked bar of team-wide day counts. Colours are the shared STATUS_META ones, and every
+ * segment is also named in the legend with its count, so colour is never the only carrier.
+ * Segments are separated by a 2px gap of the card surface rather than a border.
+ */
+function TeamStatusBar({ totals, showAttendance }: { totals: TeamTotals; showAttendance: boolean }) {
+  const segments = (
+    [
+      ["PRESENT", totals.present, showAttendance],
+      ["LEAVE", totals.leave, true],
+      ["ABSENT", totals.absent, showAttendance],
+      ["HOLIDAY", totals.holiday, true]
+    ] as const
+  ).filter(([, , on]) => on);
+  const sum = segments.reduce((a, [, n]) => a + n, 0);
+  if (sum <= 0) return null;
+  const summary = segments.map(([k, n]) => `${num(n)} ${STATUS_META[k].label.toLowerCase()}`).join(", ");
+
+  return (
+    <div className="mb-4 min-w-0" data-testid="attendance-team-bar">
+      <div role="img" aria-label={`Team days in this range: ${summary}.`} className="flex h-7 w-full min-w-0 gap-0.5 overflow-hidden rounded-md">
+        {segments
+          .filter(([, n]) => n > 0)
+          .map(([k, n]) => {
+            const meta = STATUS_META[k];
+            return (
+              <div
+                key={k}
+                title={`${meta.label}: ${num(n)} days`}
+                style={{ flexGrow: n, flexBasis: 0 }}
+                className={cn("status-chip flex min-w-[4px] items-center justify-center overflow-hidden whitespace-nowrap text-[11px] font-semibold tabular-nums", meta.className)}
+              >
+                {n / sum >= LABEL_MIN_SHARE ? num(n) : null}
+              </div>
+            );
+          })}
+      </div>
+      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {segments.map(([k, n]) => {
+          const meta = STATUS_META[k];
+          return (
+            <li key={k} className={cn("flex items-center gap-1.5", meta.className)}>
+              <meta.icon className="h-3 w-3" style={{ color: "hsl(var(--s))" }} aria-hidden />
+              <span>
+                {meta.label} <span className="font-semibold tabular-nums text-foreground">{num(n)}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function Chip({ status, text }: { status: "PRESENT" | "ABSENT" | "LEAVE" | "HOLIDAY"; text: string }) {
   const meta = STATUS_META[status];
   return (
@@ -113,7 +190,7 @@ export function AttendanceLeaveSummary() {
             variant="outline"
             className="h-9"
             disabled={!data || data.people.length === 0}
-            onClick={() => data && downloadText(`attendance-leave-${data.from}-to-${data.to}.csv`, attendanceSummaryCsv(data))}
+            onClick={() => data && downloadText(`attendance-leave-${data.from}_to_${data.to}.csv`, attendanceSummaryCsv(data), undefined, { bom: true })}
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
@@ -126,6 +203,7 @@ export function AttendanceLeaveSummary() {
         {data && data.people.length === 0 && <p className="text-sm text-muted-foreground">Nobody is in scope for this range.</p>}
         {data && data.people.length > 0 && (
           <>
+            <TeamStatusBar totals={teamStatusTotals(data.people)} showAttendance={showAttendance} />
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-sm">
                 <thead>

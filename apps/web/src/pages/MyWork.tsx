@@ -29,6 +29,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { cn } from "../lib/utils";
 import { aiApi, planApi, type MyWorkItem } from "../services/api";
 import { QueryError } from "../components/QueryState";
+import { HrMyTasksCard } from "../components/people/HrMyTasksCard";
 
 const PRIORITY_VARIANT: Record<string, "secondary" | "info" | "warning" | "destructive"> = {
   LOW: "secondary",
@@ -160,14 +161,17 @@ export function MyWorkPage() {
           nothing assigned to them at all — the first version hid the card from precisely them. */}
       <StandupCard />
 
+      {/* HRMS 4a D18: the viewer's own checklist tasks, above the buckets. Renders nothing when there are none. */}
+      <HrMyTasksCard />
+
       {failed && <QueryError what="your work queue" onRetry={() => work.refetch()} />}
 
       {!failed && (empty ? (
         <Card>
           <CardContent className="grid gap-2 p-10 text-center">
             <CheckCircle2 className="mx-auto h-8 w-8 text-success" />
-            <p className="text-sm font-medium">Nothing assigned to you right now</p>
-            <p className="text-xs text-muted-foreground">Work assigned to you shows up here automatically.</p>
+            <p className="text-sm font-medium">No project work assigned to you right now</p>
+            <p className="text-xs text-muted-foreground">Tasks and issues assigned to you on projects show up here automatically.</p>
           </CardContent>
         </Card>
       ) : (

@@ -1235,6 +1235,7 @@ migration reaches organizations beyond the default one only through the fan-out
 
 | Version | What to do | Detail |
 |---|---|---|
+| **8.0.0** | **Back up first; 18 additive, guarded tenant migrations** (fan out as usual). People (HR) is off until switched on. Before switching it on set and back up **`HR_DATA_KEYS`** (with `HR_DATA_KEY_ACTIVE`) and give **`STORAGE_HR_DIR`** a persistent volume. A major because of the new HR module, two new roles, and payroll and a few employee dates moving to People once those parts are on. | CHANGELOG 8.0.0; [owner's checklist](PRIVACY_AND_COMPLIANCE.md) |
 | **7.5.0** | **Usual update; 14 additive, guarded tenant migrations run on boot** (fan out as usual; a tenant in GRACE status is skipped by design). Every new feature is off until a super admin switches it on, but the 15 new alert **email** toggles default **on**, and the weekly unexplained-days digest (already on) now also emails managers on Monday, so check Workspace Settings → Email channels first if you do not want that. Stored email templates now escape every variable (a security fix; a template that relied on raw HTML in a variable needs the markup moved into the template). Managers see only coarse punch distances on the map; coordinates are super admin only. Optional **`CSP_IMG_SRC`** for the opt-in street map: set it on the web container (compose passes it through, Helm: `web.cspImgSrc`); leave it empty otherwise. | CHANGELOG 7.5.0; [security headers](#browser-security-headers) |
 | **7.1.0** | **Nothing to run beyond the usual update** (two additive tenant migrations: the `openUiEnabled` AI setting and nullable `openUi` metrics columns; fan out as usual). Nothing switches on: "Rich Ask AI layouts (beta)" stays off until a super admin enables it under AI settings. Set **`OPENUI_TELEMETRY_DISABLED=1`** in the API's environment so the OpenUI library sends no install telemetry to its vendor; the compose files and the Helm chart already default it to `1`, so only manual deployments need to add it. | CHANGELOG 7.1.0; Help → "Rich Ask AI layouts" |
 | **7.0.0** | **Nothing to run beyond the usual update** (one additive tenant migration and one control-plane migration for the plan entitlements; fan out as usual). Nothing switches on: Attendance and Leave stay off until a super admin enables them. A major because, once enabled, the Home dashboard's gap counts, team ratios and Plan hours stop counting leave and holiday days — expect lower Plan hours for people on leave, not a fault. | CHANGELOG 7.0.0 |
@@ -1671,6 +1672,7 @@ up, encrypt and audit separately:
 | `STORAGE_DOCUMENTS_DIR` | `<root>` | ticket/timesheet attachments and email-intake attachments |
 | `STORAGE_AVATARS_DIR` | `<root>/avatars` | profile pictures |
 | `STORAGE_FACE_DIR` | `<root>/face` | face (biometric) imagery |
+| `STORAGE_HR_DIR` | `<dirname(root)>/hr-private`, a sibling of the root (`/app/hr-private` in Docker) | HR documents, encrypted; never served by `/uploads` (see [HR documents tree](#hr-documents-tree)) |
 
 **Leaving all four empty changes nothing** — the resolved layout is byte-for-byte what the
 deployment already uses. Setting only `STORAGE_ROOT` moves all three together keeping that shape
@@ -1696,8 +1698,8 @@ variables, but a path that isn't backed by a volume is written into the containe
 layer and disappears on the next `up --build`. The shipped mount is the `api-uploads` volume at
 `/app/uploads`, which is what `UPLOAD_DIR` already points at — so on Compose you usually want a
 new bind mount rather than a `STORAGE_ROOT` alone. The Helm chart is the same story with
-`storage.*` in `values.yaml`: `api-deployment.yaml` mounts the uploads PVC at `/app/uploads` and
-nothing else.
+`storage.*` in `values.yaml`: `api-deployment.yaml` mounts the uploads PVC at `/app/uploads`, and
+otherwise only the HR documents PVC at `storage.hrDir` (below).
 
 Workspace Settings → **Storage & logs** (SUPER_ADMIN) shows the resolved layout, which variable
 set each path, and the live writability of each directory — and validates a candidate path for you
@@ -1706,6 +1708,54 @@ while a super admin is per-tenant, and an arbitrary absolute path the app then w
 enough to arbitrary file write that compromising one admin account must not also yield a
 filesystem foothold. Applying a new path is one `.env` line and a restart. See
 [docs/API.md § Storage & log paths](API.md#storage--log-paths) for the endpoints.
+
+### HR documents tree
+
+People (HR) documents live in a fifth tree, `STORAGE_HR_DIR`, which no static mount serves: they
+are downloaded only through the authenticated, audited HR route. Each file is encrypted at rest
+with its own key, and that key is stored wrapped by `HR_DATA_KEYS` in the file's database row. So:
+
+- **The tree is useless without `HR_DATA_KEYS`.** A copy of the files alone reveals nothing.
+- **Back up the volume WITH the database, as one backup.** A file without its row's wrapped key is
+  unreadable, and a row without its file is a document that cannot be downloaded.
+- **Never place it under `STORAGE_ROOT`** (or a documents or avatars directory), and never make it
+  the face, staging or branding tree. The API refuses to boot with a message naming the clash.
+- **The default is a sibling of the storage root**, `<dirname(root)>/hr-private`: `apps/api/hr-private`
+  in a dev checkout (git-ignored), `/app/hr-private` in Docker. Both compose files mount the
+  `api-hr-private` named volume there, and the Helm chart mounts its own `<release>-api-hr-private`
+  PVC at `storage.hrDir` (size `api.hrVolumeSize`). An in-place upgrade that never sets
+  `STORAGE_HR_DIR` therefore keeps HR files on that volume across `docker compose up --build`.
+- The directory is created owner-only (`0700`) and files are written `0600`. The Storage & logs
+  card does not show this tree yet.
+
+### People (HR): keys, replicas and upgrading
+
+- **The key ring.** `HR_DATA_KEYS` is `v1:<64 hex>[,v2:<64 hex>]`: the newest version encrypts, older
+  ones only decrypt. `install.*` generates one for a new install. It is separate from `ENCRYPTION_KEY`,
+  and the API refuses to boot if a ring key equals it or the ring is malformed. Without it the
+  module cannot be switched on (HR routes that need a key answer 503 `HR_KEYS_MISSING`).
+- **Upgrading an existing install to HRMS.** `update.*` does not create `HR_DATA_KEYS`, on purpose:
+  editing a customer's `.env` from a script is riskier than a documented step. Before switching
+  People (HR) on, add `HR_DATA_KEYS=v1:$(openssl rand -hex 32)` to the root `.env` (Compose) or to the
+  Secret (Helm, `secrets.example.yaml`) and restart the API. Back the key up with the database.
+- **Rotating the ring.** Add `v2:...` next to `v1`, deploy, run
+  `npm run hr:rekey -w apps/api` (a dry run) and then `npm run hr:rekey -w apps/api -- --apply`
+  (`docker compose exec api ...` in Compose). Remove `v1` only after a dry run exits 0 in every
+  workspace. `HR_DATA_KEY_ACTIVE=<old version>` pins the encrypting version during a rolling deploy.
+- **Kubernetes: one writer for the HR volume.** The chart's HR PVC is `ReadWriteOnce`, like the
+  uploads claim. With more than one API replica, use a `ReadWriteMany` storage class or run one
+  replica, or HR files will not be visible on every pod. The pod's `fsGroup` must match the image's
+  `app` user so the owner-only tree stays writable.
+- **Limiters are shared across replicas.** The HR export, reveal, download and write allowances, and
+  the data access log's export limiter, count in the tenant database (`HrRateLimitCounter`), so N
+  replicas share one limit. If that count cannot be read, downloads, reveals and exports fail closed
+  (`503 HR_RATE_LIMIT_UNAVAILABLE`), while uploads and HR writes fail open (the request goes through
+  uncounted and a warning is logged). Upload admission slots stay per process, because they bound
+  that process's memory.
+- **Two HR jobs.** The exit worker runs hourly at :30 and deactivates a leaver once their last working
+  day is over in their own time zone. The access log retention worker runs daily at 03:25 and deletes
+  data access log rows older than the HR setting "Keep data access log rows for this many years".
+  Both follow the once-per-tick rule above.
 
 ## Log files
 
@@ -2056,6 +2106,8 @@ real deployments.
 | `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE` | empty / `587` / `false` | Outbound email. A **fallback only** — `GlobalMailSettings` in the tenant database (Workspace Settings → Mail server) wins whenever it is configured. With no `SMTP_HOST` anywhere, mail is written to the log instead of sent, which on Kubernetes means a password reset that only ever reached `kubectl logs`. Now carried by the Helm chart too (`mail.*` in values.yaml, `SMTP_PASS` in the Secret) — it previously was not, so a chart install had no way to configure mail at all. |
 | `SLA_ENABLED`, `SLA_CRON_SCHEDULE`, `SLA_DEFAULT_APPROVAL_HOURS`, `TICKET_SLA_*` | on / `*/15 * * * *` / `48` / `168`·`72`·`24`·`4` h (low → critical) | Approval and ticket escalation. The `*_ENABLED` switches stop the workers, and the cron values are how often they scan. The hour values are where deadlines *start*, not live settings: `TICKET_SLA_*_HOURS` seed `GlobalTicketSettings` the first time a workspace reads it and are edited at runtime from Workspace Settings after that, while `SLA_DEFAULT_APPROVAL_HOURS` is only the fallback for a project with no positive approval window — new projects take the `slaApprovalHours` column's own default of 48, editable per project. Now forwarded by both compose files and the chart (`sla.*`). |
 | `STORAGE_ROOT`, `STORAGE_DOCUMENTS_DIR`, `STORAGE_AVATARS_DIR`, `STORAGE_FACE_DIR` | empty (today's layout under `UPLOAD_DIR`) | [Relocating file storage](#relocating-file-storage) |
+| `STORAGE_HR_DIR` | empty = `<dirname(storage root)>/hr-private`; compose and the chart set `/app/hr-private` on its own volume | The encrypted HR documents tree. Must NOT be inside `STORAGE_ROOT` (the API refuses to boot). Back it up with the database. [HR documents tree](#hr-documents-tree) |
+| `HR_DATA_KEYS`, `HR_DATA_KEY_ACTIVE` | unset / highest version in the ring | The People (HR) key ring (`v1:<64 hex>[,v2:...]`) and the version that encrypts. Optional, so an upgrade needs no new secret, but HR cannot be switched on without it. Never the same value as `ENCRYPTION_KEY`. [People (HR): keys](#people-hr-keys-replicas-and-upgrading) |
 | `LOG_DIR`, `LOG_ROTATE_HOURS`, `LOG_RETENTION_DAYS`, `LOG_COMPRESS_ON_ROLLOVER` | empty / `4` / `30` / `true` | [Log files](#log-files) |
 | `API_TELEMETRY_*`, `POD_NAME`, `POD_NAMESPACE`, `CLUSTER_NAME` | off in production (on when `NODE_ENV` is anything else) / unset | [Operating API request telemetry](#operating-api-request-telemetry) |
 | `CLAMAV_HOST`, `CLAMAV_PORT` | unset (= `127.0.0.1`) / `3310` | Where clamd listens, for upload malware scanning. Consulted only once a workspace switches scanning on (`GlobalTicketSettings.virusScanEnabled`), and scanning then fails **closed**: uploads are refused while no scanner answers. Chart: `clamav.*`. |

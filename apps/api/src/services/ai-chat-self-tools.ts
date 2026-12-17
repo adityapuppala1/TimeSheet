@@ -5,7 +5,8 @@
  *   - my_holidays      → getMyHolidays, the service behind GET /attendance/me/holidays, behind the
  *                        same assertAttendanceOn gate;
  *   - my_notifications → the bell's own predicate (shownInBell, notification.controller.ts):
- *                        title, kind and date only — NEVER the body, which can quote an email.
+ *                        title, kind and date only — NEVER the body, which can quote an email —
+ *                        and never an hr.* notice (HRMS plan 3b D18: Ask AI gets no HR data in v1).
  */
 import { prisma } from "../config/prisma.js";
 import { clip } from "./ai-chat-clip.js";
@@ -16,6 +17,9 @@ import { shownInBell } from "./inbox.service.js";
 import { userClock } from "./user-clock.service.js";
 
 const NL = "\n";
+/** Plan 3b D18: no hr.* notification reaches the model. `category` is nullable and NOT(LIKE) drops NULL rows, so uncategorised
+ *  notices are kept explicitly. */
+const NOT_HR_NOTIFICATION = { OR: [{ category: null }, { NOT: { category: { startsWith: "hr." } } }] };
 const DAY_MS = 86_400_000;
 
 /** Pure: the window my_holidays reads. A year → that calendar year; otherwise today + 365 days. */
@@ -71,7 +75,7 @@ export const AI_CHAT_SELF_TOOLS: ReadonlyArray<AiChatTool> = [
       "The asking person's OWN notification bell: the latest notifications (title, kind, date, read or unread) and the unread count — never the message body. The tool for 'any new notifications', 'what did I miss', 'my unread notifications'.",
     args: '{ "unreadOnly"?: boolean }',
     run: async (args, ctx) => {
-      const visible = shownInBell(ctx.req.user.id, new Date());
+      const visible = { AND: [shownInBell(ctx.req.user.id, new Date()), NOT_HR_NOTIFICATION] };
       const unreadOnly = args.unreadOnly === true || args.unreadOnly === "true";
       const [rows, unread] = await Promise.all([
         prisma.notification.findMany({

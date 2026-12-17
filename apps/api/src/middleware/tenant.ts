@@ -19,6 +19,7 @@ import type { NextFunction, Request, Response } from "express";
 import { controlPrisma } from "../config/control-prisma.js";
 import { env } from "../config/env.js";
 import { getTenantClient } from "../config/prisma.js";
+import { tenantRequestProvenanceOf } from "../config/request-provenance.js";
 import { tenantContext } from "../config/tenant-context.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { verifyAccessToken } from "../utils/security.js";
@@ -263,7 +264,8 @@ export async function resolveTenant(req: Request, _res: Response, next: NextFunc
     const dsn = decryptSecret(org.database!.encryptedDsn);
     const client = await getTenantClient(org.id, dsn);
 
-    tenantContext.run({ orgId: org.id, orgSlug: org.slug, client }, () => next());
+    // HRMS gap fix A1: the request's IP and device ride on the context for the hr.* audit rows (config/request-provenance.ts).
+    tenantContext.run({ orgId: org.id, orgSlug: org.slug, client, request: tenantRequestProvenanceOf(req) }, () => next());
   } catch (error) {
     next(error);
   }

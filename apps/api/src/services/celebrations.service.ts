@@ -11,6 +11,11 @@
  *   - The birth year: the tenant client omits User.dateOfBirth unless a query names it. Only
  *     getMyCelebrationProfile (the person) and adminCelebrationFields (super admins) return it.
  *   - A 29 February birthday falls on 28 February in a common year.
+ *   - HRMS phase 2 (plan 2 D9; spec C9): while People (HR) is on, the date of birth is part of the
+ *     HR profile and changes only through a PROFILE_SENSITIVE request, so the self-edit refuses a
+ *     CHANGED date (409 HR_FIELD_NEEDS_REQUEST). The opt-out still saves, and the stored date
+ *     re-sent is no change (it is not written: an approved change landing meanwhile must not be
+ *     overwritten with the old value).
  */
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
@@ -22,6 +27,7 @@ import { todayKeyFor } from "./attendance-day-status.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { isHrmsModuleOn } from "./hrms-settings.service.js";
 
 export interface CelebrationItem {
   userId: string;
@@ -216,6 +222,9 @@ export async function getMyCelebrationProfile(userId: string) {
   return { enabled: await isCelebrationsOn(), dateOfBirth: u.dateOfBirth ? toKey(u.dateOfBirth) : null, joinDate: u.joinDate ? toKey(u.joinDate) : null, celebrationsOptOut: u.celebrationsOptOut };
 }
 
+/** "YYYY-MM-DD" of a stored or parsed date, or null: compares a date of birth by its day. */
+const dayKeyOrNull = (d: Date | null | undefined): string | null => (d ? toKey(d) : null);
+
 export async function updateMyCelebrationProfile(userId: string, body: z.infer<typeof myCelebrationsBody>, now = new Date()) {
   const data: { dateOfBirth?: Date | null; celebrationsOptOut?: boolean } = {};
   if (body.dateOfBirth !== undefined) {
@@ -224,6 +233,17 @@ export async function updateMyCelebrationProfile(userId: string, body: z.infer<t
   }
   if (body.celebrationsOptOut !== undefined) data.celebrationsOptOut = body.celebrationsOptOut;
   if (Object.keys(data).length === 0) throw new AppError(422, "Nothing to change.");
+  // D9: read the switch once, and only when a date of birth was sent.
+  if (data.dateOfBirth !== undefined && (await isHrmsModuleOn("core"))) {
+    const stored = await prisma.user.findUnique({ where: { id: userId }, select: { dateOfBirth: true } });
+    if (dayKeyOrNull(stored?.dateOfBirth) !== dayKeyOrNull(data.dateOfBirth)) {
+      throw new AppError(409, "Your date of birth is part of your HR profile. Change it from My HR profile, where HR approves it.", {
+        code: "HR_FIELD_NEEDS_REQUEST"
+      });
+    }
+    delete data.dateOfBirth;
+    if (Object.keys(data).length === 0) return getMyCelebrationProfile(userId);
+  }
   await prisma.user.update({ where: { id: userId }, data, select: { id: true } });
   // Never the date in the audit row: it is read far more widely than a profile.
   await audit(userId, "user.celebrations_updated", "User", userId, { dateOfBirthSet: data.dateOfBirth === undefined ? undefined : Boolean(data.dateOfBirth), celebrationsOptOut: data.celebrationsOptOut });

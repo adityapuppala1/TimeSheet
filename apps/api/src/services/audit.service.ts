@@ -22,7 +22,24 @@
  * and on whose authority" has to be answerable by a query.
  */
 import { prisma } from "../config/prisma.js";
+import { tenantContext } from "../config/tenant-context.js";
 import type { AuditActorType, Prisma } from "@prisma/client";
+
+/**
+ * HRMS gap fix A1: what an `hr.*` row gains from the request being served (config/request-provenance.ts): the person's
+ * device (AuditLog.userAgent, sanitised) and, when the caller passed no IP, the request's IP. Only for a USER actor with an
+ * id (a system row written inside someone's request is not that person's), never for a non-HR row, and nothing outside a
+ * request (a worker tick has no `request` on its context). An IP the caller passed always wins.
+ */
+function hrRequestProvenance(actorId: string | undefined, action: string, provenance: AuditProvenance | undefined): { ipAddress?: string; userAgent?: string } {
+  if (!action.startsWith("hr.") || !actorId || (provenance?.actorType && provenance.actorType !== "USER")) return {};
+  const request = tenantContext.getStore()?.request;
+  if (!request) return {};
+  return {
+    ...(!provenance?.ipAddress && request.ip ? { ipAddress: request.ip } : {}),
+    ...(request.userAgent ? { userAgent: request.userAgent } : {})
+  };
+}
 
 /**
  * Everything about a write that is not "who, what, which row".
@@ -58,7 +75,25 @@ export async function audit(
   metadata?: object,
   provenance?: AuditProvenance
 ) {
-  await prisma.auditLog.create({
+  await auditTx(prisma, actorId, action, entity, entityId, metadata, provenance);
+}
+
+/**
+ * `audit()` inside a caller's transaction: the row commits or rolls back with the change it
+ * records. For writes where "changed but not audited" must be impossible (the HR maker-checker
+ * engine, services/hr-change/): a failed audit write aborts the change, and a refused change leaves
+ * no audit row behind.
+ */
+export async function auditTx(
+  tx: Prisma.TransactionClient,
+  actorId: string | undefined,
+  action: string,
+  entity: string,
+  entityId?: string,
+  metadata?: object,
+  provenance?: AuditProvenance
+): Promise<void> {
+  await tx.auditLog.create({
     data: {
       actorId,
       action,
@@ -67,7 +102,31 @@ export async function audit(
       metadata,
       // Spreading `undefined` contributes nothing, so an absent provenance writes exactly the row
       // this function produced before the parameter existed.
-      ...provenance
+      ...provenance,
+      ...hrRequestProvenance(actorId, action, provenance)
     }
   });
+}
+
+/** Rows per INSERT for auditManyTx: well under MySQL's placeholder limit (65535) at ~8 columns a row. */
+const AUDIT_MANY_CHUNK = 1000;
+
+/**
+ * HRMS gap fix C4 (review): `auditTx()` for the SAME action and metadata on many rows of one entity, one INSERT per 1000 rows,
+ * so a bulk change (the probation-length freeze) does not make one round trip per person inside its transaction. Each row is
+ * exactly what `auditTx()` would write (the same provenance and request provenance).
+ */
+export async function auditManyTx(
+  tx: Prisma.TransactionClient,
+  actorId: string | undefined,
+  action: string,
+  entity: string,
+  entityIds: readonly string[],
+  metadata?: Prisma.InputJsonValue,
+  provenance?: AuditProvenance
+): Promise<void> {
+  const extra = { ...provenance, ...hrRequestProvenance(actorId, action, provenance) };
+  for (let i = 0; i < entityIds.length; i += AUDIT_MANY_CHUNK) {
+    await tx.auditLog.createMany({ data: entityIds.slice(i, i + AUDIT_MANY_CHUNK).map((entityId) => ({ actorId, action, entity, entityId, metadata, ...extra })) });
+  }
 }

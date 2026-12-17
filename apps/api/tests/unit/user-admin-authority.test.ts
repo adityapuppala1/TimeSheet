@@ -20,16 +20,20 @@ import { runInTenant } from "../helpers/tenant-context.js";
 import { createUserDirectoryFake, fakeUser, type FakeUser } from "../helpers/fake-user-directory.js";
 
 let actor: { id: string; role: string } = { id: "actor-admin", role: "ADMIN" };
+/** The caller's resolved keys, and whether the real users:manage gate runs (plan 4b Task 7's case; every other case skips it). */
+let actorPermissions: string[] = ["users:manage"];
+let realGate = false;
 
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
     ...actual,
     requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
-      req.user = { ...actor, name: "Actor", email: "actor@x.io", permissions: ["users:manage"] } as never;
+      req.user = { ...actor, name: "Actor", email: "actor@x.io", permissions: [...actorPermissions] } as never;
       next();
     },
-    requirePermission: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
+    requirePermission: (permission: string) => (req: express.Request, res: express.Response, next: express.NextFunction) =>
+      realGate ? actual.requirePermission(permission)(req, res, next) : next()
   };
 });
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
@@ -67,6 +71,8 @@ const dormantSuperAdmin = fakeUser({ id: "dormant", roleName: "EMPLOYEE", userRo
 
 beforeEach(() => {
   actor = { id: "actor-admin", role: "ADMIN" };
+  actorPermissions = ["users:manage"];
+  realGate = false;
   fake = createUserDirectoryFake([founder(), admin, employee, dormantSuperAdmin]);
 });
 
@@ -255,5 +261,22 @@ describe("the last-super-admin guard counts the founder, who has no UserRole row
     expect(res.body.applied).toBe(1);
     expect(res.body.skipped).toEqual([expect.objectContaining({ id: "founder", reason: expect.stringMatching(/no super admin/i) })]);
     expect(fake.byId("founder")!.status).toBe("ACTIVE");
+  });
+});
+
+describe("POST /users and HR (plan 4b Task 7, Review Focus 5)", () => {
+  it("POST /users still answers 403 for an HR user without users:manage", async () => {
+    realGate = true;
+    actor = { id: "actor-hr", role: "HR" };
+    actorPermissions = ["timesheets:write", "hr:view", "hr:manage", "hr:documents:sensitive"];
+    const res = await app().post("/api/users").send({ name: "Asha Test", email: "asha.test@example.com", role: "EMPLOYEE" });
+    expect(res.status).toBe(403);
+    expect(res.body.generatedPassword).toBeUndefined();
+    expect(fake.raw.user.create).not.toHaveBeenCalled();
+    // The gate is real here: the same request with users:manage gets past it.
+    actor = { id: "actor-admin", role: "ADMIN" };
+    actorPermissions = ["users:manage"];
+    const past = await app().post("/api/users").send({ name: "Asha Test", email: "asha.test@example.com", role: "EMPLOYEE" });
+    expect(past.status).not.toBe(403);
   });
 });

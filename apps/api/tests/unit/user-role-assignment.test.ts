@@ -30,7 +30,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
     requirePermission: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
   };
 });
-vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined), auditTx: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/services/face.service.js", () => ({
   findCoveredUnenrolledUserIds: vi.fn().mockResolvedValue([]),
   notifyEnrollmentRequired: vi.fn().mockResolvedValue(0)
@@ -77,7 +77,10 @@ beforeEach(() => {
     userRole: {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       createMany: vi.fn().mockResolvedValue({ count: 0 })
-    }
+    },
+    // PATCH locks the target row and writes it with its held roles in one interactive transaction.
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client))
   } as unknown as PrismaClient;
 });
 
