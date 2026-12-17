@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { signIn } from "./helpers/sign-in";
-import { PEOPLE, stubAttendance, TODAY } from "./helpers/attendance-stubs";
+import { addDays, PEOPLE, stubAttendance, TODAY } from "./helpers/attendance-stubs";
 
 const ENABLED = Boolean(process.env.CAPTURE_SCREENSHOTS);
 const OUT_DIR = path.join("apps", "web", "public", "product");
@@ -450,6 +450,90 @@ test.describe("product screenshots", () => {
         document.scrollingElement?.scrollBy({ top: -80, behavior: "instant" });
       });
       await snap(page, "payroll-export");
+    });
+
+    // 8.1.0. Attendance -> My attendance: the two-column layout. Every card's data is stubbed.
+    test("capture attendance-my", async ({ page }) => {
+      await stubAttendance(page);
+      await page.route("**/api/attendance/me/history**", (r) => {
+        const url = new URL(r.request().url());
+        const days: unknown[] = [];
+        for (let k = url.searchParams.get("from")!; k <= url.searchParams.get("to")!; k = addDays(k, 1)) {
+          const weekend = [0, 6].includes(new Date(`${k}T12:00:00`).getDay());
+          const present = !weekend && k <= TODAY;
+          days.push({
+            date: k, status: weekend ? "WEEKEND" : present ? "PRESENT" : "PENDING", holidayName: null, isWorkingDay: !weekend,
+            punchInAt: present ? `${k}T09:05:00` : null, punchOutAt: present && k < TODAY ? `${k}T17:35:00` : null,
+            sourceLabel: present ? "Web" : null, face: null, leave: null, hours: present && k < addDays(TODAY, -2) ? 8 : null, reasonCode: null
+          });
+        }
+        return r.fulfill({ json: { days } });
+      });
+      await page.route("**/api/attendance/analytics/me**", async (r) => {
+        const real = await r.fetch();
+        const body = real.ok() ? await real.json() : {};
+        await r.fulfill({ json: { ...body, lateness: { enabled: false, expectedStartMinute: 570 }, summary: { ...body.summary, hours: { ...body.summary?.hours, logged: 26, expected: 40 } } } });
+      });
+      await page.route("**/api/attendance/me/guards", (r) => r.fulfill({ json: { nudgeEnabled: false, unexplained: [], shortDays: [] } }));
+      await page.route("**/api/leave/me/expected-hours**", (r) => r.fulfill({ json: { expectedHours: 40, expectedDays: 5, dailyHours: 8, holidays: 0, leaveDays: 0 } }));
+      const balance = (id: string, code: string, name: string, colour: string, accrued: number, used: number) => ({
+        leaveType: { id, code, name, colour, annualQuota: accrued, enabled: true, isPaid: true },
+        balance: accrued - used, available: accrued - used, accrued, carriedForward: 0, used, adjusted: 0, expired: 0, pending: 0
+      });
+      await page.route("**/api/leave/me/balances**", (r) =>
+        r.fulfill({
+          json: {
+            leaveYear: Number(TODAY.slice(0, 4)), yearStartMonth: 1,
+            balances: [balance("t1", "PL", "Privilege", "primary", 18, 6), balance("t2", "CL", "Casual", "warning", 8, 3), balance("t3", "SL", "Sick", "info", 10, 2)]
+          }
+        })
+      );
+      await page.route("**/api/attendance/me/holidays**", (r) =>
+        r.fulfill({
+          json: {
+            holidays: [
+              { id: "h1", name: "Founders' Day", date: addDays(TODAY, 12) },
+              { id: "h2", name: "Spring holiday", date: addDays(TODAY, 40) },
+              { id: "h3", name: "Summer break", date: addDays(TODAY, 71) }
+            ]
+          }
+        })
+      );
+      await signIn(page);
+      await page.clock.setFixedTime(new Date(`${TODAY}T14:00:00`));
+      await page.goto("/app/attendance");
+      await expect(page.getByTestId("attendance-rail")).toContainText("Privilege");
+      await page.waitForLoadState("networkidle");
+      await snap(page, "attendance-my");
+    });
+
+    // 8.1.0. Workspace Settings -> Storage & logs: the usage card, with invented figures.
+    test("capture settings-storage", async ({ page }) => {
+      const gb = 1024 ** 3;
+      await stubAttendance(page);
+      await page.route("**/api/settings/storage/usage", (r) =>
+        r.fulfill({
+          json: {
+            usedBytes: 9.4 * gb, limitBytes: 25 * gb, sinceCountBytes: 0, countedAt: `${TODAY}T08:30:00`,
+            breakdown: { attachments: 6.1 * gb, hrDocuments: 3.1 * gb, avatars: 0.19 * gb, logo: 0.01 * gb }
+          }
+        })
+      );
+      // The File storage card below prints this machine's real directories; photograph invented ones.
+      await page.route("**/api/settings/storage", async (r) => {
+        const real = await r.fetch();
+        const body = (await real.text()).replace(/"(?:[A-Za-z]:\\\\|\/)([^"]*)"/g, (_m, p: string) => `"/var/lib/timesphere/${p.split(/\\\\|\//).pop()}"`);
+        await r.fulfill({ response: real, body });
+      });
+      await signIn(page);
+      await page.goto("/app/settings");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 15_000 });
+      await page.waitForLoadState("networkidle");
+      const tab = page.getByRole("tab", { name: "Storage & logs", exact: true });
+      await ((await tab.count()) ? tab : page.getByRole("button", { name: "Storage & logs", exact: true })).first().click();
+      await expect(page.getByText("Workspace storage", { exact: true }).first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await snap(page, "settings-storage");
     });
 
     test("capture ask-ai", async ({ page }) => {

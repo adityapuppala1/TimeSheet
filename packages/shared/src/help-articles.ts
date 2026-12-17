@@ -275,6 +275,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Where your plan includes AI insights and your admin turned them on for individuals, suggestions appear beside the numbers; otherwise you get the rule-based tips."
     ],
     notes: "Only you see this view. Suggestions are built from aggregates, never raw coordinates, face data or anyone else's text.",
+    screenshot: "attendance-my.png",
     keywords: ["my attendance", "history", "insights", "analytics", "punch history", "suggestions"]
   },
   {
@@ -1819,6 +1820,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Only files the workspace can still reach count. Deleting an attachment, a ticket or a timesheet entry gives its space back within a minute. Anything else leaves the total at the next count, which runs every six hours; press Recount now to count straight away."
     ],
     notes: "The figure is kept up to date as files are uploaded, so the page never has to scan the disk. Need more room? Delete files you no longer need, or ask your provider about a larger plan or a storage override.",
+    screenshot: "settings-storage.png",
     keywords: ["storage", "storage limit", "disk space", "quota", "full", "upload refused", "storage_limit_reached", "attachments", "file size", "80%", "95%", "recount", "gb"]
   },
   {
