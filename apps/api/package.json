@@ -60,7 +60,7 @@
     "libphonenumber-js": "^1.13.10",
     "mailparser": "^3.7.4",
     "mammoth": "^1.8.0",
-    "mariadb": "~3.4.7",
+    "mariadb": "^3.5.4",
     "morgan": "^1.10.0",
     "multer": "^2.2.0",
     "nanoid": "^6.0.1",

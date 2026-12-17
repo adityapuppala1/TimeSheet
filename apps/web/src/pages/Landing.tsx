@@ -55,6 +55,7 @@ import {
   Gauge,
   GitBranch,
   GitPullRequest,
+  HardDrive,
   Inbox,
   KeyRound,
   LayoutDashboard,
@@ -610,6 +611,12 @@ const FEATURES: Feature[] = [
     group: "Platform & security",
     title: "Run it where you want",
     body: "One codebase, two shapes: a single-organization on-premise install or the multi-organization SaaS path. A one-command installer, Docker Compose overlays for an external database and HTTPS, and a Helm chart with autoscaling. The What's-new page falls back to the bundled changelog, so an air-gapped install still knows what it's running."
+  },
+  {
+    icon: HardDrive,
+    group: "Platform & security",
+    title: "Backups that bring the files back too",
+    body: "A scheduled backup writes each workspace's files beside its database dump: attachments, HR documents still encrypted (the key is never in the archive), profile pictures and the logo, with a manifest a test restore checks file by file. Face images are left out on purpose. Each workspace also has a file storage limit from its plan, counted as files arrive rather than by scanning the disk: super admins are warned at 80% and 95%, and at 100% new uploads stop while reading, downloading and deleting keep working. The console shows free disk space per volume, amber under 15% and red under 5%."
   },
   {
     icon: Activity,

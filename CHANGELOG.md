@@ -10,6 +10,64 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 8.1.0 — Files in backups, a storage limit per workspace, and People fixes — 2026-12-17
+
+Backups now carry each workspace's files, and every workspace gets a file storage limit from its plan.
+The limits apply as soon as you update. See **Upgrade notes** at the end.
+
+### ✨ Files in backups, and disk space
+
+- **A scheduled backup now also saves the workspace's files**, in an archive beside the database dump:
+  ticket, timesheet and email attachments, HR documents (still encrypted, and the HR keys are never in it),
+  profile pictures and the logo. Face images are never included.
+- **The database is always kept.** If the files archive fails or is too large, the backup still succeeds,
+  the run says **files failed** or **files too large**, and the failure alert reports it as partial.
+- **Test restore checks the files too**: it unpacks the archive into a scratch folder and checks every file
+  against the list stored with it. `docs/DEPLOYMENT.md` explains how to restore files by hand.
+- **A Disk space card** on the platform console's Backups page shows free space for each disk the
+  backups and uploads use: amber under 15% free, red under 5%.
+
+### ✨ A file storage limit for each workspace
+
+- **Every plan has a file storage limit**: Starter 1 GB, Team 25 GB and Enterprise 250 GB. A platform admin
+  can set a different limit for one workspace under its feature overrides.
+- **Everything uploaded counts together**: attachments, HR documents and policies, profile pictures and the
+  logo. Face images do not count.
+- **Workspace Settings → Storage & logs** shows what is used, split by type, with **Recount now**.
+- **Super admins are told at 80% and at 95%**, by a notification and an email, once each time.
+- **At 100% new uploads are refused.** Reading, downloading and deleting files still work, and so do face
+  punches and replacing the logo. A ticket that arrives by email is always created; an attachment that
+  does not fit is left off it.
+- **The platform console's Organizations table** has a Storage column, and the pricing dialog shows each
+  plan's file storage.
+
+### 🐛 Fixes
+
+- **People and Onboarding** use the same profile cards as the rest of the app.
+- **User management updates straight away**: the table and the person's other screens refresh as soon as you
+  save, invite, deactivate or import, and a saved join date or birthday no longer shows blank when you open
+  the person again.
+- **With People (HR) on, the birthday is read-only in User management**, with a link to the HR profile where it
+  is changed through an HR request.
+- **Attendance pages** no longer leave gaps in My attendance, Leave and Overtime layouts.
+- **No more database errors in the log** each time an attendance or payroll notice had already been sent.
+- **Email templates**: a card's contents no longer spill past its edge.
+
+### 🔒 Security
+
+- **Dependency updates** for five advisories: the MariaDB database driver (3.5.4 or later), and the `minimatch`
+  and `glob` libraries used by the linter and the spreadsheet export.
+
+### ⬆️ Upgrade notes
+
+- **One control-plane migration** (`20261217100000_workspace_storage_limit`) runs on update. It sets each plan's
+  file storage limit, and **the limits apply straight away**. A workspace that is already over its limit keeps
+  every file, but cannot upload more until files are deleted or its limit is raised. Check the new Storage
+  column in Organizations after you update.
+- **Backups get larger**, because they now include files. Make sure each backup destination and the API's
+  temp folder have room. To keep database-only backups, set `BACKUP_INCLUDE_FILES=false`. `BACKUP_FILES_MAX_MB`
+  (default 5120) caps the archive for one workspace. Docker Compose and the Helm chart pass both through.
+
 ## 8.0.0 — People (HR): profiles, documents, policies, onboarding, probation, exits and payroll hand-off — 2026-12-17
 
 A major release: TimeSphere gains a full HR module. **People (HR) is off until it is switched on**, and each part of it

@@ -15,10 +15,10 @@
  * engine fetched for itself — `allowPublicKeyRetrieval` does the same here, and only then.
  */
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
-import mariadb from "mariadb";
+import mariadb, { type PoolConfig } from "mariadb";
 
 /** The driver settings a `mysql://` URL describes — shared by the adapter and `runSql`. */
-export function mysqlConnectionConfig(connectionString: string): mariadb.PoolConfig {
+export function mysqlConnectionConfig(connectionString: string): PoolConfig {
   const url = new URL(connectionString);
   const params = url.searchParams;
   const sslAccept = params.get("sslaccept");
