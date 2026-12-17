@@ -206,6 +206,9 @@ export interface OrgListRow {
   stripeSubscriptionId: string | null;
   createdAt: string;
   database: { host: string; databaseName: string; migratedAt: string | null; schemaVersion: string | null } | null;
+  /** File storage against the effective plan limit (storage phase B). Only the LIST route sends it;
+   *  usedBytes is null until the workspace has been counted once. */
+  storage?: { usedBytes: number | null; limitBytes: number; countedAt: string | null };
 }
 
 export interface OrgDetail extends OrgListRow {
@@ -259,7 +262,8 @@ export const PLAN_QUOTAS = [
   { key: "maxDashboards", label: "Max dashboards" },
   { key: "maxGoals", label: "Max goals" },
   { key: "maxChangePolicies", label: "Max change policies" },
-  { key: "hrDocumentStorageMb", label: "HR document storage (MB)" }
+  { key: "hrDocumentStorageMb", label: "HR document storage (MB)" },
+  { key: "storageLimitMb", label: "File storage, all uploads (MB)" }
 ] as const;
 
 export type PlanCapabilityKey = (typeof PLAN_CAPABILITIES)[number]["key"];

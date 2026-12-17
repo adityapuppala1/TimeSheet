@@ -1,4 +1,5 @@
 import { assertUploadIsClean } from "../services/virus-scan.service.js";
+import { holdWorkspaceStorage, recordWorkspaceStorage } from "../services/storage-quota.service.js";
 /**
  * WHAT: `processAvatar()` and `processBrandingLogo()` — re-encode an uploaded image buffer
  * through `sharp` and write the result to disk.
@@ -59,7 +60,15 @@ export async function processAvatar(
   const filename = `avatar-${userId}-${Date.now()}${ext}`;
   const filePath = path.join(destDir, filename);
 
-  await fs.writeFile(filePath, output.data);
+  // STORAGE LIMIT (storage phase B): a new avatar is a user upload, so it is held (and refused with 409
+  // STORAGE_LIMIT_REACHED when the workspace is full) before it is written.
+  const hold = await holdWorkspaceStorage(output.data.length);
+  try {
+    await fs.writeFile(filePath, output.data);
+  } catch (error) {
+    await hold.release();
+    throw error;
+  }
 
   return {
     filePath,
@@ -98,6 +107,9 @@ export async function processBrandingLogo(buffer: Buffer, destDir: string): Prom
   const filename = `logo-${Date.now()}-${randomUUID().slice(0, 8)}.png`;
   const filePath = path.join(destDir, filename);
   await fs.writeFile(filePath, output.data);
+  // STORAGE LIMIT (storage phase B): the logo is counted but never refused. Replacing the workspace's
+  // own branding is not a user upload, and a full workspace must still be able to fix its sign-in page.
+  await recordWorkspaceStorage(output.data.length);
 
   return {
     filePath,

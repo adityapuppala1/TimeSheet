@@ -25,6 +25,13 @@ import request from "supertest";
  * Stubbed rather than configured, because the scan has its own spec (virus-scan.test.ts) that
  * speaks the real clamd protocol to a real socket.
  */
+// Storage phase B: the workspace storage meter lives in the control plane (storage-quota.test.ts covers it);
+// these tests are about the write path, so every hold is granted.
+vi.mock("../../src/services/storage-quota.service.js", () => ({
+  holdWorkspaceStorage: vi.fn(async () => ({ settle: async () => undefined, release: async () => undefined })),
+  recordWorkspaceStorage: vi.fn(async () => undefined),
+  isStorageLimitReached: () => false
+}));
 vi.mock("../../src/services/virus-scan.service.js", () => ({
   assertUploadIsClean: async () => ({ scanned: false, clean: true })
 }));

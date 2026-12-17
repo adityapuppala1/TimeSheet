@@ -87,7 +87,8 @@ import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { checkHrUpload, hrDocumentFileName, normaliseHrUpload } from "../hr-documents/document-file.js";
-import { assertHrStorageRoom, consumeHrStorageReservation, releaseHrStorageReservation, reserveHrStorage } from "../hr-documents/document-quota.js";
+import { assertHrStorageRoom, consumeHrStorageReservation, releaseHrStorageReservation, holdWorkspaceStorageForHr, reserveHrStorage } from "../hr-documents/document-quota.js";
+import type { StorageHold } from "../storage-quota.service.js";
 import type { HrDocumentDownload, HrDocumentUpload } from "../hr-documents/document.service.js";
 import { readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile, type SealedHrFile } from "../hr-documents/document-store.js";
 import { assertHrmsModuleEnabled, getHrmsStatus } from "../hrms-settings.service.js";
@@ -611,12 +612,15 @@ export async function publishHrPolicyVersion(actor: HrActor, policyId: string, u
   // first: the reservation and the file's AAD both need it. Every failure from here releases the reservation.
   const documentId = randomUUID();
   await reserveHrStorage({ documentId, quotaMb: status.documentStorageMb, bytes: bytes.length, selfUploaderId: null });
+  // 6b. Storage phase B: the workspace's total limit too (a refusal gives the HR reservation back).
+  const workspaceHold: StorageHold = await holdWorkspaceStorageForHr(documentId, bytes.length);
   // 7. 3a D15: the file.
   let sealed: SealedHrFile;
   try {
     sealed = await writeHrDocumentFile(documentId, bytes);
   } catch (error) {
     await releaseHrStorageReservation(documentId);
+    await workspaceHold.release();
     throw error;
   }
   let published: PublishedVersion;
@@ -666,10 +670,13 @@ export async function publishHrPolicyVersion(actor: HrActor, policyId: string, u
     });
     // Gap fix D1: the rolled-back transaction put the reservation back; give it up (never throws).
     await releaseHrStorageReservation(documentId);
+    await workspaceHold.release();
     // A lost race on (policyId, number) or documentId means the policy lock was not the one that serialised it: try again.
     if (isHrLockContention(error) || isUniqueViolation(error)) throw busy();
     throw error;
   }
+  // Storage phase B: the meter moves to the sealed size (never throws).
+  await workspaceHold.settle(sealed.sizeBytes);
   // D16, after the commit: everyone it applies to is told in-app. Never awaited, never fails the request.
   runInBackground(noticeHrPolicyPublished(published.policy.id), "hr-policy-notice");
   return committedDetail(actor, published, status.enabled.documents);

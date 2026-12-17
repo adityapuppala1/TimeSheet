@@ -33,6 +33,22 @@ vi.mock("../../src/services/virus-scan.service.js", () => ({
   assertUploadIsClean: async () => ({ scanned: false, clean: true })
 }));
 
+/**
+ * Storage phase B: every write holds its bytes against the workspace's storage limit first. The meter is a
+ * control-plane row (storage-quota.test.ts); here a hold is granted unless a test says the workspace is full.
+ */
+const storage = vi.hoisted(() => ({ full: false, held: [] as number[], released: 0 }));
+vi.mock("../../src/services/storage-quota.service.js", async () => {
+  const { AppError } = await import("../../src/middleware/error.js");
+  return {
+    holdWorkspaceStorage: async (bytes: number) => {
+      if (storage.full) throw new AppError(409, "This workspace has used all of its file storage.", { code: "STORAGE_LIMIT_REACHED" });
+      storage.held.push(bytes);
+      return { settle: async () => undefined, release: async () => { storage.released += 1; } };
+    }
+  };
+});
+
 const {
   categorize,
   processUpload: processUploadRaw,
@@ -162,6 +178,33 @@ describe("processUpload — compressible and pre-compressed files", () => {
   it("doesn't bother gzipping something tiny", async () => {
     const result = await processUpload(fileOf("note.txt", Buffer.from("hi")), owner);
     expect(result.compression).toBe("NONE");
+  });
+});
+
+describe("processUpload — the workspace storage limit (storage phase B)", () => {
+  it("holds the bytes actually stored (after compression), not the bytes uploaded", async () => {
+    storage.held.length = 0;
+    const csv = Buffer.from("date,hours,task\n".repeat(400));
+    const result = await processUpload(fileOf("report.csv", csv, "text/csv"), owner);
+    expect(storage.held).toEqual([result.sizeBytes]);
+    expect(result.sizeBytes).toBeLessThan(csv.length);
+  });
+
+  it("refuses a full workspace with 409 STORAGE_LIMIT_REACHED, writes nothing and removes the staged copy", async () => {
+    const staged = path.join(tempDir, "staged-upload.txt");
+    await fsp.writeFile(staged, "hello");
+    const orgDir = path.join(tempDir, ORG_ID);
+    const before = fs.existsSync(orgDir) ? await fsp.readdir(orgDir) : [];
+    storage.full = true;
+    try {
+      const file = { originalname: "notes.txt", path: staged, mimetype: "text/plain", size: 5 } as Express.Multer.File;
+      await expect(processUpload(file, owner)).rejects.toMatchObject({ statusCode: 409, code: "STORAGE_LIMIT_REACHED" });
+    } finally {
+      storage.full = false;
+    }
+    expect(fs.existsSync(staged)).toBe(false);
+    const after = fs.existsSync(orgDir) ? await fsp.readdir(orgDir) : [];
+    expect(after).toEqual(before);
   });
 });
 

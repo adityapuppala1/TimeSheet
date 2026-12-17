@@ -11,7 +11,7 @@
  * ahead of the build. A row nobody has implemented is a support ticket at best and a refund at
  * worst, so when in doubt it doesn't go in.
  */
-import { BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, type PlanTier } from "@timesheet/shared";
+import { BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, type PlanTier } from "@timesheet/shared";
 import { Check, Minus } from "lucide-react";
 import { Fragment } from "react";
 import { Badge } from "../ui/badge";
@@ -48,6 +48,7 @@ const backupCadence = (tier: PlanTier): Cell => {
   const frequency = PLAN_TIER_LIMITS[tier].backupFrequency;
   return frequency === "NONE" ? false : BACKUP_FREQUENCY_LABEL[frequency];
 };
+const storageLimit = (tier: PlanTier) => formatStorageBytes(PLAN_TIER_LIMITS[tier].storageLimitMb * 1024 * 1024);
 const ssoList = (tier: PlanTier) => PLAN_TIER_LIMITS[tier].allowedSsoProviders.map((p) => TIER_LABEL[p] ?? p).join(", ");
 const chatList = (tier: PlanTier) => {
   const platforms = PLAN_TIER_LIMITS[tier].allowedChatPlatforms;
@@ -208,6 +209,14 @@ const GROUPS: Array<{ group: string; rows: Row[] }> = [
         starter: true,
         team: true,
         enterprise: true
+      },
+      {
+        // Derived: the same constant the upload paths enforce (storage-quota.service.ts).
+        label: "File storage",
+        hint: "Attachments, HR documents, profile pictures and the logo, together.",
+        starter: storageLimit("STARTER"),
+        team: storageLimit("TEAM"),
+        enterprise: storageLimit("ENTERPRISE")
       },
       { label: "Platform-adjustable seat and AI-budget limits", starter: false, team: false, enterprise: true },
       { label: "Dedicated support + uptime SLA", starter: false, team: false, enterprise: true }

@@ -132,7 +132,8 @@ export type PlanningQuota =
   | "maxDashboards"
   | "maxGoals"
   | "maxChangePolicies"
-  | "hrDocumentStorageMb";
+  | "hrDocumentStorageMb"
+  | "storageLimitMb";
 
 /** One boolean capability. Callers should 403 with an upgrade message when this is false. */
 export async function isPlanningCapabilityAllowed(orgId: string, capability: PlanningCapability): Promise<boolean> {
@@ -175,7 +176,8 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     maxDashboards: value<number>("maxDashboards"),
     maxGoals: value<number>("maxGoals"),
     maxChangePolicies: value<number>("maxChangePolicies"),
-    hrDocumentStorageMb: value<number>("hrDocumentStorageMb")
+    hrDocumentStorageMb: value<number>("hrDocumentStorageMb"),
+    storageLimitMb: value<number>("storageLimitMb")
   };
 }
 

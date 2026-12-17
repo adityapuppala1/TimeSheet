@@ -63,6 +63,13 @@ export interface WorkspaceFileRefs {
   documents: DocumentRef[];
   avatarUrls: string[];
   logoFile: string | null;
+  /**
+   * Set only by the storage meter (`readCountedFileRefs`): the names in `<documents>/<orgId>/` that a
+   * live row points at. When set, only those files of the org directory are collected, so a file no row
+   * reaches any more (a deleted attachment, a failed multi-file upload) stops counting. Unset, as for a
+   * backup, the whole org directory is collected.
+   */
+  orgDocumentNames?: ReadonlySet<string>;
 }
 
 export interface CollectedFile {
@@ -137,31 +144,92 @@ export function legacyDocumentNames(ref: DocumentRef): string[] {
   return names;
 }
 
-type PageArgs = { select: { id: true; url: true; storageKey: true }; orderBy: { id: "asc" }; take: number; cursor?: { id: string }; skip?: number };
-type PageRow = { id: string; url: string; storageKey: string | null };
+/**
+ * The on-disk names in `<documents>/<orgId>/` an org-segmented row may have: its storage key's name, the
+ * URL's name decoded and raw (email intake wrote the disk name into the URL unencoded), and the `.gz` twin
+ * a gzipped upload has on disk. Empty for another workspace's row and for a legacy flat one. Pure.
+ */
+export function orgDocumentNames(orgId: string, ref: DocumentRef): string[] {
+  const names: string[] = [];
+  const add = (name: string | null) => {
+    if (name !== null && isFlatName(name) && !names.includes(name)) names.push(name);
+  };
+  const keyPrefix = `${orgId}/`;
+  if (ref.storageKey?.startsWith(keyPrefix)) add(ref.storageKey.slice(keyPrefix.length));
+  const urlPrefix = `/uploads/${orgId}/`;
+  if (ref.url.startsWith(urlPrefix)) {
+    const raw = ref.url.slice(urlPrefix.length);
+    const fromUrl = decoded(raw);
+    add(fromUrl);
+    if (fromUrl !== null) add(`${fromUrl}.gz`);
+    add(raw);
+  }
+  return names;
+}
 
-async function collectLegacyRows(page: (args: PageArgs) => Promise<PageRow[]>, out: DocumentRef[]): Promise<void> {
+type Paging = { orderBy: { id: "asc" }; take: number; cursor?: { id: string }; skip?: number };
+
+/** Every row a keyset-paged query returns, a page at a time, so a large table is never loaded whole. */
+async function eachRow<T extends { id: string }>(page: (paging: Paging) => Promise<T[]>, visit: (row: T) => void): Promise<void> {
   let cursor: string | undefined;
   for (;;) {
-    const rows = await page({ select: { id: true, url: true, storageKey: true }, orderBy: { id: "asc" }, take: REF_PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const rows = await page({ orderBy: { id: "asc" }, take: REF_PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     if (rows.length === 0) return;
-    for (const row of rows) if (legacyDocumentNames(row).length > 0) out.push({ url: row.url, storageKey: row.storageKey });
+    rows.forEach(visit);
     cursor = rows.at(-1)!.id;
   }
+}
+
+const DOCUMENT_SELECT = { id: true, url: true, storageKey: true } as const;
+type DocumentRow = DocumentRef & { id: string };
+
+async function readAvatarsAndLogo(client: PrismaClient): Promise<Pick<WorkspaceFileRefs, "avatarUrls" | "logoFile">> {
+  const users = await client.user.findMany({ where: { avatarUrl: { not: null } }, select: { avatarUrl: true } });
+  const branding = await client.workspaceBranding.findFirst({ where: { id: "global" }, select: { logoFile: true } });
+  return {
+    avatarUrls: users.map((u) => u.avatarUrl).filter((url): url is string => typeof url === "string"),
+    logoFile: branding?.logoFile ?? null
+  };
 }
 
 /** Reads the file references from ONE workspace's own database, paging so a large table is never loaded whole. */
 export async function readWorkspaceFileRefs(client: PrismaClient): Promise<WorkspaceFileRefs> {
   const documents: DocumentRef[] = [];
-  await collectLegacyRows((args) => client.attachment.findMany(args), documents);
-  await collectLegacyRows((args) => client.ticketAttachment.findMany(args), documents);
-  const users = await client.user.findMany({ where: { avatarUrl: { not: null } }, select: { avatarUrl: true } });
-  const branding = await client.workspaceBranding.findFirst({ where: { id: "global" }, select: { logoFile: true } });
-  return {
-    documents,
-    avatarUrls: users.map((u) => u.avatarUrl).filter((url): url is string => typeof url === "string"),
-    logoFile: branding?.logoFile ?? null
+  const keepLegacy = (row: DocumentRef) => {
+    if (legacyDocumentNames(row).length > 0) documents.push({ url: row.url, storageKey: row.storageKey });
   };
+  await eachRow<DocumentRow>((paging) => client.attachment.findMany({ ...paging, select: DOCUMENT_SELECT }), keepLegacy);
+  await eachRow<DocumentRow>((paging) => client.ticketAttachment.findMany({ ...paging, select: DOCUMENT_SELECT }), keepLegacy);
+  return { documents, ...(await readAvatarsAndLogo(client)) };
+}
+
+/**
+ * The storage meter's references (storage-quota.service.ts). Unlike a backup's, only LIVE rows count: an
+ * attachment whose timesheet or ticket is deleted, or a row that is gone, no longer holds space, even though
+ * its file stays on disk (and in backups). Also returns `orgDocumentNames`, so the org directory is counted
+ * by what the rows reach: timesheet and ticket attachments (email intake's included), leave documents and
+ * Requirements Studio source files.
+ */
+export async function readCountedFileRefs(client: PrismaClient, orgId: string): Promise<WorkspaceFileRefs & { orgDocumentNames: Set<string> }> {
+  const documents: DocumentRef[] = [];
+  const names = new Set<string>();
+  const keep = (ref: DocumentRef) => {
+    if (legacyDocumentNames(ref).length > 0) documents.push({ url: ref.url, storageKey: ref.storageKey });
+    for (const name of orgDocumentNames(orgId, ref)) names.add(name);
+  };
+  await eachRow<DocumentRow>((paging) => client.attachment.findMany({ ...paging, where: { timesheet: { deletedAt: null } }, select: DOCUMENT_SELECT }), keep);
+  await eachRow<DocumentRow>((paging) => client.ticketAttachment.findMany({ ...paging, where: { ticket: { deletedAt: null } }, select: DOCUMENT_SELECT }), keep);
+  await eachRow<{ id: string; attachmentUrl: string | null }>(
+    (paging) => client.leaveRequest.findMany({ ...paging, where: { attachmentUrl: { not: null } }, select: { id: true, attachmentUrl: true } }),
+    (row) => keep({ url: row.attachmentUrl ?? "", storageKey: null })
+  );
+  await eachRow<{ id: string; sourceDocumentPath: string | null }>(
+    (paging) => client.requirementsDocument.findMany({ ...paging, where: { sourceDocumentPath: { not: null } }, select: { id: true, sourceDocumentPath: true } }),
+    (row) => {
+      if (row.sourceDocumentPath && isFlatName(row.sourceDocumentPath)) names.add(row.sourceDocumentPath);
+    }
+  );
+  return { documents, ...(await readAvatarsAndLogo(client)), orgDocumentNames: names };
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -200,6 +268,9 @@ async function probeChain(root: string, segments: string[]): Promise<Probe> {
   return { kind: "missing" };
 }
 
+/** Whether a file met in an org-directory walk is collected, by its name and its archive path. */
+type AcceptName = (name: string, archivePath: string) => boolean;
+
 class Collector {
   readonly result: CollectedFiles = { files: [], missing: [], skipped: [] };
   private readonly seen = new Set<string>();
@@ -225,7 +296,7 @@ class Collector {
   }
 
   /** Walk `<root>/<orgId>/` — the org segment IS the membership proof — without following any link. */
-  async walkOrgDirectory(root: string, label: string, alsoExclude: string[], acceptName: (name: string) => boolean = () => true): Promise<void> {
+  async walkOrgDirectory(root: string, label: string, alsoExclude: string[], acceptName: AcceptName = () => true): Promise<void> {
     const orgDir = path.join(root, this.orgId);
     const stat = await lstatOrNull(orgDir);
     if (stat === null) return;
@@ -235,7 +306,7 @@ class Collector {
     await this.walk(orgDir, `${label}/${this.orgId}`, alsoExclude, acceptName);
   }
 
-  private async walk(dir: string, archivePrefix: string, alsoExclude: string[], acceptName: (name: string) => boolean): Promise<void> {
+  private async walk(dir: string, archivePrefix: string, alsoExclude: string[], acceptName: AcceptName): Promise<void> {
     const names = await fs.readdir(dir).catch(() => null);
     if (names === null) return this.skip(archivePrefix, "unreadable");
     for (const name of names.sort()) {
@@ -253,14 +324,14 @@ class Collector {
     }
   }
 
-  private async visit(full: string, archivePath: string, alsoExclude: string[], acceptName: (name: string) => boolean): Promise<void> {
+  private async visit(full: string, archivePath: string, alsoExclude: string[], acceptName: AcceptName): Promise<void> {
     const stat = await lstatOrNull(full);
     if (stat === null) return;
     if (stat === "unreadable") return this.skip(archivePath, "unreadable");
     if (stat.isSymbolicLink()) return this.skip(archivePath, "symlink");
     if (stat.isDirectory()) return this.walk(full, archivePath, alsoExclude, acceptName);
     if (!stat.isFile()) return this.skip(archivePath, "not-a-file");
-    if (acceptName(path.basename(full))) this.add(archivePath, full, stat.size);
+    if (acceptName(path.basename(full), archivePath)) this.add(archivePath, full, stat.size);
   }
 
   /** One file a row names, resolved inside `root` and walked component by component. */
@@ -303,6 +374,23 @@ class Collector {
 }
 
 /**
+ * The org directory of every documents tree. A backup takes all of it. The storage meter
+ * (`refs.orgDocumentNames`) takes only the files live rows name, each once, from the first documents
+ * directory that has it (the configured one before the legacy root, like a read).
+ */
+async function collectOrgDocuments(c: Collector, orgId: string, refs: WorkspaceFileRefs, trees: StorageTrees): Promise<void> {
+  const unclaimed = refs.orgDocumentNames ? new Set(refs.orgDocumentNames) : null;
+  for (const [index, dir] of trees.documents.entries()) {
+    const label = treeLabel(index);
+    const prefix = `${label}/${orgId}/`;
+    const accept: AcceptName | undefined = unclaimed
+      ? (_name, archivePath) => archivePath.startsWith(prefix) && unclaimed.delete(archivePath.slice(prefix.length))
+      : undefined;
+    await c.walkOrgDirectory(dir, label, [trees.hr, trees.avatars, trees.branding], accept);
+  }
+}
+
+/**
  * Every file of `orgId` the archive should hold, each with the proof of membership the header names.
  * Never follows a link, never lists a directory that is not `<tree>/<orgId>`.
  */
@@ -310,9 +398,7 @@ export async function collectWorkspaceFiles(orgId: string, refs: WorkspaceFileRe
   if (!isOrgSegment(orgId)) throw new Error("A files backup needs a UUID organization id.");
   const c = new Collector(orgId, trees);
 
-  for (const [index, dir] of trees.documents.entries()) {
-    await c.walkOrgDirectory(dir, treeLabel(index), [trees.hr, trees.avatars, trees.branding]);
-  }
+  await collectOrgDocuments(c, orgId, refs, trees);
   for (const ref of refs.documents) await c.addLegacyDocument(ref);
 
   for (const url of refs.avatarUrls) {

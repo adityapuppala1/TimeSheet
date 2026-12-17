@@ -210,6 +210,7 @@ model Organization {
   aiAdvice           PlatformAiAdvice[]
   usageSnapshots     OrgUsageSnapshot[]
   alertStates        PlatformAlertState[]
+  storageUsage       OrgStorageUsage?
 
   /// Short-lived SSO handoff codes — see SsoHandoffCode for why they are not in memory.
   ssoHandoffCodes SsoHandoffCode[]
@@ -878,7 +879,15 @@ model PlanTierLimit {
   /// the expensive half: a test restore materialises a whole database somewhere.
   backupPitrEnabled     Boolean         @default(false)
 
-  /// --- Weekly AI/ML Practice Update (3.5.0) -------------------------------------------------
+  /// --- Workspace file storage (storage phase B) ----------------------------------------------
+  /// Megabytes a workspace may store in all: attachments, HR documents, avatars, the logo (never face
+  /// imagery). hrDocumentStorageMb stays a sub-limit. 0 = no new user uploads (fails closed). Same
+  /// restrictive-default rule as every block above; the migration that adds it
+  /// (20261217100000_workspace_storage_limit) runs a guarded UPDATE for ALL THREE tiers, since Starter's
+  /// value is not 0, and a fresh install gets it from the control seed's `...limits` spread.
+  storageLimitMb        Int             @default(0)
+
+  /// --- Weekly AI/ML Practice Update (3.5.0)-------------------------------------------------
   /// Same restrictive-default rule as every block above. Gated for what the artefact CONTAINS —
   /// one document rolling up every project, everyone's hours and every open security finding, then
   /// mailed to addresses with no account here — rather than for what it costs to produce.
@@ -1264,6 +1273,32 @@ model OrgUsageSnapshot {
 
   @@unique([organizationId, day])
   @@index([day])
+}
+
+/// Storage phase B: how much a workspace stores on disk, kept here so neither an upload nor the console
+/// walks the disk to find out (services/storage-quota.service.ts).
+///
+/// `usedBytes` is the figure every hold is judged against: the last walk's total plus every byte
+/// accepted since (minus holds released or settled smaller). An upload holds its bytes with ONE
+/// conditional UPDATE (`usedBytes <= limit - n`), so parallel uploads serialise on this row and cannot
+/// overshoot. A walk adds (its total - usedBytes as read at its start), which keeps uploads accepted
+/// while it ran. Deletes are not subtracted; the next walk frees the space.
+///
+/// Sizes are DOUBLE, not BIGINT, for the TenantDbSample reason: exact to 2^53, and JSON-safe.
+model OrgStorageUsage {
+  organizationId String    @id
+  usedBytes      Float     @default(0)
+  /// The last walk's total, and its split by tree ({ attachments, hrDocuments, avatars, logo }).
+  scannedBytes   Float     @default(0)
+  breakdown      Json?
+  /// Null until the first walk: a hold on a never-measured workspace walks once, synchronously.
+  scannedAt      DateTime?
+  /// The highest warning percentage already sent (0, 80 or 95). Raised by a conditional UPDATE so a
+  /// crossing notifies once however many uploads race over it; lowered when a walk finds less.
+  warnedLevel    Int       @default(0)
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
 /// The platform operator's OWN model configuration, entirely separate from any workspace's.

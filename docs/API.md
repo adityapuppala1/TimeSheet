@@ -2370,6 +2370,22 @@ SUPER_ADMIN. Configuration lives in the environment, not the database — see
   restart. It never lists or returns directory contents. Audited as
   `settings.storage_path_validated`.
 
+- `GET /settings/storage/usage` *(SUPER_ADMIN)* — this workspace's file storage against its plan
+  limit (storage phase B): `{ usedBytes, limitBytes, breakdown: { attachments, hrDocuments,
+  avatars, logo }, sinceCountBytes, countedAt }`. Read from the control-plane meter
+  (`OrgStorageUsage`), never a disk walk per request; the very first read of a never-counted
+  workspace counts it once, and a count older than six hours is refreshed in the background.
+- `POST /settings/storage/usage/recount` *(SUPER_ADMIN)* — counts the workspace's files now (so
+  deletions leave the total) and returns the same shape. A second call within a minute returns the
+  last count instead of walking again. Only files a live row names are counted; deleting an
+  attachment, ticket or timesheet entry also triggers a recount on its own within about 15 seconds.
+
+Uploads past the limit (ticket, timesheet and requirements attachments, HR documents and policies,
+avatars) are refused with **409 `STORAGE_LIMIT_REACHED`**, and only then: if the meter itself cannot be
+read the upload is allowed (fails open) and recounted in the background. Reads, downloads and deletes never are;
+a logo replace is counted but never refused, face imagery is not counted, and inbound email keeps
+the ticket and skips only the attachment that does not fit.
+
 **There is deliberately no PATCH.** Three reasons, and each is sufficient on its own: the paths are
 process-wide while SUPER_ADMIN is per-tenant (one Node process, database-per-org — so org A's admin
 persisting a storage root would silently redirect org B's uploads); an arbitrary absolute path the
@@ -2644,7 +2660,9 @@ state with the tenant app.
   `newPassword` ≥ 12 chars, may not equal the current one or the seeded one. Revokes every **other**
   console session and answers `{ otherSessionsRevoked, usingSeededPassword: false }`.
 - `GET /organizations`, `POST /organizations` `{ name, slug, planTier }` (registry row only, status
-  `PROVISIONING`), `GET /organizations/:id`, `PATCH /organizations/:id`.
+  `PROVISIONING`), `GET /organizations/:id`, `PATCH /organizations/:id`. Each row of the list also
+  carries `storage: { usedBytes | null, limitBytes, countedAt }` (the cached meter against the
+  effective limit; `usedBytes` is null until the workspace has been counted once).
 - `POST /organizations/:id/provision` `{ adminEmail, adminName, adminPassword }` — creates the
   tenant database, migrates and seeds it with that one `SUPER_ADMIN`, flips the org `ACTIVE`, sends
   the welcome email with the sign-in URL (never the password). Answers

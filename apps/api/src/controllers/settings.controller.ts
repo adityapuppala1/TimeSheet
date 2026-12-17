@@ -18,6 +18,7 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { env, serverTimezone } from "../config/env.js";
 import { getLoggingStatus } from "../config/logger.js";
 import { describeStorageLayout, validateDirectory } from "../config/storage-paths.js";
+import { getWorkspaceStorageUsage, recountWorkspaceStorageNow } from "../services/storage-quota.service.js";
 import { requireAuth, requirePermission, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
@@ -180,6 +181,20 @@ settingsRouter.get("/effective-flags", async (_req, res) => {
  */
 settingsRouter.get("/storage", requireSuperAdmin, async (_req, res) => {
   res.json({ storage: describeStorageLayout(), logging: getLoggingStatus() });
+});
+
+/**
+ * Storage phase B: how much of its plan's file storage this workspace uses, from the control-plane meter
+ * (never a disk walk per request; a never-measured workspace is walked once). Super admins only, like the
+ * rest of Storage & logs: the breakdown is workspace-wide totals, no file or person.
+ */
+settingsRouter.get("/storage/usage", requireSuperAdmin, async (_req, res) => {
+  res.json(await getWorkspaceStorageUsage());
+});
+
+/** "Recount now": a fresh walk (at most one a minute answers with a new count), so space freed by deletes shows. */
+settingsRouter.post("/storage/usage/recount", requireSuperAdmin, async (_req, res) => {
+  res.json(await recountWorkspaceStorageNow());
 });
 
 const directoryProbeSchema = z.object({ body: z.object({ path: z.string().max(4096) }).strict() });

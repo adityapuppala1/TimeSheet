@@ -26,6 +26,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { DomainsDialog } from "./DomainsDialog";
 import { Input } from "../../components/ui/input";
+import { Progress } from "../../components/ui/progress";
+import { formatStorageBytes, storageMeterTone } from "@timesheet/shared";
+import { formatStorageUsed, storagePercent } from "../../lib/storage-usage-format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Skeleton } from "../../components/ui/skeleton";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
@@ -70,6 +73,30 @@ const ORG_STATUS_LABEL: Record<OrgStatus, string> = {
 /** What the Database column shows — one definition, so search and sort agree with the cell. */
 const databaseLabel = (row: OrgListRow) => (row.database ? `${row.database.host} / ${row.database.databaseName}` : "Not provisioned");
 
+/** What the Storage column says (storage phase B): used of the effective plan limit. Shared with the CSV. */
+const storageLabel = (row: OrgListRow) => {
+  if (!row.storage) return "";
+  const limit = formatStorageBytes(row.storage.limitBytes);
+  return row.storage.usedBytes === null ? `Not counted / ${limit}` : `${formatStorageUsed(row.storage.usedBytes, row.storage.limitBytes)} / ${limit}`;
+};
+
+const STORAGE_FILL = { ok: "bg-accent", warning: "bg-warning", danger: "bg-destructive" } as const;
+
+/** A workspace's file storage as a small meter. Cached in the control plane: no disk walk per row. */
+function StorageCell({ org }: Readonly<{ org: OrgListRow }>) {
+  const storage = org.storage;
+  if (!storage) return <span className="text-xs text-muted-foreground">—</span>;
+  const used = storage.usedBytes ?? 0;
+  const percent = storagePercent(used, storage.limitBytes);
+  const tone = storage.usedBytes === null ? "ok" : storageMeterTone(used, storage.limitBytes);
+  return (
+    <div className="w-36" title={storage.countedAt ? `Last counted ${new Date(storage.countedAt).toLocaleString()}` : "Not counted yet"}>
+      <p className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{storageLabel(org)}</p>
+      <Progress value={storage.usedBytes === null ? 0 : percent} className="mt-1 h-1.5" indicatorClassName={STORAGE_FILL[tone]} aria-label={`Storage used: ${percent}%`} />
+    </div>
+  );
+}
+
 type SortKey = "name" | "slug" | "status" | "planTier" | "database";
 type SortState = { key: SortKey; dir: "asc" | "desc" } | null;
 
@@ -91,6 +118,8 @@ const ORG_CSV_COLUMNS: Array<CsvColumn<OrgListRow>> = [
   { header: "Status", value: (row) => row.status },
   { header: "Plan tier", value: (row) => row.planTier },
   { header: "Database", value: databaseLabel },
+  { header: "Storage used (bytes)", value: (row) => (row.storage?.usedBytes == null ? "" : String(Math.round(row.storage.usedBytes))) },
+  { header: "Storage limit (bytes)", value: (row) => (row.storage ? String(row.storage.limitBytes) : "") },
   { header: "Created", value: (row) => row.createdAt }
 ];
 
@@ -208,8 +237,8 @@ export function PlatformAdminOrganizations() {
           /* `[&_th]:normal-case`: the shared `TableHead` uppercases, but the sortable headers wrap
              their label in a <button>, and a browser's UA stylesheet sets `text-transform: none`
              on form controls — which beats an INHERITED uppercase. So five headers rendered
-             "Name/Slug/…" while the one plain header shouted "ACTIONS". Title Case for all six. */
-          <ConsoleTable minWidth={960} className="[&_th]:normal-case">
+             "Name/Slug/…" while the one plain header shouted "ACTIONS". Title Case for all of them. */
+          <ConsoleTable minWidth={1120} className="[&_th]:normal-case">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <SortHeader label="Name" column="name" sort={sort} onSort={toggleSort} />
@@ -217,6 +246,7 @@ export function PlatformAdminOrganizations() {
                 <SortHeader label="Status" column="status" sort={sort} onSort={toggleSort} className="w-36" />
                 <SortHeader label="Plan" column="planTier" sort={sort} onSort={toggleSort} className="w-32" />
                 <SortHeader label="Database" column="database" sort={sort} onSort={toggleSort} />
+                <TableHead className="w-40">Storage</TableHead>
                 <TableHead className="w-48 text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -236,6 +266,9 @@ export function PlatformAdminOrganizations() {
                     </span>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{databaseLabel(org)}</TableCell>
+                  <TableCell>
+                    <StorageCell org={org} />
+                  </TableCell>
                   <TableCell className="text-right">
                     <RowActions
                       org={org}

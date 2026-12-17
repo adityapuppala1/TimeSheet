@@ -18,6 +18,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "billing.trial_ended": ["workspace", "billingUrl", "appUrl"],
   "billing.payment_failed": ["workspace", "billingUrl", "appUrl"],
   "billing.plan_changed": ["workspace", "plan", "billingUrl", "appUrl"],
+  // Storage phase B (storage-quota.service.ts), spelled like its notification category.
+  "storage.warning": ["level", "used", "limit", "appUrl"],
   "timesheet.submitted": ["name", "hours", "date", "project", "managerName", "module", "submodule", "activity", "description", "ticketRef", "appUrl"],
   "timesheet.awaiting_review": ["name", "authorName", "hours", "date", "project", "module", "submodule", "activity", "description", "ticketRef", "appUrl"],
   "timesheet.approved": ["name", "hours", "date", "reviewer", "project", "module", "submodule", "activity", "description", "appUrl"],
@@ -130,6 +132,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "billing.trial_ended": "Sent when a free trial expires and the workspace enters its grace window.",
   "billing.payment_failed": "Sent when a renewal payment fails — the workspace is paused, not deleted.",
   "billing.plan_changed": "The receipt for a plan change — sent to the workspace's super admins when a tier actually changes, not when a seat count syncs.",
+  "storage.warning":
+    "To the workspace's super admins when its file storage passes 80% of the plan's limit, and again at 95%. Once per crossing; at 100% new uploads are refused.",
   "workspace.find": "Verification code for \"find my workspaces\" — sent only when the address matches one, and expires in 10 minutes.",
   "timesheet.submitted": "Confirmation to the employee when a timesheet enters the approval queue.",
   "timesheet.awaiting_review":
@@ -316,6 +320,7 @@ export function sampleVariables(key: string): Record<string, string> {
     "billing.trial_ended": { workspace: "Acme", billingUrl: "https://timesphere.local/app/settings?tab=billing", appUrl: "https://timesphere.local" },
     "billing.payment_failed": { workspace: "Acme", billingUrl: "https://timesphere.local/app/settings?tab=billing", appUrl: "https://timesphere.local" },
     "billing.plan_changed": { workspace: "Acme", plan: "Enterprise", billingUrl: "https://timesphere.local/app/settings?tab=billing", appUrl: "https://timesphere.local" },
+    "storage.warning": { level: "80", used: "820 MB", limit: "1 GB", appUrl: "https://timesphere.local" },
     "timesheet.submitted": {
       module: "Payments", submodule: "Checkout", activity: "Development",
       description: "Reworked the retry path so a declined card no longer double-charges.\n\nBlocked for an hour on the sandbox being down.",
@@ -742,6 +747,7 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "billing.trial_ended": { subject: "Your TimeSphere trial has ended", html: compiledTemplates.trialEnded(V("workspace"), 14, V("billingUrl")) },
   "billing.payment_failed": { subject: "A payment for TimeSphere didn't go through", html: compiledTemplates.paymentFailed(V("workspace"), 14, V("billingUrl")) },
   "billing.plan_changed": { subject: "Your TimeSphere plan is now {{plan}}", html: compiledTemplates.planChanged(V("workspace"), V("plan"), V("billingUrl")) },
+  "storage.warning": { subject: "File storage is {{level}}% full", html: compiledTemplates.storageWarning({ level: V("level"), used: V("used"), limit: V("limit") }) },
 
   "timesheet.submitted": {
     subject: "Timesheet submitted - {{date}}",

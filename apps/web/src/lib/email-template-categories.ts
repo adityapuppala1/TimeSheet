@@ -32,7 +32,7 @@ export interface EmailTemplateCategory {
 /** Display order. "Other" is last and only shown when something actually lands in it. */
 export const EMAIL_TEMPLATE_CATEGORIES: EmailTemplateCategory[] = [
   { id: "account", label: "Account & access", description: "Sign-up, password, sign-in and joining a workspace." },
-  { id: "billing", label: "Billing", description: "Trials, payments and plan changes." },
+  { id: "billing", label: "Billing", description: "Trials, payments, plan changes and file storage limits." },
   { id: "timesheets", label: "Timesheets & approvals", description: "Submissions, approvals, reminders and escalations." },
   { id: "attendance", label: "Attendance", description: "Punches, late marks, payroll and absence alerts." },
   { id: "leave", label: "Leave & HR", description: "Leave requests, lapses and probation." },
@@ -63,6 +63,7 @@ const PREFIX: Array<[string, EmailTemplateCategoryId]> = [
   ["workspace.", "account"],
   ["account.", "account"],
   ["billing.", "billing"],
+  ["storage.", "billing"],
   ["timesheet.", "timesheets"],
   ["reminder.", "timesheets"],
   ["attendance.", "attendance"],

@@ -160,6 +160,13 @@ describe("classifyOverrides — what an override actually DOES", () => {
     expect(classifyOverrides(TEAM, { hrDocumentStorageMb: 512 })[0].effect).toBe("restrict");
     expect(grantingKeys(classifyOverrides(TEAM, { hrmsCoreEnabled: true, hrDocumentStorageMb: 2048 }))).toEqual([]);
   });
+
+  it("treats storageLimitMb as a quota: more storage than the tier is a GRANT, less a RESTRICT (storage phase B)", () => {
+    const tier = { ...TEAM, storageLimitMb: 25600 };
+    expect(classifyOverrides(tier, { storageLimitMb: 51200 }).map((e) => [e.key, e.kind, e.effect])).toEqual([["storageLimitMb", "quota", "grant"]]);
+    expect(classifyOverrides(tier, { storageLimitMb: 1024 })[0].effect).toBe("restrict");
+    expect(readFeatureOverrides({ storageLimitMb: 51200 })).toEqual({ storageLimitMb: 51200 });
+  });
 });
 
 describe("readFeatureOverrides — fails quiet and closed", () => {
@@ -412,6 +419,15 @@ describe("plan-limits resolves the override, which is the whole point", () => {
     expect(await getPlanningQuota("org-1", "maxGoals")).toBe(500);
     orgRow = org({ planTier: "TEAM", featureOverrides: { maxGoals: 1 } });
     expect(await getPlanningQuota("org-1", "maxGoals")).toBe(1);
+  });
+
+  it("resolves the storage limit through the same quota path, override winning (storage phase B)", async () => {
+    tierRows = { STARTER: { ...STARTER, storageLimitMb: 1024 }, TEAM: { ...TEAM, storageLimitMb: 25600 } };
+    orgRow = org({ planTier: "TEAM" });
+    expect(await getPlanningQuota("org-1", "storageLimitMb")).toBe(25600);
+    orgRow = org({ planTier: "TEAM", featureOverrides: { storageLimitMb: 102400 } });
+    expect(await getPlanningQuota("org-1", "storageLimitMb")).toBe(102400);
+    expect((await getPlanningEntitlements("org-1")).storageLimitMb).toBe(102400);
   });
 
   it("shows the same answer in the whole-matrix read as in the single check", async () => {

@@ -19,6 +19,13 @@ import { runInTenant } from "../helpers/tenant-context.js";
 
 const gate = vi.hoisted(() => ({ coreOn: true, docsOn: true, onboardingOn: true, quotaMb: 100 }));
 
+// Storage phase B: the workspace storage meter lives in the control plane (storage-quota.test.ts covers it);
+// these tests are about the write path, so every hold is granted.
+vi.mock("../../src/services/storage-quota.service.js", () => ({
+  holdWorkspaceStorage: vi.fn(async () => ({ settle: async () => undefined, release: async () => undefined })),
+  recordWorkspaceStorage: vi.fn(async () => undefined),
+  isStorageLimitReached: () => false
+}));
 vi.mock("../../src/services/hrms-settings.service.js", async () => {
   const { AppError: Err } = await import("../../src/middleware/error.js");
   const status = () => ({

@@ -15,7 +15,8 @@
  * restart. The full reasoning is on the `/settings/storage` route in
  * api/src/controllers/settings.controller.ts.
  *
- * WHO renders this: WorkspaceSettings.tsx's "Storage & logs" tab.
+ * WHO renders this: WorkspaceSettings.tsx's "Storage & logs" tab. The workspace's own usage against
+ * its plan limit (WorkspaceStorageUsageCard) sits above the server cards and loads on its own.
  */
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -29,6 +30,7 @@ import { Label } from "../../components/ui/label";
 import { Skeleton } from "../../components/ui/skeleton";
 import type { DirectoryProbe } from "../../services/api";
 import { settingsApi } from "../../services/api";
+import { WorkspaceStorageUsageCard } from "./WorkspaceStorageUsageCard";
 
 /** One resolved subtree: what it holds, where it is, and whether it works. `envVar` names the
  *  variable that pins it, or is null when the path is derived from the root. */
@@ -72,6 +74,16 @@ function DirectoryRow({
 }
 
 export function StorageAndLogsCard() {
+  return (
+    <div className="grid gap-4">
+      <WorkspaceStorageUsageCard />
+      <ServerStorageCards />
+    </div>
+  );
+}
+
+/** Where this server writes files and logs: process-wide, read-only, probed live. */
+function ServerStorageCards() {
   const status = useQuery({ queryKey: ["settings", "storage"], queryFn: settingsApi.getStorage });
   const [candidate, setCandidate] = useState("");
 

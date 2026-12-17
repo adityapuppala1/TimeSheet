@@ -26,6 +26,7 @@ import mammoth from "mammoth";
 import { documentsDirForOrg } from "../config/storage-paths.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { assertUploadIsClean } from "./virus-scan.service.js";
+import { holdWorkspaceStorage } from "./storage-quota.service.js";
 import { AppError } from "../middleware/error.js";
 
 /** What the frontend should mount for this file. */
@@ -63,9 +64,16 @@ export async function writeSourceFile(fileName: string, bytes: Buffer): Promise<
   // other path; the choke point here is this function rather than processUpload, because these
   // bytes are parsed rather than stored as an attachment.
   await assertUploadIsClean(bytes, fileName);
+  // STORAGE LIMIT (storage phase B): a user upload, held (409 STORAGE_LIMIT_REACHED when full) before the write.
+  const hold = await holdWorkspaceStorage(bytes.length);
   const dir = orgDir();
-  await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(path.join(dir, fileName), bytes);
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, fileName), bytes);
+  } catch (error) {
+    await hold.release();
+    throw error;
+  }
 }
 
 /** Best-effort: a document whose provenance is being cleared should not fail because its file was
