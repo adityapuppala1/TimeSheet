@@ -538,19 +538,12 @@ export function liabilityCsv(report: Pick<LiabilityReport, "people" | "payrollMo
  * Notices: the person (lead times), their manager (one digest), the admins (14 days before)
  * ------------------------------------------------------------------ */
 
-function isUnique(error: unknown): boolean {
-  return (error as { code?: string } | null)?.code === "P2002";
-}
-
 /** Claimed BEFORE the dispatch: whichever sweep wins sends, every other one stays silent. */
 async function claim(userId: string, insightId: string, period: string): Promise<boolean> {
-  try {
-    await prisma.attendanceInsightDismissal.create({ data: { userId, insightId, period } });
-    return true;
-  } catch (error) {
-    if (isUnique(error)) return false;
-    throw error;
-  }
+  // skipDuplicates, not create + catch P2002: "already claimed" is the normal answer on every tick, and Prisma logs a
+  // thrown unique violation as an error before any catch runs. The unique key still decides the race.
+  const { count } = await prisma.attendanceInsightDismissal.createMany({ data: [{ userId, insightId, period }], skipDuplicates: true });
+  return count === 1;
 }
 
 async function claimedAmong(insightId: string, keys: ReadonlyArray<{ userId: string; period: string }>): Promise<Set<string>> {

@@ -397,7 +397,7 @@ describe("the ready notice (D17)", () => {
   it("module on: the payroll team hears it under hr.payroll_action with a fixed-copy email; ADMIN does not", async () => {
     // The two tables the notice reads that the HR world does not model.
     client.holidayCalendar = { findFirst: async () => null };
-    client.attendanceInsightDismissal = { create: async () => ({}) };
+    client.attendanceInsightDismissal = { createMany: async () => ({ count: 1 }) };
     for (const u of world.user) u.timezone = "UTC";
     const sent = await run(() => lockSvc.runPayrollReadyNotice(new Date("2026-12-01T10:00:00Z")));
     const to = state.sent.map((s) => s.userId).sort();
