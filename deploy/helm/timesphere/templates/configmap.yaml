@@ -11,6 +11,8 @@ data:
   ROOT_DOMAIN: {{ .Values.env.rootDomain | quote }}
   MYSQLDUMP_PATH: {{ .Values.env.mysqldumpPath | quote }}
   SNAPSHOT_ROOT: {{ .Values.env.snapshotRoot | default "" | quote }}
+  BACKUP_INCLUDE_FILES: {{ .Values.env.backupIncludeFiles | toString | quote }}
+  BACKUP_FILES_MAX_MB: {{ .Values.env.backupFilesMaxMb | toString | quote }}
   WEB_ORIGIN: {{ .Values.env.webOrigin | quote }}
   APP_BASE_URL: {{ .Values.env.appBaseUrl | quote }}
   API_PORT: "4000"

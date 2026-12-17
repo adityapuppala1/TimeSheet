@@ -52,9 +52,16 @@ export interface DestinationRecord {
   prefix: string | null;
 }
 
-/** Every adapter implements exactly this. */
-interface Adapter {
-  put(object: { key: string; filePath: string; bytes: number }): Promise<{ location: string }>;
+/**
+ * Every adapter implements exactly this.
+ *
+ * `remove` THROWS when the destination refuses a delete, and resolves when the object is already
+ * gone. Retention depends on both halves: a run is marked pruned only after its objects are really
+ * deleted (storage phase A), and a re-tried delete of something gone must not block it forever.
+ */
+export interface BackupAdapter {
+  /** `contentType` defaults to application/sql (the dump); the files archive passes application/gzip. */
+  put(object: { key: string; filePath: string; bytes: number; contentType?: string }): Promise<{ location: string }>;
   list(prefix: string): Promise<StoredObject[]>;
   download(key: string, toFilePath: string): Promise<void>;
   remove(key: string): Promise<void>;
@@ -148,6 +155,19 @@ export const DESTINATION_FIELDS: Record<BackupDestinationKind, { label: string; 
 
 type Secrets = Record<string, string>;
 
+const SQL_CONTENT_TYPE = "application/sql";
+
+/**
+ * OneDrive upload-session chunk: Graph requires each range to be a multiple of 320 KiB and under
+ * 60 MiB. 10 MiB keeps memory bounded per request whatever the file size.
+ */
+export const ONEDRIVE_CHUNK_BYTES = 320 * 1024 * 32;
+
+/** A file as a web stream for `fetch`, so an upload never holds the whole file in memory. */
+function fileBody(filePath: string): ReadableStream<Uint8Array> {
+  return Readable.toWeb(createReadStream(filePath)) as unknown as ReadableStream<Uint8Array>;
+}
+
 export function encryptDestinationSecret(secrets: Secrets): string {
   return encryptSecret(JSON.stringify(secrets));
 }
@@ -213,7 +233,7 @@ function fullKey(record: DestinationRecord, key: string): string {
 /* LOCAL                                                                                       */
 /* ------------------------------------------------------------------------------------------ */
 
-function localAdapter(record: DestinationRecord): Adapter {
+function localAdapter(record: DestinationRecord): BackupAdapter {
   const root = path.resolve(cfg(record).directory || "");
   if (!root) throw new AppError(422, `"${record.name}" has no directory configured.`);
 
@@ -272,7 +292,7 @@ function localAdapter(record: DestinationRecord): Adapter {
 /* S3-compatible                                                                               */
 /* ------------------------------------------------------------------------------------------ */
 
-async function s3Adapter(record: DestinationRecord): Promise<Adapter> {
+async function s3Adapter(record: DestinationRecord): Promise<BackupAdapter> {
   const { S3Client, PutObjectCommand, ListObjectsV2Command, GetObjectCommand, DeleteObjectCommand, HeadBucketCommand } = await import("@aws-sdk/client-s3");
   const c = cfg(record);
   const secrets = readSecrets(record);
@@ -291,14 +311,14 @@ async function s3Adapter(record: DestinationRecord): Promise<Adapter> {
   });
 
   return {
-    async put({ key, filePath, bytes }) {
+    async put({ key, filePath, bytes, contentType }) {
       await client.send(
         new PutObjectCommand({
           Bucket: c.bucket,
           Key: fullKey(record, key),
           Body: createReadStream(filePath),
           ContentLength: bytes,
-          ContentType: "application/sql"
+          ContentType: contentType ?? SQL_CONTENT_TYPE
         })
       );
       return { location: `s3://${c.bucket}/${fullKey(record, key)}` };
@@ -337,7 +357,7 @@ async function s3Adapter(record: DestinationRecord): Promise<Adapter> {
 /* Azure Blob                                                                                  */
 /* ------------------------------------------------------------------------------------------ */
 
-async function azureAdapter(record: DestinationRecord): Promise<Adapter> {
+async function azureAdapter(record: DestinationRecord): Promise<BackupAdapter> {
   const { BlobServiceClient, StorageSharedKeyCredential } = await import("@azure/storage-blob");
   const c = cfg(record);
   const secrets = readSecrets(record);
@@ -353,9 +373,9 @@ async function azureAdapter(record: DestinationRecord): Promise<Adapter> {
   const base = (record.prefix ?? "").replace(/^\/+|\/+$/g, "");
 
   return {
-    async put({ key, filePath }) {
+    async put({ key, filePath, contentType }) {
       const blob = container.getBlockBlobClient(fullKey(record, key));
-      await blob.uploadFile(filePath, { blobHTTPHeaders: { blobContentType: "application/sql" } });
+      await blob.uploadFile(filePath, { blobHTTPHeaders: { blobContentType: contentType ?? SQL_CONTENT_TYPE } });
       return { location: blob.url };
     },
     async list(prefix) {
@@ -404,7 +424,7 @@ async function googleAccessToken(secrets: Secrets): Promise<string> {
   return body.access_token;
 }
 
-function googleAdapter(record: DestinationRecord): Adapter {
+function googleAdapter(record: DestinationRecord): BackupAdapter {
   const c = cfg(record);
   const secrets = readSecrets(record);
   const folderId = c.folderId;
@@ -415,13 +435,16 @@ function googleAdapter(record: DestinationRecord): Adapter {
   async function findByName(token: string, name: string): Promise<{ id: string; size: number; modified: string } | null> {
     const q = encodeURIComponent(`name = '${name.replace(/'/g, "\\'")}' and trashed = false${folderId ? ` and '${folderId}' in parents` : ""}`);
     const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,size,modifiedTime)`, { headers: { authorization: `Bearer ${token}` } });
+    // A refused lookup is NOT "not found": answering null here made remove() report success for an
+    // object it never touched, and retention then forgot a file that is still in the drive.
+    if (!res.ok) throw new AppError(502, `Google would not list the Drive folder: ${res.status}`);
     const body = (await res.json().catch(() => ({}))) as { files?: Array<{ id: string; size?: string; modifiedTime?: string }> };
     const file = body.files?.[0];
     return file ? { id: file.id, size: Number(file.size ?? 0), modified: file.modifiedTime ?? new Date(0).toISOString() } : null;
   }
 
   return {
-    async put({ key, filePath }) {
+    async put({ key, filePath, bytes, contentType }) {
       const token = await googleAccessToken(secrets);
       const metadata = { name: nameFor(key), ...(folderId ? { parents: [folderId] } : {}) };
       // Resumable, because a database dump is not a small file and a simple upload has no recovery
@@ -433,8 +456,14 @@ function googleAdapter(record: DestinationRecord): Adapter {
       });
       const session = start.headers.get("location");
       if (!start.ok || !session) throw new AppError(502, `Google would not start an upload: ${start.status}`);
-      const data = await fs.readFile(filePath);
-      const put = await fetch(session, { method: "PUT", headers: { "content-type": "application/sql" }, body: new Uint8Array(data) });
+      // STREAMED with its length, never read whole: a files archive can be gigabytes, and a buffer that
+      // size takes the API process down with it.
+      const put = await fetch(session, {
+        method: "PUT",
+        headers: { "content-type": contentType ?? SQL_CONTENT_TYPE, "content-length": String(bytes) },
+        body: fileBody(filePath),
+        duplex: "half"
+      } as RequestInit & { duplex: "half" });
       if (!put.ok) throw new AppError(502, `Google rejected the upload: ${put.status}`);
       const created = (await put.json().catch(() => ({}))) as { id?: string };
       return { location: `googledrive://${created.id ?? metadata.name}` };
@@ -468,7 +497,8 @@ function googleAdapter(record: DestinationRecord): Adapter {
       const token = await googleAccessToken(secrets);
       const found = await findByName(token, nameFor(key));
       if (!found) return;
-      await fetch(`https://www.googleapis.com/drive/v3/files/${found.id}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${found.id}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      if (!res.ok && res.status !== 404) throw new AppError(502, `Google refused to delete ${nameFor(key)}: ${res.status}`);
     },
     async test() {
       const token = await googleAccessToken(secrets);
@@ -509,7 +539,35 @@ async function graphAccessToken(secrets: Secrets): Promise<string> {
   return json.access_token;
 }
 
-function oneDriveAdapter(record: DestinationRecord): Adapter {
+/**
+ * Sends `filePath` to a Graph upload session in ONEDRIVE_CHUNK_BYTES ranges, reading one chunk at a
+ * time. A single PUT of the whole file both held it in memory and broke past Graph's 60 MiB
+ * per-request ceiling, so any dump or files archive over that size could not be stored here.
+ */
+async function uploadInChunks(uploadUrl: string, filePath: string): Promise<void> {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const size = (await handle.stat()).size;
+    const buffer = Buffer.alloc(Math.max(1, Math.min(ONEDRIVE_CHUNK_BYTES, size)));
+    let offset = 0;
+    do {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, size - offset), offset);
+      const chunk = new Uint8Array(buffer.subarray(0, bytesRead));
+      const res = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: { "content-length": String(chunk.byteLength), "content-range": `bytes ${offset}-${offset + chunk.byteLength - 1}/${size}` },
+        body: chunk
+      });
+      if (!res.ok) throw new AppError(502, `Microsoft rejected the upload at byte ${offset}: ${res.status}`);
+      offset += bytesRead;
+      if (bytesRead === 0) break;
+    } while (offset < size);
+  } finally {
+    await handle.close();
+  }
+}
+
+function oneDriveAdapter(record: DestinationRecord): BackupAdapter {
   const c = cfg(record);
   const secrets = readSecrets(record);
   const drive = c.driveId ? `/drives/${c.driveId}` : "/me/drive";
@@ -528,13 +586,7 @@ function oneDriveAdapter(record: DestinationRecord): Adapter {
       });
       const sessionBody = (await session.json().catch(() => ({}))) as { uploadUrl?: string; error?: { message?: string } };
       if (!session.ok || !sessionBody.uploadUrl) throw new AppError(502, `Microsoft would not start an upload: ${sessionBody.error?.message ?? session.status}`);
-      const data = await fs.readFile(filePath);
-      const put = await fetch(sessionBody.uploadUrl, {
-        method: "PUT",
-        headers: { "content-length": String(data.byteLength), "content-range": `bytes 0-${data.byteLength - 1}/${data.byteLength}` },
-        body: new Uint8Array(data)
-      });
-      if (!put.ok) throw new AppError(502, `Microsoft rejected the upload: ${put.status}`);
+      await uploadInChunks(sessionBody.uploadUrl, filePath);
       return { location: `onedrive:/${itemPath(key)}` };
     },
     async list(prefix) {
@@ -557,7 +609,9 @@ function oneDriveAdapter(record: DestinationRecord): Adapter {
     },
     async remove(key) {
       const token = await graphAccessToken(secrets);
-      await fetch(`https://graph.microsoft.com/v1.0${drive}/root:/${encodeURI(itemPath(key))}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      const res = await fetch(`https://graph.microsoft.com/v1.0${drive}/root:/${encodeURI(itemPath(key))}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      // 404 is "already gone"; anything else refused must reach the retention sweep as a failure.
+      if (!res.ok && res.status !== 404) throw new AppError(502, `Microsoft refused to delete ${itemPath(key)}: ${res.status}`);
     },
     async test() {
       const token = await graphAccessToken(secrets);
@@ -573,7 +627,7 @@ function oneDriveAdapter(record: DestinationRecord): Adapter {
 /* SFTP                                                                                        */
 /* ------------------------------------------------------------------------------------------ */
 
-async function sftpAdapter(record: DestinationRecord): Promise<Adapter> {
+async function sftpAdapter(record: DestinationRecord): Promise<BackupAdapter> {
   const Client = (await import("ssh2-sftp-client")).default;
   const c = cfg(record);
   const secrets = readSecrets(record);
@@ -631,7 +685,9 @@ async function sftpAdapter(record: DestinationRecord): Promise<Adapter> {
     async remove(key) {
       const client = await connect();
       try {
-        await client.delete(remote(key)).catch(() => undefined);
+        // `notFoundOK`: already gone is success. Every OTHER error (permissions, a full disk, a dropped
+        // connection) used to be swallowed here, and retention then recorded a delete that never happened.
+        await client.delete(remote(key), true);
       } finally {
         await client.end().catch(() => undefined);
       }
@@ -654,7 +710,7 @@ async function sftpAdapter(record: DestinationRecord): Promise<Adapter> {
 /* Factory                                                                                     */
 /* ------------------------------------------------------------------------------------------ */
 
-export async function adapterFor(record: DestinationRecord): Promise<Adapter> {
+export async function adapterFor(record: DestinationRecord): Promise<BackupAdapter> {
   switch (record.kind) {
     case "LOCAL":
       return localAdapter(record);

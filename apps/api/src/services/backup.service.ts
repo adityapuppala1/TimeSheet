@@ -22,20 +22,26 @@
  * 4. GFS IS A PROMOTION, NOT A COPY. One object is kept and TAGGED as the daily, weekly, monthly or
  *    yearly it happens to satisfy — the first backup of a month IS the monthly. Uploading four
  *    copies of the same bytes is the naive reading and quadruples the storage bill for nothing.
+ *
+ * FILES (storage phase A). Beside each dump goes `<dump>.files.tar.gz` (services/backup-files.service.ts).
+ * The DUMP is the primary artefact: an archive that fails or is over BACKUP_FILES_MAX_MB leaves the
+ * run SUCCEEDED, with `metadata.files` saying why and a PARTIAL alert. Retention and the test restore
+ * treat the two objects as one backup; `metadata.files` survives until the archive is gone.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { PrismaClient as ControlPrismaClient } from "../generated/control-client/index.js";
+import { PrismaClient as ControlPrismaClient, type Prisma } from "../generated/control-client/index.js";
 import { BACKUP_FREQUENCY_RANK, backupFrequencyAllowed, PLAN_TIER_LIMITS, type BackupFrequency, type PlanTier } from "@timesheet/shared";
 import { controlPrisma } from "../config/control-prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { decryptSecret } from "../utils/encryption.js";
-import { adapterFor, type DestinationRecord } from "./backup-destination.service.js";
+import { adapterFor, type BackupAdapter, type DestinationRecord } from "./backup-destination.service.js";
+import { backUpWorkspaceFiles, filesArchiveKey, filesOutcomeOf, verifyFilesArchive, type FilesOutcome } from "./backup-files.service.js";
 import { platformAudit } from "./platform-audit.service.js";
 import { sendPlatformTemplate } from "./platform-mail.service.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
@@ -163,7 +169,7 @@ function weekKey(d: Date): string {
  * of January is the daily, the weekly, the monthly and the yearly), which is exactly what makes the
  * scheme cheap — the alternative keeps four copies of identical bytes.
  */
-export function planRetention(runs: RetainableRun[], rules: RetentionRules, now = new Date()): RetentionDecision {
+export function planRetention<T extends RetainableRun>(runs: T[], rules: RetentionRules, now = new Date()): RetentionDecision & { drop: T[] } {
   const ordered = [...runs].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
 
   if (rules.retentionMode === "COUNT") {
@@ -189,7 +195,7 @@ export function planRetention(runs: RetainableRun[], rules: RetentionRules, now 
   ];
 
   const keep: Array<{ id: string; tag: string | null }> = [];
-  const drop: RetainableRun[] = [];
+  const drop: T[] = [];
   for (const run of ordered) {
     let tag: string | null = null;
     for (const slot of slots) {
@@ -336,7 +342,35 @@ export interface RunBackupResult {
   objectKey?: string;
   bytes?: number;
   checksum?: string;
+  /** What happened to the files archive beside the dump (storage phase A). */
+  files?: FilesOutcome;
   message: string;
+}
+
+const MB = 1_048_576;
+
+/** The files step of a run. Never throws: the dump is already stored, and that is what the run is. */
+async function backUpFilesBesideDump(orgId: string, dsn: string, dumpObjectKey: string, adapter: BackupAdapter): Promise<FilesOutcome> {
+  if (!env.BACKUP_INCLUDE_FILES) return { status: "SKIPPED", reason: "BACKUP_INCLUDE_FILES is off on this server." };
+  return backUpWorkspaceFiles({ orgId, dsn, dumpObjectKey, target: adapter, maxBytes: env.BACKUP_FILES_MAX_MB * MB });
+}
+
+/** One sentence about the files archive, for the run's message and the success alert. */
+function describeFiles(files: FilesOutcome): string {
+  if (files.status === "SUCCEEDED") {
+    const missing = files.missing ? `, ${files.missing} named by a row but missing on disk` : "";
+    return `Files: ${files.count} in ${(files.bytes / MB).toFixed(1)} MB as ${files.objectKey}${missing}.`;
+  }
+  return files.status === "SKIPPED" ? `Files were not backed up: ${files.reason}` : `Files were NOT backed up (${files.status.toLowerCase().replace("_", " ")}): ${files.reason}`;
+}
+
+/**
+ * An overlapping run's retention sweep can prune this run while its archive is still uploading. The
+ * pruned row (objectKey null) is never swept again, so the archive just stored is removed here.
+ */
+async function recordFilesOutcome(runId: string, by: string, files: Awaited<ReturnType<typeof backUpFilesBesideDump>>, adapter: Awaited<ReturnType<typeof adapterFor>>): Promise<void> {
+  const { count } = await controlPrisma.backupRun.updateMany({ where: { id: runId, objectKey: { not: null } }, data: { metadata: { by, files } } });
+  if (count === 0 && "objectKey" in files && files.objectKey) await adapter.remove(files.objectKey);
 }
 
 /**
@@ -393,12 +427,19 @@ export async function runBackup(orgId: string, opts: { kind: RunKind; actorLabel
 
     const adapter = await adapterFor(destination);
     await adapter.put({ key: objectKey, filePath: tmp, bytes });
-
+    // The dump is safe from here on, so the run is SUCCEEDED BEFORE the files step: a crash while
+    // archiving leaves a recorded dump (retention can still prune it), not a stuck RUNNING row.
+    // The temp dump goes now rather than in `finally`, so the archive never shares the disk with it.
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
     const finished = await controlPrisma.backupRun.update({
       where: { id: run.id },
-      data: { status: "SUCCEEDED", finishedAt: new Date(), bytes: BigInt(bytes), checksumSha256: checksum }
+      data: { status: "SUCCEEDED", finishedAt: new Date(), bytes: BigInt(bytes), checksumSha256: checksum, metadata: { by: opts.actorLabel, files: { status: "RUNNING" } } }
     });
 
+    const files = await backUpFilesBesideDump(orgId, dsn, objectKey, adapter);
+    await recordFilesOutcome(run.id, opts.actorLabel, files, adapter).catch((error) => console.warn(`[backup] could not record the files outcome for ${org.slug}: ${(error as Error).message}`));
+
+    const dumpLine = `${(bytes / MB).toFixed(1)} MB written as ${objectKey}.`;
     if (policy) {
       await controlPrisma.orgBackupPolicy.update({
         where: { id: policy.id },
@@ -406,16 +447,31 @@ export async function runBackup(orgId: string, opts: { kind: RunKind; actorLabel
       });
       // RULE 3. Only after a success, and only over successes.
       await sweepRetention(orgId, policy.id).catch((error) => console.warn(`[backup] retention sweep failed for ${org.slug}: ${(error as Error).message}`));
-      if (policy.alertOnSuccess) {
+      const partial = files.status === "FAILED" || files.status === "TOO_LARGE";
+      if (partial && policy.alertOnFailure) {
         await alert(
           policy,
-          { workspace: org.name, slug: org.slug, outcome: "SUCCEEDED", destination: destination.name, detail: `${(bytes / 1_048_576).toFixed(1)} MB written as ${objectKey}.` },
+          {
+            workspace: org.name,
+            slug: org.slug,
+            outcome: "PARTIAL",
+            destination: destination.name,
+            detail: `The database was backed up and is safe (${dumpLine}) The uploaded files were NOT backed up: ${files.reason}`
+          },
           orgId
         );
+      } else if (!partial && policy.alertOnSuccess) {
+        await alert(policy, { workspace: org.name, slug: org.slug, outcome: "SUCCEEDED", destination: destination.name, detail: `${dumpLine} ${describeFiles(files)}` }, orgId);
       }
     }
-    await platformAudit(opts.kind === "SCHEDULED" ? "SYSTEM" : "PLATFORM_ADMIN", opts.actorLabel, "backup.run_succeeded", "Organization", orgId, { slug: org.slug, bytes, destination: destination.name, objectKey });
-    return { runId: finished.id, status: "SUCCEEDED", objectKey, bytes, checksum, message: `Backed up ${(bytes / 1_048_576).toFixed(1)} MB to ${destination.name}.` };
+    await platformAudit(opts.kind === "SCHEDULED" ? "SYSTEM" : "PLATFORM_ADMIN", opts.actorLabel, "backup.run_succeeded", "Organization", orgId, {
+      slug: org.slug,
+      bytes,
+      destination: destination.name,
+      objectKey,
+      files: files.status
+    });
+    return { runId: finished.id, status: "SUCCEEDED", objectKey, bytes, checksum, files, message: `Backed up ${(bytes / MB).toFixed(1)} MB to ${destination.name}. ${describeFiles(files)}` };
   } catch (error) {
     const message = error instanceof AppError ? error.message : (error as Error).message;
     await controlPrisma.backupRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), errorMessage: message.slice(0, 1000) } });
@@ -439,6 +495,27 @@ export async function runBackup(orgId: string, opts: { kind: RunKind; actorLabel
 /* Retention sweep                                                                             */
 /* ------------------------------------------------------------------------------------------ */
 
+/**
+ * The files archive a pruned run still has in its destination, or null. A recorded archive is named
+ * by `metadata.files.objectKey`; a run whose archive never finished recording (RUNNING after a crash,
+ * or FAILED after a partial upload) may still have one at the derived key, and deleting a key that
+ * does not exist is a no-op on every adapter. A run from before phase A has no `files` and no archive.
+ */
+function archiveKeyToPrune(dumpObjectKey: string | null, metadata: unknown): string | null {
+  const files = filesOutcomeOf(metadata);
+  if (!files || !dumpObjectKey) return null;
+  if (files.status === "SUCCEEDED") return files.objectKey || null;
+  return files.status === "RUNNING" || files.status === "FAILED" ? filesArchiveKey(dumpObjectKey) : null;
+}
+
+/** The run's metadata once both objects are gone: what the archive held is kept, its key is cleared. */
+function prunedMetadata(metadata: unknown): Prisma.InputJsonObject {
+  const prunedAt = new Date().toISOString();
+  const previous = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? (metadata as Prisma.InputJsonObject) : {};
+  const files = filesOutcomeOf(metadata);
+  return { ...previous, prunedAt, ...(files ? { files: { ...files, ...(files.status === "SUCCEEDED" ? { objectKey: null } : {}), prunedAt } } : {}) } as Prisma.InputJsonObject;
+}
+
 /** Apply the policy: tag the survivors, delete the objects the rules do not keep, mark the rows. */
 export async function sweepRetention(orgId: string, policyId: string): Promise<{ kept: number; deleted: number; failed: number }> {
   const policy = await controlPrisma.orgBackupPolicy.findUnique({ where: { id: policyId }, include: { destination: true } });
@@ -446,7 +523,7 @@ export async function sweepRetention(orgId: string, policyId: string): Promise<{
 
   const runs = await controlPrisma.backupRun.findMany({
     where: { organizationId: orgId, destinationId: policy.destinationId, status: "SUCCEEDED", kind: { in: ["SCHEDULED", "MANUAL"] }, objectKey: { not: null } },
-    select: { id: true, startedAt: true, objectKey: true },
+    select: { id: true, startedAt: true, objectKey: true, metadata: true },
     orderBy: { startedAt: "desc" }
   });
 
@@ -461,10 +538,15 @@ export async function sweepRetention(orgId: string, policyId: string): Promise<{
   let failed = 0;
   for (const run of decision.drop) {
     try {
+      // The ARCHIVE first, then the dump: if the archive delete fails, nothing has changed and the
+      // next sweep retries the whole backup. The other order would clear the row with the archive
+      // still in the destination and nothing left that knows it is there.
+      const archiveKey = archiveKeyToPrune(run.objectKey, run.metadata);
+      if (archiveKey) await adapter.remove(archiveKey);
       if (run.objectKey) await adapter.remove(run.objectKey);
-      // The ROW survives with its object cleared — the monitoring screen should still be able to
+      // The ROW survives with its objects cleared — the monitoring screen should still be able to
       // say a backup happened on that day, and only that its bytes have aged out.
-      await controlPrisma.backupRun.update({ where: { id: run.id }, data: { objectKey: null, retentionTag: null, metadata: { prunedAt: new Date().toISOString() } } });
+      await controlPrisma.backupRun.update({ where: { id: run.id }, data: { objectKey: null, retentionTag: null, metadata: prunedMetadata(run.metadata) } });
       deleted += 1;
     } catch (error) {
       failed += 1;
@@ -477,6 +559,38 @@ export async function sweepRetention(orgId: string, policyId: string): Promise<{
 /* ------------------------------------------------------------------------------------------ */
 /* Test restore                                                                                */
 /* ------------------------------------------------------------------------------------------ */
+
+/**
+ * The files half of a test restore. A run with a stored archive: download it, compare its checksum,
+ * extract it into a scratch directory (absolute paths, `..` and links refused), check every manifest
+ * hash, and delete both temp paths whatever happened. Throws on any mismatch. A run with no archive
+ * passes and says the files were not covered, so a green test restore never implies they were.
+ */
+export async function verifyRunFiles(
+  adapter: Pick<BackupAdapter, "download">,
+  metadata: unknown,
+  runId: string
+): Promise<{ covered: boolean; count?: number; message: string }> {
+  const files = filesOutcomeOf(metadata);
+  if (files?.status !== "SUCCEEDED" || !files.objectKey) {
+    const why = files ? `this backup's files archive is ${files.status.toLowerCase().replace("_", " ")}` : "this backup has no files archive";
+    return { covered: false, message: `Files were not covered: ${why}.` };
+  }
+  const nonce = randomBytes(6).toString("hex");
+  const archive = path.join(os.tmpdir(), `timesphere-restore-files-${runId}-${nonce}.tar.gz`);
+  const scratch = path.join(os.tmpdir(), `timesphere-restore-files-${runId}-${nonce}`);
+  try {
+    await adapter.download(files.objectKey, archive);
+    // The checksum is checked BEFORE extraction, so what is extracted is what was written; the bound
+    // is defence in depth (4x the larger of the cap and 1 GiB, since a cap may have been lowered since).
+    const maxTotalBytes = 4 * Math.max(env.BACKUP_FILES_MAX_MB, 1024) * MB;
+    const verified = await verifyFilesArchive(archive, files.checksum, scratch, { maxTotalBytes });
+    return { covered: true, count: verified.count, message: `Files archive verified: ${verified.count} file${verified.count === 1 ? "" : "s"}, every hash matched.` };
+  } finally {
+    await fs.rm(archive, { force: true }).catch(() => undefined);
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 
 /**
  * Prove a backup reads back, by restoring it into a scratch database and then dropping it.
@@ -528,12 +642,22 @@ export async function testRestore(runId: string, actorLabel: string): Promise<{ 
     if (tables === 0) throw new AppError(502, "The dump imported without error but produced no tables.");
 
     const stat = await fs.stat(tmp).catch(() => null);
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+    const files = await verifyRunFiles(adapter, run.metadata, run.id).catch((error: Error) => {
+      throw new AppError(502, `The database restored, but the files archive failed verification: ${error.message}`);
+    });
     await controlPrisma.backupRun.update({
       where: { id: started.id },
-      data: { status: "SUCCEEDED", finishedAt: new Date(), bytes: stat ? BigInt(stat.size) : null, checksumSha256: checksum, metadata: { of: run.id, by: actorLabel, tables } }
+      data: {
+        status: "SUCCEEDED",
+        finishedAt: new Date(),
+        bytes: stat ? BigInt(stat.size) : null,
+        checksumSha256: checksum,
+        metadata: { of: run.id, by: actorLabel, tables, files: { covered: files.covered, count: files.count ?? 0 } }
+      }
     });
-    await platformAudit("PLATFORM_ADMIN", actorLabel, "backup.test_restore_succeeded", "Organization", run.organizationId, { runId, tables });
-    return { ok: true, message: `Restored ${tables} tables into a scratch database and dropped it. Checksum matched.`, tables, bytes: stat?.size };
+    await platformAudit("PLATFORM_ADMIN", actorLabel, "backup.test_restore_succeeded", "Organization", run.organizationId, { runId, tables, filesCovered: files.covered, files: files.count ?? 0 });
+    return { ok: true, message: `Restored ${tables} tables into a scratch database and dropped it. Checksum matched. ${files.message}`, tables, bytes: stat?.size };
   } catch (error) {
     const message = error instanceof AppError ? error.message : (error as Error).message;
     await controlPrisma.backupRun.update({ where: { id: started.id }, data: { status: "FAILED", finishedAt: new Date(), errorMessage: message.slice(0, 1000) } });

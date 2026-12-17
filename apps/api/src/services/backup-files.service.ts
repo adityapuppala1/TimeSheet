@@ -1,0 +1,539 @@
+/**
+ * WHAT: the files half of a managed backup (storage phase A). After `backup.service.ts#runBackup`
+ * stores a workspace's database dump, this builds `<dump key without .sql>.files.tar.gz` holding that
+ * workspace's uploaded files and a `manifest.json` (path, bytes and sha256 per file), and puts it
+ * through the same destination adapter. A test restore reads it back through `verifyFilesArchive`.
+ *
+ * WHAT IS IN IT:
+ *  - HR documents, `<hr dir>/<orgId>/`, byte for byte. They are already encrypted with per-file keys
+ *    wrapped by HR_DATA_KEYS; nothing here decrypts them, and the key ring is never included.
+ *  - Ticket, timesheet, leave, requirements and email-intake files: `<documents>/<orgId>/` in every
+ *    documents directory `documentReadDirs()` lists (the legacy root too, after a relocation), plus
+ *    the pre-org flat files this workspace's attachment rows name.
+ *  - The avatars this workspace's users point at, and the workspace logo.
+ *  - NOT face imagery. It is stored unencrypted, and a destination can be a third party's drive. The
+ *    manifest says so, so nobody restoring from it wonders where it went.
+ *
+ * TENANT ISOLATION IS THE MAIN RISK. Every tree is shared by every workspace on the host, so a file
+ * is included only when its membership is PROVED: an org-id path segment equal to this workspace's
+ * id, or a row in this workspace's own database naming it. No shared directory is ever swept. No
+ * symlink is ever followed (every path component is lstat'ed, and files are opened O_NOFOLLOW
+ * where the platform has it). The face and staging (`incoming/`) trees are refused wherever they sit.
+ *
+ * STREAMED, NEVER BUFFERED. The archive is written to a temp file a block at a time
+ * (utils/tar-archive.ts) and handed to the adapter as a path.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { PrismaClient } from "@prisma/client";
+import { getTenantClient } from "../config/prisma.js";
+import { avatarsDir, brandingDir, documentReadDirs, faceDir, hrDocumentsDir, isOrgSegment, resolveWithin, stagingDir } from "../config/storage-paths.js";
+import { createTarGzWriter, extractTarGz, TarEntrySkipped } from "../utils/tar-archive.js";
+
+/* ------------------------------------------------------------------------------------------ */
+/* Shapes                                                                                      */
+/* ------------------------------------------------------------------------------------------ */
+
+/** Where each tree is. Injected so tests never touch the real upload directories or a developer's .env. */
+export interface StorageTrees {
+  /** documentReadDirs(): the configured documents directory, then the legacy root if relocated. */
+  documents: string[];
+  avatars: string;
+  branding: string;
+  hr: string;
+  face: string;
+  staging: string;
+}
+
+export function defaultStorageTrees(): StorageTrees {
+  return { documents: documentReadDirs(), avatars: avatarsDir(), branding: brandingDir(), hr: hrDocumentsDir(), face: faceDir(), staging: stagingDir() };
+}
+
+export interface DocumentRef {
+  url: string;
+  storageKey: string | null;
+}
+
+/** The rows in ONE workspace's database that name a file outside an org-segmented directory. */
+export interface WorkspaceFileRefs {
+  /** Only legacy (pre-org, flat) attachment rows; org-segmented ones are covered by the directory. */
+  documents: DocumentRef[];
+  avatarUrls: string[];
+  logoFile: string | null;
+}
+
+export interface CollectedFile {
+  archivePath: string;
+  absolutePath: string;
+  bytes: number;
+}
+
+export type SkipReason = "symlink" | "not-a-file" | "private-tree" | "outside-tree" | "unsafe-name" | "unreadable";
+
+export interface CollectedFiles {
+  files: CollectedFile[];
+  /** Archive paths a row named that the disk does not have. Counted, never fatal. */
+  missing: string[];
+  skipped: Array<{ path: string; reason: SkipReason }>;
+}
+
+export interface ManifestFile {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+export const FILES_MANIFEST_FORMAT = "timesphere-files/1";
+
+const FACE_EXCLUDED_NOTE =
+  "Face imagery is never included: it is stored unencrypted on the server, and a backup destination can be a third party's drive.";
+const HR_KEYS_NOTE = "HR documents are included as stored (encrypted). HR_DATA_KEYS is never included; restore it from your own copy, or the HR files cannot be read.";
+/** A manifest bigger than this is not one we wrote (it would describe millions of files). */
+const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+const REF_PAGE = 2000;
+
+const treeLabel = (index: number) => (index === 0 ? "documents" : "documents-legacy");
+
+/** `acme/acme-<stamp>.sql` → `acme/acme-<stamp>.files.tar.gz`: always beside its dump, in every adapter's key space. */
+export function filesArchiveKey(dumpObjectKey: string): string {
+  return `${dumpObjectKey.endsWith(".sql") ? dumpObjectKey.slice(0, -4) : dumpObjectKey}.files.tar.gz`;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Which rows name which files                                                                 */
+/* ------------------------------------------------------------------------------------------ */
+
+const isFlatName = (name: string) => name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0");
+
+function decoded(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The on-disk names a LEGACY (flat, pre-org) attachment row may have, in the order to try them; empty
+ * for an org-segmented row, which the org directory already covers, and for anything that is not a
+ * plain `/uploads/<name>`. `.gz` is the twin a gzipped upload has on disk. Pure.
+ */
+export function legacyDocumentNames(ref: DocumentRef): string[] {
+  const names: string[] = [];
+  const add = (name: string | null) => {
+    if (name !== null && isFlatName(name) && !names.includes(name)) names.push(name);
+  };
+  const fromUrl = ref.url.startsWith("/uploads/") ? decoded(ref.url.slice("/uploads/".length)) : null;
+  // An org-segmented URL is never a legacy file, whatever its storage key says.
+  if (fromUrl !== null && !isFlatName(fromUrl)) return [];
+  if (ref.storageKey) add(ref.storageKey);
+  if (fromUrl !== null) {
+    add(fromUrl);
+    add(`${fromUrl}.gz`);
+  }
+  return names;
+}
+
+type PageArgs = { select: { id: true; url: true; storageKey: true }; orderBy: { id: "asc" }; take: number; cursor?: { id: string }; skip?: number };
+type PageRow = { id: string; url: string; storageKey: string | null };
+
+async function collectLegacyRows(page: (args: PageArgs) => Promise<PageRow[]>, out: DocumentRef[]): Promise<void> {
+  let cursor: string | undefined;
+  for (;;) {
+    const rows = await page({ select: { id: true, url: true, storageKey: true }, orderBy: { id: "asc" }, take: REF_PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    if (rows.length === 0) return;
+    for (const row of rows) if (legacyDocumentNames(row).length > 0) out.push({ url: row.url, storageKey: row.storageKey });
+    cursor = rows.at(-1)!.id;
+  }
+}
+
+/** Reads the file references from ONE workspace's own database, paging so a large table is never loaded whole. */
+export async function readWorkspaceFileRefs(client: PrismaClient): Promise<WorkspaceFileRefs> {
+  const documents: DocumentRef[] = [];
+  await collectLegacyRows((args) => client.attachment.findMany(args), documents);
+  await collectLegacyRows((args) => client.ticketAttachment.findMany(args), documents);
+  const users = await client.user.findMany({ where: { avatarUrl: { not: null } }, select: { avatarUrl: true } });
+  const branding = await client.workspaceBranding.findFirst({ where: { id: "global" }, select: { logoFile: true } });
+  return {
+    documents,
+    avatarUrls: users.map((u) => u.avatarUrl).filter((url): url is string => typeof url === "string"),
+    logoFile: branding?.logoFile ?? null
+  };
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Collecting the files                                                                        */
+/* ------------------------------------------------------------------------------------------ */
+
+function isSameOrInside(target: string, dir: string): boolean {
+  const relative = path.relative(path.resolve(dir), path.resolve(target));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+async function lstatOrNull(target: string): Promise<import("node:fs").Stats | null | "unreadable"> {
+  try {
+    return await fs.lstat(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : "unreadable";
+  }
+}
+
+type Probe = { kind: "file"; absolutePath: string; bytes: number } | { kind: "missing" } | { kind: SkipReason };
+
+/** Follows `segments` under `root` one lstat at a time: any link on the way, and the file is refused. */
+async function probeChain(root: string, segments: string[]): Promise<Probe> {
+  let current = root;
+  for (let i = 0; i < segments.length; i += 1) {
+    current = path.join(current, segments[i]);
+    const stat = await lstatOrNull(current);
+    if (stat === null) return { kind: "missing" };
+    if (stat === "unreadable") return { kind: "unreadable" };
+    if (stat.isSymbolicLink()) return { kind: "symlink" };
+    const last = i === segments.length - 1;
+    if (last) return stat.isFile() ? { kind: "file", absolutePath: current, bytes: stat.size } : { kind: "not-a-file" };
+    if (!stat.isDirectory()) return { kind: "missing" };
+  }
+  return { kind: "missing" };
+}
+
+class Collector {
+  readonly result: CollectedFiles = { files: [], missing: [], skipped: [] };
+  private readonly seen = new Set<string>();
+
+  constructor(
+    readonly orgId: string,
+    readonly trees: StorageTrees
+  ) {}
+
+  /** Face and staging are refused everywhere; the documents walk also stays out of the other trees. */
+  isPrivate(absolutePath: string, alsoExclude: string[] = []): boolean {
+    return [this.trees.face, this.trees.staging, ...alsoExclude].some((dir) => isSameOrInside(absolutePath, dir));
+  }
+
+  add(archivePath: string, absolutePath: string, bytes: number): void {
+    if (this.seen.has(archivePath)) return;
+    this.seen.add(archivePath);
+    this.result.files.push({ archivePath, absolutePath, bytes });
+  }
+
+  skip(archivePath: string, reason: SkipReason): void {
+    this.result.skipped.push({ path: archivePath, reason });
+  }
+
+  /** Walk `<root>/<orgId>/` — the org segment IS the membership proof — without following any link. */
+  async walkOrgDirectory(root: string, label: string, alsoExclude: string[], acceptName: (name: string) => boolean = () => true): Promise<void> {
+    const orgDir = path.join(root, this.orgId);
+    const stat = await lstatOrNull(orgDir);
+    if (stat === null) return;
+    if (stat === "unreadable") return this.skip(`${label}/${this.orgId}`, "unreadable");
+    if (stat.isSymbolicLink()) return this.skip(`${label}/${this.orgId}`, "symlink");
+    if (!stat.isDirectory()) return;
+    await this.walk(orgDir, `${label}/${this.orgId}`, alsoExclude, acceptName);
+  }
+
+  private async walk(dir: string, archivePrefix: string, alsoExclude: string[], acceptName: (name: string) => boolean): Promise<void> {
+    const names = await fs.readdir(dir).catch(() => null);
+    if (names === null) return this.skip(archivePrefix, "unreadable");
+    for (const name of names.sort()) {
+      const archivePath = `${archivePrefix}/${name}`;
+      const full = path.join(dir, name);
+      if (!isFlatName(name)) {
+        this.skip(archivePath, "unsafe-name");
+        continue;
+      }
+      if (this.isPrivate(full, alsoExclude)) {
+        this.skip(archivePath, "private-tree");
+        continue;
+      }
+      await this.visit(full, archivePath, alsoExclude, acceptName);
+    }
+  }
+
+  private async visit(full: string, archivePath: string, alsoExclude: string[], acceptName: (name: string) => boolean): Promise<void> {
+    const stat = await lstatOrNull(full);
+    if (stat === null) return;
+    if (stat === "unreadable") return this.skip(archivePath, "unreadable");
+    if (stat.isSymbolicLink()) return this.skip(archivePath, "symlink");
+    if (stat.isDirectory()) return this.walk(full, archivePath, alsoExclude, acceptName);
+    if (!stat.isFile()) return this.skip(archivePath, "not-a-file");
+    if (acceptName(path.basename(full))) this.add(archivePath, full, stat.size);
+  }
+
+  /** One file a row names, resolved inside `root` and walked component by component. */
+  async addNamed(root: string, label: string, relative: string): Promise<Probe["kind"]> {
+    const resolved = resolveWithin(root, relative);
+    if (!resolved || this.isPrivate(resolved)) {
+      this.skip(`${label}/${relative.split(/[\\/]+/).join("/")}`, "outside-tree");
+      return "outside-tree";
+    }
+    const segments = path.relative(path.resolve(root), resolved).split(path.sep);
+    const archivePath = `${label}/${segments.join("/")}`;
+    const probe = await probeChain(path.resolve(root), segments);
+    if (probe.kind === "file") this.add(archivePath, probe.absolutePath, probe.bytes);
+    else if (probe.kind !== "missing") this.skip(archivePath, probe.kind);
+    return probe.kind;
+  }
+
+  /** A legacy flat file: the first of its candidate names found in any documents directory. */
+  async addLegacyDocument(ref: DocumentRef): Promise<void> {
+    const names = legacyDocumentNames(ref);
+    if (names.length === 0) return;
+    for (const [index, dir] of this.trees.documents.entries()) {
+      if (await this.addFirstFound(dir, treeLabel(index), names)) return;
+    }
+    this.result.missing.push(`documents/${names[0]}`);
+  }
+
+  /** Archives (or records the refusal of) the first of `names` present in `dir`; false if none is. */
+  private async addFirstFound(dir: string, label: string, names: string[]): Promise<boolean> {
+    for (const name of names) {
+      const probe = await probeChain(path.resolve(dir), [name]);
+      if (probe.kind === "missing") continue;
+      const archivePath = `${label}/${name}`;
+      if (probe.kind === "file" && !this.isPrivate(probe.absolutePath)) this.add(archivePath, probe.absolutePath, probe.bytes);
+      else this.skip(archivePath, probe.kind === "file" ? "private-tree" : probe.kind);
+      return true;
+    }
+    return false;
+  }
+}
+
+/**
+ * Every file of `orgId` the archive should hold, each with the proof of membership the header names.
+ * Never follows a link, never lists a directory that is not `<tree>/<orgId>`.
+ */
+export async function collectWorkspaceFiles(orgId: string, refs: WorkspaceFileRefs, trees: StorageTrees): Promise<CollectedFiles> {
+  if (!isOrgSegment(orgId)) throw new Error("A files backup needs a UUID organization id.");
+  const c = new Collector(orgId, trees);
+
+  for (const [index, dir] of trees.documents.entries()) {
+    await c.walkOrgDirectory(dir, treeLabel(index), [trees.hr, trees.avatars, trees.branding]);
+  }
+  for (const ref of refs.documents) await c.addLegacyDocument(ref);
+
+  for (const url of refs.avatarUrls) {
+    const prefix = "/uploads/avatars/";
+    const relative = url.startsWith(prefix) ? decoded(url.slice(prefix.length)) : null;
+    if (relative === null) continue;
+    if ((await c.addNamed(trees.avatars, "avatars", relative)) === "missing") c.result.missing.push(`avatars/${relative}`);
+  }
+
+  if (refs.logoFile) {
+    const name = path.basename(refs.logoFile);
+    if ((await c.addNamed(trees.branding, "branding", name)) === "missing") c.result.missing.push(`branding/${name}`);
+  }
+
+  // Sealed HR files only: a `<id>.bin.tmp-…` is a write in progress, not a document.
+  await c.walkOrgDirectory(trees.hr, "hr", [], (name) => !name.includes(".tmp-"));
+  return c.result;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Building and verifying the archive                                                          */
+/* ------------------------------------------------------------------------------------------ */
+
+async function sha256File(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
+
+export type BuiltArchive =
+  | { status: "SUCCEEDED"; bytes: number; checksum: string; count: number; missing: number }
+  | { status: "TOO_LARGE"; reason: string };
+
+async function writeArchive(
+  input: { orgId: string; trees: StorageTrees; outFile: string; dumpObjectKey: string },
+  collected: CollectedFiles
+): Promise<{ files: ManifestFile[]; missing: string[] }> {
+  const writer = createTarGzWriter(input.outFile);
+  const files: ManifestFile[] = [];
+  const missing = [...collected.missing];
+  try {
+    for (const file of collected.files) {
+      try {
+        const archived = await writer.addFile(file.archivePath, file.absolutePath);
+        files.push({ path: file.archivePath, ...archived });
+      } catch (error) {
+        // Gone (or swapped for a link) between listing and archiving: nothing was written for it.
+        if (!(error instanceof TarEntrySkipped)) throw error;
+        missing.push(file.archivePath);
+      }
+    }
+    const manifest = {
+      format: FILES_MANIFEST_FORMAT,
+      organizationId: input.orgId,
+      createdAt: new Date().toISOString(),
+      dumpObjectKey: input.dumpObjectKey,
+      // Where each top-level folder of this archive came from on the host, for a restore by hand.
+      trees: {
+        ...Object.fromEntries(input.trees.documents.map((dir, index) => [treeLabel(index), dir])),
+        avatars: input.trees.avatars,
+        branding: input.trees.branding,
+        hr: input.trees.hr
+      },
+      excluded: { face: FACE_EXCLUDED_NOTE, hrDataKeys: HR_KEYS_NOTE },
+      files,
+      missing,
+      skipped: collected.skipped
+    };
+    await writer.addBuffer("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
+    await writer.finish();
+    return { files, missing };
+  } catch (error) {
+    await writer.abort();
+    throw error;
+  }
+}
+
+/**
+ * Builds the archive at `outFile` (created exclusively; the caller owns deleting it). Refuses BEFORE
+ * writing when the files on disk already exceed `maxBytes`, and after, if the archive itself does.
+ */
+export async function buildWorkspaceFilesArchive(input: {
+  orgId: string;
+  refs: WorkspaceFileRefs;
+  trees: StorageTrees;
+  outFile: string;
+  maxBytes: number;
+  dumpObjectKey: string;
+}): Promise<BuiltArchive> {
+  const collected = await collectWorkspaceFiles(input.orgId, input.refs, input.trees);
+  const total = collected.files.reduce((sum, f) => sum + f.bytes, 0);
+  const tooLarge = (bytes: number): BuiltArchive => ({
+    status: "TOO_LARGE",
+    reason: `The workspace's files come to ${mb(bytes)}, over the BACKUP_FILES_MAX_MB cap of ${mb(input.maxBytes)}. The database was backed up; the files were not.`
+  });
+  if (total > input.maxBytes) return tooLarge(total);
+
+  let written: { files: ManifestFile[]; missing: string[] };
+  try {
+    written = await writeArchive(input, collected);
+  } catch (error) {
+    await fs.rm(input.outFile, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  const stat = await fs.stat(input.outFile);
+  if (stat.size > input.maxBytes) {
+    await fs.rm(input.outFile, { force: true }).catch(() => undefined);
+    return tooLarge(stat.size);
+  }
+  return { status: "SUCCEEDED", bytes: stat.size, checksum: await sha256File(input.outFile), count: written.files.length, missing: written.missing.length };
+}
+
+function parseManifest(raw: string): { files: ManifestFile[] } {
+  const parsed: unknown = JSON.parse(raw);
+  const files = (parsed as { files?: unknown })?.files;
+  const valid =
+    (parsed as { format?: unknown })?.format === FILES_MANIFEST_FORMAT &&
+    Array.isArray(files) &&
+    files.every((f) => f && typeof f.path === "string" && typeof f.sha256 === "string" && typeof f.bytes === "number");
+  if (!valid) throw new Error("The files archive's manifest is not one this version wrote.");
+  return { files: files as ManifestFile[] };
+}
+
+/**
+ * The test restore's check for files: the archive is the one recorded (outer sha256), it extracts
+ * safely (utils/tar-archive.ts refuses absolute paths, `..` and links), and every file matches its
+ * manifest hash with nothing extra. `scratchDir` is created here and ALWAYS removed.
+ */
+export async function verifyFilesArchive(archiveFile: string, expectedChecksum: string, scratchDir: string, opts: { maxTotalBytes?: number } = {}): Promise<{ count: number; bytes: number }> {
+  const actual = await sha256File(archiveFile);
+  if (actual !== expectedChecksum) {
+    throw new Error(`Checksum mismatch — the stored files archive is not the one that was written (expected ${expectedChecksum.slice(0, 12)}…, got ${actual.slice(0, 12)}…).`);
+  }
+  await fs.mkdir(scratchDir, { recursive: true });
+  try {
+    const entries = await extractTarGz(archiveFile, scratchDir, opts);
+    const manifestEntry = entries.find((e) => e.path === "manifest.json");
+    if (!manifestEntry) throw new Error("The files archive has no manifest.");
+    if (manifestEntry.bytes > MAX_MANIFEST_BYTES) throw new Error("The files archive's manifest is too large to be ours.");
+    const manifest = parseManifest(await fs.readFile(path.join(scratchDir, "manifest.json"), "utf8"));
+
+    const extracted = new Map(entries.filter((e) => e.path !== "manifest.json").map((e) => [e.path, e]));
+    let bytes = 0;
+    for (const file of manifest.files) {
+      const got = extracted.get(file.path);
+      if (!got) throw new Error(`${file.path} is in the manifest but missing from the files archive.`);
+      if (got.sha256 !== file.sha256 || got.bytes !== file.bytes) throw new Error(`${file.path} does not match its manifest hash.`);
+      extracted.delete(file.path);
+      bytes += got.bytes;
+    }
+    if (extracted.size > 0) throw new Error(`The files archive holds ${extracted.size} file(s) its manifest does not list.`);
+    return { count: manifest.files.length, bytes };
+  } finally {
+    await fs.rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* The step runBackup calls                                                                    */
+/* ------------------------------------------------------------------------------------------ */
+
+/** What `metadata.files` on a backup run records. */
+export type FilesOutcome =
+  | { status: "SUCCEEDED"; objectKey: string; bytes: number; checksum: string; count: number; missing: number }
+  | { status: "FAILED" | "TOO_LARGE" | "SKIPPED"; reason: string };
+
+/** The slice of a destination adapter this needs. */
+export interface FilesArchiveTarget {
+  put(object: { key: string; filePath: string; bytes: number; contentType?: string }): Promise<unknown>;
+  remove(key: string): Promise<void>;
+}
+
+/**
+ * Build the archive for one workspace and store it beside its dump. NEVER THROWS: the dump is the
+ * primary artefact and is already stored, so every failure comes back as an outcome to record.
+ */
+export async function backUpWorkspaceFiles(input: {
+  orgId: string;
+  dsn: string;
+  dumpObjectKey: string;
+  target: FilesArchiveTarget;
+  maxBytes: number;
+  trees?: StorageTrees;
+}): Promise<FilesOutcome> {
+  const tmp = path.join(os.tmpdir(), `timesphere-files-${input.orgId}-${randomBytes(6).toString("hex")}.tar.gz`);
+  const key = filesArchiveKey(input.dumpObjectKey);
+  try {
+    // Outside any request: the same cached tenant client a worker uses (billing-sync.service.ts).
+    const client = await getTenantClient(input.orgId, input.dsn);
+    const refs = await readWorkspaceFileRefs(client);
+    const built = await buildWorkspaceFilesArchive({ orgId: input.orgId, refs, trees: input.trees ?? defaultStorageTrees(), outFile: tmp, maxBytes: input.maxBytes, dumpObjectKey: input.dumpObjectKey });
+    if (built.status === "TOO_LARGE") return built;
+    try {
+      await input.target.put({ key, filePath: tmp, bytes: built.bytes, contentType: "application/gzip" });
+    } catch (error) {
+      // A partial object would never be pruned: no run records it.
+      await input.target.remove(key).catch(() => undefined);
+      throw error;
+    }
+    return { status: "SUCCEEDED", objectKey: key, bytes: built.bytes, checksum: built.checksum, count: built.count, missing: built.missing };
+  } catch (error) {
+    return { status: "FAILED", reason: ((error as Error).message || "The files archive could not be written.").slice(0, 500) };
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * `metadata.files` as stored on a run: an outcome, RUNNING while the archive is being built (or for
+ * good, if the process died then), and with `objectKey: null` + `prunedAt` once retention removed it.
+ */
+export type StoredFilesOutcome =
+  | { status: "SUCCEEDED"; objectKey: string | null; bytes: number; checksum: string; count: number; missing: number; prunedAt?: string }
+  | { status: "FAILED" | "TOO_LARGE" | "SKIPPED"; reason: string; prunedAt?: string }
+  | { status: "RUNNING"; prunedAt?: string };
+
+/** `metadata.files` from a run's JSON, or null for a run made before files were backed up. */
+export function filesOutcomeOf(metadata: unknown): StoredFilesOutcome | null {
+  const files = (metadata as { files?: unknown } | null)?.files;
+  if (!files || typeof files !== "object" || typeof (files as { status?: unknown }).status !== "string") return null;
+  return files as StoredFilesOutcome;
+}

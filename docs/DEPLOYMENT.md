@@ -1757,6 +1757,64 @@ with its own key, and that key is stored wrapped by `HR_DATA_KEYS` in the file's
   data access log rows older than the HR setting "Keep data access log rows for this many years".
   Both follow the once-per-tick rule above.
 
+### Files in managed backups
+
+A managed backup (Platform admin → Backups) writes two objects to the workspace's destination: the
+database dump `<slug>/<slug>-<time>.sql`, and beside it `<slug>/<slug>-<time>.files.tar.gz`, that
+workspace's files.
+
+| Variable | Default when empty | What it does |
+|---|---|---|
+| `BACKUP_INCLUDE_FILES` | `true` | `false` writes the dump only, as before |
+| `BACKUP_FILES_MAX_MB` | `5120` | the largest files archive one workspace's backup may write |
+
+**What the archive holds.** A `manifest.json` (path, bytes and sha256 of every file, the host
+directory each top-level folder came from, and any file a row names that was missing on disk), plus:
+
+- `hr/<orgId>/…`: the HR documents tree, byte for byte, **still encrypted**. `HR_DATA_KEYS` is never
+  in it, so the archive alone reveals nothing, and is useless without your own copy of the key ring.
+- `documents/<orgId>/…`: ticket, timesheet, leave, requirements and email-intake files; and
+  `documents/<name>` for older flat files that one of this workspace's attachment rows names.
+  `documents-legacy/…` is the same for the previous root after `STORAGE_DOCUMENTS_DIR` was moved.
+- `avatars/…` for this workspace's users, and `branding/…` for its logo.
+- **Never face imagery.** It is stored unencrypted, and a destination can be a third party's drive.
+  The manifest says so. Back the face tree up separately if you need it.
+
+Only files that provably belong to the workspace are included (an org-id folder, or a row in that
+workspace's own database naming the file); no shared directory is swept, and no symlink is followed.
+
+**When the archive fails.** The dump is the backup that matters, so the run still succeeds. The run
+records `files: FAILED` or `TOO_LARGE` with the reason, and if the policy alerts on failure, a
+**PARTIAL** alert says the database is safe and the files are not. Raise `BACKUP_FILES_MAX_MB`, or
+free space in the temp directory, where the archive is built. **Retention** deletes the archive with
+its dump; if a delete fails, the run is kept and retried at the next sweep. **Test restore** also
+downloads the archive, checks its checksum, unpacks it into a scratch directory (refusing absolute
+paths, `..` and links), checks every file against the manifest, and deletes the scratch copy. A run
+without an archive passes and says files were not covered.
+
+**Disk space.** Platform admin → Backups shows free space for the temp directory and every storage
+tree, one meter per volume: amber under 15% free, red under 5%. Building an archive needs free space
+in the temp directory about the size of the archive.
+
+### Restoring a managed backup by hand
+
+1. **Database.** Create the empty tenant database and import the dump into it:
+   `mysql --default-character-set=utf8mb4 <tenant_db> < acme-<time>.sql`.
+2. **Files.** Stop the API. Unpack the archive somewhere empty: `mkdir restore && tar -xzf
+   acme-<time>.files.tar.gz -C restore`. `restore/manifest.json` → `trees` names the host directory
+   each top-level folder came from. Copy each folder's *contents* back into the matching directory:
+   `restore/documents/` into the documents directory, `restore/hr/` into `STORAGE_HR_DIR`,
+   `restore/avatars/` into the avatars directory, `restore/branding/` into `<root>/branding`. Keep
+   owner-only permissions on the HR tree (`chmod 700` on directories, `600` on files, owned by the
+   API's user).
+3. **Keys.** Restore `HR_DATA_KEYS` (and `HR_DATA_KEY_ACTIVE`, if you set it) from your own copy. The
+   backup never holds them; without them the HR files cannot be read.
+4. Start the API, then open a ticket attachment and an HR document to check both read back.
+
+To check an archive without restoring it, run `sha256sum` on it and compare the value with the
+files checksum on the run (hover the files badge in Backups → Recent runs). The console's test
+restore does exactly this, then checks every file's hash.
+
 ## Log files
 
 The API logs to stdout unconditionally — Docker, `npm run dev` and systemd journals all read it,

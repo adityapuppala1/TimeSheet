@@ -1115,6 +1115,40 @@ export interface BackupRunRow {
   checksumSha256: string | null;
   errorMessage: string | null;
   retentionTag: string | null;
+  /** The files archive beside the dump (storage phase A); null for older runs and test restores. */
+  files: BackupRunFiles | null;
+}
+
+export type BackupFilesStatus = "SUCCEEDED" | "FAILED" | "TOO_LARGE" | "SKIPPED" | "RUNNING";
+
+export interface BackupRunFiles {
+  status: BackupFilesStatus;
+  count?: number;
+  bytes?: number;
+  /** Files a row named that were not on disk. Counted, never fatal. */
+  missing?: number;
+  /** sha256 of the archive object, for checking a download by hand. */
+  checksum?: string;
+  /** Retention removed the archive with its dump. */
+  pruned?: boolean;
+  reason?: string;
+}
+
+export type DiskLevel = "ok" | "warning" | "critical";
+
+/** One volume the API writes to, and which trees live on it. */
+export interface StorageVolume {
+  freeBytes: number;
+  totalBytes: number;
+  freePercent: number;
+  level: DiskLevel;
+  paths: Array<{ label: string; path: string }>;
+}
+
+export interface StorageVolumesReport {
+  volumes: StorageVolume[];
+  unreadable: Array<{ label: string; path: string; error: string }>;
+  thresholds: { warningFreePercent: number; criticalFreePercent: number };
 }
 
 export interface BackupOverview {
@@ -1136,6 +1170,8 @@ export interface BackupTickResult {
 
 export const platformBackupApi = {
   overview: async () => (await platformAdminApi.get<BackupOverview>("/backups/overview")).data,
+  /** Free space per volume for the temp dir and every storage tree. */
+  disk: async () => (await platformAdminApi.get<StorageVolumesReport>("/backups/disk")).data,
 
   createDestination: async (payload: {
     name: string;
