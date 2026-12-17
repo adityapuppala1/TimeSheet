@@ -180,7 +180,8 @@ import {
 } from "./document-access.js";
 import { checkHrUpload, hrDocumentFileName, normaliseHrUpload } from "./document-file.js";
 import { noticeHrDocumentDecided } from "./document-notices.js";
-import { assertHrStorageRoom, consumeHrStorageReservation, releaseHrStorageReservation, reserveHrStorage } from "./document-quota.js";
+import { assertHrStorageRoom, consumeHrStorageReservation, releaseHrStorageReservation, holdWorkspaceStorageForHr, reserveHrStorage } from "./document-quota.js";
+import type { StorageHold } from "../storage-quota.service.js";
 import { HR_DOCUMENT_ENTITY, readHrDocumentFile, removeHrDocumentFile, writeHrDocumentFile, type SealedHrFile } from "./document-store.js";
 import { hrDocumentTypeUnavailable, lockHrDocumentTypeForUpload, type HrDocumentTypeRow } from "./document-type.service.js";
 
@@ -641,12 +642,15 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
   // the file's AAD both need it). Every failure from here releases the reservation.
   const id = randomUUID();
   await reserveHrStorage({ documentId: id, quotaMb: target.storageMb, bytes: bytes.length, selfUploaderId });
+  // 6c. Storage phase B: the workspace's total limit too (a refusal gives the HR reservation back).
+  const workspaceHold: StorageHold = await holdWorkspaceStorageForHr(id, bytes.length);
   // 7. D2/D15: the file.
   let sealed: SealedHrFile;
   try {
     sealed = await writeHrDocumentFile(id, bytes);
   } catch (error) {
     await releaseHrStorageReservation(id);
+    await workspaceHold.release();
     throw error;
   }
   // 8. The row, under the type's share lock and the owner's lock(s).
@@ -693,9 +697,12 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
     });
     // Gap fix D1: the rolled-back transaction put the reservation back; give it up (never throws).
     await releaseHrStorageReservation(id);
+    await workspaceHold.release();
     if (isHrLockContention(error)) throw busy();
     throw error;
   }
+  // Storage phase B: the meter moves to the sealed size (never throws).
+  await workspaceHold.settle(sealed.sizeBytes);
   // 10. The view. The upload has COMMITTED: from here nothing turns it into a 500 or a 404.
   return committedView(actor, row, typeAtLock, via, "upload");
 }

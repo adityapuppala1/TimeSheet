@@ -231,6 +231,11 @@ export type NotificationCategory =
    *  ("just-in-time" provisioning — auth.service.ts#provisionSsoUser). It was silent until now, and
    *  the people who can undo it should hear about it; news, not something to wait on, so no email. */
   | "sso.user_provisioned"
+  /** To the super admins: the workspace crossed 80% or 95% of its file storage (storage-quota.service.ts).
+   *  Once per crossing; at 100% new uploads are refused. The bell row is this category (no toggle: see the
+   *  `null` in SETTINGS_FIELD); the email is the `storage.warning` template, sent transactionally like the
+   *  billing mail, to the same super admins. */
+  | "storage.warning"
   /** V28, in-app ONLY: colleagues sent this person wishes on their birthday or work anniversary. ONE
    *  row per occasion, updated with the count as more arrive (celebrations.service.ts#notifyCelebrant),
    *  so a popular birthday is one line in the bell, never an inbox flood. */
@@ -386,6 +391,9 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "workflow.attention": null,
   "join.requested": null,
   "sso.user_provisioned": null,
+  // Storage phase B: the bell row has no toggle. Its email is a plan-limit notice sent like the billing mail
+  // (dispatchTransactional, template `storage.warning`, no audit BCC), not a per-person activity email.
+  "storage.warning": null,
   "celebration.wishes": null,
   "attendance.unexplained_digest": "emailUnexplainedDayDigest",
   "attendance.unexplained_day": "emailUnexplainedDayNudge",
@@ -610,6 +618,9 @@ export async function dispatchTransactional(args: {
   /** The category's settings field (`emailPreferenceKey`), when the send belongs to one. Without
    *  it the super-admin audit BCC cannot tell what kind of mail this is and ignores its own mute. */
   preferenceKey?: string;
+  /** Never copied to the super-admin audit BCC: for mail whose recipients ARE the super admins (the
+   *  storage warning), where the BCC would only send them a second copy. */
+  skipBcc?: boolean;
 }) {
   if (!args.to) {
     return { ok: false, status: "SKIPPED" as const, errorMessage: "Recipient missing" };
@@ -625,7 +636,8 @@ export async function dispatchTransactional(args: {
     sensitive: args.sensitive,
     headers: args.headers,
     messageId: args.messageId,
-    preferenceKey: args.preferenceKey
+    preferenceKey: args.preferenceKey,
+    ...(args.skipBcc ? { skipBcc: true } : {})
   });
 }
 

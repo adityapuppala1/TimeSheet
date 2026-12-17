@@ -42,6 +42,7 @@ import { generateTempPassword, hashPassword } from "../utils/security.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { resolvePlatformMailConfig, sendPlatformTemplate } from "../services/platform-mail.service.js";
 import { audit } from "../services/audit.service.js";
+import { storageSummaryFor } from "../services/storage-quota.service.js";
 
 export const platformAdminRouter = Router();
 
@@ -228,11 +229,18 @@ const billing = requirePlatformCapability(platformCapabilities.PLATFORM_BILLING)
 const operate = requirePlatformCapability(platformCapabilities.PLATFORM_OPERATE);
 
 platformAdminRouter.get("/organizations", requirePlatformAdmin, readOnly, async (_req, res) => {
-  const orgs = await controlPrisma.organization.findMany({
-    include: { database: { select: { host: true, databaseName: true, migratedAt: true, schemaVersion: true } } },
-    orderBy: { createdAt: "desc" }
-  });
-  res.json(orgs);
+  const [orgs, usage, tiers] = await Promise.all([
+    controlPrisma.organization.findMany({
+      include: { database: { select: { host: true, databaseName: true, migratedAt: true, schemaVersion: true } } },
+      orderBy: { createdAt: "desc" }
+    }),
+    // Storage phase B: the Storage column comes from the meter rows, never from a tenant database or a disk.
+    controlPrisma.orgStorageUsage.findMany({ select: { organizationId: true, usedBytes: true, scannedAt: true } }),
+    controlPrisma.planTierLimit.findMany({ select: { tier: true, storageLimitMb: true } })
+  ]);
+  const usageByOrg = new Map(usage.map((row) => [row.organizationId, row]));
+  const tierLimitsMb = { STARTER: 0, TEAM: 0, ENTERPRISE: 0, ...Object.fromEntries(tiers.map((t) => [t.tier, t.storageLimitMb])) };
+  res.json(orgs.map((org) => ({ ...org, storage: storageSummaryFor(org, usageByOrg.get(org.id), tierLimitsMb) })));
 });
 
 const createOrgSchema = z.object({
@@ -850,7 +858,8 @@ const quotaKeys = [
   "maxDashboards",
   "maxGoals",
   "maxChangePolicies",
-  "hrDocumentStorageMb"
+  "hrDocumentStorageMb",
+  "storageLimitMb"
 ] as const;
 
 const planTierLimitSchema = z.object({

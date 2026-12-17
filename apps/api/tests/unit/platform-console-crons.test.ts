@@ -22,6 +22,8 @@ vi.mock("../../src/services/billing-sync.service.js", () => ({ reconcileSubscrip
 vi.mock("../../src/services/platform-billing-reconcile.service.js", () => ({ reconcileBilledRevenue: vi.fn() }));
 vi.mock("../../src/services/tenant-db-metrics.service.js", () => ({ sampleAllTenantDatabases: vi.fn() }));
 vi.mock("../../src/services/job-claim.service.js", () => ({ runOncePerTick: vi.fn() }));
+vi.mock("../../src/services/storage-quota.service.js", () => ({ recountWorkspaceStorage: vi.fn() }));
+vi.mock("../../src/workers/run-for-every-org.js", () => ({ runForEveryOrg: vi.fn() }));
 
 beforeEach(() => {
   scheduled.length = 0;
@@ -32,7 +34,8 @@ describe("the console's sweeps run on the platform's clock", () => {
   it.each([
     ["usage snapshot", "../../src/workers/org-usage-snapshot.worker.js", "startOrgUsageSnapshotWorker"],
     ["billed revenue", "../../src/workers/billed-revenue-reconcile.worker.js", "startBilledRevenueReconcileWorker"],
-    ["database sample", "../../src/workers/tenant-db-sample.worker.js", "startTenantDbSampleWorker"]
+    ["database sample", "../../src/workers/tenant-db-sample.worker.js", "startTenantDbSampleWorker"],
+    ["storage usage", "../../src/workers/storage-usage.worker.js", "startStorageUsageWorker"]
   ])("the %s schedule names the platform's zone", async (_name, path, start) => {
     const worker = (await import(path)) as Record<string, () => void>;
     worker[start]();

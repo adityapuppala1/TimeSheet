@@ -1356,6 +1356,16 @@ export interface PlanTierLimits {
    * reads back.
    */
   backupPitrEnabled: boolean;
+
+  /* --- Workspace file storage (storage phase B) -------------------------------------------- */
+  /**
+   * Ceiling on everything a workspace stores on disk, in megabytes: attachments (ticket, timesheet,
+   * leave, Requirements Studio, email intake), HR documents, avatars and the logo. Never face imagery.
+   * `hrDocumentStorageMb` stays a sub-limit inside it. New user uploads are refused once it is reached;
+   * reads, downloads and deletes never are. 0 = no new user uploads at all (fails closed).
+   * Measured and enforced by apps/api/src/services/storage-quota.service.ts.
+   */
+  storageLimitMb: number;
 }
 
 /**
@@ -1453,7 +1463,9 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     // NOT this — every workspace gets one of those, on every plan.
     backupFrequency: "NONE",
     maxBackupDestinations: 0,
-    backupPitrEnabled: false
+    backupPitrEnabled: false,
+    // 1 GB: room for a small team's attachments and avatars, not an archive.
+    storageLimitMb: 1024
   },
   TEAM: {
     seatLimit: UNLIMITED_SEATS,
@@ -1508,7 +1520,9 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     maxBackupDestinations: 1,
     // Test restores and PITR are the expensive half — a whole database materialised to prove a
     // dump reads back — so they are the other thing Enterprise buys.
-    backupPitrEnabled: false
+    backupPitrEnabled: false,
+    // 25 GB in all, of which up to hrDocumentStorageMb may be HR documents.
+    storageLimitMb: 25600
   },
   ENTERPRISE: {
     seatLimit: UNLIMITED_SEATS,
@@ -1549,9 +1563,66 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     // multiplies both egress and storage by twenty-four.
     backupFrequency: "DAILY",
     maxBackupDestinations: 5,
-    backupPitrEnabled: true
+    backupPitrEnabled: true,
+    // 250 GB. More is a per-contract conversation, set as a per-workspace override in the console.
+    storageLimitMb: 256000
   }
 };
+
+/* ======================== Workspace file storage (storage phase B) ======================== */
+
+/** The usage percentages at which a workspace's super admins are warned, once per crossing. */
+export const STORAGE_WARNING_PERCENTS = [80, 95] as const;
+export type StorageWarningLevel = 0 | (typeof STORAGE_WARNING_PERCENTS)[number];
+
+/** Bytes per tree, from the last full count. Face imagery is never counted. */
+export interface WorkspaceStorageBreakdown {
+  /** Ticket, timesheet, leave, Requirements Studio and email-intake files. */
+  attachments: number;
+  hrDocuments: number;
+  avatars: number;
+  logo: number;
+}
+
+/** GET /settings/storage/usage. `usedBytes` = the last count plus bytes accepted since it. */
+export interface WorkspaceStorageUsage {
+  usedBytes: number;
+  /** 0 = the plan allows no new uploads at all. */
+  limitBytes: number;
+  breakdown: WorkspaceStorageBreakdown;
+  /** Accepted since the last count (not in the breakdown yet). */
+  sinceCountBytes: number;
+  /** ISO time of the last full count, or null before the first. */
+  countedAt: string | null;
+}
+
+/** The highest warning percentage `used` has reached (0 for none). No limit, no warnings. */
+export function storageWarningLevel(usedBytes: number, limitBytes: number): StorageWarningLevel {
+  if (limitBytes <= 0) return 0;
+  const percent = (usedBytes / limitBytes) * 100;
+  let level: StorageWarningLevel = 0;
+  for (const p of STORAGE_WARNING_PERCENTS) if (percent >= p) level = p;
+  return level;
+}
+
+/** How a usage bar is painted: amber from the first warning, red when full (or no storage at all). */
+export function storageMeterTone(usedBytes: number, limitBytes: number): "ok" | "warning" | "danger" {
+  if (limitBytes <= 0 || usedBytes >= limitBytes) return "danger";
+  return storageWarningLevel(usedBytes, limitBytes) > 0 ? "warning" : "ok";
+}
+
+/** 1536 -> "1.5 KB", 25 * 1024^3 -> "25 GB". Binary units, one decimal under 10. */
+export function formatStorageBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 || value >= 10 ? 0 : 1;
+  return `${value.toFixed(digits).replace(/\.0$/, "")} ${units[unit]}`;
+}
 
 /* ================================ List price (5.0.0) ==================================== *
  *

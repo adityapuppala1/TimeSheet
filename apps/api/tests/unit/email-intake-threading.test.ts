@@ -36,6 +36,13 @@ vi.mock("../../src/services/notify.service.js", () => ({
 vi.mock("../../src/services/virus-scan.service.js", () => ({ assertUploadIsClean: vi.fn().mockResolvedValue({ clean: true }) }));
 const transitionSpy = vi.fn().mockResolvedValue({});
 vi.mock("../../src/services/ticket-transition.service.js", () => ({ transitionTicketStatus: (...a: unknown[]) => transitionSpy(...a) }));
+const storageHold = vi.hoisted(() => ({
+  hold: vi.fn(async (_bytes: number) => ({ settle: async () => undefined, release: async () => undefined }))
+}));
+vi.mock("../../src/services/storage-quota.service.js", () => ({
+  holdWorkspaceStorage: (bytes: number) => storageHold.hold(bytes),
+  isStorageLimitReached: (error: unknown) => (error as { code?: string } | null)?.code === "STORAGE_LIMIT_REACHED"
+}));
 
 const { automatedDropSummary, processInboundEmail, ticketConfirmationMessageId } = await import("../../src/services/email-intake.service.js");
 const { classifyTicket } = await import("../../src/services/ai.service.js");
@@ -189,6 +196,19 @@ describe("mail delivered through a mailing list is a person's mail", () => {
     expect(result.created).toBe(true);
     expect(ticketCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ title: "Printer is on fire", externalReporterEmail: "jane@customer.example" }) }));
     expect(transactionalSpy).toHaveBeenCalledWith(expect.objectContaining({ to: "jane@customer.example" }));
+  });
+});
+
+describe("a full workspace storage never loses the message", () => {
+  it("creates the ticket and skips only the attachment that does not fit", async () => {
+    storageHold.hold.mockRejectedValueOnce(Object.assign(new Error("full"), { code: "STORAGE_LIMIT_REACHED" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await run({ attachments: [{ filename: "screenshot.pdf", contentType: "application/pdf", content: Buffer.from("%PDF-1.4 tiny") }] });
+    expect(storageHold.hold).toHaveBeenCalledWith(13);
+    expect(ticketCreate).toHaveBeenCalledTimes(1);
+    expect((client as unknown as { ticketAttachment: { create: ReturnType<typeof vi.fn> } }).ticketAttachment.create).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("file storage is full"));
+    warn.mockRestore();
   });
 });
 

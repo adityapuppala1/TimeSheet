@@ -62,7 +62,8 @@ describe("plan tier limits", () => {
         // retention programme takes is separate and applies on every plan.
         backupFrequency: "NONE",
         maxBackupDestinations: 0,
-        backupPitrEnabled: false
+        backupPitrEnabled: false,
+        storageLimitMb: 1024
       },
       TEAM: {
         seatLimit: UNLIMITED_SEATS,
@@ -104,7 +105,8 @@ describe("plan tier limits", () => {
         // the worst case at seven days of work for one dump and one upload a week.
         backupFrequency: "WEEKLY",
         maxBackupDestinations: 1,
-        backupPitrEnabled: false
+        backupPitrEnabled: false,
+        storageLimitMb: 25600
       },
       ENTERPRISE: {
         seatLimit: UNLIMITED_SEATS,
@@ -144,7 +146,8 @@ describe("plan tier limits", () => {
         // multiplies egress and storage by twenty-four and is a per-contract conversation.
         backupFrequency: "DAILY",
         maxBackupDestinations: 5,
-        backupPitrEnabled: true
+        backupPitrEnabled: true,
+        storageLimitMb: 256000
       }
     });
   });
@@ -239,7 +242,8 @@ describe("plan tier limits", () => {
         "maxBlueprints",
         "maxCustomFields",
         "maxDashboards",
-        "hrDocumentStorageMb"
+        "hrDocumentStorageMb",
+        "storageLimitMb"
       ] as const) {
         expect(higher[quota], `${order[i]} ${quota}`).toBeGreaterThanOrEqual(lower[quota]);
       }

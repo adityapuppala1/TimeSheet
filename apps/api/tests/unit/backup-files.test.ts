@@ -23,6 +23,8 @@ const {
   collectWorkspaceFiles,
   filesArchiveKey,
   legacyDocumentNames,
+  orgDocumentNames,
+  readCountedFileRefs,
   readWorkspaceFileRefs,
   verifyFilesArchive
 } = await import("../../src/services/backup-files.service.js");
@@ -198,6 +200,76 @@ describe("readWorkspaceFileRefs", () => {
     };
     const refs = await readWorkspaceFileRefs(client as never);
     expect(refs.documents.map((d) => d.url)).toEqual(["/uploads/flat.png", "/uploads/flat2.png", "/uploads/t.png"]);
+    expect(refs.avatarUrls).toEqual(["/uploads/avatars/u/a.webp"]);
+    expect(refs.logoFile).toBe("logo.png");
+  });
+});
+
+/*
+ * Storage phase B's meter counts what the workspace can still reach, not every file left in its
+ * directory: a deleted attachment's file stays on disk (and in backups), and so do the files a
+ * multi-file upload wrote before a later file in it failed. Backups keep walking the whole directory.
+ */
+describe("the storage meter's references (only files a live row names)", () => {
+  it("derives the on-disk names from a storage key, an encoded or raw URL, and the .gz twin; never another workspace's", () => {
+    expect(orgDocumentNames(ORG_A, { url: `/uploads/${ORG_A}/a%20b.txt`, storageKey: `${ORG_A}/a b.txt.gz` })).toEqual(["a b.txt.gz", "a b.txt", "a%20b.txt"]);
+    expect(orgDocumentNames(ORG_A, { url: `/uploads/${ORG_A}/raw-name.pdf`, storageKey: null })).toEqual(["raw-name.pdf", "raw-name.pdf.gz"]);
+    expect(orgDocumentNames(ORG_A, { url: `/uploads/${ORG_B}/b.pdf`, storageKey: `${ORG_B}/b.pdf` })).toEqual([]);
+    expect(orgDocumentNames(ORG_A, { url: `/uploads/${ORG_A}/..%2F..%2Fetc`, storageKey: null })).toEqual(["..%2F..%2Fetc"]);
+    expect(orgDocumentNames(ORG_A, { url: "/uploads/legacy.png", storageKey: null })).toEqual([]);
+  });
+
+  it("counts only the org-directory files a row names: an orphan from a failed multi-file upload is left out", async () => {
+    // The first two files of a three-file upload were written; the third was refused, so no row names them.
+    await put(path.join(trees.documents[0], ORG_A, "orphan-1.webp"), "written, then the upload failed");
+    await put(path.join(trees.documents[0], ORG_A, "orphan-2.pdf"), "written, then the upload failed");
+    const refs: Refs = { ...refsFor("A"), orgDocumentNames: new Set(["a-attachment.webp", "not-on-disk.pdf"]) };
+    const paths = await archivePaths(ORG_A, refs);
+    expect(paths.filter((p) => p.startsWith(`documents/${ORG_A}/`))).toEqual([`documents/${ORG_A}/a-attachment.webp`]);
+    // Everything else is still counted as before.
+    expect(paths).toContain("documents/legacy-a.png");
+    expect(paths).toContain(`hr/${ORG_A}/11111111-0000-4000-8000-000000000001.bin`);
+    // A backup (no name set) still takes the whole directory, orphans included.
+    expect(await archivePaths(ORG_A, refsFor("A"))).toContain(`documents/${ORG_A}/orphan-1.webp`);
+  });
+
+  it("counts a referenced file once even when it sits in both the configured and the legacy documents directory", async () => {
+    const legacy = path.join(base, "old-uploads");
+    await put(path.join(legacy, ORG_A, "a-attachment.webp"), "an older copy");
+    const both = { ...trees, documents: [trees.documents[0], legacy] };
+    const result = await collectWorkspaceFiles(ORG_A, { documents: [], avatarUrls: [], logoFile: null, orgDocumentNames: new Set(["a-attachment.webp"]) }, both);
+    expect(result.files.map((f) => f.archivePath).filter((p) => p.includes("a-attachment"))).toEqual([`documents/${ORG_A}/a-attachment.webp`]);
+  });
+
+  it("reads only live rows (an attachment of a deleted ticket or timesheet does not count) and names every row-backed file", async () => {
+    const calls: Record<string, unknown[]> = {};
+    const table = (name: string, rows: Array<Record<string, unknown>>) => ({
+      findMany: vi.fn(async (args: { cursor?: { id: string } }) => {
+        calls[name] ??= [];
+        calls[name].push(args);
+        return (args.cursor ? rows.slice(rows.findIndex((r) => r.id === args.cursor!.id) + 1) : rows).slice(0, 2);
+      })
+    });
+    const client = {
+      attachment: table("attachment", [
+        { id: "1", url: `/uploads/${ORG_A}/t1.webp`, storageKey: `${ORG_A}/t1.webp` },
+        { id: "2", url: "/uploads/flat.png", storageKey: null },
+        { id: "3", url: `/uploads/${ORG_A}/t3.txt`, storageKey: `${ORG_A}/t3.txt.gz` }
+      ]),
+      ticketAttachment: table("ticketAttachment", [{ id: "9", url: `/uploads/${ORG_A}/mail-in.pdf`, storageKey: null }]),
+      leaveRequest: table("leaveRequest", [{ id: "L", attachmentUrl: `/uploads/${ORG_A}/sick-note.pdf` }]),
+      requirementsDocument: table("requirementsDocument", [{ id: "R", sourceDocumentPath: "reqdoc-1.pdf" }, { id: "R2", sourceDocumentPath: "../escape.pdf" }]),
+      user: { findMany: vi.fn(async () => [{ avatarUrl: "/uploads/avatars/u/a.webp" }]) },
+      workspaceBranding: { findFirst: vi.fn(async () => ({ logoFile: "logo.png" })) }
+    };
+    const refs = await readCountedFileRefs(client as never, ORG_A);
+    expect(calls.attachment[0]).toMatchObject({ where: { timesheet: { deletedAt: null } } });
+    expect(calls.ticketAttachment[0]).toMatchObject({ where: { ticket: { deletedAt: null } } });
+    expect(calls.attachment).toHaveLength(3); // paged: 2 + 1 + the empty page
+    expect([...refs.orgDocumentNames].sort()).toEqual(
+      ["mail-in.pdf", "mail-in.pdf.gz", "reqdoc-1.pdf", "sick-note.pdf", "sick-note.pdf.gz", "t1.webp", "t1.webp.gz", "t3.txt", "t3.txt.gz"].sort()
+    );
+    expect(refs.documents.map((d) => d.url)).toEqual(["/uploads/flat.png"]);
     expect(refs.avatarUrls).toEqual(["/uploads/avatars/u/a.webp"]);
     expect(refs.logoFile).toBe("logo.png");
   });

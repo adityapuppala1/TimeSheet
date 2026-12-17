@@ -53,6 +53,7 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { documentReadDirs, documentsDirForOrg, isOrgSegment, resolveWithin } from "../config/storage-paths.js";
 import { assertUploadIsClean } from "./virus-scan.service.js";
+import { holdWorkspaceStorage, type StorageHold } from "./storage-quota.service.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 
 const gzip = promisify(zlib.gzip);
@@ -133,6 +134,28 @@ export interface UploadOwner {
   userName?: string | null;
   entityType: "ticket" | "timesheet" | "leave";
   entityId: string;
+}
+
+/**
+ * STORAGE LIMIT (storage phase B): holds the bytes actually stored before anything is written, then
+ * writes them. A refusal (409 STORAGE_LIMIT_REACHED) also removes multer's staged copy, since the upload
+ * never happened; a failed write gives the bytes back.
+ */
+async function writeWithinStorageLimit(file: Express.Multer.File, orgDir: string, targetPath: string, bytes: Buffer): Promise<void> {
+  let hold: StorageHold;
+  try {
+    hold = await holdWorkspaceStorage(bytes.length);
+  } catch (error) {
+    if (file.path) await fsp.rm(file.path, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  try {
+    await fsp.mkdir(orgDir, { recursive: true });
+    await fsp.writeFile(targetPath, bytes);
+  } catch (error) {
+    await hold.release();
+    throw error;
+  }
 }
 
 /**
@@ -236,10 +259,10 @@ export async function processUpload(file: Express.Multer.File, owner: UploadOwne
   const diskName = `${namePrefix}${extension}${compression === "GZIP" ? ".gz" : ""}`;
   const publicName = `${namePrefix}${extension}`;
   const storageKey = `${orgId}/${diskName}`;
+
   const orgDir = documentsDirForOrg(orgId);
-  await fsp.mkdir(orgDir, { recursive: true });
   const targetPath = path.join(orgDir, diskName);
-  await fsp.writeFile(targetPath, outputBuffer);
+  await writeWithinStorageLimit(file, orgDir, targetPath, outputBuffer);
 
   // Disk-storage uploads leave the raw multer file behind; removing it is what makes the saving
   // real rather than notional.

@@ -1803,6 +1803,40 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["platform settings", "smtp", "mail server", "platform admins", "sessions", "audit trail", "control plane", "who did that"]
   },
   {
+    id: "workspace-storage-limit",
+    category: "Workspace settings",
+    title: "File storage: how much your workspace uses, and what happens when it is full",
+    roles: SA,
+    where: "Workspace Settings → Storage & logs → Workspace storage",
+    when: "Checking how close the workspace is to its plan's file storage, or working out why an upload was refused.",
+    steps: [
+      "Open Workspace Settings → Storage & logs. The Workspace storage card shows what is used against your plan's limit (Starter 1 GB, Team 25 GB, Enterprise 250 GB, unless your provider set another), split into attachments, HR documents, profile pictures and the logo.",
+      "Everything counts together: ticket, timesheet and email attachments, HR documents and policies, profile pictures and the logo. Face verification images do not count. HR documents also keep their own, smaller HR document limit inside the total.",
+      "Super admins get an in-app notification and an email when the workspace passes 80% and again at 95%, once per crossing.",
+      "At 100% new uploads are refused with “This workspace has used all of its file storage”. Reading, downloading and deleting files keep working, and so do face punches and replacing the logo.",
+      "A ticket that arrives by email is always created. An attachment that does not fit is left off it and the rest of the message is kept.",
+      "Only files the workspace can still reach count. Deleting an attachment, a ticket or a timesheet entry gives its space back within a minute. Anything else leaves the total at the next count, which runs every six hours; press Recount now to count straight away."
+    ],
+    notes: "The figure is kept up to date as files are uploaded, so the page never has to scan the disk. Need more room? Delete files you no longer need, or ask your provider about a larger plan or a storage override.",
+    keywords: ["storage", "storage limit", "disk space", "quota", "full", "upload refused", "storage_limit_reached", "attachments", "file size", "80%", "95%", "recount", "gb"]
+  },
+  {
+    id: "platform-admin-storage-limits",
+    category: "Platform & operations",
+    title: "Workspace file storage limits",
+    roles: SA,
+    where: "/platform-admin → Organizations (Storage column), Plan tiers, and a workspace's Feature overrides",
+    when: "Seeing which workspaces are close to their file storage, or giving one more room.",
+    steps: [
+      "The Organizations table has a Storage column: each workspace's counted use against its effective limit, amber from 80% and red when full. The CSV export carries both figures in bytes.",
+      "The limit per plan is “File storage, all uploads (MB)” under Plan tiers → Entitlements by tier. Change it there for every workspace on that tier.",
+      "To give one workspace a different limit, open it from Organizations and set storageLimitMb under Feature overrides. Trials use the limit of the tier they are trialling.",
+      "A workspace that has never been counted shows “Not counted” until its first upload or the six-hourly count."
+    ],
+    notes: "There is no overage billing: a full workspace simply cannot upload until files are deleted or its limit is raised.",
+    keywords: ["storage", "storage limit", "quota", "override", "plan limits", "organizations", "disk", "usage", "gb"]
+  },
+  {
     id: "platform-admin-backups",
     category: "Platform & operations",
     title: "Backups: what is kept, and how to restore one",

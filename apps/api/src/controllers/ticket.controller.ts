@@ -32,6 +32,7 @@ import { AppError } from "../middleware/error.js";
 import { preserveTenantContext, upload } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
 import { processUpload } from "../services/attachment-storage.service.js";
+import { scheduleWorkspaceRecount } from "../services/storage-quota.service.js";
 import { audit } from "../services/audit.service.js";
 import { resolveVisiblePeopleNames } from "../services/people-visibility.service.js";
 import { buildTicketMetricSeriesFor } from "../services/ticket-metrics.service.js";
@@ -1031,6 +1032,8 @@ ticketRouter.delete("/:id", requirePermission(permissions.TICKETS_MANAGE), async
   assertNotChangeOwned(existing);
   await prisma.ticket.update({ where: { id: existing.id }, data: { deletedAt: new Date() } });
   await audit(req.user!.id, "ticket.deleted", "Ticket", existing.id);
+  // A deleted ticket's attachments stop counting against the workspace's file storage (storage-quota.service.ts).
+  scheduleWorkspaceRecount();
   res.status(204).send();
 });
 
@@ -1741,6 +1744,8 @@ ticketRouter.delete("/:id/attachments/:attachmentId", requirePermission(permissi
   }
   await prisma.ticketAttachment.delete({ where: { id: attachment.id } });
   await audit(req.user!.id, "ticket.attachment_removed", "Ticket", String(req.params.id), { attachmentId: attachment.id });
+  // The file stays on disk (and in backups) but no longer counts against file storage (storage-quota.service.ts).
+  scheduleWorkspaceRecount();
   res.status(204).send();
 });
 

@@ -291,6 +291,21 @@ export const templates = {
         paragraph(button("View billing", billingUrl, SUCCESS))
     ),
 
+  /**
+   * File storage passed 80% or 95% of the plan's limit (storage-quota.service.ts), to the super admins,
+   * once per crossing. Says plainly what still works at 100%, like the trial mail does: the reading a
+   * customer jumps to is "our files are at risk", and they are not.
+   */
+  storageWarning: (params: { level: string; used: string; limit: string }) =>
+    shell(
+      { title: `File storage is ${params.level}% full`, preheader: `${params.used} of ${params.limit} used.`, accentColor: ACCENT },
+      heading(`File storage is ${escape(params.level)}% full`) +
+        paragraph(`This workspace has used <strong>${escape(params.used)}</strong> of its <strong>${escape(params.limit)}</strong> file storage.`) +
+        paragraph("At 100% new uploads are refused. Reading, downloading and deleting files keep working, and nothing is deleted for you.") +
+        paragraph("To make room, delete attachments you no longer need, or ask about more storage.") +
+        paragraph(button("Open storage settings", appUrl("/app/settings?tab=storage"), ACCENT))
+    ),
+
   /** The "find my workspace" verification code. Deliberately terse: the code IS the content, and a
    *  wall of explanation around a six-digit number is how a phishing template reads. */
   workspaceFind: (code: string) =>

@@ -30,6 +30,7 @@ import { templates } from "../services/mail-templates.js";
 import { computeApprovalDeadline, resolveEscalationsFor } from "../services/sla.service.js";
 import { emitDomainEvent } from "../services/domain-events.js";
 import { processUpload } from "../services/attachment-storage.service.js";
+import { scheduleWorkspaceRecount } from "../services/storage-quota.service.js";
 import { htmlToPlainText, sanitizeRichText } from "../utils/sanitize.js";
 import {
   bindVerificationToRecord,
@@ -1194,6 +1195,8 @@ timesheetRouter.delete("/:id", requirePermission(permissions.TIMESHEETS_WRITE), 
     status: existing.status,
     workDate: existing.workDate.toISOString().slice(0, 10)
   });
+  // A deleted entry's attachments stop counting against the workspace's file storage (storage-quota.service.ts).
+  scheduleWorkspaceRecount();
   res.status(204).send();
 });
 
@@ -1614,6 +1617,8 @@ timesheetRouter.delete("/:id/attachments/:attachmentId", requirePermission(permi
   if (!attachment) throw new AppError(404, "Attachment not found");
 
   await prisma.attachment.delete({ where: { id: attachment.id } });
+  // The file stays on disk (and in backups) but no longer counts against file storage (storage-quota.service.ts).
+  scheduleWorkspaceRecount();
   await audit(req.user!.id, "timesheet.attachment_removed", "Timesheet", entry.id, {
     attachmentId: attachment.id,
     fileName: attachment.fileName

@@ -48,6 +48,7 @@ import { errorCodeOf } from "../../utils/error-code.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
+import { holdWorkspaceStorage, type StorageHold } from "../storage-quota.service.js";
 import { hrDocumentStorageKey, removeHrDocumentFile } from "./document-store.js";
 
 const MB = 1024 * 1024;
@@ -157,6 +158,21 @@ export async function reserveHrStorage(input: HrStorageReservationInput, now: Da
     }, HR_TX_OPTIONS);
   } catch (error) {
     if (isHrLockContention(error)) throw reservationLost();
+    throw error;
+  }
+}
+
+/**
+ * Storage phase B: after the HR reservation, the WORKSPACE's total storage limit (HR's quota is a sub-limit
+ * inside it, and HR bytes count in the total). Held for the plaintext size; the caller settles it to the sealed
+ * size after its commit and releases it on every failure path, beside releaseHrStorageReservation. A refusal
+ * (409 STORAGE_LIMIT_REACHED) gives the HR reservation back before it is thrown.
+ */
+export async function holdWorkspaceStorageForHr(documentId: string, bytes: number): Promise<StorageHold> {
+  try {
+    return await holdWorkspaceStorage(bytes);
+  } catch (error) {
+    await releaseHrStorageReservation(documentId);
     throw error;
   }
 }

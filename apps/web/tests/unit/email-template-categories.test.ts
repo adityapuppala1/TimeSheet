@@ -50,6 +50,8 @@ describe("categoryOf", () => {
     expect(categoryOf("reminder.punch_in")).toBe("attendance");
     expect(categoryOf("goal.digest")).toBe("digests");
     expect(categoryOf("hr.probation")).toBe("leave");
+    // The storage warning is a plan limit, read by the same super admins as the billing mail.
+    expect(categoryOf("storage.warning")).toBe("billing");
   });
 
   it("does not let a bare-word rule match a longer key", () => {

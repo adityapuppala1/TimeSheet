@@ -53,6 +53,7 @@ import { startTrialLifecycleWorker } from "./workers/trial-lifecycle.worker.js";
 import { startPlatformRetentionWorker } from "./workers/platform-retention.worker.js";
 import { startBackupWorker } from "./workers/backup.worker.js";
 import { startTenantDbSampleWorker } from "./workers/tenant-db-sample.worker.js";
+import { startStorageUsageWorker } from "./workers/storage-usage.worker.js";
 import { startOrgUsageSnapshotWorker } from "./workers/org-usage-snapshot.worker.js";
 import { startBilledRevenueReconcileWorker } from "./workers/billed-revenue-reconcile.worker.js";
 import { startPlatformAlertDigestWorker } from "./workers/platform-alert-digest.worker.js";
@@ -280,6 +281,7 @@ server.on("listening", async () => {
   startPlatformRetentionWorker();
   startBackupWorker();
   startTenantDbSampleWorker();
+  startStorageUsageWorker();
   // Nightly, at 03:40 platform time (TZ, IST by default) — the daily business snapshot the console's revenue, churn, cohort and
   // account-health screens all read instead of reopening every tenant database on every click.
   startOrgUsageSnapshotWorker();

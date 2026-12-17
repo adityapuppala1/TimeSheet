@@ -66,7 +66,8 @@ export const OVERRIDABLE_FEATURES = {
   maxDashboards: "quota",
   maxGoals: "quota",
   maxChangePolicies: "quota",
-  hrDocumentStorageMb: "quota"
+  hrDocumentStorageMb: "quota",
+  storageLimitMb: "quota"
 } as const;
 
 export type FeatureOverrideKey = keyof typeof OVERRIDABLE_FEATURES;

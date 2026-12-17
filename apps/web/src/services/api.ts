@@ -40,7 +40,7 @@ import type {
   TicketBranchPrStatus,
   TicketPriority,
   TicketStatus,
-  TicketType, AppearancePreference } from "@timesheet/shared";
+  TicketType, AppearancePreference, WorkspaceStorageUsage } from "@timesheet/shared";
 
 /**
  * Defaults to a relative `/api` path. In dev, Vite proxies `/api` and `/uploads`
@@ -2326,6 +2326,11 @@ export const settingsApi = {
   validateStorageDirectory: async (candidate: string) =>
     (await api.post<{ ok: boolean; path?: string; message?: string }>("/settings/storage/validate-directory", { path: candidate }))
       .data,
+  /** This workspace's file storage against its plan limit (storage phase B). Cached on the server:
+   *  this never walks the disk. */
+  getStorageUsage: async () => (await api.get<WorkspaceStorageUsage>("/settings/storage/usage")).data,
+  /** Counts the workspace's files again now (after deleting files, say). A second press within a minute returns the last count. */
+  recountStorageUsage: async () => (await api.post<WorkspaceStorageUsage>("/settings/storage/usage/recount")).data,
   getNotifications: async () => (await api.get<GlobalSettings>("/settings/notifications")).data,
   updateNotifications: async (payload: Partial<GlobalSettings>) =>
     (await api.patch<GlobalSettings>("/settings/notifications", payload)).data,

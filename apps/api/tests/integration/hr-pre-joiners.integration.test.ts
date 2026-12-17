@@ -46,6 +46,13 @@ import { runInTenant } from "../helpers/tenant-context.js";
 
 const ON = { core: true, documents: true, onboarding: true, offboarding: false, payroll: false };
 
+// Storage phase B: the workspace storage meter lives in the control plane, where this tenant has no
+// organization row (storage-quota.integration.test.ts covers the meter); every hold is granted here.
+vi.mock("../../src/services/storage-quota.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/storage-quota.service.js")>()),
+  holdWorkspaceStorage: vi.fn(async () => ({ settle: async () => undefined, release: async () => undefined })),
+  recordWorkspaceStorage: vi.fn(async () => undefined)
+}));
 vi.mock("../../src/services/hrms-settings.service.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/hrms-settings.service.js")>();
   const status = () => ({ entitled: ON, enabled: ON, documentStorageMb: 10_000 });

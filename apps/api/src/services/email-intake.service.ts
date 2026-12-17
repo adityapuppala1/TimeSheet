@@ -29,6 +29,7 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { allowedAttachmentExtensions } from "../middleware/upload.js";
 import { assertUploadIsClean } from "./virus-scan.service.js";
+import { holdWorkspaceStorage, isStorageLimitReached, type StorageHold } from "./storage-quota.service.js";
 import { AppError } from "../middleware/error.js";
 import { audit } from "./audit.service.js";
 import { classifyTicket, getGlobalAISettings, EXTERNAL_INTAKE_CONFIDENCE_CEILING } from "./ai.service.js";
@@ -149,11 +150,27 @@ async function saveAttachment(ticketId: string, att: ParsedInboundEmail["attachm
     return;
   }
 
+  // STORAGE LIMIT (storage phase B). The message is never lost over it: an attachment that does not fit
+  // (or cannot be held at all) is SKIPPED like a refused one above, and the ticket or comment beside it
+  // is still created. The super admins already hold the 80% and 95% warnings.
+  let hold: StorageHold;
+  try {
+    hold = await holdWorkspaceStorage(att.content.length);
+  } catch (error) {
+    console.warn(`[email-intake] skipped an attachment on ticket ${ticketId}: ${isStorageLimitReached(error) ? "the workspace's file storage is full" : (error as Error).message}`);
+    return;
+  }
+
   const { orgId } = requireTenantContext();
   const diskName = `${crypto.randomBytes(16).toString("hex")}-${safeBase}${ext}`;
   const orgDir = documentsDirForOrg(orgId);
-  fs.mkdirSync(orgDir, { recursive: true });
-  fs.writeFileSync(path.join(orgDir, diskName), att.content);
+  try {
+    fs.mkdirSync(orgDir, { recursive: true });
+    fs.writeFileSync(path.join(orgDir, diskName), att.content);
+  } catch (error) {
+    await hold.release();
+    throw error;
+  }
   await prisma.ticketAttachment.create({
     data: {
       ticketId,
