@@ -12,7 +12,7 @@ import { hrExitByPersonKey, hrExitsApi, hrExitsKey } from "../../services/hr-api
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 
@@ -37,7 +37,8 @@ function Badges({ e }: Readonly<{ e: HrExitSummary }>) {
 
 function ExitCard({ e }: Readonly<{ e: HrExitSummary }>) {
   return (
-    <li className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
+    <li className="min-w-0 motion-safe:animate-fade-in">
+      <HrSpotlightCard className="grid min-w-0 gap-1.5 rounded-xl p-3 shadow-xs">
       <div className="flex min-w-0 items-center gap-2">
         <PersonAvatar name={e.subject.name} avatarUrl={e.subject.avatarUrl} />
         <Link to={exitPath(e.id)} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
@@ -46,6 +47,7 @@ function ExitCard({ e }: Readonly<{ e: HrExitSummary }>) {
       </div>
       <p className="break-words text-xs text-muted-foreground">{`${exitTypeLabel(e.type)} · ${exitRowDayLine(e)}`}</p>
       <Badges e={e} />
+      </HrSpotlightCard>
     </li>
   );
 }
@@ -62,8 +64,8 @@ function ExitTable({ rows }: Readonly<{ rows: HrExitSummary[] }>) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((e) => (
-          <TableRow key={e.id}>
+        {rows.map((e, i) => (
+          <TableRow key={e.id} {...revealProps(i, "transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
             <TableCell className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <PersonAvatar name={e.subject.name} avatarUrl={e.subject.avatarUrl} />
@@ -111,7 +113,7 @@ export function HrExitList({ view }: Readonly<{ view: HrExitListView }>) {
           </div>
         </div>
       )}
-      {q.data && rows.length === 0 && <EmptyState icon={LogOut} title={EMPTY[view].title} description={EMPTY[view].description} />}
+      {q.data && rows.length === 0 && <HrEmptyState icon={LogOut} title={EMPTY[view].title} description={EMPTY[view].description} />}
       {rows.length > 0 && (
         <>
           <ul className="grid min-w-0 gap-2 md:hidden" aria-label="Exits">
@@ -119,7 +121,7 @@ export function HrExitList({ view }: Readonly<{ view: HrExitListView }>) {
               <ExitCard key={e.id} e={e} />
             ))}
           </ul>
-          <div className="hidden min-w-0 md:block">
+          <div className="hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block">
             <ExitTable rows={rows} />
           </div>
         </>

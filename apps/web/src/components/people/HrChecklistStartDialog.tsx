@@ -67,7 +67,7 @@ export function HrChecklistStartDialog({ open, subject, name, kind = "ONBOARDING
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{kind === "OFFBOARDING" ? "Start exit checklist" : "Start joining checklist"}</DialogTitle>
           <DialogDescription className="break-words">
             {kind === "OFFBOARDING"

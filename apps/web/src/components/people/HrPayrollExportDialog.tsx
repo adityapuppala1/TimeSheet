@@ -75,7 +75,7 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
             </p>
             <p className="text-xs text-muted-foreground">{HR_PAYROLL_BANK_OPEN_HINT}</p>
             {bankChangedCount > 0 && (
-              <p role="status" className="rounded-md border border-warning/40 bg-warning/10 p-2 text-xs">
+              <p role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-2 text-xs">
                 {`Bank details changed after the lock for ${bankChangedCount} ${bankChangedCount === 1 ? "person" : "people"}.`}
               </p>
             )}

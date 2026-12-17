@@ -70,7 +70,7 @@ export function HrChecklistDueDialog({ task, anchorDate, onClose, onSaved }: Rea
   return (
     <Dialog open={task !== null} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Change due date</DialogTitle>
           <DialogDescription className="break-words">{task?.title ?? ""}</DialogDescription>
         </DialogHeader>

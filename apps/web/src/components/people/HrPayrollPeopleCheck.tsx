@@ -7,6 +7,7 @@ import { inactiveWithoutLastDayLine, peopleCheckLine, personDayLine, personStatu
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
 import { SectionCard } from "../attendance/attendance-ui";
+import { revealProps } from "./ui";
 
 function Group({ heading, lines }: Readonly<{ heading: string; lines: HrPayrollPersonLine[] }>) {
   if (lines.length === 0) return null;
@@ -14,8 +15,8 @@ function Group({ heading, lines }: Readonly<{ heading: string; lines: HrPayrollP
     <div className="grid min-w-0 gap-1.5">
       <h3 className="text-sm font-medium">{heading}</h3>
       <ul className="grid min-w-0 gap-1.5" aria-label={heading}>
-        {lines.map((p) => (
-          <li key={p.user.id} data-viewer={p.isViewer ? "true" : undefined} className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm${p.isViewer ? " -mx-2 rounded-md border border-primary/40 bg-primary/5 px-2 py-1" : ""}`}>
+        {lines.map((p, i) => (
+          <li key={p.user.id} data-viewer={p.isViewer ? "true" : undefined} {...revealProps(i, `flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border p-2 text-sm ${p.isViewer ? "border-primary/40 bg-primary/5" : "border-border bg-card"}`)}>
             <PersonAvatar name={p.user.name} avatarUrl={p.user.avatarUrl} />
             <span className="min-w-0 break-words font-medium">{p.user.name}</span>
             {p.isViewer && <Badge variant="default">You</Badge>}
@@ -33,7 +34,7 @@ export function HrPayrollPeopleCheck({ check }: Readonly<{ check: HrPayrollMonth
   const mayUsers = useAuthStore((s) => s.user?.permissions.includes(permissions.USERS_MANAGE) ?? false);
   const nobody = check.joined.length === 0 && check.leaving.length === 0;
   return (
-    <SectionCard title="New joiners and leavers" description="Check these people before you lock. They are the ones a payroll mistake usually involves.">
+    <SectionCard className="rounded-xl border-primary/25 bg-gradient-to-bl from-primary/10 via-card to-card" title="New joiners and leavers" description="Check these people before you lock. They are the ones a payroll mistake usually involves.">
       <div className="grid min-w-0 gap-3">
         {nobody ? <p className="text-sm text-muted-foreground">Nobody joined or left this month.</p> : <p className="text-sm">{peopleCheckLine(check.joined.length, check.leaving.length)}</p>}
         <Group heading="Joined this month" lines={check.joined} />

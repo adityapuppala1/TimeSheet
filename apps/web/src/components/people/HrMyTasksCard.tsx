@@ -52,7 +52,7 @@ export function HrMyTasksCard() {
   };
 
   return (
-    <Card id="hr-tasks" ref={ref}>
+    <Card id="hr-tasks" ref={ref} className="rounded-xl shadow-xs">
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Checklist tasks</CardTitle>
         <CardDescription>Tasks from HR checklists that are yours to do.</CardDescription>

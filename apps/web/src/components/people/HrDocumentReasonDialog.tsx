@@ -82,7 +82,7 @@ export function HrDocumentReasonDialog({ mode, doc, onClose, onCloseFocus }: Rea
         }}
         onCloseAutoFocus={onCloseFocus}
       >
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{t.title}</DialogTitle>
           <DialogDescription>
             {mode === "purge"

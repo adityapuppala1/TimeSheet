@@ -14,7 +14,8 @@ import { hrAccessLogApi, hrAccessLogKey, hrDirectoryKey, hrProfileApi, type HrAc
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DateRangePicker } from "../ui/date-range-picker";
-import { EmptyState } from "../ui/empty-state";
+import { PersonAvatar } from "../attendance/attendance-ui";
+import { HrEmptyState, revealProps } from "./ui";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
@@ -117,9 +118,9 @@ function RowBadges({ r }: Readonly<{ r: HrAccessLogRow }>) {
   return <Badge variant="warning">Bank and PAN</Badge>;
 }
 
-function LogCard({ r }: Readonly<{ r: HrAccessLogRow }>) {
+function LogCard({ r, index }: Readonly<{ r: HrAccessLogRow; index: number }>) {
   return (
-    <li className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3 text-sm">
+    <li {...revealProps(index, "grid min-w-0 gap-1.5 rounded-xl border border-border bg-card p-3 text-sm shadow-xs")}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="min-w-0 break-words font-medium">{r.label}</span>
         <RowBadges r={r} />
@@ -143,7 +144,7 @@ function LogCard({ r }: Readonly<{ r: HrAccessLogRow }>) {
 
 function LogTable({ rows }: Readonly<{ rows: HrAccessLogRow[] }>) {
   return (
-    <div className="min-w-0 overflow-x-auto rounded-lg border border-border">
+    <div className="min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs">
       <Table>
         <TableCaption className="sr-only">{ACCESS_LOG_TABLE_CAPTION}</TableCaption>
         <TableHeader>
@@ -158,10 +159,15 @@ function LogTable({ rows }: Readonly<{ rows: HrAccessLogRow[] }>) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((r) => (
-            <TableRow key={r.key}>
+          {rows.map((r, i) => (
+            <TableRow key={r.key} {...revealProps(i, "transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
               <TableCell className="whitespace-nowrap text-sm">{accessLogWhen(r.at)}</TableCell>
-              <TableCell className="min-w-0 break-words">{r.actor.name}</TableCell>
+              <TableCell className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span aria-hidden="true" className="contents"><PersonAvatar name={r.actor.name} /></span>
+                  <span className="min-w-0 break-words font-medium">{r.actor.name}</span>
+                </div>
+              </TableCell>
               <TableCell>
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <span className="break-words">{r.label}</span>
@@ -218,7 +224,7 @@ export function HrAccessLog() {
   const loadingFirst = q.isLoading;
   return (
     <div className="grid min-w-0 gap-4">
-      <div className="hidden min-w-0 md:block">
+      <div className="hidden min-w-0 rounded-xl border border-border bg-card p-3 shadow-xs md:block">
         <Filters filters={filters} setFilters={update} shown={shown} />
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -240,7 +246,7 @@ export function HrAccessLog() {
         </p>
       </div>
       {downloadProblem && (
-        <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">
+        <p role="alert" className="rounded-xl border border-destructive/40 p-3 text-sm text-destructive">
           {downloadProblem}
         </p>
       )}
@@ -266,7 +272,7 @@ export function HrAccessLog() {
         </div>
       )}
       {q.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{accessLogError(q.error, ACCESS_LOG_LOAD_ERROR)}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(q.refetch())}>
@@ -275,12 +281,12 @@ export function HrAccessLog() {
           </div>
         </div>
       )}
-      {q.data && rows.length === 0 && !q.hasNextPage && <EmptyState icon={ShieldCheck} title={ACCESS_LOG_EMPTY} description="Try a longer date range, or clear the filters." />}
+      {q.data && rows.length === 0 && !q.hasNextPage && <HrEmptyState icon={ShieldCheck} title={ACCESS_LOG_EMPTY} description="Try a longer date range, or clear the filters." />}
       {rows.length > 0 && (
         <>
           <ul className="grid min-w-0 gap-2 md:hidden" aria-label={ACCESS_LOG_TABLE_CAPTION}>
-            {rows.map((r) => (
-              <LogCard key={r.key} r={r} />
+            {rows.map((r, i) => (
+              <LogCard key={r.key} r={r} index={i} />
             ))}
           </ul>
           <div className="hidden min-w-0 md:block">

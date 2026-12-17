@@ -11,13 +11,13 @@ import { runInBackground } from "../../lib/run-in-background";
 import { hrPayrollApi, hrPayrollMonthsKey } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 
 export function PayrollLoadError({ error, onRetry }: Readonly<{ error: unknown; onRetry: () => void }>) {
   return (
-    <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+    <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
       <p className="text-sm text-destructive">{payrollServerMessage(error)}</p>
       <div>
         <Button variant="outline" className="min-h-[44px]" onClick={onRetry}>
@@ -41,15 +41,17 @@ function detailLine(m: HrPayrollMonthSummary): string {
   return [lockedLine(m), peopleChangeLine(m), m.checklist ? checklistLine(m.checklist) : ""].filter((x) => x !== "").join(" · ");
 }
 
-function MonthCard({ m }: Readonly<{ m: HrPayrollMonthSummary }>) {
+function MonthCard({ m, index }: Readonly<{ m: HrPayrollMonthSummary; index: number }>) {
   return (
-    <li className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
+    <li {...revealProps(index, "grid min-w-0")}>
+      <HrSpotlightCard className="grid min-w-0 gap-1.5 rounded-xl p-3 shadow-xs">
       <Link to={payrollMonthPath(m.month)} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
         {monthTitle(m.month)}
       </Link>
       <p className="text-xs text-muted-foreground">{peopleCountLine(m.people)}</p>
       {detailLine(m) !== "" && <p className="break-words text-xs text-muted-foreground">{detailLine(m)}</p>}
       <Badges m={m} />
+      </HrSpotlightCard>
     </li>
   );
 }
@@ -68,8 +70,8 @@ function MonthTable({ rows }: Readonly<{ rows: HrPayrollMonthSummary[] }>) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((m) => (
-          <TableRow key={m.month}>
+        {rows.map((m, i) => (
+          <TableRow key={m.month} {...revealProps(i, "transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
             <TableCell className="min-w-0">
               <Link to={payrollMonthPath(m.month)} className="focus-ring min-w-0 break-words rounded font-medium hover:underline">
                 {monthTitle(m.month)}
@@ -103,15 +105,15 @@ export function HrPayrollMonthList() {
         </div>
       )}
       {q.isError && <PayrollLoadError error={q.error} onRetry={() => runInBackground(q.refetch())} />}
-      {q.data && rows.length === 0 && <EmptyState icon={CalendarDays} title={HR_PAYROLL_EMPTY_TITLE} description={HR_PAYROLL_EMPTY_DESCRIPTION} />}
+      {q.data && rows.length === 0 && <HrEmptyState icon={CalendarDays} title={HR_PAYROLL_EMPTY_TITLE} description={HR_PAYROLL_EMPTY_DESCRIPTION} />}
       {rows.length > 0 && (
         <>
           <ul className="grid min-w-0 gap-2 md:hidden" aria-label="Payroll months">
-            {rows.map((m) => (
-              <MonthCard key={m.month} m={m} />
+            {rows.map((m, i) => (
+              <MonthCard key={m.month} m={m} index={i} />
             ))}
           </ul>
-          <div className="hidden min-w-0 md:block">
+          <div className="hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block">
             <MonthTable rows={rows} />
           </div>
         </>

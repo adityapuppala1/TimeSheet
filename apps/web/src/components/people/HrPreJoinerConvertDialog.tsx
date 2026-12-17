@@ -90,7 +90,7 @@ function ConvertForm({ preJoiner, onClose, sendingRef }: Readonly<{ preJoiner: H
   if (result) {
     return (
       <div className="grid min-w-0 gap-3">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{`${preJoiner.name} is now an employee.`}</DialogTitle>
           <DialogDescription>A link to choose a password was emailed to their work address.</DialogDescription>
         </DialogHeader>
@@ -125,7 +125,7 @@ function ConvertForm({ preJoiner, onClose, sendingRef }: Readonly<{ preJoiner: H
   const errId = `${base}-error`;
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>Convert to employee</DialogTitle>
         <DialogDescription className="break-words">
           {`This creates an Employee account for ${preJoiner.name}, emails a link to choose a password to the work address, moves ${documents.isSuccess ? docs(documentCount) : "their documents"}${preJoiner.checklist ? " and the joining checklist" : ""} to the account, and uses 1 seat.`}

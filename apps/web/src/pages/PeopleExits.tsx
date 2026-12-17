@@ -10,10 +10,10 @@ import { permissions, type HrExitListView } from "@timesheet/shared";
 import { HrExitDetail } from "../components/people/HrExitDetail";
 import { HrExitList } from "../components/people/HrExitList";
 import { HrExitRecordDialog } from "../components/people/HrExitRecordDialog";
-import { PageHeader } from "../components/PageHeader";
+import { HrPageHeader, HrTabsList } from "../components/people/ui";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HR_EXITS_OFF_BANNER, HR_EXITS_PAGE_DESCRIPTION, offboardingServerMessage } from "../lib/hr-offboarding";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
@@ -39,7 +39,7 @@ export function PeopleExitsPage() {
   };
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader
+      <HrPageHeader
         title="Exits"
         icon={LogOut}
         description={HR_EXITS_PAGE_DESCRIPTION}
@@ -54,7 +54,7 @@ export function PeopleExitsPage() {
       />
       {status && !on && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_EXITS_OFF_BANNER}</p>}
       <Tabs value={view} onValueChange={setView}>
-        <TabsList>
+        <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           <TabsTrigger value="open" className="min-h-[44px]">
             Open
           </TabsTrigger>
@@ -64,7 +64,7 @@ export function PeopleExitsPage() {
           <TabsTrigger value="withdrawn" className="min-h-[44px]">
             Withdrawn
           </TabsTrigger>
-        </TabsList>
+        </HrTabsList>
         <TabsContent value={view}>
           <HrExitList view={view} />
         </TabsContent>
@@ -80,7 +80,7 @@ export function PeopleExitPage() {
   const q = useQuery({ queryKey: hrExitKey(exitId), queryFn: () => hrExitsApi.get(exitId), retry: false, enabled: exitId !== "" });
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title={q.data ? `${q.data.subject.name}'s exit` : "Exit"} icon={LogOut} crumbLabel="Exit" />
+      <HrPageHeader title={q.data ? `${q.data.subject.name}'s exit` : "Exit"} icon={LogOut} crumbLabel="Exit" />
       <div>
         <Button asChild variant="outline" className="min-h-[44px]">
           <Link to="/app/people/exits">Back to Exits</Link>

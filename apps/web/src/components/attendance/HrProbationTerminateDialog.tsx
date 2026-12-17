@@ -113,7 +113,7 @@ function TerminateForm({ target, onClose }: Readonly<{ target: HrProbationTermin
           <legend className="text-sm font-medium">Can they be hired again?</legend>
           <div role="radiogroup" className="grid min-w-0 gap-1 sm:grid-cols-3">
             {REHIRE.map((r) => (
-              <label key={r.value} className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-sm">
+              <label key={r.value} className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm transition-colors hover:bg-primary/5 has-[:checked]:border-primary/50 has-[:checked]:bg-primary/5">
                 <input type="radio" name={`${base}-rehire`} value={r.value} checked={rehire === r.value} onChange={() => setRehire(r.value)} />
                 <span className="min-w-0 break-words">{r.label}</span>
               </label>

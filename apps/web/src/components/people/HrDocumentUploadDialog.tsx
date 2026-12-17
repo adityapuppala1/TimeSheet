@@ -105,7 +105,7 @@ export function HrDocumentUploadDialog({ open, owner, mode, types, onClose, onCl
         }}
         onCloseAutoFocus={onCloseFocus}
       >
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Upload a document</DialogTitle>
           <DialogDescription>PDF, PNG, JPEG or WebP, up to 10 MB.</DialogDescription>
         </DialogHeader>

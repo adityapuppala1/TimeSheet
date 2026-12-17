@@ -7,10 +7,10 @@ import { ListChecks } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { HrChecklistFinished, HrChecklistInProgress, HrChecklistUnassigned } from "../components/people/HrChecklistRuns";
 import { HrChecklistRunView } from "../components/people/HrChecklistRunView";
-import { PageHeader } from "../components/PageHeader";
+import { HrPageHeader, HrTabsList } from "../components/people/ui";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HR_CHECKLISTS_OFF_BANNER, HR_OFFBOARDING_CHECKLISTS_OFF_BANNER, checklistServerMessage } from "../lib/hr-checklists";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
@@ -32,11 +32,11 @@ export function PeopleChecklistsPage() {
   };
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="Checklists" icon={ListChecks} description="Joining checklists in progress, and tasks that need an owner." />
+      <HrPageHeader title="Checklists" icon={ListChecks} description="Joining checklists in progress, and tasks that need an owner." />
       {status && !status.enabled.onboarding && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_CHECKLISTS_OFF_BANNER}</p>}
       {status && status.entitled.offboarding && !status.enabled.offboarding && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_OFFBOARDING_CHECKLISTS_OFF_BANNER}</p>}
       <Tabs value={view} onValueChange={setView}>
-        <TabsList>
+        <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           <TabsTrigger value="open" className="min-h-[44px]">
             In progress
           </TabsTrigger>
@@ -46,7 +46,7 @@ export function PeopleChecklistsPage() {
           <TabsTrigger value="finished" className="min-h-[44px]">
             Finished
           </TabsTrigger>
-        </TabsList>
+        </HrTabsList>
         <TabsContent value="open">
           <HrChecklistInProgress />
         </TabsContent>
@@ -66,7 +66,7 @@ export function PeopleChecklistRunPage() {
   const q = useQuery({ queryKey: hrChecklistRunKey(runId), queryFn: () => hrChecklistsApi.run(runId), retry: false, enabled: runId !== "" });
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="Joining checklist" icon={ListChecks} />
+      <HrPageHeader title="Joining checklist" icon={ListChecks} />
       <div>
         <Button asChild variant="outline" className="min-h-[44px]">
           <Link to="/app/people/checklists">Back to checklists</Link>

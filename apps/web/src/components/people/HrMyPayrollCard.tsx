@@ -16,12 +16,13 @@ import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
+import { revealProps } from "./ui";
 
 const SHEET = "min-w-0 max-md:left-0 max-md:top-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-lg";
 
 function Fact({ label, children }: Readonly<{ label: string; children: React.ReactNode }>) {
   return (
-    <div className="grid min-w-0 gap-0.5 rounded-md border border-border bg-muted/30 p-2">
+    <div className="grid min-w-0 gap-0.5 rounded-xl border border-border bg-muted/30 p-2.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="min-w-0 break-words text-sm font-medium">{children}</dd>
     </div>
@@ -88,10 +89,10 @@ export function HrMyPayrollCard() {
   if (view && !view.enabled) return null;
 
   return (
-    <Card>
+    <Card className="rounded-xl shadow-xs">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <CalendarDays className="h-4 w-4" aria-hidden="true" />
+          <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><CalendarDays className="h-4 w-4" /></span>
           {HR_MY_PAYROLL_TITLE}
         </CardTitle>
         <CardDescription>{HR_MY_PAYROLL_DESCRIPTION}</CardDescription>
@@ -116,11 +117,11 @@ export function HrMyPayrollCard() {
         {view && view.months.length === 0 && <p className="text-sm text-muted-foreground">{HR_MY_PAYROLL_EMPTY}</p>}
         {view && view.months.length > 0 && (
           <ul className="grid min-w-0 gap-2" aria-label="Locked months">
-            {view.months.map((m) => (
-              <li key={`${m.month}-${m.version}`} className="min-w-0">
+            {view.months.map((m, i) => (
+              <li key={`${m.month}-${m.version}`} {...revealProps(i, "min-w-0")}>
                 <button
                   type="button"
-                  className="focus-ring flex min-h-[44px] w-full min-w-0 items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm hover:bg-muted/40"
+                  className="focus-ring flex min-h-[44px] w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/35 hover:bg-primary/5"
                   aria-label={`${myPayrollRowLine(m)}. Show details`}
                   onClick={() => setOpen(m)}
                 >

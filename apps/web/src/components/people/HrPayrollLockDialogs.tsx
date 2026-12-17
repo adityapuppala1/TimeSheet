@@ -98,7 +98,7 @@ function SendForm({ month, pendingTotal, onClose }: Readonly<{ month: string; pe
         }}
       >
         {waiting > 0 && (
-          <div role="alert" className="grid gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+          <div role="alert" className="grid gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
             <p>{`${waiting} ${waiting === 1 ? "item is" : "items are"} still waiting${breakdown}. Locking now freezes the month without them.`}</p>
             <div className="flex min-w-0 items-start gap-2">
               <Checkbox id={`${id}-force`} checked={force} onCheckedChange={(v) => setForce(v === true)} className="mt-1" />
@@ -143,7 +143,7 @@ export function ApproveLockDialog({ open, month, view, onClose }: Readonly<Dialo
             <p className="break-words text-muted-foreground">{`Sent by ${req.requestedBy.name}${req.force ? ", with items still pending" : ""}.`}</p>
           )}
           {req?.note && (
-            <p className="break-words rounded-md border border-border p-2">
+            <p className="break-words rounded-xl border border-border bg-muted/30 p-2">
               <span className="block text-xs text-muted-foreground">Their note</span>
               {req.note}
             </p>

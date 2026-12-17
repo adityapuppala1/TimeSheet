@@ -7,8 +7,10 @@ import { runInBackground } from "../../lib/run-in-background";
 import { hrPoliciesApi, hrPolicyPeopleKey } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
-import { EmptyState } from "../ui/empty-state";
+import { Tabs, TabsContent, TabsTrigger } from "../ui/tabs";
+import { UserCheck, Users } from "lucide-react";
+import { PersonAvatar } from "../attendance/attendance-ui";
+import { HrEmptyState, HrTabsList, revealProps } from "./ui";
 
 type Which = "pending" | "acknowledged";
 
@@ -16,14 +18,14 @@ export function HrPolicyPeople({ policyId }: Readonly<{ policyId: string }>) {
   const [which, setWhich] = useState<Which>("pending");
   return (
     <Tabs value={which} onValueChange={(v) => setWhich(v === "acknowledged" ? "acknowledged" : "pending")}>
-      <TabsList>
+      <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
         <TabsTrigger value="pending" className="min-h-[44px]">
           Still to accept
         </TabsTrigger>
         <TabsTrigger value="acknowledged" className="min-h-[44px]">
           Accepted
         </TabsTrigger>
-      </TabsList>
+      </HrTabsList>
       <TabsContent value={which}>
         <PeopleList key={which} policyId={policyId} status={which} />
       </TabsContent>
@@ -49,7 +51,7 @@ function PeopleList({ policyId, status }: Readonly<{ policyId: string; status: W
         </div>
       )}
       {q.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{policyErrorMessage(q.error, "Could not load the list.")}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(q.refetch())}>
@@ -58,12 +60,13 @@ function PeopleList({ policyId, status }: Readonly<{ policyId: string; status: W
           </div>
         </div>
       )}
-      {q.data && rows.length === 0 && <EmptyState compact title={status === "pending" ? "Everyone has accepted." : "Nobody has accepted yet."} />}
+      {q.data && rows.length === 0 && <HrEmptyState compact icon={status === "pending" ? UserCheck : Users} title={status === "pending" ? "Everyone has accepted." : "Nobody has accepted yet."} />}
       {rows.length > 0 && (
         <ul className="grid min-w-0 gap-2">
-          {rows.map((r) => (
-            <li key={r.person.id} className="grid min-w-0 gap-1 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-              <Link to={`/app/people/${encodeURIComponent(r.person.id)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
+          {rows.map((r, i) => (
+            <li key={r.person.id} {...revealProps(i, "grid min-w-0 gap-1 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center")}>
+              <Link to={`/app/people/${encodeURIComponent(r.person.id)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center gap-3 break-words rounded text-sm font-medium hover:underline">
+                <span aria-hidden="true" className="contents"><PersonAvatar name={r.person.name} /></span>
                 {r.person.name}
               </Link>
               <p className="min-w-0 break-words text-xs text-muted-foreground">

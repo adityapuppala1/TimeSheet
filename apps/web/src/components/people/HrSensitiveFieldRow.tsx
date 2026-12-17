@@ -78,7 +78,7 @@ export function HrSensitiveFieldRow({ userId, field, masked, pending, canReveal,
   const display = shown ? (value ?? "Not added") : (masked ?? "Not added");
   const empty = !shown && masked === null;
   return (
-    <div className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <div className="grid min-w-0 gap-2 rounded-xl border border-border bg-muted/20 p-3 transition-colors hover:border-primary/30 focus-within:border-primary/30 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center 2xl:p-4">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>

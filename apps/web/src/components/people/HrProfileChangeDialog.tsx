@@ -125,7 +125,7 @@ export function HrProfileChangeDialog({ userId, field, onClose, onCloseFocus }: 
         }}
         onCloseAutoFocus={onCloseFocus}
       >
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{`Request a change: ${HR_PROFILE_FIELD_LABELS[current]}`}</DialogTitle>
           <DialogDescription>HR approves this before it changes. You'll get a notice when it is decided.</DialogDescription>
         </DialogHeader>

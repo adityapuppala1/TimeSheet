@@ -87,7 +87,7 @@ function InterviewForm({ exit, onClose }: Readonly<{ exit: HrExitView; onClose: 
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>{held ? "Edit exit interview" : "Record exit interview"}</DialogTitle>
         <DialogDescription className="break-words">{`Five questions, asked of ${exit.subject.name} in conversation. Only HR sees the answers. Don't type health details.`}</DialogDescription>
       </DialogHeader>

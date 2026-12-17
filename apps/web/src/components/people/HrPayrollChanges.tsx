@@ -18,7 +18,7 @@ const GROUPS: { kind: HrPayrollChange["kind"]; heading: string }[] = [
 
 function Row({ c }: Readonly<{ c: HrPayrollChange }>) {
   return (
-    <li className="grid min-w-0 gap-1 rounded-md border border-border p-2 text-sm">
+    <li className="grid min-w-0 gap-1 rounded-xl border border-border bg-card p-2.5 text-sm transition-colors hover:bg-primary/5">
       <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 break-words font-medium">{c.user.name}</span>
         {c.employeeCode && <span className="text-xs text-muted-foreground">{c.employeeCode}</span>}
@@ -45,7 +45,7 @@ function Row({ c }: Readonly<{ c: HrPayrollChange }>) {
 export function HrPayrollChanges({ month }: Readonly<{ month: string }>) {
   const q = useQuery({ queryKey: hrPayrollChangesKey(month), queryFn: () => hrPayrollApi.changes(month), retry: false });
   return (
-    <SectionCard title="Changed since the lock" description={HR_PAYROLL_CHANGES_HELP}>
+    <SectionCard className="rounded-xl" title="Changed since the lock" description={HR_PAYROLL_CHANGES_HELP}>
       <div className="grid min-w-0 gap-3">
         {q.isLoading && <Skeleton className="h-16 w-full" aria-busy="true" aria-label="Loading changes since the lock" />}
         {q.isError && (

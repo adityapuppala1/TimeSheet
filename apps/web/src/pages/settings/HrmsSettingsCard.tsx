@@ -217,7 +217,7 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
           {rows.map((row) => {
             const id = `hrms-switch-${row.key}`;
             return (
-              <div key={row.key} className="flex min-w-0 items-start gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+              <div key={row.key} className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 sm:p-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Label htmlFor={id}>{row.label}</Label>
@@ -241,14 +241,14 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
 
       <SettingsSection {...shell("policies")}>
         <div className="grid gap-3">
-          <div className="flex min-w-0 items-start gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+          <div className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 sm:p-4">
             <div className="min-w-0 flex-1">
               <Label htmlFor="hrms-bank">Include bank details in the payroll export</Label>
               <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{HR_PAYROLL_BANK_HELP}</p>
             </div>
             <Toggle id="hrms-bank" checked={draft.includeBankInPayrollExport} disabled={locked} onChange={(v) => set({ includeBankInPayrollExport: v })} />
           </div>
-          <div className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+          <div className="grid min-w-0 gap-1.5 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 sm:p-4">
             <Label htmlFor="hrms-payroll-profile">{HR_PAYROLL_EXPORT_PROFILE_LABEL}</Label>
             <select
               id="hrms-payroll-profile"
@@ -266,7 +266,7 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
             </select>
             <p id="hrms-payroll-profile-hint" className="text-xs leading-5 text-muted-foreground">{`Pre-selected when someone exports a month. ${HR_PAYROLL_PROFILE_HELP}`}</p>
           </div>
-          <div className="flex min-w-0 items-start gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+          <div className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 sm:p-4">
             <div className="min-w-0 flex-1">
               <Label htmlFor="hrms-fallback">Let a super admin approve when no other HR checker exists</Label>
               <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Sensitive HR changes need a second person. Off means a change waits until another HR approver exists. On lets a super admin step in, and the approval is recorded as a fallback.</p>
@@ -277,7 +277,7 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
       </SettingsSection>
 
       <SettingsSection {...shell("periods")}>
-        <fieldset className="grid min-w-0 gap-3" disabled={locked}>
+        <fieldset className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4" disabled={locked}>
           <legend className="text-sm font-medium">Notice period in days</legend>
           <p className="text-xs text-muted-foreground">Leave a type empty for no notice rule. Whole days from 0 to 365.</p>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -296,17 +296,17 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
             ))}
           </div>
         </fieldset>
-        <div className="grid gap-1.5">
+        <div className="grid gap-1.5 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4">
           <Label htmlFor="hrms-checkpoints">Probation review days</Label>
           <Input id="hrms-checkpoints" className="min-h-11 sm:min-h-9" inputMode="numeric" disabled={locked} value={draft.checkpoints} onChange={(e) => set({ checkpoints: e.target.value })} aria-describedby="hrms-checkpoints-hint" />
           <p id="hrms-checkpoints-hint" className="text-xs text-muted-foreground">Days after joining, separated by commas, for example 30, 60, 90. Up to 6 days, between 1 and 730, each later than the last.</p>
         </div>
-        <div className="grid gap-1.5">
+        <div className="grid gap-1.5 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4">
           <Label htmlFor="hrms-retention">Keep HR records for this many years after someone leaves</Label>
           <Input id="hrms-retention" className="min-h-11 sm:min-h-9 sm:max-w-40" inputMode="numeric" disabled={locked} value={draft.retentionYears} onChange={(e) => set({ retentionYears: e.target.value })} aria-describedby="hrms-retention-hint" />
           <p id="hrms-retention-hint" className="text-xs text-muted-foreground">{`${HR_RETENTION_SETTING_HELP} Whole years from ${HR_RETENTION_MIN_YEARS} to ${HR_RETENTION_MAX_YEARS}.`}</p>
         </div>
-        <div className="grid gap-1.5">
+        <div className="grid gap-1.5 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4">
           <Label htmlFor="hrms-access-log-retention">Keep data access log rows for this many years</Label>
           <Input id="hrms-access-log-retention" className="min-h-11 sm:min-h-9 sm:max-w-40" inputMode="numeric" disabled={locked} value={draft.accessLogYears} onChange={(e) => set({ accessLogYears: e.target.value })} aria-describedby="hrms-access-log-retention-hint" />
           <p id="hrms-access-log-retention-hint" className="text-xs text-muted-foreground">{`Older rows in People > Data access log are deleted each night. Other audit records are not affected. Whole years from ${HR_ACCESS_LOG_RETENTION_MIN_YEARS} to ${HR_ACCESS_LOG_RETENTION_MAX_YEARS}. The default is ${HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS}.`}</p>

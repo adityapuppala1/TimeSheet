@@ -131,7 +131,7 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>{type ? "Edit document type" : "New document type"}</DialogTitle>
         <DialogDescription>Restricted types open only for HR with the documents permission.</DialogDescription>
       </DialogHeader>

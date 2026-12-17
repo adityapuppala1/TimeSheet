@@ -97,7 +97,7 @@ function ReviewForm({ target, onClose }: Readonly<{ target: HrProbationReviewTar
           <legend className="text-sm font-medium">Rating *</legend>
           <div role="radiogroup" aria-describedby={fieldError("rating") ? `${base}-rating-err` : undefined} aria-invalid={Boolean(fieldError("rating"))} className="grid min-w-0 gap-1">
             {RATINGS.map((n) => (
-              <label key={n} className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-sm">
+              <label key={n} className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm transition-colors hover:bg-primary/5 has-[:checked]:border-primary/50 has-[:checked]:bg-primary/5">
                 <input type="radio" name={`${base}-rating`} value={n} checked={rating === n} onChange={() => setRating(n)} />
                 <span className="min-w-0 break-words">{HR_PROBATION_RATING_LABELS[n]}</span>
               </label>
@@ -119,7 +119,7 @@ function ReviewForm({ target, onClose }: Readonly<{ target: HrProbationReviewTar
           <legend className="text-sm font-medium">Your recommendation *</legend>
           <div role="radiogroup" aria-describedby={fieldError("recommendation") ? `${base}-rec-err` : undefined} aria-invalid={Boolean(fieldError("recommendation"))} className="grid min-w-0 gap-1">
             {hrProbationRecommendations.map((r) => (
-              <label key={r} className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-sm">
+              <label key={r} className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm transition-colors hover:bg-primary/5 has-[:checked]:border-primary/50 has-[:checked]:bg-primary/5">
                 <input type="radio" name={`${base}-rec`} value={r} checked={recommendation === r} onChange={() => setRecommendation(r)} />
                 <span className="min-w-0 break-words">{HR_PROBATION_RECOMMENDATION_LABELS[r]}</span>
               </label>

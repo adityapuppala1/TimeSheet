@@ -52,7 +52,7 @@ export function HrExitConfirmDialog({ open, title, description, confirmLabel, ca
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="break-words">{description}</DialogDescription>
         </DialogHeader>

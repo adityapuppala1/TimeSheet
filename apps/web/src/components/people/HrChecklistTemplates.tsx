@@ -4,7 +4,7 @@
  * Only live kinds get a section (D1). Plain text only: no ids.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { ListChecks, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { HR_CHECKLIST_KIND_LABELS, HR_CHECKLIST_LIVE_KINDS, permissions, type HrChecklistTemplateView } from "@timesheet/shared";
 import { checklistKindModule, checklistKindOffBanner, checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
@@ -21,7 +21,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { toast } from "../ui/toaster";
 import { HrChecklistTemplateDialog } from "./HrChecklistTemplateDialog";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState } from "./ui";
 
 const NO_PERMISSIONS: string[] = [];
 
@@ -74,7 +74,7 @@ export function HrChecklistTemplates() {
           <AlertDescription>{checklistKindOffBanner(k)}</AlertDescription>
         </Alert>
       ))}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 shadow-xs">
         {canConfig ? (
           <div className="flex min-h-[44px] items-center gap-2">
             <Checkbox id="hr-templates-archived" checked={showArchived} onCheckedChange={(v) => setShowArchived(v === true)} />
@@ -106,7 +106,7 @@ export function HrChecklistTemplates() {
           </div>
         </div>
       )}
-      {list.data && rows.length === 0 && <EmptyState compact title="No templates yet." />}
+      {list.data && rows.length === 0 && <HrEmptyState compact icon={ListChecks} title="No templates yet." />}
       {HR_CHECKLIST_LIVE_KINDS.map((kind) => {
         const ofKind = rows.filter((t) => t.kind === kind);
         if (ofKind.length === 0) return null;
@@ -115,7 +115,7 @@ export function HrChecklistTemplates() {
             <h2 className="text-base font-semibold">{HR_CHECKLIST_KIND_LABELS[kind]}</h2>
             <ul className="grid min-w-0 gap-3 md:hidden">
               {ofKind.map((t) => (
-                <li key={t.id} className={`grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${t.archived ? "opacity-70" : ""}`}>
+                <li key={t.id} className={`grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 motion-safe:animate-fade-in md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${t.archived ? "opacity-70" : ""}`}>
                   <div className="grid min-w-0 gap-1.5">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <span className="min-w-0 break-words text-sm font-medium">{t.name}</span>
@@ -142,7 +142,7 @@ export function HrChecklistTemplates() {
                 </li>
               ))}
             </ul>
-            <div className="hidden min-w-0 overflow-x-auto rounded-lg border border-border md:block">
+            <div className="hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block">
               <Table>
                 <TableCaption className="sr-only">{`${HR_CHECKLIST_KIND_LABELS[kind]} templates`}</TableCaption>
                 <TableHeader>
@@ -157,7 +157,7 @@ export function HrChecklistTemplates() {
                 </TableHeader>
                 <TableBody>
                   {ofKind.map((t) => (
-                    <TableRow key={t.id} className={t.archived ? "opacity-70" : ""}>
+                    <TableRow key={t.id} className={t.archived ? "opacity-70 transition-colors hover:bg-primary/5 focus-within:bg-primary/5" : "transition-colors hover:bg-primary/5 focus-within:bg-primary/5"}>
                       <TableCell className="min-w-0">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="min-w-0 break-words font-medium">{t.name}</span>

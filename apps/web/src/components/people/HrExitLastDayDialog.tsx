@@ -69,7 +69,7 @@ function LastDayForm({ mode, exit, onClose }: Readonly<{ mode: LastDayMode; exit
   const current = exit.lastWorkingDate ? `The last day is ${exitDayText(exit.lastWorkingDate)} now.` : `The proposed last day is ${exitDayText(exit.proposedLastDay)}.`;
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>{waiver ? "Ask for a notice waiver" : "Change last day"}</DialogTitle>
         <DialogDescription className="break-words">{`${current} An HR admin decides this request before anything changes.`}</DialogDescription>
       </DialogHeader>

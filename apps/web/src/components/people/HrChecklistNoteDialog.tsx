@@ -67,7 +67,7 @@ export function HrChecklistNoteDialog({ mode, taskTitle, onSubmit, onClose }: Re
   return (
     <Dialog open={mode !== null} onOpenChange={(open) => !open && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{t.title}</DialogTitle>
           <DialogDescription className="break-words">{taskTitle}</DialogDescription>
         </DialogHeader>

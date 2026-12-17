@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { formatDocumentSize } from "../../lib/hr-documents";
 import { hrDocumentStorageKey, hrDocumentsApi } from "../../services/hr-api";
 import { Skeleton } from "../ui/skeleton";
+import { HrProgressRing } from "./HrProgressRing";
+import { HrSpotlightCard } from "./ui";
 
 export const HR_STORAGE_NONE_TEXT = "This plan includes no HR document storage.";
 export const HR_STORAGE_PAUSED_TEXT = "Uploads are paused until space is freed. A deleted document frees space only once it is deleted for good.";
@@ -17,12 +19,11 @@ export function storageMeterState(usedBytes: number, quotaBytes: number): { perc
   return { percent, tone: usedBytes / quotaBytes >= 0.9 ? "warning" : "ok" };
 }
 
-const BORDER = { ok: "border-border", warning: "border-amber-500/50", danger: "border-destructive/40" } as const;
-const BAR = { ok: "bg-primary", warning: "bg-amber-500", danger: "bg-destructive" } as const;
+const BORDER = { ok: "border-border", warning: "border-warning/50", danger: "border-destructive/40" } as const;
 
 export function HrDocumentStorageMeter() {
   const q = useQuery({ queryKey: hrDocumentStorageKey, queryFn: () => hrDocumentsApi.storage(), retry: false });
-  if (q.isLoading) return <Skeleton role="status" className="h-16 w-full" aria-busy="true" aria-label="Loading storage use" />;
+  if (q.isLoading) return <Skeleton role="status" className="h-16 w-full rounded-xl lg:h-56" aria-busy="true" aria-label="Loading storage use" />;
   if (q.isError || !q.data) {
     return (
       <p role="alert" className="rounded-lg border border-border p-3 text-sm text-muted-foreground">
@@ -33,7 +34,7 @@ export function HrDocumentStorageMeter() {
   const { usedBytes, quotaBytes } = q.data;
   if (quotaBytes <= 0) {
     return (
-      <div className="min-w-0 rounded-lg border border-border p-3">
+      <div className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs">
         <p className="text-sm font-medium">HR document storage</p>
         <p className="mt-1 break-words text-sm text-muted-foreground">{HR_STORAGE_NONE_TEXT}</p>
       </div>
@@ -42,10 +43,10 @@ export function HrDocumentStorageMeter() {
   const { percent, tone } = storageMeterState(usedBytes, quotaBytes);
   const text = `${formatDocumentSize(usedBytes)} of ${formatDocumentSize(quotaBytes)} used`;
   return (
-    <div className={`min-w-0 rounded-lg border p-3 ${BORDER[tone]}`}>
-      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <p className="text-sm font-medium">HR document storage</p>
-        <p className="min-w-0 break-words text-sm">{`${text} (${percent}%)`}</p>
+    <HrSpotlightCard className={`min-w-0 rounded-xl p-4 text-center shadow-xs ${BORDER[tone]}`}>
+      <div className="grid min-w-0 gap-1">
+        <p className="text-sm font-semibold">HR document storage</p>
+        <p className="min-w-0 break-words text-xs text-muted-foreground">{`${text} (${percent}%)`}</p>
       </div>
       <div
         role="progressbar"
@@ -54,12 +55,14 @@ export function HrDocumentStorageMeter() {
         aria-valuemax={100}
         aria-valuenow={Math.min(percent, 100)}
         aria-valuetext={`${text}, ${percent} percent`}
-        className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted"
+        className="mt-3 flex justify-center"
       >
-        <div className={`h-full ${BAR[tone]}`} style={{ width: `${Math.min(percent, 100)}%` }} />
+        <HrProgressRing fraction={percent / 100} tone={tone} className="h-28 w-28 lg:h-36 lg:w-36 [&>span]:text-2xl">
+          <span aria-hidden="true">{`${percent}%`}</span>
+        </HrProgressRing>
       </div>
-      {tone === "warning" && <p className="mt-2 break-words text-sm text-amber-700 dark:text-amber-400">Storage is almost full.</p>}
+      {tone === "warning" && <p className="mt-2 break-words text-sm text-warning-ink">Storage is almost full.</p>}
       {tone === "danger" && <p className="mt-2 break-words text-sm text-destructive">{HR_STORAGE_PAUSED_TEXT}</p>}
-    </div>
+    </HrSpotlightCard>
   );
 }

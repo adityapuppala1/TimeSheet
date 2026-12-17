@@ -10,7 +10,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DatePicker } from "../ui/date-picker";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState, revealProps } from "./ui";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
@@ -86,7 +86,7 @@ export function HrRetentionNeedsExitDate({ writable }: Readonly<{ writable: bool
   const items = q.data?.items ?? [];
   const more = q.data ? needsExitDateShown(items.length, q.data.total) : null;
   return (
-    <section aria-labelledby="needs-exit-date-h" className="grid min-w-0 gap-3 rounded-lg border border-border p-4">
+    <section aria-labelledby="needs-exit-date-h" className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-4 shadow-xs">
       <div className="grid gap-1">
         <h2 id="needs-exit-date-h" className="text-base font-semibold">
           Needs an exit date
@@ -95,7 +95,7 @@ export function HrRetentionNeedsExitDate({ writable }: Readonly<{ writable: bool
       </div>
       {q.isLoading && <Skeleton className="h-16 w-full" aria-busy="true" aria-label="Loading people without an exit date" />}
       {q.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{offboardingServerMessage(q.error)}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(q.refetch())}>
@@ -104,11 +104,11 @@ export function HrRetentionNeedsExitDate({ writable }: Readonly<{ writable: bool
           </div>
         </div>
       )}
-      {q.data && items.length === 0 && <EmptyState icon={CalendarX} title="Everyone who left has an exit date." />}
+      {q.data && items.length === 0 && <HrEmptyState icon={CalendarX} title="Everyone who left has an exit date." />}
       {items.length > 0 && (
         <ul className="grid min-w-0 gap-2" aria-label="Former employees without an exit date">
-          {items.map((p) => (
-            <li key={p.userId} className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+          {items.map((p, i) => (
+            <li key={p.userId} {...revealProps(i, "grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 transition-colors hover:bg-primary/5 focus-within:bg-primary/5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center")}>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="min-w-0 break-words text-sm font-medium">{p.name}</span>
                 {p.employeeCode && <span className="text-xs text-muted-foreground">{p.employeeCode}</span>}

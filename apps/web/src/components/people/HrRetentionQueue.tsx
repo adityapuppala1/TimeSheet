@@ -8,7 +8,7 @@ import { runInBackground } from "../../lib/run-in-background";
 import { hrRetentionApi, hrRetentionKey } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState, revealProps } from "./ui";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrExitConfirmDialog } from "./HrExitConfirmDialog";
@@ -17,9 +17,9 @@ import { HrRetentionPreviewDialog } from "./HrRetentionPreviewDialog";
 
 type View = (typeof HR_RETENTION_TABS)[number]["value"];
 
-function CaseRow({ c, writable, onPreview, onHold, onRelease }: Readonly<{ c: HrRetentionCaseView; writable: boolean; onPreview: () => void; onHold: () => void; onRelease: () => void }>) {
+function CaseRow({ c, index, writable, onPreview, onHold, onRelease }: Readonly<{ c: HrRetentionCaseView; index: number; writable: boolean; onPreview: () => void; onHold: () => void; onRelease: () => void }>) {
   return (
-    <li className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+    <li {...revealProps(index, "grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center")}>
       <div className="grid min-w-0 gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 break-words text-sm font-medium">{c.label}</span>
@@ -67,7 +67,7 @@ export function HrRetentionQueue({ view, writable }: Readonly<{ view: View; writ
         </div>
       )}
       {q.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{offboardingServerMessage(q.error)}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(q.refetch())}>
@@ -77,11 +77,11 @@ export function HrRetentionQueue({ view, writable }: Readonly<{ view: View; writ
         </div>
       )}
       {q.data && q.data.noExitDateCount > 0 && <p className="text-sm text-muted-foreground">{noExitDateLine(q.data.noExitDateCount)}</p>}
-      {q.data && items.length === 0 && <EmptyState icon={Archive} title={tab?.empty ?? "Nothing here."} />}
+      {q.data && items.length === 0 && <HrEmptyState icon={Archive} title={tab?.empty ?? "Nothing here."} />}
       {items.length > 0 && (
         <ul className="grid min-w-0 gap-2" aria-label="Retention cases">
-          {items.map((c) => (
-            <CaseRow key={c.id} c={c} writable={writable} onPreview={() => setPreview(c)} onHold={() => setHold(c)} onRelease={() => setRelease(c)} />
+          {items.map((c, i) => (
+            <CaseRow key={c.id} index={i} c={c} writable={writable} onPreview={() => setPreview(c)} onHold={() => setHold(c)} onRelease={() => setRelease(c)} />
           ))}
         </ul>
       )}

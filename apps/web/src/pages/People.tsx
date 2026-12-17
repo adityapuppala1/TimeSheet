@@ -16,7 +16,6 @@ import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HrDocumentQueue } from "../components/people/HrDocumentQueue";
 import { HrChecklistTemplates } from "../components/people/HrChecklistTemplates";
 import { HrDocumentTypes } from "../components/people/HrDocumentTypes";
-import { PageHeader } from "../components/PageHeader";
 import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
 
 export function PeopleDirectoryPage() {
@@ -40,7 +39,7 @@ export function PeopleDirectoryPage() {
 export function PeopleApprovalsPage() {
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="HR approvals" icon={ClipboardCheck} description="Sensitive HR changes wait here until a second person approves them. Nobody approves their own request." />
+      <HrPageHeader title="HR approvals" icon={ClipboardCheck} description="Sensitive HR changes wait here until a second person approves them. Nobody approves their own request." />
       <HrApprovalsInbox />
     </div>
   );
@@ -51,8 +50,11 @@ export function PeopleDocumentsPage() {
   const view = params.get("view") === "expiring" ? "expiring" : "waiting";
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="HR documents" icon={FileText} description="Documents waiting for HR to check them, and documents that expire soon." />
-      <HrDocumentStorageMeter />
+      <HrPageHeader title="HR documents" icon={FileText} description="Documents waiting for HR to check them, and documents that expire soon." />
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="min-w-0 lg:order-last">
+        <HrDocumentStorageMeter />
+      </div>
       <Tabs value={view} onValueChange={(v) => {
           const next = new URLSearchParams(params);
           if (v === "expiring") next.set("view", "expiring");
@@ -70,6 +72,7 @@ export function PeopleDocumentsPage() {
           <HrDocumentExpiring />
         </TabsContent>
       </Tabs>
+      </div>
     </div>
   );
 }
@@ -77,7 +80,7 @@ export function PeopleDocumentsPage() {
 export function PeopleDocumentTypesPage() {
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="Document types" icon={FileCog} description="The documents people keep on their HR record. Restricted types open only for HR with the documents permission." />
+      <HrPageHeader title="Document types" icon={FileCog} description="The documents people keep on their HR record. Restricted types open only for HR with the documents permission." />
       <HrDocumentTypes />
     </div>
   );
@@ -86,7 +89,7 @@ export function PeopleDocumentTypesPage() {
 export function PeopleTemplatesPage() {
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="HR templates" icon={FileCheck2} description="Checklists HR starts for a person. Editing a template never changes checklists already started." />
+      <HrPageHeader title="HR templates" icon={FileCheck2} description="Checklists HR starts for a person. Editing a template never changes checklists already started." />
       <HrChecklistTemplates />
     </div>
   );
@@ -95,7 +98,7 @@ export function PeopleTemplatesPage() {
 export function PeopleSettingsPage() {
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="HR settings" icon={SlidersHorizontal} description="Switch People (HR) modules on and set the HR policies for this workspace." />
+      <HrPageHeader title="HR settings" icon={SlidersHorizontal} description="Switch People (HR) modules on and set the HR policies for this workspace." />
       <HrmsSettingsCard readOnly={false} />
     </div>
   );

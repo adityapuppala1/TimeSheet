@@ -17,6 +17,9 @@ import { useAuthStore } from "../../store/auth";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import { PersonAvatar } from "../attendance/attendance-ui";
+import { HrProgressRing } from "./HrProgressRing";
+import { HrSpotlightCard } from "./ui";
 import { HrChecklistStartDialog } from "./HrChecklistStartDialog";
 import { HrExportRecordMenu } from "./HrExportRecordMenu";
 import { HR_CANDIDATE_EXPORT_NOTE } from "../../lib/hr-offboarding";
@@ -87,9 +90,10 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
     <div className="grid min-w-0 gap-5">
       {status && !on && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_PRE_JOINERS_OFF_BANNER}</p>}
 
-      <Card>
+      <HrSpotlightCard className="min-w-0 rounded-xl shadow-xs">
         <CardHeader className="pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <PersonAvatar name={p.name} className="h-12 w-12 ring-2 ring-primary/25" />
             <Badge variant={STATUS_BADGE[p.status]}>{preJoinerStatusLabel(p.status)}</Badge>
             <Badge variant={TONE_BADGE[join.tone]}>{join.text}</Badge>
           </div>
@@ -167,26 +171,26 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
             </div>
           )}
         </CardContent>
-      </Card>
+      </HrSpotlightCard>
 
-      <Card>
+      <Card className="rounded-xl shadow-xs">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Contact (HR only)</CardTitle>
           <CardDescription>{HR_PRE_JOINER_CONTACT_HELP}</CardDescription>
         </CardHeader>
         <CardContent className="grid min-w-0 gap-2 text-sm sm:grid-cols-2">
-          <div className="min-w-0">
+          <div className="min-w-0 rounded-xl border border-border bg-muted/20 p-3">
             <p className="text-xs text-muted-foreground">Personal email</p>
             <p className="break-all">{p.personalEmail ?? "Not recorded"}</p>
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 rounded-xl border border-border bg-muted/20 p-3">
             <p className="text-xs text-muted-foreground">Phone</p>
             <p className="break-words">{p.phone ?? "Not recorded"}</p>
           </div>
         </CardContent>
       </Card>
 
-      <Card id="documents">
+      <Card id="documents" className="rounded-xl shadow-xs">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Documents</CardTitle>
           <CardDescription>{closed ? "Documents HR collected before they joined." : "Documents HR collects before they join. They move to the account when you convert."}</CardDescription>
@@ -196,13 +200,16 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="rounded-xl shadow-xs">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Joining checklist</CardTitle>
         </CardHeader>
         <CardContent className="grid min-w-0 gap-3">
           {p.checklist ? (
             <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <HrProgressRing fraction={p.checklist.progress.done / p.checklist.progress.total}>
+                <span aria-hidden="true">{`${p.checklist.progress.done}/${p.checklist.progress.total}`}</span>
+              </HrProgressRing>
               <span className="text-sm">{progressLabel(p.checklist.progress)}</span>
               <Button asChild variant="outline" className="min-h-[44px]">
                 <Link to={`/app/people/checklists/${encodeURIComponent(p.checklist.runId)}`}>Open the checklist</Link>

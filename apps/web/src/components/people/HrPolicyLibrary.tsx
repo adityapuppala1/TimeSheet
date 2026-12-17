@@ -5,7 +5,7 @@
  * policy with no site (HR_POLICY_SCOPE_REQUIRED: edit its scope first).
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, ScrollText, ShieldCheck } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { HR_PRIVACY_NOTICE_TITLE, permissions, type HrPolicyAdminView } from "@timesheet/shared";
@@ -27,7 +27,8 @@ import { toast } from "../ui/toaster";
 import { HrPolicyDialog } from "./HrPolicyDialog";
 import { HrPolicyVersionDialog } from "./HrPolicyVersionDialog";
 import { HrPrivacyNoticeDialog } from "./HrPrivacyNoticeDialog";
-import { EmptyState } from "../ui/empty-state";
+import { HrPolicyRing } from "./HrPolicyRing";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 
 const NO_PERMISSIONS: string[] = [];
 const dayText = (iso: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
@@ -35,7 +36,7 @@ const policyPath = (id: string) => `/app/people/policies/${encodeURIComponent(id
 
 function ErrorBox({ error, fallback, onRetry }: Readonly<{ error: unknown; fallback: string; onRetry: () => void }>) {
   return (
-    <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+    <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
       <p className="text-sm text-destructive">{policyErrorMessage(error, fallback)}</p>
       <div>
         <Button variant="outline" className="min-h-[44px]" onClick={onRetry}>
@@ -123,8 +124,12 @@ export function HrPolicyLibrary() {
           <AlertDescription>{HR_DOCUMENTS_OFF_BANNER}</AlertDescription>
         </Alert>
       )}
-      <section aria-label="Privacy notice" className="grid min-w-0 gap-2 rounded-lg border border-border p-4">
-        <h2 className="text-sm font-semibold">{HR_PRIVACY_NOTICE_TITLE}</h2>
+      <HrSpotlightCard className="min-w-0 rounded-xl shadow-xs">
+      <section aria-label="Privacy notice" className="grid min-w-0 gap-2 p-4">
+        <h2 className="flex min-w-0 items-center gap-3 text-sm font-semibold">
+          <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ShieldCheck className="h-5 w-5" /></span>
+          {HR_PRIVACY_NOTICE_TITLE}
+        </h2>
         {notice.isLoading && <Skeleton className="h-12 w-full" aria-busy="true" aria-label="Loading the privacy notice" />}
         {notice.isError && <ErrorBox error={notice.error} fallback="Could not load the privacy notice." onRetry={() => runInBackground(notice.refetch())} />}
         {notice.data && (
@@ -161,6 +166,7 @@ export function HrPolicyLibrary() {
           </div>
         )}
       </section>
+      </HrSpotlightCard>
 
       {docsEntitled && (
         <section aria-label="Company policies" className="grid min-w-0 gap-3">
@@ -200,12 +206,13 @@ export function HrPolicyLibrary() {
               {restoreProblem}
             </p>
           )}
-          {list.data && rows.length === 0 && <EmptyState compact title="No policies yet." />}
-          {rows.length > 0 && (
-            <ul className="grid min-w-0 gap-3">
-              {rows.map((p) => (
+          {list.data && rows.length === 0 && <HrEmptyState compact icon={ScrollText} title="No policies yet." />}
+          {(rows.length > 0 || (list.data && canWritePolicies)) && (
+            <ul className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {rows.map((p, i) => (
                 <PolicyRow
                   key={p.id}
+                  index={i}
                   p={p}
                   canView={canView}
                   write={canWritePolicies}
@@ -226,6 +233,21 @@ export function HrPolicyLibrary() {
                   onRestore={() => runInBackground(restore(p))}
                 />
               ))}
+              {list.data && canWritePolicies && (
+                <li {...revealProps(rows.length, "grid min-w-0")}>
+                  <button
+                    type="button"
+                    className="focus-ring pressable grid min-h-[6rem] min-w-0 place-content-center justify-items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 p-4 text-sm font-semibold transition-colors hover:border-primary/50 hover:bg-primary/10"
+                    onClick={() => {
+                      remember();
+                      setEditing({ policy: null });
+                    }}
+                  >
+                    <Plus className="h-7 w-7 text-primary" aria-hidden="true" />
+                    New policy
+                  </button>
+                </li>
+              )}
             </ul>
           )}
         </section>
@@ -261,6 +283,7 @@ export function HrPolicyLibrary() {
 
 function PolicyRow({
   p,
+  index,
   canView,
   write,
   restoring,
@@ -268,9 +291,12 @@ function PolicyRow({
   onUpload,
   onArchive,
   onRestore
-}: Readonly<{ p: HrPolicyAdminView; canView: boolean; write: boolean; restoring: boolean; onEdit: () => void; onUpload: () => void; onArchive: () => void; onRestore: () => void }>) {
+}: Readonly<{ p: HrPolicyAdminView; index: number; canView: boolean; write: boolean; restoring: boolean; onEdit: () => void; onUpload: () => void; onArchive: () => void; onRestore: () => void }>) {
   return (
-    <li className={`grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${p.archived ? "opacity-70" : ""}`}>
+    <li {...revealProps(index, "grid min-w-0")}>
+      <HrSpotlightCard className={`flex min-w-0 flex-col gap-4 rounded-xl p-4 shadow-xs ${p.archived ? "opacity-70" : ""}`}>
+      <div className="flex min-w-0 items-center gap-4">
+      {p.currentVersion && p.counts.inScope > 0 && <HrPolicyRing done={p.counts.acknowledged} total={p.counts.inScope} label={`${Math.floor((p.counts.acknowledged / p.counts.inScope) * 100)}%`} />}
       <div className="grid min-w-0 gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 break-words text-sm font-medium">{p.title}</span>
@@ -281,7 +307,8 @@ function PolicyRow({
         <p className="min-w-0 break-words text-xs text-muted-foreground">{scopeSummary(p.scope.employmentTypes, p.scope.siteIds)}</p>
         <p className="min-w-0 break-words text-xs text-muted-foreground">{p.currentVersion ? `${p.counts.acknowledged} accepted, ${p.counts.pending} pending` : "Nobody is asked to accept it yet."}</p>
       </div>
-      <div className="flex min-w-0 flex-wrap gap-2">
+      </div>
+      <div className="mt-auto flex min-w-0 flex-wrap gap-2">
         {canView && (
           <Button asChild variant="outline" className="min-h-[44px]">
             <Link to={policyPath(p.id)}>See who</Link>
@@ -308,6 +335,7 @@ function PolicyRow({
           </Button>
         )}
       </div>
+      </HrSpotlightCard>
     </li>
   );
 }

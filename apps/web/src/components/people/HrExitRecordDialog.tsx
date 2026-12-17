@@ -124,7 +124,7 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
   const reasonLabel = resignation ? "Reason (optional; HR reads it)" : "Reason (for the approver) *";
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>Record an exit</DialogTitle>
         <DialogDescription className="break-words">{stepText}</DialogDescription>
       </DialogHeader>

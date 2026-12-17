@@ -97,7 +97,7 @@ function AcceptForm({ exit, onClose }: Readonly<{ exit: HrExitView; onClose: () 
   if (asking) {
     return (
       <>
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Accept without the manager?</DialogTitle>
           <DialogDescription className="break-words">{`${exit.manager?.name ?? "Their manager"} hasn't accepted ${name}'s resignation yet. If you go on, the last day becomes ${exitDayText(day)} and the audit log notes that the manager hadn't accepted.`}</DialogDescription>
         </DialogHeader>
@@ -119,7 +119,7 @@ function AcceptForm({ exit, onClose }: Readonly<{ exit: HrExitView; onClose: () 
   }
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>{`Accept ${name}'s resignation`}</DialogTitle>
         <DialogDescription className="break-words">{exit.policyLastDay ? `Their notice period ends on ${exitDayText(exit.policyLastDay)}.` : "There's no notice rule for them, so any day from today works."}</DialogDescription>
       </DialogHeader>

@@ -13,7 +13,9 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { HrPolicyAcceptDialog } from "./HrPolicyAcceptDialog";
-import { EmptyState } from "../ui/empty-state";
+import { Check, ScrollText } from "lucide-react";
+import { HrPolicyRing } from "./HrPolicyRing";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 
 export interface HrPoliciesTabProps {
   userId: "me" | string;
@@ -42,8 +44,11 @@ export function HrPoliciesTab({ userId, mode }: Readonly<HrPoliciesTabProps>) {
     setOpenId(id);
   };
 
+  const ring = self && list.data && policies.length > 0 ? { done: policies.filter((x) => x.status !== "PENDING").length, total: policies.length } : null;
+
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className={ring ? "grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]" : "grid min-w-0 gap-4"}>
+      <div className="grid min-w-0 gap-4">
       {list.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading policies">
           <Skeleton className="h-20 w-full" />
@@ -51,7 +56,7 @@ export function HrPoliciesTab({ userId, mode }: Readonly<HrPoliciesTabProps>) {
         </div>
       )}
       {list.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{policyErrorMessage(list.error, "Could not load policies.")}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(list.refetch())}>
@@ -64,33 +69,46 @@ export function HrPoliciesTab({ userId, mode }: Readonly<HrPoliciesTabProps>) {
         <section aria-label="Privacy notice" className="grid min-w-0 gap-2">
           <h3 className="text-sm font-semibold">Privacy notice</h3>
           <ul className="grid min-w-0 gap-3">
-            <PolicyRow item={notice} title={HR_PRIVACY_NOTICE_TITLE} onRead={self ? read : null} />
+            <PolicyRow item={notice} index={0} title={HR_PRIVACY_NOTICE_TITLE} onRead={self ? read : null} />
           </ul>
         </section>
       )}
       {list.data && (
         <section aria-label="Company policies" className="grid min-w-0 gap-2">
           {notice && <h3 className="text-sm font-semibold">Company policies</h3>}
-          {policies.length === 0 && !notice && <EmptyState compact title={HR_POLICY_EMPTY} />}
+          {policies.length === 0 && !notice && <HrEmptyState compact icon={ScrollText} title={HR_POLICY_EMPTY} />}
           {policies.length === 0 && notice && <p className="text-sm text-muted-foreground">{HR_POLICY_EMPTY}</p>}
           {policies.length > 0 && (
             <ul className="grid min-w-0 gap-3">
-              {policies.map((item) => (
-                <PolicyRow key={item.policyId} item={item} title={item.title} onRead={self ? read : null} />
+              {policies.map((item, i) => (
+                <PolicyRow key={item.policyId} index={i} item={item} title={item.title} onRead={self ? read : null} />
               ))}
             </ul>
           )}
         </section>
+      )}
+      </div>
+      {ring && (
+        <HrSpotlightCard className="grid min-w-0 justify-items-center gap-2 rounded-xl p-4 text-center shadow-xs max-xl:order-first">
+          <p className="text-sm font-semibold">Your policies</p>
+          <HrPolicyRing done={ring.done} total={ring.total} label={`${ring.done} of ${ring.total}`} className="h-28 w-28" />
+          <p className="text-xs text-muted-foreground">
+            <span className="sr-only">{`${ring.done} of ${ring.total} `}</span>accepted
+          </p>
+        </HrSpotlightCard>
       )}
       {self && <HrPolicyAcceptDialog policyId={openId} onClose={() => setOpenId(null)} onCloseFocus={restoreFocus} />}
     </div>
   );
 }
 
-function PolicyRow({ item, title, onRead }: Readonly<{ item: HrMyPolicyItem; title: string; onRead: ((id: string) => void) | null }>) {
+function PolicyRow({ item, index, title, onRead }: Readonly<{ item: HrMyPolicyItem; index: number; title: string; onRead: ((id: string) => void) | null }>) {
   const pending = item.status === "PENDING";
   return (
-    <li className="grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+    <li {...revealProps(index, `grid min-w-0 gap-2 rounded-xl border p-3 shadow-xs transition-colors md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-center md:gap-3 ${pending ? "border-primary/40 bg-primary/5" : "border-border bg-card hover:border-primary/35"}`)}>
+      <span aria-hidden="true" className={`hidden h-9 w-9 place-items-center rounded-full border-2 text-sm font-bold md:grid ${pending ? "border-muted text-foreground" : "border-primary text-primary"}`}>
+        {pending ? "!" : <Check className="h-4 w-4" />}
+      </span>
       <div className="grid min-w-0 gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 break-words text-sm font-medium">{title}</span>

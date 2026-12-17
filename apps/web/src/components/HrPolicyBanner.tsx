@@ -22,7 +22,7 @@ export function HrPolicyBanner() {
   return (
     <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm">
       <p className="flex min-w-0 items-center gap-2">
-        <ScrollText className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+        <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-warning/15 text-warning"><ScrollText className="h-4 w-4" /></span>
         <span className="min-w-0">{text}</span>
       </p>
       <Button asChild size="sm" variant="outline" className="min-h-[44px] md:min-h-0">

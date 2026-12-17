@@ -10,6 +10,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
+import { HrSpotlightCard } from "./ui";
 
 const WHEN = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
@@ -41,7 +42,7 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
   const recent = items.filter((i) => i.status !== "PENDING");
 
   const row = (i: (typeof items)[number]) => (
-    <li key={i.id} className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
+    <li key={i.id} className="grid min-w-0 gap-1.5 rounded-xl border border-border bg-muted/20 p-3">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 text-sm font-semibold">{i.fieldLabel}</p>
         <Badge variant={HR_CHANGE_STATUS_TONE[i.status]}>{HR_CHANGE_STATUS_TEXT[i.status]}</Badge>
@@ -67,7 +68,7 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
   );
 
   return (
-    <section aria-label="Your requests" className="grid min-w-0 gap-3">
+    <HrSpotlightCard role="region" aria-label="Your requests" className="grid min-w-0 gap-3 rounded-xl p-4 shadow-xs">
       {waiting.length > 0 && (
         <div className="grid gap-2">
           <h2 className="text-sm font-semibold">Waiting for approval</h2>
@@ -91,7 +92,7 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
             }
           }}
         >
-          <AlertDialogHeader>
+          <AlertDialogHeader className="border-b border-border pb-3">
             <AlertDialogTitle>Cancel this request?</AlertDialogTitle>
             <AlertDialogDescription>Nobody will be able to approve it afterwards.</AlertDialogDescription>
           </AlertDialogHeader>
@@ -105,6 +106,6 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </HrSpotlightCard>
   );
 }

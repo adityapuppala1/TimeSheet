@@ -149,7 +149,7 @@ export function HrChecklistTemplateDialog({ open, template, onClose, onCloseFocu
         onCloseAutoFocus={onCloseFocus}
         className="max-h-[100dvh] min-w-0 overflow-y-auto max-md:h-[100dvh] max-md:max-w-none max-md:rounded-none sm:max-w-2xl"
       >
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{template ? "Edit template" : "New template"}</DialogTitle>
           <DialogDescription>Checklists HR starts for a person. Editing a template never changes checklists already started.</DialogDescription>
         </DialogHeader>

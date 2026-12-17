@@ -22,7 +22,7 @@ const WORK_MODES = Object.keys(WORK_MODE_LABEL) as WorkMode[];
 export function HrPlanNote({ entitled }: Readonly<{ entitled: boolean }>) {
   if (entitled) return null;
   return (
-    <p className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="hr-plan-note">
+    <p className="flex items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="hr-plan-note">
       <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
       HR policies are not in your plan. You can see the options, but nothing here can be switched on until your platform administrator adds them.
     </p>

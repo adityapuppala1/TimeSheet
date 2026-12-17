@@ -23,7 +23,8 @@ function files(): string[] {
 
 /** `new Date()` allow-list: file name -> why. Each is a display label, never a decision. */
 const CLOCK_ALLOWED: Record<string, string> = {
-  "HrApprovalCard.tsx": "the 'Expires in n days' label; the server decides the expiry"
+  "HrApprovalCard.tsx": "the 'Expires in n days' label; the server decides the expiry",
+  "HrExitDetail.tsx": "the fill of the decorative notice-period bar (aria-hidden); nothing is decided from it"
 };
 
 const RULES: Array<[string, RegExp]> = [

@@ -3,7 +3,7 @@
  * Badges come from the server's expiry fields, never the browser clock. Locked rows say "Restricted" with no actions.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Download, FileText, Lock } from "lucide-react";
+import { CalendarCheck2, Download, FileText, Lock } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrDocumentExpiringWithin, HrExpiringDocumentItem } from "@timesheet/shared";
@@ -16,7 +16,7 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState, revealProps } from "./ui";
 
 const TONE_VARIANT = { neutral: "muted", success: "success", danger: "destructive", warning: "warning" } as const;
 const BADGE_VARIANT = { neutral: "muted", warning: "warning", danger: "destructive" } as const;
@@ -49,7 +49,7 @@ export function HrDocumentExpiring() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <div className="grid gap-1.5 sm:max-w-[220px]">
+      <div className="grid gap-1.5 rounded-xl border border-border bg-card p-3 shadow-xs sm:max-w-[244px]">
         <Label htmlFor="hr-expiring-within">Within</Label>
         <select
           id="hr-expiring-within"
@@ -78,14 +78,14 @@ export function HrDocumentExpiring() {
           </div>
         </div>
       )}
-      {list.data && items.length === 0 && <EmptyState compact title={HR_EXPIRING_EMPTY} />}
+      {list.data && items.length === 0 && <HrEmptyState compact icon={CalendarCheck2} title={HR_EXPIRING_EMPTY} />}
       {items.length > 0 && (
         <ul className="grid min-w-0 gap-3">
-          {items.map((doc) => {
+          {items.map((doc, i) => {
             const can = doc.locked ? null : doc.can;
             const badge = doc.locked ? null : expiryBadge(doc, false);
             return (
-              <li key={doc.id} className="grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+              <li key={doc.id} {...revealProps(i, "grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center")}>
                 <div className="grid min-w-0 gap-1.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />

@@ -13,8 +13,9 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Skeleton } from "../ui/skeleton";
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { HrChecklistStartDialog } from "./HrChecklistStartDialog";
+import { HrProgressRing } from "./HrProgressRing";
+import { revealProps } from "./ui";
 
 const STATUS_VARIANT: Record<HrChecklistRunStatus, "default" | "success" | "muted"> = { OPEN: "default", DONE: "success", CANCELLED: "muted" };
 
@@ -29,7 +30,7 @@ export function HrPersonChecklists({ userId, name }: Readonly<{ userId: string; 
   const canStart = writable && !isSelf && viewer?.permissions.includes(permissions.HR_MANAGE) === true && q.data !== undefined && !runs.some((r) => r.kind === "ONBOARDING" && r.status === "OPEN");
 
   return (
-    <Card>
+    <Card className="rounded-xl shadow-xs">
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Checklists</CardTitle>
         <CardDescription>Joining checklists for this person.</CardDescription>
@@ -49,51 +50,27 @@ export function HrPersonChecklists({ userId, name }: Readonly<{ userId: string; 
         )}
         {q.data && runs.length === 0 && <p className="text-sm text-muted-foreground">No checklists yet.</p>}
         {runs.length > 0 && (
-          <>
-            <ul className="grid min-w-0 gap-2 md:hidden" aria-label="Checklists for this person">
-              {runs.map((r) => (
-                <li key={r.id} className="grid min-w-0 gap-1 rounded-lg border border-border p-3">
-                  <Link to={`/app/people/checklists/${encodeURIComponent(r.id)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
-                    {r.templateName}
-                  </Link>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <Badge variant={STATUS_VARIANT[r.status]}>{runStatusLabel(r.status)}</Badge>
-                    <span>{progressLabel(r.progress)}</span>
-                    <span>{`Join date ${hrExpiryDay(r.anchorDate)}`}</span>
+          <ul className="grid min-w-0 gap-2" aria-label="Checklists for this person">
+            {runs.map((r, i) => (
+              <li key={r.id} {...revealProps(i, "min-w-0")}>
+                <div className="flex min-w-0 items-center gap-3 rounded-xl border border-border bg-muted/20 p-3 transition-colors hover:border-primary/35 focus-within:border-primary/35">
+                  <HrProgressRing fraction={r.progress.done / r.progress.total} className="h-14 w-14 [&>span]:text-xs">
+                    <span aria-hidden="true">{`${r.progress.done}/${r.progress.total}`}</span>
+                  </HrProgressRing>
+                  <div className="grid min-w-0 gap-1">
+                    <Link to={`/app/people/checklists/${encodeURIComponent(r.id)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">
+                      {r.templateName}
+                    </Link>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      <Badge variant={STATUS_VARIANT[r.status]}>{runStatusLabel(r.status)}</Badge>
+                      <span>{progressLabel(r.progress)}</span>
+                      <span>{`Join date ${hrExpiryDay(r.anchorDate)}`}</span>
+                    </div>
                   </div>
-                </li>
-              ))}
-            </ul>
-            <div className="hidden min-w-0 overflow-x-auto rounded-lg border border-border md:block">
-              <Table>
-                <TableCaption className="sr-only">Checklists for this person</TableCaption>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Checklist</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Progress</TableHead>
-                    <TableHead>Join date</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {runs.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="min-w-0">
-                        <Link to={`/app/people/checklists/${encodeURIComponent(r.id)}`} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words rounded font-medium hover:underline">
-                          {r.templateName}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={STATUS_VARIANT[r.status]}>{runStatusLabel(r.status)}</Badge>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{progressLabel(r.progress)}</TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">{hrExpiryDay(r.anchorDate)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
         {canStart && (
           <div>

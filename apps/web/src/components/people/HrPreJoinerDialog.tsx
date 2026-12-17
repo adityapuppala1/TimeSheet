@@ -139,7 +139,7 @@ function JoinerForm({ preJoiner, onClose, onSaved, sendingRef }: Readonly<{ preJ
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="border-b border-border pb-3">
         <DialogTitle>{preJoiner ? "Edit joiner" : "Add joiner"}</DialogTitle>
         <DialogDescription>They don't get a login or take a seat until you convert them.</DialogDescription>
       </DialogHeader>

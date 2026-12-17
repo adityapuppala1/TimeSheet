@@ -7,8 +7,8 @@ import { useSearchParams } from "react-router";
 import { HrRetentionNeedsExitDate } from "../components/people/HrRetentionNeedsExitDate";
 import { useAuthStore } from "../store/auth";
 import { HrRetentionQueue } from "../components/people/HrRetentionQueue";
-import { PageHeader } from "../components/PageHeader";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { HrPageHeader, HrTabsList } from "../components/people/ui";
+import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HR_RETENTION_COUNSEL_LINE, HR_RETENTION_PAGE_DESCRIPTION, HR_RETENTION_TABS } from "../lib/hr-offboarding";
 import { useHrmsStatus } from "../lib/use-hrms";
 
@@ -30,17 +30,17 @@ export function PeopleRetentionPage() {
   };
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="Retention" icon={Archive} description={HR_RETENTION_PAGE_DESCRIPTION} />
-      <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_RETENTION_COUNSEL_LINE}</p>
-      {status && !writable && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">People (HR) is switched off, so retention is read-only.</p>}
+      <HrPageHeader title="Retention" icon={Archive} description={HR_RETENTION_PAGE_DESCRIPTION} />
+      <p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">{HR_RETENTION_COUNSEL_LINE}</p>
+      {status && !writable && <p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">People (HR) is switched off, so retention is read-only.</p>}
       <Tabs value={view} onValueChange={setView}>
-        <TabsList>
+        <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           {HR_RETENTION_TABS.map((t) => (
             <TabsTrigger key={t.value} value={t.value} className="min-h-[44px]">
               {t.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </HrTabsList>
         <TabsContent value={view}>
           <HrRetentionQueue view={view} writable={writable} />
         </TabsContent>

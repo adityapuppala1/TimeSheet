@@ -30,7 +30,7 @@ export function HrMyExitCard() {
 
   if (query.isLoading) {
     return (
-      <Card>
+      <Card className="rounded-xl shadow-xs">
         <CardContent className="pt-6">
           <Skeleton className="h-16 w-full" aria-busy="true" aria-label="Loading your exit details" />
         </CardContent>
@@ -39,7 +39,7 @@ export function HrMyExitCard() {
   }
   if (query.isError && !state) {
     return (
-      <Card>
+      <Card className="rounded-xl shadow-xs">
         <CardContent className="grid min-w-0 gap-3 pt-6">
           <p role="alert" className="text-sm text-destructive">
             {offboardingServerMessage(query.error)}
@@ -69,11 +69,11 @@ export function HrMyExitCard() {
   };
 
   return (
-    <Card id="my-exit">
+    <Card id="my-exit" className="rounded-xl shadow-xs">
       <CardHeader className="pb-3">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex min-w-0 items-center gap-2 text-base">
-            <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><LogOut className="h-4 w-4" /></span>
             <span className="min-w-0 break-words">{exit ? "Your exit" : "Resignation"}</span>
           </CardTitle>
           {exit && <Badge variant={exitStatusTone(exit.status)}>{exitStatusLabel(exit.status)}</Badge>}
@@ -82,7 +82,7 @@ export function HrMyExitCard() {
       </CardHeader>
       <CardContent className="grid min-w-0 gap-3">
         {exit && (
-          <div className="grid min-w-0 gap-1 text-sm">
+          <div className="grid min-w-0 gap-1 rounded-xl border border-border bg-muted/30 p-3 text-sm">
             <p className="break-words font-medium">{exitTypeLabel(exit.type)}</p>
             <p className="break-words">{exitDayLine(exit)}</p>
             <p className="break-words text-muted-foreground">{noticeLine(exit.noticeDays, exit.policyLastDay)}</p>

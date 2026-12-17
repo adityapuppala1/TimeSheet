@@ -1,6 +1,6 @@
 /** People > Checklists lists: In progress, Unassigned and Finished, each paged by cursor with "Load more". */
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, CheckCheck, ListChecks, UserCheck } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrChecklistRunSummary, HrChecklistTaskView } from "@timesheet/shared";
@@ -20,7 +20,8 @@ import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { HrChecklistAssignDialog } from "./HrChecklistAssignDialog";
-import { EmptyState } from "../ui/empty-state";
+import { HrProgressBar } from "./HrProgressRing";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 
 const DUE_BADGE = { danger: "destructive", warning: "warning", neutral: "muted", success: "success" } as const;
 
@@ -60,7 +61,8 @@ function RunCard({ run }: Readonly<{ run: HrChecklistRunSummary }>) {
   const when = run.status === "DONE" ? run.completedAt : run.cancelledAt;
   const month = checklistRunMonth(run.subject);
   return (
-    <li className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
+    <li className="min-w-0 motion-safe:animate-fade-in">
+      <HrSpotlightCard className="grid min-w-0 gap-1.5 rounded-xl p-3 shadow-xs">
       <div className="flex min-w-0 items-center gap-3">
         {month === null && <PersonAvatar name={run.subject.name} avatarUrl={run.subject.avatarUrl} />}
         {month !== null && <CalendarDays className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
@@ -76,6 +78,8 @@ function RunCard({ run }: Readonly<{ run: HrChecklistRunSummary }>) {
         {finished && <Badge variant={run.status === "DONE" ? "success" : "muted"}>{runStatusLabel(run.status)}</Badge>}
         {finished && when && <span>{formatDate(when)}</span>}
       </div>
+      <HrProgressBar fraction={run.progress.done / run.progress.total} />
+      </HrSpotlightCard>
     </li>
   );
 }
@@ -89,7 +93,7 @@ function RunList({ rows, caption }: Readonly<{ rows: HrChecklistRunSummary[]; ca
           <RunCard key={r.id} run={r} />
         ))}
       </ul>
-      <div className="hidden min-w-0 overflow-x-auto rounded-lg border border-border md:block">
+      <div className="hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block">
         <Table>
           <TableCaption className="sr-only">{caption}</TableCaption>
           <TableHeader>
@@ -102,12 +106,12 @@ function RunList({ rows, caption }: Readonly<{ rows: HrChecklistRunSummary[]; ca
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((r) => {
+            {rows.map((r, i) => {
               const finished = r.status !== "OPEN";
               const when = r.status === "DONE" ? r.completedAt : r.cancelledAt;
               const month = checklistRunMonth(r.subject);
               return (
-                <TableRow key={r.id}>
+                <TableRow key={r.id} {...revealProps(i, "transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
                   <TableCell className="min-w-0">
                     <Link to={`/app/people/checklists/${encodeURIComponent(r.id)}`} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center gap-2 break-words rounded font-medium hover:underline">
                       {month === null ? <PersonAvatar name={r.subject.name} avatarUrl={r.subject.avatarUrl} /> : <CalendarDays className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
@@ -160,7 +164,7 @@ export function HrChecklistInProgress() {
     <div className="grid min-w-0 gap-3 pt-3">
       {q.isLoading && <Loading />}
       {q.isError && <Problem error={q.error} retry={() => runInBackground(q.refetch())} />}
-      {q.data && rows.length === 0 && <EmptyState compact title="No checklists in progress." />}
+      {q.data && rows.length === 0 && <HrEmptyState compact icon={ListChecks} title="No checklists in progress." />}
       {rows.length > 0 && <RunList rows={rows} caption="Checklists in progress" />}
       <LoadMore show={Boolean(q.hasNextPage)} busy={q.isFetchingNextPage} onClick={() => runInBackground(q.fetchNextPage())} />
     </div>
@@ -191,7 +195,7 @@ export function HrChecklistFinished() {
           }}
         />
       )}
-      {!loading && !error && rows.length === 0 && <EmptyState compact title="No finished checklists yet." />}
+      {!loading && !error && rows.length === 0 && <HrEmptyState compact icon={CheckCheck} title="No finished checklists yet." />}
       {rows.length > 0 && <RunList rows={rows} caption="Finished checklists" />}
       <LoadMore show={more} busy={done.isFetchingNextPage || cancelled.isFetchingNextPage} onClick={() => runInBackground(loadMore())} />
     </div>
@@ -216,13 +220,13 @@ export function HrChecklistUnassigned() {
     <div className="grid min-w-0 gap-3 pt-3">
       {q.isLoading && <Loading />}
       {q.isError && <Problem error={q.error} retry={() => runInBackground(q.refetch())} />}
-      {q.data && rows.length === 0 && <EmptyState compact title="Every open task has an owner." />}
+      {q.data && rows.length === 0 && <HrEmptyState compact icon={UserCheck} title="Every open task has an owner." />}
       {rows.length > 0 && (
         <ul className="grid min-w-0 gap-2">
-          {rows.map((r) => {
+          {rows.map((r, i) => {
             const due = dueLabel(r.task);
             return (
-              <li key={r.task.id} className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-3">
+              <li key={r.task.id} {...revealProps(i, "grid min-w-0 gap-1.5 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
                 <div className="flex min-w-0 items-center gap-3">
                   <PersonAvatar name={r.subject.name} avatarUrl={r.subject.avatarUrl} />
                   <Link to={`/app/people/checklists/${encodeURIComponent(r.runId)}`} className="focus-ring flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-medium hover:underline">

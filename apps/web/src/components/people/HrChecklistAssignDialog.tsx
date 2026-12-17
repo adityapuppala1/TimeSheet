@@ -76,7 +76,7 @@ export function HrChecklistAssignDialog({ task, subjectId, onClose, onSaved }: R
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Change owner</DialogTitle>
           <DialogDescription className="break-words">{task?.title ?? ""}</DialogDescription>
         </DialogHeader>

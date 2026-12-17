@@ -164,7 +164,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
   };
 
   return (
-    <li id={`hr-request-${request.id}`} className={cn("grid min-w-0 gap-3 rounded-lg border bg-card p-3 sm:p-4", highlighted ? "border-primary ring-2 ring-primary/40" : "border-border")} aria-label={`${HR_CHANGE_KIND_LABELS[request.kind]} for ${request.subject.name}`}>
+    <li id={`hr-request-${request.id}`} className={cn("grid min-w-0 gap-3 rounded-xl border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 focus-within:border-primary/35 motion-safe:animate-fade-in sm:p-4", highlighted ? "border-primary ring-2 ring-primary/40" : "border-border")} aria-label={`${HR_CHANGE_KIND_LABELS[request.kind]} for ${request.subject.name}`}>
       <div className="flex min-w-0 items-start gap-3">
         {!workspace && <PersonAvatar name={request.subject.name} avatarUrl={request.subject.avatarUrl} className="h-9 w-9" />}
         <div className="min-w-0 flex-1">
@@ -278,7 +278,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
             }
           }}
         >
-          <AlertDialogHeader>
+          <AlertDialogHeader className="border-b border-border pb-3">
             <AlertDialogTitle>{copy.title}</AlertDialogTitle>
             <AlertDialogDescription>{copy.text}</AlertDialogDescription>
           </AlertDialogHeader>

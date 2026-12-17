@@ -51,7 +51,7 @@ export function HrChecklistTaskRow({ task, mode, subject, kind, busy, readOnly =
   ].filter(Boolean);
 
   return (
-    <li className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3">
+    <li className={`grid min-w-0 gap-2 rounded-xl border border-border p-3 shadow-xs transition-colors hover:border-primary/35 focus-within:border-primary/35 ${task.status === "DONE" ? "bg-primary/5" : "bg-card"}`}>
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <p id={titleId} className="min-w-0 break-words text-sm font-medium">{task.title}</p>
         <div className="flex flex-wrap items-center gap-1.5">

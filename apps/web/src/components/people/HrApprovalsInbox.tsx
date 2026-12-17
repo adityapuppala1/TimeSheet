@@ -15,7 +15,7 @@ import { HR_SETTINGS_KEY, hrApi, hrApprovalKey, hrApprovalsApi, hrApprovalsKey }
 import { useAuthStore } from "../../store/auth";
 import { CardError, Segmented } from "../attendance/attendance-ui";
 import { Button } from "../ui/button";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState } from "./ui";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrApprovalCard } from "./HrApprovalCard";
@@ -108,7 +108,7 @@ export function HrApprovalsInbox() {
           That request isn't available to you, or it no longer exists.
         </p>
       )}
-      {list.isSuccess && !pinned.isLoading && cards.length === 0 && <EmptyState compact icon={Inbox} title={HR_EMPTY_TEXT[scope]} />}
+      {list.isSuccess && !pinned.isLoading && cards.length === 0 && <HrEmptyState compact icon={Inbox} title={HR_EMPTY_TEXT[scope]} />}
       {cards.length > 0 && (
         <ul key={scope} className="grid min-w-0 gap-3" aria-label="HR change requests">
           {cards.map((r) => (

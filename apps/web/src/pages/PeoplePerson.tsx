@@ -7,7 +7,8 @@ import { HrPersonExitLink } from "../components/people/HrExitList";
 import { HrPersonChecklists } from "../components/people/HrPersonChecklists";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
-import { PageHeader } from "../components/PageHeader";
+import { PersonAvatar } from "../components/attendance/attendance-ui";
+import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
@@ -43,10 +44,10 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
   const description = view ? [view.workEmail, view.employeeCode].filter(Boolean).join(" · ") : undefined;
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader
+      <HrPageHeader
         title={view?.name ?? "Person"}
         description={description}
-        icon={UserRound}
+        icon={view ? <PersonAvatar name={view.name} className="h-10 w-10 ring-2 ring-primary/25" /> : UserRound}
         actions={
           view ? (
             <div className="flex min-w-0 flex-wrap gap-2">
@@ -89,9 +90,15 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
-          <HrSubjectChanges userId={userId} />
-          <HrProfileTabs userId={userId} view={view} mode="hr" />
-          <HrPersonChecklists userId={userId} name={view.name} />
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="min-w-0">
+              <HrProfileTabs userId={userId} view={view} mode="hr" />
+            </div>
+            <div className="grid min-w-0 gap-4">
+              <HrSubjectChanges userId={userId} />
+              <HrPersonChecklists userId={userId} name={view.name} />
+            </div>
+          </div>
         </>
       )}
     </div>

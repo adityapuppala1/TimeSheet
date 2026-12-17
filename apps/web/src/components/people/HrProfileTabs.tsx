@@ -27,7 +27,8 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "../ui/tabs";
+import { HrTabsList } from "./ui";
 import { toast } from "../ui/toaster";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { HrDocumentsTab } from "./HrDocumentsTab";
@@ -56,7 +57,7 @@ function LabeledInput({ label, value, onChange, type = "text", autoComplete }: R
 
 function ReadOnly({ label, value, note }: Readonly<{ label: string; value: string; note?: string }>) {
   return (
-    <div className="min-w-0 rounded-lg border border-border bg-muted/30 p-3">
+    <div className="min-w-0 rounded-xl border border-border bg-muted/30 p-3 transition-colors hover:border-primary/30">
       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="mt-0.5 break-words text-sm">{value}</p>
       {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
@@ -252,15 +253,15 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
         }}
         className="min-w-0"
       >
-        <TabsList className="w-full justify-start">
+        <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           {visibleTabs.map((t) => (
             <TabsTrigger key={t.id} value={t.id} className="min-h-[44px]">
               {t.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </HrTabsList>
 
-        <TabsContent value="personal" className="grid min-w-0 gap-4">
+        <TabsContent value="personal" className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:p-4">
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             {row("legalName")}
             {row("dateOfBirth")}
@@ -282,7 +283,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
           {saveButton(savePersonal)}
         </TabsContent>
 
-        <TabsContent value="contact" className="grid min-w-0 gap-4">
+        <TabsContent value="contact" className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:p-4">
           {editable ? (
             <>
               <AddressFields legend="Current address" value={current} onChange={setCurrent} />
@@ -295,7 +296,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
                 <legend className="mb-1 text-sm font-semibold">{`Emergency contacts (up to ${HR_EMERGENCY_CONTACTS_MAX})`}</legend>
                 {contacts.length === 0 && <p className="text-sm text-muted-foreground">No emergency contacts added.</p>}
                 {contacts.map((c, i) => (
-                  <div key={c.rid} className="grid min-w-0 gap-2 rounded-lg border border-border p-3 sm:grid-cols-3">
+                  <div key={c.rid} className="grid min-w-0 gap-2 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-3">
                     <LabeledInput label="Name" value={c.name} onChange={(v) => updateContact(i, { name: v })} />
                     <LabeledInput label="Relationship" value={c.relationship} onChange={(v) => updateContact(i, { relationship: v })} />
                     <LabeledInput label="Phone" type="tel" value={c.phone} onChange={(v) => updateContact(i, { phone: v })} />
@@ -334,7 +335,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
           {saveButton(saveContact)}
         </TabsContent>
 
-        <TabsContent value="bank-ids" className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <TabsContent value="bank-ids" className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:grid-cols-2 sm:p-4">
           {row("pan")}
           {row("aadhaarLast4")}
           {row("uan")}

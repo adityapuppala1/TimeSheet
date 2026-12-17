@@ -137,7 +137,7 @@ function PreviewBody({ item, onClose }: Readonly<{ item: HrRetentionCaseView; on
               </section>
             )}
             {blocked && (
-              <section aria-label="Blockers" className="grid min-w-0 gap-1.5 rounded-lg border border-warning/40 p-3">
+              <section aria-label="Blockers" className="grid min-w-0 gap-1.5 rounded-xl border border-warning/40 bg-warning/5 p-3">
                 <h3 className="text-sm font-medium">Can't be erased yet</h3>
                 <ul className="grid min-w-0 list-disc gap-1 pl-5 text-sm">
                   {preview.blockers.map((b) => (
@@ -148,7 +148,7 @@ function PreviewBody({ item, onClose }: Readonly<{ item: HrRetentionCaseView; on
             )}
             {canErase && (
               <form
-                className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-3"
+                className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-3"
                 noValidate
                 onSubmit={(e) => {
                   e.preventDefault();

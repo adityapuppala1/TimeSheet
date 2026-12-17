@@ -56,7 +56,7 @@ export function HrPreJoinerWithdrawDialog({ open, preJoinerId, name, onClose }: 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Withdraw this joiner</DialogTitle>
           <DialogDescription className="break-words">{`${name}: ${HR_PRE_JOINER_WITHDRAW_NOTE}`}</DialogDescription>
         </DialogHeader>

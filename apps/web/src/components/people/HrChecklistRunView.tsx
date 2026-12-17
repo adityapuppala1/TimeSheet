@@ -26,6 +26,7 @@ import { HrChecklistDueDialog } from "./HrChecklistDueDialog";
 import { HrChecklistNoteDialog } from "./HrChecklistNoteDialog";
 import { HrChecklistSubject } from "./HrChecklistSubject";
 import { HrChecklistTaskRow } from "./HrChecklistTaskRow";
+import { HrProgressBar } from "./HrProgressRing";
 
 const NOTE_ACTION = { done: "complete", block: "block", skip: "skip" } as const;
 const RUN_BADGE = { OPEN: "default", DONE: "success", CANCELLED: "muted" } as const;
@@ -64,7 +65,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <section aria-label="Checklist" className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3">
+      <section aria-label="Checklist" className="grid min-w-0 gap-2 rounded-xl border border-border bg-card p-4 shadow-xs motion-safe:animate-fade-in">
         <div className="flex min-w-0 items-center gap-3">
           <HrChecklistSubject subject={run.subject} className="h-10 w-10" linkClassName="text-base font-semibold" />
         </div>
@@ -75,6 +76,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
           {month === null && <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
           <span>{progressLabel(run.progress)}</span>
         </div>
+        <HrProgressBar fraction={run.progress.done / run.progress.total} />
         {run.status === "CANCELLED" && run.cancelReason && <p className="whitespace-pre-line break-words text-sm">{`Cancelled: ${run.cancelReason}`}</p>}
         {!checklistKindOn(status, run.kind) && status && <p className="text-sm text-muted-foreground">{checklistKindOffBanner(run.kind)}</p>}
         {writable && run.can.cancel && run.status === "OPEN" && (
@@ -129,7 +131,7 @@ function CancelDialog({ open, runId, onClose, onDone }: Readonly<{ open: boolean
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sending && close()}>
       <DialogContent className="min-w-0 sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Cancel checklist</DialogTitle>
           <DialogDescription>Open tasks stop being anyone&apos;s work.</DialogDescription>
         </DialogHeader>

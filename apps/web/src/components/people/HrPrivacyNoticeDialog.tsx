@@ -91,7 +91,7 @@ function NoticeForm({ current, starter, onClose, sendingRef }: Readonly<{ curren
           </Button>
         </div>
         {preview && (
-          <div aria-label="Preview of the notice" className="max-h-[50dvh] min-w-0 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border p-3 text-sm">
+          <div aria-label="Preview of the notice" className="max-h-[50dvh] min-w-0 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-border bg-muted/30 p-3 text-sm">
             {body.trim()}
           </div>
         )}

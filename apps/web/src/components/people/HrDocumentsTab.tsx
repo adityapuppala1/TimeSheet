@@ -33,7 +33,7 @@ import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrDocumentReasonDialog, type HrDocumentReasonMode } from "./HrDocumentReasonDialog";
 import { HrDocumentUploadDialog } from "./HrDocumentUploadDialog";
-import { EmptyState } from "../ui/empty-state";
+import { HrEmptyState } from "./ui";
 
 /** Whose documents: a user ("me" = My HR profile), or (phase 4b, D12) a pre-joiner. */
 export type HrDocumentOwner = { kind: "user"; userId: "me" | string } | { kind: "preJoiner"; preJoinerId: string };
@@ -210,7 +210,7 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
           </div>
         </div>
       )}
-      {list.data && docs.length === 0 && <EmptyState compact title="No documents yet." />}
+      {list.data && docs.length === 0 && <HrEmptyState compact icon={FileText} title="No documents yet." />}
 
       {docs.length > 0 && (
         <ul className="grid min-w-0 gap-3">
@@ -227,7 +227,7 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
       <HrDocumentReasonDialog mode={reason?.mode ?? "reject"} doc={reason?.doc ?? null} onClose={() => setReason(null)} onCloseFocus={restoreFocus} />
       <Dialog open={confirmDelete !== null} onOpenChange={(o) => !o && !deleting && setConfirmDelete(null)}>
         <DialogContent className="min-w-0 sm:max-w-md" onCloseAutoFocus={restoreFocus}>
-          <DialogHeader>
+          <DialogHeader className="border-b border-border pb-3">
             <DialogTitle>Delete this document?</DialogTitle>
             <DialogDescription>HR can still request it be removed for good.</DialogDescription>
           </DialogHeader>
@@ -272,7 +272,7 @@ function DocumentRow({ doc, superseded, mode, on, allowPurge, busy, onDownload, 
   const can = doc.locked ? null : doc.can;
   const expiry = doc.deleted || doc.status === "REJECTED" ? null : expiryBadge(doc, superseded);
   return (
-    <li className={`grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${doc.deleted ? "opacity-70" : ""}`}>
+    <li className={`grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 motion-safe:animate-fade-in md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${doc.deleted ? "opacity-70" : ""}`}>
       <div className="grid min-w-0 gap-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />

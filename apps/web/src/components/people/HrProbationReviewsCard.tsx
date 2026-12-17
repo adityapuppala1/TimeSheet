@@ -15,6 +15,7 @@ import { Avatar, AvatarFallback } from "../ui/avatar";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import { revealProps } from "./ui";
 import { HrProbationReviewDialog, type HrProbationReviewTarget } from "./HrProbationReviewDialog";
 
 export function HrProbationReviewsCard() {
@@ -37,14 +38,14 @@ export function HrProbationReviewsCard() {
 
   if (!visible) return null;
   return (
-    <Card id="probation-reviews" ref={ref}>
+    <Card id="probation-reviews" ref={ref} className="rounded-xl shadow-xs">
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Probation reviews</CardTitle>
         <CardDescription>Reviews for people on probation in your team.</CardDescription>
       </CardHeader>
       <CardContent>
         {failed && (
-          <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+          <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
             <p className="text-sm text-destructive">We couldn't load the probation reviews.</p>
             <div>
               <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(query.refetch())}>
@@ -54,8 +55,8 @@ export function HrProbationReviewsCard() {
           </div>
         )}
         <ul className="grid min-w-0 gap-2">
-          {items.map((item) => (
-            <li key={`${item.subject.id}:${item.checkpointDays}`} className="flex min-w-0 flex-wrap items-center gap-3 rounded-md border border-border p-3">
+          {items.map((item, i) => (
+            <li key={`${item.subject.id}:${item.checkpointDays}`} {...revealProps(i, "flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3 transition-colors hover:bg-primary/5 focus-within:bg-primary/5")}>
               <Avatar className="h-9 w-9 shrink-0">
                 <AvatarFallback>{initialsFor(item.subject.name)}</AvatarFallback>
               </Avatar>

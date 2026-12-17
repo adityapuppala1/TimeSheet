@@ -6,7 +6,7 @@ import { HrMyExitCard } from "../components/people/HrMyExitCard";
 import { HrMyPayrollCard } from "../components/people/HrMyPayrollCard";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
-import { PageHeader } from "../components/PageHeader";
+import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
@@ -20,7 +20,7 @@ export function MyHrProfilePage() {
   const view = profile.data;
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="My HR profile" description="Your HR record. Some details need HR's approval before they change." icon={UserRound} actions={<HrDownloadMyDataMenu />} />
+      <HrPageHeader title="My HR profile" description="Your HR record. Some details need HR's approval before they change." icon={UserRound} actions={<HrDownloadMyDataMenu />} />
       {profile.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading your HR profile">
           <Skeleton className="h-16 w-full" />
@@ -28,7 +28,7 @@ export function MyHrProfilePage() {
         </div>
       )}
       {profile.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{serverMessage(profile.error, "Could not load your HR profile.")}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(profile.refetch())}>

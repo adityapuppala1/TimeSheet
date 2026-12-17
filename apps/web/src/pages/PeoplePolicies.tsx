@@ -9,7 +9,7 @@ import { Link, useParams } from "react-router";
 import { permissions, type HrPolicyVersionView } from "@timesheet/shared";
 import { HrPolicyLibrary } from "../components/people/HrPolicyLibrary";
 import { HrPolicyPeople } from "../components/people/HrPolicyPeople";
-import { PageHeader } from "../components/PageHeader";
+import { HrEmptyState, HrPageHeader, revealProps } from "../components/people/ui";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Skeleton } from "../components/ui/skeleton";
@@ -19,14 +19,13 @@ import { policyErrorMessage } from "../lib/hr-policies";
 import { runInBackground } from "../lib/run-in-background";
 import { hrPoliciesApi, hrPolicyKey } from "../services/hr-api";
 import { useAuthStore } from "../store/auth";
-import { EmptyState } from "../components/ui/empty-state";
 
 const dayText = (iso: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
 
 export function PeoplePoliciesPage() {
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title="Policy library" icon={ScrollText} description="Company policies and the HR privacy notice. People read them and accept each new version." />
+      <HrPageHeader title="Policy library" icon={ScrollText} description="Company policies and the HR privacy notice. People read them and accept each new version." />
       <HrPolicyLibrary />
     </div>
   );
@@ -54,7 +53,7 @@ export function PeoplePolicyPage() {
 
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title={p?.title ?? "Policy"} icon={ScrollText} description={p?.description ?? undefined} />
+      <HrPageHeader title={p?.title ?? "Policy"} icon={ScrollText} description={p?.description ?? undefined} />
       <div>
         <Button asChild variant="outline" className="min-h-[44px]">
           <Link to="/app/people/policies">Back to the policy library</Link>
@@ -67,7 +66,7 @@ export function PeoplePolicyPage() {
         </div>
       )}
       {q.isError && (
-        <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
+        <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
           <p className="text-sm text-destructive">{policyErrorMessage(q.error, "Could not load this policy.")}</p>
           <div>
             <Button variant="outline" className="min-h-[44px]" onClick={() => runInBackground(q.refetch())}>
@@ -80,10 +79,10 @@ export function PeoplePolicyPage() {
         <>
           <section aria-label="Versions" className="grid min-w-0 gap-2">
             <h2 className="text-sm font-semibold">Versions</h2>
-            {p.versions.length === 0 && <EmptyState compact title="No version has been published yet." />}
+            {p.versions.length === 0 && <HrEmptyState compact icon={ScrollText} title="No version has been published yet." />}
             <ul className="grid min-w-0 gap-3">
-              {p.versions.map((v) => (
-                <li key={v.id} className="grid min-w-0 gap-2 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+              {p.versions.map((v, i) => (
+                <li key={v.id} {...revealProps(i, "grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 md:grid-cols-[minmax(0,1fr)_auto] md:items-center")}>
                   <div className="grid min-w-0 gap-1">
                     <span className="text-sm font-medium">{`Version ${v.number}`}</span>
                     <p className="min-w-0 break-words text-xs text-muted-foreground">{["Published", dayText(v.publishedAt), v.publishedBy ? `by ${v.publishedBy.name}` : ""].filter(Boolean).join(" ")}</p>

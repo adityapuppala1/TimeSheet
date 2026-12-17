@@ -115,7 +115,7 @@ function AcceptBody({ item, stale, onStale, onClose }: Readonly<{ item: HrMyPoli
       </DialogHeader>
       {item.description && !isNotice && <p className="min-w-0 break-words text-sm text-muted-foreground">{item.description}</p>}
       {isNotice ? (
-        <div className="max-h-[50vh] min-w-0 overflow-y-auto rounded-md border border-border p-3 text-sm">
+        <div className="max-h-[50vh] min-w-0 overflow-y-auto rounded-xl border border-border bg-muted/30 p-3 text-sm">
           <p className="whitespace-pre-wrap break-words">{item.version.body ?? ""}</p>
         </div>
       ) : (

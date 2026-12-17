@@ -82,7 +82,7 @@ export function HrPolicyVersionDialog({ policyId, onClose, onCloseFocus }: Reado
         >
           <div className="grid min-w-0 gap-1.5">
             <Label htmlFor={`${base}-file`}>File</Label>
-            <input id={`${base}-file`} type="file" accept={HR_DOCUMENT_ACCEPT} className="focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <input id={`${base}-file`} type="file" accept={HR_DOCUMENT_ACCEPT} className="focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1 file:text-primary" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </div>
           <div className="grid min-w-0 gap-1.5">
             <Label htmlFor={`${base}-note`}>Change note (optional)</Label>

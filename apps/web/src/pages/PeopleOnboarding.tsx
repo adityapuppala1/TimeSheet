@@ -11,10 +11,10 @@ import { HrPreJoinerDetail } from "../components/people/HrPreJoinerDetail";
 import { HrPreJoinerDialog } from "../components/people/HrPreJoinerDialog";
 import { HrPreJoinerList } from "../components/people/HrPreJoinerList";
 import { HrSeatHeadroomBanner } from "../components/people/HrSeatHeadroomBanner";
-import { PageHeader } from "../components/PageHeader";
+import { HrPageHeader, HrTabsList } from "../components/people/ui";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HR_PRE_JOINERS_OFF_BANNER, HR_PRE_JOINERS_PAGE_DESCRIPTION, preJoinerServerMessage } from "../lib/hr-pre-joiners";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
@@ -40,7 +40,7 @@ export function PeopleOnboardingPage() {
   };
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader
+      <HrPageHeader
         title="Onboarding"
         icon={UserPlus}
         description={HR_PRE_JOINERS_PAGE_DESCRIPTION}
@@ -56,7 +56,7 @@ export function PeopleOnboardingPage() {
       {status && !on && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_PRE_JOINERS_OFF_BANNER}</p>}
       <HrSeatHeadroomBanner />
       <Tabs value={view} onValueChange={setView}>
-        <TabsList>
+        <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           <TabsTrigger value="upcoming" className="min-h-[44px]">
             Upcoming
           </TabsTrigger>
@@ -66,7 +66,7 @@ export function PeopleOnboardingPage() {
           <TabsTrigger value="withdrawn" className="min-h-[44px]">
             Withdrawn
           </TabsTrigger>
-        </TabsList>
+        </HrTabsList>
         <TabsContent value={view}>
           <HrPreJoinerList status={view} />
         </TabsContent>
@@ -82,7 +82,7 @@ export function PeopleOnboardingPersonPage() {
   const q = useQuery({ queryKey: hrPreJoinerKey(preJoinerId), queryFn: () => hrPreJoinersApi.get(preJoinerId), retry: false, enabled: preJoinerId !== "" });
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader title={q.data?.name ?? "Joiner"} icon={UserPlus} />
+      <HrPageHeader title={q.data?.name ?? "Joiner"} icon={UserPlus} />
       <div>
         <Button asChild variant="outline" className="min-h-[44px]">
           <Link to="/app/people/onboarding">Back to Onboarding</Link>

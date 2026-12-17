@@ -41,6 +41,8 @@ import { HrExitConfirmDialog } from "./HrExitConfirmDialog";
 import { HrExitInterviewAnswersView, HrExitInterviewDialog } from "./HrExitInterviewDialog";
 import { HrExitLastDayDialog, type LastDayMode } from "./HrExitLastDayDialog";
 import { EXIT_SHEET, FieldError } from "./hr-exit-form";
+import { HrProgressBar } from "./HrProgressRing";
+import { revealProps } from "./ui";
 
 type Dlg = "accept" | "withdraw" | "rescind" | "lastday" | "waiver" | "interview" | "handoff" | "signoff" | "checklist";
 const NO_PERMISSIONS: string[] = [];
@@ -55,9 +57,29 @@ function rehireText(v: boolean | null): string {
   return v ? "Yes" : "No";
 }
 
+/** Notice to last working day, from dates already on the exit. Decorative: both dates are also written in the facts. */
+function NoticeRunway({ from, to }: Readonly<{ from: string; to: string }>) {
+  const start = Date.parse(from);
+  const span = Date.parse(to) - start;
+  if (!Number.isFinite(span) || span <= 0) return null;
+  return (
+    <div className="grid min-w-0 gap-2 rounded-xl border border-border bg-card p-4 shadow-xs" aria-hidden="true">
+      <div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span>
+          <span className="font-semibold text-foreground">Handed in notice</span> {exitDayText(from)}
+        </span>
+        <span>
+          <span className="font-semibold text-foreground">Last working day</span> {exitDayText(to)}
+        </span>
+      </div>
+      <HrProgressBar fraction={(Date.now() - start) / span} className="h-2" />
+    </div>
+  );
+}
+
 function Fact({ label, children }: Readonly<{ label: string; children: React.ReactNode }>) {
   return (
-    <div className="grid min-w-0 gap-0.5">
+    <div className="grid min-w-0 content-start gap-0.5 rounded-xl border border-border bg-muted/20 p-3">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="min-w-0 break-words text-sm">{children}</dd>
     </div>
@@ -106,7 +128,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
   return (
     <div className="grid min-w-0 gap-4">
       {status && !on && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_EXITS_OFF_BANNER}</p>}
-      <Card>
+      <Card className="rounded-xl shadow-xs">
         <CardHeader className="pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <PersonAvatar name={name} avatarUrl={exit.subject.avatarUrl} className="h-10 w-10" />
@@ -120,23 +142,8 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="grid min-w-0 gap-4">
-          <dl className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <Fact label="Handed in notice">{exitDayText(exit.submittedOn)}</Fact>
-            <Fact label="Proposed last day">{exitDayText(exit.proposedLastDay)}</Fact>
-            <Fact label="Last working day">{exit.lastWorkingDate ? exitDayText(exit.lastWorkingDate) : "Not set yet"}</Fact>
-            <Fact label="Notice period">{noticeText(exit)}</Fact>
-            <Fact label="Manager">{exit.manager ? exit.manager.name : "No manager"}{manager ? ` · ${manager}` : ""}</Fact>
-            <Fact label="Final settlement (F&F)">
-              <span className="block">{HR_EXIT_FNF_STATUS_LABELS[exit.fnfStatus]}</span>
-              {fnfMonth !== null && held.includes(permissions.HR_PAYROLL) && (
-                <Button type="button" variant="link" className="h-auto min-h-[44px] justify-start p-0" onClick={() => runInBackground(downloadFnf())}>
-                  {HR_FNF_FILE_LABEL}
-                </Button>
-              )}
-            </Fact>
-            <Fact label="Can be hired again">{rehireText(exit.rehireEligible)}</Fact>
-          </dl>
+        {(blocked || anyAction) && (
+          <CardContent className="grid min-w-0 gap-4">
           {blocked && (
             <p role={exit.deactivationBlocked ? "alert" : undefined} className={exit.deactivationBlocked ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
               {blocked}
@@ -160,7 +167,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
                 </Button>
               )}
               {can.handOffFnf && (
-                <Button variant="outline" className="min-h-[44px]" onClick={() => open("handoff")}>
+                <Button className="min-h-[44px]" onClick={() => open("handoff")}>
                   Mark inputs handed off
                 </Button>
               )}
@@ -186,20 +193,47 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
               )}
             </div>
           )}
+          </CardContent>
+        )}
+      </Card>
+
+      {exit.lastWorkingDate && exit.status === "ACCEPTED" && <NoticeRunway from={exit.submittedOn} to={exit.lastWorkingDate} />}
+
+      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[15rem_minmax(0,1fr)_17rem]">
+      <div className="grid min-w-0 gap-4 xl:order-2">
+      <Card className="rounded-xl shadow-xs">
+        <CardContent className="min-w-0 p-4">
+          <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <Fact label="Handed in notice">{exitDayText(exit.submittedOn)}</Fact>
+            <Fact label="Proposed last day">{exitDayText(exit.proposedLastDay)}</Fact>
+            <Fact label="Last working day">{exit.lastWorkingDate ? exitDayText(exit.lastWorkingDate) : "Not set yet"}</Fact>
+            <Fact label="Notice period">{noticeText(exit)}</Fact>
+            <Fact label="Manager">{exit.manager ? exit.manager.name : "No manager"}{manager ? ` · ${manager}` : ""}</Fact>
+            <Fact label="Final settlement (F&F)">
+              <span className="block">{HR_EXIT_FNF_STATUS_LABELS[exit.fnfStatus]}</span>
+              {fnfMonth !== null && held.includes(permissions.HR_PAYROLL) && (
+                <Button type="button" variant="link" className="h-auto min-h-[44px] justify-start p-0" onClick={() => runInBackground(downloadFnf())}>
+                  {HR_FNF_FILE_LABEL}
+                </Button>
+              )}
+            </Fact>
+            <Fact label="Can be hired again">{rehireText(exit.rehireEligible)}</Fact>
+          </dl>
         </CardContent>
       </Card>
 
       <ExitChecklist runId={exit.checklistRunId} />
+      </div>
 
-      <Card>
+      <Card className="min-w-0 rounded-xl shadow-xs xl:order-1">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Timeline</CardTitle>
         </CardHeader>
         <CardContent>
           {exit.timeline.length === 0 && <p className="text-sm text-muted-foreground">Nothing has happened yet.</p>}
-          <ol className="grid min-w-0 gap-2">
+          <ol className="grid min-w-0">
             {exit.timeline.map((t, i) => (
-              <li key={`${t.at}-${i}`} className="grid min-w-0 gap-0.5 border-l-2 border-border pl-3 text-sm">
+              <li key={`${t.at}-${i}`} {...revealProps(i, "relative grid min-w-0 gap-0.5 pb-4 pl-6 text-sm before:absolute before:left-0 before:top-1 before:h-3 before:w-3 before:rounded-full before:bg-primary before:ring-4 before:ring-primary/15 after:absolute after:bottom-0 after:left-[5px] after:top-5 after:w-0.5 after:bg-primary/15 last:pb-0 last:after:hidden")}>
                 <span className="min-w-0 break-words">{t.label}</span>
                 <span className="text-xs text-muted-foreground">{[exitDayText(t.at.slice(0, 10)), t.by?.name].filter(Boolean).join(" · ")}</span>
               </li>
@@ -208,7 +242,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
         </CardContent>
       </Card>
 
-      <Card aria-labelledby="exit-confidential">
+      <Card aria-labelledby="exit-confidential" className="min-w-0 rounded-xl border-warning/30 bg-warning/5 shadow-xs xl:order-3">
         <CardHeader className="pb-3">
           <CardTitle id="exit-confidential" className="text-base">
             {HR_EXIT_CONFIDENTIAL_HEADING}
@@ -237,6 +271,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
           </Link>
         </CardContent>
       </Card>
+      </div>
 
       <HrExitAcceptDialog open={dialog === "accept"} exit={exit} onClose={close} />
       <HrExitLastDayDialog open={dialog === "lastday" || dialog === "waiver"} mode={lastDayMode} exit={exit} onClose={close} />
@@ -328,7 +363,7 @@ function SignoffDialog({ open, exitId, onClose }: Readonly<{ open: boolean; exit
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sending && onClose()}>
       <DialogContent className={EXIT_SHEET}>
-        <DialogHeader>
+        <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>Ask for F&F sign-off</DialogTitle>
           <DialogDescription>An HR admin signs off the final settlement inputs in HR approvals.</DialogDescription>
         </DialogHeader>
