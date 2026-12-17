@@ -1,17 +1,20 @@
 /**
- * The People directory list: debounced search (from 2 characters), an include-deactivated toggle, cards below md
- * and a table from md, and "Load more" by cursor. Names and codes only: no sensitive value is on this payload.
+ * The People directory list: debounced search (from 2 characters), an include-deactivated toggle, people as ProfileCards
+ * (the card User management and Celebrations use) or, from md, as a table, and "Load more" by cursor. Names and codes
+ * only: no sensitive value is on this payload.
  */
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import type { HrDirectoryEntry } from "@timesheet/shared";
-import { ChevronRight, Search, SearchX, Users } from "lucide-react";
+import { ArrowRight, IdCard, LayoutGrid, List, Search, SearchX, Users } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrDirectoryKey, hrProfileApi } from "../../services/hr-api";
+import { cn } from "../../lib/utils";
 import { PersonAvatar } from "../attendance/attendance-ui";
+import { ProfileCard, ProfileCardBadge } from "../ProfileCard";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -19,7 +22,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
-import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
+import { HrEmptyState, revealProps } from "./ui";
 
 export const HR_DIRECTORY_MIN_SEARCH = 2;
 const STATUS_TEXT: Record<HrDirectoryEntry["status"], string> = { ACTIVE: "Active", INACTIVE: "Deactivated", PENDING_VERIFICATION: "Invited" };
@@ -32,9 +35,62 @@ export function effectiveSearch(raw: string): string {
 
 const personPath = (id: string) => `/app/people/${encodeURIComponent(id)}`;
 
+type DirectoryView = "cards" | "table";
+const VIEW_KEY = "hr-directory-view";
+function savedView(): DirectoryView {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "table" ? "table" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+function saveView(view: DirectoryView) {
+  try {
+    window.localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    /* storage blocked: the choice lasts for this visit */
+  }
+}
+const VIEWS = [
+  { value: "cards", label: "Cards", icon: LayoutGrid },
+  { value: "table", label: "Table", icon: List }
+] as const;
+const CARD_GRID = "grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4";
+
+function PersonCard({ p }: Readonly<{ p: HrDirectoryEntry }>) {
+  const active = p.status === "ACTIVE";
+  return (
+    <ProfileCard
+      as="div"
+      name={p.name}
+      to={personPath(p.id)}
+      avatarUrl={p.avatarUrl}
+      designation={p.designation}
+      department={p.department}
+      accent={active ? "anniversary" : "neutral"}
+      badges={
+        <>
+          <ProfileCardBadge icon={<span className={cn("block h-2 w-2 rounded-full", active ? "bg-success" : "bg-muted-foreground")} aria-hidden="true" />}>{STATUS_TEXT[p.status]}</ProfileCardBadge>
+          {p.employeeCode && <ProfileCardBadge icon={<IdCard className="h-3.5 w-3.5" aria-hidden="true" />}>{p.employeeCode}</ProfileCardBadge>}
+        </>
+      }
+      footer={
+        <>
+          <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground" title={p.workEmail}>
+            {p.workEmail}
+          </span>
+          <ArrowRight className="profile-card-reveal profile-card-accent mr-1 h-4 w-4 shrink-0" aria-hidden="true" />
+        </>
+      }
+    />
+  );
+}
+
 export function HrDirectory() {
   const [text, setText] = useState("");
   const [includeInactive, setIncludeInactive] = useState(false);
+  const [view, setView] = useState(savedView);
+  const table = view === "table";
   const searchId = useId();
   const inactiveId = useId();
   const search = effectiveSearch(useDebouncedValue(text, 300));
@@ -64,6 +120,26 @@ export function HrDirectory() {
           <Checkbox id={inactiveId} checked={includeInactive} onCheckedChange={(v) => setIncludeInactive(v === true)} />
           <Label htmlFor={inactiveId}>Include deactivated people</Label>
         </div>
+        {/* A phone always gets cards, so the choice only appears where the table fits. */}
+        <div role="group" aria-label="View" className="hidden items-center gap-1 rounded-lg border border-border p-1 md:flex">
+          {VIEWS.map((v) => (
+            <Button
+              key={v.value}
+              type="button"
+              size="sm"
+              variant={view === v.value ? "secondary" : "ghost"}
+              className="min-h-[36px]"
+              aria-pressed={view === v.value}
+              onClick={() => {
+                setView(v.value);
+                saveView(v.value);
+              }}
+            >
+              <v.icon className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              {v.label}
+            </Button>
+          ))}
+        </div>
       </div>
 
       {stale && (
@@ -73,10 +149,10 @@ export function HrDirectory() {
       )}
 
       {list.isLoading && (
-        <div className="grid gap-2" aria-busy="true" aria-label="Loading people">
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
+        <div className={CARD_GRID} aria-busy="true" aria-label="Loading people">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-64 w-full rounded-[1.25rem]" />
+          ))}
         </div>
       )}
 
@@ -95,23 +171,14 @@ export function HrDirectory() {
 
       {items.length > 0 && (
         <>
-          <ul className={`grid gap-2 md:hidden${stale ? " opacity-50" : ""}`} aria-label="People">
+          <ul className={cn(CARD_GRID, table && "md:hidden", stale && "opacity-50")} aria-label="People">
             {items.map((p, i) => (
               <li key={p.id} {...revealProps(i, "min-w-0")}>
-                <HrSpotlightCard asChild className="focus-ring pressable flex min-h-[44px] min-w-0 items-center gap-3 rounded-xl p-3">
-                <Link to={personPath(p.id)}>
-                  <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} className="h-9 w-9" />
-                  <span className="grid min-w-0 flex-1 gap-0.5">
-                    <span className="truncate text-sm font-semibold">{p.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{[p.employeeCode, p.designation, p.department].filter(Boolean).join(" · ") || p.workEmail}</span>
-                  </span>
-                  {p.status !== "ACTIVE" && <Badge variant="secondary">{STATUS_TEXT[p.status]}</Badge>}
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </Link>
-                </HrSpotlightCard>
+                <PersonCard p={p} />
               </li>
             ))}
           </ul>
+          {table && (
           <div className={`hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block${stale ? " opacity-50" : ""}`}>
             <Table aria-label="People directory">
               <TableHeader>
@@ -143,6 +210,7 @@ export function HrDirectory() {
               </TableBody>
             </Table>
           </div>
+          )}
         </>
       )}
 

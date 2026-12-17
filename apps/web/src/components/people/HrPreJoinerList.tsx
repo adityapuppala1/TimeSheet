@@ -1,8 +1,9 @@
-/** People > Onboarding lists: one tab's joiners, paged by cursor. Rows never carry a personal email or phone (D2). */
+/** People > Onboarding lists: one tab's joiners as ProfileCards, paged by cursor. Rows never carry a personal email or phone (D2). */
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Check, UserPlus } from "lucide-react";
+import { CalendarDays, Check, ListChecks, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { ProfileCard, ProfileCardBadge, type ProfileCardAccent } from "../ProfileCard";
 import type { HrPreJoinerListStatus, HrPreJoinerSummary } from "@timesheet/shared";
 import { checklistServerMessage, dueLabel, progressLabel, taskStatusLabel } from "../../lib/hr-checklists";
 import { cn } from "../../lib/utils";
@@ -11,11 +12,13 @@ import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistRunKey, hrChecklistsApi, hrPreJoinersApi, hrPreJoinersKey } from "../../services/hr-api";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { HrProgressBar, HrProgressRing } from "./HrProgressRing";
-import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
+import { HrEmptyState, revealProps } from "./ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 
+const CARD_GRID = "grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4";
+const TONE_ACCENT: Record<string, ProfileCardAccent> = { danger: "birthday", warning: "milestone" };
 const TONE_BADGE = { danger: "destructive", warning: "warning", neutral: "muted", success: "success" } as const;
 const EMPTY_TEXT: Record<HrPreJoinerListStatus, string> = {
   upcoming: "Nobody is waiting to join.",
@@ -26,28 +29,50 @@ const EMPTY_TEXT: Record<HrPreJoinerListStatus, string> = {
 function JoinerCard({ p, index, selected, onSelect }: Readonly<{ p: HrPreJoinerSummary; index: number; selected: boolean; onSelect: () => void }>) {
   const join = joinLabel(p);
   const docs = documentsToCheckLabel(p.documentsToCheck);
-  const role = [p.designation, p.department].filter(Boolean).join(", ");
+  const urgent = join.tone === "danger" || join.tone === "warning";
   return (
     <li {...revealProps(index, "min-w-0")}>
-      <HrSpotlightCard className={cn("relative grid min-w-0 gap-1.5 rounded-xl p-3 shadow-xs", selected && "border-primary/50 bg-primary/5")}>
-        {/* The whole card picks the checklist shown beside the list; the name link stays on top and opens the joiner's page. */}
-        {p.checklist && <button type="button" className="focus-ring absolute inset-0 rounded-xl" aria-pressed={selected} aria-label={`Show ${p.name}'s checklist`} onClick={onSelect} />}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <PersonAvatar name={p.name} className="h-9 w-9" />
-          <Link to={`/app/people/onboarding/${encodeURIComponent(p.id)}`} className="focus-ring relative flex min-h-[44px] min-w-0 items-center break-words rounded text-sm font-semibold hover:underline">
-            {p.name}
-          </Link>
-          <Badge variant="muted">{preJoinerStatusLabel(p.status)}</Badge>
-          {(join.tone === "danger" || join.tone === "warning") && <Badge variant={TONE_BADGE[join.tone]}>{join.tone === "danger" ? "Late" : "Today"}</Badge>}
+      {/* The tile opens the joiner's page; the footer button picks the checklist shown beside the list. */}
+      <ProfileCard
+        as="div"
+        name={p.name}
+        to={`/app/people/onboarding/${encodeURIComponent(p.id)}`}
+        designation={p.designation}
+        department={p.department}
+        accent={TONE_ACCENT[join.tone] ?? "anniversary"}
+        className={cn(selected && "ring-2 ring-primary/60")}
+        badges={
+          <>
+            <ProfileCardBadge>{preJoinerStatusLabel(p.status)}</ProfileCardBadge>
+            {urgent && <Badge variant={TONE_BADGE[join.tone]}>{join.tone === "danger" ? "Late" : "Today"}</Badge>}
+          </>
+        }
+        footer={
+          p.checklist ? (
+            <Button type="button" variant={selected ? "secondary" : "ghost"} size="sm" className={cn("min-h-[44px] w-full", !selected && "profile-card-reveal")} aria-pressed={selected} aria-label={`Show ${p.name}'s checklist`} onClick={onSelect}>
+              <ListChecks className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              {selected ? "Checklist shown" : "Show checklist"}
+            </Button>
+          ) : (
+            <span className="w-full px-1 text-center text-xs text-muted-foreground">No checklist yet</span>
+          )
+        }
+      >
+        <div className="grid min-w-0 gap-2 text-xs text-muted-foreground">
+          <p className="flex min-w-0 items-center justify-center gap-1.5">
+            <CalendarDays className="profile-card-accent h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{join.text}</span>
+          </p>
+          {p.manager && <p className="break-words">{`Manager ${p.manager.name}`}</p>}
+          {docs && <p>{docs}</p>}
+          {p.checklist && (
+            <div className="grid min-w-0 gap-1">
+              <span>{progressLabel(p.checklist.progress)}</span>
+              <HrProgressBar fraction={p.checklist.progress.done / p.checklist.progress.total} />
+            </div>
+          )}
         </div>
-        <p className="break-words text-xs text-muted-foreground">{[join.text, role].filter(Boolean).join(" - ")}</p>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {p.manager && <span className="break-words">{`Manager ${p.manager.name}`}</span>}
-          {p.checklist && <span>{progressLabel(p.checklist.progress)}</span>}
-          {docs && <span>{docs}</span>}
-        </div>
-        {p.checklist && <HrProgressBar fraction={p.checklist.progress.done / p.checklist.progress.total} />}
-      </HrSpotlightCard>
+      </ProfileCard>
     </li>
   );
 }
@@ -122,9 +147,10 @@ export function HrPreJoinerList({ status }: Readonly<{ status: HrPreJoinerListSt
   return (
     <div className="grid min-w-0 gap-3 pt-3">
       {q.isLoading && (
-        <div className="grid gap-2" aria-busy="true" aria-label="Loading joiners">
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
+        <div className={CARD_GRID} aria-busy="true" aria-label="Loading joiners">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-72 w-full rounded-[1.25rem]" />
+          ))}
         </div>
       )}
       {q.isError && (
@@ -139,8 +165,8 @@ export function HrPreJoinerList({ status }: Readonly<{ status: HrPreJoinerListSt
       )}
       {q.data && rows.length === 0 && <HrEmptyState compact icon={UserPlus} title={EMPTY_TEXT[status]} />}
       {rows.length > 0 && (
-        <div className={cn("grid min-w-0 items-start gap-4", selected && "lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]")}>
-          <ul className="grid min-w-0 gap-2">
+        <div className={cn("grid min-w-0 items-start gap-4", selected && "lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]")}>
+          <ul className={CARD_GRID}>
             {rows.map((p, i) => (
               <JoinerCard key={p.id} p={p} index={i} selected={p.id === selected?.id} onSelect={() => setSelectedId(p.id)} />
             ))}

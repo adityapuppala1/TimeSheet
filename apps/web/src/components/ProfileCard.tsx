@@ -25,6 +25,7 @@
  * CSS on `.profile-card-glow`; under reduced motion it is a still accent border instead. Styles: `.profile-card*` in index.css.
  */
 import { useRef, type PointerEvent, type ReactNode } from "react";
+import { Link } from "react-router";
 import { usePrefersReducedMotion } from "../lib/use-motion";
 import { cn } from "../lib/utils";
 import { fileUrl } from "../services/api";
@@ -52,6 +53,9 @@ const MAX_TILT = { default: 7, compact: 3 } as const;
 
 export interface ProfileCardProps {
   name: string;
+  /** In-app path the person opens at. The name becomes the link, stretched over the whole tile
+   *  (the footer keeps its own controls). Needs a router. */
+  to?: string;
   avatarUrl?: string | null;
   designation?: string | null;
   department?: string | null;
@@ -79,6 +83,7 @@ export interface ProfileCardProps {
 
 export function ProfileCard({
   name,
+  to,
   avatarUrl,
   designation,
   department,
@@ -158,7 +163,13 @@ export function ProfileCard({
           {avatar}
           <div className={cn("grid min-w-0 gap-0.5", compact ? "flex-1" : "mt-2 w-full justify-items-center")}>
             <h3 className={cn("w-full truncate font-semibold tracking-tight", compact ? "text-sm" : "text-base")} title={name}>
-              {name}
+              {to ? (
+                <Link to={to} className="focus-ring rounded-sm after:absolute after:inset-0 hover:underline">
+                  {name}
+                </Link>
+              ) : (
+                name
+              )}
             </h3>
             {designation && (
               <p className={cn("w-full truncate text-muted-foreground", compact ? "text-xs" : "text-sm")} title={designation}>

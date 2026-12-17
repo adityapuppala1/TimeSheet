@@ -8,7 +8,7 @@ const { canClaimWeek, hoursText, overtimeWeekLine } = await import("../../src/co
 describe("overtime helpers", () => {
   it("formats hours and the week line", () => {
     expect(hoursText(2.456)).toBe("2.46h");
-    expect(overtimeWeekLine({ weekStart: "2026-11-16", workedHours: 43, expectedHours: 40, overtimeHours: 3 })).toBe("Week of 2026-11-16 · 43h of 40h · 3h overtime");
+    expect(overtimeWeekLine({ weekStart: "2026-11-16", workedHours: 43, expectedHours: 40, overtimeHours: 3 })).toBe("Week of 16 Nov · 43h of 40h · 3h overtime");
   });
   it("a week can be claimed once over, with overtime, and no open claim", () => {
     const w = { weekStart: "2026-11-16", overtimeHours: 3, claim: null };
