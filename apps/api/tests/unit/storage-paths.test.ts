@@ -24,7 +24,7 @@ const tempRoot = path.join(tempBase, "uploads");
 // Set BEFORE the import: config/env.ts parses process.env at module load and storage-paths.ts
 // resolves its four directories once, at load, from that.
 process.env.UPLOAD_DIR = tempRoot;
-delete process.env.STORAGE_HR_DIR;
+process.env.STORAGE_HR_DIR = ""; // empty, not deleted: dotenv would refill a deleted var from a developer's .env
 // An invented org id (control-plane UUID shape) for the HR tree cases below.
 const ORG = "00000000-0000-4000-8000-000000000001";
 
@@ -297,7 +297,7 @@ describe("uploadsPathIsPrivate (C8: the /uploads guard resolves against every se
     try {
       process.env.STORAGE_ROOT = path.join(base, "root");
       process.env.STORAGE_DOCUMENTS_DIR = path.join(base, "nas", "docs");
-      delete process.env.STORAGE_HR_DIR;
+      process.env.STORAGE_HR_DIR = ""; // empty, not deleted: dotenv would refill a deleted var from a developer's .env
       vi.resetModules();
       const relocated = await import("../../src/config/storage-paths.js");
       expect(relocated.hrDocumentsDir()).toBe(path.join(base, "hr-private"));
@@ -401,7 +401,7 @@ async function withLayout(layout: Partial<Record<(typeof LAYOUT_VARS)[number], s
   try {
     for (const name of LAYOUT_VARS) {
       const relative = layout[name];
-      if (relative === undefined) delete process.env[name];
+      if (relative === undefined) process.env[name] = "";
       else process.env[name] = path.join(base, relative);
     }
     vi.resetModules();
