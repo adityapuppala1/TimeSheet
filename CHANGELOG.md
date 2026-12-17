@@ -10,6 +10,56 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 8.0.0 — People (HR): profiles, documents, policies, onboarding, probation, exits and payroll hand-off — 2026-12-17
+
+A major release: TimeSphere gains a full HR module. **People (HR) is off until it is switched on**, and each part of it
+has its own switch. Read **Upgrade notes** at the end before you update.
+
+### ✨ People, profiles and approvals
+
+- **A People area** with a directory, a page per person and **My HR profile** for every employee.
+- **Two-person approval** for sensitive changes such as bank details: one person asks, another approves. Sensitive
+  fields are encrypted and masked, and revealing one is logged.
+- **Two new roles, HR and HR Admin**, separate from the existing admin roles.
+
+### ✨ Documents and policies
+
+- **HR documents** with types, employee uploads, a review queue, expiry reminders and a storage allowance.
+- **Company policies** with versions, who has to accept them and who has, plus a published privacy notice.
+- **Leave rules** can be limited by gender and set per event.
+
+### ✨ Onboarding, probation and exits
+
+- **Pre-joiners** with their checklist beside them, convertible into an employee on joining.
+- **Checklists** for onboarding and exit, with owners, due dates and tasks on My work.
+- **Probation reviews** with reminders for managers and HR.
+- **Exits**: resignation or HR-recorded exit, notice period, confidential interview, full and final inputs, and
+  deactivation on the right day.
+
+### ✨ Payroll hand-off and retention
+
+- **A payroll month** that shows what changed, is locked by two people, and exports the file for your payroll provider.
+- **Retention rules** with a preview of what would be removed, and **Download my data** for employees.
+- **A cleaner look** across every People page: clearer headers, cards, progress rings and empty states, in light and dark.
+
+### 🔒 Privacy and access
+
+- **Data access log** for HR Admin and Super Admin: who revealed, opened or exported whose HR data, and when.
+- **Ask AI has no access to HR data**, including HR entries in the audit log.
+- **Admin is not HR**: the Admin role sees no HR data unless the person also holds an HR role.
+- A privacy and compliance guide for operators is in `docs/PRIVACY_AND_COMPLIANCE.md`.
+
+### ⬆️ Upgrade notes
+
+- **Back up first.** 18 tenant migrations run on upgrade; fan them out to every organization as usual.
+- **New settings:** `HR_DATA_KEYS` (and `HR_DATA_KEY_ACTIVE`) encrypt sensitive HR fields. Set them before switching
+  People (HR) on and back the keys up: without them the encrypted values cannot be read. `STORAGE_HR_DIR` is where HR
+  documents are stored and needs to be a persistent volume.
+- **Changed for admins once the matching HR parts are on:** payroll moves to People → Payroll under its own permission,
+  and last working date and probation end date are edited in People.
+- **Before switching it on for real employees**, work through the owner's checklist in section 11 of
+  `docs/PRIVACY_AND_COMPLIANCE.md` (privacy notice, retention periods, grievance officer).
+
 ## 7.5.0 — Celebrations, a punch map, payroll lock, late marks, absence insights and leave liability — 2026-12-11
 
 Everything new is **off until a super admin switches it on**, so an existing workspace behaves as before.

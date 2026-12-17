@@ -86,24 +86,24 @@ images in `apps/web/public/product/` feed the landing page and the in-app Help m
 
 ## By the numbers
 
-Counted from the tree on main (recounted 2026-12-11, for 7.5.0), not estimated — regenerate any of these with the one-liners in
+Counted from the tree on main (recounted 2026-12-17, for 8.0.0), not estimated — regenerate any of these with the one-liners in
 [CONTRIBUTING.md](CONTRIBUTING.md#regenerating-readmes-by-the-numbers) rather than trusting a figure
 that looks stale.
 
 | | |
 |---|---|
-| REST routes | **741** across 71 controllers |
-| Prisma models / enums | **170** / 66, plus **182** tenant migrations and 35 control-plane migrations |
-| Services / cron workers | **268** / 37 |
-| Web pages | **116** |
-| Unit tests | **6,266** across 444 files (`npm test -w apps/api`), plus **1,126** in `apps/web` |
+| REST routes | **869** across 89 controllers |
+| Prisma models / enums | **191** / 91, plus **200** tenant migrations and 37 control-plane migrations |
+| Services / cron workers | **285** / 45 |
+| Web pages | **131** |
+| Unit tests | **8,387** across 588 files (`npm test -w apps/api`), plus **1,601** in `apps/web` |
 | End-to-end specs | **38** Playwright specs, run across desktop, phone, tablet, laptop, 4K, Firefox and WebKit |
-| Editable email templates | **67**, every one of them with preview, test send, revert and per-template delivery analytics |
-| RBAC permissions | **20**, over 5 roles — plus **5** platform-console capabilities over 5 operator roles |
+| Editable email templates | **79**, every one of them with preview, test send, revert and per-template delivery analytics |
+| RBAC permissions | **27**, over 7 roles — plus **5** platform-console capabilities over 5 operator roles |
 | Lint | **0 errors**, **672** warnings held under a per-rule ceiling that can only fall — see below |
 
 **On the two permission counts.** They are two separate authority models and adding them together
-would describe a role nobody holds. The **20** are the tenant RBAC keys in `packages/shared`
+would describe a role nobody holds. The **27** are the tenant RBAC keys in `packages/shared`
 (`permissions`) that gate what a person can do inside a workspace. The **5** are
 `platformCapabilities` — `platform:read`, `:support`, `:billing`, `:operate`, `:owner` — which gate
 the operator console in the control plane, and which no workspace user holds at all. This table said
