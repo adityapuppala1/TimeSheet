@@ -1488,7 +1488,9 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
 
 /** 7.0.0 celebrations fields for the edit dialog: join date; the full birthday for super admins only. */
 userRouter.get("/:id/celebrations", async (req, res) => {
-  res.json(await adminCelebrationFields(String(req.params.id), req.user!.role));
+  const fields = await adminCelebrationFields(String(req.params.id), req.user!.role);
+  // With People (HR) on, PATCH refuses a changed birthday; the dialog shows the field read-only instead.
+  res.json("dateOfBirth" in fields ? { ...fields, dateOfBirthLocked: await isHrmsModuleOn("core") } : fields);
 });
 
 userRouter.delete("/:id", async (req, res) => {

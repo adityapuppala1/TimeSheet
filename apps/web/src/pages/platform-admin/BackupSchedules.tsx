@@ -44,6 +44,7 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { toast } from "../../components/ui/toaster";
 import { cn } from "../../lib/utils";
+import { filesBadgeOf, volumeMeterOf } from "../../lib/backup-files";
 import {
   platformBackupApi,
   type BackupDestinationRow,
@@ -566,6 +567,77 @@ function ScheduleDialog({ overview, workspace, onClose }: { overview: BackupOver
 }
 
 /* ----------------------------------------------------------------------------------------- */
+/* Disk space                                                                                 */
+/* ----------------------------------------------------------------------------------------- */
+
+const LEVEL_TEXT: Record<string, string> = { ok: "text-muted-foreground", warning: "text-warning", critical: "text-destructive" };
+
+/**
+ * One meter per VOLUME, not per directory: the server groups the temp dir and every storage tree by
+ * device, so an install on one disk shows one meter that names everything on it. Amber under 15%
+ * free, red under 5% — the server's verdict, drawn as given.
+ */
+function DiskSpaceSection() {
+  const disk = useQuery({ queryKey: ["platform-admin", "backups", "disk"], queryFn: platformBackupApi.disk, refetchInterval: 60_000 });
+  const report = disk.data;
+
+  return (
+    <ConsoleSection
+      title="Disk space"
+      description="Free space where backups are built and where uploaded files live. Amber under 15% free, red under 5%: a full disk fails backups and uploads alike."
+      actions={
+        <Toolbar>
+          <Button size="sm" variant="outline" className="gap-1.5" disabled={disk.isFetching} onClick={() => disk.refetch().catch(() => undefined)}>
+            <RefreshCw className={cn("h-3.5 w-3.5", disk.isFetching && "animate-spin")} />
+            Refresh
+          </Button>
+        </Toolbar>
+      }
+    >
+      {disk.isLoading && <Skeleton className="h-16 w-full" />}
+      {disk.isError && <p className="text-sm text-destructive">Could not read disk space: {errorMessageOf(disk.error) ?? "the request failed"}.</p>}
+      {report && (
+        <div className="grid gap-4">
+          {report.volumes.map((volume) => {
+            const meter = volumeMeterOf(volume);
+            const names = volume.paths.map((p) => p.label).join(", ");
+            return (
+              <div key={volume.paths.map((p) => p.path).join("|")} className="grid min-w-0 gap-1.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm">
+                  <span className="min-w-0 truncate font-medium text-foreground" title={volume.paths.map((p) => `${p.label}: ${p.path}`).join("\n")}>
+                    {names}
+                  </span>
+                  <span className={cn("whitespace-nowrap font-mono text-xs", LEVEL_TEXT[meter.tone])}>
+                    {formatBytes(volume.freeBytes)} free of {formatBytes(volume.totalBytes)} ({volume.freePercent}%)
+                  </span>
+                </div>
+                <div
+                  className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                  role="meter"
+                  aria-label={`Disk used: ${names}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={meter.usedPercent}
+                  aria-valuetext={`${volume.freePercent}% free`}
+                >
+                  <div className={cn("h-full rounded-full", meter.barClass)} style={{ width: `${meter.usedPercent}%` }} />
+                </div>
+                <p className="truncate font-mono text-[11px] text-muted-foreground">{[...new Set(volume.paths.map((p) => p.path))].join(" · ")}</p>
+              </div>
+            );
+          })}
+          {report.unreadable.map((u) => (
+            <p key={u.path} className="text-xs text-warning">
+              {u.label} ({u.path}) could not be read: {u.error}
+            </p>
+          ))}
+        </div>
+      )}
+    </ConsoleSection>
+  );
+}
+
+/* ----------------------------------------------------------------------------------------- */
 /* Page                                                                                       */
 /* ----------------------------------------------------------------------------------------- */
 
@@ -620,6 +692,8 @@ export function BackupSchedulesTab() {
         <KpiCard label="Failures, 7 days" value={stats.failed} icon={AlertTriangle} tone={stats.failed > 0 ? "destructive" : "default"} delay={0.1} />
         <KpiCard label="Stored, recent runs" value={stats.bytes} icon={Database} format={(n) => formatBytes(n)} delay={0.15} />
       </KpiGrid>
+
+      <DiskSpaceSection />
 
       <ConsoleSection
         title="What each plan allows"
@@ -799,6 +873,7 @@ export function BackupSchedulesTab() {
             <TableBody>
               {d.recentRuns.map((r: BackupRunRow) => {
                 const workspace = d.workspaces.find((w) => w.organizationId === r.organizationId);
+                const filesBadge = filesBadgeOf(r.files);
                 return (
                   <TableRow key={r.id}>
                     <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">{shortDateTime(r.startedAt)}</TableCell>
@@ -808,9 +883,14 @@ export function BackupSchedulesTab() {
                     <Num>{formatBytes(r.bytes)}</Num>
                     <TableCell>
                       <span className="flex flex-col gap-0.5">
-                        <span className="flex items-center gap-1.5">
+                        <span className="flex flex-wrap items-center gap-1.5">
                           <Badge variant={RUN_VARIANT[r.status] ?? "muted"}>{r.status.toLowerCase()}</Badge>
                           {r.retentionTag && <Badge variant="muted">{r.retentionTag.toLowerCase()}</Badge>}
+                          {filesBadge && (
+                            <Badge variant={filesBadge.variant} title={filesBadge.title}>
+                              {filesBadge.label}
+                            </Badge>
+                          )}
                         </span>
                         {r.errorMessage && <span className="line-clamp-2 max-w-88 text-[11px] text-destructive">{r.errorMessage}</span>}
                       </span>

@@ -158,6 +158,7 @@ import { userCsvColumns, userCsvDateProblem, userCsvHeaderKey, userCsvSample } f
 import { ProfileCard, ProfileCardBadge } from "../components/ProfileCard";
 import { FormField, FormSection, PersonFormDialogContent } from "../components/PersonFormDialog";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
+import { refreshUserViews } from "../lib/user-views";
 import { runInBackground } from "../lib/run-in-background";
 import { assignableRoles, eligibleManagers as activeManagers, roleRefusalReason, rowActionLocks, usersTabFrom } from "../utils/user-admin";
 
@@ -345,7 +346,7 @@ function UsersPeopleTab() {
     onSuccess: (result) => {
       setSelected(new Set());
       setAllMatchingSelected(false);
-      runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
+      runInBackground(refreshUserViews(queryClient));
       // Bulk reset without an explicit password: each person got their OWN random one-time
       // password, and this response is the only place it will ever exist in plaintext.
       if (result.generatedPasswords?.length) {
@@ -437,7 +438,7 @@ function UsersPeopleTab() {
       }
       setDraft({ name: "", email: "", role: "EMPLOYEE", password: "", managerId: "none", designation: "", department: "", githubUsername: "", faceVerificationRequired: false });
       setCreateExtraRoles([]);
-      runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
+      runInBackground(refreshUserViews(queryClient, []));
     },
     onError: (err: any) => toast.error("Unable to create user", { description: serverMessage(err, "Try again.") })
   });
@@ -458,7 +459,7 @@ function UsersPeopleTab() {
 
   const update = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: any }) => userApi.update(id, payload),
-    onSuccess: (data: { rekey?: { linkSent: boolean } } | undefined) => {
+    onSuccess: (data: { rekey?: { linkSent: boolean } } | undefined, { id }) => {
       // A new HR grant re-keys the account and mails a set-password link (user.controller.ts#rekeyNewHrHolder).
       if (data?.rekey?.linkSent === false) {
         toast.warning("HR role granted, but the set-password email could not be sent.", {
@@ -468,11 +469,8 @@ function UsersPeopleTab() {
       } else {
         toast.success("User updated");
       }
-      runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
-      // Work mode, probation end and last working day feed these views.
-      for (const queryKey of [["attendance", "probation"], ["attendance", "wfh"], ["leave", "liability"]]) {
-        runInBackground(queryClient.invalidateQueries({ queryKey }));
-      }
+      // Returned, so the dialog closes only once the rows are fresh (lib/user-views.ts).
+      return refreshUserViews(queryClient, [id]);
     },
     onError: (err: any) => toast.error("Update failed", { description: serverMessage(err, "Try again.") })
   });
@@ -481,7 +479,7 @@ function UsersPeopleTab() {
     mutationFn: userApi.remove,
     onSuccess: () => {
       toast.success("User deactivated");
-      runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
+      return refreshUserViews(queryClient, []);
     },
     onError: (err: any) => toast.error("Delete failed", { description: serverMessage(err, "Try again.") }),
     onSettled: () => setPendingDelete(null)
@@ -980,7 +978,7 @@ function UsersPeopleTab() {
           return userCsvDateProblem(row);
         }}
         onUpload={(rows) => userApi.bulkCreate(rows, { updateExisting: bulkUpdateExisting })}
-        onUploaded={() => queryClient.invalidateQueries({ queryKey: ["users"] })}
+        onUploaded={() => refreshUserViews(queryClient)}
       />
 
       <AlertDialog open={!!pendingDelete} onOpenChange={(open) => !open && setPendingDelete(null)}>
@@ -1159,7 +1157,7 @@ export function UsersPage() {
   );
 }
 
-function UserEditDialog({
+export function UserEditDialog({
   user,
   onClose,
   eligibleManagers,
@@ -1198,7 +1196,7 @@ function UserEditDialog({
   // 7.0.0 celebrations: the join date, read on its own (the user list never carries it). The birthday
   // arrives in the same response ONLY for a super admin (the API omits it for everyone else), so its
   // presence is what decides whether the field is shown at all.
-  const celebrationFields = useQuery({ queryKey: ["users", user?.id, "celebrations"], queryFn: async () => (await api.get<{ joinDate: string | null; dateOfBirth?: string | null }>(`/users/${user!.id}/celebrations`)).data, enabled: Boolean(user), retry: false });
+  const celebrationFields = useQuery({ queryKey: ["users", user?.id, "celebrations"], queryFn: async () => (await api.get<{ joinDate: string | null; dateOfBirth?: string | null; dateOfBirthLocked?: boolean }>(`/users/${user!.id}/celebrations`)).data, enabled: Boolean(user), retry: false });
   useEffect(() => {
     if (celebrationFields.data) setForm((f) => ({ ...f, joinDate: celebrationFields.data.joinDate ?? "", dateOfBirth: celebrationFields.data.dateOfBirth ?? "" }));
   }, [celebrationFields.data]);
@@ -1228,8 +1226,10 @@ function UserEditDialog({
         faceVerificationRequired: user.faceVerificationRequired ?? false,
         employmentType: user.employmentType ?? "none",
         siteId: user.siteId ?? "none",
-        joinDate: "",
-        dateOfBirth: "",
+        // From the cache when this person was opened before: the effect above has already run by
+        // now and won't run again for unchanged data, so "" here would blank saved dates.
+        joinDate: celebrationFields.data?.joinDate ?? "",
+        dateOfBirth: celebrationFields.data?.dateOfBirth ?? "",
         workMode: user.workMode ?? "none",
         probationEndDate: user.probationEndDate?.slice(0, 10) ?? "",
         lastWorkingDate: user.lastWorkingDate?.slice(0, 10) ?? "",
@@ -1470,9 +1470,14 @@ function UserEditDialog({
 
             {celebrationFields.data && "dateOfBirth" in celebrationFields.data && (
               <FormSection icon={Cake} title="Personal" description="Only super admins can see or change this.">
-                <FormField label="Birthday" htmlFor="ue-dob" hint="Colleagues see the day and month on the birthday, never the year.">
-                  <Input id="ue-dob" type="date" value={form.dateOfBirth} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
+                <FormField label="Birthday" htmlFor="ue-dob" hint={celebrationFields.data.dateOfBirthLocked ? "Part of their HR profile, so it changes through an HR request." : "Colleagues see the day and month on the birthday, never the year."}>
+                  <Input id="ue-dob" type="date" disabled={celebrationFields.data.dateOfBirthLocked} value={form.dateOfBirth} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
                 </FormField>
+                {celebrationFields.data.dateOfBirthLocked && user && (
+                  <a className="text-sm font-medium text-primary underline-offset-4 hover:underline" href={`/app/people/${user.id}`}>
+                    Open their HR profile
+                  </a>
+                )}
               </FormSection>
             )}
 

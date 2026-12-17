@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox } from "lucide-react";
 import { useState } from "react";
 import { addDayKeys } from "../../lib/attendance-calendar";
+import { shortDay } from "../../lib/attendance-status";
 import { runInBackground } from "../../lib/run-in-background";
 import { overtimeApi, type OvertimeClaimRow, type OvertimeWeekRow } from "../../services/attendance-api";
 import { useMyToday } from "../PunchIn";
@@ -38,9 +39,9 @@ export function hoursText(h: number): string {
   return `${Math.round(h * 100) / 100}h`;
 }
 
-/** "Week of 2026-11-16 · 42h of 40h · 2h overtime" (pure). */
+/** "Week of 16 Nov · 42h of 40h · 2h overtime" (pure). */
 export function overtimeWeekLine(w: Pick<OvertimeWeekRow, "weekStart" | "workedHours" | "expectedHours" | "overtimeHours">): string {
-  return `Week of ${w.weekStart} · ${hoursText(w.workedHours)} of ${hoursText(w.expectedHours)} · ${hoursText(w.overtimeHours)} overtime`;
+  return `Week of ${shortDay(w.weekStart)} · ${hoursText(w.workedHours)} of ${hoursText(w.expectedHours)} · ${hoursText(w.overtimeHours)} overtime`;
 }
 
 /** May this week be claimed today? Over, overtime in it, and no open claim. Pure. */

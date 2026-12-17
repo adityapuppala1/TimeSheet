@@ -437,7 +437,7 @@ export function ApplyLeave() {
         if (canSubmit) submit.mutate();
       }}
     >
-      <div className="grid min-w-0 gap-4">
+      <div className="grid min-w-0 content-start gap-4">
         <SectionCard title="Type" headingId="apply-type">
           {balances.isError && <CardError message="Balances could not be loaded, so remaining days are not shown." onRetry={() => runInBackground(balances.refetch())} />}
           <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={(id) => { setTypeId(id); setPurpose(""); setStartHalf("FULL"); setEndHalf("FULL"); }} />

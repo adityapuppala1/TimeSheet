@@ -37,6 +37,11 @@ services:
       # Empty = /var/backups/timesphere-retention. Mount a volume there to keep snapshots across
       # container rebuilds.
       SNAPSHOT_ROOT: ${SNAPSHOT_ROOT:-}
+      # Managed backups (storage phase A): a files archive (uploads, encrypted HR documents, avatars,
+      # logo; never face imagery) beside each database dump. "false" = dump only. Over the MB cap the
+      # run still succeeds and the alert says the files were not backed up.
+      BACKUP_INCLUDE_FILES: ${BACKUP_INCLUDE_FILES:-true}
+      BACKUP_FILES_MAX_MB: ${BACKUP_FILES_MAX_MB:-5120}
       # Tenant-database provisioning target — see docker-compose.yml's block of the same name.
       # Unset disables the /platform-admin console's Provision button rather than guessing a server.
       TENANT_DB_PROVISION_BASE_URL: ${TENANT_DB_PROVISION_BASE_URL:-}

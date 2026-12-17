@@ -495,19 +495,44 @@ export function MyAttendanceView() {
   const logged = weekQ.data?.summary.hours.logged ?? 0;
 
   return (
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="order-1 min-w-0 lg:col-start-1">
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+      {/* Each column stacks on its own from lg up (shared grid rows stretched to the taller rail and
+          opened gaps between these cards). Below lg both wrappers dissolve and `order-*` interleaves. */}
+      <div data-testid="attendance-main" className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
+      <div className="order-1 min-w-0">
         {todayQ.isError || !todayQ.data ? <CardError message="Today could not be loaded." onRetry={() => runInBackground(todayQ.refetch())} /> : <TodayCard today={todayQ.data} lateness={lateness} />}
       </div>
-      <div className="order-2 min-w-0 empty:hidden lg:col-start-1">
+      <div className="order-2 min-w-0 empty:hidden">
         <GuardsCard leaveOn={leaveOn} focusDate={focusDate} />
       </div>
-      <div className="order-2 min-w-0 lg:col-start-1">
+      <div className="order-2 min-w-0">
         {weekQ.isError && <CardError message="Your week could not be loaded." onRetry={() => runInBackground(weekQ.refetch())} />}
         {!weekQ.isError && weekQ.isLoading && <Skeleton className="h-28 w-full" />}
         {!weekQ.isError && !weekQ.isLoading && <WeekBar logged={logged} expected={expected} />}
       </div>
-      <div className="contents lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid lg:content-start lg:gap-4">
+      <div className="order-4 min-w-0">
+        <MonthCalendar
+          today={today}
+          lateness={lateness}
+          leaveOn={leaveOn}
+          month={month}
+          setMonth={setMonth}
+          days={days}
+          loading={history.isLoading}
+          error={history.isError}
+          onRetry={() => runInBackground(history.refetch())}
+          onOpen={setOpen}
+        />
+      </div>
+      <div className="order-4 min-w-0 empty:hidden">
+        {/* Whole weeks touching the month: the history read runs a week either side, so none is cut short. */}
+        <WorkWeekSummary weeks={history.data?.workHours?.weeks.filter((w) => addDayKeys(w.weekStart, 6) >= bounds.from && w.weekStart <= bounds.to)} />
+      </div>
+      <div className="order-5 min-w-0">
+        {history.isError ? <CardError message="Your days could not be loaded." onRetry={() => runInBackground(history.refetch())} /> : <NeedsAttention days={history.data?.days ?? []} today={today} />}
+      </div>
+      </div>
+      <div data-testid="attendance-rail" className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
         {leaveOn && (
           <div className="order-3 min-w-0">
             <BalancesCard />
@@ -528,27 +553,6 @@ export function MyAttendanceView() {
         <div className="order-6 min-w-0">
           <NextHolidays today={today} />
         </div>
-      </div>
-      <div className="order-4 min-w-0 lg:col-start-1">
-        <MonthCalendar
-          today={today}
-          lateness={lateness}
-          leaveOn={leaveOn}
-          month={month}
-          setMonth={setMonth}
-          days={days}
-          loading={history.isLoading}
-          error={history.isError}
-          onRetry={() => runInBackground(history.refetch())}
-          onOpen={setOpen}
-        />
-      </div>
-      <div className="order-4 min-w-0 empty:hidden lg:col-start-1">
-        {/* Whole weeks touching the month: the history read runs a week either side, so none is cut short. */}
-        <WorkWeekSummary weeks={history.data?.workHours?.weeks.filter((w) => addDayKeys(w.weekStart, 6) >= bounds.from && w.weekStart <= bounds.to)} />
-      </div>
-      <div className="order-5 min-w-0 lg:col-start-1">
-        {history.isError ? <CardError message="Your days could not be loaded." onRetry={() => runInBackground(history.refetch())} /> : <NeedsAttention days={history.data?.days ?? []} today={today} />}
       </div>
       <DaySheet data={open} onClose={() => setOpen(null)} today={today} />
     </div>

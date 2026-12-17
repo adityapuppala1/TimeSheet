@@ -77,6 +77,8 @@ import { getTenantDbTrend, runMaintenanceOperation, sampleAllTenantDatabases } f
 import { adviseWorkspace, decideAdvice, getPlatformAiSettings, listAdvice, updatePlatformAiSettings, ADVISOR_ACTIONS } from "../services/platform-ai.service.js";
 import { DESTINATION_FIELDS, describeSecret, encryptDestinationSecret, testDestination, type BackupDestinationKind, type DestinationRecord } from "../services/backup-destination.service.js";
 import { backupEntitlement, nextRunAt, planRetention, runBackup, runBackupTick, sweepRetention, testRestore } from "../services/backup.service.js";
+import { filesOutcomeOf } from "../services/backup-files.service.js";
+import { readStorageVolumes } from "../services/storage-volumes.service.js";
 import {
   allowedBackupFrequencies,
   BACKUP_FREQUENCY_LABEL,
@@ -1368,9 +1370,32 @@ platformAdminConsoleRouter.get("/backups/overview", async (_req, res) => {
       objectKey: r.objectKey,
       checksumSha256: r.checksumSha256,
       errorMessage: r.errorMessage,
-      retentionTag: r.retentionTag
+      retentionTag: r.retentionTag,
+      /** The files archive beside the dump (storage phase A); null for a run from before it, or a test restore. */
+      files: filesSummary(r.metadata)
     }))
   });
+});
+
+/** What the console shows about a run's files archive (the checksum, like the dump's beside it, is for checking a download by hand). */
+function filesSummary(metadata: unknown) {
+  const files = filesOutcomeOf(metadata);
+  if (!files) return null;
+  if (files.status === "SUCCEEDED") {
+    return { status: files.status, count: files.count, bytes: files.bytes, missing: files.missing, checksum: files.checksum, pruned: Boolean(files.prunedAt) };
+  }
+  if (files.status === "RUNNING") return { status: files.status };
+  return { status: files.status, reason: files.reason };
+}
+
+/**
+ * Free and total bytes for the temp dir and every storage tree, one row per volume. Platform admins
+ * only, like everything on this router (`requirePlatformAdmin` above); a tenant session is refused
+ * before it gets here. A read, so any operator role — the on-call person who cannot see the disk is
+ * filling cannot act on it. It reveals configured paths, which are configuration, not secrets.
+ */
+platformAdminConsoleRouter.get("/backups/disk", async (_req, res) => {
+  res.json(await readStorageVolumes());
 });
 
 const destinationBody = z.object({

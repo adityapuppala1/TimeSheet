@@ -206,6 +206,9 @@ vi.mock("../../src/services/backup.service.js", () => ({
   sweepRetention: vi.fn().mockResolvedValue({}),
   testRestore: vi.fn().mockResolvedValue({ ok: true })
 }));
+vi.mock("../../src/services/storage-volumes.service.js", () => ({
+  readStorageVolumes: vi.fn().mockResolvedValue({ volumes: [], unreadable: [], thresholds: { warningFreePercent: 15, criticalFreePercent: 5 } })
+}));
 vi.mock("../../src/services/provisioning.service.js", () => ({ provisionOrganization: vi.fn().mockResolvedValue({ organizationId: "o", databaseName: "d", schemaVersion: "1" }) }));
 vi.mock("../../src/services/org-domain.service.js", () => stub("addDomain", "listDomains", "removeDomain", "verifyDomain"));
 vi.mock("../../src/services/workspace-directory.service.js", () => ({ workspaceUrlForSlug: (s: string) => `https://${s}.example.test` }));
@@ -312,6 +315,7 @@ const ROUTES: Route[] = [
   { method: "get", path: "/ai/settings", cap: READ },
   { method: "get", path: `/ai/advice/${ORG}`, cap: READ },
   { method: "get", path: "/backups/overview", cap: READ },
+  { method: "get", path: "/backups/disk", cap: READ, note: "free space per volume — a read every on-call operator needs" },
   { method: "get", path: "/backups", cap: READ },
   { method: "get", path: `/backups/policy/${ORG}/retention-preview`, cap: READ },
   { method: "get", path: "/analytics/summary", cap: READ },
@@ -518,6 +522,25 @@ describe("every console route is in the matrix", () => {
   it("lists no exemption for a route that no longer exists — a stale exemption hides nothing but reads as if it did", async () => {
     const keys = new Set((await registered()).map(({ method, path }) => `${method} ${path}`));
     expect(Object.keys(NOT_IN_THE_MATRIX).filter((key) => !keys.has(key))).toEqual([]);
+  });
+});
+
+describe("GET /backups/disk refuses anyone who is not a platform admin (storage phase A)", () => {
+  it("refuses a request with no token", async () => {
+    expect((await request(app).get("/api/platform-admin/backups/disk")).status).toBe(401);
+  });
+
+  it("refuses a workspace user's session token — even a super admin's is not a platform credential", async () => {
+    const { signAccessToken } = await import("../../src/utils/security.js");
+    // Same user id as an OWNER row, so only the token's kind can be what refuses it.
+    const tenantToken = signAccessToken(ADMIN_IDS.OWNER, sessionOf(ADMIN_IDS.OWNER), "org-1");
+    const res = await request(app).get("/api/platform-admin/backups/disk").set("Authorization", `Bearer ${tenantToken}`);
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses a deactivated platform admin", async () => {
+    const res = await request(app).get("/api/platform-admin/backups/disk").set("Authorization", `Bearer ${deactivatedToken}`);
+    expect([401, 403]).toContain(res.status);
   });
 });
 

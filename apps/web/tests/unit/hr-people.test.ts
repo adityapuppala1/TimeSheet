@@ -125,13 +125,22 @@ describe("directory", () => {
     expect(get.mock.calls[0][1].params.includeInactive).toBe(true);
   });
 
-  it("shows the search box, the include-deactivated toggle and a labelled table", async () => {
+  it("shows people as profile cards by default, and a labelled table on request", async () => {
+    window.localStorage.removeItem("hr-directory-view");
     get.mockResolvedValue({ data: { items: [entry(1)], nextCursor: null } });
     mount(createElement(HrDirectory));
     await flush();
     expect(document.querySelector("input[type=search]")).toBeTruthy();
     expect(document.body.textContent).toContain("Include deactivated people");
+    const card = document.querySelector("ul[aria-label='People'] .profile-card");
+    expect(card?.querySelector("h3 a[href='/app/people/u1']")?.textContent).toBe("Person 1");
+    for (const fact of ["Analyst", "Ops", "Active", "E1", "p1@example.test"]) expect(card?.textContent).toContain(fact);
+    expect(document.querySelector("table")).toBeNull();
+    const toggle = [...document.querySelectorAll("button")].find((b) => b.textContent === "Table")!;
+    await act(async () => toggle.click());
     expect(document.querySelector("table[aria-label='People directory']")).toBeTruthy();
+    expect(window.localStorage.getItem("hr-directory-view")).toBe("table");
+    window.localStorage.removeItem("hr-directory-view");
   });
 });
 

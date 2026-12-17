@@ -301,6 +301,26 @@ const schema = z.object({
    * decision for whoever runs the host, not for a console user with a text box.
    */
   SNAPSHOT_ROOT: absoluteDirectory("SNAPSHOT_ROOT"),
+  /**
+   * Storage phase A: a managed backup also writes `<dump>.files.tar.gz` beside each database dump,
+   * holding that workspace's uploads, HR documents (still encrypted), avatars and logo; never face
+   * imagery (services/backup-files.service.ts). On by default, because a dump whose rows point at
+   * files that no longer exist is not a restorable backup. Off = dump only, as before.
+   */
+  BACKUP_INCLUDE_FILES: z.preprocess(
+    // Blank (a compose `${VAR:-}` or an emptied .env line) means "not set", so the default applies.
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z
+      .union([z.literal("true"), z.literal("false"), z.literal("1"), z.literal("0")])
+      .default("true")
+      .transform((value) => value === "true" || value === "1")
+  ),
+  /** Largest files archive one workspace's backup may write, in MB. Over it, the run still succeeds
+   *  (the dump is stored) and records the files as TOO_LARGE, and the failure alert says so. */
+  BACKUP_FILES_MAX_MB: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.coerce.number().int().min(1).max(1_048_576).default(5120)
+  ),
 
   /**
    * Rotating file logs (config/logger.ts). Empty LOG_DIR = OFF, which is today's behaviour
