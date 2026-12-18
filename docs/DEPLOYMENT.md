@@ -1816,6 +1816,85 @@ To check an archive without restoring it, run `sha256sum` on it and compare the 
 files checksum on the run (hover the files badge in Backups → Recent runs). The console's test
 restore does exactly this, then checks every file's hash.
 
+### Storing files in S3 or Azure Blob
+
+By default every uploaded file lives on the API host's disk. `STORAGE_DRIVER` moves live files into
+one bucket or container shared by all workspaces, each under its own `<orgId>/` prefix. It is set on
+the host only; no workspace can see or change it.
+
+| Variable | Default when empty | What it does |
+|---|---|---|
+| `STORAGE_DRIVER` | `local` | `local` = this server's disk, exactly as before; `s3` or `azure` = the store below |
+| `STORAGE_S3_BUCKET` | | the bucket (required for `s3`) |
+| `STORAGE_S3_REGION` | `us-east-1` | the bucket's region |
+| `STORAGE_S3_ENDPOINT` | Amazon | only for S3-compatible stores: MinIO, Cloudflare R2, Backblaze B2, Wasabi |
+| `STORAGE_S3_FORCE_PATH_STYLE` | `false` | `true` for MinIO and some self-hosted gateways |
+| `STORAGE_S3_ACCESS_KEY_ID`, `STORAGE_S3_SECRET_ACCESS_KEY` | the SDK's own chain | both or neither; neither uses an instance or pod role. **Secrets** |
+| `STORAGE_AZURE_CONTAINER` | | the container (required for `azure`) |
+| `STORAGE_AZURE_CONNECTION_STRING` | | preferred; when set, the account name and key are ignored. **Secret** |
+| `STORAGE_AZURE_ACCOUNT_NAME`, `STORAGE_AZURE_ACCOUNT_KEY` | | the alternative to a connection string. The key is a **secret** |
+| `STORAGE_AZURE_ENDPOINT` | `https://<account>.blob.core.windows.net` | a sovereign cloud, or the Azurite emulator |
+
+The API refuses to boot when the chosen driver is missing its bucket or container or its Azure
+credentials. Compose forwards every variable; in Helm the non-secret ones are `env.storage*` in
+`values.yaml`, and the keys and connection string go in the Secret (see `secrets.example.yaml`).
+
+**What moves.** Ticket, timesheet, leave, email-intake and Requirements Studio files, avatars, the
+logo, and HR documents. HR documents are uploaded **still encrypted** (only the sealed file; the
+wrapped key stays on the row and `HR_DATA_KEYS` never leaves the API). **Face images and uploads in
+progress always stay on the host's disk**, whatever the driver: biometric imagery is stored
+unencrypted, and an upload is not scanned until it leaves the staging area.
+
+**What does not change.** Files are still served by the API, behind the same sign-in and signed,
+expiring links. Nothing is made public, and no presigned URL is ever handed to a browser. Grant the
+API's credentials read, write, delete and list on the bucket or container only.
+
+**The store must support conditional writes.** TimeSphere never overwrites a stored file: every
+create-only write sends `If-None-Match: *`, and the store must refuse it when the object already
+exists. Amazon S3 and Azure Blob Storage do. An S3-compatible store may not: some answer
+`501 NotImplemented` instead, so check yours with Test connection. **Test connection** (below)
+writes its test object this way, so it fails on such a store with "The store does not support
+conditional writes (If-None-Match)". Run it before switching. On such a store, HR documents retry once
+without the header (each one is named by a new UUID, so nothing can be replaced), but
+`storage:migrate` refuses to copy anything (each file fails with `CONDITIONAL_WRITE_UNSUPPORTED`)
+rather than risk overwriting a stored file.
+
+**A slow or dead store does not hang the API.** Every request to the store has a time limit: 10
+seconds to connect, 2 minutes for the answer (an upload included), and 1 minute of silence in the
+middle of a download. Past a limit, the request fails with the 503 below and its connection is
+freed. A download the browser abandons also closes its connection to the store at once.
+
+**Switching.** Set the variables and restart the API. New files go to the store at once. A file not
+found in the store is read from the disk as before, so nothing 404s: keep the upload and HR volumes
+mounted. Then copy the existing files across:
+
+```bash
+npm run storage:migrate -w apps/api                 # dry run: what would be copied, per workspace
+npm run storage:migrate -w apps/api -- --apply      # copy, read back, compare size and sha256
+docker compose exec api npm run storage:migrate -w apps/api -- --apply
+```
+
+It copies exactly what a backup would (the same membership proof, never face images), never
+overwrites an object (a stored copy that differs is reported as a conflict), and **never deletes a
+local file**. It can be re-run at any time: it lists each workspace's objects once and checks every
+earlier copy against the sha256 it recorded on that object, so neither a re-run nor a dry run
+downloads the files again (only an object of the same size that something else wrote is downloaded
+and hashed). A file the app deletes while it is being copied is removed from the store again and
+listed as skipped. Exit codes: 0 all
+copied, 1 a failure or conflict, 2 a bad argument, 3 a dry run found work. Remove the local copies
+yourself, after a backup, if at all.
+
+**Checking it.** Platform admin → Backups → File storage shows the active driver; **Test
+connection** writes (create-only, as above), reads back and deletes one object under `_probe/`, and
+names the step and error code if one fails, never the provider's error message. When the store cannot be reached, uploads and downloads answer **503
+`FILE_STORAGE_UNAVAILABLE`** ("File storage is unavailable right now"); no bucket name, key or
+credential appears in a response or a log line. An inbound email's attachment is skipped (and the
+ticket still created) while the store is down.
+
+**Backups and the storage limit** keep working: a managed backup's files archive and the storage
+meter read the workspace's objects through the driver, under the same archive paths as on disk, and
+count a file that is in both places once.
+
 ## Log files
 
 The API logs to stdout unconditionally — Docker, `npm run dev` and systemd journals all read it,

@@ -42,6 +42,23 @@ services:
       # run still succeeds and the alert says the files were not backed up.
       BACKUP_INCLUDE_FILES: ${BACKUP_INCLUDE_FILES:-true}
       BACKUP_FILES_MAX_MB: ${BACKUP_FILES_MAX_MB:-5120}
+      # Storage phase C: where live uploaded files go. Unset/"local" = this server's disk, as before.
+      # "s3" (Amazon or any S3-compatible store: MinIO, R2, B2, Wasabi) or "azure" = one shared bucket or
+      # container, each workspace under its own prefix; files written before the switch keep reading from
+      # disk until copied with `npm run storage:migrate -w apps/api -- --apply`. Face images and uploads in
+      # progress always stay on disk. Credentials belong in the host .env or a secret store, never here.
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
+      STORAGE_S3_REGION: ${STORAGE_S3_REGION:-}
+      STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-}
+      STORAGE_S3_FORCE_PATH_STYLE: ${STORAGE_S3_FORCE_PATH_STYLE:-false}
+      STORAGE_S3_ACCESS_KEY_ID: ${STORAGE_S3_ACCESS_KEY_ID:-}
+      STORAGE_S3_SECRET_ACCESS_KEY: ${STORAGE_S3_SECRET_ACCESS_KEY:-}
+      STORAGE_AZURE_CONTAINER: ${STORAGE_AZURE_CONTAINER:-}
+      STORAGE_AZURE_CONNECTION_STRING: ${STORAGE_AZURE_CONNECTION_STRING:-}
+      STORAGE_AZURE_ACCOUNT_NAME: ${STORAGE_AZURE_ACCOUNT_NAME:-}
+      STORAGE_AZURE_ACCOUNT_KEY: ${STORAGE_AZURE_ACCOUNT_KEY:-}
+      STORAGE_AZURE_ENDPOINT: ${STORAGE_AZURE_ENDPOINT:-}
       # Tenant-database provisioning target — see docker-compose.yml's block of the same name.
       # Unset disables the /platform-admin console's Provision button rather than guessing a server.
       TENANT_DB_PROVISION_BASE_URL: ${TENANT_DB_PROVISION_BASE_URL:-}

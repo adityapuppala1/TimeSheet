@@ -209,6 +209,11 @@ vi.mock("../../src/services/backup.service.js", () => ({
 vi.mock("../../src/services/storage-volumes.service.js", () => ({
   readStorageVolumes: vi.fn().mockResolvedValue({ volumes: [], unreadable: [], thresholds: { warningFreePercent: 15, criticalFreePercent: 5 } })
 }));
+vi.mock("../../src/services/file-store/file-store.js", () => ({
+  describeFileStorage: vi.fn(() => ({ driver: "local", label: "This server's disk" })),
+  remoteFileStore: () => null,
+  testFileStorage: vi.fn().mockResolvedValue({ ok: true, driver: "local", message: "ok" })
+}));
 vi.mock("../../src/services/provisioning.service.js", () => ({ provisionOrganization: vi.fn().mockResolvedValue({ organizationId: "o", databaseName: "d", schemaVersion: "1" }) }));
 vi.mock("../../src/services/org-domain.service.js", () => stub("addDomain", "listDomains", "removeDomain", "verifyDomain"));
 vi.mock("../../src/services/workspace-directory.service.js", () => ({ workspaceUrlForSlug: (s: string) => `https://${s}.example.test` }));
@@ -316,6 +321,7 @@ const ROUTES: Route[] = [
   { method: "get", path: `/ai/advice/${ORG}`, cap: READ },
   { method: "get", path: "/backups/overview", cap: READ },
   { method: "get", path: "/backups/disk", cap: READ, note: "free space per volume — a read every on-call operator needs" },
+  { method: "get", path: "/storage/driver", cap: READ, note: "storage phase C: which store live files use, never where or with what" },
   { method: "get", path: "/backups", cap: READ },
   { method: "get", path: `/backups/policy/${ORG}/retention-preview`, cap: READ },
   { method: "get", path: "/analytics/summary", cap: READ },
@@ -410,6 +416,7 @@ const ROUTES: Route[] = [
   { method: "post", path: "/backups/destinations", cap: OPERATE, body: { name: "n", kind: "LOCAL", config: {} } },
   { method: "patch", path: "/backups/destinations/d-1", cap: OPERATE, body: { name: "n2" } },
   { method: "post", path: "/backups/destinations/d-1/test", cap: OPERATE },
+  { method: "post", path: "/storage/driver/test", cap: OPERATE, note: "it writes (and deletes) a probe object" },
   { method: "delete", path: "/backups/destinations/d-1", cap: OPERATE },
   { method: "post", path: `/backups/run/${ORG}`, cap: OPERATE, body: {} },
   { method: "post", path: `/backups/sweep/${ORG}`, cap: OPERATE },

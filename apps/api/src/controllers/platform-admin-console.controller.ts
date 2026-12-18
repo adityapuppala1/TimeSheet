@@ -79,6 +79,7 @@ import { DESTINATION_FIELDS, describeSecret, encryptDestinationSecret, testDesti
 import { backupEntitlement, nextRunAt, planRetention, runBackup, runBackupTick, sweepRetention, testRestore } from "../services/backup.service.js";
 import { filesOutcomeOf } from "../services/backup-files.service.js";
 import { readStorageVolumes } from "../services/storage-volumes.service.js";
+import { describeFileStorage, testFileStorage } from "../services/file-store/file-store.js";
 import {
   allowedBackupFrequencies,
   BACKUP_FREQUENCY_LABEL,
@@ -1396,6 +1397,22 @@ function filesSummary(metadata: unknown) {
  */
 platformAdminConsoleRouter.get("/backups/disk", async (_req, res) => {
   res.json(await readStorageVolumes());
+});
+
+/**
+ * Storage phase C: which store live uploaded files go to (STORAGE_DRIVER), as a driver and a label.
+ * Never the bucket, endpoint or credentials: those are env-only and stay on the host.
+ */
+platformAdminConsoleRouter.get("/storage/driver", async (_req, res) => {
+  res.json(describeFileStorage());
+});
+
+/**
+ * Writes, reads back and deletes one probe object under the reserved `_probe/` prefix (no workspace can
+ * name it). The answer names the failing step and an error code only. An operate action: it writes.
+ */
+platformAdminConsoleRouter.post("/storage/driver/test", operate, async (_req, res) => {
+  res.json(await testFileStorage());
 });
 
 const destinationBody = z.object({

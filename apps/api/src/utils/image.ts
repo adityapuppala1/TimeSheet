@@ -1,5 +1,7 @@
 import { assertUploadIsClean } from "../services/virus-scan.service.js";
 import { holdWorkspaceStorage, recordWorkspaceStorage } from "../services/storage-quota.service.js";
+import { remoteFileStore } from "../services/file-store/file-store.js";
+import { requireTenantContext } from "../config/tenant-context.js";
 /**
  * WHAT: `processAvatar()` and `processBrandingLogo()` — re-encode an uploaded image buffer
  * through `sharp` and write the result to disk.
@@ -64,7 +66,10 @@ export async function processAvatar(
   // STORAGE_LIMIT_REACHED when the workspace is full) before it is written.
   const hold = await holdWorkspaceStorage(output.data.length);
   try {
-    await fs.writeFile(filePath, output.data);
+    // STORAGE PHASE C: with a remote driver the avatar goes to `<orgId>/avatars/<userId>/<file>` only.
+    const remote = remoteFileStore();
+    if (remote) await remote.put(requireTenantContext().orgId, "avatars", `${userId}/${filename}`, output.data, { contentType: mimeType });
+    else await fs.writeFile(filePath, output.data);
   } catch (error) {
     await hold.release();
     throw error;
@@ -106,7 +111,10 @@ export async function processBrandingLogo(buffer: Buffer, destDir: string): Prom
   // first row still points at.
   const filename = `logo-${Date.now()}-${randomUUID().slice(0, 8)}.png`;
   const filePath = path.join(destDir, filename);
-  await fs.writeFile(filePath, output.data);
+  // STORAGE PHASE C: with a remote driver the logo goes to `<orgId>/branding/<file>` only.
+  const remote = remoteFileStore();
+  if (remote) await remote.put(requireTenantContext().orgId, "branding", filename, output.data, { contentType: "image/png" });
+  else await fs.writeFile(filePath, output.data);
   // STORAGE LIMIT (storage phase B): the logo is counted but never refused. Replacing the workspace's
   // own branding is not a user upload, and a full workspace must still be able to fix its sign-in page.
   await recordWorkspaceStorage(output.data.length);

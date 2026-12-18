@@ -19,6 +19,7 @@ import { isAbsolute, resolve } from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
 
+import { fileStorageConfigProblem } from "./file-storage-config.js";
 import { hrKeyRingProblem } from "./hr-key-ring.js";
 
 /**
@@ -79,6 +80,14 @@ function absoluteDirectory(name: string) {
       (value) => value === "" || (isAbsolute(value) && !value.split(/[\\/]+/).includes("..") && !value.includes("\0")),
       String.raw`${name} must be an ABSOLUTE filesystem path with no ".." segments (e.g. C:\TimeSphere_Uploads or /srv/timesphere/uploads). Leave it unset to keep the current default.`
     );
+}
+
+/** An optional free-text setting: trimmed, "" when unset. */
+function optionalSetting() {
+  return z
+    .string()
+    .default("")
+    .transform((value) => value.trim());
 }
 
 const schema = z.object({
@@ -294,6 +303,40 @@ const schema = z.object({
    */
   STORAGE_HR_DIR: absoluteDirectory("STORAGE_HR_DIR"),
   /**
+   * Storage phase C (config/file-storage-config.ts): where live uploaded files go. Unset, blank or
+   * "local" = this server's disk, exactly as before. "s3" or "azure" = one shared bucket/container,
+   * each workspace under its own `<orgId>/` prefix; reads still fall back to disk for older files.
+   * Face imagery and the upload staging area stay on disk whatever this says. Platform-level and
+   * env-only: no tenant can see or change it. Missing settings for the chosen driver refuse boot.
+   */
+  STORAGE_DRIVER: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim().toLowerCase() || undefined : value),
+    z.enum(["local", "s3", "azure"]).default("local")
+  ),
+  STORAGE_S3_BUCKET: optionalSetting(),
+  /** Blank = us-east-1 (also what most S3-compatible stores accept). */
+  STORAGE_S3_REGION: optionalSetting(),
+  /** Only for S3-compatible stores (MinIO, Cloudflare R2, Backblaze B2, Wasabi); blank = Amazon. */
+  STORAGE_S3_ENDPOINT: optionalSetting(),
+  /** MinIO and some self-hosted gateways need path-style URLs. */
+  STORAGE_S3_FORCE_PATH_STYLE: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z
+      .union([z.literal("true"), z.literal("false"), z.literal("1"), z.literal("0")])
+      .default("false")
+      .transform((value) => value === "true" || value === "1")
+  ),
+  /** Both or neither. Neither = the SDK's own chain (an EC2/ECS/EKS role). Keep them in a secret store. */
+  STORAGE_S3_ACCESS_KEY_ID: optionalSetting(),
+  STORAGE_S3_SECRET_ACCESS_KEY: optionalSetting(),
+  STORAGE_AZURE_CONTAINER: optionalSetting(),
+  /** Preferred; when set the account name and key are ignored. A secret. */
+  STORAGE_AZURE_CONNECTION_STRING: optionalSetting(),
+  STORAGE_AZURE_ACCOUNT_NAME: optionalSetting(),
+  STORAGE_AZURE_ACCOUNT_KEY: optionalSetting(),
+  /** Blob service URL for a sovereign cloud or the Azurite emulator; blank = https://<account>.blob.core.windows.net. */
+  STORAGE_AZURE_ENDPOINT: optionalSetting(),
+  /**
    * The only directory the trial-retention snapshots may live in: the console's "Snapshot
    * directory" must be this or somewhere beneath it, checked by realpath (services/snapshot-root.ts).
    * Empty = /var/backups/timesphere-retention, the location the console has always suggested. It is
@@ -508,6 +551,10 @@ const schema = z.object({
   // to boot. The message names versions and positions only, never key material.
   const problem = hrKeyRingProblem(value.HR_DATA_KEYS, value.HR_DATA_KEY_ACTIVE, value.ENCRYPTION_KEY);
   if (problem) ctx.addIssue({ code: "custom", path: ["HR_DATA_KEYS"], message: problem });
+  // Storage phase C: a remote driver without its bucket/container or credentials refuses to boot
+  // rather than failing on the first upload. The message names variables, never values.
+  const storageProblem = fileStorageConfigProblem(value);
+  if (storageProblem) ctx.addIssue({ code: "custom", path: ["STORAGE_DRIVER"], message: storageProblem });
 });
 
 const parsed = schema.parse(process.env);

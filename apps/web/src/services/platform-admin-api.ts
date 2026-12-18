@@ -1155,6 +1155,20 @@ export interface StorageVolumesReport {
   thresholds: { warningFreePercent: number; criticalFreePercent: number };
 }
 
+/** Storage phase C: which store live uploaded files go to (STORAGE_DRIVER). Never the bucket or credentials. */
+export type FileStorageDriver = "local" | "s3" | "azure";
+
+export interface FileStorageDescription {
+  driver: FileStorageDriver;
+  label: string;
+}
+
+export interface FileStorageTestResult {
+  ok: boolean;
+  driver: FileStorageDriver;
+  message: string;
+}
+
 export interface BackupOverview {
   tiers: Array<{ tier: PlanTier; backupFrequency: BackupFrequency; backupFrequencyLabel: string; maxBackupDestinations: number; backupPitrEnabled: boolean }>;
   frequencyLabels: Record<BackupFrequency, string>;
@@ -1176,6 +1190,9 @@ export const platformBackupApi = {
   overview: async () => (await platformAdminApi.get<BackupOverview>("/backups/overview")).data,
   /** Free space per volume for the temp dir and every storage tree. */
   disk: async () => (await platformAdminApi.get<StorageVolumesReport>("/backups/disk")).data,
+  /** Which store live uploaded files use, and a write/read/delete probe of it. */
+  fileStorage: async () => (await platformAdminApi.get<FileStorageDescription>("/storage/driver")).data,
+  testFileStorage: async () => (await platformAdminApi.post<FileStorageTestResult>("/storage/driver/test")).data,
 
   createDestination: async (payload: {
     name: string;

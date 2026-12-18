@@ -25,6 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ImapFlow } from "imapflow";
 import { documentsDirForOrg } from "../config/storage-paths.js";
+import { isFileStorageUnavailable, remoteFileStore } from "./file-store/file-store.js";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { allowedAttachmentExtensions } from "../middleware/upload.js";
@@ -165,10 +166,23 @@ async function saveAttachment(ticketId: string, att: ParsedInboundEmail["attachm
   const diskName = `${crypto.randomBytes(16).toString("hex")}-${safeBase}${ext}`;
   const orgDir = documentsDirForOrg(orgId);
   try {
-    fs.mkdirSync(orgDir, { recursive: true });
-    fs.writeFileSync(path.join(orgDir, diskName), att.content);
+    // STORAGE PHASE C: a remote driver takes the object (all or nothing) and no local copy is made;
+    // a store failure throws before the row below, like a failed disk write always did.
+    const remote = remoteFileStore();
+    if (remote) {
+      await remote.put(orgId, "documents", diskName, att.content, { contentType: att.contentType || "application/octet-stream" });
+    } else {
+      fs.mkdirSync(orgDir, { recursive: true });
+      fs.writeFileSync(path.join(orgDir, diskName), att.content);
+    }
   } catch (error) {
     await hold.release();
+    // The message is never lost over a store outage either: the attachment is skipped and logged by
+    // ticket id, exactly like one that does not fit, and the ticket or comment beside it stands.
+    if (isFileStorageUnavailable(error)) {
+      console.warn(`[email-intake] skipped an attachment on ticket ${ticketId}: file storage is unavailable`);
+      return;
+    }
     throw error;
   }
   await prisma.ticketAttachment.create({

@@ -22,16 +22,24 @@
  *
  * STREAMED, NEVER BUFFERED. The archive is written to a temp file a block at a time
  * (utils/tar-archive.ts) and handed to the adapter as a path.
+ *
+ * REMOTE STORE (storage phase C). With STORAGE_DRIVER=s3|azure the workspace's objects are listed once
+ * under its own `<orgId>/` prefix (the prefix is the membership proof) and archived under the same paths
+ * as their disk equivalents; a disk copy of the same file is skipped, so nothing is archived or counted
+ * twice. Each object is downloaded to a temp file before it is archived. On the local driver none of
+ * this runs.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { getTenantClient } from "../config/prisma.js";
 import { avatarsDir, brandingDir, documentReadDirs, faceDir, hrDocumentsDir, isOrgSegment, resolveWithin, stagingDir } from "../config/storage-paths.js";
-import { createTarGzWriter, extractTarGz, TarEntrySkipped } from "../utils/tar-archive.js";
+import { pipeline } from "node:stream/promises";
+import { createTarGzWriter, extractTarGz, TarEntrySkipped, type ArchivedFile, type TarGzWriter } from "../utils/tar-archive.js";
+import { remoteFileStore, type FileArea, type WorkspaceFiles, type WorkspaceObject } from "./file-store/file-store.js";
 
 /* ------------------------------------------------------------------------------------------ */
 /* Shapes                                                                                      */
@@ -74,8 +82,10 @@ export interface WorkspaceFileRefs {
 
 export interface CollectedFile {
   archivePath: string;
+  /** "" for a file in the remote store (storage phase C); `remote` names it instead. */
   absolutePath: string;
   bytes: number;
+  remote?: { area: FileArea; relative: string };
 }
 
 export type SkipReason = "symlink" | "not-a-file" | "private-tree" | "outside-tree" | "unsafe-name" | "unreadable";
@@ -285,10 +295,10 @@ class Collector {
     return [this.trees.face, this.trees.staging, ...alsoExclude].some((dir) => isSameOrInside(absolutePath, dir));
   }
 
-  add(archivePath: string, absolutePath: string, bytes: number): void {
+  add(archivePath: string, absolutePath: string, bytes: number, remote?: CollectedFile["remote"]): void {
     if (this.seen.has(archivePath)) return;
     this.seen.add(archivePath);
-    this.result.files.push({ archivePath, absolutePath, bytes });
+    this.result.files.push({ archivePath, absolutePath, bytes, ...(remote ? { remote } : {}) });
   }
 
   skip(archivePath: string, reason: SkipReason): void {
@@ -378,43 +388,108 @@ class Collector {
  * (`refs.orgDocumentNames`) takes only the files live rows name, each once, from the first documents
  * directory that has it (the configured one before the legacy root, like a read).
  */
-async function collectOrgDocuments(c: Collector, orgId: string, refs: WorkspaceFileRefs, trees: StorageTrees): Promise<void> {
-  const unclaimed = refs.orgDocumentNames ? new Set(refs.orgDocumentNames) : null;
+async function collectOrgDocuments(c: Collector, orgId: string, trees: StorageTrees, unclaimed: Set<string> | null, claimed: ReadonlySet<string>): Promise<void> {
   for (const [index, dir] of trees.documents.entries()) {
     const label = treeLabel(index);
     const prefix = `${label}/${orgId}/`;
-    const accept: AcceptName | undefined = unclaimed
-      ? (_name, archivePath) => archivePath.startsWith(prefix) && unclaimed.delete(archivePath.slice(prefix.length))
-      : undefined;
+    // A name the remote store already supplied is this same file's older disk copy: never twice.
+    const accept: AcceptName = (name, archivePath) => {
+      if (archivePath === `${prefix}${name}` && claimed.has(name)) return false;
+      return unclaimed ? archivePath.startsWith(prefix) && unclaimed.delete(archivePath.slice(prefix.length)) : true;
+    };
     await c.walkOrgDirectory(dir, label, [trees.hr, trees.avatars, trees.branding], accept);
   }
+}
+
+/** What the remote pass took, by area, so the disk pass skips the same files' local copies. */
+interface RemoteClaims {
+  documents: Set<string>;
+  avatars: Set<string>;
+  branding: Set<string>;
+  hr: Set<string>;
+}
+
+const noClaims = (): RemoteClaims => ({ documents: new Set(), avatars: new Set(), branding: new Set(), hr: new Set() });
+
+/** Where a listed HR or documents object goes in the archive, or null when it is not taken (see below). */
+function remoteArchivePath(orgId: string, object: WorkspaceObject, legacyNames: ReadonlySet<string>, unclaimed: Set<string> | null): string | null {
+  if (object.area === "hr") return object.relative.includes(".tmp-") ? null : `hr/${orgId}/${object.relative}`;
+  if (object.area !== "documents") return null;
+  if (legacyNames.has(object.relative)) return `documents/${object.relative}`;
+  return !unclaimed || unclaimed.delete(object.relative) ? `documents/${orgId}/${object.relative}` : null;
+}
+
+/** The avatars and logo rows name, from disk, unless the remote pass already took them. */
+async function collectLocalAvatarsAndLogo(c: Collector, refs: WorkspaceFileRefs, trees: StorageTrees, claimed: RemoteClaims): Promise<void> {
+  for (const url of refs.avatarUrls) {
+    const prefix = "/uploads/avatars/";
+    const relative = url.startsWith(prefix) ? decoded(url.slice(prefix.length)) : null;
+    if (relative === null || claimed.avatars.has(relative)) continue;
+    if ((await c.addNamed(trees.avatars, "avatars", relative)) === "missing") c.result.missing.push(`avatars/${relative}`);
+  }
+  if (refs.logoFile && !claimed.branding.has(path.basename(refs.logoFile))) {
+    const name = path.basename(refs.logoFile);
+    if ((await c.addNamed(trees.branding, "branding", name)) === "missing") c.result.missing.push(`branding/${name}`);
+  }
+}
+
+/**
+ * STORAGE PHASE C. The workspace's objects in the remote store, listed ONCE under `<orgId>/` (the prefix is
+ * the membership proof, as the org directory is on disk), mapped onto the archive paths the disk layout
+ * uses so a restore by hand is the same either way: documents → `documents/<orgId>/<name>` (a migrated
+ * legacy flat file → `documents/<name>`), avatars → `avatars/<rel>`, logo → `branding/<name>`, HR →
+ * `hr/<orgId>/<name>`. Avatars and the logo are taken only when a row names them, and the meter's
+ * `orgDocumentNames` still limits documents to what live rows reach, exactly like the disk pass.
+ */
+async function collectRemoteFiles(c: Collector, orgId: string, refs: WorkspaceFileRefs, remote: WorkspaceFiles, unclaimed: Set<string> | null): Promise<RemoteClaims> {
+  const claims = noClaims();
+  const objects = new Map<string, WorkspaceObject>();
+  for (const object of await remote.list(orgId)) objects.set(`${object.area}/${object.relative}`, object);
+  const take = (archivePath: string, object: WorkspaceObject) => {
+    c.add(archivePath, "", object.bytes, { area: object.area, relative: object.relative });
+    claims[object.area].add(object.relative);
+  };
+
+  const legacyNames = new Set(refs.documents.flatMap((ref) => legacyDocumentNames(ref)));
+  for (const object of objects.values()) {
+    const archivePath = remoteArchivePath(orgId, object, legacyNames, unclaimed);
+    if (archivePath) take(archivePath, object);
+  }
+  for (const url of refs.avatarUrls) {
+    const relative = url.startsWith("/uploads/avatars/") ? decoded(url.slice("/uploads/avatars/".length)) : null;
+    const object = relative === null ? undefined : objects.get(`avatars/${relative}`);
+    if (object) take(`avatars/${object.relative}`, object);
+  }
+  const logo = refs.logoFile ? objects.get(`branding/${path.basename(refs.logoFile)}`) : undefined;
+  if (logo) take(`branding/${logo.relative}`, logo);
+  return claims;
 }
 
 /**
  * Every file of `orgId` the archive should hold, each with the proof of membership the header names.
  * Never follows a link, never lists a directory that is not `<tree>/<orgId>`.
  */
-export async function collectWorkspaceFiles(orgId: string, refs: WorkspaceFileRefs, trees: StorageTrees): Promise<CollectedFiles> {
+export async function collectWorkspaceFiles(
+  orgId: string,
+  refs: WorkspaceFileRefs,
+  trees: StorageTrees,
+  remote: WorkspaceFiles | null = remoteFileStore()
+): Promise<CollectedFiles> {
   if (!isOrgSegment(orgId)) throw new Error("A files backup needs a UUID organization id.");
   const c = new Collector(orgId, trees);
+  const unclaimed = refs.orgDocumentNames ? new Set(refs.orgDocumentNames) : null;
+  // Remote first (storage phase C): after a migration every file is in both places, and the store's copy is the live one.
+  const claimed = remote ? await collectRemoteFiles(c, orgId, refs, remote, unclaimed) : noClaims();
 
-  await collectOrgDocuments(c, orgId, refs, trees);
-  for (const ref of refs.documents) await c.addLegacyDocument(ref);
-
-  for (const url of refs.avatarUrls) {
-    const prefix = "/uploads/avatars/";
-    const relative = url.startsWith(prefix) ? decoded(url.slice(prefix.length)) : null;
-    if (relative === null) continue;
-    if ((await c.addNamed(trees.avatars, "avatars", relative)) === "missing") c.result.missing.push(`avatars/${relative}`);
+  await collectOrgDocuments(c, orgId, trees, unclaimed, claimed.documents);
+  for (const ref of refs.documents) {
+    if (!legacyDocumentNames(ref).some((name) => claimed.documents.has(name))) await c.addLegacyDocument(ref);
   }
 
-  if (refs.logoFile) {
-    const name = path.basename(refs.logoFile);
-    if ((await c.addNamed(trees.branding, "branding", name)) === "missing") c.result.missing.push(`branding/${name}`);
-  }
+  await collectLocalAvatarsAndLogo(c, refs, trees, claimed);
 
   // Sealed HR files only: a `<id>.bin.tmp-…` is a write in progress, not a document.
-  await c.walkOrgDirectory(trees.hr, "hr", [], (name) => !name.includes(".tmp-"));
+  await c.walkOrgDirectory(trees.hr, "hr", [], (name) => !name.includes(".tmp-") && !claimed.hr.has(name));
   return c.result;
 }
 
@@ -434,8 +509,26 @@ export type BuiltArchive =
   | { status: "SUCCEEDED"; bytes: number; checksum: string; count: number; missing: number }
   | { status: "TOO_LARGE"; reason: string };
 
+/**
+ * A remote file (storage phase C) is downloaded to a temp file and archived from there, so the tar
+ * writer keeps its one code path (size known up front, nothing held in memory). Null when the object
+ * went away between the listing and now.
+ */
+async function addRemoteFile(writer: TarGzWriter, file: CollectedFile, orgId: string, remote: WorkspaceFiles | null): Promise<ArchivedFile | null> {
+  if (!remote || !file.remote) return null;
+  const opened = await remote.open(orgId, file.remote.area, file.remote.relative);
+  if (!opened) return null;
+  const tmp = path.join(os.tmpdir(), `timesphere-files-obj-${randomBytes(8).toString("hex")}`);
+  try {
+    await pipeline(opened.stream, createWriteStream(tmp, { flags: "wx", mode: 0o600 }));
+    return await writer.addFile(file.archivePath, tmp);
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+  }
+}
+
 async function writeArchive(
-  input: { orgId: string; trees: StorageTrees; outFile: string; dumpObjectKey: string },
+  input: { orgId: string; trees: StorageTrees; outFile: string; dumpObjectKey: string; remote: WorkspaceFiles | null },
   collected: CollectedFiles
 ): Promise<{ files: ManifestFile[]; missing: string[] }> {
   const writer = createTarGzWriter(input.outFile);
@@ -444,8 +537,9 @@ async function writeArchive(
   try {
     for (const file of collected.files) {
       try {
-        const archived = await writer.addFile(file.archivePath, file.absolutePath);
-        files.push({ path: file.archivePath, ...archived });
+        const archived = file.remote ? await addRemoteFile(writer, file, input.orgId, input.remote) : await writer.addFile(file.archivePath, file.absolutePath);
+        if (archived) files.push({ path: file.archivePath, ...archived });
+        else missing.push(file.archivePath);
       } catch (error) {
         // Gone (or swapped for a link) between listing and archiving: nothing was written for it.
         if (!(error instanceof TarEntrySkipped)) throw error;
@@ -462,7 +556,9 @@ async function writeArchive(
         ...Object.fromEntries(input.trees.documents.map((dir, index) => [treeLabel(index), dir])),
         avatars: input.trees.avatars,
         branding: input.trees.branding,
-        hr: input.trees.hr
+        hr: input.trees.hr,
+        // Storage phase C: files that came from the remote store are under the same folders.
+        ...(input.remote ? { remoteStore: input.remote.driver } : {})
       },
       excluded: { face: FACE_EXCLUDED_NOTE, hrDataKeys: HR_KEYS_NOTE },
       files,
@@ -489,8 +585,11 @@ export async function buildWorkspaceFilesArchive(input: {
   outFile: string;
   maxBytes: number;
   dumpObjectKey: string;
+  /** Defaults to the process's store (null on the local driver). */
+  remote?: WorkspaceFiles | null;
 }): Promise<BuiltArchive> {
-  const collected = await collectWorkspaceFiles(input.orgId, input.refs, input.trees);
+  const remote = input.remote === undefined ? remoteFileStore() : input.remote;
+  const collected = await collectWorkspaceFiles(input.orgId, input.refs, input.trees, remote);
   const total = collected.files.reduce((sum, f) => sum + f.bytes, 0);
   const tooLarge = (bytes: number): BuiltArchive => ({
     status: "TOO_LARGE",
@@ -500,7 +599,7 @@ export async function buildWorkspaceFilesArchive(input: {
 
   let written: { files: ManifestFile[]; missing: string[] };
   try {
-    written = await writeArchive(input, collected);
+    written = await writeArchive({ ...input, remote }, collected);
   } catch (error) {
     await fs.rm(input.outFile, { force: true }).catch(() => undefined);
     throw error;
