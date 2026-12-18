@@ -6,8 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarDays } from "lucide-react";
 import { Link } from "react-router";
 import type { HrPayrollMonthSummary } from "@timesheet/shared";
-import { HR_PAYROLL_EMPTY_DESCRIPTION, HR_PAYROLL_EMPTY_TITLE, checklistLine, lockedLine, monthStateText, monthStateTone, monthTitle, payrollMonthPath, payrollServerMessage, peopleChangeLine, peopleCountLine } from "../../lib/hr-payroll";
+import { HR_PAYROLL_ATTENDANCE_OFF_ADMIN_ONLY, HR_PAYROLL_ATTENDANCE_OFF_BODY, HR_PAYROLL_ATTENDANCE_OFF_TITLE, HR_PAYROLL_EMPTY_DESCRIPTION, HR_PAYROLL_EMPTY_TITLE, isAttendanceOffError, checklistLine, lockedLine, monthStateText, monthStateTone, monthTitle, payrollMonthPath, payrollServerMessage, peopleChangeLine, peopleCountLine } from "../../lib/hr-payroll";
 import { runInBackground } from "../../lib/run-in-background";
+import { useAuthStore } from "../../store/auth";
 import { hrPayrollApi, hrPayrollMonthsKey } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -16,6 +17,24 @@ import { Skeleton } from "../ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 
 export function PayrollLoadError({ error, onRetry }: Readonly<{ error: unknown; onRetry: () => void }>) {
+  const role = useAuthStore((st) => st.user?.role);
+  if (isAttendanceOffError(error)) {
+    return (
+      <div role="status" className="grid min-w-0 gap-2 rounded-xl border border-warning/40 bg-warning/10 p-4">
+        <p className="text-sm font-semibold">{HR_PAYROLL_ATTENDANCE_OFF_TITLE}</p>
+        <p className="text-sm text-muted-foreground">{HR_PAYROLL_ATTENDANCE_OFF_BODY}</p>
+        {role === "SUPER_ADMIN" ? (
+          <div>
+            <Button asChild className="min-h-[44px]">
+              <Link to="/app/settings?tab=attendance">Turn on Attendance & Leave</Link>
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">{HR_PAYROLL_ATTENDANCE_OFF_ADMIN_ONLY}</p>
+        )}
+      </div>
+    );
+  }
   return (
     <div role="alert" className="grid min-w-0 gap-3 rounded-xl border border-destructive/40 p-4">
       <p className="text-sm text-destructive">{payrollServerMessage(error)}</p>

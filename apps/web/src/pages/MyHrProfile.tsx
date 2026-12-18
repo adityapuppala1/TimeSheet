@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { HrDownloadMyDataMenu } from "../components/people/HrDownloadMyDataMenu";
+import { HrProfileCompleteness } from "../components/people/HrProfileCompleteness";
 import { HrMyExitCard } from "../components/people/HrMyExitCard";
 import { HrMyPayrollCard } from "../components/people/HrMyPayrollCard";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
@@ -44,10 +45,12 @@ export function MyHrProfilePage() {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
-          <HrMyExitCard />
+          <HrProfileCompleteness view={view} />
           <HrMyPayrollCard />
           <HrSubjectChanges userId="me" />
           <HrProfileTabs userId="me" view={view} mode="self" />
+          {/* Account actions sit at the foot: resigning is rare and must not be the first thing on the page. */}
+          <HrMyExitCard />
         </>
       )}
     </div>

@@ -1,5 +1,5 @@
 /** Phase 6 offboarding helpers (pure). Days are the server's, shown in UTC; never the browser clock (plan 6 D17). */
-import { HR_EXIT_STATUS_LABELS, HR_EXIT_TYPE_LABELS, type HrExitStatus, type HrExitType } from "@timesheet/shared";
+import { HR_EXIT_STATUS_LABELS, HR_EXIT_TYPE_LABELS, type HrExitStatus, type HrExitView, type HrExitType } from "@timesheet/shared";
 import { hrExpiryDay } from "./hr-documents";
 import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
@@ -169,3 +169,40 @@ export const noExitDateLine = (n: number): string => (n === 1 ? "1 former employ
 
 /** The server's own codes for a retention change of mind ask the person to preview again. */
 export const isRetentionChanged = (error: unknown): boolean => (error as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code === "HR_RETENTION_CHANGED";
+
+export interface ExitLifecycle {
+  steps: Array<{ id: string; label: string; hint?: string }>;
+  /** Index of the first step not yet done; steps.length when everything is. */
+  current: number;
+}
+
+/** The exit's path from the fields it already carries. Null for a withdrawn exit (nothing left to walk). Pure. */
+export function exitLifecycle(exit: Pick<HrExitView, "status" | "interview" | "fnfStatus" | "submittedOn" | "lastWorkingDate">): ExitLifecycle | null {
+  if (exit.status === "WITHDRAWN") return null;
+  const accepted = exit.status === "ACCEPTED" || exit.status === "COMPLETED";
+  const done = [true, accepted, exit.interview !== null, exit.fnfStatus === "SIGNED_OFF", exit.status === "COMPLETED"];
+  const steps = [
+    { id: "submitted", label: "Submitted", hint: exitDayText(exit.submittedOn) },
+    { id: "accepted", label: "Accepted" },
+    { id: "interview", label: "Exit interview" },
+    { id: "fnf", label: "F&F settled" },
+    { id: "left", label: "Last day", ...(exit.lastWorkingDate && { hint: exitDayText(exit.lastWorkingDate) }) }
+  ];
+  const first = done.findIndex((d) => !d);
+  return { steps, current: first === -1 ? steps.length : first };
+}
+
+export type ExitNextKey = "accept" | "handoff" | "signoff" | "interview" | "wait";
+
+/** The one thing worth doing next for this viewer, from the server's `can` flags. Null once the person has left or the exit was withdrawn. Pure. */
+export function exitNextStep(
+  exit: Pick<HrExitView, "status" | "interview" | "pendingRequestKind">,
+  can: Pick<HrExitView["can"], "accept" | "handOffFnf" | "requestFnfSignoff" | "interview">
+): { key: ExitNextKey; title: string; body: string } | null {
+  if (exit.status === "WITHDRAWN" || exit.status === "COMPLETED") return null;
+  if (can.accept) return { key: "accept", title: "Accept this resignation", body: "Set the last working day and start the exit." };
+  if (can.handOffFnf) return { key: "handoff", title: "Hand off the F&F inputs", body: "Tell payroll the details for the final settlement are ready." };
+  if (can.requestFnfSignoff) return { key: "signoff", title: "Ask for F&F sign-off", body: "An HR admin signs off the final settlement inputs." };
+  if (can.interview && exit.interview === null && exit.status === "ACCEPTED") return { key: "interview", title: "Record the exit interview", body: "It is in the confidential section below." };
+  return { key: "wait", title: "Nothing is needed from you right now", body: exit.pendingRequestKind ? pendingRequestText(exit.pendingRequestKind) : exitStatusLabel(exit.status) };
+}

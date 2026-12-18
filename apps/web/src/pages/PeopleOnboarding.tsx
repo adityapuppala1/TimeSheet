@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Plus, UserPlus } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { permissions, type HrPreJoinerListStatus } from "@timesheet/shared";
 import { HrPreJoinerDetail } from "../components/people/HrPreJoinerDetail";
 import { HrPreJoinerDialog } from "../components/people/HrPreJoinerDialog";
@@ -83,11 +83,6 @@ export function PeopleOnboardingPersonPage() {
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title={q.data?.name ?? "Joiner"} icon={UserPlus} />
-      <div>
-        <Button asChild variant="outline" className="min-h-[44px]">
-          <Link to="/app/people/onboarding">Back to Onboarding</Link>
-        </Button>
-      </div>
       {q.isLoading && <Skeleton className="h-24 w-full" aria-busy="true" aria-label="Loading the joiner" />}
       {q.isError && (
         <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">

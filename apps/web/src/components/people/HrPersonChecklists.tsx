@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { permissions, type HrChecklistRunStatus } from "@timesheet/shared";
-import { HR_CHECKLISTS_OFF_BANNER, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
+import { HR_CHECKLISTS_OFF_BANNER, progressLabel, runDateLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { runInBackground } from "../../lib/run-in-background";
@@ -64,7 +64,7 @@ export function HrPersonChecklists({ userId, name }: Readonly<{ userId: string; 
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       <Badge variant={STATUS_VARIANT[r.status]}>{runStatusLabel(r.status)}</Badge>
                       <span>{progressLabel(r.progress)}</span>
-                      <span>{`Join date ${hrExpiryDay(r.anchorDate)}`}</span>
+                      <span>{`${runDateLabel(r.kind, { preJoiner: false })} ${hrExpiryDay(r.anchorDate)}`}</span>
                     </div>
                   </div>
                 </div>

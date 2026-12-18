@@ -75,3 +75,51 @@ export const EMPTY_ADDRESS: HrAddress = { line1: "", line2: null, city: "", stat
 export function addressOrNull(a: HrAddress): HrAddress | null {
   return blank(a.line1) === "" && blank(a.city) === "" ? null : a;
 }
+
+export interface ProfileCompleteness {
+  done: number;
+  total: number;
+  /** Plain labels of what is still empty, in the order a person would fill them. */
+  missing: string[];
+}
+
+/** How much of the HR record is filled, from the view the page already has. Sensitive values count when a masked value exists. Pure. */
+export function profileCompleteness(view: HrProfileView): ProfileCompleteness {
+  const checks: Array<[string, boolean]> = [
+    ["Personal email", view.personalEmail !== null],
+    ["Current address", view.currentAddress !== null],
+    ["Permanent address", view.permanentAddress !== null],
+    ["Emergency contact", view.emergencyContacts.length > 0],
+    ["Blood group", view.bloodGroup !== null],
+    ["Marital status", view.maritalStatus !== null],
+    ["Nationality", view.nationality !== null],
+    ["Legal name", view.sensitive.legalName.masked !== null],
+    ["Date of birth", view.sensitive.dateOfBirth.masked !== null],
+    ["PAN", view.sensitive.pan.masked !== null],
+    ["Aadhaar", view.sensitive.aadhaarLast4.masked !== null],
+    ["UAN", view.sensitive.uan.masked !== null],
+    ["Bank account", view.sensitive.bank.masked !== null]
+  ];
+  return { done: checks.filter(([, ok]) => ok).length, total: checks.length, missing: checks.filter(([, ok]) => !ok).map(([label]) => label) };
+}
+
+/** How many sensitive-field requests are waiting, per tab that holds the field. Pure. */
+export function pendingByTab(view: HrProfileView): Partial<Record<(typeof HR_PROFILE_TABS)[number]["id"], number>> {
+  const s = view.sensitive;
+  const personal = Number(s.legalName.pending) + Number(s.dateOfBirth.pending);
+  const bank = Number(s.pan.pending) + Number(s.aadhaarLast4.pending) + Number(s.uan.pending) + Number(s.bank.pending);
+  return { ...(personal > 0 && { personal }), ...(bank > 0 && { "bank-ids": bank }) };
+}
+
+/** "3 years 2 months", "5 months", "New this month"; null without a join date or for a future one. Pure. */
+export function tenureLabel(joinDate: string | null, now: Date): string | null {
+  if (!joinDate) return null;
+  const j = new Date(`${joinDate.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(j.getTime()) || j > now) return null;
+  const months = (now.getUTCFullYear() - j.getUTCFullYear()) * 12 + now.getUTCMonth() - j.getUTCMonth() - (now.getUTCDate() < j.getUTCDate() ? 1 : 0);
+  if (months < 1) return "New this month";
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  const part = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  return [y > 0 && part(y, "year"), m > 0 && part(m, "month")].filter(Boolean).join(" ");
+}

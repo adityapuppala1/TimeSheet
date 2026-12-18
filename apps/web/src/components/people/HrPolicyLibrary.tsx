@@ -5,12 +5,12 @@
  * policy with no site (HR_POLICY_SCOPE_REQUIRED: edit its scope first).
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, ScrollText, ShieldCheck } from "lucide-react";
+import { MoreHorizontal, Plus, ScrollText, ShieldCheck } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { HR_PRIVACY_NOTICE_TITLE, permissions, type HrPolicyAdminView } from "@timesheet/shared";
 import { HR_DOCUMENTS_OFF_BANNER } from "../../lib/hr-documents";
-import { HR_ARCHIVE_WARNING, policyErrorMessage } from "../../lib/hr-policies";
+import { HR_ARCHIVE_WARNING, POLICY_WAITING_CLASS, policyDaysWaiting, policyErrorMessage, policyWaitingText, policyWaitingTone } from "../../lib/hr-policies";
 import { scopeSummary } from "../../lib/employment-type";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -21,6 +21,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
@@ -281,6 +282,14 @@ export function HrPolicyLibrary() {
   );
 }
 
+function WaitingLine({ since }: Readonly<{ since: string }>) {
+  const days = policyDaysWaiting(since, new Date());
+  const text = policyWaitingText(days);
+  const tone = policyWaitingTone(days);
+  if (!text) return null;
+  return <p className={`min-w-0 break-words text-xs ${POLICY_WAITING_CLASS[tone]}`}>{`${text} since the latest version`}</p>;
+}
+
 function PolicyRow({
   p,
   index,
@@ -306,28 +315,40 @@ function PolicyRow({
         {p.description && <p className="min-w-0 break-words text-xs text-muted-foreground">{p.description}</p>}
         <p className="min-w-0 break-words text-xs text-muted-foreground">{scopeSummary(p.scope.employmentTypes, p.scope.siteIds)}</p>
         <p className="min-w-0 break-words text-xs text-muted-foreground">{p.currentVersion ? `${p.counts.acknowledged} accepted, ${p.counts.pending} pending` : "Nobody is asked to accept it yet."}</p>
+        {p.currentVersion && p.counts.pending > 0 && !p.archived && <WaitingLine since={p.currentVersion.publishedAt} />}
       </div>
       </div>
-      <div className="mt-auto flex min-w-0 flex-wrap gap-2">
+      <div className="mt-auto flex min-w-0 flex-nowrap items-center gap-2">
         {canView && (
           <Button asChild variant="outline" className="min-h-[44px]">
             <Link to={policyPath(p.id)}>See who</Link>
           </Button>
         )}
-        {write && p.can.edit && (
-          <Button type="button" variant="outline" className="min-h-[44px]" onClick={onEdit}>
-            Edit
-          </Button>
-        )}
-        {write && p.can.publish && !p.archived && (
-          <Button type="button" variant="outline" className="min-h-[44px]" onClick={onUpload}>
-            Upload new version
-          </Button>
-        )}
-        {write && p.can.archive && !p.archived && (
-          <Button type="button" variant="outline" className="min-h-[44px]" onClick={onArchive}>
-            Archive
-          </Button>
+        {write && (p.can.edit || (p.can.publish && !p.archived) || (p.can.archive && !p.archived)) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="icon" className="h-11 w-11" aria-label={`Actions for ${p.title}`}>
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {p.can.edit && (
+                <DropdownMenuItem className="min-h-[44px]" onSelect={onEdit}>
+                  Edit
+                </DropdownMenuItem>
+              )}
+              {p.can.publish && !p.archived && (
+                <DropdownMenuItem className="min-h-[44px]" onSelect={onUpload}>
+                  Upload new version
+                </DropdownMenuItem>
+              )}
+              {p.can.archive && !p.archived && (
+                <DropdownMenuItem className="min-h-[44px]" onSelect={onArchive}>
+                  Archive
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {write && p.can.archive && p.archived && (
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={restoring} onClick={onRestore}>

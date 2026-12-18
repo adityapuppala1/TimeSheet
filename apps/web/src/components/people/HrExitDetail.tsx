@@ -13,6 +13,8 @@ import {
   HR_EXIT_NEEDS_APPROVAL,
   deactivationLine,
   exitDayText,
+  exitLifecycle,
+  exitNextStep,
   exitManagerLabel,
   exitStatusLabel,
   exitStatusTone,
@@ -42,7 +44,7 @@ import { HrExitInterviewAnswersView, HrExitInterviewDialog } from "./HrExitInter
 import { HrExitLastDayDialog, type LastDayMode } from "./HrExitLastDayDialog";
 import { EXIT_SHEET, FieldError } from "./hr-exit-form";
 import { HrProgressBar } from "./HrProgressRing";
-import { revealProps } from "./ui";
+import { HrBorderBeam, HrStepper, revealProps } from "./ui";
 
 type Dlg = "accept" | "withdraw" | "rescind" | "lastday" | "waiver" | "interview" | "handoff" | "signoff" | "checklist";
 const NO_PERMISSIONS: string[] = [];
@@ -112,6 +114,9 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
     }
   };
   const anyAction = Object.values(can).some(Boolean) || canStartChecklist;
+  const lifecycle = exitLifecycle(exit);
+  // The one thing for this viewer to do next. Buttons for it live in the card, not twice on the page.
+  const next = exitNextStep(exit, can);
 
   const act = (fn: () => Promise<unknown>, success: string) => async (): Promise<string | null> => {
     try {
@@ -151,7 +156,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
           )}
           {anyAction && (
             <div className="flex min-w-0 flex-wrap gap-2">
-              {can.accept && (
+              {can.accept && next?.key !== "accept" && (
                 <Button className="min-h-[44px]" onClick={() => open("accept")}>
                   Accept
                 </Button>
@@ -166,12 +171,12 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
                   Change last day
                 </Button>
               )}
-              {can.handOffFnf && (
+              {can.handOffFnf && next?.key !== "handoff" && (
                 <Button className="min-h-[44px]" onClick={() => open("handoff")}>
                   Mark inputs handed off
                 </Button>
               )}
-              {can.requestFnfSignoff && (
+              {can.requestFnfSignoff && next?.key !== "signoff" && (
                 <Button variant="outline" className="min-h-[44px]" onClick={() => open("signoff")}>
                   Ask for sign-off
                 </Button>
@@ -196,6 +201,43 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
           </CardContent>
         )}
       </Card>
+
+      {lifecycle && (
+        <Card className="rounded-xl shadow-xs">
+          <CardContent className="p-4">
+            <HrStepper label="Exit progress" steps={lifecycle.steps} current={lifecycle.current} />
+          </CardContent>
+        </Card>
+      )}
+      {next && (
+        <section aria-label="Next step" className="relative grid min-w-0 gap-2 rounded-xl border border-border bg-card p-4 shadow-xs">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Next step for you</p>
+          <h2 className="min-w-0 break-words text-base font-semibold">{next.title}</h2>
+          <p className="min-w-0 break-words text-sm text-muted-foreground">{next.body}</p>
+          {next.key === "accept" && (
+            <div>
+              <Button className="min-h-[44px]" onClick={() => open("accept")}>
+                Accept
+              </Button>
+            </div>
+          )}
+          {next.key === "handoff" && (
+            <div>
+              <Button className="min-h-[44px]" onClick={() => open("handoff")}>
+                Mark inputs handed off
+              </Button>
+            </div>
+          )}
+          {next.key === "signoff" && (
+            <div>
+              <Button className="min-h-[44px]" onClick={() => open("signoff")}>
+                Ask for sign-off
+              </Button>
+            </div>
+          )}
+          {(next.key === "accept" || next.key === "handoff" || next.key === "signoff") && <HrBorderBeam />}
+        </section>
+      )}
 
       {exit.lastWorkingDate && exit.status === "ACCEPTED" && <NoticeRunway from={exit.submittedOn} to={exit.lastWorkingDate} />}
 

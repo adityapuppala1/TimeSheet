@@ -18,10 +18,10 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { toast } from "../ui/toaster";
 import { HrChecklistTemplateDialog } from "./HrChecklistTemplateDialog";
-import { HrEmptyState } from "./ui";
+import { HrTemplatePreview } from "./HrTemplatePreview";
+import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 
 const NO_PERMISSIONS: string[] = [];
 
@@ -113,64 +113,22 @@ export function HrChecklistTemplates() {
         return (
           <section key={kind} className="grid min-w-0 gap-3" aria-label={HR_CHECKLIST_KIND_LABELS[kind]}>
             <h2 className="text-base font-semibold">{HR_CHECKLIST_KIND_LABELS[kind]}</h2>
-            <ul className="grid min-w-0 gap-3 md:hidden">
-              {ofKind.map((t) => (
-                <li key={t.id} className={`grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 motion-safe:animate-fade-in md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${t.archived ? "opacity-70" : ""}`}>
-                  <div className="grid min-w-0 gap-1.5">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="min-w-0 break-words text-sm font-medium">{t.name}</span>
-                      {t.seeded && <Badge variant="outline">Starter</Badge>}
-                      {t.archived && <Badge variant="muted">Archived</Badge>}
+            <ul className="grid min-w-0 gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+              {ofKind.map((t, i) => (
+                <li key={t.id} {...revealProps(i, "grid min-w-0")}>
+                  <HrSpotlightCard className={`grid min-w-0 content-start gap-3 rounded-xl p-4 shadow-xs ${t.archived ? "opacity-70" : ""}`}>
+                    <div className="grid min-w-0 gap-1.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-words text-sm font-semibold">{t.name}</span>
+                        {t.seeded && <Badge variant="outline">Starter</Badge>}
+                        {t.archived && <Badge variant="muted">Archived</Badge>}
+                      </div>
+                      <p className="min-w-0 break-words text-xs text-muted-foreground">{`Version ${t.version} · ${t.taskCount} ${t.taskCount === 1 ? "task" : "tasks"}`}</p>
+                      {t.description && <p className="min-w-0 break-words text-xs text-muted-foreground">{t.description}</p>}
                     </div>
-                    <p className="min-w-0 break-words text-xs text-muted-foreground">{`Version ${t.version} · ${t.taskCount} ${t.taskCount === 1 ? "task" : "tasks"}`}</p>
-                    {t.description && <p className="min-w-0 break-words text-xs text-muted-foreground">{t.description}</p>}
-                  </div>
-                  {kindOn(t.kind) && (t.can.edit || t.can.archive) && (
-                    <div className="flex min-w-0 flex-wrap gap-2">
-                      {t.can.edit && !t.archived && (
-                        <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>
-                          Edit
-                        </Button>
-                      )}
-                      {t.can.archive && (
-                        <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`${t.archived ? "Restore" : "Archive"} ${t.name}`} disabled={busy === t.id} onClick={() => runInBackground(toggleArchive(t))}>
-                          {t.archived ? "Restore" : "Archive"}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <div className="hidden min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs md:block">
-              <Table>
-                <TableCaption className="sr-only">{`${HR_CHECKLIST_KIND_LABELS[kind]} templates`}</TableCaption>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Template</TableHead>
-                    <TableHead>Version</TableHead>
-                    <TableHead>Tasks</TableHead>
-                    <TableHead>
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {ofKind.map((t) => (
-                    <TableRow key={t.id} className={t.archived ? "opacity-70 transition-colors hover:bg-primary/5 focus-within:bg-primary/5" : "transition-colors hover:bg-primary/5 focus-within:bg-primary/5"}>
-                      <TableCell className="min-w-0">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="min-w-0 break-words font-medium">{t.name}</span>
-                          {t.seeded && <Badge variant="outline">Starter</Badge>}
-                          {t.archived && <Badge variant="muted">Archived</Badge>}
-                        </div>
-                        {t.description && <p className="mt-1 min-w-0 break-words text-xs text-muted-foreground">{t.description}</p>}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">{t.version}</TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">{t.taskCount}</TableCell>
-                      <TableCell>
-                    {kindOn(t.kind) && (t.can.edit || t.can.archive) ? (
-                      <div className="flex min-w-0 flex-wrap justify-end gap-2">
+                    {t.taskCount > 0 && <HrTemplatePreview templateId={t.id} name={t.name} />}
+                    {kindOn(t.kind) && (t.can.edit || t.can.archive) && (
+                      <div className="flex min-w-0 flex-wrap gap-2">
                         {t.can.edit && !t.archived && (
                           <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>
                             Edit
@@ -182,13 +140,11 @@ export function HrChecklistTemplates() {
                           </Button>
                         )}
                       </div>
-                    ) : null}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                    )}
+                  </HrSpotlightCard>
+                </li>
+              ))}
+            </ul>
           </section>
         );
       })}

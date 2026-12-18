@@ -9,7 +9,7 @@
  * A module the plan lacks stays visible and disabled ("Not in your plan"); it is never hidden.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, Save, ShieldCheck, SlidersHorizontal, UserCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, Lock, Save, ShieldCheck, SlidersHorizontal, UserCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { EmploymentTypeKey, HrPayrollProfile, HrmsSettingsInput, HrmsSettingsView } from "@timesheet/shared";
 import { HR_PAYROLL_PROFILE_LABELS, hrPayrollProfiles } from "@timesheet/shared";
@@ -88,6 +88,60 @@ function toInput(d: Draft): { ok: true; input: HrmsSettingsInput } | { ok: false
   };
 }
 
+/** How many individual settings differ between two drafts (a switch, a notice field and a text field each count once). */
+export function changedCount(a: Draft, b: Draft): number {
+  let n = 0;
+  for (const k of Object.keys(a.switches) as HrmsSwitchKey[]) if (a.switches[k] !== b.switches[k]) n++;
+  for (const t of TYPES) if (a.notice[t.key] !== b.notice[t.key]) n++;
+  const plain = ["includeBankInPayrollExport", "payrollExportProfile", "checkerFallbackToSuperAdmin", "checkpoints", "retentionYears", "accessLogYears"] as const;
+  for (const k of plain) if (a[k] !== b[k]) n++;
+  return n;
+}
+
+interface ReadinessItem {
+  id: string;
+  ok: boolean;
+  text: string;
+}
+
+/** What is still unset, from the saved settings the page already loaded. Display only. */
+function readinessItems(saved: HrmsSettingsView, d: Draft): ReadinessItem[] {
+  const noticeSet = TYPES.filter((t) => d.notice[t.key].trim() !== "").length;
+  return [
+    { id: "core", ok: d.switches.enabled, text: d.switches.enabled ? "People (HR) is switched on" : "People (HR) is off" },
+    { id: "keys", ok: saved.encryptionKeysConfigured !== false, text: saved.encryptionKeysConfigured === false ? "Encryption keys are not set up" : "Encryption keys are set up" },
+    { id: "notice", ok: noticeSet > 0, text: noticeSet > 0 ? `Notice rules set for ${noticeSet} of ${TYPES.length} employment types` : "No notice rules set yet" },
+    { id: "probation", ok: parseCheckpoints(d.checkpoints).ok && d.checkpoints.trim() !== "", text: d.checkpoints.trim() !== "" ? "Probation reviews are scheduled" : "No probation review days set" },
+    { id: "approver", ok: d.checkerFallbackToSuperAdmin, text: d.checkerFallbackToSuperAdmin ? "A super admin can approve when no other checker exists" : "Changes wait for a second HR approver (no super admin fallback)" }
+  ];
+}
+
+function ReadinessTile({ items }: Readonly<{ items: ReadinessItem[] }>) {
+  const done = items.filter((i) => i.ok).length;
+  return (
+    <section aria-label="Setup readiness" className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Setup readiness</h3>
+        <span className="text-xs tabular-nums text-muted-foreground">{`${done} of ${items.length} ready`}</span>
+      </div>
+      <div role="progressbar" aria-label="Setup readiness" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={done} className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-primary motion-safe:transition-[width] motion-safe:duration-500" style={{ width: `${(done / items.length) * 100}%` }} />
+      </div>
+      <ul className="grid gap-1.5 sm:grid-cols-2">
+        {items.map((i) => (
+          <li key={i.id} className="flex min-w-0 items-start gap-2 text-sm">
+            {i.ok ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" /> : <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />}
+            <span className={i.ok ? "min-w-0 break-words" : "min-w-0 break-words font-medium"}>
+              {i.text}
+              <span className="sr-only">{i.ok ? " (ready)" : " (needs attention)"}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The switch inside a 44px target, so a thumb finds it on a phone. */
 function Toggle({ id, describedBy, checked, disabled, onChange }: { id: string; describedBy?: string; checked: boolean; disabled: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -149,6 +203,8 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
   const onCount = rows.filter((r) => r.checked).length;
   const coreRow = rows[0];
   const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(settings.data));
+  const changes = changedCount(draft, toDraft(settings.data));
+  const plural = changes === 1 ? "setting" : "settings";
 
   const parsedCheckpoints = parseCheckpoints(draft.checkpoints);
   const reviewDays = parsedCheckpoints.ok && parsedCheckpoints.days.length > 0 ? parsedCheckpoints.days.length : "No";
@@ -202,6 +258,7 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
         entries={board}
         onPick={(id) => sections.reveal(id, PREFIX)}
       />
+      <ReadinessTile items={readinessItems(settings.data, draft)} />
       {locked && (
         <p className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="hrms-readonly-note">
           <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -210,14 +267,14 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
       )}
 
       <SettingsSection {...shell("modules")}>
-        <div className="grid gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {settings.data.encryptionKeysConfigured === false && (
-            <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-ink">{HR_KEYS_WARNING}</p>
+            <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-ink sm:col-span-2">{HR_KEYS_WARNING}</p>
           )}
-          {rows.map((row) => {
+          {rows.map((row, idx) => {
             const id = `hrms-switch-${row.key}`;
             return (
-              <div key={row.key} className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 sm:p-4">
+              <div key={row.key} className={`flex min-w-0 items-start gap-3 rounded-xl border bg-card p-3 shadow-xs transition-colors hover:border-primary/35 sm:p-4 ${idx === 0 ? "border-primary/40 sm:col-span-2" : "border-border"} ${row.checked ? "" : "opacity-90"}`}>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Label htmlFor={id}>{row.label}</Label>
@@ -315,12 +372,14 @@ export function HrmsSettingsCard({ readOnly }: Readonly<{ readOnly: boolean }>) 
 
       {problem && <p role="alert" className="rounded-md border border-destructive/30 px-3 py-2 text-sm text-destructive">{problem}</p>}
       {!locked && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/95 py-2 pl-3 pr-16 lg:bottom-0 lg:pr-3 shadow-md backdrop-blur" data-testid="hrms-save-bar">
           <Button className="min-h-11 sm:min-h-9" onClick={submit} disabled={!dirty || save.isPending}>
             <Save className="mr-2 h-4 w-4" aria-hidden="true" />
             {save.isPending ? "Saving..." : "Save changes"}
           </Button>
-          {dirty && <span className="text-xs text-muted-foreground">You have unsaved changes.</span>}
+          <span role="status" className="text-xs text-muted-foreground">
+            {dirty ? `You have unsaved changes (${changes} ${plural}).` : "All changes saved."}
+          </span>
         </div>
       )}
     </div>
