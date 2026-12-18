@@ -4,10 +4,10 @@
  * server's `can`; the browser decides nothing about who may do what (plan 7 D18).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Check, Download, Lock, LockOpen, Send } from "lucide-react";
+import { CalendarDays, Download, Lock, LockOpen, Send } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { permissions, type HrPayrollMonthView } from "@timesheet/shared";
+import type { HrPayrollMonthView } from "@timesheet/shared";
 import { useAuthStore } from "../../store/auth";
 import { HR_PAYROLL_OFF_BANNER, HR_PAYROLL_YOUR_FIGURES_CHANGED, approversNote, personDayLine, personStatusLabel, HR_PAYROLL_PREVIEW_ADMIN_ONLY, canLoadPayrollPreview, checklistLine, lockedLine, monthStateText, monthStateTone, monthTitle, payrollServerMessage, requesterWaitingLine, waitingLine } from "../../lib/hr-payroll";
 import { hrExpiryDay } from "../../lib/hr-documents";
@@ -17,7 +17,7 @@ import { hrPayrollApi, hrPayrollChangesKey, hrPayrollMonthKey, hrPayrollPreviewK
 import { PayrollPendingPanel } from "../attendance/PayrollPendingPanel";
 import { PayrollPreviewTable } from "../attendance/PayrollPreviewTable";
 import { SectionCard } from "../attendance/attendance-ui";
-import { HrPageHeader, revealProps } from "./ui";
+import { HrPageHeader, HrStepper, revealProps } from "./ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -31,7 +31,6 @@ import { HrPayrollReopenDialog } from "./HrPayrollReopenDialog";
 
 type Dialogs = "send" | "approve" | "sendBack" | "cancel" | "reopen" | "export" | null;
 
-const NO_PERMISSIONS: string[] = [];
 
 /** Payroll figures are shown as they are: no count-up, so a half-animated number is never read as a total. */
 function TileValue({ value }: Readonly<{ value: number | null }>) {
@@ -62,40 +61,39 @@ function Tiles({ v }: Readonly<{ v: HrPayrollMonthView }>) {
   );
 }
 
-const LOCK_STEPS = ["Check figures", "Send for approval", "Second person approves and locks"];
-/** Steps already finished, read from the month's state. Display only: what anyone may do still comes from `can`. */
-const LOCK_STEPS_DONE: Record<HrPayrollMonthView["state"], number> = { OPEN: 0, LOCK_REQUESTED: 2, LOCKED: 3, REOPEN_REQUESTED: 3 };
+const MONTH_STEPS = [
+  { id: "prepare", label: "Prepare" },
+  { id: "exceptions", label: "Review exceptions" },
+  { id: "request", label: "Request lock" },
+  { id: "approval", label: "Approval" },
+  { id: "export", label: "Export" }
+];
 
-function stepMarkerClass(i: number, done: number): string {
-  if (i < done) return "bg-primary text-primary-foreground";
-  if (i === done) return "border-2 border-primary text-primary";
-  return "border-2 border-border text-muted-foreground";
+/** Index of the active step, read from the month's state. Display only: what anyone may do still comes from `can`. */
+function currentMonthStep(v: HrPayrollMonthView): number {
+  if (v.state === "OPEN") return v.totals.pendingItems > 0 ? 1 : 2;
+  if (v.state === "LOCK_REQUESTED") return 3;
+  return 4;
 }
 
-function LockSteps({ state }: Readonly<{ state: HrPayrollMonthView["state"] }>) {
-  const done = LOCK_STEPS_DONE[state];
+function MonthSteps({ v }: Readonly<{ v: HrPayrollMonthView }>) {
   return (
-    <ol aria-label="Progress towards locking the month" className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-xs lg:flex-row lg:items-center">
-      {LOCK_STEPS.map((label, i) => (
-        <li key={label} aria-current={i === done ? "step" : undefined} className={`flex min-w-0 items-center gap-3 ${i < LOCK_STEPS.length - 1 ? "lg:flex-1" : ""}`}>
-          <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-xs font-semibold ${stepMarkerClass(i, done)}`}>
-            {i < done ? <Check className="h-3.5 w-3.5" /> : i + 1}
-          </span>
-          <span className={`min-w-0 text-sm ${i <= done ? "font-semibold" : "text-muted-foreground"}`}>
-            {label}
-            {i < done && <span className="sr-only"> (done)</span>}
-          </span>
-          {i < LOCK_STEPS.length - 1 && (
-            <span aria-hidden="true" className="hidden h-1.5 min-w-4 flex-1 overflow-hidden rounded-full bg-muted lg:block">
-              <span className={`block h-full origin-left rounded-full bg-primary motion-safe:transition-transform motion-safe:duration-500 ${i < done ? "scale-x-100" : "scale-x-0"}`} />
-            </span>
-          )}
-        </li>
-      ))}
-    </ol>
+    <div className="min-w-0 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4">
+      <HrStepper steps={MONTH_STEPS} current={currentMonthStep(v)} label="Progress towards locking and exporting the month" />
+    </div>
   );
 }
 
+type PreviewData = Awaited<ReturnType<typeof hrPayrollApi.preview>>;
+
+/** Exceptions come first: what blocks the lock is the first thing a reviewer needs. Same panel, same data as before. */
+function Exceptions({ pending, locked }: Readonly<{ pending: PreviewData["pending"]; locked: boolean }>) {
+  return (
+    <section aria-label="Exceptions to review first" className="grid min-w-0 gap-2">
+      <PayrollPendingPanel pending={pending} locked={locked} />
+    </section>
+  );
+}
 function StateLines({ v, onResend, resending }: Readonly<{ v: HrPayrollMonthView; onResend: () => void; resending: boolean }>) {
   const req = v.lockRequest;
   const waiting = v.state === "LOCK_REQUESTED" || v.state === "REOPEN_REQUESTED";
@@ -207,7 +205,6 @@ function Checklist({ v }: Readonly<{ v: HrPayrollMonthView }>) {
 
 export function HrPayrollMonthPage({ month }: Readonly<{ month: string }>) {
   const status = useHrmsStatus();
-  const held = useAuthStore((s) => s.user?.permissions) ?? NO_PERMISSIONS;
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<Dialogs>(null);
   const role = useAuthStore((s) => s.user?.role);
@@ -270,20 +267,14 @@ export function HrPayrollMonthPage({ month }: Readonly<{ month: string }>) {
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title={monthTitle(month)} icon={CalendarDays} crumbLabel="Payroll month" actions={actions || undefined} />
-      {held.includes(permissions.HR_PAYROLL) && (
-        <div>
-          <Button asChild variant="outline" className="min-h-[44px]">
-            <Link to="/app/people/payroll">Back to Payroll</Link>
-          </Button>
-        </div>
-      )}
       {status && !on && <p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">{HR_PAYROLL_OFF_BANNER}</p>}
       {q.isLoading && <Skeleton className="h-40 w-full" aria-busy="true" aria-label="Loading the payroll month" />}
       {q.isError && <PayrollLoadError error={q.error} onRetry={() => runInBackground(q.refetch())} />}
       {v && (
         <>
           <StateLines v={v} onResend={() => resend.mutate()} resending={resend.isPending} />
-          <LockSteps state={v.state} />
+          <MonthSteps v={v} />
+          {preview.data && preview.data.pending.total > 0 && <Exceptions pending={preview.data.pending} locked={v.state === "LOCKED"} />}
           <Tiles v={v} />
           {v.viewerRow && <ViewerRow row={v.viewerRow} />}
           <div className={can?.export ? "grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]" : "grid min-w-0 gap-4"}>
@@ -295,7 +286,6 @@ export function HrPayrollMonthPage({ month }: Readonly<{ month: string }>) {
                 {status && !previewOk && <p className="text-sm text-muted-foreground">{HR_PAYROLL_PREVIEW_ADMIN_ONLY}</p>}
                 {preview.isLoading && <Skeleton className="h-32 w-full" aria-busy="true" aria-label="Loading the preview" />}
                 {preview.isError && <PayrollLoadError error={preview.error} onRetry={() => runInBackground(preview.refetch())} />}
-                {preview.data && preview.data.pending.total > 0 && <PayrollPendingPanel pending={preview.data.pending} locked={v.state === "LOCKED"} />}
                 {preview.data && <PayrollPreviewTable report={preview.data} />}
               </div>
             </SectionCard>

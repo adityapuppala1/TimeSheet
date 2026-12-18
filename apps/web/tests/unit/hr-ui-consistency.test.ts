@@ -24,7 +24,10 @@ function files(): string[] {
 /** `new Date()` allow-list: file name -> why. Each is a display label, never a decision. */
 const CLOCK_ALLOWED: Record<string, string> = {
   "HrApprovalCard.tsx": "the 'Expires in n days' label; the server decides the expiry",
-  "HrExitDetail.tsx": "the fill of the decorative notice-period bar (aria-hidden); nothing is decided from it"
+  "HrPolicyLibrary.tsx": "the 'Waiting n days' label on a policy card; the server decides who is pending",
+  "HrPolicyPeople.tsx": "the 'Waiting n days' label on a pending row; the server decides who is pending",
+  "HrExitDetail.tsx": "the fill of the decorative notice-period bar (aria-hidden); nothing is decided from it",
+  "PeoplePerson.tsx": "the tenure wording (3 years 2 months) in the identity strip; nothing is decided from it"
 };
 
 const RULES: Array<[string, RegExp]> = [

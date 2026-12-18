@@ -477,6 +477,7 @@ function matchScalar(value: unknown, cond: unknown): boolean {
       // LIKE under the case-insensitive collation (Prisma escapes the wildcards); `mode` is ignored.
       if (op === "contains" && !(typeof value === "string" && value.toLowerCase().includes(String(arg).toLowerCase()))) return false;
       if (op === "startsWith" && !(typeof value === "string" && value.toLowerCase().startsWith(String(arg).toLowerCase()))) return false;
+      if (op === "endsWith" && !(typeof value === "string" && value.toLowerCase().endsWith(String(arg).toLowerCase()))) return false;
       if (RANGE[op] && !RANGE[op](v, a)) return false;
     }
     return true;

@@ -185,6 +185,15 @@ const MESSAGES: Record<string, string> = {
 
 /** The server's own fixed message for every payroll code (plan 7 Tasks 1-5), else a 4xx's own message (fixed texts, never
  *  echoed input), else a fixed fallback. A 5xx never shows server text. */
+/** The 403 the payroll routes answer while Attendance & Leave is off: not a fault, so it gets an explanation, not "Try again". */
+export function isAttendanceOffError(error: unknown): boolean {
+  const r = (error as { response?: { status?: number; data?: { message?: unknown } } } | null)?.response;
+  return r?.status === 403 && typeof r.data?.message === "string" && /attendance[^.]*\bis off\b/i.test(r.data.message);
+}
+export const HR_PAYROLL_ATTENDANCE_OFF_TITLE = "Turn on Attendance to run payroll";
+export const HR_PAYROLL_ATTENDANCE_OFF_BODY = "Payroll figures come from attendance and leave records, and Attendance & Leave is switched off for this workspace. Nothing is wrong with your data.";
+export const HR_PAYROLL_ATTENDANCE_OFF_ADMIN_ONLY = "Ask a super admin to switch on Attendance & Leave in Workspace settings.";
+
 export function payrollServerMessage(error: unknown): string {
   if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
   const r = (error as { response?: { status?: number; data?: { code?: unknown; message?: unknown } } } | null)?.response;

@@ -23,6 +23,30 @@ export function policyPersonLabel(row: Pick<HrPolicyPersonRow, "status" | "ackno
   return row.acknowledgedVersion === null ? "Has not accepted yet" : `Accepted version ${row.acknowledgedVersion} earlier`;
 }
 
+/** Whole days since a version was published (never negative); null when the date is missing or unreadable. Pure: the caller supplies `now`. */
+export function policyDaysWaiting(publishedAt: string | null | undefined, now: Date): number | null {
+  if (!publishedAt) return null;
+  const at = new Date(publishedAt).getTime();
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.floor((now.getTime() - at) / 86_400_000));
+}
+
+/** "Waiting since today" | "Waiting 1 day" | "Waiting 12 days"; null when unknown. */
+export function policyWaitingText(days: number | null): string | null {
+  if (days === null) return null;
+  if (days === 0) return "Waiting since today";
+  return `Waiting ${days} ${days === 1 ? "day" : "days"}`;
+}
+
+/** Urgency colour for a wait: warning from a week, danger from a fortnight. */
+export function policyWaitingTone(days: number | null): "neutral" | "warning" | "danger" {
+  if (days === null || days < 7) return "neutral";
+  return days < 14 ? "warning" : "danger";
+}
+
+/** Text colour classes per waiting tone. */
+export const POLICY_WAITING_CLASS = { neutral: "text-muted-foreground", warning: "font-medium text-warning", danger: "font-medium text-destructive" } as const;
+
 export function policyBannerText(pendingCount: number): string | null {
   if (Number.isNaN(pendingCount) || pendingCount <= 0) return null;
   return pendingCount === 1 ? "You have 1 HR policy to read and accept." : `You have ${pendingCount} HR policies to read and accept.`;

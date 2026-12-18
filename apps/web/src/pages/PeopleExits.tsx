@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { LogOut, Plus } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { permissions, type HrExitListView } from "@timesheet/shared";
 import { HrExitDetail } from "../components/people/HrExitDetail";
 import { HrExitList } from "../components/people/HrExitList";
@@ -81,11 +81,6 @@ export function PeopleExitPage() {
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title={q.data ? `${q.data.subject.name}'s exit` : "Exit"} icon={LogOut} crumbLabel="Exit" />
-      <div>
-        <Button asChild variant="outline" className="min-h-[44px]">
-          <Link to="/app/people/exits">Back to Exits</Link>
-        </Button>
-      </div>
       {q.isLoading && <Skeleton className="h-40 w-full" aria-busy="true" aria-label="Loading the exit" />}
       {q.isError && (
         <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">

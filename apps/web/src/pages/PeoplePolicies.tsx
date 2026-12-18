@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ScrollText } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { permissions, type HrPolicyVersionView } from "@timesheet/shared";
 import { HrPolicyLibrary } from "../components/people/HrPolicyLibrary";
 import { HrPolicyPeople } from "../components/people/HrPolicyPeople";
@@ -54,11 +54,6 @@ export function PeoplePolicyPage() {
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title={p?.title ?? "Policy"} icon={ScrollText} description={p?.description ?? undefined} />
-      <div>
-        <Button asChild variant="outline" className="min-h-[44px]">
-          <Link to="/app/people/policies">Back to the policy library</Link>
-        </Button>
-      </div>
       {q.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading the policy">
           <Skeleton className="h-16 w-full" />
@@ -104,7 +99,7 @@ export function PeoplePolicyPage() {
           {p.currentVersion && canView && (
             <section aria-label="Who has accepted" className="grid min-w-0 gap-2">
               <h2 className="text-sm font-semibold">{`${p.counts.acknowledged} of ${p.counts.inScope} accepted`}</h2>
-              <HrPolicyPeople policyId={policyId} />
+              <HrPolicyPeople policyId={policyId} since={p?.currentVersion?.publishedAt ?? null} />
             </section>
           )}
         </>

@@ -10,6 +10,7 @@ import {
   hasHiddenFormatting,
   type HrChecklistDocumentState,
   type HrChecklistKind,
+  type HrChecklistOwnerRole,
   type HrChecklistProgress,
   type HrChecklistRunStatus,
   type HrChecklistTaskStatus,
@@ -74,6 +75,16 @@ export function progressLabel(p: HrChecklistProgress): string {
 
 export const kindLabel = (kind: HrChecklistKind): string => `${HR_CHECKLIST_KIND_LABELS[kind]} checklist`;
 
+const RUN_TITLES: Record<HrChecklistKind, string> = { ONBOARDING: "Joining checklist", OFFBOARDING: "Exit checklist", PAYROLL: "Payroll checklist" };
+/** The heading of a run, by its kind (an exit run is never "Joining"). */
+export const runTitle = (kind: HrChecklistKind): string => RUN_TITLES[kind];
+
+/** The label for a run's anchor date: an exit run is anchored on the last working day. */
+export const runDateLabel = (kind: HrChecklistKind, subject: { preJoiner: boolean }): string => {
+  if (kind === "OFFBOARDING") return "Last working day";
+  return subject.preJoiner ? "Planned join date" : "Join date";
+};
+
 /** A note of 3 to 500 characters with no hidden formatting. */
 export const noteValid = (note: string): boolean => {
   const n = note.trim().length;
@@ -124,3 +135,17 @@ export const isTaskChangedError = (error: unknown): boolean =>
 
 const RUN_STATUS: Record<HrChecklistRunStatus, string> = { OPEN: "In progress", DONE: "Done", CANCELLED: "Cancelled" };
 export const runStatusLabel = (status: HrChecklistRunStatus): string => RUN_STATUS[status];
+
+/** A task's offset as plain words: "3 days before", "On the day", "1 day after". Pure. */
+export function offsetLabel(days: number): string {
+  if (days === 0) return "On the day";
+  const n = Math.abs(days);
+  return `${n} ${n === 1 ? "day" : "days"} ${days < 0 ? "before" : "after"}`;
+}
+
+/** Owner roles used by a template's tasks with how many tasks each owns, most first (ties by role name). Pure. */
+export function ownerMix(tasks: readonly { ownerRole: HrChecklistOwnerRole }[]): Array<{ role: HrChecklistOwnerRole; count: number }> {
+  const counts = new Map<HrChecklistOwnerRole, number>();
+  for (const t of tasks) counts.set(t.ownerRole, (counts.get(t.ownerRole) ?? 0) + 1);
+  return [...counts.entries()].map(([role, count]) => ({ role, count })).sort((a, b) => b.count - a.count || a.role.localeCompare(b.role));
+}

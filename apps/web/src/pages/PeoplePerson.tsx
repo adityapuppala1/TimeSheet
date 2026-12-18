@@ -1,10 +1,11 @@
 /** One person's HR record (/app/people/:userId), for HR. Reads stay open when People (HR) is off (no RequireHrms). */
 import { useQuery } from "@tanstack/react-query";
-import { UserRound } from "lucide-react";
+import { Briefcase, Building2, CalendarClock, UserRound } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router";
 import { HrExportRecordMenu } from "../components/people/HrExportRecordMenu";
 import { HrPersonExitLink } from "../components/people/HrExitList";
 import { HrPersonChecklists } from "../components/people/HrPersonChecklists";
+import { HrProfileCompleteness } from "../components/people/HrProfileCompleteness";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
 import { PersonAvatar } from "../components/attendance/attendance-ui";
@@ -12,11 +13,33 @@ import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { HR_MODULE_OFF_BANNER, isSelf } from "../lib/hr-profile";
+import { HR_MODULE_OFF_BANNER, isSelf, tenureLabel } from "../lib/hr-profile";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
 import { hrProfileApi, hrProfileKey } from "../services/hr-api";
 import { useAuthStore } from "../store/auth";
+
+/** Who this is at a glance: role, department and tenure, from the profile the page already loaded. Renders nothing when all three are empty. */
+function IdentityStrip({ designation, department, joinDate }: Readonly<{ designation: string | null; department: string | null; joinDate: string | null }>) {
+  const tenure = tenureLabel(joinDate, new Date());
+  const items = [
+    { Icon: Briefcase, label: "Role", value: designation },
+    { Icon: Building2, label: "Department", value: department },
+    { Icon: CalendarClock, label: "With the company", value: tenure }
+  ].filter((i) => i.value);
+  if (items.length === 0) return null;
+  return (
+    <dl aria-label="Identity" className="flex min-w-0 flex-wrap gap-2">
+      {items.map(({ Icon, label, value }) => (
+        <div key={label} className="flex min-w-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm shadow-xs">
+          <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <dt className="sr-only">{label}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export const HR_PERSON_NOT_FOUND_TEXT = "This person isn't in the HR directory.";
 
@@ -57,11 +80,6 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
           ) : undefined
         }
       />
-      <div>
-        <Link to="/app/people" className="focus-ring inline-flex min-h-[44px] items-center rounded text-sm font-medium text-primary hover:underline">
-          Back to People directory
-        </Link>
-      </div>
       {profile.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading HR profile">
           <Skeleton className="h-16 w-full" />
@@ -69,9 +87,12 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
         </div>
       )}
       {missing && (
-        <p role="alert" className="rounded-lg border border-border p-4 text-sm">
-          {HR_PERSON_NOT_FOUND_TEXT}
-        </p>
+        <div role="alert" className="grid min-w-0 gap-2 rounded-lg border border-border p-4 text-sm">
+          <p>{HR_PERSON_NOT_FOUND_TEXT}</p>
+          <Link to="/app/people" className="focus-ring inline-flex min-h-[44px] w-fit items-center rounded font-medium text-primary hover:underline">
+            Back to People directory
+          </Link>
+        </div>
       )}
       {profile.isError && !missing && (
         <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">
@@ -90,11 +111,13 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
+          <IdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} />
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0">
               <HrProfileTabs userId={userId} view={view} mode="hr" />
             </div>
             <div className="grid min-w-0 gap-4">
+              <HrProfileCompleteness view={view} who={`${view.name}'s`} />
               <HrSubjectChanges userId={userId} />
               <HrPersonChecklists userId={userId} name={view.name} />
             </div>

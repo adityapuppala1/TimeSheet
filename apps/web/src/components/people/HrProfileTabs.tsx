@@ -19,7 +19,7 @@ import {
   type HrProfileUpdate,
   type HrProfileView
 } from "@timesheet/shared";
-import { EMPTY_ADDRESS, HR_PROFILE_TABS, addressOrNull, profileUpdateDiff } from "../../lib/hr-profile";
+import { EMPTY_ADDRESS, HR_PROFILE_TABS, addressOrNull, pendingByTab, profileUpdateDiff } from "../../lib/hr-profile";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrProfileApi } from "../../services/hr-api";
@@ -243,6 +243,7 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
       </div>
     );
 
+  const pendingTabs = pendingByTab(view);
   return (
     <>
       <Tabs
@@ -257,6 +258,14 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
           {visibleTabs.map((t) => (
             <TabsTrigger key={t.id} value={t.id} className="min-h-[44px]">
               {t.label}
+              {pendingTabs[t.id] ? (
+                <>
+                  <span aria-hidden="true" className="ml-1.5 inline-grid h-5 min-w-5 place-items-center rounded-full bg-warning/20 px-1 text-xs font-semibold text-foreground">
+                    {pendingTabs[t.id]}
+                  </span>
+                  <span className="sr-only">{` (${pendingTabs[t.id]} waiting for approval)`}</span>
+                </>
+              ) : null}
             </TabsTrigger>
           ))}
         </HrTabsList>

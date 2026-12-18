@@ -1710,3 +1710,58 @@ html.theme-switching *::after {
     transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
+
+/* HrBorderBeam: a conic arc masked to a 2px ring. Static (hidden) unless motion is allowed. */
+@property --hr-beam-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.hr-beam {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hr-beam {
+    display: block;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 2px;
+    pointer-events: none;
+    background: conic-gradient(from var(--hr-beam-angle), transparent 0 80%, hsl(var(--primary) / 0.9) 92%, transparent 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    animation: hr-beam-spin var(--hr-beam-duration, 6s) linear infinite;
+  }
+  @keyframes hr-beam-spin {
+    to {
+      --hr-beam-angle: 360deg;
+    }
+  }
+  /* HrSheet: slide in from the edge it lives on (bottom at 360px, right from sm). */
+  .hr-sheet[data-state="open"] {
+    animation: hr-sheet-up 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .hr-sheet[data-state="closed"] {
+    animation: hr-sheet-up 160ms ease-in reverse forwards;
+  }
+  @media (min-width: 640px) {
+    .hr-sheet[data-state="open"] {
+      animation-name: hr-sheet-in;
+    }
+    .hr-sheet[data-state="closed"] {
+      animation-name: hr-sheet-in;
+    }
+  }
+  @keyframes hr-sheet-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes hr-sheet-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+}

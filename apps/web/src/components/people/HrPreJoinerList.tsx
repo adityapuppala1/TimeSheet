@@ -1,21 +1,22 @@
 /** People > Onboarding lists: one tab's joiners as ProfileCards, paged by cursor. Rows never carry a personal email or phone (D2). */
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { CalendarDays, Check, ListChecks, UserPlus } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, FileCheck2, LayoutGrid, ListChecks, Rows3, UserPlus, UserX } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { ProfileCard, ProfileCardBadge, type ProfileCardAccent } from "../ProfileCard";
 import type { HrPreJoinerListStatus, HrPreJoinerSummary } from "@timesheet/shared";
 import { checklistServerMessage, dueLabel, progressLabel, taskStatusLabel } from "../../lib/hr-checklists";
 import { cn } from "../../lib/utils";
-import { documentsToCheckLabel, joinLabel, preJoinerServerMessage, preJoinerStatusLabel } from "../../lib/hr-pre-joiners";
+import { documentsToCheckLabel, joinLabel, joinerKpis, nextBlocker, preJoinerServerMessage, preJoinerStatusLabel } from "../../lib/hr-pre-joiners";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistRunKey, hrChecklistsApi, hrPreJoinersApi, hrPreJoinersKey } from "../../services/hr-api";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { HrProgressBar, HrProgressRing } from "./HrProgressRing";
-import { HrEmptyState, revealProps } from "./ui";
+import { HrEmptyState, HrSheet, HrStatTile, revealProps } from "./ui";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 
 const CARD_GRID = "grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4";
 const TONE_ACCENT: Record<string, ProfileCardAccent> = { danger: "birthday", warning: "milestone" };
@@ -82,7 +83,7 @@ function JoinerChecklistPanel({ p, checklist }: Readonly<{ p: HrPreJoinerSummary
   const q = useQuery({ queryKey: hrChecklistRunKey(checklist.runId), queryFn: () => hrChecklistsApi.run(checklist.runId), retry: false });
   const { done, total } = q.data?.progress ?? checklist.progress;
   return (
-    <section aria-label="Joining checklist" className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-4 shadow-xs">
+    <section aria-label="Joining checklist" className="grid min-w-0 gap-4">
       <div className="flex min-w-0 items-center gap-3">
         <PersonAvatar name={p.name} className="h-14 w-14 ring-2 ring-primary/25" />
         <div className="min-w-0">
@@ -132,6 +133,87 @@ function JoinerChecklistPanel({ p, checklist }: Readonly<{ p: HrPreJoinerSummary
   );
 }
 
+function JoinerTable({ rows, selectedId, onSelect }: Readonly<{ rows: HrPreJoinerSummary[]; selectedId: string | null; onSelect: (id: string) => void }>) {
+  return (
+    <div className="min-w-0 overflow-x-auto rounded-xl border border-border bg-card shadow-xs">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Person</TableHead>
+            <TableHead className="hidden md:table-cell">Joins</TableHead>
+            <TableHead className="hidden sm:table-cell">Readiness</TableHead>
+            <TableHead>Next blocker</TableHead>
+            <TableHead className="text-right">Checklist</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((p) => {
+            const join = joinLabel(p);
+            const blocker = nextBlocker(p);
+            const picked = p.id === selectedId;
+            return (
+              <TableRow key={p.id} data-state={picked ? "selected" : undefined}>
+                <TableCell className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <PersonAvatar name={p.name} className="h-9 w-9 shrink-0" />
+                    <div className="min-w-0">
+                      <Link to={`/app/people/onboarding/${encodeURIComponent(p.id)}`} className="focus-ring break-words rounded text-sm font-medium hover:underline">
+                        {p.name}
+                      </Link>
+                      <p className="break-words text-xs text-muted-foreground">{[p.designation, p.department].filter(Boolean).join(" · ") || preJoinerStatusLabel(p.status)}</p>
+                      {p.manager && <p className="break-words text-xs text-muted-foreground">{`Manager ${p.manager.name}`}</p>}
+                      <p className="break-words text-xs text-muted-foreground md:hidden">{join.text}</p>
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="hidden md:table-cell">
+                  <span className={cn("text-sm", join.tone === "danger" && "font-medium text-destructive")}>{join.text}</span>
+                </TableCell>
+                <TableCell className="hidden sm:table-cell">
+                  {p.checklist ? (
+                    <div className="grid min-w-[7rem] gap-1">
+                      <span className="text-xs text-muted-foreground">{progressLabel(p.checklist.progress)}</span>
+                      <HrProgressBar fraction={p.checklist.progress.done / p.checklist.progress.total} />
+                    </div>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">No checklist</span>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {blocker && <Badge variant={TONE_BADGE[blocker.tone]}>{blocker.text}</Badge>}
+                  {!blocker && <span className="text-xs text-muted-foreground">{preJoinerStatusLabel(p.status)}</span>}
+                </TableCell>
+                <TableCell className="text-right">
+                  {p.checklist ? (
+                    <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" aria-label={`Show ${p.name}'s checklist`} onClick={() => onSelect(p.id)}>
+                      <ListChecks className="h-4 w-4" aria-hidden="true" />
+                      <span className="ml-1.5 hidden sm:inline">Open</span>
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">None yet</span>
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+function JoinerKpiStrip({ rows }: Readonly<{ rows: HrPreJoinerSummary[] }>) {
+  const k = joinerKpis(rows);
+  return (
+    <div className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4" role="group" aria-label="Onboarding at a glance">
+      <HrStatTile label="Joining this week" value={k.joiningThisWeek} icon={<CalendarDays className="h-4 w-4" aria-hidden="true" />} />
+      <HrStatTile label="Overdue tasks" value={k.overdueTasks} icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />} tone={k.overdueTasks > 0 ? "destructive" : "default"} />
+      <HrStatTile label="No checklist" value={k.noChecklist} icon={<UserX className="h-4 w-4" aria-hidden="true" />} tone={k.noChecklist > 0 ? "warning" : "default"} />
+      <HrStatTile label="Documents to check" value={k.documentsToCheck} icon={<FileCheck2 className="h-4 w-4" aria-hidden="true" />} tone={k.documentsToCheck > 0 ? "warning" : "default"} />
+    </div>
+  );
+}
+
 export function HrPreJoinerList({ status }: Readonly<{ status: HrPreJoinerListStatus }>) {
   const q = useInfiniteQuery({
     queryKey: hrPreJoinersKey(status),
@@ -142,8 +224,8 @@ export function HrPreJoinerList({ status }: Readonly<{ status: HrPreJoinerListSt
   });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const withChecklist = rows.filter((p) => p.checklist);
-  const selected = withChecklist.find((p) => p.id === selectedId) ?? withChecklist[0] ?? null;
+  const [layout, setLayout] = useState<"table" | "cards">("table");
+  const selected = rows.find((p) => p.id === selectedId && p.checklist) ?? null;
   return (
     <div className="grid min-w-0 gap-3 pt-3">
       {q.isLoading && (
@@ -164,16 +246,32 @@ export function HrPreJoinerList({ status }: Readonly<{ status: HrPreJoinerListSt
         </div>
       )}
       {q.data && rows.length === 0 && <HrEmptyState compact icon={UserPlus} title={EMPTY_TEXT[status]} />}
+      {rows.length > 0 && status === "upcoming" && <JoinerKpiStrip rows={rows} />}
       {rows.length > 0 && (
-        <div className={cn("grid min-w-0 items-start gap-4", selected && "lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]")}>
-          <ul className={CARD_GRID}>
-            {rows.map((p, i) => (
-              <JoinerCard key={p.id} p={p} index={i} selected={p.id === selected?.id} onSelect={() => setSelectedId(p.id)} />
-            ))}
-          </ul>
-          {selected?.checklist && <JoinerChecklistPanel key={selected.id} p={selected} checklist={selected.checklist} />}
+        <div className="flex min-w-0 justify-end" role="group" aria-label="List layout">
+          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+            <Button type="button" variant={layout === "table" ? "secondary" : "ghost"} size="sm" className="min-h-[44px]" aria-pressed={layout === "table"} onClick={() => setLayout("table")}>
+              <Rows3 className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              Table
+            </Button>
+            <Button type="button" variant={layout === "cards" ? "secondary" : "ghost"} size="sm" className="min-h-[44px]" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")}>
+              <LayoutGrid className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              Cards
+            </Button>
+          </div>
         </div>
       )}
+      {rows.length > 0 && layout === "table" && <JoinerTable rows={rows} selectedId={selected?.id ?? null} onSelect={setSelectedId} />}
+      {rows.length > 0 && layout === "cards" && (
+        <ul className={CARD_GRID}>
+          {rows.map((p, i) => (
+            <JoinerCard key={p.id} p={p} index={i} selected={p.id === selected?.id} onSelect={() => setSelectedId(p.id)} />
+          ))}
+        </ul>
+      )}
+      <HrSheet open={selected !== null} onOpenChange={(o) => !o && setSelectedId(null)} title={selected ? `${selected.name}'s checklist` : "Checklist"} description="Read-only. Open the checklist to complete tasks.">
+        {selected?.checklist && <JoinerChecklistPanel key={selected.id} p={selected} checklist={selected.checklist} />}
+      </HrSheet>
       {q.hasNextPage && (
         <div>
           <Button variant="outline" className="min-h-[44px] w-full sm:w-auto" disabled={q.isFetchingNextPage} onClick={() => runInBackground(q.fetchNextPage())}>

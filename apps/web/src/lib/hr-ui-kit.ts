@@ -28,3 +28,11 @@ export function tabIndicatorVars(tab: TabBox | null): Record<string, string> | n
     "--hr-tab-h": `${tab.offsetHeight}px`
   };
 }
+
+export type StepState = "done" | "current" | "upcoming";
+
+/** The state of step `index` when `current` is the active step. A `current` past the end marks all done; below 0, none. Pure. */
+export function stepState(index: number, current: number): StepState {
+  if (index < current) return "done";
+  return index === current ? "current" : "upcoming";
+}

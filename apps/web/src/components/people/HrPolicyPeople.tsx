@@ -2,7 +2,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { policyErrorMessage, policyPersonLabel } from "../../lib/hr-policies";
+import { POLICY_WAITING_CLASS, policyDaysWaiting, policyErrorMessage, policyPersonLabel, policyWaitingText, policyWaitingTone } from "../../lib/hr-policies";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrPoliciesApi, hrPolicyPeopleKey } from "../../services/hr-api";
 import { Button } from "../ui/button";
@@ -14,7 +14,8 @@ import { HrEmptyState, HrTabsList, revealProps } from "./ui";
 
 type Which = "pending" | "acknowledged";
 
-export function HrPolicyPeople({ policyId }: Readonly<{ policyId: string }>) {
+/** `since` = when the current version was published: pending rows show how long they have waited. */
+export function HrPolicyPeople({ policyId, since }: Readonly<{ policyId: string; since?: string | null }>) {
   const [which, setWhich] = useState<Which>("pending");
   return (
     <Tabs value={which} onValueChange={(v) => setWhich(v === "acknowledged" ? "acknowledged" : "pending")}>
@@ -27,13 +28,16 @@ export function HrPolicyPeople({ policyId }: Readonly<{ policyId: string }>) {
         </TabsTrigger>
       </HrTabsList>
       <TabsContent value={which}>
-        <PeopleList key={which} policyId={policyId} status={which} />
+        <PeopleList key={which} policyId={policyId} status={which} since={since ?? null} />
       </TabsContent>
     </Tabs>
   );
 }
 
-function PeopleList({ policyId, status }: Readonly<{ policyId: string; status: Which }>) {
+function PeopleList({ policyId, status, since }: Readonly<{ policyId: string; status: Which; since: string | null }>) {
+  const days = status === "pending" ? policyDaysWaiting(since, new Date()) : null;
+  const waiting = policyWaitingText(days);
+  const tone = policyWaitingTone(days);
   const q = useInfiniteQuery({
     queryKey: hrPolicyPeopleKey(policyId, status),
     queryFn: ({ pageParam }) => hrPoliciesApi.people(policyId, status, pageParam),
@@ -71,6 +75,7 @@ function PeopleList({ policyId, status }: Readonly<{ policyId: string; status: W
               </Link>
               <p className="min-w-0 break-words text-xs text-muted-foreground">
                 {policyPersonLabel(r)}
+                {waiting && <span className={`ml-2 ${POLICY_WAITING_CLASS[tone]}`}>{`· ${waiting}`}</span>}
               </p>
             </li>
           ))}

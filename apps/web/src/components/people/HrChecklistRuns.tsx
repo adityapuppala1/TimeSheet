@@ -4,11 +4,11 @@ import { CalendarDays, CheckCheck, ListChecks, UserCheck } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrChecklistRunSummary, HrChecklistTaskView } from "@timesheet/shared";
-import { checklistKindOn, checklistServerMessage, dueLabel, ownerLabel, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
+import { checklistKindOn, checklistServerMessage, dueLabel, ownerLabel, progressLabel, runDateLabel, runStatusLabel } from "../../lib/hr-checklists";
 import { formatDate } from "../../lib/format";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { checklistRunMonth } from "../../lib/hr-payroll";
-import { anchorLabel, subjectPath } from "../../lib/hr-pre-joiners";
+import { subjectPath } from "../../lib/hr-pre-joiners";
 import { useChecklistTaskActions } from "../../lib/use-checklist-actions";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { runInBackground } from "../../lib/run-in-background";
@@ -72,7 +72,7 @@ function RunCard({ run }: Readonly<{ run: HrChecklistRunSummary }>) {
       </div>
       <p className="break-words text-xs text-muted-foreground">{run.templateName}</p>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {month === null && <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
+        {month === null && <span>{`${runDateLabel(run.kind, run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
         <span>{progressLabel(run.progress)}</span>
         {run.progress.overdue > 0 && <Badge variant="destructive">Overdue</Badge>}
         {finished && <Badge variant={run.status === "DONE" ? "success" : "muted"}>{runStatusLabel(run.status)}</Badge>}
@@ -119,7 +119,7 @@ function RunList({ rows, caption }: Readonly<{ rows: HrChecklistRunSummary[]; ca
                     </Link>
                   </TableCell>
                   <TableCell className="min-w-0 break-words text-muted-foreground">{r.templateName}</TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{month === null ? `${anchorLabel(r.subject)} ${hrExpiryDay(r.anchorDate)}` : "-"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{month === null ? `${runDateLabel(r.kind, r.subject)} ${hrExpiryDay(r.anchorDate)}` : "-"}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-muted-foreground">{progressLabel(r.progress)}</span>

@@ -6,10 +6,10 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { HrChecklistRunView as RunView, HrChecklistTaskView } from "@timesheet/shared";
-import { HR_CHECKLIST_NOTE_HELP, checklistKindOffBanner, checklistKindOn, checklistServerMessage, noteValid, progressLabel, runStatusLabel } from "../../lib/hr-checklists";
+import { HR_CHECKLIST_NOTE_HELP, checklistKindOffBanner, checklistKindOn, checklistServerMessage, noteValid, progressLabel, runDateLabel, runStatusLabel, runTitle } from "../../lib/hr-checklists";
 import { hrExpiryDay } from "../../lib/hr-documents";
 import { checklistRunMonth } from "../../lib/hr-payroll";
-import { anchorLabel, subjectDocumentsPath } from "../../lib/hr-pre-joiners";
+import { subjectDocumentsPath } from "../../lib/hr-pre-joiners";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { useChecklistTaskActions, type ChecklistNoteMode, type ChecklistRowAction } from "../../lib/use-checklist-actions";
 import { runInBackground } from "../../lib/run-in-background";
@@ -69,11 +69,11 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
         <div className="flex min-w-0 items-center gap-3">
           <HrChecklistSubject subject={run.subject} className="h-10 w-10" linkClassName="text-base font-semibold" />
         </div>
-        <p className="text-sm">{month === null ? "Joining checklist" : "Payroll checklist"}</p>
+        <p className="text-sm">{runTitle(run.kind)}</p>
         <p className="break-words text-xs text-muted-foreground">{`${run.templateName} · version ${run.templateVersion}`}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Badge variant={RUN_BADGE[run.status]}>{runStatusLabel(run.status)}</Badge>
-          {month === null && <span>{`${anchorLabel(run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
+          {month === null && <span>{`${runDateLabel(run.kind, run.subject)} ${hrExpiryDay(run.anchorDate)}`}</span>}
           <span>{progressLabel(run.progress)}</span>
         </div>
         <HrProgressBar fraction={run.progress.done / run.progress.total} />

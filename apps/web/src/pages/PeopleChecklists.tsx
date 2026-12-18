@@ -4,7 +4,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { ListChecks } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { HrChecklistFinished, HrChecklistInProgress, HrChecklistUnassigned } from "../components/people/HrChecklistRuns";
 import { HrChecklistRunView } from "../components/people/HrChecklistRunView";
 import { HrPageHeader, HrTabsList } from "../components/people/ui";
@@ -67,11 +67,6 @@ export function PeopleChecklistRunPage() {
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title="Joining checklist" icon={ListChecks} />
-      <div>
-        <Button asChild variant="outline" className="min-h-[44px]">
-          <Link to="/app/people/checklists">Back to checklists</Link>
-        </Button>
-      </div>
       {q.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading the checklist">
           <Skeleton className="h-24 w-full" />

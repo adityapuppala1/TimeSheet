@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HrDocumentQueueItem, HrDocumentTypeView } from "@timesheet/shared";
 import { HrDocumentQueue } from "../../src/components/people/HrDocumentQueue";
 import { HrDocumentTypeDialog } from "../../src/components/people/HrDocumentTypeDialog";
-import { HrDocumentTypes } from "../../src/components/people/HrDocumentTypes";
+import { HrDocumentTypes, groupTypesByCategory } from "../../src/components/people/HrDocumentTypes";
 import { documentErrorMessage, typeFlagLabels } from "../../src/lib/hr-documents";
 import { useAuthStore } from "../../src/store/auth";
 
@@ -61,6 +61,11 @@ const status = (enabled: boolean) => ({ entitled: { core: true, documents: true 
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
 const buttons = (re: RegExp) => [...document.querySelectorAll("button")].filter((b) => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
 const click = async (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+/** Opens a Radix row menu from its trigger by keyboard (jsdom has no PointerEvent), then returns its menu items. */
+const openMenu = async (trigger: Element) => {
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  return [...document.querySelectorAll('[role="menuitem"]')] as HTMLElement[];
+};
 
 describe("routes", () => {
   it("App.tsx serves people/documents and people/document-types behind HR_VIEW, neither behind RequireHrms, both before people/:userId", () => {
@@ -162,7 +167,7 @@ describe("Document types", () => {
     expect(document.body.textContent).toContain("Restricted");
     expect(document.body.textContent).not.toContain("Show archived");
     expect(button("New document type")).toBeUndefined();
-    expect(buttons(/^Edit /)).toHaveLength(0);
+    expect(buttons(/^Actions for /)).toHaveLength(0);
     act(() => root?.unmount());
     root = undefined;
     document.body.innerHTML = "";
@@ -171,7 +176,7 @@ describe("Document types", () => {
     await flush();
     expect(document.body.textContent).toContain("Show archived");
     expect(button("New document type")).toBeDefined();
-    expect(buttons(/^Edit /)).toHaveLength(1);
+    expect(buttons(/^Actions for /)).toHaveLength(1);
     await click(document.getElementById("hr-types-archived")!);
     await flush();
     expect(get).toHaveBeenCalledWith("/hr/documents/types", { params: { includeArchived: true } });
@@ -183,7 +188,7 @@ describe("Document types", () => {
     await flush();
     expect(document.body.textContent).toContain("HR documents is switched off");
     expect(button("New document type")).toBeUndefined();
-    expect(buttons(/^(Edit|Archive) /)).toHaveLength(0);
+    expect(buttons(/^Actions for /)).toHaveLength(0);
   });
   it("offers no Edit or Archive on a policy-acknowledgement type, only a note", async () => {
     useAuthStore.setState({ user: { id: "me1", permissions: ["hr:view", "hr:config"] } as never });
@@ -191,7 +196,7 @@ describe("Document types", () => {
     mount(createElement(HrDocumentTypes));
     await flush();
     expect(document.body.textContent).toContain("Code of conduct");
-    expect(buttons(/^(Edit|Archive|Restore) /)).toHaveLength(0);
+    expect(buttons(/^Actions for /)).toHaveLength(0);
     expect(document.body.textContent).toContain("Managed with the policy library");
   });
   it("Edit opens with the type's values and PATCHes the full input", async () => {
@@ -200,7 +205,9 @@ describe("Document types", () => {
     patch.mockResolvedValue({ data: {} });
     mount(createElement(HrDocumentTypes));
     await flush();
-    await click(buttons(/^Edit /)[0]);
+    const items = await openMenu(buttons(/^Actions for Passport/)[0]);
+    expect(items.map((i) => i.textContent)).toEqual(["Edit", "Archive"]);
+    await click(items[0]);
     await flush();
     expect((document.querySelector('input[id$="-name"]') as HTMLInputElement).value).toBe("Passport");
     await click(button("Save")!);
@@ -209,6 +216,14 @@ describe("Document types", () => {
       name: "Passport", category: "IDENTITY", description: "Travel ID", uploadNotice: null, employeeCanUpload: true, requiresVerification: true,
       hasExpiry: false, maskedCopyOnly: false, sensitive: false, retentionYearsAfterExit: 5
     });
+  });
+  it("groups the types under their category headings, in a fixed order, skipping empty groups", async () => {
+    route([dtype({ id: "o", name: "Misc", category: "OTHER" }), dtype({ id: "m", name: "Fitness", category: "MEDICAL" }), dtype({ id: "i", name: "Passport" }), dtype({ id: "i2", name: "Licence" })]);
+    mount(createElement(HrDocumentTypes));
+    await flush();
+    const groups = [...document.querySelectorAll("details")].map((d) => d.querySelector("summary")?.textContent);
+    expect(groups).toEqual(["Identity2", "Medical / health1", "Other1"]);
+    expect(groupTypesByCategory([]).length).toBe(0);
   });
   it("typeFlagLabels lists the flags in a fixed order", () => {
     expect(typeFlagLabels(dtype({ restricted: true, hasExpiry: true, maskedCopyOnly: true }))).toEqual(["Restricted", "Employee uploads", "Needs checking", "Expires", "Masked copy only"]);

@@ -43,6 +43,42 @@ export const documentsToCheckLabel = (n: number): string | null => {
   return n === 1 ? "1 document to check" : `${n} documents to check`;
 };
 
+export interface JoinerBlocker {
+  text: string;
+  tone: JoinTone;
+}
+
+/** The one thing most worth doing next for a joiner, from fields the list row already carries. Null once closed. Pure. */
+export function nextBlocker(p: Pick<HrPreJoinerSummary, "status" | "joinState" | "checklist" | "documentsToCheck">): JoinerBlocker | null {
+  if (p.status === "JOINED" || p.status === "WITHDRAWN") return null;
+  const c = p.checklist;
+  if (!c) return { text: "No checklist yet", tone: "warning" };
+  if (c.progress.overdue > 0) return { text: c.progress.overdue === 1 ? "1 task overdue" : `${c.progress.overdue} tasks overdue`, tone: "danger" };
+  const docs = documentsToCheckLabel(p.documentsToCheck);
+  if (docs) return { text: docs, tone: "warning" };
+  if (p.joinState === "past") return { text: "Join date has passed", tone: "danger" };
+  const left = c.progress.total - c.progress.done;
+  if (left > 0) return { text: left === 1 ? "1 task left" : `${left} tasks left`, tone: "neutral" };
+  return { text: "Checklist done", tone: "success" };
+}
+
+export interface JoinerKpis {
+  joiningThisWeek: number;
+  overdueTasks: number;
+  noChecklist: number;
+  documentsToCheck: number;
+}
+
+/** Counts over the rows on screen (an upcoming list). Pure. */
+export function joinerKpis(rows: ReadonlyArray<Pick<HrPreJoinerSummary, "joinState" | "daysToJoin" | "checklist" | "documentsToCheck">>): JoinerKpis {
+  return {
+    joiningThisWeek: rows.filter((r) => r.joinState !== "past" && r.daysToJoin <= 7).length,
+    overdueTasks: rows.reduce((n, r) => n + (r.checklist?.progress.overdue ?? 0), 0),
+    noChecklist: rows.filter((r) => r.checklist === null).length,
+    documentsToCheck: rows.reduce((n, r) => n + r.documentsToCheck, 0)
+  };
+}
+
 const FALLBACK_MESSAGES: Record<string, string> = {
   HR_PRE_JOINER_NOT_FOUND: "Joiner not found.",
   HR_PRE_JOINER_FORBIDDEN: "You can't change joiners.",

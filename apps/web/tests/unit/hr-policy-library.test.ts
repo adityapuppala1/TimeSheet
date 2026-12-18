@@ -66,6 +66,14 @@ const click = async (label: string) => {
   await act(async () => { button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   await flush();
 };
+/** Opens the first policy's row menu by keyboard (no PointerEvent here) and clicks one of its items. */
+const clickMenuItem = async (label: string) => {
+  const trigger = document.querySelector('button[aria-label^="Actions for "]')!;
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent?.trim() === label)!;
+  await act(async () => { item.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await flush();
+};
 function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   act(() => {
@@ -171,8 +179,8 @@ describe("hiding rules", () => {
     mount(library());
     await flush();
     expect(document.querySelectorAll("li")[1]?.textContent).toContain("Archived");
-    expect([...document.querySelectorAll("li")[1]!.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["Edit", "Restore"]);
-    await click("Archive");
+    expect([...document.querySelectorAll("li")[1]!.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["", "Restore"]);
+    await clickMenuItem("Archive");
     expect(document.body.textContent).toContain("People stop being asked to accept this policy. HR can restore it later.");
     expect(document.body.textContent).not.toContain("can't be undone");
     post.mockResolvedValue({ data: policy({ archived: true }) });
@@ -218,7 +226,7 @@ describe("config-only role and dialog errors", () => {
     await flush();
     expect(document.body.textContent).toContain("Code of conduct");
     expect(button("See who")).toBeUndefined();
-    expect(button("Edit")).toBeDefined();
+    expect(document.querySelector('button[aria-label^="Actions for "]')).not.toBeNull();
   });
 
   it("the policy page hides the people list without hr:view", async () => {
@@ -278,7 +286,7 @@ describe("the policy dialogs", () => {
     post.mockRejectedValue({ response: { status: 409, data: { code: "HR_STORAGE_FULL" } } });
     mount(library());
     await flush();
-    await click("Upload new version");
+    await clickMenuItem("Upload new version");
     const file = new File([new Uint8Array([37, 80, 68, 70])], "rules.pdf", { type: "application/pdf" });
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.accept).toBe(".pdf,.png,.jpg,.jpeg,.webp");
@@ -293,7 +301,7 @@ describe("the policy dialogs", () => {
     setup();
     mount(library());
     await flush();
-    await click("Upload new version");
+    await clickMenuItem("Upload new version");
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, "files", { value: [new File(["x"], "rules.exe")], configurable: true });
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });

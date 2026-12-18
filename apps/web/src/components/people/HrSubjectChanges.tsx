@@ -10,7 +10,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
-import { HrSpotlightCard } from "./ui";
+import { HrBorderBeam, HrSpotlightCard } from "./ui";
 
 const WHEN = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
@@ -68,10 +68,11 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
   );
 
   return (
-    <HrSpotlightCard role="region" aria-label="Your requests" className="grid min-w-0 gap-3 rounded-xl p-4 shadow-xs">
+    <HrSpotlightCard role="region" aria-label="Your requests" className="relative grid min-w-0 gap-3 rounded-xl p-4 shadow-xs">
       {waiting.length > 0 && (
         <div className="grid gap-2">
           <h2 className="text-sm font-semibold">Waiting for approval</h2>
+          <p className="text-xs text-muted-foreground">{waiting.length === 1 ? "1 change is waiting on HR." : `${waiting.length} changes are waiting on HR.`}</p>
           <ul className="grid gap-2">{waiting.map(row)}</ul>
         </div>
       )}
@@ -106,6 +107,7 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {waiting.length > 0 && <HrBorderBeam />}
     </HrSpotlightCard>
   );
 }
