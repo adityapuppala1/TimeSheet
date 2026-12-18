@@ -13,6 +13,16 @@ data:
   SNAPSHOT_ROOT: {{ .Values.env.snapshotRoot | default "" | quote }}
   BACKUP_INCLUDE_FILES: {{ .Values.env.backupIncludeFiles | toString | quote }}
   BACKUP_FILES_MAX_MB: {{ .Values.env.backupFilesMaxMb | toString | quote }}
+  # Storage phase C (values.yaml env.storage*). The credentials are NOT here: STORAGE_S3_ACCESS_KEY_ID,
+  # STORAGE_S3_SECRET_ACCESS_KEY, STORAGE_AZURE_CONNECTION_STRING and STORAGE_AZURE_ACCOUNT_KEY go in the Secret.
+  STORAGE_DRIVER: {{ .Values.env.storageDriver | default "local" | quote }}
+  STORAGE_S3_BUCKET: {{ .Values.env.storageS3Bucket | default "" | quote }}
+  STORAGE_S3_REGION: {{ .Values.env.storageS3Region | default "" | quote }}
+  STORAGE_S3_ENDPOINT: {{ .Values.env.storageS3Endpoint | default "" | quote }}
+  STORAGE_S3_FORCE_PATH_STYLE: {{ .Values.env.storageS3ForcePathStyle | default "false" | toString | quote }}
+  STORAGE_AZURE_CONTAINER: {{ .Values.env.storageAzureContainer | default "" | quote }}
+  STORAGE_AZURE_ACCOUNT_NAME: {{ .Values.env.storageAzureAccountName | default "" | quote }}
+  STORAGE_AZURE_ENDPOINT: {{ .Values.env.storageAzureEndpoint | default "" | quote }}
   WEB_ORIGIN: {{ .Values.env.webOrigin | quote }}
   APP_BASE_URL: {{ .Values.env.appBaseUrl | quote }}
   API_PORT: "4000"

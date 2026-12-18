@@ -45,6 +45,7 @@ import { hrDocumentsDir, isOrgSegment, resolveWithin } from "../../config/storag
 import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
 import { errorCodeOf } from "../../utils/error-code.js";
+import { ConditionalWriteUnsupportedError, ObjectTooLargeError, remoteFileStore, type WorkspaceFiles } from "../file-store/file-store.js";
 import {
   decryptHrFile,
   encryptHrFile,
@@ -238,8 +239,14 @@ export async function writeHrDocumentFile(documentId: string, plaintext: Buffer)
   }
 
   try {
-    await ensureOrgDirectory(path.dirname(target), documentId);
-    await placeFile(target, blob);
+    // STORAGE PHASE C: with a remote driver only this ciphertext blob leaves the host, create-only so
+    // nothing is ever overwritten. The data key stays wrapped on the row; the key ring never moves.
+    const remote = remoteFileStore();
+    if (remote) await putSealedBlob(remote, orgId, documentId, blob);
+    else {
+      await ensureOrgDirectory(path.dirname(target), documentId);
+      await placeFile(target, blob);
+    }
   } catch (error) {
     throw storageFailure(error, documentId, "write");
   }
@@ -249,6 +256,22 @@ export async function writeHrDocumentFile(documentId: string, plaintext: Buffer)
     sha256: createHash("sha256").update(plaintext).digest("hex"),
     sizeBytes: plaintext.length
   };
+}
+
+/**
+ * Create-only, so an existing object is never replaced. A store that does not implement conditional
+ * writes (a 501 from some S3-compatible gateways) gets exactly one retry without the header: the name
+ * is this document's own freshly generated UUID, so there is no other document's file to replace.
+ * Only HR writes do this; the console's "Test connection" reports such a store (docs/DEPLOYMENT.md).
+ */
+async function putSealedBlob(remote: WorkspaceFiles, orgId: string, documentId: string, blob: Buffer): Promise<void> {
+  const name = `${documentId}.bin`;
+  try {
+    await remote.put(orgId, "hr", name, blob, { contentType: "application/octet-stream", createOnly: true });
+  } catch (error) {
+    if (!(error instanceof ConditionalWriteUnsupportedError)) throw error;
+    await remote.put(orgId, "hr", name, blob, { contentType: "application/octet-stream" });
+  }
 }
 
 async function readBlob(file: string, documentId: string): Promise<Buffer> {
@@ -273,6 +296,22 @@ async function readBlob(file: string, documentId: string): Promise<Buffer> {
   }
 }
 
+/**
+ * The sealed blob from the remote store (storage phase C), or null on the local driver or when the
+ * object is not there (a document written before the switch: the caller then reads the disk). The
+ * size is checked before anything is buffered, like readBlob; a store outage is the 503.
+ */
+async function readRemoteBlob(orgId: string, documentId: string): Promise<Buffer | null> {
+  const remote = remoteFileStore();
+  if (!remote) return null;
+  try {
+    return await remote.read(orgId, "hr", `${documentId}.bin`, MAX_STORED_BYTES);
+  } catch (error) {
+    if (error instanceof ObjectTooLargeError) throw corrupt(documentId, "larger than any stored file");
+    throw error;
+  }
+}
+
 /** unwrap -> read -> decrypt -> sha256 must equal row.sha256 (500 HR_DOCUMENT_CORRUPT). A missing file is 500 HR_DOCUMENT_FILE_MISSING
  *  "This document's file is missing from storage. Ask whoever runs the server to restore the HR storage backup." */
 export async function readHrDocumentFile(row: { id: string; storageKey: string; dataKeyEnc: string; sha256: string }): Promise<Buffer> {
@@ -282,7 +321,7 @@ export async function readHrDocumentFile(row: { id: string; storageKey: string; 
   const dek = unwrapHrDataKey(row.dataKeyEnc, hrDocumentAad(orgId, row.id, "dataKey"), ring);
   let plaintext: Buffer;
   try {
-    const blob = await readBlob(file, row.id);
+    const blob = (await readRemoteBlob(orgId, row.id)) ?? (await readBlob(file, row.id));
     plaintext = decryptHrFile(blob, dek, hrDocumentAad(orgId, row.id, "file"));
   } finally {
     dek.fill(0);
@@ -300,6 +339,10 @@ export async function readHrDocumentFile(row: { id: string; storageKey: string; 
  *  500 HR_DOCUMENT_REMOVE_FAILED "This document's file could not be removed." */
 export async function removeHrDocumentFile(storageKey: string, documentId: string): Promise<void> {
   const file = hrDocumentPath(storageKey, documentId);
+  // STORAGE PHASE C: the remote object goes first (a failure is the 503, and the caller retries); the
+  // disk copy, if one was ever written there, is removed below as before.
+  const remote = remoteFileStore();
+  if (remote) await remote.remove(requireTenantContext().orgId, "hr", `${documentId}.bin`);
   try {
     // Never unlink through a symlinked org directory (that would delete outside the store).
     await assertRealDirectory(path.dirname(file), documentId);

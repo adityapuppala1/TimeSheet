@@ -15,6 +15,7 @@ import { roles, ACCENT_IDS, AI_ANSWER_STYLES, DENSITIES, THEME_MODES, type Accen
 import { confirmMfaSetup, disableMfa, mfaStatus, regenerateRecoveryCodes, startMfaSetup } from "../services/mfa.service.js";
 import { env } from "../config/env.js";
 import { avatarsDir, resolveWithin } from "../config/storage-paths.js";
+import { remoteFileStore } from "../services/file-store/file-store.js";
 import { prisma } from "../config/prisma.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -661,6 +662,27 @@ function resolveAvatarFile(avatarUrl: string | null | undefined): string | null 
   return resolveWithin(avatarsDir(), decodeURIComponent(avatarUrl.slice(prefix.length)));
 }
 
+/**
+ * Best-effort removal of a replaced or removed avatar: the remote object (storage phase C, under this
+ * workspace's own prefix; object-key.ts refuses any name that is not) and the disk copy, either of
+ * which may hold it. A failed delete costs a few KB and never fails the request.
+ */
+function discardAvatar(avatarUrl: string | null | undefined): void {
+  const prefix = "/uploads/avatars/";
+  const remote = remoteFileStore();
+  if (remote && avatarUrl?.startsWith(prefix)) {
+    let relative: string | null = null;
+    try {
+      relative = decodeURIComponent(avatarUrl.slice(prefix.length));
+    } catch {
+      relative = null;
+    }
+    if (relative) remote.remove(requireTenantContext().orgId, "avatars", relative).catch(() => undefined);
+  }
+  const oldPath = resolveAvatarFile(avatarUrl);
+  if (oldPath) fs.promises.unlink(oldPath).catch(() => undefined);
+}
+
 authRouter.post("/avatar", requireAuth, preserveTenantContext(avatarUpload.single("avatar")), async (req, res) => {
   const file = (req as any).file as Express.Multer.File | undefined;
   if (!file?.buffer) throw new AppError(422, "No avatar file provided");
@@ -671,7 +693,8 @@ authRouter.post("/avatar", requireAuth, preserveTenantContext(avatarUpload.singl
   // Legacy flat avatars are untouched and keep serving — see the deletion path below, which
   // resolves whatever URL is on the row rather than assuming either layout.
   const destDir = path.join(avatarsDir(), req.user!.id);
-  await fs.promises.mkdir(destDir, { recursive: true });
+  // A remote driver (storage phase C) writes nothing locally, so no directory is made for it.
+  if (!remoteFileStore()) await fs.promises.mkdir(destDir, { recursive: true });
   let processed;
   try {
     processed = await processAvatar(file.buffer, req.user!.id, destDir);
@@ -696,8 +719,7 @@ authRouter.post("/avatar", requireAuth, preserveTenantContext(avatarUpload.singl
     mimeType: processed.mimeType
   });
 
-  const oldPath = resolveAvatarFile(before?.avatarUrl);
-  if (oldPath) fs.promises.unlink(oldPath).catch(() => undefined);
+  discardAvatar(before?.avatarUrl);
 
   res.json(await buildProfilePayload(req.user!.id));
 });
@@ -706,7 +728,6 @@ authRouter.delete("/avatar", requireAuth, async (req, res) => {
   const before = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { avatarUrl: true } });
   await prisma.user.update({ where: { id: req.user!.id }, data: { avatarUrl: null } });
   await audit(req.user!.id, "user.avatar_removed", "User", req.user!.id);
-  const oldPath = resolveAvatarFile(before?.avatarUrl);
-  if (oldPath) fs.promises.unlink(oldPath).catch(() => undefined);
+  discardAvatar(before?.avatarUrl);
   res.json(await buildProfilePayload(req.user!.id));
 });

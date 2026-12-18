@@ -29,6 +29,7 @@ import { tenantContext } from "./config/tenant-context.js";
 import { appVersion } from "./config/version.js";
 import { decodeFileKey, signFileUrlsDeep, verifyFileGrant } from "./utils/file-url.js";
 import { resolveStoredFile } from "./services/attachment-storage.service.js";
+import { remoteUploadsHandler } from "./services/file-store/serve-remote-upload.js";
 import { getUpdateStatus } from "./services/update-check.service.js";
 import { activityTypeRouter } from "./controllers/activity-type.controller.js";
 import { aiRouter } from "./controllers/ai.controller.js";
@@ -354,7 +355,7 @@ app.use("/uploads", (req, _res, next) => {
  * No filesystem access happens here, so a missing file and an unsigned request are refused
  * identically — this gate cannot be used to probe what exists.
  */
-app.use("/uploads", (req, _res, next) => {
+app.use("/uploads", (req, res, next) => {
   const key = decodeFileKey(req.path.replace(/^\/+/, ""));
   if (!key) return next(new AppError(404, "Not found"));
 
@@ -371,8 +372,16 @@ app.use("/uploads", (req, _res, next) => {
   if (rest.length > 0 && isOrgSegment(firstSegment) && firstSegment !== grant.orgId) {
     return next(new AppError(403, "This file belongs to a different workspace."));
   }
+  // The org this request may read from, for the remote-store handler below (storage phase C): a flat
+  // legacy name or an avatar path has no org segment of its own.
+  res.locals.fileGrantOrgId = grant.orgId;
   next();
 });
+
+// STORAGE PHASE C: with STORAGE_DRIVER=s3|azure, the bytes come from the bucket (this workspace's own
+// prefix), still behind both gates above. A not-found falls through to the disk mounts below, so a file
+// written before the switch keeps serving. On the local driver (the default) this is a pass-through.
+app.use("/uploads", remoteUploadsHandler());
 
 // Avatars are re-encoded through sharp on upload (see middleware/upload.ts) and are always
 // real images, so they stay inline-renderable for <img> tags. Registered before the general

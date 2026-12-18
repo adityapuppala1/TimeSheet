@@ -638,6 +638,62 @@ function DiskSpaceSection() {
 }
 
 /* ----------------------------------------------------------------------------------------- */
+/* File storage                                                                               */
+/* ----------------------------------------------------------------------------------------- */
+
+/**
+ * Storage phase C: where live uploaded files go (STORAGE_DRIVER, set on the host, never here) and a
+ * "Test connection" that writes, reads back and deletes one probe object. The server never sends the
+ * bucket, endpoint or credentials, so this card cannot show them.
+ */
+function FileStorageSection() {
+  const storage = useQuery({ queryKey: ["platform-admin", "storage", "driver"], queryFn: platformBackupApi.fileStorage });
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const test = useMutation({
+    mutationFn: platformBackupApi.testFileStorage,
+    onSuccess: (r) => setResult(r),
+    onError: (e) => setResult({ ok: false, message: errorMessageOf(e) ?? "The request failed." })
+  });
+  const remote = storage.data && storage.data.driver !== "local";
+
+  return (
+    <ConsoleSection
+      title="File storage"
+      description="Where uploaded files, avatars, logos and HR documents (still encrypted) are kept. Face images and uploads in progress always stay on this server. Set by STORAGE_DRIVER on the host."
+      actions={
+        <Toolbar>
+          <Button size="sm" variant="outline" className="gap-1.5" disabled={test.isPending || !storage.data} onClick={() => test.mutate()}>
+            {test.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+            Test connection
+          </Button>
+        </Toolbar>
+      }
+    >
+      {storage.isLoading && <Skeleton className="h-10 w-full" />}
+      {storage.isError && <p className="text-sm text-destructive">Could not read the storage setting: {errorMessageOf(storage.error) ?? "the request failed"}.</p>}
+      {storage.data && (
+        <div className="grid min-w-0 gap-2 text-sm">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {remote ? <CloudUpload className="h-4 w-4 text-muted-foreground" /> : <HardDrive className="h-4 w-4 text-muted-foreground" />}
+            <span className="font-medium text-foreground">{storage.data.label}</span>
+            <Badge variant="outline" className="font-mono text-[11px] uppercase">
+              {storage.data.driver}
+            </Badge>
+          </div>
+          {remote && <p className="text-xs text-muted-foreground">Files written before the switch are still read from this server's disk until copied with storage:migrate.</p>}
+          {result && (
+            <p className={cn("flex min-w-0 items-start gap-1.5 text-xs", result.ok ? "text-success" : "text-destructive")} role="status">
+              {result.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+              <span className="min-w-0 break-words">{result.message}</span>
+            </p>
+          )}
+        </div>
+      )}
+    </ConsoleSection>
+  );
+}
+
+/* ----------------------------------------------------------------------------------------- */
 /* Page                                                                                       */
 /* ----------------------------------------------------------------------------------------- */
 
@@ -694,6 +750,8 @@ export function BackupSchedulesTab() {
       </KpiGrid>
 
       <DiskSpaceSection />
+
+      <FileStorageSection />
 
       <ConsoleSection
         title="What each plan allows"

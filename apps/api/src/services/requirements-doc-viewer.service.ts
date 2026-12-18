@@ -27,6 +27,7 @@ import { documentsDirForOrg } from "../config/storage-paths.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { assertUploadIsClean } from "./virus-scan.service.js";
 import { holdWorkspaceStorage } from "./storage-quota.service.js";
+import { remoteFileStore } from "./file-store/file-store.js";
 import { AppError } from "../middleware/error.js";
 
 /** What the frontend should mount for this file. */
@@ -68,8 +69,13 @@ export async function writeSourceFile(fileName: string, bytes: Buffer): Promise<
   const hold = await holdWorkspaceStorage(bytes.length);
   const dir = orgDir();
   try {
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, fileName), bytes);
+    // STORAGE PHASE C: a remote driver takes the bytes instead of the disk (no local copy).
+    const remote = remoteFileStore();
+    if (remote) await remote.put(requireTenantContext().orgId, "documents", fileName, bytes, { contentType: contentTypeFor(fileName) });
+    else {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, fileName), bytes);
+    }
   } catch (error) {
     await hold.release();
     throw error;
@@ -77,16 +83,26 @@ export async function writeSourceFile(fileName: string, bytes: Buffer): Promise<
 }
 
 /** Best-effort: a document whose provenance is being cleared should not fail because its file was
- *  already gone (a restored backup, a manual tidy-up). */
+ *  already gone (a restored backup, a manual tidy-up). With a remote driver both copies go. */
 export async function deleteSourceFile(fileName: string | null | undefined): Promise<void> {
   if (!fileName) return;
+  const remote = remoteFileStore();
+  if (remote) await remote.remove(requireTenantContext().orgId, "documents", path.basename(fileName)).catch(() => undefined);
   await fs.rm(path.join(orgDir(), fileName), { force: true }).catch(() => undefined);
 }
 
 export async function readSourceFile(fileName: string): Promise<Buffer> {
   // path.basename defends the read even though `newSourceFileName` is the only writer — the value
   // makes a round trip through the database, and a stored name is not a trusted name.
-  const resolved = path.join(orgDir(), path.basename(fileName));
+  const name = path.basename(fileName);
+  // Remote first; only a definite not-found falls back to the disk copy (a file from before the
+  // switch). A store outage is the 503, not a misleading 404.
+  const remote = remoteFileStore();
+  if (remote) {
+    const bytes = await remote.read(requireTenantContext().orgId, "documents", name);
+    if (bytes) return bytes;
+  }
+  const resolved = path.join(orgDir(), name);
   try {
     return await fs.readFile(resolved);
   } catch {

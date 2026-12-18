@@ -24,6 +24,8 @@ import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { brandingDir } from "../config/storage-paths.js";
+import { remoteFileStore } from "../services/file-store/file-store.js";
+import { streamToResponse } from "../services/file-store/stream-to-response.js";
 import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
@@ -74,16 +76,36 @@ brandingRouter.get("/logo", async (_req, res) => {
 
   // path.basename, not the stored value joined blindly: the column is written only by the upload
   // route below (a generated name), and this keeps that true even if a row is ever edited by hand.
-  const file = path.join(brandingDir(), path.basename(row.logoFile));
-  if (!fs.existsSync(file)) throw new AppError(404, "No workspace logo is set.");
+  const name = path.basename(row.logoFile);
+  // STORAGE PHASE C: the remote store first (this workspace's own prefix); only a definite not-found
+  // falls back to the disk copy from before the switch. A store outage is the 503, not a missing logo.
+  const remote = remoteFileStore();
+  const opened = remote ? await remote.open(requireTenantContext().orgId, "branding", name) : null;
+  const file = path.join(brandingDir(), name);
+  if (!opened && !fs.existsSync(file)) throw new AppError(404, "No workspace logo is set.");
 
   res.setHeader("Content-Type", row.logoMime ?? "image/png");
   res.setHeader("X-Content-Type-Options", "nosniff");
   // Immutable is safe because the filename changes on every upload and the client fetches with
   // ?v=<updatedAt> — a new logo is a new URL, never a stale cache.
   res.setHeader("Cache-Control", "public, max-age=86400");
-  fs.createReadStream(file).pipe(res);
+  // streamToResponse, not `.pipe(res)`: an aborted request must close the store's stream (its SDK
+  // socket) and the disk file's descriptor, not leave them open.
+  if (opened) {
+    if (opened.bytes !== null) res.setHeader("Content-Length", String(opened.bytes));
+    streamToResponse(opened.stream, res);
+    return;
+  }
+  streamToResponse(fs.createReadStream(file), res);
 });
+
+/** Best-effort removal of a replaced or removed logo, from the remote store and the disk. */
+function discardLogo(logoFile: string): void {
+  const name = path.basename(logoFile);
+  const remote = remoteFileStore();
+  if (remote) remote.remove(requireTenantContext().orgId, "branding", name).catch(() => undefined);
+  fs.promises.unlink(path.join(brandingDir(), name)).catch(() => undefined);
+}
 
 brandingRouter.post(
   "/logo",
@@ -97,7 +119,8 @@ brandingRouter.post(
     if (!file?.buffer) throw new AppError(422, "No logo file provided");
 
     const dir = brandingDir();
-    await fs.promises.mkdir(dir, { recursive: true });
+    // A remote driver (storage phase C) writes nothing locally, so no directory is made for it.
+    if (!remoteFileStore()) await fs.promises.mkdir(dir, { recursive: true });
 
     let processed;
     try {
@@ -123,9 +146,7 @@ brandingRouter.post(
     });
 
     // Best-effort: a leftover file costs a few KB, a failed unlink must not fail the upload.
-    if (previous?.logoFile && previous.logoFile !== processed.filename) {
-      fs.promises.unlink(path.join(dir, path.basename(previous.logoFile))).catch(() => undefined);
-    }
+    if (previous?.logoFile && previous.logoFile !== processed.filename) discardLogo(previous.logoFile);
 
     res.json({ displayName: row.displayName, hasLogo: true, logoVersion: row.updatedAt.getTime() });
   }
@@ -138,7 +159,7 @@ brandingRouter.delete("/logo", requireAuth, requireSuperAdmin, async (req, res) 
       where: { id: SINGLETON },
       data: { logoFile: null, logoMime: null, updatedById: req.user!.id }
     });
-    fs.promises.unlink(path.join(brandingDir(), path.basename(previous.logoFile))).catch(() => undefined);
+    discardLogo(previous.logoFile);
     await audit(req.user!.id, "workspace.logo_removed", "WorkspaceBranding", SINGLETON);
   }
   res.json({ displayName: previous?.displayName ?? null, hasLogo: false, logoVersion: null });

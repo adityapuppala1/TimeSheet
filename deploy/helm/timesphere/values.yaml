@@ -142,6 +142,23 @@ env:
   # Largest files archive per workspace backup, in MB. Over it the run still succeeds, records the
   # files as TOO_LARGE, and the failure alert says so.
   backupFilesMaxMb: "5120"
+  # Storage phase C: where live uploaded files go. "local" = the uploads and HR-documents PVCs, as before.
+  # "s3" (Amazon or any S3-compatible store) or "azure" = one shared bucket/container, each workspace
+  # under its own prefix; reads fall back to the PVCs for files written before the switch, so keep them
+  # mounted until `npm run storage:migrate -w apps/api -- --apply` has copied them. Face images and uploads
+  # in progress always stay on the PVC. Credentials go in the Secret (secrets.example.yaml), never here;
+  # leave the S3 keys out entirely to use the pod's own role (IRSA, workload identity).
+  storageDriver: "local"
+  storageS3Bucket: ""
+  storageS3Region: ""
+  # Only for S3-compatible stores (MinIO, R2, B2, Wasabi); empty = Amazon.
+  storageS3Endpoint: ""
+  storageS3ForcePathStyle: "false"
+  storageAzureContainer: ""
+  # With STORAGE_AZURE_ACCOUNT_KEY in the Secret; or put STORAGE_AZURE_CONNECTION_STRING there instead.
+  storageAzureAccountName: ""
+  # Empty = https://<account>.blob.core.windows.net (set it for a sovereign cloud).
+  storageAzureEndpoint: ""
   webOrigin: https://timesphere.example.com
   appBaseUrl: https://timesphere.example.com
   tz: Asia/Kolkata

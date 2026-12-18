@@ -55,6 +55,7 @@ import { documentReadDirs, documentsDirForOrg, isOrgSegment, resolveWithin } fro
 import { assertUploadIsClean } from "./virus-scan.service.js";
 import { holdWorkspaceStorage, type StorageHold } from "./storage-quota.service.js";
 import { requireTenantContext } from "../config/tenant-context.js";
+import { remoteFileStore } from "./file-store/file-store.js";
 
 const gzip = promisify(zlib.gzip);
 
@@ -141,7 +142,7 @@ export interface UploadOwner {
  * writes them. A refusal (409 STORAGE_LIMIT_REACHED) also removes multer's staged copy, since the upload
  * never happened; a failed write gives the bytes back.
  */
-async function writeWithinStorageLimit(file: Express.Multer.File, orgDir: string, targetPath: string, bytes: Buffer): Promise<void> {
+async function writeWithinStorageLimit(file: Express.Multer.File, target: StoredTarget, bytes: Buffer): Promise<void> {
   let hold: StorageHold;
   try {
     hold = await holdWorkspaceStorage(bytes.length);
@@ -150,12 +151,27 @@ async function writeWithinStorageLimit(file: Express.Multer.File, orgDir: string
     throw error;
   }
   try {
-    await fsp.mkdir(orgDir, { recursive: true });
-    await fsp.writeFile(targetPath, bytes);
+    // STORAGE PHASE C: with a remote driver the object goes to the bucket only (all or nothing; a
+    // failure is the fixed 503 and no row is written by the caller). Local is today's write, unchanged.
+    const remote = remoteFileStore();
+    if (remote) {
+      await remote.put(target.orgId, "documents", target.diskName, bytes, { contentType: target.contentType });
+    } else {
+      await fsp.mkdir(target.orgDir, { recursive: true });
+      await fsp.writeFile(target.targetPath, bytes);
+    }
   } catch (error) {
     await hold.release();
     throw error;
   }
+}
+
+interface StoredTarget {
+  orgId: string;
+  diskName: string;
+  orgDir: string;
+  targetPath: string;
+  contentType: string;
 }
 
 /**
@@ -262,7 +278,8 @@ export async function processUpload(file: Express.Multer.File, owner: UploadOwne
 
   const orgDir = documentsDirForOrg(orgId);
   const targetPath = path.join(orgDir, diskName);
-  await writeWithinStorageLimit(file, orgDir, targetPath, outputBuffer);
+  const contentType = compression === "GZIP" ? "application/gzip" : mimeType;
+  await writeWithinStorageLimit(file, { orgId, diskName, orgDir, targetPath, contentType }, outputBuffer);
 
   // Disk-storage uploads leave the raw multer file behind; removing it is what makes the saving
   // real rather than notional.
