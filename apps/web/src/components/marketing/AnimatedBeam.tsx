@@ -39,6 +39,9 @@ export interface AnimatedBeamProps {
   startYOffset?: number;
   endYOffset?: number;
   className?: string;
+  /** Stop the travelling light (the section is off screen). SMIL cannot be paused from CSS, so the
+   *  `<animate>` elements are simply not rendered while this is true. */
+  paused?: boolean;
 }
 
 export function AnimatedBeam({
@@ -51,7 +54,8 @@ export function AnimatedBeam({
   delay = 0,
   startYOffset = 0,
   endYOffset = 0,
-  className = ""
+  className = "",
+  paused = false
 }: AnimatedBeamProps) {
   const id = useId().replace(/:/g, "");
   const [path, setPath] = useState("");
@@ -125,7 +129,7 @@ export function AnimatedBeam({
           <stop stopColor="hsl(var(--primary))" />
           <stop offset="32.5%" stopColor="hsl(var(--info))" />
           <stop offset="100%" stopColor="hsl(var(--info))" stopOpacity="0" />
-          {!reduced.current && (
+          {!reduced.current && !paused && (
             <>
               <animate
                 attributeName="x1"

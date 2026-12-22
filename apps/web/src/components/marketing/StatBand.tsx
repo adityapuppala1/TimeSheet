@@ -27,7 +27,9 @@ interface Stat {
   suffix?: string;
   label: string;
   /** The sentence that makes the number checkable rather than decorative. */
-  hint: string;
+  hint?: string;
+  /** Rendered before the number, e.g. a currency symbol. */
+  prefix?: string;
 }
 
 /**
@@ -87,13 +89,14 @@ function StatValue({ stat, animate }: { stat: Stat; animate: boolean }) {
   // number came out the same flat blue. Sized to the digits, the sweep is actually visible.
   return (
     <span ref={ref} className="inline-block bg-linear-to-r from-primary to-info bg-clip-text tabular-nums text-transparent">
+      {stat.prefix}
       {shown}
       {stat.suffix}
     </span>
   );
 }
 
-export function StatBand({ stats }: { stats: Stat[] }) {
+export function StatBand({ stats, className }: { stats: Stat[]; className?: string }) {
   const [animate, setAnimate] = useState(false);
 
   // Read once on mount rather than at module scope: this is a client-only capability, and reading
@@ -104,7 +107,7 @@ export function StatBand({ stats }: { stats: Stat[] }) {
   }, []);
 
   return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-4">
+    <dl className={className ?? "grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-4"}>
       {stats.map((stat) => (
         <div
           key={stat.label}
@@ -114,7 +117,7 @@ export function StatBand({ stats }: { stats: Stat[] }) {
             <StatValue stat={stat} animate={animate} />
           </dd>
           <dt className="mt-1.5 text-sm font-semibold">{stat.label}</dt>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{stat.hint}</p>
+          {stat.hint && <p className="mt-1 text-xs leading-5 text-muted-foreground">{stat.hint}</p>}
         </div>
       ))}
     </dl>

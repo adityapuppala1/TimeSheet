@@ -92,7 +92,7 @@ const AUDIENCES = [
     icon: Users,
     who: "In-house engineering teams with compliance load",
     pain: "Auditors want to know who approved what and when. Security findings live in a scanner nobody reads. AI tools are banned because nobody can answer what they send where.",
-    fit: "Tamper-evident audit log, findings that become owned tickets, and an AI layer that runs on the team's own key under a hard budget."
+    fit: "An audit log of who did what, findings that become owned tickets, and an AI layer that runs on the team's own key under a hard budget."
   },
   {
     icon: Layers,

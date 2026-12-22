@@ -10,6 +10,17 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### ✨ A new public landing page
+
+- **The landing page is rebuilt**: an interactive globe in the hero, a day-in-the-product story, modules by role,
+  connectors, the workspace and database model, AI, a security section, short pricing cards and the FAQ.
+- **Prices, plan lists, the connector count and the trial length on the page come from the plan limits**,
+  so they cannot drift from what each plan really includes.
+- **The plan comparison dialog gains two groups**, Planning and Attendance & people, read from the same limits.
+- **"Tamper-evident" is removed from the audit log wording** on the landing page, sign-in panel, audit log page,
+  pitch deck and README. The log records who did what; it carries no hash chain or signature.
+- Animations stop when a section is off screen and under the reduced-motion setting.
+
 ## 8.1.0 — Files in backups, a storage limit per workspace, and People fixes — 2026-12-17
 
 Backups now carry each workspace's files, and every workspace gets a file storage limit from its plan.

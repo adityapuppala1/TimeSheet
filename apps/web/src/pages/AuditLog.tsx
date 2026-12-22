@@ -106,7 +106,7 @@ export function AuditLog() {
     <div className="grid gap-5">
       <PageHeader
         title="Audit log"
-        description="Tamper-evident trail of administrative and approval actions across the workspace."
+        description="A record of administrative and approval actions across the workspace."
       />
 
       <Card>

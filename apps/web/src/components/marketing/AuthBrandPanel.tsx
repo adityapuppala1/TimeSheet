@@ -89,7 +89,7 @@ export function AuthBrandPanel() {
             <CheckCircle2 className="h-3.5 w-3.5 text-primary" />A database per organization
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5 text-primary" />Tamper-evident audit log
+            <CheckCircle2 className="h-3.5 w-3.5 text-primary" />Audit log of who did what
           </span>
         </div>
       </div>

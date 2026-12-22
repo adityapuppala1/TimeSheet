@@ -66,7 +66,7 @@ export const SLIDES = [
     title: "Three buyers, one shared shape",
     points: [
       ["Software consultancies and agencies", "Bill by the hour against work a client can dispute. Reconciling a ticket tracker with a timesheet tool before every invoice is manual, slow, and the two never quite agree. → One record for both, and an attestation PDF the client can verify without an account."],
-      ["In-house engineering teams with compliance load", "Auditors want to know who approved what and when. Security findings live in a scanner nobody reads. AI tools are banned because nobody can answer what they send where. → Tamper-evident audit log, findings that become owned tickets, and an AI layer on the team's own key under a hard budget."],
+      ["In-house engineering teams with compliance load", "Auditors want to know who approved what and when. Security findings live in a scanner nobody reads. AI tools are banned because nobody can answer what they send where. → An audit log of who did what, findings that become owned tickets, and an AI layer on the team's own key under a hard budget."],
       ["Managed service and staff-augmentation firms", "Dozens of client organizations, each wanting isolation, their own SSO, and their own limits — usually answered with 'we filter by tenant ID, trust us'. → A physically separate database per organization, per-org SSO, and seat and spend ceilings enforced on every request."]
     ]
   },

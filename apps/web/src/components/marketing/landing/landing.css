@@ -1,0 +1,642 @@
+/*
+ * Landing-page-only styles. Everything else on the landing page is plain Tailwind against the theme
+ * tokens; this file holds the three things Tailwind cannot express: the scoped dark surface, the
+ * marquee keyframes, and the spinning halo.
+ *
+ * THE DARK SURFACE (`.landing-dark`) - READ THIS BEFORE ADDING ANOTHER DARK SECTION
+ * ----------------------------------------------------------------------------------
+ * The approved design alternates light sections with navy ones (the hero, later the AI section and
+ * the closing call to action). The page must also work in BOTH app themes, so a navy section cannot
+ * simply be "the dark theme": in the light theme the rest of the page is light and this band must
+ * still be navy, and in the dark theme it must still read as a distinct band.
+ *
+ * `.landing-dark` therefore re-declares the same CSS custom properties the Tailwind theme reads
+ * (`--background`, `--foreground`, `--card`, `--primary`, ...) with fixed navy values, in either
+ * theme. Inside it every normal utility (`bg-background`, `text-muted-foreground`, `border-border`,
+ * `bg-primary`, `<Button>`) just works and resolves to the navy palette, and canvas code can read
+ * the same tokens with `getComputedStyle(element)` and get the scoped values. Nothing inside needs
+ * a hard-coded colour, which is the rule for this page (brand marks excepted).
+ *
+ * Usage: put `landing-dark` on the section element. Add `landing-dark-glow` for the soft teal
+ * radial wash behind the content. The triples below are the ONE place the navy palette is written.
+ */
+.landing-dark {
+  --background: 222 47% 7%;
+  --foreground: 214 32% 94%;
+  --card: 222 38% 12%;
+  --card-foreground: 214 32% 94%;
+  --popover: 222 38% 12%;
+  --popover-foreground: 214 32% 94%;
+  --primary: 183 62% 49%;
+  --primary-foreground: 222 47% 7%;
+  --secondary: 222 30% 17%;
+  --secondary-foreground: 214 32% 94%;
+  --muted: 222 30% 14%;
+  --muted-foreground: 215 20% 68%;
+  --accent: 38 92% 56%;
+  --accent-foreground: 222 47% 7%;
+  --border: 222 28% 21%;
+  --input: 222 28% 24%;
+  --ring: 183 62% 49%;
+  --info: 210 90% 64%;
+  --success: 152 60% 52%;
+
+  /* WHY THE --color-* LINES BELOW EXIST (the bug that made hero cards and buttons unreadable).
+     Tailwind v4 declares its colour utilities as `--color-card: hsl(var(--card))` inside a plain
+     `@theme` block, which lands on :root. A custom property containing var() is substituted where
+     it is DECLARED, so `--color-card` was already a fixed light-theme colour before it ever
+     reached this element, and re-declaring `--card` here changed nothing for `bg-card`,
+     `text-muted-foreground`, `border-border` or `<Button variant="outline">`. Only things that read
+     the raw `hsl(var(--x))` (the section background above) picked up the navy values. Re-declaring
+     the derived `--color-*` properties here makes the substitution happen on this element. Any
+     token re-declared above that a utility reads must be mirrored below. */
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-info: hsl(var(--info));
+  --color-success: hsl(var(--success));
+
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  color-scheme: dark;
+}
+
+/* The radial teal wash + faint dot grid behind a dark section's content. Static: no animation. */
+.landing-dark-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(900px 600px at 78% 42%, hsl(var(--primary) / 0.13), transparent 65%);
+}
+.landing-dark-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(hsl(var(--foreground) / 0.09) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(180deg, black, transparent 85%);
+  -webkit-mask-image: linear-gradient(180deg, black, transparent 85%);
+}
+
+/* The thin ring that sweeps around the globe. A conic-gradient pseudo-element, so the thing that
+   rotates is an HTML box (compositable), never an SVG node. The globe component sets
+   `data-paused="true"` on the stage while it is off screen or the tab is hidden. */
+.landing-halo-ring::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, transparent 0 78%, hsl(var(--primary) / 0.9) 96%, transparent);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1.5px));
+  animation: landing-spin 14s linear infinite;
+}
+[data-paused="true"] .landing-halo-ring::before {
+  animation-play-state: paused;
+}
+@keyframes landing-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The feature marquee: one transform animation on one element. Paused while off screen (the
+   component sets `data-paused`) and while hovered; static, scrollable and de-duplicated under
+   reduced motion. */
+.landing-marquee-track {
+  display: flex;
+  gap: 0.75rem;
+  /* One gap of trailing padding makes the two halves exactly equal, so -50% loops seamlessly. */
+  padding-right: 0.75rem;
+  width: max-content;
+  animation: landing-marquee 70s linear infinite;
+}
+.landing-marquee:hover .landing-marquee-track,
+.landing-marquee[data-paused="true"] .landing-marquee-track {
+  animation-play-state: paused;
+}
+@keyframes landing-marquee {
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * "Why" visual (WhySection.tsx): before = five drifting tool tiles, after = one sphere with five
+ * orbiting chips. State lives on `data-merged` of `.landing-why`. Everything that moves is a
+ * transform, an opacity, or the individual `translate` / `rotate` properties (all compositable);
+ * the wires animate stroke-dashoffset. Never a transform on an SVG node.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-why {
+  --orbit: 190px;
+}
+@media (max-width: 720px) {
+  .landing-why {
+    --orbit: 118px;
+  }
+}
+.landing-tool {
+  transition:
+    transform 1.1s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.8s ease;
+  animation: landing-bob 5s ease-in-out infinite;
+}
+.landing-why[data-merged="true"] .landing-tool {
+  transform: scale(0.5);
+  opacity: 0;
+  animation-play-state: paused;
+}
+.landing-wire path {
+  animation: landing-wire 1.4s linear infinite;
+}
+.landing-wire,
+.landing-neq {
+  transition: opacity 0.7s ease;
+}
+.landing-why[data-merged="true"] .landing-wire,
+.landing-why[data-merged="true"] .landing-neq {
+  opacity: 0;
+}
+.landing-neq::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid hsl(var(--destructive));
+  animation: landing-neq 1.8s ease-out infinite;
+}
+.landing-core {
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.4s,
+    transform 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.4s;
+}
+.landing-why[data-merged="true"] .landing-core {
+  opacity: 1;
+  transform: none;
+}
+.landing-orb {
+  opacity: 0;
+  transition: opacity 0.9s ease 0.7s;
+}
+.landing-why[data-merged="true"] .landing-orb {
+  opacity: 1;
+}
+.landing-orb-ring {
+  animation: landing-spin 60s linear infinite;
+}
+.landing-orb-wave {
+  opacity: 0;
+  animation: landing-wave 3.2s ease-out infinite;
+}
+.landing-orb-wave + .landing-orb-wave {
+  animation-delay: 1.6s;
+}
+.landing-orb-spin {
+  animation: landing-spin 36s linear infinite;
+}
+.landing-orbit-chip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: rotate(var(--a)) translateX(var(--orbit)) rotate(calc(var(--a) * -1));
+}
+.landing-orbit-chip > span {
+  translate: -50% -50%;
+  animation: landing-spin 36s linear infinite reverse;
+}
+@keyframes landing-bob {
+  50% {
+    translate: 0 -9px;
+  }
+}
+@keyframes landing-wire {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+@keyframes landing-neq {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+@keyframes landing-wave {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+/* ------------------------------------------------------------------------------------------------
+ * "One record" (OneRecord.tsx): the beams are SVG paths whose dash offset moves; a node "lights" by
+ * a class swap on a border and a box-shadow ring (no animation).
+ * ---------------------------------------------------------------------------------------------- */
+.landing-beam-flow {
+  stroke-dasharray: 36 420;
+  animation: landing-flow 3.2s linear infinite;
+}
+@keyframes landing-flow {
+  from {
+    stroke-dashoffset: 456;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * "A day in TimeSphere" (DayInTimeSphere.tsx / DayScenes.tsx). Only the active scene is mounted, so
+ * its animations start when it appears and cost nothing when it is not shown. Pieces that arrive
+ * use `.landing-pop` with a per-element `--t` delay. Transform and opacity only, plus
+ * stroke-dashoffset and background-color flips.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-pop {
+  opacity: 0;
+  animation: landing-pop 0.6s cubic-bezier(0.22, 1, 0.36, 1) var(--t, 0s) forwards;
+}
+@keyframes landing-pop {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes landing-blink {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.landing-blink {
+  animation: landing-blink 1.2s ease-in-out infinite alternate;
+}
+.landing-step-bar {
+  transform: scaleX(0);
+  transform-origin: left;
+  animation: landing-bar 7s linear forwards;
+}
+@keyframes landing-bar {
+  to {
+    transform: scaleX(1);
+  }
+}
+.landing-face-turn {
+  animation: landing-turn 5.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes landing-turn {
+  0%,
+  30% {
+    transform: perspective(520px) rotateY(0);
+  }
+  46%,
+  64% {
+    transform: perspective(520px) rotateY(-34deg);
+  }
+  80%,
+  100% {
+    transform: perspective(520px) rotateY(0);
+  }
+}
+.landing-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 46px;
+  transform: translateY(-48px);
+  background: linear-gradient(180deg, transparent, hsl(var(--primary) / 0.3));
+  border-bottom: 1.5px solid hsl(var(--primary));
+  pointer-events: none;
+  animation: landing-scan 2.3s ease-in-out 2;
+}
+@keyframes landing-scan {
+  0%,
+  100% {
+    transform: translateY(-48px);
+  }
+  50% {
+    transform: translateY(var(--scan-to, 280px));
+  }
+}
+.landing-gmap {
+  container-type: inline-size;
+}
+.landing-walker {
+  animation: landing-walk 3s cubic-bezier(0.22, 1, 0.36, 1) 0.5s forwards;
+}
+@keyframes landing-walk {
+  to {
+    /* from (8%, 80%) to (55%, 54%) of a 300x280 box; the box keeps its aspect, so cqw serves both axes */
+    transform: translate(47cqw, -24.3cqw);
+    background-color: hsl(var(--primary));
+  }
+}
+.landing-dot-ok {
+  animation: landing-dot-ok 0.4s ease var(--t) forwards;
+}
+@keyframes landing-dot-ok {
+  to {
+    background-color: hsl(var(--success));
+    box-shadow: 0 0 0 4px hsl(var(--success) / 0.18);
+  }
+}
+.landing-line {
+  width: 0;
+  animation: landing-line 0.7s cubic-bezier(0.22, 1, 0.36, 1) var(--t) forwards;
+}
+@keyframes landing-line {
+  to {
+    width: var(--w);
+  }
+}
+.landing-cell-fill {
+  transform: scaleX(0);
+  transform-origin: left;
+  animation: landing-fill 0.55s cubic-bezier(0.22, 1, 0.36, 1) var(--t) forwards;
+}
+@keyframes landing-fill {
+  to {
+    transform: scaleX(1);
+  }
+}
+/* The pill row under 1080px: hide the scrollbar, snap pills. */
+.landing-day-steps {
+  scrollbar-width: none;
+}
+.landing-day-steps::-webkit-scrollbar {
+  display: none;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * CATEGORICAL ACCENTS (six). The ONE place the module tiles, differentiator cards and connector
+ * groups get their colours. HSL triples, so `hsl(var(--acc) / 0.12)` works for tints. Light and dark
+ * app themes each have their own set (each >= 3:1 against its page background for icons, and the
+ * text-sized uses are kept at 4.5:1 by using the light values on the light page and the lighter
+ * ones on dark). `.landing-dark` surfaces use the dark set whatever the app theme. Never write a hex
+ * for these; add `landing-acc-N` to an element and read `--acc`.
+ * ---------------------------------------------------------------------------------------------- */
+:root {
+  --lc1: 187 84% 29%; /* teal */
+  --lc2: 152 64% 31%; /* green */
+  --lc3: 215 72% 46%; /* blue */
+  --lc4: 32 92% 36%; /* amber */
+  --lc5: 276 46% 48%; /* violet */
+  --lc6: 2 66% 47%; /* red */
+  --lc-on: 0 0% 100%; /* text on a solid accent fill */
+}
+.dark,
+.landing-dark {
+  --lc1: 184 74% 52%;
+  --lc2: 152 60% 52%;
+  --lc3: 215 90% 68%;
+  --lc4: 38 92% 58%;
+  --lc5: 276 62% 76%;
+  --lc6: 4 85% 70%;
+  --lc-on: 222 47% 7%; /* the accents are light here, so the ink on them is the navy */
+}
+.landing-acc-1 {
+  --acc: var(--lc1);
+}
+.landing-acc-2 {
+  --acc: var(--lc2);
+}
+.landing-acc-3 {
+  --acc: var(--lc3);
+}
+.landing-acc-4 {
+  --acc: var(--lc4);
+}
+.landing-acc-5 {
+  --acc: var(--lc5);
+}
+.landing-acc-6 {
+  --acc: var(--lc6);
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * "Modules" (ModulesSection.tsx). The role switcher dims tiles that role does not use: opacity only.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-tile {
+  transition:
+    opacity 0.45s ease,
+    border-color 0.3s ease,
+    box-shadow 0.4s ease;
+}
+.landing-bento[data-pick="true"] .landing-tile:not([data-hit="true"]) {
+  opacity: 0.4;
+}
+.landing-bento[data-pick="true"] .landing-tile[data-hit="true"] {
+  border-color: hsl(var(--acc));
+  box-shadow: 0 18px 40px -26px hsl(var(--acc) / 0.7);
+}
+.landing-scrollx {
+  scrollbar-width: none;
+}
+.landing-scrollx::-webkit-scrollbar {
+  display: none;
+}
+/* Attendance: the pins sit on the cluster centre and fan out by transform when it opens. */
+.landing-pin {
+  transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.landing-cluster[data-open="true"] .landing-pin {
+  transform: translate(var(--x), var(--y));
+}
+/* People: the card tilts toward the pointer (vars written by the component, fine pointer only). */
+.landing-idcard {
+  transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.25s ease-out;
+}
+.landing-idcard::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(220px circle at var(--mx, 30%) var(--my, 20%), hsl(var(--foreground) / 0.2), transparent 60%);
+}
+/* Tickets: one card slides from the first lane to the second and back. */
+.landing-kmove {
+  animation: landing-kmove 5s ease-in-out infinite;
+}
+@keyframes landing-kmove {
+  0%,
+  35% {
+    transform: translateX(0);
+  }
+  55%,
+  90% {
+    transform: translateX(calc(100% + 0.5rem));
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+/* AI teammates: the pulse is a dash travelling along the active path. */
+.landing-relay-pulse {
+  stroke-dasharray: 0.18 1;
+  stroke-dashoffset: 1.18;
+  animation: landing-relay 1.1s ease-out forwards;
+}
+@keyframes landing-relay {
+  to {
+    stroke-dashoffset: -0.18;
+  }
+}
+/* Insights: the line draws once the tile is on screen. */
+.landing-spark-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 2.2s cubic-bezier(0.22, 1, 0.36, 1) 0.3s;
+}
+[data-in="true"] .landing-spark-line {
+  stroke-dashoffset: 0;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * "Why it is different" cards (DifferentiatorsSection.tsx): an underline that draws on hover.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-dcard-ul {
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.landing-dcard:hover .landing-dcard-ul,
+.landing-dcard:focus-within .landing-dcard-ul {
+  transform: scaleX(1);
+}
+.landing-dcard-ib {
+  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.landing-dcard:hover .landing-dcard-ib {
+  transform: rotate(-8deg) scale(1.08);
+}
+
+/* Everything above stops while the section is off screen or the tab is hidden. */
+[data-paused="true"] .landing-tool,
+[data-paused="true"] .landing-wire path,
+[data-paused="true"] .landing-neq::before,
+[data-paused="true"] .landing-orb-ring,
+[data-paused="true"] .landing-orb-wave,
+[data-paused="true"] .landing-orb-spin,
+[data-paused="true"] .landing-orbit-chip > span,
+[data-paused="true"] .landing-beam-flow,
+[data-paused="true"] .landing-blink,
+[data-paused="true"] .landing-scan,
+[data-paused="true"] .landing-step-bar,
+[data-paused="true"] .landing-kmove,
+[data-paused="true"] .landing-relay-pulse,
+[data-paused="true"] .landing-face-turn,
+[data-paused="true"] .landing-walker,
+[data-paused="true"] .landing-pop,
+[data-paused="true"] .landing-dot-ok,
+[data-paused="true"] .landing-line,
+[data-paused="true"] .landing-cell-fill {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Reduced motion: the drawings are still complete pictures, nothing is hidden behind an animation. */
+  .landing-tool,
+  .landing-wire path,
+  .landing-neq::before,
+  .landing-orb-ring,
+  .landing-orb-wave,
+  .landing-orb-spin,
+  .landing-orbit-chip > span,
+  .landing-beam-flow,
+  .landing-blink,
+  .landing-scan,
+  .landing-face-turn,
+  .landing-walker,
+  .landing-kmove,
+  .landing-relay-pulse {
+    animation: none;
+  }
+  .landing-pin,
+  .landing-spark-line,
+  .landing-idcard {
+    transition: none;
+  }
+  .landing-spark-line {
+    stroke-dashoffset: 0;
+  }
+  .landing-tool,
+  .landing-core,
+  .landing-orb,
+  .landing-wire,
+  .landing-neq {
+    transition: none;
+  }
+  .landing-orb-wave,
+  .landing-scan {
+    display: none;
+  }
+  .landing-pop {
+    animation: none;
+    opacity: 1;
+  }
+  .landing-line {
+    animation: none;
+    width: var(--w);
+  }
+  .landing-cell-fill {
+    animation: none;
+    transform: none;
+  }
+  .landing-dot-ok {
+    animation: none;
+    background-color: hsl(var(--success));
+  }
+  .landing-walker {
+    transform: translate(47cqw, -24.3cqw);
+    background-color: hsl(var(--primary));
+  }
+  .landing-step-bar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-halo-ring::before {
+    animation: none;
+  }
+  .landing-marquee {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .landing-marquee-track {
+    animation: none;
+  }
+  .landing-marquee-dup {
+    display: none;
+  }
+}

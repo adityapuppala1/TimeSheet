@@ -11,7 +11,7 @@
  * ahead of the build. A row nobody has implemented is a support ticket at best and a refund at
  * worst, so when in doubt it doesn't go in.
  */
-import { BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, type PlanTier } from "@timesheet/shared";
+import { BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, planTierPriceLabel, type PlanTier } from "@timesheet/shared";
 import { Check, Minus } from "lucide-react";
 import { Fragment } from "react";
 import { Badge } from "../ui/badge";
@@ -25,7 +25,7 @@ import {
   DialogTitle
 } from "../ui/dialog";
 
-type Cell = boolean | string;
+export type Cell = boolean | string;
 
 /* Small formatters so the rows below read as claims rather than as string plumbing. Each one
  * reads PLAN_TIER_LIMITS, which is the same constant the control-plane seed writes into
@@ -55,7 +55,7 @@ const chatList = (tier: PlanTier) => {
   return platforms.length === 0 ? false : platforms.map((p) => TIER_LABEL[p] ?? p).join(", ");
 };
 
-interface Row {
+export interface Row {
   label: string;
   /** What this actually means, for rows whose name isn't self-explanatory. */
   hint?: string;
@@ -64,7 +64,12 @@ interface Row {
   enterprise: Cell;
 }
 
-const GROUPS: Array<{ group: string; rows: Row[] }> = [
+/**
+ * THE ONE SOURCE OF PLAN CONTENTS. The landing page's pricing cards (landing/plan-lists.ts) read
+ * these exact rows for their short and expanded lists, so a plan is described in one place: this
+ * array, whose tier-varying cells come from PLAN_TIER_LIMITS.
+ */
+export const PLAN_COMPARISON_GROUPS: Array<{ group: string; rows: Row[] }> = [
   {
     group: "Core",
     rows: [
@@ -80,6 +85,95 @@ const GROUPS: Array<{ group: string; rows: Row[] }> = [
         enterprise: true
       },
       { label: "CSV + PDF exports", starter: "CSV only", team: true, enterprise: true }
+    ]
+  },
+  {
+    group: "Planning",
+    rows: [
+      {
+        label: "Timelines, dependencies and the critical path",
+        starter: PLAN_TIER_LIMITS.STARTER.ganttEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.ganttEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.ganttEnabled
+      },
+      {
+        label: "Approval chains and proofing on attachments",
+        starter: PLAN_TIER_LIMITS.STARTER.approvalsEnabled && PLAN_TIER_LIMITS.STARTER.proofingEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.approvalsEnabled && PLAN_TIER_LIMITS.TEAM.proofingEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.approvalsEnabled && PLAN_TIER_LIMITS.ENTERPRISE.proofingEnabled
+      },
+      {
+        label: "Capacity and resource management",
+        starter: PLAN_TIER_LIMITS.STARTER.resourceMgmtEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.resourceMgmtEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.resourceMgmtEnabled
+      },
+      {
+        label: "Custom workflows",
+        starter: PLAN_TIER_LIMITS.STARTER.customWorkflowsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.customWorkflowsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.customWorkflowsEnabled
+      },
+      {
+        label: "AI project copilot",
+        hint: "Proposals you review, bounded by the monthly AI spend ceiling.",
+        starter: PLAN_TIER_LIMITS.STARTER.aiPmCopilotEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.aiPmCopilotEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.aiPmCopilotEnabled
+      }
+    ]
+  },
+  {
+    group: "Attendance & people",
+    rows: [
+      {
+        label: "Attendance: punch-in, holiday calendars, missed-day reasons",
+        starter: PLAN_TIER_LIMITS.STARTER.attendanceEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.attendanceEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.attendanceEnabled
+      },
+      {
+        label: "Employee profiles and HR documents",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsCoreEnabled && PLAN_TIER_LIMITS.STARTER.hrmsDocumentsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsCoreEnabled && PLAN_TIER_LIMITS.TEAM.hrmsDocumentsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsCoreEnabled && PLAN_TIER_LIMITS.ENTERPRISE.hrmsDocumentsEnabled
+      },
+      {
+        label: "Pre-joiners and onboarding checklists",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsOnboardingEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsOnboardingEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsOnboardingEnabled
+      },
+      {
+        label: "Leave management",
+        starter: PLAN_TIER_LIMITS.STARTER.leaveManagementEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.leaveManagementEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.leaveManagementEnabled
+      },
+      {
+        label: "HR policies: work from home, probation, leave encashment",
+        starter: PLAN_TIER_LIMITS.STARTER.hrPoliciesEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrPoliciesEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrPoliciesEnabled
+      },
+      {
+        label: "Offboarding and exits",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsOffboardingEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsOffboardingEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsOffboardingEnabled
+      },
+      {
+        label: "Payroll hand-off",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsPayrollEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsPayrollEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsPayrollEnabled
+      },
+      {
+        label: "Attendance integrations and AI attendance insights",
+        starter: PLAN_TIER_LIMITS.STARTER.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.STARTER.attendanceAiInsightsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.TEAM.attendanceAiInsightsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.ENTERPRISE.attendanceAiInsightsEnabled
+      }
     ]
   },
   {
@@ -161,7 +255,7 @@ const GROUPS: Array<{ group: string; rows: Row[] }> = [
   {
     group: "Security & operations",
     rows: [
-      { label: "Role-based access + tamper-evident audit log", starter: true, team: true, enterprise: true },
+      { label: "Role-based access + audit log of who did what", starter: true, team: true, enterprise: true },
       { label: "Rotating httpOnly sessions + active-device list", starter: true, team: true, enterprise: true },
       {
         // Derived, and now includes LDAP on Enterprise — the hand-written version omitted it,
@@ -353,20 +447,20 @@ export function PricingDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 </th>
                 <th scope="col" className="w-28 px-2 py-3 text-center font-semibold">
                   Starter
-                  <span className="block text-xs font-normal text-muted-foreground">$0</span>
+                  <span className="block text-xs font-normal text-muted-foreground">{planTierPriceLabel("STARTER")}</span>
                 </th>
                 <th scope="col" className="w-28 px-2 py-3 text-center font-semibold text-primary">
                   Team
-                  <span className="block text-xs font-normal text-muted-foreground">$8 / seat</span>
+                  <span className="block text-xs font-normal text-muted-foreground">{planTierPriceLabel("TEAM")} / seat</span>
                 </th>
                 <th scope="col" className="w-28 px-2 py-3 text-center font-semibold">
                   Enterprise
-                  <span className="block text-xs font-normal text-muted-foreground">Custom</span>
+                  <span className="block text-xs font-normal text-muted-foreground">{planTierPriceLabel("ENTERPRISE")}</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {GROUPS.map(({ group, rows }) => (
+              {PLAN_COMPARISON_GROUPS.map(({ group, rows }) => (
                 <Fragment key={group}>
                   <tr>
                     <th

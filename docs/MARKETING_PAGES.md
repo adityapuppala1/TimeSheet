@@ -7,18 +7,90 @@ The three pages an unauthenticated visitor can reach, plus the rule that governs
 
 | Route | File | Purpose |
 |---|---|---|
-| `/` | `apps/web/src/pages/Landing.tsx` | Sells the features. Hero, product tour, feature grid, AI-trust section, platform guarantees, pricing, FAQ. |
+| `/` | `apps/web/src/pages/Landing.tsx` | Sells the product. A dark hero, the argument, a day in the product, modules, tour, connectors, SaaS model, AI trust, security, feature grid, pricing, FAQ, closing call to action. Each section is a component in `components/marketing/landing/`; `Landing.tsx` holds the data arrays and wraps each one in `<Section id>`. See [The landing page, section by section](#the-landing-page-section-by-section). |
 | `/pitch` | `apps/web/src/pages/PitchDeck.tsx` | Sells the thesis. Numbered slides: problem, audience, product, moat, AI position, revenue model, what's next. |
 | `/login` | `apps/web/src/pages/Login.tsx` | Two-panel sign-in — form plus `AuthBrandPanel`. |
 
-Supporting components live in `apps/web/src/components/marketing/`.
+Supporting components live in `apps/web/src/components/marketing/`; the landing page's own sections live
+in `apps/web/src/components/marketing/landing/`.
+
+---
+
+## The landing page, section by section
+
+In page order. Each id is an anchor the nav, the footer and old deep links use; "fed from" says where
+the section's words and numbers come from, so you edit the source and not a copy.
+
+| Section id | Component (`landing/`) | Fed from |
+|---|---|---|
+| (hero, dark) | `HeroSection` + `HeroGlobe`/`HeroRotator` | Own copy; trust items are architectural facts (database per organization, bring-your-own key, audit log of who did what). Signup-closed rule below. |
+| (proof strip, marquee) | `ProofStrip`, `FeatureMarquee` | Counts derived from `FEATURES`, `connectors.ts`, `PLAN_TIER_LIMITS`, the trial constants. |
+| `why` | `WhySection` | Own copy. |
+| `core` | `OneRecord` | `ONE_RECORD`, `RECORD_SOURCES`, `RECORD_READERS` in `Landing.tsx`. |
+| `day` | `DayInTimeSphere` + `DayScenes` | Plan badges from `DAY_STEP_GATES` via `lowestTierFor`. |
+| `modules` | `ModulesSection` | `MODULE_COPY`, derived from `FEATURES` titles. |
+| `diff` | `DifferentiatorsSection` | `MOATS` in `moats.ts`, the same list the pitch deck uses. |
+| `tour` | `TourSection` | `TOUR` (real screenshots). |
+| `connect` | `ConnectSection` | `connectors.ts`. |
+| `saas` | `SaasSection` | `PLATFORM`, `DEPLOYMENT_MODELS` (the deployment dialog's list), trial constants. |
+| `ai` (dark) | `AiSection` | `AI_GUARDRAILS`, `AuthorityLadder`. |
+| `security` | `SecuritySection` | `PLAN_TIER_LIMITS`, `WORKFLOW`. |
+| `features` | `FeatureExplorer` (not in `landing/`) | `FEATURES` and `FEATURE_GROUP_SHOTS`; the count is `FEATURES.length`. One group at a time, so the grid stays short. |
+| `pricing` | `PricingSection` | See below. |
+| `faq` | `FaqSection` | `FAQ` in `faq.ts`, the same list `/contact` draws three answers from. |
+| (closing, dark) | `ClosingSection` | Trust line derived from `PLAN_TIER_LIMITS` and the trial constants; strands from `components/ui/strands-gl.tsx`. |
+| (footer) | `LandingFooter` | Fixed links, the build version. |
+
+**Pricing.** The cards' prices are `PRICING` in `Landing.tsx` (from `planTierPriceLabel`); the seat slider
+multiplies `PLAN_TIER_LIST_PRICES.TEAM.perSeatMinor` and disappears if a tier has no list price. The lines
+on each card are not typed anywhere: `landing/plan-lists.ts` selects and formats the rows of
+`PLAN_COMPARISON_GROUPS`, exported from `PricingDialog.tsx`. The short list picks rows by label (a unit
+test, `apps/web/tests/unit/plan-lists.test.ts`, fails if a label stops matching), the expanded list is every
+row a plan includes in the dialog's groups, and Enterprise lists only what it adds over Team. "Compare all
+features" opens `PricingDialog` itself; there is one comparison table. Tier-varying rows, including the
+attendance and people rows, read `PLAN_TIER_LIMITS`.
+
+**Signup closed.** An operator can close self-serve signup (a single-organization install always has it
+closed). The hero, the pricing cards and the closing section then say "Talk to us" and go to `/contact`,
+and the closing section and billing steps drop the trial. `useSignupStatus` reports `undefined` while
+loading or on error, and `undefined` keeps the trial buttons (the signup page states the truth).
+
+### The `landing/` folder conventions
+
+- **A section component renders its contents; `Landing.tsx` wraps it in `<Section id>`.** Components that
+  use landing CSS import `./landing.css`.
+- **`landing-dark` makes a navy surface in both app themes** (the hero, `ai`, the closing section). It
+  re-declares the theme's custom properties, so ordinary utilities (`bg-card`, `text-muted-foreground`,
+  `<Button>`) just work inside it. `landing-dark-glow` adds the static radial wash. **The trap:** Tailwind v4
+  derives `--color-card: hsl(var(--card))` on `:root`, where `var()` is substituted at declaration, so
+  re-declaring `--card` alone changes nothing for `bg-card`. Every token re-declared in `.landing-dark` must
+  also be mirrored as its `--color-*` property; the header of `landing.css` has the full explanation.
+- **Accent tokens.** `landing-acc-1` to `landing-acc-6` set `--acc`; read it with `hsl(var(--acc))` and use
+  it for icons and tints instead of a hex.
+- **Pausing.** A component with motion puts `data-paused={!useOnScreen(ref)}` on its root; the shared pause
+  rule in `landing.css` lists the animations that stop under it, and timers are gated on the same flag.
+  Reduced motion goes through `usePrefersReducedMotion` (`lib/use-motion.ts`). Canvas goes through
+  `createRenderLoop` only.
+- **Only `transform` and `opacity` animate in CSS.** Theme tokens only (the page must work in both app
+  themes). `h-* w-*` rather than `size-*`; lucide icons or in-tree marks; no new dependencies.
+  **A deliberate exception:** `landing-wire` and `landing-flow` animate `stroke-dashoffset` while their section is on screen. This is allowed because `stroke-dashoffset` was measured as not the expensive part (see the canvas and SVG notes above), both animations pause off screen and under reduced motion, and no SVG transform is animated.
+
+### Marketing components the landing page no longer mounts
+
+`ProductLoop`, `ProductStack` and `AuroraBackdrop` are used only by `/pitch` (`PitchDeck.tsx`).
+`MarketingBackdrop` is mounted nowhere (only comments mention it); `AuthScene` and `AuthBrandPanel` are the
+sign-in page's. The old landing hero, "Why us", platform-guarantee and stand-alone stat-band blocks were
+replaced by the sections above. `FeatureExplorer` and `StatBand` ARE still mounted on `/` (the former for
+`#features`, the latter inside `ProofStrip`).
 
 ---
 
 ## Tier-gated claims are generated, not written
 
 Anything in `PricingDialog.tsx` that differs by plan — seats, the AI spend ceiling, SSO providers,
-chat platforms, face verification — is rendered from `PLAN_TIER_LIMITS` in `@timesheet/shared`. The
+chat platforms, face verification, the attendance and people modules — is rendered from
+`PLAN_TIER_LIMITS` in `@timesheet/shared`. The landing pricing cards print lines computed from those same
+rows (see "Pricing" above), so a plan's contents are written in exactly one place. The
 control-plane seed (`apps/api/prisma/control/seed.ts`) writes the same constant into
 `PlanTierLimit`, so a table cell and the limit the platform enforces cannot disagree.
 
@@ -191,7 +263,8 @@ decoratively a drifting constellation, on a page whose entire job is to accept t
 The effect honours `prefers-reduced-motion`, tears down its `requestAnimationFrame` on unmount, and
 is `aria-hidden`.
 
-**`AuroraBackdrop.tsx` uses `ogl`, for the same reason and the same budget.** three.js was asked
+**`AuroraBackdrop.tsx` uses `ogl`, for the same reason and the same budget.** (It now backs the pitch
+deck only; the landing hero is the dark `HeroSection` with the globe.) three.js was asked
 for by name for the landing hero and was not used: the whole fragment shader is under 2KB, `ogl` is
 already a dependency (`strands.tsx`), and the visual — domain-warped noise that folds rather than
 slides, leaning toward the pointer — is what the request actually described. It reads `--primary`
@@ -228,8 +301,8 @@ under the sticky nav.
 
 **The trust strip and the stat band carry product facts, not traction.** Both devices normally hold
 the thing the rule above forbids — customer logos on one, seat and uptime figures on the other.
-`ConnectorMarquee.tsx` carries the systems that actually connect instead, every one with a
-controller and a settings surface behind it, and `StatBand.tsx` carries figures that are *derived*
+`FeatureMarquee.tsx` carries this page's own capability titles instead, and `StatBand.tsx` (inside
+`ProofStrip`) carries figures that are *derived*
 from the arrays the page already renders (`FEATURES.length`, `CONNECTOR_COUNT`) plus two
 architecture facts. A capability added to `FEATURES` moves the number on its own, which is the same
 reasoning the Features heading already uses for its own count.
@@ -251,9 +324,9 @@ these pages are for, and it also proves they don't quietly depend on a session. 
   that visibility checks would miss),
 - every product image is served,
 - the tour swaps screenshots,
-- the pricing modal opens, renders the full table, and closes by both the footer button and `Escape`,
+- the pricing modal opens from "Compare all features", renders the full table, and closes by both the footer button and `Escape`,
 - the pitch deck renders through to its closing slide,
-- cross-links between `/`, `/pitch` and `/login`,
+- cross-links between `/`, `/pitch` and `/login` (the landing page reaches `/pitch` through the footer's "Why we built it"),
 - the brand panel appears at desktop width and disappears at phone width,
 - no element overflows the viewport at 390px.
 
