@@ -68,6 +68,12 @@
     "image-size": "^2.0.4",
     "mariadb": "^3.5.4",
     "mysql2": "^3.24.5",
-    "effect": "^3.22.5"
+    "effect": "^3.22.5",
+    "mailparser": {
+      "htmlparser2": "^12.0.0"
+    },
+    "html-to-text": {
+      "htmlparser2": "^12.0.0"
+    }
   }
 }
