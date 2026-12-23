@@ -31,6 +31,7 @@ import { Button } from "../../ui/button";
 import { Reveal } from "../Reveal";
 import { fullGroups, shortLines, type PlanKey } from "./plan-lists";
 import { SectionHead } from "./SectionHead";
+import "./landing.css";
 
 export interface PricingCard {
   name: string;
@@ -123,7 +124,7 @@ export function PricingSection({
             <li key={plan.name} className="flex">
               <Reveal delay={index * 80} className="flex w-full">
                 <article
-                  className={`flex w-full flex-col rounded-2xl border bg-card p-6 shadow-soft transition-shadow hover:shadow-xl ${
+                  className={`landing-px isolate flex w-full flex-col overflow-hidden rounded-2xl border bg-card p-6 shadow-soft transition-shadow hover:shadow-xl ${
                     plan.highlight ? "border-primary shadow-lg shadow-primary/10" : "border-border"
                   }`}
                 >

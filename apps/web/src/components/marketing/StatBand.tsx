@@ -16,6 +16,9 @@
  * `OrgDatabase` in the control-plane schema actually provisions, and the control plane holds the
  * registry — organisations, their connection, SSO, plan limits — and no application tables at all.
  *
+ * THE REAL NUMBER IS IN THE DOM FROM THE FIRST RENDER (an sr-only span); the counting digits are
+ * aria-hidden decoration on top. A screen reader or a test never sees an intermediate value.
+ *
  * REDUCED MOTION: the final values render immediately and nothing counts. A number that animates is
  * a flourish on a fact; the fact is the part that matters.
  */
@@ -50,6 +53,9 @@ function useCountUp(value: number, enabled: boolean) {
     const node = ref.current;
     if (!node) return;
 
+    // The visible digits start at zero only once we know they will count (the real number is already in
+    // the DOM, in the sr-only span below, so nothing reads this zero).
+    setShown(0);
     let frame = 0;
     let started = false;
     const observer = new IntersectionObserver(
@@ -89,9 +95,28 @@ function StatValue({ stat, animate }: { stat: Stat; animate: boolean }) {
   // number came out the same flat blue. Sized to the digits, the sweep is actually visible.
   return (
     <span ref={ref} className="inline-block bg-linear-to-r from-primary to-info bg-clip-text tabular-nums text-transparent">
-      {stat.prefix}
-      {shown}
-      {stat.suffix}
+      {animate ? (
+        <>
+          {/* While counting, the FINAL value stays in the DOM for screen readers and tests; the moving
+              digits are decoration (aria-hidden). */}
+          <span className="sr-only">
+            {stat.prefix}
+            {stat.value}
+            {stat.suffix}
+          </span>
+          <span aria-hidden>
+            {stat.prefix}
+            {shown}
+            {stat.suffix}
+          </span>
+        </>
+      ) : (
+        <>
+          {stat.prefix}
+          {stat.value}
+          {stat.suffix}
+        </>
+      )}
     </span>
   );
 }

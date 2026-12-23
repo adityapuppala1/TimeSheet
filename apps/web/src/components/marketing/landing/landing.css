@@ -539,6 +539,38 @@
   transform: rotate(-8deg) scale(1.08);
 }
 
+/* AI section: the authority ladder lights each rung in turn (opacity only). */
+@keyframes landing-ladder-lit {
+  0%,
+  4% {
+    opacity: 0;
+  }
+  10%,
+  28% {
+    opacity: 1;
+  }
+  36%,
+  100% {
+    opacity: 0;
+  }
+}
+.landing-ladder-lit {
+  opacity: 0;
+  animation: landing-ladder-lit 9s ease-in-out var(--t, 0s) infinite;
+}
+@keyframes landing-ladder-gate {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.landing-ladder-gate {
+  animation: landing-ladder-gate 4.5s ease-in-out infinite;
+}
+
 /* Everything above stops while the section is off screen or the tab is hidden. */
 [data-paused="true"] .landing-tool,
 [data-paused="true"] .landing-wire path,
@@ -549,6 +581,8 @@
 [data-paused="true"] .landing-orbit-chip > span,
 [data-paused="true"] .landing-beam-flow,
 [data-paused="true"] .landing-blink,
+[data-paused="true"] .landing-ladder-lit,
+[data-paused="true"] .landing-ladder-gate,
 [data-paused="true"] .landing-scan,
 [data-paused="true"] .landing-step-bar,
 [data-paused="true"] .landing-kmove,
@@ -573,6 +607,7 @@
   .landing-orbit-chip > span,
   .landing-beam-flow,
   .landing-blink,
+  .landing-ladder-gate,
   .landing-scan,
   .landing-face-turn,
   .landing-walker,
@@ -602,6 +637,10 @@
   .landing-pop {
     animation: none;
     opacity: 1;
+  }
+  .landing-ladder-lit {
+    animation: none;
+    opacity: 0.4;
   }
   .landing-line {
     animation: none;
@@ -637,6 +676,133 @@
     animation: none;
   }
   .landing-marquee-dup {
+    display: none;
+  }
+}
+
+/* The connector orbit's hub: navy in both app themes (the same navy family as .landing-dark), and the
+   clock hands keep the dark-theme teal so they read on it. */
+.landing-hub {
+  background: hsl(222 47% 9%);
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * "What AI does in every module" (AiModulesSection.tsx): the lit row is a small translate plus a full
+ * opacity; the others rest slightly dimmed. HTML elements only, transform and opacity only. Reduced
+ * motion: nothing is dimmed and nothing moves.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-lit {
+  opacity: 0.82;
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.landing-lit[data-lit="true"] {
+  opacity: 1;
+  transform: translateX(4px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-lit {
+    opacity: 1;
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * "Runs on its own" (AutomationSection.tsx). The marker is an HTML box moved by `translate` in container
+ * query units (the bar is the container), so only a transform animates; the active card's ring is a
+ * box-shadow flip, not an animation. Reduced motion: the component renders no marker at all.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-clock {
+  container-type: inline-size;
+}
+.landing-marker {
+  translate: calc(var(--at, 0) * 1cqw) 0;
+  transition: translate 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.landing-job {
+  transition:
+    border-color 0.3s ease,
+    box-shadow 0.4s ease;
+}
+.landing-job[data-on="true"] {
+  border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.12);
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-marker,
+  .landing-job {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * The hero screenshot's tilt (HeroShot.tsx). One transform on a wrapper, once, then flat. Flat from the
+ * start on a phone and under reduced motion (no transition either), so neither ever sees it move.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-tilt {
+  transform: perspective(1400px) rotateX(14deg) scale(0.95);
+  transform-origin: 50% 0;
+  transition: transform 1.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.landing-tilt[data-settled="true"] {
+  transform: none;
+}
+@media (max-width: 767px), (prefers-reduced-motion: reduce) {
+  .landing-tilt {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * The tour's autoplay line (TourSection.tsx). A scaleX from 0 to 1 over the dwell time; its end advances
+ * the tour. Held (not restarted) while hovered, focused or off screen. Not rendered at all under reduced
+ * motion or once the visitor has picked a tab.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-tour-bar {
+  transform: scaleX(0);
+  animation: landing-tour 6s linear forwards;
+}
+.landing-tour-bar[data-hold="true"] {
+  animation-play-state: paused;
+}
+@keyframes landing-tour {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Pricing cards' hover (PricingSection.tsx): a field of small dots ripples out from the centre. CSS
+ * only: a dotted layer behind the content, masked to a soft disc, that scales up and fades in. Transform
+ * and opacity only; pointer devices only; off under reduced motion.
+ * ---------------------------------------------------------------------------------------------- */
+.landing-px::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(hsl(var(--primary)) 1.1px, transparent 1.5px);
+  background-size: 11px 11px;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, black 0, black 25%, transparent 70%);
+  mask-image: radial-gradient(circle at 50% 50%, black 0, black 25%, transparent 70%);
+  opacity: 0;
+  transform: scale(0.35);
+  transition:
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.5s ease;
+}
+@media (hover: hover) {
+  .landing-px:hover::before,
+  .landing-px:focus-within::before {
+    opacity: 0.32;
+    transform: scale(1.2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-px::before {
     display: none;
   }
 }

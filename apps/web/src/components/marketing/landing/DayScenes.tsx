@@ -10,7 +10,15 @@
  *               single-use code on a shared screen that people scan from their own phone
  *               (attendance-kiosk.service.ts / .controller.ts).
  *   ci        - CI posting test runs, SARIF scan results and a quality gate to the org's webhook
- *               (devops-webhook.controller.ts: /test-runs, /findings/sarif, /quality-gate). There is
+ *               (devops-webhook.controller.ts: /test-runs, /findings/sarif, /quality-gate), then the three
+ *               delivery AI capabilities of ai-capability.registry.ts: ci_failure_triage (L355, "severity and
+ *               likely root cause", posted on the ticket by security-report.service.ts#maybePostCiFailureTriageComment,
+ *               called from /test-runs); security_finding_triage (L365, "real or a false positive", CRITICAL and
+ *               HIGH only, maybeTriageFindingWithAI); pr_review_summary (L375, git-webhook.controller.ts, GitHub
+ *               only, on the PR's "opened" action). The webhook's `provider` is free text, so no CI vendor is
+ *               named. Tickets: a CRITICAL/HIGH finding with no ticket gets one (maybeAutoCreateTicketForFinding),
+ *               a failed run only where autoCreateTicketOnCiFailureEnabled is on. Every AI step is an admin toggle
+ *               (ciFailureTriageEnabled, findingTriageEnabled, aiPrReviewSummaryEnabled). There is
  *               deliberately NO "commit linked to a ticket" claim: only an optional ticketKey on a
  *               finding exists, which is not what that picture said.
  *   studio    - Requirements Studio: an interview, a generated document, tickets proposed one by one
@@ -24,7 +32,7 @@
  * Each scene is mounted only while it is the active step, so its CSS animations (landing.css) start
  * when it appears and nothing runs for the other five.
  */
-import { ArrowLeft, Check, Clock, KeyRound, MapPin, ScanFace, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, Clock, GitPullRequest, KeyRound, MapPin, ScanFace, ShieldCheck, Sparkles, Ticket, XCircle } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "../../../lib/utils";
 import "./landing.css";
@@ -192,14 +200,26 @@ export function CiScene() {
             </div>
           ))}
         </div>
-        <div className="grid gap-2.5">
-          <Row icon={<ShieldCheck />} note="SARIF" delay={3.3}>
-            Scan results posted to the Security page
+        <div className="grid gap-2">
+          <Row icon={<XCircle />} note="test run failed" delay={2.4}>
+            Failing build, log attached
           </Row>
-          <Row icon={<Check />} note="this run" ok delay={4}>
-            No new findings in this run
+          <Row icon={<Sparkles />} note="AI, on a ticket" delay={3.1}>
+            Severity and a likely root cause
+          </Row>
+          <Row icon={<ShieldCheck />} note="critical and high" delay={3.8}>
+            Scanner finding judged real or a false positive
+          </Row>
+          <Row icon={<Ticket />} note="opt-in" ok delay={4.5}>
+            Ticket opened, triage posted as a comment
+          </Row>
+          <Row icon={<GitPullRequest />} note="GitHub, on open" delay={5.2}>
+            Pull request summary on its ticket
           </Row>
         </div>
+        <p className="landing-pop mt-3 text-xs text-muted-foreground" style={t(5.6)}>
+          Demo. Each AI step is switched on by an admin; none runs until then.
+        </p>
       </div>
     </div>
   );

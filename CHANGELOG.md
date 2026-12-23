@@ -10,6 +10,11 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 8.2.0 — A new public landing page — 2026-12-23
+
+The public landing page is rebuilt, and it now shows what AI and the scheduled jobs do in each module.
+Nothing changes inside the app.
+
 ### ✨ A new public landing page
 
 - **The landing page is rebuilt**: an interactive globe in the hero, a day-in-the-product story, modules by role,
@@ -19,6 +24,11 @@ number, on purpose — an installation must never render history for a version t
 - **The plan comparison dialog gains two groups**, Planning and Attendance & people, read from the same limits.
 - **"Tamper-evident" is removed from the audit log wording** on the landing page, sign-in panel, audit log page,
   pitch deck and README. The log records who did what; it carries no hash chain or signature.
+- **Three new sections**: what AI does in each module, with the plan each item needs; the scheduled jobs
+  with their default times; and how an email or chat message becomes an assigned ticket.
+- **The AI section** shows an example budget meter, the observe, propose and apply steps with the point
+  where a named person approves, and what an admin can ask Ask AI.
+- **Connectors** are drawn as an orbit of all connectors around the product, grouped by family.
 - Animations stop when a section is off screen and under the reduced-motion setting.
 
 ## 8.1.0 — Files in backups, a storage limit per workspace, and People fixes — 2026-12-17

@@ -23,6 +23,7 @@
  */
 import { PLAN_TIER_LIMITS, type PlanTier } from "@timesheet/shared";
 import { BarChart3, Bot, Check, Clock, MapPin, Route, Ticket, UsersRound, Wallet, type LucideIcon } from "lucide-react";
+import { pillFor, type CapabilityGate } from "./tier-gates";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { usePrefersReducedMotion } from "../../../lib/use-motion";
 import { cn } from "../../../lib/utils";
@@ -319,6 +320,53 @@ function IdCard({ running, reduced }: { running: boolean; reduced: boolean }) {
   );
 }
 
+/**
+ * People: the HR jobs that run without anyone remembering to. Every line maps to code, and the pill is READ from
+ * PLAN_TIER_LIMITS through `pillFor` (nothing about a plan is typed here). The schedule itself is on the
+ * automation timeline (#automation), so these are one line each.
+ *   probation  workers/hr-probation-review.worker.ts   08:45 daily, once per review, manager or HR (gate hrmsCoreEnabled)
+ *   documents  workers/hr-document-expiry.worker.ts    30 and 7 days before expiry (hrmsDocumentsEnabled)
+ *   checklist  workers/hr-checklist-digest.worker.ts   assignee, or HR; weekly while open (hrmsOnboardingEnabled)
+ *   exits      workers/hr-exit.worker.ts               an ACCEPTED exit is completed at the end of the last working day (hrmsOffboardingEnabled)
+ *   policy     controllers/hr-policy-library.controller.ts POST /draft: hr:config, AI, "never stored"; HR reviews the draft (the route asserts the documents module: hrmsDocumentsEnabled)
+ *   celebrate  ai-capability.registry.ts "celebration_messages": birthday / anniversary text, templates when AI is off;
+ *              services/celebrations.service.ts: needs Attendance & Leave on (attendanceEnabled)
+ */
+const HR_JOBS: Array<{ title: string; body: string; gate: CapabilityGate }> = [
+  { title: "Probation review reminders", body: "A manager, or HR, is told a review has fallen due. Once per review.", gate: "hrmsDocumentsEnabled" },
+  { title: "Document expiry sweep", body: "The person and HR are reminded 30 and 7 days ahead.", gate: "hrmsDocumentsEnabled" },
+  { title: "Overdue checklist digest", body: "Each assignee, or HR, hears about late tasks, weekly while they stay open.", gate: "hrmsOnboardingEnabled" },
+  { title: "Exits", body: "An accepted exit is completed at the end of the last working day.", gate: "hrmsOffboardingEnabled" },
+  { title: "Policy draft from a file", body: "Upload a document and AI drafts a policy for HR to review. The upload is not stored.", gate: "hrmsDocumentsEnabled" },
+  { title: "Celebration messages", body: "Birthday and work-anniversary notes, written once; templates when AI is off.", gate: "attendanceEnabled" }
+];
+
+function HrAutomation() {
+  return (
+    <div className="mt-5 border-t border-border pt-4">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--acc))]">HR that runs itself</p>
+      <ul className="mt-2 grid gap-2">
+        {HR_JOBS.map((job) => {
+          const pill = pillFor(job.gate);
+          return (
+            <li key={job.title} className="flex items-start gap-2 text-[13px] leading-5">
+              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[hsl(var(--acc))]" aria-hidden />
+              <span className="min-w-0">
+                <b className="font-semibold">{job.title}</b>
+                {pill && <span className="ml-1.5 whitespace-nowrap rounded-full border border-border px-1.5 py-px text-[10.5px] text-muted-foreground">{pill}</span>}
+                <span className="block text-muted-foreground">{job.body}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <a href="#automation" className="focus-ring mt-2.5 inline-block rounded text-xs font-medium text-primary hover:underline">
+        See when each one runs
+      </a>
+    </div>
+  );
+}
+
 /** Tickets: three lanes of sample cards; the first lane's second card slides into the middle lane and back. */
 function MiniKanban() {
   const card = "rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-medium";
@@ -451,7 +499,12 @@ export function ModulesSection({ copy }: { copy: Record<ModuleId, ModuleCopy> })
   const widget: Record<ModuleId, ReactNode> = {
     timesheets: <WeekChart />,
     attendance: <PinMap />,
-    people: <IdCard running={onScreen} reduced={reduced} />,
+    people: (
+      <>
+        <IdCard running={onScreen} reduced={reduced} />
+        <HrAutomation />
+      </>
+    ),
     tickets: <MiniKanban />,
     ai: <AgentRelay running={onScreen} reduced={reduced} />,
     insights: <Sparkline shown={onScreen || reduced} />,

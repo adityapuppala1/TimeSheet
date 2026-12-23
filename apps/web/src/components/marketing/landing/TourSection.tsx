@@ -14,6 +14,12 @@
  * four descriptions against one image; tests/e2e/marketing.spec.ts guards that ("REPLACES its
  * contents"). Do not split the key.
  *
+ * AUTO-ADVANCE. Every 6 s the tour moves to the next screen, driven by a thin progress line under the tabs
+ * (a CSS animation whose end advances the tour, so the line and the timer are the same thing). It pauses
+ * while the pointer is over the tour or focus is inside it, while the tour is off screen or the tab is
+ * hidden, and never runs under reduced motion. The first time a visitor picks a tab (click or key) it stops
+ * for good: nobody wants a tour that moves after they chose.
+ *
  * PARALLAX: the screenshot drifts a few pixels against the scroll via `useParallax` (a CSS variable,
  * one rAF). The hook already refuses reduced motion and coarse pointers; the transform class is also
  * `lg:`-only so a small screen never gets it.
@@ -29,6 +35,8 @@ import { Reveal } from "../Reveal";
 import { ScreenshotFrame } from "../ScreenshotFrame";
 import "./landing.css";
 import { SectionHead } from "./SectionHead";
+import { useOnScreen } from "./use-onscreen";
+import { usePrefersReducedMotion } from "../../../lib/use-motion";
 
 export interface TourItem {
   id: string;
@@ -42,19 +50,33 @@ export interface TourItem {
 export function TourSection({ items }: { items: readonly TourItem[] }) {
   const [tourId, setTourId] = useState(items[0].id);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const userMoved = useRef(false);
+  const scrollOk = useRef(false);
   const parallax = useParallax<HTMLDivElement>();
+  const onScreen = useOnScreen(parallax);
+  const reduced = usePrefersReducedMotion();
+  const [picked, setPicked] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const autoplay = !picked && !reduced;
   const active = items.find((t) => t.id === tourId) ?? items[0];
 
   useEffect(() => {
-    if (!userMoved.current) return;
+    if (!scrollOk.current) return;
     const index = items.findIndex((t) => t.id === tourId);
     tabRefs.current[index]?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
   }, [tourId, items]);
 
   function select(index: number) {
-    userMoved.current = true;
+    scrollOk.current = true;
+    setPicked(true);
     setTourId(items[index].id);
+  }
+
+  /** The progress line finished: show the next screen. Not a user move, so autoplay carries on. */
+  function advance() {
+    scrollOk.current = true;
+    const index = items.findIndex((t) => t.id === tourId);
+    setTourId(items[(index + 1) % items.length].id);
   }
 
   /** Arrow/Home/End, wrapping at both ends. Selection follows focus: nothing expensive sits behind a tab. */
@@ -72,7 +94,13 @@ export function TourSection({ items }: { items: readonly TourItem[] }) {
   }
 
   return (
-    <div ref={parallax}>
+    <div
+      ref={parallax}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocus(true)}
+      onBlur={() => setFocus(false)}
+    >
       <Reveal>
         <SectionHead
           eyebrow="Product tour"
@@ -116,6 +144,16 @@ export function TourSection({ items }: { items: readonly TourItem[] }) {
             );
           })}
         </div>
+        {autoplay && (
+          <div aria-hidden className="mx-1 mt-1 h-0.5 overflow-hidden rounded-full bg-border">
+            <div
+              key={tourId}
+              data-hold={hover || focus || !onScreen}
+              onAnimationEnd={advance}
+              className="landing-tour-bar h-full w-full origin-left bg-primary"
+            />
+          </div>
+        )}
         {/* Edge fades say "there is more this way" without a scrollbar. Decorative. */}
         <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-background to-transparent" />
         <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-background to-transparent" />

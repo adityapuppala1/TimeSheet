@@ -24,19 +24,23 @@ the section's words and numbers come from, so you edit the source and not a copy
 | Section id | Component (`landing/`) | Fed from |
 |---|---|---|
 | (hero, dark) | `HeroSection` + `HeroGlobe`/`HeroRotator` | Own copy; trust items are architectural facts (database per organization, bring-your-own key, audit log of who did what). Signup-closed rule below. |
-| (proof strip, marquee) | `ProofStrip`, `FeatureMarquee` | Counts derived from `FEATURES`, `connectors.ts`, `PLAN_TIER_LIMITS`, the trial constants. |
+| (hero screenshot) | `HeroShot` | Browser-frame screenshot with an address bar, tilted back and settling flat once on first view (a transform on the wrapper; flat on phones and under reduced motion). |
+| (proof strip, marquee) | `ProofStrip`, `FeatureMarquee` | Counts derived from `FEATURES`, `connectors.ts`, `PLAN_TIER_LIMITS`, the trial constants. The numbers count up once on first view; the real value is always in the DOM (an sr-only span), and nothing counts under reduced motion. |
 | `why` | `WhySection` | Own copy. |
 | `core` | `OneRecord` | `ONE_RECORD`, `RECORD_SOURCES`, `RECORD_READERS` in `Landing.tsx`. |
 | `day` | `DayInTimeSphere` + `DayScenes` | Plan badges from `DAY_STEP_GATES` via `lowestTierFor`. |
+| `automation` | `AutomationSection` | `TIMED_JOBS`, `FLEX_JOBS` in `automation-data.ts`: each time is the worker's own cron string (named per entry); configurable schedules print the knob, not a time. Pills via `pillFor`. |
 | `modules` | `ModulesSection` | `MODULE_COPY`, derived from `FEATURES` titles. |
 | `diff` | `DifferentiatorsSection` | `MOATS` in `moats.ts`, the same list the pitch deck uses. |
-| `tour` | `TourSection` | `TOUR` (real screenshots). |
-| `connect` | `ConnectSection` | `connectors.ts`. |
+| `tour` | `TourSection` | `TOUR` (real screenshots). Auto-advances every 6 s under a progress line; pauses on hover, focus, off screen and reduced motion; stops for good once a tab is picked. |
+| `connect` | `ConnectSection` | `connectors.ts`: family cards plus an orbit of every connector's mark; the active family cycles and follows hover or focus. |
+| `intake` | `IntakeSection` | Sources that really create tickets (email, Slack, Teams, Google Chat, Telegram) into AI triage into assignee and SLA clock; every stage is cited in the component header. Chat pills from `allowedChatPlatforms`. Duplicate detection is deliberately not shown (it runs from the new-ticket form, not intake). |
 | `saas` | `SaasSection` | `PLATFORM`, `DEPLOYMENT_MODELS` (the deployment dialog's list), trial constants. |
-| `ai` (dark) | `AiSection` | `AI_GUARDRAILS`, `AuthorityLadder`. |
+| `ai-modules` | `AiModulesSection` | `AI_MODULES` in `ai-modules-data.ts`: one line per `ai-capability.registry.ts` capability, a registry comment on each; pills derived from `PLAN_TIER_LIMITS` via `tier-gates.ts`; lines that reach no model say "No AI". |
+| `ai` (dark) | `AiSection` | Ask AI demo, example budget meter (ceiling from `PLAN_TIER_LIMITS.TEAM`), four small cards, then `AI_GUARDRAILS` and `AuthorityLadder`. |
 | `security` | `SecuritySection` | `PLAN_TIER_LIMITS`, `WORKFLOW`. |
 | `features` | `FeatureExplorer` (not in `landing/`) | `FEATURES` and `FEATURE_GROUP_SHOTS`; the count is `FEATURES.length`. One group at a time, so the grid stays short. |
-| `pricing` | `PricingSection` | See below. |
+| `pricing` | `PricingSection` | See below. Cards ripple a dotted field on hover (CSS only, `landing-px`). |
 | `faq` | `FaqSection` | `FAQ` in `faq.ts`, the same list `/contact` draws three answers from. |
 | (closing, dark) | `ClosingSection` | Trust line derived from `PLAN_TIER_LIMITS` and the trial constants; strands from `components/ui/strands-gl.tsx`. |
 | (footer) | `LandingFooter` | Fixed links, the build version. |
@@ -341,3 +345,9 @@ positives.
 
 See also: [ARCHITECTURE.md](ARCHITECTURE.md) for the router, [ROADMAP.md](ROADMAP.md) for what is
 built versus intended.
+
+## Landing additions (AI ladder, admin Ask AI, delivery scene, HR jobs)
+
+- `#ai`: `LadderStrip` (Observe, Propose, a named person approves, Apply; rungs light in turn with `landing-ladder-lit`, opacity only) with three code-backed facts, then `AdminAskCard` (tools and gates from `ai-chat-admin-tools.ts`; the rotating question is labelled Example). Each claim's code reference is in the comment above its data.
+- `#day`, step `ci`: extended with CI failure triage, scanner-finding triage, ticket and PR summary (GitHub only). No CI vendor is named (the webhook `provider` is free text). No plan pill: there is no `PLAN_TIER_LIMITS` gate for it.
+- `#modules`, People tile: `HR_JOBS` in `ModulesSection.tsx`; pills come from `pillFor`.

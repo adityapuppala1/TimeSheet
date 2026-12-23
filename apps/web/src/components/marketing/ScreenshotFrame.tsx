@@ -25,7 +25,8 @@ export function ScreenshotFrame({
   alt,
   caption,
   className,
-  priority = false
+  priority = false,
+  url
 }: {
   src: string;
   alt: string;
@@ -33,6 +34,8 @@ export function ScreenshotFrame({
   className?: string;
   /** The hero shot should not lazy-load — it's above the fold and would pop in visibly. */
   priority?: boolean;
+  /** An address shown in the window bar, e.g. "acme.timesphere.app/dashboard". Decorative; omit for the plain bar. */
+  url?: string;
 }) {
   return (
     <figure className={cn("group", className)}>
@@ -43,7 +46,7 @@ export function ScreenshotFrame({
           <span className="h-2.5 w-2.5 rounded-full bg-destructive/60" />
           <span className="h-2.5 w-2.5 rounded-full bg-warning/60" />
           <span className="h-2.5 w-2.5 rounded-full bg-success/60" />
-          <span className="ml-2 hidden h-4 flex-1 rounded bg-background/70 sm:block" />
+          <span className="ml-2 hidden h-5 flex-1 items-center rounded bg-background/70 px-3 font-mono text-[11px] text-muted-foreground sm:flex">{url}</span>
         </div>
         {/* WebP variants first, PNG as the `src` fallback. A phone was otherwise downloading and
             decoding the full 1920px capture to paint it ~350px wide. `sizes` describes the real

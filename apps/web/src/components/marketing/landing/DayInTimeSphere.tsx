@@ -56,8 +56,8 @@ const STEPS: DayStep[] = [
   {
     id: "ci",
     time: "11:40",
-    title: "Code and scans arrive",
-    body: "Your CI posts its test and scan results to your webhook, and they land on the Security page.",
+    title: "A build fails, a scan finds something",
+    body: "Your CI posts results to your webhook. A failing build gets a severity and likely root cause, a serious finding is judged real or not, and a GitHub pull request gets a summary.",
     Scene: CiScene
   },
   {

@@ -29,7 +29,7 @@
  *
  * WHO renders this: `App.tsx`'s `/` (public, unauthenticated) route.
  */
-import { PLAN_TIER_LIMITS, planTierPriceLabel, SELF_SERVE_TRIAL_DAYS, SELF_SERVE_TRIAL_TIER, type PlanTier, type PlanTierLimits } from "@timesheet/shared";
+import { planTierPriceLabel, SELF_SERVE_TRIAL_DAYS, SELF_SERVE_TRIAL_TIER } from "@timesheet/shared";
 import {
   Brain,
   Activity,
@@ -86,7 +86,6 @@ import { useSignupStatus } from "../hooks/use-signup-status";
 import { DeploymentDialog } from "../components/marketing/DeploymentDialog";
 import { PricingDialog } from "../components/marketing/PricingDialog";
 import { Reveal } from "../components/marketing/Reveal";
-import { ScreenshotFrame } from "../components/marketing/ScreenshotFrame";
 import { FeatureExplorer } from "../components/marketing/FeatureExplorer";
 import { firstSentence } from "../components/marketing/moats";
 import { ClosingSection } from "../components/marketing/landing/ClosingSection";
@@ -94,10 +93,14 @@ import { FaqSection } from "../components/marketing/landing/FaqSection";
 import { SectionHead } from "../components/marketing/landing/SectionHead";
 import { LandingFooter } from "../components/marketing/landing/LandingFooter";
 import { PricingSection } from "../components/marketing/landing/PricingSection";
+import { AiModulesSection } from "../components/marketing/landing/AiModulesSection";
+import { AutomationSection } from "../components/marketing/landing/AutomationSection";
+import { IntakeSection } from "../components/marketing/landing/IntakeSection";
 import { AiSection } from "../components/marketing/landing/AiSection";
 import { ConnectSection } from "../components/marketing/landing/ConnectSection";
 import { DifferentiatorsSection } from "../components/marketing/landing/DifferentiatorsSection";
 import { FeatureMarquee } from "../components/marketing/landing/FeatureMarquee";
+import { HeroShot } from "../components/marketing/landing/HeroShot";
 import { HeroSection } from "../components/marketing/landing/HeroSection";
 import { DayInTimeSphere, type DayStepId } from "../components/marketing/landing/DayInTimeSphere";
 import { LandingNav } from "../components/marketing/landing/LandingNav";
@@ -108,6 +111,7 @@ import { SecuritySection } from "../components/marketing/landing/SecuritySection
 import { ProofStrip } from "../components/marketing/landing/ProofStrip";
 import { TourSection } from "../components/marketing/landing/TourSection";
 import { WhySection } from "../components/marketing/landing/WhySection";
+import { lowestTierFor, TIER_LABEL, type CapabilityGate } from "../components/marketing/landing/tier-gates";
 
 /** Any lucide glyph. Typed off a concrete one so the icon fields stay checked without importing
  *  lucide's internal component type. */
@@ -118,20 +122,6 @@ type Icon = typeof Clock;
  * reading JSX, and so nothing gets buried mid-markup where a review
  * would miss it.
  * ------------------------------------------------------------------ */
-
-/** Every boolean capability gate on a plan. Keeps `lowestTierFor` from being handed a seat count. */
-type CapabilityGate = {
-  [K in keyof PlanTierLimits]: PlanTierLimits[K] extends boolean ? K : never;
-}[keyof PlanTierLimits];
-
-const TIER_ORDER: PlanTier[] = ["STARTER", "TEAM", "ENTERPRISE"];
-const TIER_LABEL: Record<PlanTier, string> = { STARTER: "Starter", TEAM: "Team", ENTERPRISE: "Enterprise" };
-
-/** The cheapest plan that actually switches a capability on, read from the enforced limits. */
-function lowestTierFor(gate: CapabilityGate): string {
-  const tier = TIER_ORDER.find((candidate) => PLAN_TIER_LIMITS[candidate][gate]);
-  return tier ? TIER_LABEL[tier] : TIER_LABEL.ENTERPRISE;
-}
 
 /** The product tour. Each entry points at a real captured screen. */
 const TOUR = [
@@ -865,10 +855,10 @@ export function Landing() {
             ProofStrip for where. The marquee chips are this page's own FEATURES titles. */}
         <div className="relative z-10 mx-auto -mt-36 max-w-6xl px-4 sm:-mt-48 sm:px-5">
           <Reveal>
-            <ScreenshotFrame
+            <HeroShot
               src="/product/dashboard.png"
               alt="The TimeSphere dashboard: this week's logged hours by state, a daily rhythm chart, week and month progress, and a day timeline of entries."
-              priority
+              url="acme.timesphere.app/dashboard"
             />
             <p className="mt-3 text-center text-xs text-muted-foreground">Real screens, generated from the running app — never a mock-up.</p>
           </Reveal>
@@ -903,6 +893,12 @@ export function Landing() {
           />
         </Section>
 
+        {/* Scheduled jobs on a 24-hour timeline; times come from the workers' own cron strings
+            (landing/automation-data.ts). */}
+        <Section id="automation" className="border-y border-border bg-muted/30">
+          <AutomationSection />
+        </Section>
+
         {/* ----------------------------------------------------------- Modules */}
         {/* Seven tiles + a role switcher. The copy is derived from FEATURES (see MODULE_COPY). */}
         <Section id="modules">
@@ -927,6 +923,11 @@ export function Landing() {
           <ConnectSection />
         </Section>
 
+        {/* Report sources -> AI triage -> assignee and SLA clock; every stage checked in IntakeSection's header. */}
+        <Section id="intake">
+          <IntakeSection />
+        </Section>
+
         {/* ----------------------------------------------------------- Built as SaaS */}
         {/* PLATFORM is the card list; the deployment cards come from DeploymentDialog's own list. */}
         <Section id="saas">
@@ -937,6 +938,12 @@ export function Landing() {
             trialPlan={TIER_LABEL[SELF_SERVE_TRIAL_TIER]}
             onCompareDeployments={() => setDeploymentOpen(true)}
           />
+        </Section>
+
+        {/* ----------------------------------------------------------- AI by module */}
+        {/* One line per registry capability, plan pills derived (landing/ai-modules-data.ts). */}
+        <Section id="ai-modules" className="border-y border-border bg-muted/30">
+          <AiModulesSection />
         </Section>
 
         {/* ----------------------------------------------------------- AI trust */}
