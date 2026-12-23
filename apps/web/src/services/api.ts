@@ -1743,6 +1743,19 @@ export interface TeamReport {
   stats: { total: number; pending: number; approved: number; rejected: number; slaBreached: number; approvedHours: number; windowDays?: number };
 }
 
+/** GET /team/people-search: public fields only (the server's allowlist). */
+export interface PeopleSearchResult {
+  id: string;
+  name: string;
+  workEmail: string;
+  avatarUrl: string | null;
+  designation: string | null;
+  department: string | null;
+  manager: { id: string; name: string } | null;
+  /** Top of the company first, ending with the direct manager. */
+  reportingLine: { id: string; name: string }[];
+}
+
 export interface OrgChartNode {
   id: string;
   name: string;
@@ -1773,6 +1786,8 @@ export const teamApi = {
     ).data,
   /** Privileged roles see the whole company tree; everyone else sees only their own subtree. */
   orgChart: async () => (await api.get<OrgChartNode[]>("/team/org-chart")).data,
+  /** Everyone in the company, for any signed-in person: public fields only, 2+ characters, at most 20. */
+  peopleSearch: async (q: string) => (await api.get<{ items: PeopleSearchResult[] }>("/team/people-search", { params: { q } })).data.items,
   /** Opt-in manager insight — sustained-overtime and implausible-daily-total flags among direct
    *  reports. Informational only, never blocks anything — see team.controller.ts's doc comment. */
   timesheetAnomalies: async () =>

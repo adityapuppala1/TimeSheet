@@ -19,6 +19,7 @@ import { hrDocumentsApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { FORM_DIALOG_CLASS, FORM_FIELD_FULL, FormSection, RequiredMark } from "../ui/form-section";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
@@ -65,11 +66,11 @@ function draftOf(t: HrDocumentTypeView | null): Draft {
 }
 
 export function HrDocumentTypeDialog({ open, type, onClose, onCloseFocus }: Readonly<HrDocumentTypeDialogProps>) {
-  // True while a save is in flight: Escape, the overlay and Not yet all stay put until it settles.
+  // True while a save is in flight: Escape, the overlay and Cancel all stay put until it settles.
   const sendingRef = useRef(false);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sendingRef.current && onClose()}>
-      <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-lg" onCloseAutoFocus={onCloseFocus}>
+      <DialogContent className={FORM_DIALOG_CLASS} onCloseAutoFocus={onCloseFocus}>
         {/* Keyed so each open starts from the type's own values. Policy types are never editable here. */}
         {open && type?.category !== "POLICY_ACK" && <TypeForm key={type?.id ?? "new"} type={type} onClose={onClose} sendingRef={sendingRef} />}
       </DialogContent>
@@ -136,19 +137,21 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
         <DialogDescription>Restricted types open only for HR with the documents permission.</DialogDescription>
       </DialogHeader>
       <form
-        className="grid min-w-0 gap-3"
+        className="grid min-w-0 gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           runInBackground(submit());
         }}
       >
+        <FormSection title="Details">
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${base}-name`}>
-            Name <span className="text-xs font-normal text-muted-foreground">(required)</span>
+            Name
+            <RequiredMark />
           </Label>
           <Input id={`${base}-name`} aria-required="true" value={d.name} maxLength={80} onChange={(e) => set("name", e.target.value)} />
         </div>
-        <div className="grid min-w-0 gap-1.5">
+        <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>
           <Label htmlFor={`${base}-desc`}>Description</Label>
           <Input id={`${base}-desc`} value={d.description} maxLength={300} onChange={(e) => set("description", e.target.value)} />
         </div>
@@ -162,6 +165,8 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
             ))}
           </select>
         </div>
+        </FormSection>
+        <FormSection title="Rules">
         <div className="grid min-w-0 gap-1">
           <div className="flex min-h-[44px] items-center gap-2">
             <Checkbox id={`${base}-sens`} checked={medical || d.sensitive} disabled={medical} aria-describedby={medical ? `${base}-sens-help` : undefined} onCheckedChange={(v) => set("sensitive", v === true)} />
@@ -177,7 +182,9 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
         {check("ver", "HR checks each upload", "requiresVerification")}
         {check("exp", "Has an expiry date", "hasExpiry")}
         {check("mask", "Masked copy only (last 4 digits)", "maskedCopyOnly")}
-        <div className="grid min-w-0 gap-1.5">
+        </FormSection>
+        <FormSection title="Upload">
+        <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>
           <Label htmlFor={`${base}-notice`}>Warning shown on upload</Label>
           <Textarea id={`${base}-notice`} rows={2} maxLength={300} value={d.uploadNotice} onChange={(e) => set("uploadNotice", e.target.value)} />
         </div>
@@ -188,6 +195,7 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
             {HR_DOCUMENT_RETENTION_NOTE}
           </p>
         </div>
+        </FormSection>
         {problem && (
           <p role="alert" className="text-sm text-destructive">
             {problem}
@@ -195,7 +203,7 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
         )}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={sending}>
             {sending ? "Saving..." : "Save"}

@@ -62,6 +62,7 @@ import { AppError } from "../middleware/error.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { assertPublicEgressTarget } from "../utils/egress.js";
 import { resolvePrompt } from "./ai-prompt.service.js";
+import { COMPANY_POLICY_DRAFT_FEATURE, COMPANY_POLICY_DRAFT_JSON_SCHEMA, buildCompanyPolicyDraftPrompt } from "./company-policy-draft-prompt.js";
 import { HR_POLICY_DRAFT_FEATURE, POLICY_DRAFT_JSON_SCHEMA, buildPolicyDraftPrompt, neutraliseDocumentDelimiters } from "./hr-policy-ai-draft-prompt.js";
 import { openUiPromptBlock } from "./ai-openui.service.js";
 import { buildAskSystemPrompt, buildAskUserTurn } from "./ai-ask-prompt.js";
@@ -1174,7 +1175,9 @@ const CONTENT_CAPTURE_DENYLIST = new Set([
   // The HR policy draft reads a whole uploaded policy document, which the feature promises never to
   // store (hr-policy-ai-draft.service.ts). Its call site already passes no prompt or output; this
   // keeps that true if someone adds them later.
-  "hr_policy_import_draft"
+  "hr_policy_import_draft",
+  // New policy > Draft with AI reads a whole uploaded policy file, which is never stored unless HR publishes it.
+  "company_policy_draft"
 ]);
 
 /**
@@ -4012,6 +4015,50 @@ export async function draftHrPolicyChunk(params: {
     feature: HR_POLICY_DRAFT_FEATURE,
     // Counts only: the document is confidential and the feature promises not to keep it.
     params: { part: params.part, parts: params.parts, chars: params.text.length },
+    parseOk: raw !== null,
+    model: chat.model,
+    provider: chat.provider,
+    inputTokens: chat.usage.inputTokens,
+    outputTokens: chat.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId,
+    promptVersionId: p.promptVersionId,
+    promptFallbackReason: p.fallbackReason
+  });
+  return { raw, model: chat.model };
+}
+
+/* ------------------------------- Company policy draft (HR policy library) -------------- */
+
+/** The AI gate for New policy > Draft with AI: master switch, budget, provider (preflight). Throws an AppError when off. */
+export async function assertCompanyPolicyDraftAiReady(): Promise<void> {
+  await preflight(null);
+}
+
+/**
+ * Restructures one uploaded policy file's text into the standard layout and returns the model's JSON, UNCHECKED (the caller
+ * sanitises it: company-policy-draft-prompt.ts#sanitiseCompanyPolicyDraft). The text is never stored: the usage log gets
+ * counts only and the feature is on CONTENT_CAPTURE_DENYLIST. The editable half of the prompt comes from resolvePrompt
+ * (which never throws); the delimiters around the text are added in code.
+ */
+export async function draftCompanyPolicyText(params: { text: string; userId?: string; signal?: AbortSignal }): Promise<{ raw: Record<string, unknown> | null; model: string }> {
+  const { settings } = await preflight(null);
+  const p = await resolvePrompt(COMPANY_POLICY_DRAFT_FEATURE, {});
+  const prompt = buildCompanyPolicyDraftPrompt(p.text, params.text);
+  // The caller hung up while the gates ran: spend nothing. callChat takes no signal, so a call already sent runs to the end.
+  if (params.signal?.aborted) throw new AppError(499, "The request was cancelled.");
+  const startedAt = Date.now();
+  const chat = await callChat(settings, {
+    feature: COMPANY_POLICY_DRAFT_FEATURE,
+    model: settings.model,
+    maxTokens: 8000,
+    prompt,
+    jsonSchema: { name: "company_policy_draft", schema: COMPANY_POLICY_DRAFT_JSON_SCHEMA }
+  });
+  const raw = parseJsonResponse(chat.text, z.record(z.string(), z.unknown()));
+  await logAIUsage({
+    feature: COMPANY_POLICY_DRAFT_FEATURE,
+    params: { chars: params.text.length },
     parseOk: raw !== null,
     model: chat.model,
     provider: chat.provider,

@@ -128,9 +128,22 @@ vi.mock("../../src/services/hr-policy-library/privacy-notice.service.js", () => 
   publishHrPrivacyNotice: (a: unknown, b: unknown) => publishHrPrivacyNotice(a, b)
 }));
 
+const draftHrPolicyFromFile = vi.fn(async (_a: unknown, _u: { buffer: Buffer; originalName: string }) => ({ ready: false as const, result: { aiUsed: false, message: "off", title: "", sections: {}, notFound: [] } }));
+const draftHrPolicyFromText = vi.fn(async (read: { ready: boolean; result?: unknown }, _o: { signal?: AbortSignal }) => read.result);
+const publishHrPolicyDraftVersion = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...DETAIL_VIEW }));
+vi.mock("../../src/services/company-policy-draft.service.js", () => ({
+  readHrPolicyDraftFile: (a: unknown, u: { buffer: Buffer; originalName: string }) => draftHrPolicyFromFile(a, u),
+  draftHrPolicyFromText: (r: { ready: boolean; result?: unknown }, o: { signal?: AbortSignal }) => draftHrPolicyFromText(r, o)
+}));
+vi.mock("../../src/services/hr-policy-library/policy-draft.service.js", () => ({
+  publishHrPolicyDraftVersion: (a: unknown, id: string, b: unknown) => publishHrPolicyDraftVersion(a, id, b)
+}));
+
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
 const { errorHandler, AppError } = await import("../../src/middleware/error.js");
-const { hrDocumentUploadLoad } = await import("../../src/middleware/hr-document-rate-limit.js");
+const { hrDocumentUploadLoad, hrDocumentUploadAdmission, hrDocumentUploadRateLimit } = await import("../../src/middleware/hr-document-rate-limit.js");
+const { aiRateLimit } = await import("../../src/middleware/ai-rate-limit.js");
+const { hrPoliciesRouter } = await import("../../src/controllers/hr-policy-library.controller.js");
 const hrmsSettings = await import("../../src/services/hrms-settings.service.js");
 const assertModule = vi.mocked(hrmsSettings.assertHrmsModuleEnabled);
 
@@ -490,5 +503,104 @@ describe("bodies and what leaves", () => {
     for (const name of [...VIEW_ROUTES, ...CONFIG_ROUTES]) expect((await ROUTES[name]()).headers["cache-control"], name).toBe("no-store");
     expect((await request(app()).get("/api/hr/policies/nope")).headers["cache-control"]).toBe("no-store");
     expect((await request(app()).get("/api/hr/people/nope/policies")).headers["cache-control"]).toBe("no-store");
+  });
+});
+
+describe("round 3 phase 3: AI draft and draft -> version routes (hr:config only)", () => {
+  const SECTIONS = { purpose: "", scope: "", policy: "Twelve days.", procedure: "", responsibilities: "", exceptions: "", review: "" };
+  const draft = () => request(app()).post("/api/hr/policies/draft").attach("file", PDF, "policy.pdf");
+  const fromDraft = () => request(app()).post(`${P}/versions/draft`).send({ sections: SECTIONS });
+
+  beforeEach(() => {
+    draftHrPolicyFromFile.mockClear();
+    draftHrPolicyFromText.mockClear();
+    publishHrPolicyDraftVersion.mockClear();
+  });
+
+  type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> } };
+  const handlersOf = (path: string) =>
+    (hrPoliciesRouter.stack as unknown as Layer[]).find((l) => l.route?.path === path && l.route.methods.post)!.route!.stack.map((s) => s.handle);
+
+  it("/draft: the AI rate limit runs after the permission gate and before the upload chain", () => {
+    const h = handlersOf("/draft");
+    const ai = h.indexOf(aiRateLimit);
+    expect(ai).toBe(1);
+    expect(h.indexOf(hrDocumentUploadRateLimit)).toBeGreaterThan(ai);
+    expect(h.indexOf(hrDocumentUploadAdmission)).toBeGreaterThan(ai);
+  });
+
+  it("/:policyId/versions/draft: the upload rate limit, then admission, like the multipart version upload", () => {
+    const h = handlersOf("/:policyId/versions/draft");
+    expect(h.indexOf(hrDocumentUploadRateLimit)).toBe(1);
+    expect(h.indexOf(hrDocumentUploadAdmission)).toBe(2);
+  });
+
+  it("the draft's running slot is given back before the AI call, and the AI call gets an abort signal", async () => {
+    as("HR_ADMIN", HR_ADMIN);
+    let runningAtAi = -1;
+    let signal: AbortSignal | undefined;
+    draftHrPolicyFromFile.mockImplementationOnce(async () => ({ ready: true, result: { aiUsed: true } }) as never);
+    draftHrPolicyFromText.mockImplementationOnce(async (_r, o) => {
+      runningAtAi = hrDocumentUploadLoad().running;
+      signal = o.signal;
+      return { aiUsed: true };
+    });
+    expect((await draft()).status).toBe(200);
+    expect(runningAtAi).toBe(0);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal!.aborted).toBe(false);
+  });
+
+  it("a client that hangs up during the AI call aborts its signal", async () => {
+    as("HR_ADMIN", HR_ADMIN);
+    let signal: AbortSignal | undefined;
+    let release!: () => void;
+    draftHrPolicyFromFile.mockImplementationOnce(async () => ({ ready: true }) as never);
+    draftHrPolicyFromText.mockImplementationOnce(async (_r, o) => {
+      signal = o.signal;
+      await new Promise<void>((r) => (release = r));
+      return {};
+    });
+    const pending = draft().timeout(300).catch(() => null);
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await pending;
+    await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    release();
+    await vi.waitFor(() => expect(hrDocumentUploadLoad()).toEqual({ admitted: 0, running: 0, waiting: 0, users: 0 }));
+  });
+
+  for (const [who, role, perms] of [
+    ["employee", "EMPLOYEE", EMPLOYEE_BASELINE],
+    ["HR (hr:view, no hr:config)", "HR", HR],
+    ["workspace admin without HR keys", "ADMIN", ADMIN]
+  ] as const) {
+    it(`${who} is refused on both routes and no service runs`, async () => {
+      as(role, [...perms]);
+      expect((await draft()).status).toBe(403);
+      expect((await fromDraft()).status).toBe(403);
+      expect(draftHrPolicyFromFile).not.toHaveBeenCalled();
+      expect(publishHrPolicyDraftVersion).not.toHaveBeenCalled();
+    });
+  }
+
+  it("HR admin reaches both; the draft upload is multipart only and takes no extra fields", async () => {
+    as("HR_ADMIN", HR_ADMIN);
+    const res = await draft();
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(draftHrPolicyFromFile.mock.calls[0][1].buffer.length).toBe(PDF.length);
+    expect(draftHrPolicyFromText).toHaveBeenCalledTimes(1);
+    expect(assertModule).toHaveBeenCalledWith("documents");
+    expect((await request(app()).post("/api/hr/policies/draft").send({})).status).toBe(415);
+    expect((await request(app()).post("/api/hr/policies/draft").field("x", "y").attach("file", PDF, "policy.pdf")).status).toBe(422);
+    expect((await fromDraft()).status).toBe(200);
+    expect(publishHrPolicyDraftVersion.mock.calls[0][1]).toBe(POLICY_ID);
+  });
+
+  it("an oversize draft upload is 413 before the service", async () => {
+    as("HR_ADMIN", HR_ADMIN);
+    const res = await request(app()).post("/api/hr/policies/draft").attach("file", Buffer.alloc(HR_DOCUMENT_MAX_BYTES + 1, 0x41), "policy.pdf");
+    expect(res.status).toBe(413);
+    expect(draftHrPolicyFromFile).not.toHaveBeenCalled();
   });
 });

@@ -6581,9 +6581,22 @@ model HrDocument {
   /// Set by an approved DOCUMENT_PURGE request (D10).
   purgedAt           DateTime?
   purgedById         String?          @db.VarChar(191)
+  /// HRMS round 3 (migration 20261222100000): versions. Every version is its own row (own file, own data key, own
+  /// status), so the queue, expiry, quota, purge, conversion and the storage migration keep working per row. The rows of
+  /// one document share versionGroupId (the first version's id; back-filled to id for existing rows; null on a policy file,
+  /// which never has versions). Exactly one row per group is current: lists, the queue and the expiry sweep read only those.
+  /// The database enforces it: the migration adds a STORED generated column `currentGroupKey` (IF(isCurrent, versionGroupId,
+  /// NULL)) with a UNIQUE index. It is deliberately not modelled here (Prisma cannot model generated columns); never write it.
+  versionGroupId     String?          @db.VarChar(191)
+  version            Int              @default(1)
+  isCurrent          Boolean          @default(true)
+  /// The uploaded size before server-side compression (null on rows stored before it existed). sizeBytes is what is stored.
+  uploadedSizeBytes  Int?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
+  /// A document's versions, newest first.
+  @@index([versionGroupId, version])
   /// A person's documents.
   @@index([userId, deletedAt])
   /// The verification queue.

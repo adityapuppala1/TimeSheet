@@ -53,6 +53,8 @@ import {
   type HrChecklistTaskView,
   type HrDocumentCategory as SharedHrDocumentCategory,
   type HrMyChecklistTasksView,
+  type HrMyChecklistRun,
+  type HrMyChecklistRunsView,
   type HrmsStatus,
   type HrPersonRef,
   type HrUnassignedChecklistPage
@@ -258,7 +260,7 @@ async function onFileDocuments(
   const byKey = new Map<string, { status: string }[]>();
   if (ownerIds.length === 0) return byKey;
   const rows = await db.hrDocument.findMany({
-    where: { [owner]: { in: [...ownerIds] }, typeId: { in: [...typeIds] }, deletedAt: null, purgedAt: null, status: { in: [...ON_FILE_STATUSES] } },
+    where: { [owner]: { in: [...ownerIds] }, typeId: { in: [...typeIds] }, deletedAt: null, purgedAt: null, isCurrent: { not: false }, status: { in: [...ON_FILE_STATUSES] } },
     select: { userId: true, preJoinerId: true, typeId: true, status: true }
   });
   for (const r of rows) {
@@ -728,4 +730,49 @@ export async function listMyHrChecklistTasks(actor: HrActor): Promise<HrMyCheckl
     return { kind: run.kind as SharedHrChecklistKind, subject: { id: subject.id, name: subject.name, avatarUrl: subject.avatarUrl }, task: hrChecklistTaskView(task, ctx) };
   });
   return { items };
+}
+
+/* ------------------------------------------------------------------ *
+ * My checklists (HRMS round 3: My profile's Checklists card)
+ * ------------------------------------------------------------------ */
+
+/** The kinds a person sees about themselves: joining and exit, never payroll. */
+const MY_RUN_KINDS = ["ONBOARDING", "OFFBOARDING"] as const;
+
+/** Signed in (any active human). The caller's OWN joining/exit runs of ENABLED kinds, newest first, at most PERSON_RUNS_MAX.
+ *  Counts only (template name, kind, status, done/total, startedAt): no run id, no task, owner, note or other person. The
+ *  subject is actor.id, never a parameter. */
+export async function listMyHrChecklistRuns(actor: HrActor): Promise<HrMyChecklistRunsView> {
+  if (!validId(actor.id)) return { items: [] };
+  const status = await getHrmsStatus();
+  const kinds = liveHrChecklistKindSpecs()
+    .filter((spec) => (MY_RUN_KINDS as readonly string[]).includes(spec.kind) && moduleOnFor(spec, status.enabled))
+    .map((spec) => spec.kind);
+  if (kinds.length === 0) return { items: [] };
+  const me = await prisma.user.findFirst({ where: { id: actor.id, ...HR_CHECKLIST_ACTIVE_HUMAN_WHERE }, select: { id: true } });
+  if (!me) return { items: [] };
+  const rows = await prisma.hrChecklistRun.findMany({
+    where: { subjectUserId: me.id, kind: { in: kinds } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: PERSON_RUNS_MAX,
+    select: { id: true, kind: true, templateName: true, status: true, createdAt: true }
+  });
+  if (rows.length === 0) return { items: [] };
+  const tasks = await prisma.hrChecklistTask.findMany({ where: { runId: { in: rows.map((r) => r.id) } }, select: { runId: true, status: true, dueDate: true } });
+  const byRun = new Map<string, { status: string; dueDate: Date }[]>();
+  for (const t of tasks) byRun.set(lower(t.runId), [...(byRun.get(lower(t.runId)) ?? []), t]);
+  const today = hrChecklistToday();
+  return {
+    items: rows.map((r) => {
+      const p = progressOf(byRun.get(lower(r.id)) ?? [], today);
+      return {
+        templateName: r.templateName,
+        kind: r.kind as HrMyChecklistRun["kind"],
+        status: r.status as SharedHrChecklistRunStatus,
+        done: p.done,
+        total: p.total,
+        startedAt: r.createdAt.toISOString()
+      };
+    })
+  };
 }

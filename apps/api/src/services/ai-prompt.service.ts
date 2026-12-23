@@ -27,6 +27,7 @@
  */
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
+import { COMPANY_POLICY_DRAFT_DEFAULT_INSTRUCTIONS, COMPANY_POLICY_DRAFT_FEATURE } from "./company-policy-draft-prompt.js";
 import { HR_POLICY_DRAFT_DEFAULT_INSTRUCTIONS, HR_POLICY_DRAFT_FEATURE } from "./hr-policy-ai-draft-prompt.js";
 
 export interface PromptPlaceholder {
@@ -534,6 +535,18 @@ SPECS.push({
   placeholders: [],
   required: [],
   defaultTemplate: HR_POLICY_DRAFT_DEFAULT_INSTRUCTIONS
+});
+
+SPECS.push({
+  feature: COMPANY_POLICY_DRAFT_FEATURE,
+  label: "Company policy draft from a file",
+  description:
+    "The instructions for restructuring an uploaded policy file (PDF or Word) into the standard policy layout for HR to review. Only the instructions are editable: the file's text, the delimiters that mark it as data and the output format are added by the app after this text, and the result is sanitised in code. HR reviews every draft; nothing is published by the AI.",
+  // No placeholders, for the same reason as hr_policy_import_draft above: everything rule 1 protects (the delimiters, the
+  // document, the output contract) is appended in code (company-policy-draft-prompt.ts#buildCompanyPolicyDraftPrompt).
+  placeholders: [],
+  required: [],
+  defaultTemplate: COMPANY_POLICY_DRAFT_DEFAULT_INSTRUCTIONS
 });
 
 const SPEC_BY_FEATURE = new Map(SPECS.map((s) => [s.feature, s]));

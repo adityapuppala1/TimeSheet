@@ -353,3 +353,18 @@ export interface HrMyChecklistTask {
 export interface HrMyChecklistTasksView {
   items: HrMyChecklistTask[];
 }
+
+/** HRMS round 3: one of the caller's OWN joining or exit checklists, as My profile shows it. Counts only: no run id, no task
+ *  titles, owners, notes or anyone else's data. */
+export interface HrMyChecklistRun {
+  templateName: string;
+  kind: "ONBOARDING" | "OFFBOARDING";
+  status: HrChecklistRunStatus;
+  done: number;
+  total: number;
+  startedAt: string;
+}
+
+export interface HrMyChecklistRunsView {
+  items: HrMyChecklistRun[];
+}

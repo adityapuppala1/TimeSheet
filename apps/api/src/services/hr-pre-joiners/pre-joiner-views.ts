@@ -128,7 +128,7 @@ async function loadToCheck(db: Prisma.TransactionClient, actor: HrActor, ids: re
   const healthTypeIds = await healthHrDocumentTypeIds(db);
   const grouped = await db.hrDocument.groupBy({
     by: ["preJoinerId"],
-    where: { AND: [hrDocumentListWhere(actor, healthTypeIds), { preJoinerId: { in: [...ids] }, status: "PENDING", deletedAt: null, purgedAt: null }] },
+    where: { AND: [hrDocumentListWhere(actor, healthTypeIds), { preJoinerId: { in: [...ids] }, status: "PENDING", deletedAt: null, purgedAt: null, isCurrent: { not: false } }] },
     _count: { _all: true }
   });
   return new Map(grouped.flatMap((g) => (g.preJoinerId === null ? [] : [[lower(g.preJoinerId), g._count._all] as const])));

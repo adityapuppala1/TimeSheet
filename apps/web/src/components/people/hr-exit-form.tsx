@@ -1,7 +1,7 @@
 /** Small form pieces the exit and retention dialogs share, so they cannot drift apart (radio rows, rehire, errors). */
 import type { ReactNode } from "react";
 
-export const EXIT_SHEET = "min-w-0 max-md:left-0 max-md:top-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-lg";
+export const EXIT_SHEET = "min-w-0 content-start max-md:left-0 max-md:top-0 max-md:max-h-dvh max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-lg";
 export const EXIT_SELECT = "focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm";
 
 export const REHIRE_OPTIONS = [

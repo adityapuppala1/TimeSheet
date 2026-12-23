@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 
 import { HR_DOCUMENT_MAX_BYTES } from "@timesheet/shared";
-import { checkHrUpload, hrDocumentFileName, normaliseHrUpload, sniffHrDocumentMime } from "../../src/services/hr-documents/document-file.js";
+import { checkHrUpload, HR_IMAGE_MAX_EDGE, hrDocumentFileName, normaliseHrUpload, sniffHrDocumentMime } from "../../src/services/hr-documents/document-file.js";
 
 const MARKER = "TS-PLAINTEXT-MARKER";
 /** Review Focus 1: an uploader's file name that carries an ID number. */
@@ -349,5 +349,53 @@ describe("hrDocumentFileName", () => {
     for (const day of ["", "2026-1-2", "14/12/2026", "2026-12-14T00:00:00Z", "../x"]) {
       expect(() => hrDocumentFileName("PAN card", day, "application/pdf")).toThrow();
     }
+  });
+});
+
+describe("round 3 compression", () => {
+  /** A noisy photo-like JPEG at high quality, so compression has something to do. */
+  async function noisyJpeg(width: number, height: number): Promise<Buffer> {
+    const raw = Buffer.alloc(width * height * 3);
+    let seed = 7;
+    for (let i = 0; i < raw.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      raw[i] = seed & 0xff;
+    }
+    return sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 100 }).toBuffer();
+  }
+
+  it("a large photo is resized to the long-edge limit (aspect kept) and comes out smaller", async () => {
+    const input = await noisyJpeg(3000, 1500);
+    const out = await normaliseHrUpload(input, "image/jpeg");
+    const meta = await sharp(out).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(["jpeg", HR_IMAGE_MAX_EDGE, HR_IMAGE_MAX_EDGE / 2]);
+    expect(out.length).toBeLessThan(input.length);
+  });
+
+  it("a small image is never enlarged", async () => {
+    const out = await normaliseHrUpload(await noisyJpeg(300, 200), "image/jpeg");
+    expect((await sharp(out).metadata()).width).toBe(300);
+  });
+
+  it("never grows: an image the compressed encode cannot shrink is stored at no more than the smaller re-encode, and below the input when either re-encode is", async () => {
+    for (const [input, mime] of [
+      [await sharp({ create: { width: 64, height: 64, channels: 3, background: "#ffffff" } }).png({ compressionLevel: 9 }).toBuffer(), "image/png"],
+      [await sharp({ create: { width: 64, height: 64, channels: 3, background: "#ffffff" } }).jpeg({ quality: 10 }).toBuffer(), "image/jpeg"],
+      [await sharp({ create: { width: 64, height: 64, channels: 3, background: "#ffffff" } }).webp({ quality: 10 }).toBuffer(), "image/webp"]
+    ] as const) {
+      const out = await normaliseHrUpload(input, mime);
+      // Still a re-encode (D3: metadata stripped), the same format.
+      expect((await sharp(out).metadata()).format).toBe(mime.split("/")[1]);
+      // An already tiny file: the output is within a few bytes of the input (container overhead), never a re-inflated copy.
+      expect(out.length).toBeLessThanOrEqual(Math.max(input.length, 200) + 64);
+    }
+    for (const input of [await noisyJpeg(800, 600), await noisyJpeg(2500, 2500)]) {
+      expect((await normaliseHrUpload(input, "image/jpeg")).length).toBeLessThan(input.length);
+    }
+  });
+
+  it("PDFs are stored byte for byte (no optimiser in the stack)", async () => {
+    const input = Buffer.from("%PDF-1.4\n%%EOF\n", "latin1");
+    expect(await normaliseHrUpload(input, "application/pdf")).toBe(input);
   });
 });

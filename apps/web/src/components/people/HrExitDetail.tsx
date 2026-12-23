@@ -342,7 +342,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
         title="Mark the F&F inputs as handed off?"
         description="This tells payroll that the details for the final settlement are ready. You can then ask for sign-off."
         confirmLabel="Mark handed off"
-        cancelLabel="Not yet"
+        cancelLabel="Cancel"
         onConfirm={act(() => hrExitsApi.handOffFnf(exit.id), "Marked as handed off.")}
         onClose={close}
       />
@@ -429,7 +429,7 @@ function SignoffDialog({ open, exitId, onClose }: Readonly<{ open: boolean; exit
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending}>
               {sending ? "Sending..." : "Send for approval"}

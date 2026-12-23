@@ -115,7 +115,7 @@ function SendForm({ month, pendingTotal, onClose }: Readonly<{ month: string; pe
         </div>
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={send.isPending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={send.isPending || needsForce || tooLong}>
             {send.isPending ? "Sending..." : "Send for lock approval"}
@@ -153,7 +153,7 @@ export function ApproveLockDialog({ open, month, view, onClose }: Readonly<Dialo
         </div>
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={approve.isPending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="button" className="min-h-[44px]" disabled={approve.isPending || blocked} onClick={() => req && approve.mutate(req.reviewHash)}>
             {approve.isPending ? "Locking..." : "Approve and lock"}
@@ -212,7 +212,7 @@ function SendBackForm({ month, onClose }: Readonly<{ month: string; onClose: () 
         </div>
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={back.isPending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={back.isPending}>
             {back.isPending ? "Sending..." : "Send back"}

@@ -29,6 +29,19 @@ const ORDINARY = { sensitive: false, category: "EDUCATION" } as const;
 const RESTRICTED = { sensitive: true, category: "IDENTITY" } as const;
 const MEDICAL = { sensitive: true, category: "MEDICAL" } as const;
 
+/** Every can.* flag false. */
+const NONE = {
+  download: false,
+  verify: false,
+  reject: false,
+  delete: false,
+  requestPurge: false,
+  newVersion: false,
+  history: false,
+  restoreVersion: false,
+  undelete: false
+};
+
 function doc(over: Partial<HrDocAccessDoc> = {}): HrDocAccessDoc {
   return { userId: "asha", uploadedById: "asha", status: "PENDING", deleted: false, purged: false, purgePending: false, type: ORDINARY, ...over };
 }
@@ -81,13 +94,7 @@ describe("hrDocumentVisibility", () => {
     ];
     for (const [v, via] of viewers) {
       expect(hrDocumentVisibility(v, doc({ purged: true, deleted: true }), via)).toBe("hidden");
-      expect(hrDocumentCan(v, doc({ purged: true, deleted: true }), via, true)).toEqual({
-        download: false,
-        verify: false,
-        reject: false,
-        delete: false,
-        requestPurge: false
-      });
+      expect(hrDocumentCan(v, doc({ purged: true, deleted: true }), via, true)).toEqual(NONE);
     }
     expect(hrDocumentVisibility(OWNER, doc({ deleted: true }), "self")).toBe("hidden");
     expect(hrDocumentVisibility(HR, doc({ deleted: true }), "hr")).toBe("open");
@@ -135,14 +142,11 @@ describe("hrDocumentCan", () => {
     expect(hrDocumentCan(HR_NO_SENSITIVE, doc(), "hr", true).verify).toBe(true);
   });
 
-  it("delete: the owner may delete their own non-VERIFIED upload, never HR's upload to them, never a VERIFIED one; hr:manage may delete an open one; works with the module off", () => {
-    for (const status of ["PENDING", "REJECTED", "NOT_REQUIRED"] as const) {
-      expect(hrDocumentCan(OWNER, doc({ status }), "self", true).delete).toBe(true);
-      expect(hrDocumentCan(OWNER, doc({ status }), "self", false).delete).toBe(true);
+  it("delete (round 3): never the owner; hr:manage may delete an open, current one; works with the module off", () => {
+    for (const status of ["PENDING", "REJECTED", "NOT_REQUIRED", "VERIFIED"] as const) {
+      expect(hrDocumentCan(OWNER, doc({ status }), "self", true).delete).toBe(false);
+      expect(hrDocumentCan(OWNER, doc({ status }), "self", false).delete).toBe(false);
     }
-    expect(hrDocumentCan(OWNER, doc({ status: "VERIFIED" }), "self", true).delete).toBe(false);
-    expect(hrDocumentCan(OWNER, doc({ uploadedById: "hal" }), "self", true).delete).toBe(false);
-    expect(hrDocumentCan(OWNER, doc({ deleted: true }), "self", true).delete).toBe(false);
     // Someone else's document via self: never.
     expect(hrDocumentCan(OTHER(), doc(), "self", true).delete).toBe(false);
 
@@ -150,22 +154,50 @@ describe("hrDocumentCan", () => {
     expect(hrDocumentCan(HR, doc({ status: "VERIFIED" }), "hr", false).delete).toBe(true);
     expect(hrDocumentCan(HR, doc({ type: MEDICAL }), "hr", false).delete).toBe(true);
     expect(hrDocumentCan(HR, doc({ deleted: true }), "hr", true).delete).toBe(false);
+    expect(hrDocumentCan(HR, doc({ current: false }), "hr", true).delete).toBe(false);
     expect(hrDocumentCan(HR_VIEW_ONLY, doc(), "hr", true).delete).toBe(false);
     expect(hrDocumentCan(HR_NO_SENSITIVE, doc({ type: RESTRICTED }), "hr", true).delete).toBe(false);
     expect(hrDocumentCan(HR_NO_SENSITIVE, doc(), "hr", true).delete).toBe(true);
     expect(hrDocumentCan(ADMIN, doc(), "hr", true).delete).toBe(false);
-    // An HR holder's own document via hr: no delete (symmetric with requestPurge); via self the owner rules apply.
+    // An HR holder's own document: no delete, via hr or via self.
     expect(hrDocumentCan(HR, doc({ userId: "hal", uploadedById: "hana" }), "hr", true).delete).toBe(false);
     expect(hrDocumentCan(HR, doc({ userId: "HAL", uploadedById: "hal" }), "hr", true).delete).toBe(false);
-    expect(hrDocumentCan(HR, doc({ userId: "hal", uploadedById: "hal" }), "self", true).delete).toBe(true);
-    expect(hrDocumentCan(HR, doc({ userId: "hal", uploadedById: "hana" }), "self", true).delete).toBe(false);
+    expect(hrDocumentCan(HR, doc({ userId: "hal", uploadedById: "hal" }), "self", true).delete).toBe(false);
+  });
+
+  it("versions (round 3): the owner may add a new version (type allows it) and open only the current one; history, restore and undelete are hr:manage only", () => {
+    const own = doc({ type: { ...ORDINARY, employeeCanUpload: true } });
+    const mine = hrDocumentCan(OWNER, own, "self", true);
+    expect(mine).toMatchObject({ download: true, newVersion: true, delete: false, history: false, restoreVersion: false, undelete: false });
+    // The type does not let employees upload; the module is off; an older version.
+    expect(hrDocumentCan(OWNER, doc(), "self", true).newVersion).toBe(false);
+    expect(hrDocumentCan(OWNER, own, "self", false).newVersion).toBe(false);
+    expect(hrDocumentCan(OWNER, { ...own, current: false }, "self", true)).toEqual(NONE);
+    // Another employee: nothing at all, via self or via hr.
+    expect(hrDocumentCan(OTHER(), own, "self", true)).toEqual(NONE);
+    expect(hrDocumentCan(OTHER(), own, "hr", true)).toEqual(NONE);
+
+    // HR with hr:manage: history, restore, new version; an older version opens and does nothing else.
+    expect(hrDocumentCan(HR, doc(), "hr", true)).toMatchObject({ newVersion: true, history: true, restoreVersion: true, undelete: false });
+    expect(hrDocumentCan(HR, doc({ current: false }), "hr", true)).toMatchObject({ download: true, verify: false, delete: false, requestPurge: false, newVersion: false, restoreVersion: false });
+    expect(hrDocumentCan(HR, doc({ deleted: true }), "hr", true)).toMatchObject({ undelete: true, newVersion: false, restoreVersion: false, history: true });
+    // hr:view only: no history, no older version, no undelete.
+    expect(hrDocumentCan(HR_VIEW_ONLY, doc(), "hr", true)).toMatchObject({ history: false, newVersion: false, restoreVersion: false });
+    expect(hrDocumentCan(HR_VIEW_ONLY, doc({ current: false }), "hr", true).download).toBe(false);
+    expect(hrDocumentCan(HR_VIEW_ONLY, doc({ deleted: true }), "hr", true).undelete).toBe(false);
+    // Locked and hidden types stay as they were: nothing.
+    expect(hrDocumentCan(HR_NO_SENSITIVE, doc({ type: RESTRICTED }), "hr", true)).toEqual(NONE);
+    expect(hrDocumentCan(HR_NO_SENSITIVE, doc({ type: MEDICAL }), "hr", true)).toEqual(NONE);
+    // An HR holder's own document: no new version, restore or undelete via hr.
+    expect(hrDocumentCan(HR, doc({ userId: "hal", uploadedById: "hana" }), "hr", true)).toMatchObject({ newVersion: false, restoreVersion: false });
+    expect(hrDocumentCan(HR, doc({ userId: "hal", deleted: true }), "hr", true).undelete).toBe(false);
   });
 
   it("hr:config alone (no hr:view) sees nothing via hr and can do nothing there", () => {
     const configOnly = viewer("cleo", ["hr:config"]);
     for (const type of [ORDINARY, RESTRICTED, MEDICAL]) {
       expect(hrDocumentVisibility(configOnly, doc({ type }), "hr")).toBe("hidden");
-      expect(hrDocumentCan(configOnly, doc({ type }), "hr", true)).toEqual({ download: false, verify: false, reject: false, delete: false, requestPurge: false });
+      expect(hrDocumentCan(configOnly, doc({ type }), "hr", true)).toEqual(NONE);
     }
   });
 
@@ -206,7 +238,7 @@ describe("pre-joiner documents (plan 4b D12: the null-owner guard)", () => {
     for (const v of [OWNER, HR, HR_ADMIN, ADMIN, MANAGER, viewer("", []), viewer("", permissionsOf("HR"))]) {
       for (const type of [ORDINARY, RESTRICTED, MEDICAL]) {
         expect(hrDocumentVisibility(v, joinerDoc({ type }), "self")).toBe("hidden");
-        expect(hrDocumentCan(v, joinerDoc({ type }), "self", true)).toEqual({ download: false, verify: false, reject: false, delete: false, requestPurge: false });
+        expect(hrDocumentCan(v, joinerDoc({ type }), "self", true)).toEqual(NONE);
       }
       expect(isHrDocumentSubject(v.id, joinerDoc())).toBe(false);
     }

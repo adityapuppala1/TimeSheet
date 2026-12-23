@@ -183,7 +183,8 @@ vi.mock("../../src/services/hr-checklists/run-views.js", () => ({
   listUnassignedHrChecklistTasks: () => listUnassignedHrChecklistTasks(),
   getHrChecklistRun: vi.fn(),
   listPersonHrChecklists: (a: unknown, id: string) => listPersonHrChecklists(a, id),
-  listMyHrChecklistTasks: (a: { id: string }) => listMyHrChecklistTasks(a)
+  listMyHrChecklistTasks: (a: { id: string }) => listMyHrChecklistTasks(a),
+  listMyHrChecklistRuns: async (a: { id: string }) => ({ items: [], owner: a.id })
 }));
 vi.mock("../../src/services/hr-checklists/run.service.js", () => ({ startHrChecklistRun: vi.fn(), cancelHrChecklistRun: vi.fn() }));
 vi.mock("../../src/services/hr-checklists/task.service.js", () => ({
@@ -772,6 +773,8 @@ const SIGNED_IN_ROUTES: readonly string[] = [
   "GET /api/hr/documents/types",
   "GET /api/hr/documents/:documentId/download",
   "DELETE /api/hr/documents/:documentId",
+  // Round 3: a new version, the owner or hr:manage (the service decides, as on DELETE).
+  "POST /api/hr/documents/:documentId/versions",
   "GET /api/hr/policies/:policyId/versions/:versionId/download",
   "POST /api/hr/policies/:policyId/acknowledge",
   // Checklist tasks: the assignee or hr:manage (the service decides; skip and edit are hr:manage's and gated).
@@ -794,6 +797,7 @@ const SIGNED_IN_ROUTES: readonly string[] = [
   "POST /api/hr/profile/me/documents",
   "GET /api/hr/profile/me/policies",
   "GET /api/hr/profile/me/checklist-tasks",
+  "GET /api/hr/profile/me/checklists",
   "GET /api/hr/profile/me/payroll",
   "GET /api/hr/profile/me",
   "PATCH /api/hr/profile/me",

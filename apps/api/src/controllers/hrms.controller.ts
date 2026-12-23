@@ -92,6 +92,7 @@ import {
   hrChecklistsRouter,
   hrChecklistTasksRouter,
   hrChecklistTemplatesRouter,
+  hrMyChecklistRunsRouter,
   hrMyChecklistTasksRouter,
   hrPersonChecklistsRouter
 } from "./hr-checklists.controller.js";
@@ -158,6 +159,7 @@ hrmsRouter.use("/access-report", hrAccessReportRouter);
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);
 hrmsRouter.use("/profile/me/checklist-tasks", hrMyChecklistTasksRouter);
+hrmsRouter.use("/profile/me/checklists", hrMyChecklistRunsRouter);
 hrmsRouter.use("/profile/me/payroll", hrMyPayrollRouter);
 hrmsRouter.use("/people/:userId/documents", hrPersonDocumentsRouter);
 hrmsRouter.use("/people/:userId/policies", hrPersonPoliciesRouter);

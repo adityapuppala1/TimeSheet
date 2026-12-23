@@ -99,7 +99,7 @@ export function HrPolicyVersionDialog({ policyId, onClose, onCloseFocus }: Reado
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending}>
               {sending ? "Uploading..." : "Publish version"}

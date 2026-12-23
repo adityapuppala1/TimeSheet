@@ -29,7 +29,7 @@ export function PasswordChangeBanner() {
         </span>
       </p>
       <Button asChild size="sm" variant="outline">
-        <Link to="/app/profile">Change password</Link>
+        <Link to="/app/profile?tab=account">Change password</Link>
       </Button>
     </div>
   );

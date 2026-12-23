@@ -299,7 +299,7 @@ describe("pre-joiner documents (plan 4b D12)", () => {
       locked: false
     });
     // The uploader may not check their own upload (S5); a pre-joiner document is never purge-requested.
-    expect(view.can).toEqual({ download: true, verify: false, reject: false, delete: true, requestPurge: false });
+    expect(view.can).toEqual({ download: true, verify: false, reject: false, delete: true, requestPurge: false, newVersion: true, history: true, restoreVersion: true, undelete: false });
 
     const row = docRow(view.id);
     expect(row).toMatchObject({ userId: null, preJoinerId: pj, uploadedById: "hal", typeId: T_PAN });

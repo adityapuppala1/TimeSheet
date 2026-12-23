@@ -119,6 +119,20 @@ const OPEN_STATUSES: HrExitStatus[] = ["SUBMITTED", "ACCEPTED"];
 
 const busy = () => new AppError(409, "Someone else is changing this exit. Try again.", { code: "HR_REQUEST_BUSY" });
 const selfExit = () => new AppError(403, "Someone else must handle your own exit.", { code: "HR_EXIT_SELF" });
+const lastSuperAdmin = () =>
+  new AppError(409, "This person is the workspace's only super admin. Make someone else a super admin first, then record their exit.", {
+    code: "HR_EXIT_LAST_SUPER_ADMIN"
+  });
+
+/** Round 3: is `userId` the only ACTIVE holder of SUPER_ADMIN (primary role or a UserRole row)? The same definition as
+ *  exit-deactivation.ts#isOnlyActiveSuperAdmin, which still blocks the deactivation itself; this refuses the HR record up front. */
+async function isOnlyActiveSuperAdmin(userId: string): Promise<boolean> {
+  const role = await prisma.role.findUnique({ where: { name: "SUPER_ADMIN" }, select: { id: true } });
+  if (!role) return false;
+  const holder = { status: "ACTIVE" as const, deletedAt: null, OR: [{ roleId: role.id }, { userRoles: { some: { roleId: role.id } } }] };
+  if ((await prisma.user.count({ where: { id: userId, ...holder } })) === 0) return false;
+  return (await prisma.user.count({ where: { ...holder, id: { not: userId } } })) === 0;
+}
 const forbidden = () => new AppError(403, "You can't do this for this exit.", { code: "HR_EXIT_FORBIDDEN" });
 const personNotFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 const requestPending = () =>
@@ -490,6 +504,7 @@ export async function recordResignation(actor: HrActor, userId: string, body: un
   // Again on the LOADED row's id (Task 6 review): the id column's collation pads trailing spaces and folds width, so a route id
   // that differs from yours can still find your own row.
   if (sameUserId(actor.id, subject.id)) throw selfExit();
+  if (await isOnlyActiveSuperAdmin(subject.id)) throw lastSuperAdmin();
   const today = hrExitToday(now);
   assertHrExitSubmittedOn(input.submittedOn, today);
   assertHrExitLastDay(input.proposedLastDay, today);

@@ -102,6 +102,7 @@ const listUnassignedHrChecklistTasks = vi.fn(async (_a: unknown, _q: unknown) =>
 const getHrChecklistRun = vi.fn(async (_a: unknown, _id: string) => ({ ...RUN_VIEW }));
 const listPersonHrChecklists = vi.fn(async (_a: unknown, _id: string) => [{ ...RUN_SUMMARY }]);
 const listMyHrChecklistTasks = vi.fn(async (_a: unknown) => ({ items: [{ kind: "ONBOARDING", subject: SUBJECT, task: TASK_VIEW }] }));
+const listMyHrChecklistRuns = vi.fn(async (_a: unknown) => ({ items: [] }));
 const startHrChecklistRun = vi.fn(async (_a: unknown, _b: unknown) => ({ ...RUN_VIEW }));
 const cancelHrChecklistRun = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...RUN_VIEW, status: "CANCELLED" }));
 const completeHrChecklistTask = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...TASK_RESULT }));
@@ -150,7 +151,8 @@ vi.mock("../../src/services/hr-checklists/run-views.js", async () => {
     listUnassignedHrChecklistTasks: (a: unknown, q: unknown) => listUnassignedHrChecklistTasks(a, q),
     getHrChecklistRun: (a: unknown, id: string) => getHrChecklistRun(a, id),
     listPersonHrChecklists: (a: unknown, id: string) => listPersonHrChecklists(a, id),
-    listMyHrChecklistTasks: (a: unknown) => listMyHrChecklistTasks(a)
+    listMyHrChecklistTasks: (a: unknown) => listMyHrChecklistTasks(a),
+    listMyHrChecklistRuns: (a: unknown) => listMyHrChecklistRuns(a)
   };
 });
 vi.mock("../../src/services/hr-checklists/run.service.js", () => ({
@@ -217,6 +219,7 @@ const ROUTES = {
   skip: () => request(app()).post(`${K}/skip`).send({ note: "Does not apply" }),
   edit: () => request(app()).patch(K).send({ dueDate: "2027-01-25" }),
   mine: () => request(app()).get("/api/hr/profile/me/checklist-tasks"),
+  myRuns: () => request(app()).get("/api/hr/profile/me/checklists"),
   person: () => request(app()).get(`/api/hr/people/${PERSON}/checklists`)
 } as const;
 type RouteName = keyof typeof ROUTES;
@@ -237,12 +240,13 @@ const SERVICE: Record<RouteName, ReturnType<typeof vi.fn>> = {
   skip: skipHrChecklistTask,
   edit: editHrChecklistTask,
   mine: listMyHrChecklistTasks,
+  myRuns: listMyHrChecklistRuns,
   person: listPersonHrChecklists
 };
 const ALL = Object.keys(ROUTES) as RouteName[];
 const MOCKS = [...new Set(Object.values(SERVICE))];
 
-const SIGNED_IN_ROUTES: RouteName[] = ["mine", "complete", "block", "reopen"];
+const SIGNED_IN_ROUTES: RouteName[] = ["mine", "myRuns", "complete", "block", "reopen"];
 const TEMPLATE_READS: RouteName[] = ["tplList", "tplGet"];
 const VIEW_ROUTES: RouteName[] = ["runs", "unassigned", "run", "person"];
 const MANAGE_ROUTES: RouteName[] = ["start", "cancel", "skip", "edit"];
@@ -437,6 +441,7 @@ describe("bodies, queries and the actor", () => {
       `${T}?x=1`,
       `${R}?x=1`,
       "/api/hr/profile/me/checklist-tasks?userId=x",
+      "/api/hr/profile/me/checklists?userId=x",
       `/api/hr/people/${PERSON}/checklists?take=5`
     ]) {
       const res = await request(app()).get(path);

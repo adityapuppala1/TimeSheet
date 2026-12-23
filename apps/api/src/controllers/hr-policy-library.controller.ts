@@ -9,7 +9,9 @@
  *     GET    /:policyId                                 hr:view or hr:config getHrPolicy
  *     PATCH  /:policyId                                 hr:config            updateHrPolicy
  *     POST   /:policyId/archive                         hr:config            setHrPolicyArchived
+ *     POST   /draft                                     hr:config, AI limiter, upload limiter, multipart   read + draft (AI; never stored; slot released before the AI call)
  *     POST   /:policyId/versions                        hr:config, upload limiter, multipart   publishHrPolicyVersion
+ *     POST   /:policyId/versions/draft                  hr:config, upload limiter, admission + slot, JSON   publishHrPolicyDraftVersion (draft -> PDF)
  *     GET    /:policyId/people?status=&cursor=&take=    hr:view              listHrPolicyPeople
  *     HEAD   /:policyId/versions/:versionId/download    405, Allow: GET (never the GET handler)
  *     GET    /:policyId/versions/:versionId/download    signed in, download limiter   downloadHrPolicyVersion
@@ -48,13 +50,21 @@
  *     anything else a generic 500 HR_INTERNAL logged by code only).
  *   - D18: nothing AI, search or analytics imports this file (hr-documents-ai-boundary.test.ts).
  */
-import { Router, type Request, type RequestHandler } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { hrPolicyAcceptSchema, hrPolicyArchiveSchema, hrPolicyInputSchema, hrPolicyVersionFieldsSchema, hrPrivacyNoticeInputSchema, hrStrictObject, permissions } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { requireAnyHrAccess, requireHrAccess } from "../middleware/hr-access.js";
-import { hrDocumentDownloadRateLimit } from "../middleware/hr-document-rate-limit.js";
+import { aiRateLimit } from "../middleware/ai-rate-limit.js";
+import {
+  hrDocumentDownloadRateLimit,
+  hrDocumentUploadAdmission,
+  hrDocumentUploadRateLimit,
+  hrDocumentUploadSlot
+} from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
-import { hrPolicyVersionUpload } from "../middleware/upload.js";
+import { hrPolicyDraftUpload, hrPolicyVersionUpload } from "../middleware/upload.js";
+import { draftHrPolicyFromText, readHrPolicyDraftFile } from "../services/company-policy-draft.service.js";
+import { publishHrPolicyDraftVersion } from "../services/hr-policy-library/policy-draft.service.js";
 import { listMyHrPolicies, acknowledgeHrPolicy, listPersonHrPolicies } from "../services/hr-policy-library/acknowledgement.service.js";
 import {
   createHrPolicy,
@@ -74,6 +84,10 @@ import { hrActorOf, hrFormErrors, hrNoStore, hrRefuseHead, hrSignedIn, hrUploadC
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROUTE_TAG = "hr-policies";
 
+/** The client hung up (while waiting for a slot, say): nobody is left to answer. */
+const clientGone = (req: Request, res: Response) => req.socket.destroyed || res.destroyed;
+const noDraftFile = () => new AppError(422, "Choose a file to upload.", { code: "HR_DOCUMENT_NO_FILE" });
+
 const personNotFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 
 const noQuery = hrStrictObject({});
@@ -89,6 +103,7 @@ const readsLibrary = requireAnyHrAccess(permissions.HR_VIEW, permissions.HR_CONF
 
 const errorTail = [hrFormErrors("HR_POLICY_INVALID"), hrRouteErrors(ROUTE_TAG)];
 const uploadChain = hrUploadChain(hrPolicyVersionUpload);
+const draftUploadChain = hrUploadChain(hrPolicyDraftUpload);
 
 /** A route param that must look like a UUID, else `notFound` (the same answer as an unknown id). */
 const uuidParam =
@@ -111,6 +126,34 @@ hrPoliciesRouter.get("/", readsLibrary, async (req, res) => {
 hrPoliciesRouter.post("/", requireHrAccess(permissions.HR_CONFIG), async (req, res) => {
   const body = hrPolicyInputSchema.parse(bodyOf(req));
   res.json(await createHrPolicy(hrActorOf(req), body));
+});
+
+// New policy > Draft with AI: the file's text is restructured for HR to review; nothing is stored or published.
+// The AI rate limit (per person) after the permission gate, as /data-transfer/policy/ai-draft does. The text is read inside
+// the shared HR upload running slot; the slot is given back BEFORE the AI call, so a slow provider never holds up ordinary
+// uploads (the admission hold stays until the response ends). A client that hangs up aborts `gone`: no AI call, or its
+// answer dropped unaudited.
+hrPoliciesRouter.post("/draft", requireHrAccess(permissions.HR_CONFIG), aiRateLimit, ...draftUploadChain, async (req, res) => {
+  const file = req.file;
+  const gone = new AbortController();
+  res.once("close", () => {
+    if (!res.writableFinished) gone.abort();
+  });
+  if (clientGone(req, res)) gone.abort();
+  try {
+    if (!file) throw noDraftFile();
+    noQuery.parse({ ...(req.body as Record<string, unknown> | undefined) });
+    const read = await hrDocumentUploadSlot(res, async () =>
+      clientGone(req, res) ? null : readHrPolicyDraftFile(hrActorOf(req), { buffer: file.buffer, originalName: file.originalname })
+    );
+    // The bytes are no longer needed once the text is out.
+    file.buffer.fill(0);
+    if (!read || clientGone(req, res)) return;
+    const view = await draftHrPolicyFromText(read, { signal: gone.signal });
+    if (!clientGone(req, res)) res.json(view);
+  } finally {
+    file?.buffer.fill(0);
+  }
 });
 
 // Before /:policyId, which would otherwise answer it (as a malformed id).
@@ -141,6 +184,13 @@ hrPoliciesRouter.post("/:policyId/versions", requireHrAccess(permissions.HR_CONF
     (raw) => hrPolicyVersionFieldsSchema.parse(raw),
     (upload) => publishHrPolicyVersion(hrActorOf(req), policyIdOf(req), upload)
   );
+});
+
+// A reviewed draft becomes the next version: rendered to a PDF and published through the same path as an uploaded file.
+// The same admission and running slot as the multipart version upload: rendering the PDF and publishing it is the same work.
+hrPoliciesRouter.post("/:policyId/versions/draft", requireHrAccess(permissions.HR_CONFIG), hrDocumentUploadRateLimit, hrDocumentUploadAdmission, async (req, res) => {
+  const view = await hrDocumentUploadSlot(res, async () => (clientGone(req, res) ? null : publishHrPolicyDraftVersion(hrActorOf(req), policyIdOf(req), bodyOf(req))));
+  if (view) res.json(view);
 });
 
 hrPoliciesRouter.get("/:policyId/people", requireHrAccess(permissions.HR_VIEW), async (req, res) => {

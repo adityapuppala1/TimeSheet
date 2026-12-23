@@ -494,3 +494,23 @@ describe("an hr:view holder's own exit checklist (plan 6 D5, final review SF2)",
     expect(JSON.stringify(await run(() => views.listUnassignedHrChecklistTasks(hana, {})))).toContain("Test hal exit access");
   });
 });
+
+describe("My checklists (HRMS round 3)", () => {
+  it("listMyHrChecklistRuns returns only the caller's own runs, counts only", async () => {
+    const asha = await run(() => views.listMyHrChecklistRuns(actor("asha", "EMPLOYEE")));
+    expect(asha.items).toHaveLength(1);
+    expect(asha.items[0]).toEqual({ templateName: expect.any(String), kind: "ONBOARDING", status: "OPEN", done: expect.any(Number), total: 6, startedAt: "2026-12-10T09:00:00.000Z" });
+    expect(Object.keys(asha.items[0]).sort()).toEqual(["done", "kind", "startedAt", "status", "templateName", "total"]);
+    const json = JSON.stringify(asha);
+    for (const leak of [R.a, R.b, "Test welcome", "Test PAN", "Test waiting", "Test not needed", "ivan", "Bea", "runId", "assignee", "note"]) {
+      expect(json, leak).not.toContain(leak);
+    }
+    // Someone else's runs never; a person with none gets an empty list; re-cased ids are the same person.
+    expect((await run(() => views.listMyHrChecklistRuns(actor("ivan", "EMPLOYEE")))).items).toEqual([]);
+    expect((await run(() => views.listMyHrChecklistRuns(actor("BEA", "EMPLOYEE")))).items).toHaveLength(1);
+    // An agent or deleted account sees nothing; the module switched off hides it all.
+    expect((await run(() => views.listMyHrChecklistRuns(actor("bot", "EMPLOYEE")))).items).toEqual([]);
+    gate.onboardingOn = false;
+    expect((await run(() => views.listMyHrChecklistRuns(actor("asha", "EMPLOYEE")))).items).toEqual([]);
+  });
+});

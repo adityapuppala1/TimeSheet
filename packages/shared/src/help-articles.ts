@@ -91,7 +91,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Profile menu (top-right avatar) → Profile; theme toggle in the top bar",
     when: "First day, and whenever your details change.",
     steps: [
-      "Open the profile menu (your avatar, top right) and choose Profile.",
+      "Open the profile menu (your avatar, top right) and choose Profile. If your workspace has People (HR), these settings are on the Account tab.",
       "Upload a profile photo — images are re-encoded, and scanned first when your admin has malware scanning on.",
       "Add your phone number so approvers can reach you about urgent items.",
       "Until you choose a theme, the app follows your device's light/dark setting, including changes while the app is open. Toggle light/dark with the sun/moon button in the top bar or Toggle theme in the command palette to save an explicit choice for this browser. The top-bar button uses a sweep animation unless reduced motion is enabled.",
@@ -661,6 +661,21 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when it is on, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
     keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"],
     screenshot: "celebrations.png"
+  },
+  {
+    id: "people-search",
+    category: "People & roles",
+    title: "Find anyone in the company and see where they sit in the org chart",
+    where: "Sidebar → My team (Org chart) → Search everyone in the company",
+    when: "You need a colleague's work email, job title or manager, or want to see where they sit in the reporting lines.",
+    steps: [
+      "Open My team (called Org chart if you approve no one's work). Everyone signed in has the search box.",
+      "Type at least 2 letters of a name, work email, job title or department. Up to 20 people are shown.",
+      "Each result shows the person's photo, name, job title, department, work email and reporting line, from the top of the company down to them.",
+      "Press View in org chart to open the chart at that person: their managers are expanded and their box is highlighted. Everyone signed in sees the whole company's org chart, showing only name, work email, photo, designation and role."
+    ],
+    notes: "Only work details are shown: never a personal email, phone number, HR record, pay or documents. Deactivated accounts, AI agents and system accounts are never listed. Searches are limited to 60 a minute per person.",
+    keywords: ["people search", "find colleague", "directory", "work email", "org chart", "reporting line", "manager", "who is", "search everyone"]
   },
   {
     id: "profile-cards-and-people-csv",
@@ -1940,16 +1955,19 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: "hr-my-profile",
     category: "People (HR)",
     title: "Keep your HR profile up to date",
-    where: "My HR profile (from your Profile page)",
+    where: "My HR profile: profile menu (top-right avatar) → Profile",
     when: "If your workspace uses People (HR), this is your own HR record: contact details, emergency contact, address and the sensitive details HR needs.",
     steps: [
-      "Open My HR profile. The page has tabs: Personal, Contact, Bank & IDs, Documents and Policies.",
+      "Open the profile menu and choose Profile. While your workspace has People (HR), My profile is laid out like the HR record: your photo, name, work email, role, department and time with the company at the top, then tabs: Personal, Contact, Bank & IDs, Documents, Policies, Team and Account.",
+      "The card beside the tabs shows how much of your record is filled in and what is still missing. Under it, Checklists shows your own joining or exit checklist with a progress bar (how many of its steps are done) and its status; the steps themselves stay with HR. With no checklist it says No checklists yet. Your change requests and payroll days are listed below that.",
+      "Team shows your manager and the people who report to you. Account holds your photo, phone, time zone, password, two-step sign-in, face verification, signed-in devices and appearance, as before.",
       "Edit an everyday detail such as an address or an emergency contact, then Save. It changes straight away.",
       "Sensitive details (bank account, PAN, legal name and similar) always show hidden, with only the last few characters visible. Click Show to see one. Each time you do, the app records that you looked, never the value.",
-      "To change a sensitive detail, use the change request described in \"Change your bank details, PAN or legal name\".",
+      "A locked detail shows its value with Request change. That sends it to HR through the change request described in \"Change your bank details, PAN or legal name\"; what you may edit directly is exactly what it was before.",
+      "Documents lets you view and upload your own documents; you cannot delete them or see their version history (HR can). Policies lists the policies waiting for you to read and accept.",
       "Use Download my data in the page header to get a copy of your record (see \"Download a copy of your HR data\")."
     ],
-    notes: "Everyone has an HR record, so My HR profile needs no special permission. If People (HR) is switched off for your workspace you can still read your record and download it; you just cannot change it. Which parts of People (HR) your workspace has depends on its plan: Team plans include profiles, documents, policies and onboarding; Enterprise adds exits and the payroll hand-off.",
+    notes: "Old links to My HR profile (in notifications and emails) open My profile on the same tab. Everyone has an HR record, so My profile needs no special permission. If People (HR) is switched off for your workspace you can still read your record and download it; you just cannot change it. Which parts of People (HR) your workspace has depends on its plan: Team plans include profiles, documents, policies and onboarding; Enterprise adds exits and the payroll hand-off.",
     keywords: ["hr profile", "my profile", "emergency contact", "address", "personal details", "people hr", "hrms", "employee record", "reveal", "masked"]
   },
   {
@@ -1978,11 +1996,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open My HR profile → Documents. Your uploaded documents are listed with their status.",
       "Choose Upload a document, pick the type and the file, and confirm. PDF, PNG, JPEG and WebP files up to 10 MB are accepted.",
       "The status starts as Pending. Someone in HR, never you and never the person who uploaded it, checks it and marks it Verified or Rejected. You get a notice either way.",
-      "If it is Rejected, upload a corrected file. A decision is final for that file; a new upload starts a new check.",
-      "Use Download to open one of your own files again."
+      "Choose View to open a document in a side panel: PDFs show in the browser's PDF viewer and images inline. Download saves a copy.",
+      "To replace a file (a renewed passport, a clearer scan, or after a rejection), open the ⋯ menu or the viewer and choose New version. The new version starts a new check; the earlier one is kept for HR's records."
     ],
-    notes: "Files are stored encrypted and the original file name is never kept, so a name such as an ID number cannot leak. Medical documents are visible to HR only if your workspace allows it, and never to your manager. A type that needs no check shows as On file instead of Verified. Documents are part of the plans that include the documents module; if it is off you can still read and download what you already uploaded.",
-    keywords: ["document", "upload", "verify", "verified", "rejected", "id proof", "certificate", "pending", "file", "expiry"]
+    notes: "You cannot delete your documents yourself and you only ever see the current version; HR can delete one, see every version and bring an earlier one back. Images are compressed when stored (at most 2000 pixels on the long edge), and the viewer shows how much was saved, such as Compressed 3.4 MB → 556 KB; PDFs are stored as they are. Word files are not accepted: save them as PDF first. Files are stored encrypted and the original file name is never kept, so a name such as an ID number cannot leak. Medical documents are visible to HR only if your workspace allows it, and never to your manager. A type that needs no check shows as On file instead of Verified. Documents are part of the plans that include the documents module; if it is off you can still view and download what you already uploaded.",
+    keywords: ["document", "upload", "verify", "verified", "rejected", "id proof", "certificate", "pending", "file", "expiry", "view", "preview", "new version", "replace", "compress"]
   },
   {
     id: "hr-policies-ack",
@@ -2132,10 +2150,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open People > HR documents. The list shows each document's person, type and status.",
       "Open a Pending document, check it, then choose Verify or Don't accept. A rejection needs a reason; the person is told.",
       "Use the Waiting to be checked and Expiring tabs; Expiring shows documents whose expiry date is coming up. Reminders go out by email without naming the document type or date.",
+      "On a person's Documents tab, choose View to open a document in a side panel. The panel shows its status, how much the upload was compressed, and Download, New version and Delete.",
+      "The panel's Version history lists every version with who uploaded it and when, its status, who checked it and the reason. Choose View to open an older one, or Restore to make it the current version again.",
+      "Delete is in the ⋯ menu. A deleted document leaves the list but is kept: tick Show deleted and choose Restore from the ⋯ menu to bring it back. To remove it for good, choose Request purge.",
       "To set up what people must upload, see \"Edit checklist templates and document types\"."
     ],
-    notes: "You cannot check a document you uploaded or one about yourself, and a decision is final: the person uploads a new file instead. You can upload on someone's behalf from their own page, but not on your own record: use My HR profile for that. Medical documents need an extra permission. Files stay encrypted, and the original file name is never kept. The workspace has a storage quota; if an upload is refused for size, free space by purging deleted files or ask your admin.",
-    keywords: ["verify document", "reject document", "expiry", "expiring", "document check", "upload for", "storage", "quota", "medical"]
+    notes: "Only HR with HR manage access and super admins can delete documents, see version history and restore versions; employees can view, download and upload new versions of their own documents but cannot delete them or see older versions. Restricted and medical types keep their extra permission. You cannot check a document you uploaded or one about yourself, and a decision is final: the person uploads a new version instead. You can upload on someone's behalf from their own page, but not on your own record: use My HR profile for that. Medical documents need an extra permission. Files stay encrypted, and the original file name is never kept. The workspace has a storage quota; if an upload is refused for size, free space by purging deleted files or ask your admin.",
+    keywords: ["verify document", "reject document", "expiry", "expiring", "document check", "upload for", "storage", "quota", "medical", "view document", "version history", "restore version", "delete document", "compression"]
   },
   {
     id: "hr-onboarding",
@@ -2198,7 +2219,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "Someone is leaving: they resigned, you are ending their contract, or you need to finish the paperwork.",
     steps: [
       "Open People > Exits. Open exits are listed with type, status, last day and notice.",
-      "To record a resignation for someone, choose Record an exit, pick Resignation and enter the date their letter was handed in (up to 30 days back). Usually the person submits their own resignation from My HR profile.",
+      "To record a resignation for someone, choose Record an exit, pick Resignation and enter the date their letter was handed in (up to 30 days back). You can pick any active person, including managers, admins and other HR people. Usually the person submits their own resignation from My HR profile.",
       "To accept one, open it and choose Accept, with the last working day. If their manager has not accepted yet, the app asks \"Accept without the manager?\" and you confirm.",
       "If the last day is earlier than the notice period allows, choose Ask for a notice waiver. A second person approves it.",
       "To change the last day later, choose Change last day on the exit. To end a contract or start a termination, choose Record an exit and pick the kind; both need a second person's approval.",
@@ -2206,7 +2227,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "When the last day is near, choose Mark inputs handed off, then Ask for sign-off, for the full and final settlement. A second person signs off.",
       "Once the last working day is over in the person's own time zone (checked every hour, not at a fixed time), the account is deactivated and their sessions end."
     ],
-    notes: "You cannot act on your own exit, and your own exit never appears in the list for you. An exit that is no longer open is refused with \"already decided or withdrawn\". After acceptance you can rescind it before the last day: a resignation by any HR manager, an HR-started exit by an approver who did not ask for it. Rescinding clears the last day. Once a person's records are erased under retention, exit changes for them are refused. Exits are part of Enterprise plans.",
+    notes: "You cannot act on your own exit, and your own exit never appears in the list for you. The workspace's only active super admin cannot have an exit recorded: make someone else a super admin first. An exit that is no longer open is refused with \"already decided or withdrawn\". After acceptance you can rescind it before the last day: a resignation by any HR manager, an HR-started exit by an approver who did not ask for it. Rescinding clears the last day. Once a person's records are erased under retention, exit changes for them are refused. Exits are part of Enterprise plans.",
     keywords: ["exit", "resignation", "termination", "notice period", "waiver", "last day", "exit interview", "full and final", "f&f", "rehire", "offboarding", "deactivate"]
   },
   {
@@ -2236,14 +2257,17 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "People > Policy library",
     when: "You want to publish or update a company policy or the HR privacy notice and follow who has accepted.",
     steps: [
-      "Open People > Policy library. HR admins can create a policy: give it a title, description and who it applies to (employment types and sites; empty means everyone).",
+      "Open People > Policy library and choose New policy. Step 1: upload a PDF or Word (.docx) file, pick a starter template (leave, code of conduct, POSH, remote and hybrid work, IT and acceptable use, travel and expenses), or start blank.",
+      "With a file, choose Draft with AI to have the workspace AI lay it out in the standard sections (purpose, scope, policy, procedure and approvals, responsibilities, exceptions, review and effective date), or Use my file as-is to publish the PDF unchanged (PDF only; a Word file must be drafted or saved as PDF first).",
+      "Step 2: review and edit the title, description and every section. Sections your file did not cover are marked Not found in your file: write them or leave them empty. Starter templates are starting points to adapt, not legal advice.",
+      "Step 3: choose who it applies to (employment types and sites; empty means everyone) and Save. Saving creates the policy and publishes the reviewed draft as its first version (as a PDF).",
       "Publish a version by uploading the file (PDF, PNG, JPEG or WebP, up to 10 MB). Everyone in scope is asked to accept it.",
       "For the privacy notice, edit the text and publish. Each new version asks everyone again.",
       "Open a policy to see who has accepted and who is still pending, by name.",
       "To stop asking, archive the policy. Past versions and acceptances stay on record."
     ],
-    notes: "Changing a title, description or scope does not make a new version; only publishing a file does. Counts follow today's people: a joiner, a site move or a leaver shows on the next read. Publishing needs the HR configure permission, and viewing the acceptances needs HR view; HR people without configure can read but not publish. Acceptance records hold the date and the IP address kept as evidence. The screen does not show the IP address, but the matching Audit log row does, to people with HR view. The policy library is part of the documents module.",
-    keywords: ["policy", "publish", "acceptance", "privacy notice", "version", "scope", "archive", "pending", "acknowledge", "library"]
+    notes: "The AI never publishes: nothing is asked of anyone until you save. Your uploaded file is read for its text and not kept, unless you use it as-is. If AI is off or out of budget for your workspace, use the file as-is or start from a template or blank. Changing a title, description or scope does not make a new version; only publishing a file does. Counts follow today's people: a joiner, a site move or a leaver shows on the next read. Publishing needs the HR configure permission, and viewing the acceptances needs HR view; HR people without configure can read but not publish. Acceptance records hold the date and the IP address kept as evidence. The screen does not show the IP address, but the matching Audit log row does, to people with HR view. The policy library is part of the documents module.",
+    keywords: ["policy", "publish", "acceptance", "privacy notice", "version", "scope", "archive", "pending", "acknowledge", "library", "template", "ai draft", "posh", "word", "upload"]
   },
   {
     id: "hr-settings",

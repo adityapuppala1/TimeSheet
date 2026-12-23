@@ -1,7 +1,8 @@
 /** One person's HR record (/app/people/:userId), for HR. Reads stay open when People (HR) is off (no RequireHrms). */
 import { useQuery } from "@tanstack/react-query";
-import { Briefcase, Building2, CalendarClock, UserRound } from "lucide-react";
+import { UserRound } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router";
+import { HrIdentityStrip } from "../components/people/HrIdentityStrip";
 import { HrExportRecordMenu } from "../components/people/HrExportRecordMenu";
 import { HrPersonExitLink } from "../components/people/HrExitList";
 import { HrPersonChecklists } from "../components/people/HrPersonChecklists";
@@ -13,33 +14,11 @@ import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { HR_MODULE_OFF_BANNER, isSelf, tenureLabel } from "../lib/hr-profile";
+import { HR_MODULE_OFF_BANNER, isSelf } from "../lib/hr-profile";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
 import { hrProfileApi, hrProfileKey } from "../services/hr-api";
 import { useAuthStore } from "../store/auth";
-
-/** Who this is at a glance: role, department and tenure, from the profile the page already loaded. Renders nothing when all three are empty. */
-function IdentityStrip({ designation, department, joinDate }: Readonly<{ designation: string | null; department: string | null; joinDate: string | null }>) {
-  const tenure = tenureLabel(joinDate, new Date());
-  const items = [
-    { Icon: Briefcase, label: "Role", value: designation },
-    { Icon: Building2, label: "Department", value: department },
-    { Icon: CalendarClock, label: "With the company", value: tenure }
-  ].filter((i) => i.value);
-  if (items.length === 0) return null;
-  return (
-    <dl aria-label="Identity" className="flex min-w-0 flex-wrap gap-2">
-      {items.map(({ Icon, label, value }) => (
-        <div key={label} className="flex min-w-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm shadow-xs">
-          <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          <dt className="sr-only">{label}</dt>
-          <dd className="min-w-0 break-words">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 export const HR_PERSON_NOT_FOUND_TEXT = "This person isn't in the HR directory.";
 
@@ -50,13 +29,13 @@ function isNotFound(error: unknown): boolean {
 
 /**
  * Keyed on userId so navigating A to B remounts: A's unsaved edits and revealed values can never reach B.
- * Your own row goes to My HR profile: the /people routes gate on hr:* keys alone (no owner rights),
+ * Your own row goes to My profile: the /people routes gate on hr:* keys alone (no owner rights),
  * so Show and Save there would refuse what /profile/me allows you.
  */
 export function PeoplePersonPage() {
   const { userId = "" } = useParams();
   const selfId = useAuthStore((s) => s.user?.id);
-  if (isSelf(userId, selfId)) return <Navigate to="/app/profile/hr" replace />;
+  if (isSelf(userId, selfId)) return <Navigate to="/app/profile" replace />;
   return <PeoplePersonBody key={userId} userId={userId} />;
 }
 
@@ -111,7 +90,7 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
-          <IdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} />
+          <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} />
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0">
               <HrProfileTabs userId={userId} view={view} mode="hr" />

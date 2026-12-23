@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
+import { HrArchiveConfirmDialog } from "./HrArchiveConfirmDialog";
 import { HrDocumentTypeDialog } from "./HrDocumentTypeDialog";
 import { HrEmptyState, revealProps } from "./ui";
 
@@ -43,6 +44,7 @@ export function HrDocumentTypes() {
   const [dialog, setDialog] = useState<{ type: HrDocumentTypeView | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState<HrDocumentTypeView | null>(null);
 
   const list = useQuery({ queryKey: hrDocumentTypesKey(includeArchived), queryFn: () => hrDocumentsApi.types(includeArchived), retry: false });
   const rows = list.data ?? [];
@@ -152,7 +154,11 @@ export function HrDocumentTypes() {
                               Edit
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuItem className="min-h-[44px]" onSelect={() => runInBackground(toggleArchive(t))}>
+                          <DropdownMenuItem className="min-h-[44px]" onSelect={() => {
+                    if (t.archived) return runInBackground(toggleArchive(t));
+                    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                    setConfirmArchive(t);
+                  }}>
                             {t.archived ? "Restore" : "Archive"}
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -166,6 +172,14 @@ export function HrDocumentTypes() {
         </div>
       )}
       <p className="min-w-0 break-words text-sm text-muted-foreground">Retention periods are defaults. Confirm them with your counsel.</p>
+      <HrArchiveConfirmDialog
+        open={confirmArchive !== null}
+        title="Archive this document type?"
+        description={`"${confirmArchive?.name ?? ""}" is hidden from new use. Anything already using it keeps it, and you can restore it from Show archived.`}
+        onConfirm={() => (confirmArchive ? toggleArchive(confirmArchive) : Promise.resolve())}
+        onClose={() => setConfirmArchive(null)}
+        onCloseFocus={restoreFocus}
+      />
       <HrDocumentTypeDialog open={dialog !== null} type={dialog?.type ?? null} onClose={() => setDialog(null)} onCloseFocus={restoreFocus} />
     </div>
   );

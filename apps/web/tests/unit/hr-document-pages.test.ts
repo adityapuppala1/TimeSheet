@@ -255,7 +255,7 @@ describe("Document type dialog", () => {
     expect(sens().getAttribute("aria-checked")).toBe("true");
     expect(document.body.textContent).toContain("Medical documents are always restricted.");
   });
-  it("ignores Escape while a save is in flight and disables Not yet", async () => {
+  it("ignores Escape while a save is in flight and disables Cancel", async () => {
     const onClose = vi.fn();
     mount(createElement(HrDocumentTypeDialog, { open: true, type: null, onClose, onCloseFocus: vi.fn() }));
     const name = document.querySelector('input[id$="-name"]') as HTMLInputElement;
@@ -267,7 +267,7 @@ describe("Document type dialog", () => {
     post.mockReturnValue(new Promise(() => {}));
     await click(button("Save")!);
     await flush();
-    expect((button("Not yet") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Cancel") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });

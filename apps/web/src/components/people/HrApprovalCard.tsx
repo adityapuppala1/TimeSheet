@@ -292,7 +292,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
             </p>
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel className="min-h-[44px]" disabled={deciding}>Not yet</AlertDialogCancel>
+            <AlertDialogCancel className="min-h-[44px]" disabled={deciding}>Cancel</AlertDialogCancel>
             <Button variant={dialog === "approve" ? "default" : "destructive"} className="min-h-[44px]" disabled={confirmDisabled} onClick={() => runInBackground(confirm())}>
               {deciding ? "Working..." : copy.action}
             </Button>

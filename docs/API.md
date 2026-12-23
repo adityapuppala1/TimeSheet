@@ -4184,6 +4184,8 @@ Sensitive document kinds also need `hr:documents:sensitive`. Not-found: `HR_DOCU
 | `POST /policies`, `PATCH /policies/:policyId`, `POST .../archive` | `hr:config` | Create, edit, archive |
 | `GET /policies/scope-options` | `hr:config` | Sites for a policy's scope |
 | `POST /policies/:policyId/versions` | `hr:config` | Publish a version (multipart) |
+| `POST /policies/draft` | `hr:config` | New policy, Draft with AI: one PDF or .docx (magic bytes, 10 MB); its text is laid out in the standard sections for HR to review. Never stored; `aiUsed: false` with a fixed message when the workspace AI is off or fails |
+| `POST /policies/:policyId/versions/draft` | `hr:config` | Publish a reviewed draft `{ sections, changeNote? }` as the next version (rendered to a PDF, then the normal publish) |
 | `GET /policies/:policyId/people` | `hr:view` | Who has accepted and who is pending |
 | `GET /policies/:policyId/versions/:versionId/download` | signed in | Download a version (records that it was opened by you) |
 | `POST /policies/:policyId/acknowledge` | signed in | Accept the current version, as yourself. 409 `POLICY_NOT_OPENED` until you have downloaded that version |

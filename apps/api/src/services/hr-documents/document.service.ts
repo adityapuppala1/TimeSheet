@@ -32,8 +32,12 @@
  *     HR_DOCUMENT_DECIDED and writes nothing. A decision is final. The reject reason (shared
  *     hrDocumentReasonSchema) is stored on the row only: never in the audit row, a notice or a log.
  *   - D10 (Task 6): delete is soft (deletedAt, deletedById); the row and the file stay until a purge.
- *     The owner deletes through the self rules (their own upload, not VERIFIED), anyone else through
- *     the hr rules (hr:manage, open, not the subject). A second delete is 409 HR_DOCUMENT_DECIDED.
+ *     Round 3: HR only (hr:manage, open, not the subject, the current version); the owner gets 403 and
+ *     uploads a new version instead. A second delete is 409 HR_DOCUMENT_DECIDED; HR can undelete.
+ *   - Round 3 VERSIONS: every version is its own row (own file, key, status), grouped by versionGroupId;
+ *     exactly one is isCurrent. Lists, the queue and expiry read current rows only. A new version runs the
+ *     upload path with `replaces` (the previous current row is re-checked under the same locks, then
+ *     superseded in the same commit). History and restore are HR's (hr:manage via hr), never the owner's.
  *   - Every action refuses before any side effect, in an order that says nothing about a hidden
  *     document: hidden is the 404 of an unknown id, then locked (403 HR_DOCUMENT_RESTRICTED), then
  *     the rest. The same checks run again under the locks, on a fresh read.
@@ -143,6 +147,7 @@ import {
   type HrDocumentQueuePage,
   type HrDocumentStatus as SharedHrDocumentStatus,
   type HrDocumentUploadFields,
+  type HrDocumentVersionView,
   type HrDocumentView,
   type HrPersonRef
 } from "@timesheet/shared";
@@ -256,7 +261,11 @@ const VIEW_SELECT = {
   decidedAt: true,
   deletedAt: true,
   purgedAt: true,
-  createdAt: true
+  createdAt: true,
+  versionGroupId: true,
+  version: true,
+  isCurrent: true,
+  uploadedSizeBytes: true
 } as const satisfies Prisma.HrDocumentSelect;
 
 type DocRow = Prisma.HrDocumentGetPayload<{ select: typeof VIEW_SELECT }>;
@@ -265,7 +274,7 @@ type DocRow = Prisma.HrDocumentGetPayload<{ select: typeof VIEW_SELECT }>;
  *  buildHrDocumentViews. Never an omitted column. */
 export const HR_DOCUMENT_VIEW_SELECT = VIEW_SELECT;
 
-const TYPE_SELECT = { id: true, name: true, category: true, sensitive: true, maskedCopyOnly: true } as const satisfies Prisma.HrDocumentTypeSelect;
+const TYPE_SELECT = { id: true, name: true, category: true, sensitive: true, maskedCopyOnly: true, employeeCanUpload: true } as const satisfies Prisma.HrDocumentTypeSelect;
 type TypeFacts = Prisma.HrDocumentTypeGetPayload<{ select: typeof TYPE_SELECT }>;
 
 /** 4b D12: whom a document belongs to. A user (userId), or a pre-joiner (preJoinerId) who has no account yet. */
@@ -296,7 +305,8 @@ function accessDoc(row: DocRow, userId: string | null, type: TypeFacts, purgePen
     deleted: row.deletedAt !== null,
     purged: row.purgedAt !== null,
     purgePending,
-    type: { sensitive: type.sensitive, category: type.category as SharedHrDocumentCategory }
+    current: row.isCurrent,
+    type: { sensitive: type.sensitive, category: type.category as SharedHrDocumentCategory, employeeCanUpload: type.employeeCanUpload }
   };
 }
 
@@ -331,6 +341,9 @@ function viewOf(viewer: HrActor, row: DocRow, doc: HrDocAccessDoc, type: TypeFac
     fileName: row.fileName,
     mime: row.mime as HrDocumentMime,
     sizeBytes: row.sizeBytes,
+    originalSizeBytes: row.uploadedSizeBytes,
+    version: row.version ?? 1,
+    isCurrent: row.isCurrent !== false,
     expiresOn,
     expiryState: hrDocumentExpiryState(expiresOn, serverToday),
     expiryDaysLeft: expiresOn === null ? null : hrDaysUntil(expiresOn, serverToday),
@@ -437,7 +450,7 @@ export async function listHrDocuments(actor: HrActor, subjectUserId: string, via
   const q = listQuery.parse(query ?? {});
   const { subject } = await routeSubject(actor, subjectUserId, via);
   const withDeleted = via === "hr" && q.includeDeleted === "true" && holds(actor, permissions.HR_MANAGE);
-  const conditions: Prisma.HrDocumentWhereInput[] = [{ userId: subject.id }, { purgedAt: null }];
+  const conditions: Prisma.HrDocumentWhereInput[] = [{ userId: subject.id }, { purgedAt: null }, { isCurrent: { not: false } }];
   if (!withDeleted) conditions.push({ deletedAt: null });
   // The owner sees their own health documents; the hr side drops them in the query for a viewer without the key.
   if (via === "hr") conditions.push(hrDocumentListWhere(actor, await healthHrDocumentTypeIds(prisma)));
@@ -463,7 +476,7 @@ async function visiblePreJoinerId(actor: HrActor, preJoinerId: unknown): Promise
 export async function listHrPreJoinerDocuments(actor: HrActor, preJoinerId: string, query: unknown): Promise<HrDocumentView[]> {
   const q = listQuery.parse(query ?? {});
   const ownerId = await visiblePreJoinerId(actor, preJoinerId);
-  const conditions: Prisma.HrDocumentWhereInput[] = [{ preJoinerId: ownerId }, { userId: null }, { purgedAt: null }];
+  const conditions: Prisma.HrDocumentWhereInput[] = [{ preJoinerId: ownerId }, { userId: null }, { purgedAt: null }, { isCurrent: { not: false } }];
   if (!(q.includeDeleted === "true" && holds(actor, permissions.HR_MANAGE))) conditions.push({ deletedAt: null });
   conditions.push(hrDocumentListWhere(actor, await healthHrDocumentTypeIds(prisma)));
   const [rows, moduleOn] = await Promise.all([
@@ -491,7 +504,7 @@ export async function listHrDocumentQueue(actor: HrActor, query: unknown): Promi
   const q = queueQuery.parse(query ?? {});
   const take = q.take ?? QUEUE_TAKE_DEFAULT;
   const listWhere = hrDocumentListWhere(actor, await healthHrDocumentTypeIds(prisma));
-  const conditions: Prisma.HrDocumentWhereInput[] = [{ status: "PENDING" }, { deletedAt: null }, { purgedAt: null }, { userId: { not: null } }, listWhere];
+  const conditions: Prisma.HrDocumentWhereInput[] = [{ status: "PENDING" }, { deletedAt: null }, { purgedAt: null }, { isCurrent: { not: false } }, { userId: { not: null } }, listWhere];
   if (q.typeId !== undefined) conditions.push({ typeId: q.typeId });
   if (q.cursor !== undefined) {
     // Through the same visibility clause: a cursor naming a hidden document is the same answer as an unknown one.
@@ -552,6 +565,8 @@ interface UploadTarget {
   selfUploaderId: string | null;
   /** The owner's lock(s) and re-checks, taken right after the type's share lock (LOCK ORDER). */
   lockOwner: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** Round 3: a new version of this document (its current row's id). Absent: a new document (version 1 of its own group). */
+  replaces?: string;
 }
 
 /** Steps 1-10 of plan 3a Task 5, in order; each refusal happens before any write unless noted. Returns the uploader's view. */
@@ -669,9 +684,13 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
       await assertNotDuplicate(tx, owner, type.id, sealed.sha256);
       // Gap fix D1: the reservation goes in the same commit as the row (gone or dead: 409 HR_REQUEST_BUSY, rolled back).
       await consumeHrStorageReservation(tx, id);
+      const versioning = target.replaces === undefined ? { versionGroupId: id, version: 1 } : await supersedeCurrentTx(tx, target.replaces, owner, type.id);
       const created = await tx.hrDocument.create({
         data: {
           id,
+          ...versioning,
+          isCurrent: true,
+          uploadedSizeBytes: upload.buffer.length,
           ...ownerColumns(owner),
           typeId: type.id,
           fileName: hrDocumentFileName(type.name, todayKeyFor(new Date(), null, serverTimezone), mime),
@@ -686,8 +705,8 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
         },
         select: VIEW_SELECT
       });
-      await auditTx(tx, actorId, "hr.document_uploaded", HR_DOCUMENT_ENTITY, id, auditMetaOf(owner, id), ipOf(actor));
-      const facts: TypeFacts = { id: type.id, name: type.name, category: type.category, sensitive: type.sensitive, maskedCopyOnly: type.maskedCopyOnly };
+      await auditTx(tx, actorId, target.replaces === undefined ? "hr.document_uploaded" : "hr.document_version_uploaded", HR_DOCUMENT_ENTITY, id, auditMetaOf(owner, id), ipOf(actor));
+      const facts: TypeFacts = { id: type.id, name: type.name, category: type.category, sensitive: type.sensitive, maskedCopyOnly: type.maskedCopyOnly, employeeCanUpload: type.employeeCanUpload };
       return { row: created, typeAtLock: facts };
     }, HR_TX_OPTIONS));
   } catch (error) {
@@ -708,7 +727,17 @@ async function storeHrUpload(actor: HrActor, upload: HrDocumentUpload, fields: H
 }
 
 /** No actions: the fallback view offers none (the next list derives them from the rows as they are then). */
-const NO_ACTIONS: HrDocumentView["can"] = { download: false, verify: false, reject: false, delete: false, requestPurge: false };
+const NO_ACTIONS: HrDocumentView["can"] = {
+  download: false,
+  verify: false,
+  reject: false,
+  delete: false,
+  requestPurge: false,
+  newVersion: false,
+  history: false,
+  restoreVersion: false,
+  undelete: false
+};
 
 /**
  * The actor's view of a document whose upload, verify or reject has just committed. Normally buildHrDocumentViews (the same
@@ -718,7 +747,7 @@ const NO_ACTIONS: HrDocumentView["can"] = { download: false, verify: false, reje
  * never anything newer. It names nobody (uploadedBy and decidedBy null) and offers no actions; the log carries the id
  * and a code only. The next list applies D7 to the rows as they are then.
  */
-async function committedView(actor: HrActor, row: DocRow, typeAtLock: TypeFacts, via: HrDocumentVia, what: "upload" | "verify" | "reject"): Promise<HrDocumentView> {
+async function committedView(actor: HrActor, row: DocRow, typeAtLock: TypeFacts, via: HrDocumentVia, what: "upload" | "verify" | "reject" | "restore" | "undelete"): Promise<HrDocumentView> {
   let reason: string;
   try {
     const [built] = await buildHrDocumentViews(actor, [row], via, true);
@@ -767,6 +796,8 @@ export async function downloadHrDocument(actor: HrActor, documentId: string): Pr
   const via: HrDocumentVia = isHrDocumentSubject(actor.id, doc) ? "self" : "hr";
   const visibility = hrDocumentVisibility(actor, doc, via);
   if (visibility === "hidden" || doc.deleted || doc.purged) throw documentNotFound();
+  // Round 3: an older version is HR's (hr:manage via hr). For anyone else it is the 404 of an unknown id.
+  if (visibility === "open" && !hrDocumentCan(actor, doc, via, true).download) throw documentNotFound();
   if (!row.storageKey || !row.dataKeyEnc || !row.sha256) throw documentNotFound();
   if (visibility === "locked") throw downloadRestricted();
   // The stored (sniffed) type, never a client's: a row that does not hold one of ours serves nothing.
@@ -830,7 +861,7 @@ function assertMayDecide(viewer: HrDocAccessViewer, target: ActionTarget): void 
   if (visibility === "locked") throw actionRestricted();
   if (!viewer.permissions.includes(permissions.HR_MANAGE)) throw decideForbidden();
   if (sameUserId(viewer.id, target.doc.uploadedById) || isHrDocumentSubject(viewer.id, target.doc)) throw selfCheck();
-  if (target.doc.deleted || target.doc.status !== "PENDING") throw decided();
+  if (target.doc.deleted || target.doc.status !== "PENDING" || target.doc.current === false) throw decided();
   if (!hrDocumentCan(viewer, target.doc, "hr", true).verify) throw decideForbidden();
 }
 
@@ -846,8 +877,9 @@ function assertMayDelete(viewer: HrDocAccessViewer, target: ActionTarget, via: H
   const visibility = hrDocumentVisibility(viewer, target.doc, via);
   if (visibility === "hidden") throw documentNotFound();
   if (visibility === "locked") throw actionRestricted();
-  if (via === "hr" && !viewer.permissions.includes(permissions.HR_MANAGE)) throw deleteForbidden();
-  if (target.doc.deleted) throw decided();
+  // Round 3: the owner never deletes (they upload a new version instead); HR needs hr:manage.
+  if (via === "self" || !viewer.permissions.includes(permissions.HR_MANAGE)) throw deleteForbidden();
+  if (target.doc.deleted || target.doc.current === false) throw decided();
   if (!hrDocumentCan(viewer, target.doc, via, true).delete) throw deleteForbidden();
 }
 
@@ -919,7 +951,7 @@ async function decideHrDocument(actor: HrActor, documentId: string, outcome: "VE
     assertMayDecide(viewer, current);
     // D9: the conditional update is the race rule. A decision or delete that committed first leaves count 0.
     const { count } = await tx.hrDocument.updateMany({
-      where: { id: current.row.id, status: "PENDING", deletedAt: null, purgedAt: null },
+      where: { id: current.row.id, status: "PENDING", deletedAt: null, purgedAt: null, isCurrent: { not: false } },
       data: { status: outcome, decidedById: actorId, decidedAt: new Date(), rejectReason }
     });
     if (count !== 1) throw decided();
@@ -969,11 +1001,12 @@ export async function deleteHrDocument(actor: HrActor, documentId: string): Prom
   await actionTransaction(async (tx) => {
     const current = await lockActionTarget(tx, early, actorId, false);
     assertMayDelete(viewer, current, via);
-    const where: Prisma.HrDocumentWhereInput = { id: current.row.id, deletedAt: null };
-    // The owner's rule holds in the update too: never a document HR verified in the meantime.
-    if (via === "self") where.status = { not: "VERIFIED" };
-    const { count } = await tx.hrDocument.updateMany({ where, data: { deletedAt: new Date(), deletedById: actorId } });
+    const deletedAt = new Date();
+    const where: Prisma.HrDocumentWhereInput = { id: current.row.id, deletedAt: null, isCurrent: { not: false } };
+    const { count } = await tx.hrDocument.updateMany({ where, data: { deletedAt, deletedById: actorId } });
     if (count !== 1) throw decided();
+    // Round 3: the whole document goes, so no older version stays downloadable (or restorable) behind a deleted one.
+    await tx.hrDocument.updateMany({ where: { AND: [groupWhere(groupOf(current.row), current.owner), { deletedAt: null }] }, data: { deletedAt, deletedById: actorId } });
     await auditTx(tx, actorId, "hr.document_deleted", HR_DOCUMENT_ENTITY, current.row.id, auditMetaOf(current.owner, current.row.id), ipOf(actor));
   });
 }
@@ -1003,6 +1036,8 @@ export async function hrDocumentPurgeTarget(actor: HrActor, documentId: string):
   if (visibility === "locked") throw actionRestricted();
   if (!holds(actor, permissions.HR_MANAGE)) throw purgeForbidden();
   if (target.owner.kind !== "user") throw notJoined();
+  // Round 3: a purge is asked of the current version and removes every version (purgeHrDocumentTx).
+  if (target.row.isCurrent === false) throw decided();
   return { documentId: target.row.id, subjectUserId: target.owner.id };
 }
 
@@ -1024,4 +1059,227 @@ export async function hrDocumentPurgeTarget(actor: HrActor, documentId: string):
 export async function moveHrPreJoinerDocumentsTx(tx: Prisma.TransactionClient, preJoinerId: string, userId: string): Promise<number> {
   const { count } = await tx.hrDocument.updateMany({ where: { preJoinerId, userId: null }, data: { userId, preJoinerId: null } });
   return count;
+}
+
+/* ------------------------------------------------------------------ *
+ * Round 3: versions, history, restore, undelete
+ * ------------------------------------------------------------------ */
+
+const versionForbidden = () => new AppError(403, "You can't upload a new version of this document.", { code: "HR_DOCUMENT_FORBIDDEN" });
+const historyForbidden = () => new AppError(403, "Only HR can see a document's versions.", { code: "HR_DOCUMENT_FORBIDDEN" });
+const restoreForbidden = () => new AppError(403, "You can't restore this document.", { code: "HR_DOCUMENT_FORBIDDEN" });
+const notAVersion = () => new AppError(409, "This version is already the current one, or can't be restored.", { code: "HR_DOCUMENT_DECIDED" });
+
+/** A row's group: its versionGroupId, or its own id (a row stored before versions, never back-filled). */
+const groupOf = (row: { id: string; versionGroupId: string | null }) => row.versionGroupId ?? row.id;
+
+/** The rows of one group that still belong to `owner` (defence in depth: a group never spans owners). */
+const groupWhere = (groupId: string, owner: HrDocumentOwner): Prisma.HrDocumentWhereInput => ({
+  OR: [{ versionGroupId: groupId }, { id: groupId, versionGroupId: null }],
+  ...ownerColumns(owner),
+  ...(owner.kind === "preJoiner" ? { userId: null } : {})
+});
+
+/**
+ * Inside the upload transaction, under the type's share lock and the owner's lock(s): the document being replaced is read again
+ * and must still be the owner's current, un-deleted, un-purged version of the same type (else 409 HR_DOCUMENT_DECIDED: someone
+ * replaced, deleted or purged it meanwhile). Every version of its group stops being current; the new row's group and number.
+ */
+async function supersedeCurrentTx(tx: Prisma.TransactionClient, replacesId: string, owner: HrDocumentOwner, typeId: string): Promise<{ versionGroupId: string; version: number }> {
+  const previous = await tx.hrDocument.findUnique({ where: { id: replacesId }, select: VIEW_SELECT });
+  const previousOwner = previous ? hrDocumentOwnerOf(previous) : null;
+  if (!previous || !previousOwner || !sameOwner(previousOwner, owner) || previous.typeId !== typeId) throw busy();
+  if (previous.isCurrent === false || previous.deletedAt !== null || previous.purgedAt !== null) throw decided();
+  const groupId = groupOf(previous);
+  const top = await tx.hrDocument.findFirst({ where: groupWhere(groupId, owner), orderBy: { version: "desc" }, select: { version: true } });
+  // Before the new row is inserted as current: the unique index on currentGroupKey allows one current row per group.
+  await tx.hrDocument.updateMany({ where: { AND: [groupWhere(groupId, owner), { isCurrent: { not: false } }] }, data: { isCurrent: false } });
+  // A legacy row with no group joins the group under its own id.
+  if (previous.versionGroupId === null) await tx.hrDocument.update({ where: { id: previous.id }, data: { versionGroupId: groupId }, select: { id: true } });
+  return { versionGroupId: groupId, version: (top?.version ?? previous.version ?? 1) + 1 };
+}
+
+/**
+ * Round 3: a new version of a document. The owner (via self: the type must let employees upload, the document current and not
+ * deleted) or HR (via hr: hr:view + hr:manage, open, not the subject). A pre-joiner's document: HR only, the pre-joiner OFFERED or
+ * ACCEPTED, onboarding on. In this order, saying nothing about a hidden document: hidden -> the 404 of an unknown id; locked -> 403
+ * HR_DOCUMENT_RESTRICTED; not allowed -> 403 HR_DOCUMENT_FORBIDDEN; an older version, a deleted one -> 409 HR_DOCUMENT_DECIDED.
+ * The file then runs the whole upload path (sniff, scan, compression, duplicate, quota, encryption) with the document's own type;
+ * the previous version is re-checked and superseded inside the upload's transaction (supersedeCurrentTx). Audit
+ * hr.document_version_uploaded { subjectUserId | preJoinerId, documentId }.
+ */
+export async function uploadHrDocumentVersion(actor: HrActor, documentId: string, upload: HrDocumentUpload): Promise<HrDocumentView> {
+  if (!validId(documentId)) throw documentNotFound();
+  const actorId = await canonicalViewerId(actor);
+  const viewer = { id: actorId, permissions: actor.permissions };
+  const early = await readActionTarget(prisma, documentId);
+  const via: HrDocumentVia = isHrDocumentSubject(actorId, early.doc) ? "self" : "hr";
+  const visibility = hrDocumentVisibility(viewer, early.doc, via);
+  if (visibility === "hidden") throw documentNotFound();
+  if (visibility === "locked") throw actionRestricted();
+  if (via === "hr" && !holds(actor, permissions.HR_MANAGE)) throw versionForbidden();
+  if (early.doc.deleted || early.doc.current === false) throw decided();
+  // The document's own type, whatever the form says: a version never changes the type.
+  const raw = upload.fields !== null && typeof upload.fields === "object" ? (upload.fields as Record<string, unknown>) : {};
+  const fields = hrDocumentUploadFieldsSchema.parse({ ...raw, typeId: early.row.typeId });
+  if (early.owner.kind === "preJoiner") await assertHrmsModuleEnabled("onboarding");
+  const status = await assertHrmsModuleEnabled("documents");
+  if (!hrDocumentCan(viewer, early.doc, via, true).newVersion) throw versionForbidden();
+  const owner = early.owner;
+  if (owner.kind === "preJoiner") await openPreJoiner(prisma, owner.id);
+  return storeHrUpload(actor, upload, fields, {
+    owner,
+    via,
+    actorId,
+    storageMb: status.documentStorageMb,
+    selfUploaderId: via === "self" && owner.kind === "user" ? owner.id : null,
+    replaces: early.row.id,
+    lockOwner: async (tx) => {
+      if (owner.kind === "user") {
+        await lockProfileSubject(tx, owner.id, actorId);
+        return;
+      }
+      const locked = await lockHrPreJoiner(tx, owner.id, "update");
+      assertHrPreJoinerNotErased(locked);
+      assertPreJoinerOpen(locked.status);
+      await lockProfileSubject(tx, actorId);
+    }
+  });
+}
+
+/** Round 3: who may see a document's history or restore a version, judged on its CURRENT row: via hr only (the subject, even an HR
+ *  holder, reads through self and is refused). hidden -> 404; locked -> 403 HR_DOCUMENT_RESTRICTED; else `allowed` or 403. */
+function assertHrVersionAccess(viewer: HrDocAccessViewer, target: ActionTarget, allowed: (can: HrDocumentView["can"]) => boolean, refuse: () => AppError): void {
+  const via: HrDocumentVia = isHrDocumentSubject(viewer.id, target.doc) ? "self" : "hr";
+  const visibility = hrDocumentVisibility(viewer, target.doc, via);
+  if (visibility === "hidden") throw documentNotFound();
+  if (visibility === "locked") throw actionRestricted();
+  if (!allowed(hrDocumentCan(viewer, target.doc, via, true))) throw refuse();
+}
+
+/** The current row of `target`'s group (the target itself when it is current). A group with no current row is 409 HR_REQUEST_BUSY. */
+async function currentOfGroup(db: Prisma.TransactionClient, target: ActionTarget): Promise<ActionTarget> {
+  if (target.row.isCurrent !== false) return target;
+  const current = await db.hrDocument.findFirst({ where: { AND: [groupWhere(groupOf(target.row), target.owner), { isCurrent: { not: false } }] }, select: { id: true } });
+  if (!current) throw busy();
+  return readActionTarget(db, current.id);
+}
+
+/**
+ * Round 3: a document's versions, newest first (HR only: hr:view + hr:manage via hr, judged on the current version; the owner, and
+ * an HR holder on their own document, get 403 HR_DOCUMENT_FORBIDDEN; anyone who may not see it the 404 of an unknown id). `documentId`
+ * may name any version. Who uploaded each and when, its status, who decided and why (the reason is HR's to read here, as on the row).
+ */
+export async function listHrDocumentVersions(actor: HrActor, documentId: string): Promise<HrDocumentVersionView[]> {
+  if (!validId(documentId)) throw documentNotFound();
+  const actorId = await canonicalViewerId(actor);
+  const viewer = { id: actorId, permissions: actor.permissions };
+  const early = await readActionTarget(prisma, documentId);
+  const current = await currentOfGroup(prisma, early);
+  assertHrVersionAccess(viewer, current, (can) => can.history, historyForbidden);
+  const rows = await prisma.hrDocument.findMany({
+    where: groupWhere(groupOf(current.row), current.owner),
+    orderBy: [{ version: "desc" }, { createdAt: "desc" }],
+    take: LIST_MAX,
+    select: VIEW_SELECT
+  });
+  const people = await prisma.user.findMany({ where: { id: { in: peopleOf(rows) } }, select: { id: true, name: true, avatarUrl: true } });
+  const names = new Map<string, HrPersonRef>(people.map((u) => [u.id.toLowerCase(), { id: u.id, name: u.name, avatarUrl: u.avatarUrl }]));
+  const ref = (id: string | null) => (id ? (names.get(id.toLowerCase()) ?? null) : null);
+  return rows.map((r) => ({
+    id: r.id,
+    version: r.version,
+    isCurrent: r.isCurrent !== false,
+    status: r.status as SharedHrDocumentStatus,
+    mime: r.mime as HrDocumentMime,
+    sizeBytes: r.sizeBytes,
+    originalSizeBytes: r.uploadedSizeBytes,
+    uploadedAt: r.createdAt.toISOString(),
+    uploadedBy: ref(r.uploadedById),
+    decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
+    decidedBy: ref(r.decidedById),
+    rejectReason: r.purgedAt === null ? r.rejectReason : null,
+    deleted: r.deletedAt !== null,
+    purged: r.purgedAt !== null
+  }));
+}
+
+/**
+ * Round 3: make an older version the current one again (HR only: can.restoreVersion on the current version: hr:manage via hr,
+ * open, live, module on, not the subject). The version must be of the same group, not current, not deleted, not purged (409
+ * HR_DOCUMENT_DECIDED otherwise). Locks as verify/reject (the type S, then the owner, then a re-read); a pre-joiner must still be
+ * OFFERED or ACCEPTED. Audit hr.document_version_restored { subjectUserId | preJoinerId, documentId }. Returns the restored view.
+ */
+export async function restoreHrDocumentVersion(actor: HrActor, versionId: string): Promise<HrDocumentView> {
+  if (!validId(versionId)) throw documentNotFound();
+  const actorId = await canonicalViewerId(actor);
+  const viewer = { id: actorId, permissions: actor.permissions };
+  const version = await readActionTarget(prisma, versionId);
+  const early = await currentOfGroup(prisma, version);
+  assertHrVersionAccess(viewer, early, (can) => can.restoreVersion, restoreForbidden);
+  if (version.row.isCurrent !== false || version.doc.deleted || version.doc.purged) throw notAVersion();
+  if (early.owner.kind === "preJoiner") await openPreJoiner(prisma, early.owner.id);
+  await assertHrmsModuleEnabled("documents");
+
+  const { row, type } = await actionTransaction(async (tx) => {
+    const current = await lockActionTarget(tx, early, actorId, true);
+    assertHrVersionAccess(viewer, current, (can) => can.restoreVersion, restoreForbidden);
+    if (current.row.isCurrent === false) throw busy();
+    const again = await readActionTarget(tx, version.row.id);
+    if (!sameOwner(again.owner, current.owner) || groupOf(again.row) !== groupOf(current.row)) throw busy();
+    if (again.row.isCurrent !== false || again.doc.deleted || again.doc.purged) throw notAVersion();
+    const group = groupWhere(groupOf(current.row), current.owner);
+    // The old current row stops being current FIRST: the unique index on currentGroupKey allows one current row per group.
+    await tx.hrDocument.updateMany({ where: { AND: [group, { isCurrent: { not: false } }] }, data: { isCurrent: false } });
+    // A restored file is reviewed again, as a re-upload is: never a rejected (or stale-verified) file current unchecked.
+    const typeNow = await tx.hrDocumentType.findUnique({ where: { id: again.row.typeId }, select: { requiresVerification: true } });
+    if (!typeNow) throw busy();
+    const { count } = await tx.hrDocument.updateMany({
+      where: { id: again.row.id, deletedAt: null, purgedAt: null },
+      data: { isCurrent: true, status: typeNow.requiresVerification ? "PENDING" : "NOT_REQUIRED", decidedById: null, decidedAt: null, rejectReason: null }
+    });
+    if (count !== 1) throw notAVersion();
+    await auditTx(tx, actorId, "hr.document_version_restored", HR_DOCUMENT_ENTITY, again.row.id, auditMetaOf(again.owner, again.row.id), ipOf(actor));
+    const updated = await tx.hrDocument.findUnique({ where: { id: again.row.id }, select: VIEW_SELECT });
+    if (!updated) throw notAVersion();
+    return { row: updated, type: again.type };
+  });
+  return committedView(actor, row, type, "hr", "restore");
+}
+
+/**
+ * Round 3: bring back a soft-deleted document (HR only: can.undelete: hr:manage via hr, open, current, deleted, not the subject).
+ * Every un-purged version of its group comes back with it (delete took them all). A purged document is gone for good: purged is
+ * hidden, so it is the 404 of an unknown id, before any other check. Audit hr.document_undeleted. No module gate (as delete).
+ */
+export async function undeleteHrDocument(actor: HrActor, documentId: string): Promise<HrDocumentView> {
+  if (!validId(documentId)) throw documentNotFound();
+  const actorId = await canonicalViewerId(actor);
+  const viewer = { id: actorId, permissions: actor.permissions };
+  const early = await readActionTarget(prisma, documentId);
+  const check = (target: ActionTarget) => {
+    assertHrVersionAccess(viewer, target, (can) => can.history, restoreForbidden);
+    if (!target.doc.deleted || target.doc.current === false) throw decided();
+    if (!hrDocumentCan(viewer, target.doc, "hr", true).undelete) throw restoreForbidden();
+  };
+  check(early);
+  const { row, type } = await actionTransaction(async (tx) => {
+    const current = await lockActionTarget(tx, early, actorId, false);
+    check(current);
+    const { count } = await tx.hrDocument.updateMany({
+      where: { id: current.row.id, deletedAt: { not: null }, purgedAt: null, isCurrent: { not: false } },
+      data: { deletedAt: null, deletedById: null }
+    });
+    if (count !== 1) throw decided();
+    // Delete took the whole group (deleteHrDocument): bring every un-purged version back with it.
+    await tx.hrDocument.updateMany({
+      where: { AND: [groupWhere(groupOf(current.row), current.owner), { deletedAt: { not: null } }, { purgedAt: null }] },
+      data: { deletedAt: null, deletedById: null }
+    });
+    await auditTx(tx, actorId, "hr.document_undeleted", HR_DOCUMENT_ENTITY, current.row.id, auditMetaOf(current.owner, current.row.id), ipOf(actor));
+    const updated = await tx.hrDocument.findUnique({ where: { id: current.row.id }, select: VIEW_SELECT });
+    if (!updated) throw decided();
+    return { row: updated, type: current.type };
+  });
+  return committedView(actor, row, type, "hr", "undelete");
 }

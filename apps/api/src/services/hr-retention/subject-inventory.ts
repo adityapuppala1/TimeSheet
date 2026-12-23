@@ -171,6 +171,11 @@ export const HR_SUBJECT_INVENTORY: readonly HrInventoryColumn[] = Object.freeze(
       deletedById: KEEP_HIDDEN,
       purgedAt: KEEP_HIDDEN,
       purgedById: KEEP_HIDDEN,
+      // Round 3: version bookkeeping and the upload's size before compression; no data about the person.
+      versionGroupId: KEEP_HIDDEN,
+      version: KEEP_HIDDEN,
+      isCurrent: KEEP_HIDDEN,
+      uploadedSizeBytes: KEEP_HIDDEN,
       createdAt: KEEP_BOTH,
       updatedAt: KEEP_HIDDEN
     }),

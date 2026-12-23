@@ -120,7 +120,7 @@ export function HrDocumentReasonDialog({ mode, doc, onClose, onCloseFocus }: Rea
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" variant={mode === "purge" ? "destructive" : "default"} className="min-h-[44px]" disabled={sending}>
               {sending ? t.busy : t.submit}

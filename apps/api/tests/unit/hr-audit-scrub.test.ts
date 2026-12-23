@@ -100,6 +100,7 @@ const REVIEWED: Record<string, string> = {
   "services/hr-documents/document.service.ts|auditMetaOf(owner, id)": "ids only: subjectUserId or preJoinerId, documentId, typeId",
   "services/hr-documents/document.service.ts|auditMetaOf(owner, row.id)": "as above",
   "services/hr-documents/document.service.ts|auditMetaOf(current.owner, current.row.id)": "as above",
+  "services/hr-documents/document.service.ts|auditMetaOf(again.owner, again.row.id)": "as above (round 3: version restored)",
   "services/hr-checklists/task.service.ts|ids": "runId and taskId",
   "services/hr-checklists/task.service.ts|...ids": "runId and taskId",
   "services/data-transfer.service.ts|...(RANGED.has(dataset) ? range : {})": "from and to: two days",

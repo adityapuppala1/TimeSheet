@@ -264,7 +264,7 @@ function LockDialog({ open, month, pendingTotal, onClose, onDone }: Readonly<{ o
         )}
         <DialogFooter>
           <Button variant="ghost" className="min-h-[44px]" onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           {waiting > 0 ? (
             <Button variant="destructive" className="min-h-[44px]" disabled={lock.isPending} onClick={() => lock.mutate(true)}>

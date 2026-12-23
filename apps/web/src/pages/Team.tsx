@@ -24,6 +24,7 @@ import {
 import { HrTeamExitsCard } from "../components/people/HrTeamExitsCard";
 import { HrProbationReviewsCard } from "../components/people/HrProbationReviewsCard";
 import { OrgChartTree } from "../components/OrgChartTree";
+import { PeopleSearchCard } from "../components/people/PeopleSearchCard";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -69,10 +70,12 @@ export function Team() {
   const cardLayout = useCardLayout();
   const queryClient = useQueryClient();
   const [trendFor, setTrendFor] = useState<TeamReport | null>(null);
+  const [orgFocus, setOrgFocus] = useState<{ id: string; seq: number } | null>(null);
+  const viewInOrgChart = (id: string) => setOrgFocus((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
   usePublishAskContext(trendFor ? { kind: "person", id: trendFor.id } : null);
   /**
    * WHO SEES WHAT ON THIS PAGE. Everybody may open it, because the org chart at the bottom is for
-   * everybody — `GET /team/org-chart` self-scopes to the caller's own reporting subtree. The
+   * everybody — `GET /team/org-chart` returns the whole company, public fields only. The
    * approval machinery above it is not: the reports roll-up, the SLA metrics and the escalation
    * queue are a manager's tools, and their endpoints require `timesheets:approve`.
    *
@@ -426,8 +429,9 @@ export function Team() {
       {/* Timesheet anomalies are a reviewer's signal too — same gate as the roll-up above. */}
       {canApprove && <AnomaliesCard />}
 
-      {/* The one section EVERYBODY gets — see the note on `canApprove` above. */}
-      <OrgChartCard />
+      {/* The sections EVERYBODY gets — see the note on `canApprove` above. */}
+      <PeopleSearchCard onViewInOrgChart={viewInOrgChart} />
+      <OrgChartCard focus={orgFocus} />
 
       <HoursTrendDialog person={trendFor} onClose={() => setTrendFor(null)} />
       {decision.dialogs}
@@ -640,12 +644,12 @@ function AnomaliesCard() {
 }
 
 /** Reporting-line tree over the existing User.managerId self-relation — no new data, just a new
- *  view (see docs/ROADMAP.md's "TL/Manager mapping" theme). Privileged roles see the whole
- *  company; a manager sees only their own subtree — same split the backend already enforces.
+ *  view (see docs/ROADMAP.md's "TL/Manager mapping" theme). Everyone signed in sees the whole
+ *  company (public fields only), so "View in org chart" from people search always finds the person.
  *  Rendered as a real pan/zoomable node-link diagram (`OrgChartTree`, d3-hierarchy + d3-zoom) —
  *  see that component's header for why, and for how per-node collapse actually reflows the
  *  layout instead of just hiding DOM. */
-function OrgChartCard() {
+function OrgChartCard({ focus }: Readonly<{ focus: { id: string; seq: number } | null }>) {
   const orgChart = useQuery({ queryKey: ["team", "org-chart"], queryFn: teamApi.orgChart });
 
   return (
@@ -661,7 +665,7 @@ function OrgChartCard() {
         {!orgChart.isLoading && (orgChart.data ?? []).length === 0 && (
           <p className="text-sm text-muted-foreground">No reporting-line data yet.</p>
         )}
-        {!orgChart.isLoading && (orgChart.data ?? []).length > 0 && <OrgChartTree roots={orgChart.data ?? []} />}
+        {!orgChart.isLoading && (orgChart.data ?? []).length > 0 && <OrgChartTree roots={orgChart.data ?? []} focus={focus} />}
       </CardContent>
     </Card>
   );

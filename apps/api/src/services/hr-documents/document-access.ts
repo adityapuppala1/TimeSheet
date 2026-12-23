@@ -33,13 +33,22 @@
  *   download      open && !deleted. No module gate (D11: data stays readable after a downgrade).
  *   verify/reject via hr, open, hr:manage, PENDING, !deleted, module on, and the viewer is neither the
  *                 uploader nor the subject (S5, D9: one rule for "HR uploaded it" and "it is mine").
- *   delete        !deleted, and either via self, the owner uploaded it and it is not VERIFIED, or via
- *                 hr, open, hr:manage, and the viewer is not the subject (an HR holder's own documents
- *                 are theirs to delete only through self, under the owner's rules, as requestPurge).
+ *   delete        !deleted, via hr, open, hr:manage, and the viewer is not the subject (round 3: the
+ *                 owner never deletes; an HR holder's own documents are deleted by another HR holder).
  *                 No module gate (D11: a soft delete reduces exposure).
  *   requestPurge  via hr, open, hr:manage, no purge already pending, module on, not the subject.
  * "open" already carries SENS for a restricted type, so D7's "an action on a restricted type also needs
  * hr:documents:sensitive" holds without a second check.
+ *
+ * ROUND 3 (versions, delete). Every version is its own row; `current` says whether it is the one lists show.
+ *   - delete is HR only now: via hr, open, hr:manage, not the subject, current. The owner can no longer delete
+ *     (they upload a new version instead).
+ *   - download of a NON-current version: via hr with hr:manage only (the history is HR's); the owner only ever
+ *     opens the current one. verify, reject, delete and requestPurge apply to the current version only.
+ *   - newVersion: live, current, module on, and either via self (the owner; the type must let employees upload)
+ *     or via hr with hr:manage and not the subject (the same rule as an HR upload).
+ *   - history and restoreVersion: via hr, open, hr:manage (restore also live, current, module on, not the subject).
+ *   - undelete: via hr, open, hr:manage, deleted, current, not the subject.
  *
  * A PRE-JOINER DOCUMENT (plan 4b D12): a row with no user owner (userId null, preJoinerId set). The person has no
  * account, so it has no "self": via self it is hidden for EVERY viewer, and nobody is its subject (isHrDocumentSubject
@@ -70,7 +79,10 @@ export interface HrDocAccessDoc {
   purged: boolean;
   /** A DOCUMENT_PURGE request for this document is waiting. */
   purgePending: boolean;
-  type: { sensitive: boolean; category: HrDocumentCategory };
+  /** Round 3: this row is its document's current version. Absent = current (a row stored before versions). */
+  current?: boolean;
+  /** employeeCanUpload: the owner may upload a new version through self. Absent = false. */
+  type: { sensitive: boolean; category: HrDocumentCategory; employeeCanUpload?: boolean };
 }
 
 const holds = (viewer: HrDocAccessViewer, key: string) => viewer.permissions.includes(key);
@@ -98,24 +110,32 @@ export function hrDocumentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccess
 
 /** The can.* flags (D7, D9, D10, D11). moduleOn = documents enabled. download: open && !deleted.
  *  verify/reject: via hr, open, hr:manage, PENDING, !deleted, moduleOn, viewer not uploader and not subject.
- *  delete: !deleted && (via self && owner uploaded it && status !== VERIFIED || via hr && open && hr:manage && viewer not the subject).
+ *  delete (round 3): via hr && open && hr:manage && current && !deleted && viewer not the subject (never the owner).
  *  requestPurge: via hr, open, hr:manage, !purgePending, moduleOn, viewer not the subject, and a user owner (4b D12: a
  *  DOCUMENT_PURGE needs a user subject, so a pre-joiner's document is never purge-requested). */
 export function hrDocumentCan(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, via: HrDocumentVia, moduleOn: boolean): HrDocumentView["can"] {
   const open = hrDocumentVisibility(viewer, doc, via) === "open";
   const live = open && !doc.deleted;
+  const current = doc.current !== false;
   const isSubject = isHrDocumentSubject(viewer.id, doc);
   const isUploader = sameUserId(viewer.id, doc.uploadedById);
   const hrManage = via === "hr" && open && holds(viewer, permissions.HR_MANAGE);
-  const decide = hrManage && live && doc.status === "PENDING" && moduleOn && !isUploader && !isSubject;
+  const decide = hrManage && live && current && doc.status === "PENDING" && moduleOn && !isUploader && !isSubject;
   // via self, "open" already means the viewer is the owner and the document is not deleted.
-  const ownerDelete = via === "self" && live && isUploader && doc.status !== "VERIFIED";
+  const ownerVersion = via === "self" && live && current && moduleOn && doc.type.employeeCanUpload === true;
+  const hrVersion = hrManage && live && current && moduleOn && !isSubject;
   return {
-    download: live,
+    // The owner opens the current version only; an older one is HR's (hr:manage), through the history.
+    download: live && (current || hrManage),
     verify: decide,
     reject: decide,
-    delete: ownerDelete || (hrManage && !doc.deleted && !isSubject),
-    requestPurge: hrManage && !doc.purgePending && moduleOn && !isSubject && doc.userId !== null
+    // Round 3: HR only (never the owner), and the current version only (a delete removes the document).
+    delete: hrManage && current && !doc.deleted && !isSubject,
+    requestPurge: hrManage && current && !doc.purgePending && moduleOn && !isSubject && doc.userId !== null,
+    newVersion: ownerVersion || hrVersion,
+    history: hrManage,
+    restoreVersion: hrVersion,
+    undelete: hrManage && current && doc.deleted && !isSubject
   };
 }
 

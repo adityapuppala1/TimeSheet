@@ -11,10 +11,11 @@ import type { ChecklistNoteMode } from "../../lib/use-checklist-actions";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Label } from "../ui/label";
+import { REQUIRED_LABEL_CLASS } from "../ui/form-section";
 import { Textarea } from "../ui/textarea";
 
 const TEXT: Record<ChecklistNoteMode, { title: string; label: string; submit: string; required: boolean }> = {
-  done: { title: "Mark this task done", label: "Note (optional)", submit: "Save", required: false },
+  done: { title: "Mark this task done", label: "Note", submit: "Save", required: false },
   block: { title: "Mark this task blocked", label: "What is in the way?", submit: "Save", required: true },
   skip: { title: "Skip this task", label: "Why is it skipped?", submit: "Save", required: true }
 };
@@ -79,9 +80,10 @@ export function HrChecklistNoteDialog({ mode, taskTitle, onSubmit, onClose }: Re
           }}
         >
           <div className="grid min-w-0 gap-1.5">
-            <Label htmlFor={`${base}-note`}>{t.label}</Label>
+            <Label htmlFor={`${base}-note`} className={t.required ? REQUIRED_LABEL_CLASS : undefined}>{t.label}</Label>
             <Textarea
               id={`${base}-note`}
+              aria-required={t.required ? "true" : undefined}
               rows={3}
               maxLength={HR_CHECKLIST_NOTE_MAX}
               value={note}
@@ -105,7 +107,7 @@ export function HrChecklistNoteDialog({ mode, taskTitle, onSubmit, onClose }: Re
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending}>
               {sending ? "Saving..." : t.submit}

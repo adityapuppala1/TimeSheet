@@ -99,7 +99,7 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="min-h-[44px]" disabled={cancel.isPending}>
-              Not yet
+              Cancel
             </AlertDialogCancel>
             <Button className="min-h-[44px]" disabled={cancel.isPending} onClick={() => target && runInBackground(cancel.mutateAsync(target).catch(() => undefined))}>
               {cancel.isPending ? "Working..." : "Cancel request"}

@@ -307,7 +307,7 @@ test.describe("changing your password", () => {
    */
   test("the form refuses a new password identical to the current one", async ({ page }) => {
     await signIn(page, "employee");
-    await page.goto("/app/profile");
+    await page.goto("/app/profile?tab=account");
     await expect(page.getByRole("heading", { name: /change password/i })).toBeVisible({ timeout: 15_000 });
 
     // The three inputs carry no `htmlFor`, so they are located positionally within the one form

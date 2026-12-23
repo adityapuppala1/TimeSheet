@@ -195,6 +195,13 @@ export const hrPolicyVersionUpload = multer({
   limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 2, fieldSize: HR_POLICY_TEXT_MAX * 4, parts: 3 }
 });
 
+/** New policy > Draft with AI (HRMS round 3 phase 3): one PDF or .docx file under the 3a size limit and no text fields. The file
+ *  is read for its text and never stored (hr-policy-library/policy-draft.service.ts). */
+export const hrPolicyDraftUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 0, parts: 1 }
+});
+
 /** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */
 const multerStatus = (e: multer.MulterError) => (e.code === "LIMIT_FILE_SIZE" ? 413 : 422);
 

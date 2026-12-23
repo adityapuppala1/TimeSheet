@@ -286,7 +286,7 @@ export function ProbationAdminView() {
               </div>
               <DialogFooter>
                 <Button variant="ghost" onClick={close}>
-                  Not yet
+                  Cancel
                 </Button>
                 {dialog.kind === "confirm" ? (
                   <Button disabled={confirm.isPending || override.blocked} onClick={() => confirm.mutate(dialog.person)}>

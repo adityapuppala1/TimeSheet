@@ -78,6 +78,13 @@ const submit = async (form: Element | null) => {
   await flush();
 };
 const text = () => document.body.textContent ?? "";
+/** Types into the person picker (search-as-you-type, debounced) and chooses the first match. */
+const pickPerson = async (query: string) => {
+  await setValue(document.querySelector("[role=dialog] input[type=search]"), query);
+  await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+  await flush();
+  await click(document.querySelector("[role=dialog] ul[aria-label=People] button") ?? undefined);
+};
 const dialog = () => document.querySelector("[role=dialog]");
 const radio = (name: string) => [...document.querySelectorAll<HTMLInputElement>("input[type=radio]")].find((r) => r.closest("label")?.textContent?.includes(name));
 const status = (over: { offboarding?: boolean; onboarding?: boolean; core?: boolean } = {}) => ({
@@ -176,11 +183,23 @@ describe("People > Exits", () => {
     await click(radio("Resignation") ?? undefined);
     await click(button("Next"));
     expect(text()).toContain("Step 2 of 2");
-    await setValue(document.querySelector("select[aria-label='People matching your search']"), "u-kiran");
+    await pickPerson("Kiran");
     await setValue(document.querySelector("[id$='-submittedOn']"), "2026-12-14");
     await setValue(document.querySelector("[id$='-proposedLastDay']"), "2027-02-14");
     await submit(document.querySelector("[role=dialog] form"));
     expect(post).toHaveBeenCalledWith("/hr/exits/people/u-kiran", { submittedOn: "2026-12-14", proposedLastDay: "2027-02-14", reason: null });
+  });
+  it("Record an exit: the person picker says when no one matches", async () => {
+    serve({ "/hr/exits?view=open": { items: [], nextCursor: null }, "/hr/people": { items: [], nextCursor: null } });
+    mount(createElement(PeopleExitsPage));
+    await flush();
+    await click(button("Record an exit"));
+    await click(radio("Resignation") ?? undefined);
+    await click(button("Next"));
+    await setValue(document.querySelector("[role=dialog] input[type=search]"), "wdfsd");
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+    await flush();
+    expect(dialog()?.textContent).toContain("No one called \u2018wdfsd\u2019.");
   });
   it("Record an exit: a Termination posts an initiate request and toasts 'Sent for approval'", async () => {
     serve({ "/hr/exits?view=open": { items: [], nextCursor: null }, "/hr/people": { items: [{ id: "u-kiran", name: "Kiran Test", status: "ACTIVE", department: null }], nextCursor: null } });
@@ -190,7 +209,7 @@ describe("People > Exits", () => {
     await click(button("Record an exit"));
     await click(radio("Termination") ?? undefined);
     await click(button("Next"));
-    await setValue(document.querySelector("select[aria-label='People matching your search']"), "u-kiran");
+    await pickPerson("Kiran");
     await setValue(document.querySelector("[id$='-lastWorkingDate']"), "2027-01-31");
     await setValue(document.querySelector("[id$='-reason']"), "Policy breach");
     await click(radio("Yes") ?? undefined);
@@ -542,8 +561,8 @@ describe("settings, export, templates and wiring", () => {
     });
     mount(createElement(HrChecklistTemplates));
     await flush();
-    expect(document.querySelector("[aria-label='Edit ONBOARDING template']")).toBeTruthy();
-    expect(document.querySelector("[aria-label='Edit OFFBOARDING template']")).toBeNull();
+    expect(document.querySelector("[aria-label='Actions for ONBOARDING template']")).toBeTruthy();
+    expect(document.querySelector("[aria-label='Actions for OFFBOARDING template']")).toBeNull();
     expect(text()).toContain("Offboarding is switched off, so exit checklists are read-only.");
     expect(text()).not.toContain("Onboarding is switched off");
   });

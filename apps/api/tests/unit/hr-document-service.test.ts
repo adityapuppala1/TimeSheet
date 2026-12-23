@@ -266,7 +266,19 @@ describe("uploadHrDocument", () => {
       purgePending: false,
       locked: false
     });
-    expect(view.can).toEqual({ download: true, verify: false, reject: false, delete: true, requestPurge: false });
+    // Round 3: the owner never deletes; they may add a new version and never see the history.
+    expect(view.can).toEqual({
+      download: true,
+      verify: false,
+      reject: false,
+      delete: false,
+      requestPurge: false,
+      newVersion: true,
+      history: false,
+      restoreVersion: false,
+      undelete: false
+    });
+    expect([view.version, view.isCurrent, view.originalSizeBytes]).toEqual([1, true, pdf().length]);
     expect(Object.keys(view)).not.toContain("sha256");
     expect(Object.keys(view)).not.toContain("storageKey");
     expect(Object.keys(view)).not.toContain("dataKeyEnc");
@@ -455,7 +467,17 @@ describe("uploadHrDocument", () => {
   });
 
   describe("the uploader's view after the commit: a committed upload is never turned into a 500 or a 404", () => {
-    const NO_ACTIONS = { download: false, verify: false, reject: false, delete: false, requestPurge: false };
+    const NO_ACTIONS = {
+      download: false,
+      verify: false,
+      reject: false,
+      delete: false,
+      requestPurge: false,
+      newVersion: false,
+      history: false,
+      restoreVersion: false,
+      undelete: false
+    };
 
     it("a failure while building the view returns a minimal view of the stored row; the log carries the id and a code only", async () => {
       const findMany = client.user.findMany;
@@ -783,7 +805,7 @@ describe("listHrDocuments and listHrDocumentQueue", () => {
     expect(text).not.toContain("MEDICAL");
     const locked = list.find((d) => d.id === pan)!;
     expect(locked.locked).toBe(true);
-    expect(locked.can).toEqual({ download: false, verify: false, reject: false, delete: false, requestPurge: false });
+    expect(Object.values(locked.can).every((v) => v === false)).toBe(true);
     // A locked row is type, status and dates only: never the reason text.
     expect(locked.rejectReason).toBeNull();
     expect(text).not.toContain("ABCDE1234F");
@@ -1166,51 +1188,44 @@ describe("verifyHrDocument, rejectHrDocument and deleteHrDocument (Task 6)", () 
     // Core off too: delete still works.
     gate.coreOn = false;
     const own = addDoc({ typeId: T_DEGREE });
-    await run(() => svc.deleteHrDocument(EMPLOYEE(), own));
-    expect(docRow(own).deletedById).toBe("asha");
+    await run(() => svc.deleteHrDocument(HR(), own));
+    expect(docRow(own).deletedById).toBe("hal");
     expect(notices.sent).toEqual([]);
   });
 
-  it("the owner deletes their own PENDING upload; cannot delete a VERIFIED one or one HR uploaded to them", async () => {
+  it("round 3: the owner can never delete (any status, any uploader); HR deletes; a second delete is 409", async () => {
     const pending = addDoc({ typeId: T_PAN });
-    await expect(run(() => svc.deleteHrDocument(EMPLOYEE(), pending))).resolves.toBeUndefined();
-    expect(docRow(pending)).toMatchObject({ deletedById: "asha", status: "PENDING" });
-    expect(docRow(pending).deletedAt).toBeInstanceOf(Date);
-    const audits = documentAudits();
-    expect(audits.map((a) => [a.action, a.entity, a.entityId, a.actorId])).toEqual([["hr.document_deleted", "HrDocument", pending, "asha"]]);
-    expect(audits[0].metadata).toEqual({ subjectUserId: "asha", documentId: pending });
-
-    // Their own REJECTED upload is theirs to delete too.
     const rejected = addDoc({ typeId: T_DEGREE, status: "REJECTED", decidedById: "hal", decidedAt: new Date(), rejectReason: REASON });
-    await run(() => svc.deleteHrDocument(EMPLOYEE(), rejected));
-    expect(docRow(rejected).deletedById).toBe("asha");
-
     const verified = addDoc({ typeId: T_DEGREE, status: "VERIFIED", decidedById: "hal", decidedAt: new Date() });
     const byHr = addDoc({ typeId: T_DEGREE, uploadedById: "hal" });
-    for (const id of [verified, byHr]) {
+    for (const id of [pending, rejected, verified, byHr]) {
       const e = await refusedWith(run(() => svc.deleteHrDocument(EMPLOYEE(), id)));
       expect([e.statusCode, e.code, e.message]).toEqual([403, "HR_DOCUMENT_FORBIDDEN", "You can't delete this document."]);
       expect(docRow(id).deletedAt).toBeNull();
     }
-    // Someone else's document is the same 404 as an unknown id; an already deleted one is gone for its owner.
+    // Someone else's document is the same 404 as an unknown id.
     expect((await refusedWith(run(() => svc.deleteHrDocument(OTHER(), verified)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
-    expect((await refusedWith(run(() => svc.deleteHrDocument(EMPLOYEE(), pending)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
     // HR deletes them; a second delete is 409.
     await run(() => svc.deleteHrDocument(HR(), verified));
     expect(docRow(verified).deletedById).toBe("hal");
+    const audits = documentAudits();
+    expect(audits.map((a) => [a.action, a.entity, a.entityId, a.actorId])).toEqual([["hr.document_deleted", "HrDocument", verified, "hal"]]);
+    expect(audits[0].metadata).toEqual({ subjectUserId: "asha", documentId: verified });
     const twice = await refusedWith(run(() => svc.deleteHrDocument(HR(), verified)));
     expect([twice.statusCode, twice.code, twice.message]).toEqual([409, "HR_DOCUMENT_DECIDED", DECIDED]);
-    // An HR holder's own document is theirs to delete only through the owner's rules (uploaded by someone else: no).
+    // The owner now gets the 404 of a deleted document.
+    expect((await refusedWith(run(() => svc.deleteHrDocument(EMPLOYEE(), verified)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    // An HR holder's own document: never by themselves (another HR holder deletes it).
     const halsOwn = addDoc({ typeId: T_DEGREE, userId: "hal", uploadedById: "hugo" });
     expect((await refusedWith(run(() => svc.deleteHrDocument(HR(), halsOwn)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
-    expect(documentAudits().filter((a) => a.action === "hr.document_deleted")).toHaveLength(3);
+    expect(documentAudits().filter((a) => a.action === "hr.document_deleted")).toHaveLength(1);
     expect(notices.sent).toEqual([]);
   });
 
   it("a deleted document leaves the owner's list and the queue, and its download is 404", async () => {
     const view = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
     expect((await run(() => svc.downloadHrDocument(EMPLOYEE(), view.id))).bytes.equals(pdf())).toBe(true);
-    await run(() => svc.deleteHrDocument(EMPLOYEE(), view.id));
+    await run(() => svc.deleteHrDocument(HR(), view.id));
     expect(await run(() => svc.listHrDocuments(EMPLOYEE(), "asha", "self", {}))).toEqual([]);
     expect(await run(() => svc.listHrDocuments(HR(), "asha", "hr", {}))).toEqual([]);
     expect((await run(() => svc.listHrDocumentQueue(HR(), {}))).items).toEqual([]);
@@ -1220,7 +1235,7 @@ describe("verifyHrDocument, rejectHrDocument and deleteHrDocument (Task 6)", () 
     }
     // hr:manage asks for deleted ones on purpose; the file stays on disk (a purge is Task 7).
     const withDeleted = await run(() => svc.listHrDocuments(HR(), "asha", "hr", { includeDeleted: "true" }));
-    expect(withDeleted.map((d) => [d.id, d.deleted, d.can.download, d.can.verify, d.can.delete])).toEqual([[view.id, true, false, false, false]]);
+    expect(withDeleted.map((d) => [d.id, d.deleted, d.can.download, d.can.verify, d.can.delete, d.can.undelete])).toEqual([[view.id, true, false, false, false, true]]);
     expect(await storedFiles()).toEqual([`${view.id}.bin`]);
     // A deleted PENDING document can no longer be decided.
     expect((await refusedWith(run(() => svc.verifyHrDocument(HR(), view.id)))).code).toBe("HR_DOCUMENT_DECIDED");
@@ -1241,12 +1256,11 @@ describe("verifyHrDocument, rejectHrDocument and deleteHrDocument (Task 6)", () 
     expect(typeLockAt).toBeGreaterThan(txAt);
     expect(calls.indexOf("hrDocument.updateMany", userLockAt)).toBeGreaterThan(userLockAt);
 
-    // The owner's own delete locks the subject alone (the actor is the subject).
+    // Round 3: the owner's delete is refused before any lock is taken.
     const rawDelete = watchLocks();
     const own = addDoc({ typeId: T_DEGREE });
-    await run(() => svc.deleteHrDocument(EMPLOYEE(), own));
-    expect(rawDelete.map((r) => r.sql)).toEqual(["SELECT id FROM `HrDocumentType` WHERE id = ? LOCK IN SHARE MODE", "SELECT id FROM `User` WHERE id = ? FOR UPDATE"]);
-    expect(rawDelete[1].values).toEqual(["asha"]);
+    expect((await refusedWith(run(() => svc.deleteHrDocument(EMPLOYEE(), own)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    expect(rawDelete).toEqual([]);
   });
 
   it("a decision that committed while this one waited for its locks is 409 HR_DOCUMENT_DECIDED and writes nothing", async () => {
@@ -1339,5 +1353,148 @@ describe("verifyHrDocument, rejectHrDocument and deleteHrDocument (Task 6)", () 
     expect(view.status).toBe("VERIFIED");
     expect(docRow(id).status).toBe("VERIFIED");
     expect(notices.sent).toEqual([["asha", id, "VERIFIED"]]);
+  });
+});
+
+describe("round 3: versions, history, restore, undelete and who may do what", () => {
+  const REASON = "The test copy shows every digit; upload a masked copy.";
+  const docRow = (id: string) => world.hrDocument.find((d) => d.id === id)!;
+  const documentAudits = () => world.auditLog.filter((a) => a.action.startsWith("hr.document_"));
+  it("the owner uploads a new version: the old one stays (not current), lists show only v2, the owner can open v2 but never v1", async () => {
+    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
+    expect([v2.version, v2.isCurrent, v2.type.id, v2.status]).toEqual([2, true, T_DEGREE, "PENDING"]);
+    expect(docRow(v1.id)).toMatchObject({ isCurrent: false, versionGroupId: v1.id, deletedAt: null });
+    expect(docRow(v2.id)).toMatchObject({ isCurrent: true, versionGroupId: v1.id, version: 2 });
+    for (const [who, via] of [[EMPLOYEE(), "self"], [HR(), "hr"]] as const) {
+      expect((await run(() => svc.listHrDocuments(who, "asha", via, {}))).map((d) => d.id)).toEqual([v2.id]);
+    }
+    expect((await run(() => svc.listHrDocumentQueue(HR(), {}))).items.map((d) => d.id)).toEqual([v2.id]);
+    expect((await run(() => svc.downloadHrDocument(EMPLOYEE(), v2.id))).bytes.equals(pdf("v2"))).toBe(true);
+    expect((await refusedWith(run(() => svc.downloadHrDocument(EMPLOYEE(), v1.id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    // HR with hr:manage opens the older one; hr:view alone does not.
+    expect((await run(() => svc.downloadHrDocument(HR(), v1.id))).bytes.equals(pdf("v1"))).toBe(true);
+    expect((await refusedWith(run(() => svc.downloadHrDocument(HR_VIEW_ONLY(), v1.id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    // An older version can't be decided, deleted or replaced.
+    expect((await refusedWith(run(() => svc.verifyHrDocument(HR(), v1.id)))).code).toBe("HR_DOCUMENT_DECIDED");
+    expect((await refusedWith(run(() => svc.deleteHrDocument(HR(), v1.id)))).code).toBe("HR_DOCUMENT_DECIDED");
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v3")))))).code).toBe("HR_DOCUMENT_DECIDED");
+    expect(documentAudits().map((a) => a.action)).toContain("hr.document_version_uploaded");
+  });
+
+  it("the type comes from the document, never the form; another employee and hr:view alone cannot add a version", async () => {
+    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({ typeId: T_PAN }, pdf("v2"))));
+    expect(v2.type.id).toBe(T_DEGREE);
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(OTHER(), v2.id, upload({}, pdf("x")))))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(HR_VIEW_ONLY(), v2.id, upload({}, pdf("x")))))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(ADMIN(), v2.id, upload({}, pdf("x")))))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    // A type employees cannot upload: HR's version only.
+    const offer = addDoc({ typeId: T_HR_ONLY, uploadedById: "hal", versionGroupId: null, version: 1, isCurrent: true });
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), offer, upload({}, pdf("x")))))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    // The same bytes as the current version are the duplicate refusal.
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v2.id, upload({}, pdf("v2")))))).code).toBe("HR_DOCUMENT_DUPLICATE");
+  });
+
+  it("history: HR with hr:manage only; the owner, another employee and hr:view alone are refused", async () => {
+    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    await run(() => svc.rejectHrDocument(HR(), v1.id, { reason: REASON }));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
+    const history = await run(() => svc.listHrDocumentVersions(HR(), v2.id));
+    expect(history.map((h) => [h.version, h.isCurrent, h.status, h.uploadedBy?.id, h.decidedBy?.id ?? null, h.rejectReason])).toEqual([
+      [2, true, "PENDING", "asha", null, null],
+      [1, false, "REJECTED", "asha", "hal", REASON]
+    ]);
+    // Any version's id reaches the same history.
+    expect((await run(() => svc.listHrDocumentVersions(HR(), v1.id))).map((h) => h.id)).toEqual([v2.id, v1.id]);
+    expect((await refusedWith(run(() => svc.listHrDocumentVersions(EMPLOYEE(), v2.id)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    expect((await refusedWith(run(() => svc.listHrDocumentVersions(OTHER(), v2.id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    expect((await refusedWith(run(() => svc.listHrDocumentVersions(HR_VIEW_ONLY(), v2.id)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    // Restricted stays restricted: a locked type's history is refused without hr:documents:sensitive.
+    const pan = addDoc({ typeId: T_PAN, versionGroupId: null, version: 1, isCurrent: true });
+    expect((await refusedWith(run(() => svc.listHrDocumentVersions(HR_NO_SENS(), pan)))).code).toBe("HR_DOCUMENT_RESTRICTED");
+    const medical = addDoc({ typeId: T_MEDICAL, versionGroupId: null, version: 1, isCurrent: true });
+    expect((await refusedWith(run(() => svc.listHrDocumentVersions(HR_NO_SENS(), medical)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+  });
+
+  it("restore: HR makes an older version current again; the owner cannot; a current one is 409", async () => {
+    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
+    expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(EMPLOYEE(), v1.id)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(OTHER(), v1.id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(HR(), v2.id)))).code).toBe("HR_DOCUMENT_DECIDED");
+    const restored = await run(() => svc.restoreHrDocumentVersion(HR(), v1.id));
+    expect([restored.id, restored.version, restored.isCurrent]).toEqual([v1.id, 1, true]);
+    expect([docRow(v1.id).isCurrent, docRow(v2.id).isCurrent]).toEqual([true, false]);
+    expect((await run(() => svc.listHrDocuments(EMPLOYEE(), "asha", "self", {}))).map((d) => d.id)).toEqual([v1.id]);
+    expect((await run(() => svc.downloadHrDocument(EMPLOYEE(), v1.id))).bytes.equals(pdf("v1"))).toBe(true);
+    expect(documentAudits().filter((a) => a.action === "hr.document_version_restored").map((a) => a.metadata)).toEqual([{ subjectUserId: "asha", documentId: v1.id }]);
+    // A third version numbers after the highest, not after the restored one.
+    const v3 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v3"))));
+    expect(v3.version).toBe(3);
+  });
+
+  it("undelete: HR brings back a deleted document; the owner and hr:view alone cannot", async () => {
+    const id = addDoc({ typeId: T_DEGREE, versionGroupId: null, version: 1, isCurrent: true });
+    await run(() => svc.deleteHrDocument(HR(), id));
+    expect((await refusedWith(run(() => svc.undeleteHrDocument(EMPLOYEE(), id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    expect((await refusedWith(run(() => svc.undeleteHrDocument(HR_VIEW_ONLY(), id)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
+    const back = await run(() => svc.undeleteHrDocument(HR(), id));
+    expect(back.deleted).toBe(false);
+    expect(docRow(id)).toMatchObject({ deletedAt: null, deletedById: null });
+    expect((await refusedWith(run(() => svc.undeleteHrDocument(HR(), id)))).code).toBe("HR_DOCUMENT_DECIDED");
+  });
+
+  const currentPerGroup = () => {
+    const counts = new Map<string, number>();
+    for (const d of world.hrDocument) if (d.isCurrent !== false && d.versionGroupId) counts.set(d.versionGroupId, (counts.get(d.versionGroupId) ?? 0) + 1);
+    return [...counts.values()].filter((n) => n > 1);
+  };
+
+  it("restore of a rejected version puts it back in review (PENDING, no decision, no reason); one current row per group throughout", async () => {
+    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    await run(() => svc.rejectHrDocument(HR(), v1.id, { reason: REASON }));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
+    expect(currentPerGroup()).toEqual([]);
+    const restored = await run(() => svc.restoreHrDocumentVersion(HR(), v1.id));
+    expect(restored.status).toBe("PENDING");
+    expect(docRow(v1.id)).toMatchObject({ isCurrent: true, status: "PENDING", decidedById: null, decidedAt: null, rejectReason: null });
+    expect(docRow(v2.id).isCurrent).toBe(false);
+    expect(currentPerGroup()).toEqual([]);
+    expect((await run(() => svc.listHrDocumentQueue(HR(), {}))).items.map((d) => d.id)).toEqual([v1.id]);
+  });
+
+  it("delete takes every version of the group (no older version downloadable); undelete brings them all back", async () => {
+    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
+    await run(() => svc.deleteHrDocument(HR(), v2.id));
+    expect([docRow(v1.id).deletedAt, docRow(v2.id).deletedAt].every((d) => d !== null)).toBe(true);
+    expect(docRow(v1.id).deletedById).toBe("hal");
+    for (const id of [v1.id, v2.id]) expect((await refusedWith(run(() => svc.downloadHrDocument(HR(), id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(HR(), v1.id)))).statusCode).not.toBe(200);
+    await run(() => svc.undeleteHrDocument(HR(), v2.id));
+    expect([docRow(v1.id).deletedAt, docRow(v2.id).deletedAt]).toEqual([null, null]);
+    expect((await run(() => svc.downloadHrDocument(HR(), v1.id))).bytes.equals(pdf("v1"))).toBe(true);
+  });
+
+  it("undelete of a purged document is the 404 of an unknown id, and writes nothing", async () => {
+    const id = addDoc({ typeId: T_DEGREE, versionGroupId: null, version: 1, isCurrent: true });
+    await run(() => svc.deleteHrDocument(HR(), id));
+    docRow(id).purgedAt = new Date();
+    const before = documentAudits().length;
+    expect((await refusedWith(run(() => svc.undeleteHrDocument(HR(), id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
+    expect(docRow(id).deletedAt).not.toBeNull();
+    expect(documentAudits()).toHaveLength(before);
+  });
+
+  it("a pre-joiner's document versions move to the account on conversion and keep working", async () => {
+    world.hrPreJoiner.push({ id: "pj-1", name: "Pia Test", status: "ACCEPTED", erasedAt: null } as never);
+    const v1 = addDoc({ userId: null, preJoinerId: "pj-1", typeId: T_DEGREE, uploadedById: "hal", versionGroupId: null, version: 1, isCurrent: false });
+    const v2 = addDoc({ userId: null, preJoinerId: "pj-1", typeId: T_DEGREE, uploadedById: "hal", versionGroupId: v1, version: 2, isCurrent: true });
+    docRow(v1).versionGroupId = v1;
+    await run(() => client.$transaction((tx: never) => svc.moveHrPreJoinerDocumentsTx(tx, "pj-1", "asha")));
+    expect([docRow(v1).userId, docRow(v2).userId]).toEqual(["asha", "asha"]);
+    expect((await run(() => svc.listHrDocumentVersions(HR(), v2))).map((h) => h.id)).toEqual([v2, v1]);
+    expect((await run(() => svc.listHrDocuments(EMPLOYEE(), "asha", "self", {}))).map((d) => d.id)).toEqual([v2]);
   });
 });

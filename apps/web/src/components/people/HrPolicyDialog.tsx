@@ -1,5 +1,5 @@
 /**
- * Create or edit a company policy: title, description and who it applies to. A title, description or scope edit makes no
+ * Create (a three-step wizard, HrPolicyNewWizard) or edit a company policy: title, description and who it applies to. A title, description or scope edit makes no
  * new version. Sites come from the policy scope-options route (HR people cannot list sites through attendance), and the
  * ScopePicker runs no sites query of its own. Server refusals map to fixed messages. State resets on close (keyed form).
  */
@@ -12,9 +12,11 @@ import { hrPoliciesApi } from "../../services/hr-api";
 import { ScopePicker, type ScopeValue } from "../attendance/ScopePicker";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { FORM_DIALOG_CLASS, FORM_FIELD_FULL, FormSection, RequiredMark } from "../ui/form-section";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
+import { HrPolicyNewWizard } from "./HrPolicyNewWizard";
 import { toast } from "../ui/toaster";
 
 export interface HrPolicyDialogProps {
@@ -29,8 +31,9 @@ export function HrPolicyDialog({ open, policy, onClose, onCloseFocus }: Readonly
   const sendingRef = useRef(false);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !sendingRef.current && onClose()}>
-      <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-lg" onCloseAutoFocus={onCloseFocus}>
-        {open && <PolicyForm key={policy?.id ?? "new"} policy={policy} onClose={onClose} sendingRef={sendingRef} />}
+      <DialogContent className={FORM_DIALOG_CLASS} onCloseAutoFocus={onCloseFocus}>
+        {open && policy === null && <HrPolicyNewWizard key="new" onClose={onClose} sendingRef={sendingRef} />}
+        {open && policy !== null && <PolicyForm key={policy.id} policy={policy} onClose={onClose} sendingRef={sendingRef} />}
       </DialogContent>
     </Dialog>
   );
@@ -85,23 +88,30 @@ function PolicyForm({ policy, onClose, sendingRef }: Readonly<{ policy: HrPolicy
         <DialogDescription>{policy ? "Changing the title, description or who it applies to does not ask people to accept it again." : "Nobody is asked to accept it until you upload its first version."}</DialogDescription>
       </DialogHeader>
       <form
-        className="grid min-w-0 gap-3"
+        className="grid min-w-0 gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           runInBackground(submit());
         }}
       >
-        <div className="grid min-w-0 gap-1.5">
+        <FormSection title="Policy">
+        <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>
           <Label htmlFor={`${base}-title`}>
-            Title <span className="text-xs font-normal text-muted-foreground">(required)</span>
+            Title
+            <RequiredMark />
           </Label>
           <Input id={`${base}-title`} aria-required="true" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
         </div>
-        <div className="grid min-w-0 gap-1.5">
+        <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>
           <Label htmlFor={`${base}-desc`}>Description</Label>
           <Textarea id={`${base}-desc`} rows={3} maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
-        <ScopePicker id={`${base}-scope`} what="policy" value={scope} onChange={setScope} sites={sites} />
+        </FormSection>
+        <FormSection title="Who it applies to">
+          <div className={FORM_FIELD_FULL}>
+            <ScopePicker id={`${base}-scope`} what="policy" value={scope} onChange={setScope} sites={sites} />
+          </div>
+        </FormSection>
         {options.isError && (
           <div role="alert" className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-destructive">
             <span>Could not load the work sites.</span>
@@ -117,7 +127,7 @@ function PolicyForm({ policy, onClose, sendingRef }: Readonly<{ policy: HrPolicy
         )}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={sending}>
             {sending ? "Saving..." : "Save"}

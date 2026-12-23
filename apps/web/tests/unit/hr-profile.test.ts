@@ -313,9 +313,9 @@ describe("wiring", () => {
     expect(text).toContain("Change it from My HR profile");
   });
 
-  it("Profile links to My HR profile only when core is enabled", () => {
+  it("Profile shows the HR layout only while People (HR) is in the plan", () => {
     const text = src("pages/Profile.tsx");
-    expect(text).toMatch(/status\?\.enabled\.core/);
-    expect(text).toContain('to="/app/profile/hr"');
+    expect(text).toMatch(/status\?\.entitled\.core/);
+    expect(text).toContain("MyHrProfilePage");
   });
 });

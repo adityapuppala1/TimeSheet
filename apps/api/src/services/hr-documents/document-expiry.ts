@@ -122,7 +122,7 @@ const addDays = (day: string, n: number) => dateKey(new Date(atDay(day).getTime(
 const lower = (id: string) => id.toLowerCase();
 
 /** On file (header): owned, not deleted, not purged, not REJECTED. */
-const ON_FILE: Prisma.HrDocumentWhereInput = { userId: { not: null }, deletedAt: null, purgedAt: null, status: { not: "REJECTED" } };
+const ON_FILE: Prisma.HrDocumentWhereInput = { userId: { not: null }, deletedAt: null, purgedAt: null, isCurrent: { not: false }, status: { not: "REJECTED" } };
 
 const ACTIVE_HUMAN: Prisma.UserWhereInput = { status: "ACTIVE", deletedAt: null, isAgent: false };
 

@@ -27,6 +27,8 @@
  *     PATCH  /:taskId                                  hr:manage              editHrChecklistTask
  *   hrMyChecklistTasksRouter at /profile/me/checklist-tasks
  *     GET    /                                         signed in              listMyHrChecklistTasks (the caller's own, D15)
+ *   hrMyChecklistRunsRouter at /profile/me/checklists
+ *     GET    /                                         signed in              listMyHrChecklistRuns (own joining/exit runs, counts only)
  *   hrPersonChecklistsRouter at /people/:userId/checklists (mergeParams)
  *     GET    /                                         hr:view                listPersonHrChecklists
  *
@@ -73,6 +75,7 @@ import {
   getHrChecklistRun,
   hrChecklistRunNotFound,
   listHrChecklistRuns,
+  listMyHrChecklistRuns,
   listMyHrChecklistTasks,
   listPersonHrChecklists,
   listUnassignedHrChecklistTasks
@@ -256,6 +259,19 @@ hrMyChecklistTasksRouter.get("/", async (req, res) => {
 });
 
 hrMyChecklistTasksRouter.use(...errorTail);
+
+/* ------------------------ /profile/me/checklists ------------------------ */
+
+export const hrMyChecklistRunsRouter = Router();
+hrMyChecklistRunsRouter.use(hrNoStore, hrSignedIn);
+
+// The caller's own joining/exit checklists (counts only): req.user.id, never a query or body.
+hrMyChecklistRunsRouter.get("/", async (req, res) => {
+  noQuery.parse(req.query);
+  res.json(await listMyHrChecklistRuns(hrActorOf(req)));
+});
+
+hrMyChecklistRunsRouter.use(...errorTail);
 
 /* ----------------------- /people/:userId/checklists --------------------- */
 

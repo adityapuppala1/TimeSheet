@@ -106,6 +106,13 @@ export async function purgeHrDocumentTx(
   if (count !== 1) return false;
   // deletedAt = COALESCE(deletedAt, now): a document deleted before keeps who deleted it and when.
   await tx.hrDocument.updateMany({ where: { id: documentId, ...owner, deletedAt: null }, data: { deletedAt: now, deletedById: actorId } });
+  // Round 3: every other version of the document goes with it (same group, same owner, not yet purged).
+  const row = await tx.hrDocument.findUnique({ where: { id: documentId }, select: { versionGroupId: true, userId: true, preJoinerId: true } });
+  if (row?.versionGroupId && (row.userId || row.preJoinerId)) {
+    const siblings = { versionGroupId: row.versionGroupId, id: { not: documentId }, userId: row.userId, preJoinerId: row.preJoinerId };
+    await tx.hrDocument.updateMany({ where: { ...siblings, purgedAt: null }, data: { dataKeyEnc: null, sha256: null, rejectReason: null, purgedAt: now, purgedById: actorId } });
+    await tx.hrDocument.updateMany({ where: { ...siblings, deletedAt: null }, data: { deletedAt: now, deletedById: actorId } });
+  }
   return true;
 }
 

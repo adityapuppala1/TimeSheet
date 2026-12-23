@@ -3,9 +3,11 @@
  * Lists hold metadata only (TanStack Query is fine). A download is plain async: fetch -> blob -> saveBlob,
  * never through a query or mutation cache, never navigated to (D17). Every button comes from the server's
  * per-row `can` flags, never from roles; a locked row (restricted type) shows no actions at all.
+ * Round 3: View opens the in-page viewer (HrDocumentViewer); the rarer actions (New version, Request purge,
+ * Delete, Restore a deleted one) sit in the row's "⋯" menu.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileText, Lock, Plus } from "lucide-react";
+import { Download, Eye, FileText, Lock, MoreHorizontal, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { HR_COMPANY_POLICY_TYPE_CODE, permissions, supersededHrDocumentIds, type HrDocumentTypeView, type HrDocumentView } from "@timesheet/shared";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -28,11 +30,13 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrDocumentReasonDialog, type HrDocumentReasonMode } from "./HrDocumentReasonDialog";
 import { HrDocumentUploadDialog } from "./HrDocumentUploadDialog";
+import { HrDocumentViewer } from "./HrDocumentViewer";
 import { HrEmptyState } from "./ui";
 
 /** Whose documents: a user ("me" = My HR profile), or (phase 4b, D12) a pre-joiner. */
@@ -76,6 +80,8 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reason, setReason] = useState<{ mode: HrDocumentReasonMode; doc: HrDocumentView } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<HrDocumentView | null>(null);
+  const [viewing, setViewing] = useState<HrDocumentView | null>(null);
+  const [replacing, setReplacing] = useState<HrDocumentView | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const mark = (key: string, on: boolean) =>
     setBusy((prev) => {
@@ -139,6 +145,19 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
     }
   };
 
+  const undelete = async (doc: HrDocumentView) => {
+    mark(`ud:${doc.id}`, true);
+    try {
+      await hrDocumentsApi.undelete(doc.id);
+      toast.success("Document restored.");
+      await refresh();
+    } catch (err) {
+      toast.error(documentErrorMessage(err, "Could not restore it. Try again."));
+    } finally {
+      mark(`ud:${doc.id}`, false);
+    }
+  };
+
   const remove = async () => {
     if (!confirmDelete) return;
     setDeleting(true);
@@ -146,6 +165,7 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
       await hrDocumentsApi.remove(confirmDelete.id);
       toast.success("Document deleted.");
       setConfirmDelete(null);
+      setViewing(null);
       await refresh();
     } catch (err) {
       toast.error(documentErrorMessage(err, "Could not delete. Try again."));
@@ -215,25 +235,66 @@ export function HrDocumentsTab({ owner, mode: modeProp = "self", canUpload: canU
       {docs.length > 0 && (
         <ul className="grid min-w-0 gap-3">
           {docs.map((doc) => (
-            <DocumentRow key={doc.id} doc={doc} superseded={superseded.has(doc.id)} mode={mode} on={on} allowPurge={!preJoiner} busy={busy} onDownload={download} onVerify={verify} onDelete={setConfirmDelete} onReason={(m, d) => {
-              remember();
-              setReason({ mode: m, doc: d });
-            }} onRemember={remember} />
+            <DocumentRow
+              key={doc.id}
+              doc={doc}
+              superseded={superseded.has(doc.id)}
+              mode={mode}
+              on={on}
+              allowPurge={!preJoiner}
+              busy={busy}
+              onDownload={download}
+              onVerify={verify}
+              onDelete={setConfirmDelete}
+              onView={(d) => {
+                remember();
+                setViewing(d);
+              }}
+              onNewVersion={(d) => {
+                remember();
+                setReplacing(d);
+              }}
+              onUndelete={undelete}
+              onReason={(m, d) => {
+                remember();
+                setReason({ mode: m, doc: d });
+              }}
+              onRemember={remember}
+            />
           ))}
         </ul>
       )}
 
       <HrDocumentUploadDialog open={uploadOpen} owner={owner} mode={mode} types={choices} onClose={() => setUploadOpen(false)} onCloseFocus={restoreFocus} />
+      <HrDocumentUploadDialog
+        open={replacing !== null}
+        owner={owner}
+        mode={mode}
+        types={types.data ?? []}
+        replaces={replacing}
+        onClose={() => {
+          setReplacing(null);
+          setViewing(null);
+        }}
+        onCloseFocus={restoreFocus}
+      />
+      <HrDocumentViewer
+        doc={viewing}
+        on={on}
+        onClose={() => setViewing(null)}
+        onNewVersion={(d) => setReplacing(d)}
+        onDelete={(d) => setConfirmDelete(d)}
+      />
       <HrDocumentReasonDialog mode={reason?.mode ?? "reject"} doc={reason?.doc ?? null} onClose={() => setReason(null)} onCloseFocus={restoreFocus} />
       <Dialog open={confirmDelete !== null} onOpenChange={(o) => !o && !deleting && setConfirmDelete(null)}>
         <DialogContent className="min-w-0 sm:max-w-md" onCloseAutoFocus={restoreFocus}>
           <DialogHeader className="border-b border-border pb-3">
             <DialogTitle>Delete this document?</DialogTitle>
-            <DialogDescription>HR can still request it be removed for good.</DialogDescription>
+            <DialogDescription>It leaves the list and can be restored from "Show deleted". HR can still request it be removed for good.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={deleting} onClick={() => setConfirmDelete(null)}>
-              Keep it
+              Cancel
             </Button>
             <Button type="button" variant="destructive" className="min-h-[44px]" disabled={deleting} onClick={() => runInBackground(remove())}>
               {deleting ? "Deleting..." : "Delete"}
@@ -256,21 +317,28 @@ interface RowProps {
   onDownload: (d: HrDocumentView) => Promise<void>;
   onVerify: (d: HrDocumentView) => Promise<void>;
   onDelete: (d: HrDocumentView) => void;
+  onView: (d: HrDocumentView) => void;
+  onNewVersion: (d: HrDocumentView) => void;
+  onUndelete: (d: HrDocumentView) => Promise<void>;
   onReason: (m: HrDocumentReasonMode, d: HrDocumentView) => void;
   onRemember: () => void;
 }
 
-function DocumentRow({ doc, superseded, mode, on, allowPurge, busy, onDownload, onVerify, onDelete, onReason, onRemember }: Readonly<RowProps>) {
+function DocumentRow({ doc, superseded, mode, on, allowPurge, busy, onDownload, onVerify, onDelete, onView, onNewVersion, onUndelete, onReason, onRemember }: Readonly<RowProps>) {
   const name = doc.type.name;
   const by = doc.uploadedBy ? ` by ${doc.uploadedBy.name}` : "";
   const meta = [
     `Uploaded ${day(doc.uploadedAt)}${by}`,
     doc.expiresOn ? `Expires ${hrExpiryDay(doc.expiresOn)}` : null,
-    doc.locked ? null : formatDocumentSize(doc.sizeBytes)
+    doc.locked ? null : formatDocumentSize(doc.sizeBytes),
+    doc.version > 1 ? `Version ${doc.version}` : null
   ].filter(Boolean);
   // Write actions need the module on; download and delete stay available when it is off (read-only mode).
   const can = doc.locked ? null : doc.can;
   const expiry = doc.deleted || doc.status === "REJECTED" ? null : expiryBadge(doc, superseded);
+  const newVersion = !!can && on && can.newVersion;
+  const purge = !!can && on && allowPurge && can.requestPurge && !doc.purgePending;
+  const menu = !!can && (newVersion || purge || can.delete || can.undelete);
   return (
     <li className={`grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 motion-safe:animate-fade-in md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${doc.deleted ? "opacity-70" : ""}`}>
       <div className="grid min-w-0 gap-1.5">
@@ -295,6 +363,12 @@ function DocumentRow({ doc, superseded, mode, on, allowPurge, busy, onDownload, 
       {can && (
         <div className="flex min-w-0 flex-wrap gap-2">
           {can.download && (
+            <Button type="button" className="min-h-[44px]" aria-label={`View ${name}`} onClick={() => onView(doc)}>
+              <Eye className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              View
+            </Button>
+          )}
+          {can.download && (
             <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Download ${name}`} disabled={busy.has(`dl:${doc.id}`)} onClick={() => runInBackground(onDownload(doc))}>
               <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
               {busy.has(`dl:${doc.id}`) ? "Downloading..." : "Download"}
@@ -310,24 +384,43 @@ function DocumentRow({ doc, superseded, mode, on, allowPurge, busy, onDownload, 
               Don't accept
             </Button>
           )}
-          {on && allowPurge && can.requestPurge && !doc.purgePending && (
-            <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Request deletion for good of ${name}`} onClick={() => onReason("purge", doc)}>
-              Request purge
-            </Button>
-          )}
-          {can.delete && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-[44px]"
-              aria-label={`Delete ${name}`}
-              onClick={() => {
-                onRemember();
-                onDelete(doc);
-              }}
-            >
-              Delete
-            </Button>
+          {menu && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label={`More actions for ${name}`} disabled={busy.has(`ud:${doc.id}`)}>
+                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {newVersion && (
+                  <DropdownMenuItem className="min-h-[44px]" onSelect={() => onNewVersion(doc)}>
+                    New version
+                  </DropdownMenuItem>
+                )}
+                {purge && (
+                  <DropdownMenuItem className="min-h-[44px]" aria-label={`Request deletion for good of ${name}`} onSelect={() => onReason("purge", doc)}>
+                    Request purge
+                  </DropdownMenuItem>
+                )}
+                {can.undelete && (
+                  <DropdownMenuItem className="min-h-[44px]" onSelect={() => runInBackground(onUndelete(doc))}>
+                    Restore
+                  </DropdownMenuItem>
+                )}
+                {can.delete && (
+                  <DropdownMenuItem
+                    className="min-h-[44px] text-destructive"
+                    aria-label={`Delete ${name}`}
+                    onSelect={() => {
+                      onRemember();
+                      onDelete(doc);
+                    }}
+                  >
+                    Delete
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       )}

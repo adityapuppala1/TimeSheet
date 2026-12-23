@@ -270,7 +270,7 @@ export function HrPolicyLibrary() {
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={archiveBusy} onClick={() => setArchiving(null)}>
-              Not yet
+              Cancel
             </Button>
             <Button type="button" variant="destructive" className="min-h-[44px]" disabled={archiveBusy} onClick={() => runInBackground(archive())}>
               {archiveBusy ? "Archiving..." : "Archive policy"}

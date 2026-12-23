@@ -74,7 +74,16 @@ const serve = (routes: Record<string, unknown>, onboarding = true, offboarding =
     }
     throw new Error(`unexpected ${url}`);
   });
-const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
+/** Opens a task's "..." menu by keyboard (jsdom has no PointerEvent) and returns the items' labels. */
+const menuLabels = async (taskTitle: string) => {
+  await act(async () => { button(`Actions for ${taskTitle}`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  return [...document.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent);
+};
+const pickItem = async (label: string) => {
+  await act(async () => { [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent === label)!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await flush();
+};
 const click = async (label: string) => { await act(async () => { button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); await flush(); };
 const text = () => document.body.textContent ?? "";
 const runPage = () => createElement(Routes, null, createElement(Route, { path: "/app/people/checklists/:runId", element: createElement(PeopleChecklistRunPage) }));
@@ -161,10 +170,12 @@ describe("the run page", () => {
     expect(t).toContain("Overdue by 3 days");
     expect(t).toContain("Note: Waiting on stock");
     expect(t).toContain("Done by Ravi Test on 6 Jan 2027");
-    expect(button("Mark done")).toBeDefined();
-    expect(button("Skip")).toBeDefined();
-    expect(button("Reopen")).toBeDefined();
-    expect(button("Unblock")).toBeUndefined();
+    expect(button("Mark done")).toBeDefined(); // the tick box
+    const items = await menuLabels("Prepare laptop");
+    expect(items).toContain("Skip");
+    expect(items).not.toContain("Unblock");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(await menuLabels("Share your PAN card")).toContain("Reopen");
     expect(button("Cancel checklist")).toBeDefined();
     const link = [...document.querySelectorAll("a")].find((a) => a.textContent === "Open their documents");
     expect(link?.getAttribute("href")).toBe(`/app/people/${ID.subject}?tab=documents`);
@@ -183,14 +194,14 @@ describe("the run page", () => {
     mount(runPage(), `/app/people/checklists/${ID.run}`);
     await flush();
     expect(text()).toContain("Onboarding is switched off, so checklists are read-only.");
-    for (const l of ["Mark done", "Skip", "Reopen", "Change owner", "Change due date", "Cancel checklist"]) expect(button(l), l).toBeUndefined();
+    for (const l of ["Mark done", "Actions for Prepare laptop", "Cancel checklist"]) expect(button(l), l).toBeUndefined();
     document.body.innerHTML = "";
     act(() => root?.unmount());
     useAuthStore.setState({ user: { id: ID.subject, permissions: ["hr:view", "hr:manage"] } as never });
     serve({ [`/hr/checklists/${ID.run}`]: runView() });
     mount(runPage(), `/app/people/checklists/${ID.run}`);
     await flush();
-    for (const l of ["Mark done", "Change owner", "Cancel checklist"]) expect(button(l), l).toBeUndefined();
+    for (const l of ["Mark done", "Actions for Prepare laptop", "Cancel checklist"]) expect(button(l), l).toBeUndefined();
   });
 
   it("Cancel checklist needs a reason and shows the help text", async () => {
@@ -273,6 +284,13 @@ describe("review fixes", () => {
     mount(createElement(PeopleChecklistsPage), "/?view=unassigned");
     await flush();
     await click("Assign");
+    const search = document.querySelector<HTMLInputElement>("[role=dialog] input[type=search]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Test");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    await flush();
     const names = [...document.querySelectorAll("[role=dialog] ul[aria-label=People] button")].map((b) => b.lastElementChild?.textContent);
     expect(names).toEqual(["Ravi Test"]);
   });
@@ -282,8 +300,10 @@ describe("review fixes", () => {
     serve({ [`/hr/checklists/${ID.run}`]: runView({ tasks: [emp] }) });
     mount(runPage(), `/app/people/checklists/${ID.run}`);
     await flush();
-    expect(button("Change owner")).toBeUndefined();
-    expect(button("Change due date")).toBeDefined();
+    const empItems = await menuLabels("Prepare laptop");
+    expect(empItems).not.toContain("Change owner");
+    expect(empItems).toContain("Change due date");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     document.body.innerHTML = "";
     act(() => root?.unmount());
     serve({ "/hr/checklists/unassigned": unassigned(emp) });
@@ -305,7 +325,8 @@ describe("review fixes", () => {
     serve({ [`/hr/checklists/${ID.run}`]: runView() });
     mount(runPage(), `/app/people/checklists/${ID.run}`);
     await flush();
-    await click("Change due date");
+    await menuLabels("Prepare laptop");
+    await pickItem("Change due date");
     const input = document.querySelector<HTMLInputElement>("[role=dialog] input[type=date]")!;
     expect(input.min).toBe("2026-01-05");
     expect(input.max).toBe("2028-01-05");
@@ -317,7 +338,7 @@ describe("review fixes", () => {
     mount(runPage(), `/app/people/checklists/${ID.run}`);
     await flush();
     expect(text()).toContain("Onboarding is switched off, so checklists are read-only.");
-    expect(button("Change due date")).toBeUndefined();
+    expect(button("Actions for Prepare laptop")).toBeUndefined();
   });
 });
 
@@ -334,7 +355,10 @@ describe("pre-joiner runs (phase 4b)", () => {
     const docs = [...document.querySelectorAll("a")].find((a) => a.textContent === "Open their documents");
     expect(docs?.getAttribute("href")).toBe(`/app/people/onboarding/${ID.subject}#documents`);
     // Only the non-EMPLOYEE task offers Change owner.
-    expect([...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Change owner")).toHaveLength(1);
+    expect(await menuLabels(emp.title)).not.toContain("Change owner");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(await menuLabels("Set up desk")).toContain("Change owner");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     document.body.innerHTML = "";
     act(() => root?.unmount());
     serve({ "/hr/checklists": { items: [summary({ subject: pre })], nextCursor: null }, "/hr/checklists/unassigned": { items: [], nextCursor: null } });

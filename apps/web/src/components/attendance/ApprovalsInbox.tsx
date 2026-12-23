@@ -170,7 +170,7 @@ export function ApprovalsInbox() {
             <AlertDialogDescription>Each person is notified and their balance is debited. A decision cannot be undone from here, so check the selection first.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Not yet</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => many.mutate({ ids: [...selected], decision: "APPROVE" })}>Approve {selected.size}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

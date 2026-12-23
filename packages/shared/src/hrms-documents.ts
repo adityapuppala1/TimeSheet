@@ -199,7 +199,13 @@ export interface HrDocumentView {
   /** Generated `<type-name-slug>-<YYYY-MM-DD>.<ext>` (D4); also the download name. */
   fileName: string;
   mime: HrDocumentMime;
+  /** What is stored (after server-side compression). */
   sizeBytes: number;
+  /** The uploaded size before compression; null on documents stored before compression existed. */
+  originalSizeBytes: number | null;
+  /** Round 3: 1, 2, 3 ... within the document. Lists show only the current version. */
+  version: number;
+  isCurrent: boolean;
   expiresOn: string | null;
   /** Computed by the SERVER from its own zone's day (never the browser clock), so the badge and the reminder sweep agree. */
   expiryState: HrDocumentExpiryState;
@@ -215,7 +221,37 @@ export interface HrDocumentView {
   purgePending: boolean;
   /** Listed but not openable by this viewer (restricted type without hr:documents:sensitive). */
   locked: boolean;
-  can: { download: boolean; verify: boolean; reject: boolean; delete: boolean; requestPurge: boolean };
+  /** download: open it (view or save). newVersion: upload a replacement (the owner, or HR with hr:manage). history and
+   *  restoreVersion: HR with hr:manage only (never the owner via My profile). undelete: HR with hr:manage, on a deleted one. */
+  can: {
+    download: boolean;
+    verify: boolean;
+    reject: boolean;
+    delete: boolean;
+    requestPurge: boolean;
+    newVersion: boolean;
+    history: boolean;
+    restoreVersion: boolean;
+    undelete: boolean;
+  };
+}
+
+/** One row of a document's version history (HR only): who uploaded it and when, and how it was checked. */
+export interface HrDocumentVersionView {
+  id: string;
+  version: number;
+  isCurrent: boolean;
+  status: HrDocumentStatus;
+  mime: HrDocumentMime;
+  sizeBytes: number;
+  originalSizeBytes: number | null;
+  uploadedAt: string;
+  uploadedBy: HrPersonRef | null;
+  decidedAt: string | null;
+  decidedBy: HrPersonRef | null;
+  rejectReason: string | null;
+  deleted: boolean;
+  purged: boolean;
 }
 
 export interface HrDocumentQueueItem extends HrDocumentView {

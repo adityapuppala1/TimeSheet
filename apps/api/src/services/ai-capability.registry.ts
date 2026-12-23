@@ -556,6 +556,19 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     tools: []
   },
 
+  {
+    id: "company_policy_draft",
+    title: "Company policy draft from a file",
+    description:
+      "Restructures an uploaded policy file (PDF or Word) into the standard policy layout (purpose, scope, policy, procedure, responsibilities, exceptions, review) and lists the sections the file does not cover. HR edits the draft and publishes it; the AI never publishes.",
+    // Gated by the AI master switch and the budget (preflight), and by the HR configure permission and the documents module.
+    featureToggle: null,
+    maxLevel: "SUGGEST",
+    ceilingReason: "A published policy asks every person in scope to accept it, so only HR publishes, after reviewing the draft.",
+    actsOnUntrustedInput: true,
+    tools: []
+  },
+
   // ── Celebrations (V28).
   {
     id: "celebration_messages",

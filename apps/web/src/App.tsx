@@ -48,7 +48,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default:
 const Timesheet = lazy(() => import("./pages/Timesheet").then((m) => ({ default: m.Timesheet })));
 const Tickets = lazy(() => import("./pages/Tickets").then((m) => ({ default: m.Tickets })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
-const MyHrProfilePage = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfilePage })));
+const MyHrProfileRedirect = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfileRedirect })));
 const WhatsNewPage = lazy(() => import("./pages/WhatsNew").then((m) => ({ default: m.WhatsNewPage })));
 const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 const TimelinePage = lazy(() => import("./pages/Timeline").then((m) => ({ default: m.TimelinePage })));
@@ -269,7 +269,7 @@ const router = createBrowserRouter([
       { path: "my-work", element: <PageShell><MyWorkPage /></PageShell> },
       { path: "profile", element: <PageShell><Profile /></PageShell> },
       // No permission gate (S8): every signed-in person has an HR record. Reads stay open when People (HR) is off.
-      { path: "profile/hr", element: <PageShell><MyHrProfilePage /></PageShell> },
+      { path: "profile/hr", element: <PageShell><MyHrProfileRedirect /></PageShell> },
       // Version details + release notes. No permission gate: notes describe features people use,
       // and the page itself hides the admin-only update card from non-admins.
       { path: "whats-new", element: <PageShell><WhatsNewPage /></PageShell> },

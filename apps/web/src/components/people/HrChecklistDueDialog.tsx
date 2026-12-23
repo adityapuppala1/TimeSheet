@@ -6,6 +6,7 @@ import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistsApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { REQUIRED_LABEL_CLASS } from "../ui/form-section";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toast } from "../ui/toaster";
@@ -82,7 +83,7 @@ export function HrChecklistDueDialog({ task, anchorDate, onClose, onSaved }: Rea
           }}
         >
           <div className="grid min-w-0 gap-1.5">
-            <Label htmlFor={`${base}-date`}>New due date</Label>
+            <Label htmlFor={`${base}-date`} className={REQUIRED_LABEL_CLASS}>New due date</Label>
             <Input id={`${base}-date`} type="date" required min={shiftDay(anchorDate, -365)} max={shiftDay(anchorDate, 365)} value={date} aria-describedby={problem ? `${helpId} ${errId}` : helpId} onChange={(e) => setDate(e.target.value)} />
             <p id={helpId} className="text-xs text-muted-foreground">
               Pick a date within a year of the join date. Later join-date changes keep this shift.
@@ -95,7 +96,7 @@ export function HrChecklistDueDialog({ task, anchorDate, onClose, onSaved }: Rea
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending}>
               {sending ? "Saving..." : "Save"}

@@ -16,7 +16,6 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
 import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Link } from "react-router";
 import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density } from "@timesheet/shared";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -49,6 +48,7 @@ import { authApi, fileUrl, type SessionRow } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
+import { MyHrProfilePage } from "./MyHrProfile";
 
 /** `unknown` gets the laptop too: the parser refuses to guess, and a question-mark glyph would
  *  read as an error rather than as "we could not tell". */
@@ -102,26 +102,17 @@ function initialsFor(name?: string) {
     .join("");
 }
 
-/** Links to My HR profile while People (HR) is live; nothing otherwise. */
-function HrProfileLinkCard() {
+/**
+ * My profile. While the workspace has People (HR), it is the HR profile layout (MyHrProfile.tsx) with these account
+ * settings as its Account tab; without it (or until the status loads) the account settings are the whole page, as before.
+ */
+export function Profile() {
   const status = useHrmsStatus();
-  if (!status?.enabled.core) return null;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>HR profile</CardTitle>
-        <CardDescription>Your personal, contact, bank and ID details. Some changes need HR's approval.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Button asChild className="min-h-[44px]">
-          <Link to="/app/profile/hr">Open my HR profile</Link>
-        </Button>
-      </CardContent>
-    </Card>
-  );
+  if (status?.entitled.core) return <MyHrProfilePage account={<AccountSettings embedded />} />;
+  return <AccountSettings />;
 }
 
-export function Profile() {
+function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>) {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
@@ -362,7 +353,7 @@ export function Profile() {
 
   return (
     <div className="grid gap-5">
-      <PageHeader title="My profile" description="Update your photo, bio, contact info, and credentials. Changes apply immediately." />
+      {!embedded && <PageHeader title="My profile" description="Update your photo, bio, contact info, and credentials. Changes apply immediately." />}
 
       <Card>
         <CardHeader>
@@ -557,8 +548,6 @@ export function Profile() {
         <AppearanceCard />
 
         <CalendarFeedCard />
-
-        <HrProfileLinkCard />
 
         <CelebrationsProfileCard />
 

@@ -149,7 +149,7 @@ function UserSetupChecklist() {
       label: "Add a profile photo",
       description: "Helps teammates recognise you across tickets and approvals.",
       done: Boolean(user.avatarUrl),
-      to: "/app/profile",
+      to: "/app/profile?tab=account",
       icon: <Camera className="h-4 w-4" />
     },
     {
@@ -157,7 +157,7 @@ function UserSetupChecklist() {
       label: "Add your phone number",
       description: "So your manager can reach you about urgent approvals.",
       done: Boolean(user.phoneNumber),
-      to: "/app/profile",
+      to: "/app/profile?tab=account",
       icon: <Phone className="h-4 w-4" />
     }
   ];
@@ -170,7 +170,7 @@ function UserSetupChecklist() {
         ? "Your enrollment was made with an older model and needs to be redone — until then, covered submissions will be held."
         : "Your workspace requires an identity check for some of your actions. Until you enroll, those submissions will be held.",
       done: !faceMissing,
-      to: "/app/profile",
+      to: "/app/profile?tab=account",
       icon: <ScanFace className="h-4 w-4" />,
       blocking: true
     });

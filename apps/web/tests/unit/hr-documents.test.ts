@@ -167,12 +167,15 @@ describe("Documents tab", () => {
     await flush();
     expect(button("Download Passport")).toBeTruthy();
     expect(button("Verify Passport")).toBeTruthy();
-    expect(button("Request deletion for good of Passport")).toBeTruthy();
-    expect(button("Delete Passport")).toBeTruthy();
+    // Round 3: View opens the viewer; Request purge and Delete sit in the row's "⋯" menu.
+    expect(button("View Passport")).toBeTruthy();
+    expect(button("More actions for Passport")).toBeTruthy();
     expect(button("Download Visa")).toBeTruthy();
     expect(button("Verify Visa")).toBeUndefined();
-    expect(button("Delete Visa")).toBeUndefined();
+    expect(button("More actions for Visa")).toBeUndefined();
     expect(button("Download Medical")).toBeUndefined();
+    expect(button("View Medical")).toBeUndefined();
+    expect(button("More actions for Medical")).toBeUndefined();
     expect(button("Verify Medical")).toBeUndefined();
     expect(document.body.textContent).toContain("Restricted: you can't open this type");
     expect(document.body.textContent).toContain("Deletion requested");
@@ -210,9 +213,9 @@ describe("Documents tab", () => {
     expect(button("Upload a document")).toBeUndefined();
     expect(button("Verify Passport")).toBeUndefined();
     expect(button("Don't accept Passport")).toBeUndefined();
-    expect(button("Request deletion for good of Passport")).toBeUndefined();
     expect(button("Download Passport")).toBeTruthy();
-    expect(button("Delete Passport")).toBeTruthy();
+    // Delete stays (in the "⋯" menu); Request purge and New version need the module on.
+    expect(button("More actions for Passport")).toBeTruthy();
   });
 
   it("download goes to saveBlob and leaves no bytes in any cache", async () => {
@@ -442,5 +445,74 @@ describe("sizes and expiry dates (3b review nits)", () => {
       expect(text, file).not.toMatch(/(?<!hrExpiryDay)\(\w+\.expiresOn\)\}/);
     }
     expect(src("lib/hr-documents.ts")).toMatch(/timeZone: "UTC"/);
+  });
+});
+
+describe("Round 3: the document viewer", () => {
+  const FULL = { download: true, verify: false, reject: false, delete: false, requestPurge: false, newVersion: true, history: false, restoreVersion: false, undelete: false };
+
+  it("source rule: the viewer's blob never goes into a query cache and its object URL is revoked", () => {
+    const text = src("components/people/HrDocumentViewer.tsx");
+    expect(text).toMatch(/revokeObjectURL/);
+    expect(text).not.toMatch(/queryFn: *\(\) => *hrDocumentsApi\.fetchBlob/);
+    expect(text).not.toMatch(/window\.open|location\.href/);
+    // Re-typed to one of the stored types before it reaches the iframe.
+    expect(text).toMatch(/hrDocumentMimes/);
+  });
+
+  it("View opens the panel with the PDF inline; the owner sees Download and New version, never Delete or the history", async () => {
+    const created: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => (created.push(b), "blob:test-1"), revokeObjectURL: vi.fn() }));
+    route([ddoc({ version: 2, isCurrent: true, sizeBytes: 556 * 1024, originalSizeBytes: Math.round(3.4 * MB), can: FULL } as Partial<HrDocumentView>)]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => (url.endsWith("/download") ? { data: new Blob(["%PDF-1.4"]) } : orig(url, ...rest)));
+    mount(tab());
+    await flush();
+    await click("View Passport");
+    await flush();
+    expect(get.mock.calls.some((c) => String(c[0]).endsWith("/hr/documents/d1/download"))).toBe(true);
+    expect(created[0]?.type).toBe("application/pdf");
+    const frame = document.querySelector("iframe");
+    expect(frame?.getAttribute("src")).toBe("blob:test-1");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Compressed 3.4 MB → 556 KB");
+    expect(text).toContain("New version");
+    expect(text).not.toContain("Version history");
+    expect(get.mock.calls.some((c) => String(c[0]).endsWith("/versions"))).toBe(false);
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Delete")).toBe(false);
+  });
+
+  it("HR with history sees the versions with View and Restore on an older one", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test-2", revokeObjectURL: vi.fn() }));
+    const hrCan = { ...FULL, delete: true, history: true, restoreVersion: true };
+    route([ddoc({ id: "d2", version: 2, isCurrent: true, originalSizeBytes: null, can: hrCan } as Partial<HrDocumentView>)]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url.endsWith("/download")) return { data: new Blob(["%PDF-1.4"]) };
+      if (url.endsWith("/versions"))
+        return {
+          data: [
+            { id: "d2", version: 2, isCurrent: true, status: "PENDING", mime: "application/pdf", sizeBytes: 10, originalSizeBytes: null, uploadedAt: "2026-12-02T00:00:00Z", uploadedBy: { id: "u1", name: "Asha Test" }, decidedAt: null, decidedBy: null, rejectReason: null, deleted: false, purged: false },
+            { id: "d1", version: 1, isCurrent: false, status: "REJECTED", mime: "application/pdf", sizeBytes: 10, originalSizeBytes: null, uploadedAt: "2026-12-01T00:00:00Z", uploadedBy: { id: "u1", name: "Asha Test" }, decidedAt: "2026-12-01T10:00:00Z", decidedBy: { id: "h1", name: "Hal Test" }, rejectReason: "Blurry", deleted: false, purged: false }
+          ]
+        };
+      return orig(url, ...rest);
+    });
+    mount(tab("hr", "u2"));
+    await flush();
+    await click("View Passport");
+    await flush();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Version history");
+    expect(text).toContain("Why: Blurry");
+    expect(button("View version 1")).toBeTruthy();
+    expect(button("Restore version 1")).toBeTruthy();
+    expect(button("Restore version 2")).toBeUndefined();
+    post.mockResolvedValue({ data: {} });
+    await click("Restore version 1");
+    await flush();
+    await click("Make current");
+    await flush();
+    expect(post.mock.calls[0][0]).toBe("/hr/documents/d1/restore-version");
   });
 });

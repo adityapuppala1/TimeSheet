@@ -27,7 +27,7 @@ const CLOCK_ALLOWED: Record<string, string> = {
   "HrPolicyLibrary.tsx": "the 'Waiting n days' label on a policy card; the server decides who is pending",
   "HrPolicyPeople.tsx": "the 'Waiting n days' label on a pending row; the server decides who is pending",
   "HrExitDetail.tsx": "the fill of the decorative notice-period bar (aria-hidden); nothing is decided from it",
-  "PeoplePerson.tsx": "the tenure wording (3 years 2 months) in the identity strip; nothing is decided from it"
+  "HrIdentityStrip.tsx": "the tenure wording (3 years 2 months) in the identity strip (person page and My profile); nothing is decided from it"
 };
 
 const RULES: Array<[string, RegExp]> = [
@@ -35,7 +35,7 @@ const RULES: Array<[string, RegExp]> = [
   ["bg/text/border white or black", /\b(bg|text|border)-(white|black)\b/],
   ["fixed gray scale", /\b(bg|text|border)-(gray|slate|zinc|neutral|stone)-\d{2,3}\b/],
   ["hand-rolled empty box (use EmptyState)", /border-dashed/],
-  ["'Not now' (the dismiss verb is 'Not yet')", /^\s*Not now\s*$|"Not now"/],
+  ["'Not now' (the dismiss verb is 'Cancel')", /^\s*Not now\s*$|"Not now"/],
   ["'Retry' (the recovery verb is 'Try again')", /^\s*Retry\s*$/],
   ["hex colour in a className", /className=(?:"[^"]*|\{`[^`]*)#[0-9a-fA-F]{3,8}\b/]
 ];

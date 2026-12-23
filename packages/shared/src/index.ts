@@ -24,6 +24,7 @@ export * from "./hrms-profile.js";
 export * from "./hrms-documents.js";
 /* HRMS phase 3b: the policy library and privacy notice kinds, limits, schemas and views. */
 export * from "./hrms-policies.js";
+export * from "./hrms-policy-drafts.js";
 /* HRMS phase 4a: the checklist engine kinds, owners, statuses, limits, schemas and views. */
 export * from "./hrms-checklists.js";
 /* HRMS phase 4b: the pre-joiner statuses, reasons, limits, schemas and views. */

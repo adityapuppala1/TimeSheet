@@ -162,7 +162,7 @@ function ConvertForm({ preJoiner, onClose, sendingRef }: Readonly<{ preJoiner: H
         )}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={sending}>
             {sending ? "Converting..." : "Convert"}

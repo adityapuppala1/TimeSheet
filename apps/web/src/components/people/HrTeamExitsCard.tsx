@@ -85,7 +85,7 @@ export function HrTeamExitsCard() {
         title="Accept this resignation?"
         description={target ? `You're confirming you've seen ${target.subject.name}'s resignation. HR sets the last day.` : ""}
         confirmLabel="Accept"
-        cancelLabel="Not yet"
+        cancelLabel="Cancel"
         onConfirm={accept}
         onClose={() => setTarget(null)}
       />

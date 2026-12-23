@@ -277,7 +277,11 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
     deletedAt: null,
     deletedById: null,
     purgedAt: null,
-    purgedById: null
+    purgedById: null,
+    versionGroupId: null,
+    version: 1,
+    isCurrent: true,
+    uploadedSizeBytes: null
   }),
   hrCompanyPolicy: () => ({
     singletonKey: null,

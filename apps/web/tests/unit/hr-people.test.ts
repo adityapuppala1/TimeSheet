@@ -178,7 +178,7 @@ describe("person page", () => {
         Routes,
         null,
         createElement(Route, { path: "/app/people/:userId", element: createElement(PeoplePersonPage) }),
-        createElement(Route, { path: "/app/profile/hr", element: createElement("p", null, "my-hr-profile") })
+        createElement(Route, { path: "/app/profile", element: createElement("p", null, "my-hr-profile") })
       );
       mount(routes, "/app/people/U1");
       await flush();

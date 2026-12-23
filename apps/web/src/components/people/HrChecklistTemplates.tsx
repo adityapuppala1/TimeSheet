@@ -4,7 +4,7 @@
  * Only live kinds get a section (D1). Plain text only: no ids.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ListChecks, Plus } from "lucide-react";
+import { ListChecks, MoreHorizontal, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { HR_CHECKLIST_KIND_LABELS, HR_CHECKLIST_LIVE_KINDS, permissions, type HrChecklistTemplateView } from "@timesheet/shared";
 import { checklistKindModule, checklistKindOffBanner, checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
@@ -16,9 +16,11 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
+import { HrArchiveConfirmDialog } from "./HrArchiveConfirmDialog";
 import { HrChecklistTemplateDialog } from "./HrChecklistTemplateDialog";
 import { HrTemplatePreview } from "./HrTemplatePreview";
 import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
@@ -38,6 +40,7 @@ export function HrChecklistTemplates() {
   const [dialog, setDialog] = useState<{ template: HrChecklistTemplateView | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState<HrChecklistTemplateView | null>(null);
 
   const list = useQuery({ queryKey: hrChecklistTemplatesKey("all", includeArchived), queryFn: () => hrChecklistsApi.templates(undefined, includeArchived), retry: false });
   const rows = (list.data ?? []).filter((t) => HR_CHECKLIST_LIVE_KINDS.includes(t.kind));
@@ -118,29 +121,42 @@ export function HrChecklistTemplates() {
                 <li key={t.id} {...revealProps(i, "grid min-w-0")}>
                   <HrSpotlightCard className={`grid min-w-0 content-start gap-3 rounded-xl p-4 shadow-xs ${t.archived ? "opacity-70" : ""}`}>
                     <div className="grid min-w-0 gap-1.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <span className="min-w-0 break-words text-sm font-semibold">{t.name}</span>
-                        {t.seeded && <Badge variant="outline">Starter</Badge>}
-                        {t.archived && <Badge variant="muted">Archived</Badge>}
+                      <div className="flex min-w-0 items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="min-w-0 break-words text-sm font-semibold">{t.name}</span>
+                          {t.seeded && <Badge variant="outline">Starter</Badge>}
+                          {t.archived && <Badge variant="muted">Archived</Badge>}
+                        </div>
+                        {kindOn(t.kind) && ((t.can.edit && !t.archived) || t.can.archive) && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label={`Actions for ${t.name}`} disabled={busy === t.id}>
+                                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {t.can.edit && !t.archived && (
+                                <DropdownMenuItem className="min-h-[44px]" onSelect={() => open(t)}>
+                                  Edit
+                                </DropdownMenuItem>
+                              )}
+                              {t.can.archive && (
+                                <DropdownMenuItem className="min-h-[44px]" onSelect={() => {
+                    if (t.archived) return runInBackground(toggleArchive(t));
+                    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                    setConfirmArchive(t);
+                  }}>
+                                  {t.archived ? "Restore" : "Archive"}
+                                </DropdownMenuItem>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </div>
                       <p className="min-w-0 break-words text-xs text-muted-foreground">{`Version ${t.version} · ${t.taskCount} ${t.taskCount === 1 ? "task" : "tasks"}`}</p>
                       {t.description && <p className="min-w-0 break-words text-xs text-muted-foreground">{t.description}</p>}
                     </div>
                     {t.taskCount > 0 && <HrTemplatePreview templateId={t.id} name={t.name} />}
-                    {kindOn(t.kind) && (t.can.edit || t.can.archive) && (
-                      <div className="flex min-w-0 flex-wrap gap-2">
-                        {t.can.edit && !t.archived && (
-                          <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>
-                            Edit
-                          </Button>
-                        )}
-                        {t.can.archive && (
-                          <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`${t.archived ? "Restore" : "Archive"} ${t.name}`} disabled={busy === t.id} onClick={() => runInBackground(toggleArchive(t))}>
-                            {t.archived ? "Restore" : "Archive"}
-                          </Button>
-                        )}
-                      </div>
-                    )}
                   </HrSpotlightCard>
                 </li>
               ))}
@@ -148,6 +164,14 @@ export function HrChecklistTemplates() {
           </section>
         );
       })}
+      <HrArchiveConfirmDialog
+        open={confirmArchive !== null}
+        title="Archive this template?"
+        description={`"${confirmArchive?.name ?? ""}" is hidden from new use. Anything already using it keeps it, and you can restore it from Show archived.`}
+        onConfirm={() => (confirmArchive ? toggleArchive(confirmArchive) : Promise.resolve())}
+        onClose={() => setConfirmArchive(null)}
+        onCloseFocus={restoreFocus}
+      />
       <HrChecklistTemplateDialog open={dialog !== null} template={dialog?.template ?? null} onClose={() => setDialog(null)} onCloseFocus={restoreFocus} />
     </div>
   );
