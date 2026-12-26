@@ -9,6 +9,7 @@
  * WHO renders it: `pages/EmailTemplates.tsx`.
  */
 import {
+  Briefcase,
   CalendarDays,
   ChevronDown,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
   CreditCard,
   Folder,
   KeyRound,
+  LogOut,
   Mail,
   Minus,
   Newspaper,
@@ -27,6 +29,9 @@ import {
   Ticket,
   TrendingDown,
   TrendingUp,
+  UserPlus,
+  Users,
+  Wallet,
   Workflow,
   X,
   type LucideIcon
@@ -61,6 +66,11 @@ export const CATEGORY_ICON: Record<EmailTemplateCategoryId, LucideIcon> = {
   timesheets: ClipboardCheck,
   attendance: Clock,
   leave: CalendarDays,
+  people: Users,
+  hiring: Briefcase,
+  joining: UserPlus,
+  exits: LogOut,
+  pay: Wallet,
   tickets: Ticket,
   face: ScanFace,
   digests: Newspaper,

@@ -16,6 +16,11 @@ export function canManageProbation(user: { role: string; permissions: readonly s
   return user.role === "SUPER_ADMIN" || user.role === "ADMIN" || user.permissions.includes("hr:manage");
 }
 
+/** An entry about probation shows only while it is tracked, to those who manage it. */
+export function probationHidden(item: { probation?: boolean }, on: boolean | undefined, user?: { role: string; permissions: string[] }): boolean {
+  return Boolean(item.probation) && !(on && user && canManageProbation(user));
+}
+
 /** A rate as a whole percent, or an em dash when there was nothing to divide by. */
 export function pctText(rate: number | null | undefined): string {
   return rate == null ? "—" : `${Math.round(rate * 100)}%`;

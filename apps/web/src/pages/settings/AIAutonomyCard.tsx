@@ -18,341 +18,282 @@
  * WHY THE UI NEVER RE-DERIVES A LEVEL: the server returns both what the workspace asked for and
  * what is in force, having already applied the master latch, the feature toggle and the ceiling.
  * Two implementations of that rule is how a screen ends up confidently disagreeing with the server.
+ *
+ * WHY IT IS LAID OUT LIKE EMAIL TEMPLATES: every AI switch in the product, attendance and HR
+ * included, now lives in this one list, so it needs search, area chips, a status filter and a sort.
+ * The filtering is in components/ai-settings/capability-filters.ts and the filters are kept in the
+ * address, so a link can open the list already narrowed.
+ *
+ * WHY EVERY SWITCH USES ONE ROUTE: the server knows which store each switch lives in and applies
+ * the plan and module rules; this screen only sends on or off.
  */
-import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bot, Lock, Search, ShieldCheck } from "lucide-react";
-import { settingsApi, type AutonomyEntry, type AutonomyLevel } from "../../services/api";
-import type { GlobalAISettings } from "@timesheet/shared";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
-import { Input } from "../../components/ui/input";
-import { Switch } from "../../components/ui/switch";
-import { Badge } from "../../components/ui/badge";
-import { Skeleton } from "../../components/ui/skeleton";
-import { toast } from "../../components/ui/toaster";
-import { Link } from "react-router";
-import { cn } from "../../lib/utils";
-import { EmptyState } from "../../components/ui/empty-state";
+import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { Activity, Bot, CircleDollarSign, Power, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { useState } from "react";
+import { useSearchParams } from "react-router";
+import { CapabilityCard, LEVEL_RANK } from "../../components/ai-settings/CapabilityCard";
+import { CapabilityToolbar } from "../../components/ai-settings/CapabilityToolbar";
+import { AiNeverList } from "../../components/ai-settings/AiNeverList";
+import {
+  countByArea,
+  filterCapabilities,
+  filterFromParams,
+  formatCost,
+  groupByArea,
+  summarise,
+  type CapabilityFilter
+} from "../../components/ai-settings/capability-filters";
+import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
+import { EmptyState } from "../../components/ui/empty-state";
+import { Skeleton } from "../../components/ui/skeleton";
+import { StatCard } from "../../components/ui/stat-card";
+import { Switch } from "../../components/ui/switch";
+import { toast } from "../../components/ui/toaster";
+import { runInBackground } from "../../lib/run-in-background";
+import { settingsApi, type AutonomyCatalogue, type AutonomyEntry, type AutonomyLevel, type CapabilityControl } from "../../services/api";
+import { HR_ORG_KEY } from "../../services/hr-org-api";
 
-const LADDER: Array<{ level: AutonomyLevel; label: string; blurb: string }> = [
-  { level: "SUGGEST", label: "Suggest", blurb: "A person applies each change." },
-  { level: "AUTO_APPLY", label: "Apply, reversible", blurb: "Applies its own, you review or undo." },
-  { level: "AUTONOMOUS", label: "Act freely", blurb: "Acts on its own, inside its limits." }
-];
+const CATALOGUE_KEY = ["ai-autonomy"] as const;
+const GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] items-start gap-3";
 
-const RANK: Record<AutonomyLevel, number> = { SUGGEST: 0, AUTO_APPLY: 1, AUTONOMOUS: 2 };
+/** What else reads the store a switch is written to, so those screens do not show the old value. */
+const ALSO_STALE: Record<CapabilityControl["source"], QueryKey[]> = {
+  ai: [["settings", "ai"], ["settings", "effective-flags"]],
+  hrms: [HR_ORG_KEY],
+  attendance: [["attendance-admin", "settings"], ["attendance"]]
+};
 
-/**
- * Grouped by what a capability DOES, so a long list reads as a few short ones. Twenty-four rows in
- * one column is a list nobody finishes reading — and the grouping carries information of its own,
- * because "reads what people outside send in" is exactly the group whose ceilings are lower.
- */
-const GROUPS: Array<{ title: string; hint: string; match: (c: AutonomyEntry) => boolean }> = [
-  {
-    title: "Changes your plan",
-    hint: "Can alter work items, dates and who is assigned.",
-    match: (c) =>
-      ["plan_breakdown", "assignment_rebalance", "duplicate_detection", "assignee_suggestion_explanation"].includes(c.capability)
-  },
-  {
-    title: "Reads what people outside send in",
-    hint: "Email, chat, pull requests, scanner output. Capped below the top rung for that reason.",
-    match: (c) => c.actsOnUntrustedInput
-  },
-  {
-    title: "Writes text and answers questions",
-    hint: "Never acts — these produce words a person then uses.",
-    match: (c) => ["text_refine", "writing_assistant", "ask_ai", "status_report"].includes(c.capability)
-  },
-  {
-    title: "Reports on a schedule",
-    hint: "Already unattended: they send a summary and change no records.",
-    match: (c) =>
-      ["weekly_digest", "security_weekly_digest", "bug_pattern_digest", "practice_update", "project_risk_narrative"].includes(
-        c.capability
-      )
-  },
-  {
-    title: "Identity and measurement",
-    hint: "The most constrained things in the product, deliberately.",
-    match: () => true
-  }
-];
+const serverMessage = (error: unknown, fallback: string): string =>
+  (error as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
-export function AIAutonomyCard({
-  readOnly,
-  aiEnabled,
-  settings,
-  onToggleFeature
-}: {
-  readOnly: boolean;
-  aiEnabled: boolean;
-  settings: GlobalAISettings | undefined;
-  /** Flips the capability's own GlobalAISettings switch. Owned by the parent so this card does not
-   *  become a second writer of that row. */
-  onToggleFeature: (key: string, value: boolean) => void;
-}) {
+/** The two saves a card can make, and what each does to the screen afterwards. */
+function useCapabilitySaves() {
   const queryClient = useQueryClient();
-  const [pending, setPending] = useState<string | null>(null);
-  const [filter, setFilter] = useState("");
+  const [problem, setProblem] = useState<{ capability: string; message: string } | null>(null);
+  const refresh = (key: QueryKey) => runInBackground(queryClient.invalidateQueries({ queryKey: key }));
 
-  const catalogue = useQuery({ queryKey: ["ai-autonomy"], queryFn: settingsApi.getAIAutonomy });
+  const setSwitch = useMutation({
+    mutationFn: (vars: { capability: string; enabled: boolean; option?: string }) => settingsApi.setAICapabilitySwitch(vars),
+    onMutate: () => setProblem(null),
+    onSuccess: (entry) => {
+      queryClient.setQueryData<AutonomyCatalogue>(CATALOGUE_KEY, (old) =>
+        old ? { ...old, capabilities: old.capabilities.map((c) => (c.capability === entry.capability ? entry : c)) } : old
+      );
+      refresh(CATALOGUE_KEY);
+      for (const key of entry.control ? ALSO_STALE[entry.control.source] : []) refresh(key);
+    },
+    onError: (err: unknown, vars) => setProblem({ capability: vars.capability, message: serverMessage(err, "Could not save. Try again.") })
+  });
 
   const setLevel = useMutation({
     mutationFn: (vars: { capability: string; level: AutonomyLevel }) => settingsApi.updateAIAutonomy(vars),
-    onMutate: (vars) => setPending(vars.capability),
-    onSuccess: async (result) => {
-      await queryClient.invalidateQueries({ queryKey: ["ai-autonomy"] });
-      // The server may have clamped below what was clicked. Say so, rather than letting the row
-      // quietly settle on a different value than the one just chosen.
-      if (RANK[result.effectiveLevel] < RANK[result.requestedLevel]) {
+    onSuccess: (result) => {
+      refresh(CATALOGUE_KEY);
+      // The server may have capped what was clicked. Say so rather than settling quietly on another value.
+      if (LEVEL_RANK[result.effectiveLevel] < LEVEL_RANK[result.requestedLevel]) {
         toast.info("Saved, but capped", { description: result.clampedReason ?? undefined });
       }
     },
-    onError: (err: any) =>
-      // The 422 for an over-ceiling level carries the product's own reason — show it verbatim.
-      toast.error("Not allowed", { description: err?.response?.data?.message ?? "Could not change that setting." }),
-    onSettled: () => setPending(null)
+    // The 422 for an over-ceiling level carries the product's own reason.
+    onError: (err: unknown) => toast.error("Not allowed", { description: serverMessage(err, "Could not change that setting.") })
   });
 
-  const toggleLatch = useMutation({
+  const setLatch = useMutation({
     mutationFn: (aiAutonomyEnabled: boolean) => settingsApi.updateAI({ aiAutonomyEnabled }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["ai-autonomy"] });
-      await queryClient.invalidateQueries({ queryKey: ["ai-settings"] });
-    }
+    onSuccess: () => {
+      refresh(CATALOGUE_KEY);
+      refresh(["settings", "ai"]);
+    },
+    onError: (err: unknown) => toast.error("Could not save", { description: serverMessage(err, "Try again.") })
   });
 
-  const rows = catalogue.data?.capabilities ?? [];
-  const elevated = useMemo(() => rows.filter((r) => r.effectiveLevel !== "SUGGEST").length, [rows]);
+  const busy = (capability: string) =>
+    (setSwitch.isPending && setSwitch.variables.capability === capability) || (setLevel.isPending && setLevel.variables.capability === capability);
 
-  const grouped = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    const visible = needle ? rows.filter((r) => (r.title + " " + r.description).toLowerCase().includes(needle)) : rows;
+  return { setSwitch, setLevel, setLatch, busy, problemFor: (capability: string) => (problem?.capability === capability ? problem.message : null) };
+}
 
-    const taken = new Set<string>();
-    return GROUPS.map((group) => {
-      const items = visible.filter((c) => !taken.has(c.capability) && group.match(c));
-      items.forEach((c) => taken.add(c.capability));
-      return { ...group, items };
-    }).filter((g) => g.items.length > 0);
-  }, [rows, filter]);
+/** The filters live in the address. The search text is also held here so typing never lags the router. */
+function useCapabilityFilter(): [CapabilityFilter, (patch: Partial<CapabilityFilter>) => void] {
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get("q") ?? "");
+  const change = (patch: Partial<CapabilityFilter>) => {
+    if (patch.search !== undefined) setSearch(patch.search);
+    setParams(
+      (old) => {
+        const next = new URLSearchParams(old);
+        const values: Array<[string, string | undefined, string]> = [
+          ["q", patch.search, ""],
+          ["area", patch.area, "all"],
+          ["status", patch.status, "all"],
+          ["sort", patch.sort, "area"]
+        ];
+        for (const [name, value, resting] of values) {
+          if (value === undefined) continue;
+          if (value === resting) next.delete(name);
+          else next.set(name, value);
+        }
+        // So that reloading a filtered address comes back to this tab.
+        next.set("tab", "ai");
+        return next;
+      },
+      { replace: true }
+    );
+  };
+  return [{ ...filterFromParams(params), search }, change];
+}
 
+function Summary({ rows }: Readonly<{ rows: AutonomyEntry[] }>) {
+  const s = summarise(rows);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Bot className="h-4 w-4" aria-hidden />
-          AI capabilities
-        </CardTitle>
-        <CardDescription>
-          Each has two settings: whether it runs, and how much it may do without you. Everything starts at{" "}
-          <strong>Suggest</strong>, where a person applies every change. Some can go further; some never can, and say why.
-        </CardDescription>
-      </CardHeader>
-
-      <CardContent className="space-y-4">
-        {/*
-          The master latch, first and visually apart. Its whole value is being ONE switch: when
-          something looks wrong, "stop the assistants acting" must not require auditing which of
-          twenty-four capabilities happen to be elevated.
-        */}
-        <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-muted/40 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">Allow AI features to act on their own</p>
-            <p className="text-xs text-muted-foreground">
-              Off means every capability only suggests, whatever is chosen below. Reach for this first if something looks
-              wrong.
-            </p>
-          </div>
-          <Switch
-            checked={catalogue.data?.autonomyEnabled ?? false}
-            disabled={readOnly || !aiEnabled || toggleLatch.isPending}
-            onCheckedChange={(v) => toggleLatch.mutate(v)}
-            aria-label="Allow AI features to act on their own"
-          />
-        </div>
-
-        {!aiEnabled && (
-          <p className="text-xs text-muted-foreground">AI is switched off for this workspace, so nothing here applies yet.</p>
-        )}
-
-        {catalogue.data?.autonomyEnabled && elevated > 0 && (
-          <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span>
-              {elevated} {elevated === 1 ? "capability acts" : "capabilities act"} without waiting for a person. Everything
-              they change is recorded against the person they act for.
-            </span>
-          </p>
-        )}
-
-        {rows.length > 8 && (
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-            <Input
-              className="pl-8"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Find a capability..."
-              aria-label="Filter capabilities"
-            />
-          </div>
-        )}
-
-        {catalogue.isLoading && (
-          <div className="space-y-3">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-24 w-full" />
-            ))}
-          </div>
-        )}
-
-        {grouped.map((group) => (
-          <section key={group.title} className="space-y-2">
-            <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group.title}</h4>
-              <p className="text-[11px] text-muted-foreground">{group.hint}</p>
-            </div>
-            {/* Two columns from md up: these rows are short, and one column wastes width the
-                settings page already has. */}
-            <div className="grid gap-2 md:grid-cols-2">
-              {group.items.map((row) => (
-                <CapabilityRow
-                  key={row.capability}
-                  row={row}
-                  readOnly={readOnly || !aiEnabled}
-                  busy={pending === row.capability}
-                  featureOn={row.featureToggle ? Boolean(settings?.[row.featureToggle as keyof GlobalAISettings]) : true}
-                  onToggleFeature={onToggleFeature}
-                  onSelect={(level) => setLevel.mutate({ capability: row.capability, level })}
-                />
-              ))}
-            </div>
-          </section>
-        ))}
-
-        {!catalogue.isLoading && grouped.length === 0 && (
-          <EmptyState compact title="Nothing matches that" action={<Button variant="outline" size="sm" className="h-[44px]" onClick={() => setFilter("")}>Clear search</Button>} />
-        )}
-      </CardContent>
-    </Card>
+    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      <StatCard label="Switched on" value={`${s.on} of ${s.switchable}`} icon={<Power className="h-4 w-4" />} />
+      <StatCard label="Acting on their own" value={s.alone} icon={<Bot className="h-4 w-4" />} />
+      <StatCard
+        label="Calls, 30 days"
+        value={s.calls30d.toLocaleString("en-GB")}
+        hint={`${formatCost(s.costUsd30d)} estimated cost`}
+        icon={<CircleDollarSign className="h-4 w-4" />}
+      />
+      <StatCard label="Needing attention" value={s.attention} tone={s.attention > 0 ? "warning" : "default"} icon={<Activity className="h-4 w-4" />} />
+    </div>
   );
 }
 
-function CapabilityRow({
-  row,
-  readOnly,
-  busy,
-  featureOn,
-  onToggleFeature,
-  onSelect
-}: {
-  row: AutonomyEntry;
-  readOnly: boolean;
-  busy: boolean;
-  featureOn: boolean;
-  onToggleFeature: (key: string, value: boolean) => void;
-  onSelect: (level: AutonomyLevel) => void;
-}) {
+export function AIAutonomyCard({ readOnly, aiEnabled }: Readonly<{ readOnly: boolean; aiEnabled: boolean }>) {
+  const catalogue = useQuery({ queryKey: CATALOGUE_KEY, queryFn: settingsApi.getAIAutonomy });
+  const saves = useCapabilitySaves();
+  const [filter, change] = useCapabilityFilter();
+
+  if (catalogue.isLoading) {
+    return (
+      <div className="grid gap-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-24 w-full" />
+        ))}
+      </div>
+    );
+  }
+  if (!catalogue.data) {
+    return (
+      <Alert variant="warning">
+        <ShieldAlert className="h-4 w-4" />
+        <AlertTitle>The AI capabilities could not be loaded</AlertTitle>
+        <AlertDescription>
+          <Button size="sm" variant="outline" className="h-11" onClick={() => runInBackground(catalogue.refetch())}>
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  const rows = catalogue.data.capabilities;
+  const latched = catalogue.data.autonomyEnabled;
+  const elevated = summarise(rows).alone;
+  const visible = filterCapabilities(rows, filter);
+  const isFiltered = filter.search.trim() !== "" || filter.area !== "all" || filter.status !== "all";
+  const clear = () => change({ search: "", area: "all", status: "all" });
+  const card = (row: AutonomyEntry) => (
+    <CapabilityCard
+      key={row.capability}
+      row={row}
+      readOnly={readOnly}
+      aiEnabled={aiEnabled}
+      busy={saves.busy(row.capability)}
+      problem={saves.problemFor(row.capability)}
+      onSwitch={(enabled, option) => saves.setSwitch.mutate({ capability: row.capability, enabled, option })}
+      onLevel={(level) => saves.setLevel.mutate({ capability: row.capability, level })}
+    />
+  );
+  const grouped = filter.sort === "area";
+  const sections = grouped ? groupByArea(visible) : [];
+  // The fixed limits sit with the People group, and stay in view when People is the area picked.
+  const neverBelow = filter.area === "people" && !(grouped && visible.length > 0);
+
   return (
-    <div className={cn("rounded-lg border p-3 transition", !featureOn && "bg-muted/20")}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
-            {row.title}
-            {row.actsOnUntrustedInput && (
-              <Badge variant="outline" className="gap-1 text-[10px] font-normal">
-                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
-                outside text
-              </Badge>
-            )}
+    <div className="grid min-w-0 gap-4">
+      <p className="text-sm text-muted-foreground">
+        Every AI switch in the workspace. Each capability has two settings: whether it runs, and how much it may do without you. Everything starts at{" "}
+        <strong>Suggest</strong>, where a person applies every change. Some can go further; some never can, and say why.
+      </p>
+      <Summary rows={rows} />
+
+      {/* The master latch, first and visually apart: when something looks wrong, "stop the assistants
+          acting" must not mean auditing which capabilities happen to be elevated. */}
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-muted/40 p-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">Allow AI features to act on their own</p>
+          <p className="text-xs text-muted-foreground">
+            Off means every capability only suggests, whatever is chosen below. Reach for this first if something looks wrong.
           </p>
-          <p className="text-xs text-muted-foreground">{row.description}</p>
-          {/* The cross-reference that stops this screen and Plan → Agents looking like two copies of
-              one list. A capability owned by a named teammate says so here, because the person
-              lowering a level needs to know whose teammate they are about to change. */}
-          {row.claimedBy && (
-            <Link
-              to="/app/agents"
-              className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary transition-colors hover:bg-primary/20"
-            >
-              <Bot className="h-2.5 w-2.5" aria-hidden />
-              {row.claimedBy.emoji} {row.claimedBy.name} uses this
-            </Link>
-          )}
         </div>
-        {/* "Does it run at all". Absent for a capability with no model behind it — there is no AI
-            switch that could be off. */}
-        {row.featureToggle ? (
+        <label className="flex h-11 min-w-11 items-center justify-center">
           <Switch
-            checked={featureOn}
-            disabled={readOnly}
-            onCheckedChange={(v) => onToggleFeature(row.featureToggle as string, v)}
-            aria-label={"Enable " + row.title}
+            checked={latched}
+            disabled={readOnly || saves.setLatch.isPending || (!aiEnabled && !latched)}
+            onCheckedChange={(v) => saves.setLatch.mutate(v)}
+            aria-label="Allow AI features to act on their own"
           />
-        ) : (
-          <Badge variant="muted" className="shrink-0 text-[10px]">
-            no AI
-          </Badge>
+        </label>
+      </div>
+
+      {!aiEnabled && (
+        <p className="text-xs text-muted-foreground">
+          AI is switched off for this workspace, so no AI runs. A switch can be turned off, but not on. The weekly team attendance summary is the exception: without AI, a fixed template writes it.
+        </p>
+      )}
+      {latched && elevated > 0 && (
+        <p className="flex items-start gap-2 text-xs text-muted-foreground">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span>
+            {elevated} {elevated === 1 ? "capability acts" : "capabilities act"} without waiting for a person. Everything they change is recorded
+            against the person they act for.
+          </span>
+        </p>
+      )}
+
+      <CapabilityToolbar filter={filter} counts={countByArea(rows, filter)} areas={new Set(rows.map((r) => r.area))} onChange={change} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <p aria-live="polite">
+          Showing {visible.length} of {rows.length} capabilities
+        </p>
+        {isFiltered && (
+          <Button variant="ghost" size="sm" className="h-11" onClick={clear}>
+            <X className="h-3.5 w-3.5" aria-hidden />
+            Clear filters
+          </Button>
         )}
       </div>
 
-      {/* "How much authority", dimmed while the capability itself is off — a level that cannot
-          apply to anything should not look active. */}
-      <div
-        className={cn("mt-2.5 grid gap-1 sm:grid-cols-3", !featureOn && "pointer-events-none opacity-50")}
-        role="radiogroup"
-        aria-label={row.title + " autonomy"}
-      >
-        {LADDER.map((rung) => {
-          const locked = RANK[rung.level] > RANK[row.maxLevel];
-          const selected = row.requestedLevel === rung.level;
-          const inForce = row.effectiveLevel === rung.level;
-
-          return (
-            <button
-              key={rung.level}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              // aria-disabled, not disabled, so a locked rung stays in the tab order and its reason
-              // is reachable — the reason is the most useful thing on the row.
-              aria-disabled={locked || readOnly || busy}
-              onClick={() => !locked && !readOnly && !busy && onSelect(rung.level)}
-              className={cn(
-                "rounded-md border px-2 py-1.5 text-left transition",
-                selected && !locked ? "border-primary bg-primary/5" : "border-border",
-                locked ? "cursor-not-allowed bg-muted/40" : "hover:border-primary/60"
-              )}
-            >
-              <span className="flex items-center gap-1 text-[11px] font-medium">
-                {locked && <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden />}
-                {rung.label}
-                {inForce && !locked && <span className="ml-auto text-[9px] uppercase text-primary">now</span>}
-              </span>
-              <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">{rung.blurb}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* The server's own sentence, never this screen's paraphrase of a rule it does not own. */}
-      {row.ceilingReason && RANK[row.maxLevel] < RANK.AUTONOMOUS && (
-        <p className="mt-2 flex items-start gap-1.5 text-[10px] leading-snug text-muted-foreground">
-          <Lock className="mt-0.5 h-2.5 w-2.5 shrink-0" aria-hidden />
-          <span>{row.ceilingReason}</span>
-        </p>
+      {visible.length === 0 && (
+        <EmptyState
+          compact
+          title="Nothing matches that"
+          action={
+            <Button variant="outline" size="sm" className="h-11" onClick={clear}>
+              Clear search and filters
+            </Button>
+          }
+        />
       )}
-      {row.clampedReason && row.requestedLevel !== row.effectiveLevel && (
-        <p className="mt-1.5 text-[10px] leading-snug text-warning-foreground">
-          Set to {row.requestedLevel.replace("_", " ").toLowerCase()}, but only suggesting — {row.clampedReason}
-        </p>
-      )}
+
+      {sections.map(({ area, rows: areaRows }) => (
+        <section key={area.id} aria-label={area.label} className="grid gap-2">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {area.label} <span className="tabular-nums">({areaRows.length})</span>
+            </h4>
+            <p className="text-[11px] text-muted-foreground">{area.hint}</p>
+          </div>
+          <div className={GRID}>{areaRows.map(card)}</div>
+          {area.id === "people" && <AiNeverList />}
+        </section>
+      ))}
+      {!grouped && visible.length > 0 && <div className={GRID}>{visible.map(card)}</div>}
+      {neverBelow && <AiNeverList />}
     </div>
   );
 }

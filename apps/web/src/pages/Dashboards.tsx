@@ -11,6 +11,8 @@
  * against the viewer's own project scope, so two people opening the same dashboard see their own
  * permitted projects and publishing a layout can never publish data.
  *
+ * An HR tile is the same: the figures are the viewer's own access to that HR report, or "no access".
+ *
  * WHO renders this: `App.tsx` at `/app/dashboards`.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,6 +31,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { permissions } from "@timesheet/shared";
+import { HrReportTile } from "../components/dashboards/HrReportTile";
+import { PageHeader } from "../components/PageHeader";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
@@ -41,6 +45,7 @@ import { Switch } from "../components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/toaster";
+import { tileSpan } from "../lib/dashboard-grid";
 import { cn } from "../lib/utils";
 import { usePlanningFeatures } from "../lib/use-planning";
 import { useAuthStore } from "../store/auth";
@@ -62,6 +67,8 @@ function Widget({ widget }: { widget: ResolvedWidget }) {
       </Card>
     );
   }
+
+  if (widget.report) return <HrReportTile title={widget.title} report={widget.report} />;
 
   if (widget.shape === "STAT") {
     return (
@@ -159,6 +166,34 @@ function Widget({ widget }: { widget: ResolvedWidget }) {
   );
 }
 
+/** HR reports are tall; the small tiles come first, in a grid of their own, or each would sit in a long empty box. A row is as tall as its tallest tile. */
+function TileGrid({ widgets }: Readonly<{ widgets: ResolvedWidget[] }>) {
+  const reports = widgets.filter((w) => w.report);
+  if (reports.length === 0) {
+    return (
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {widgets.map((widget) => (
+          <Widget key={widget.id} widget={widget} />
+        ))}
+      </div>
+    );
+  }
+  const others = widgets.filter((w) => !w.report);
+  return (
+    <div className="grid gap-3">
+      {[others, reports].map((group) => group.length > 0 && (
+        <div key={group === reports ? "reports" : "others"} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+          {group.map((widget, i) => (
+            <div key={widget.id} className={cn("min-w-0 *:h-full", tileSpan(i, group.length))}>
+              <Widget widget={widget} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function DashboardsPage() {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
@@ -166,7 +201,7 @@ export function DashboardsPage() {
   const canShare = Boolean(user?.permissions.includes(permissions.DASHBOARDS_SHARE));
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | "new" | "saved">(false);
   const [draft, setDraft] = useState<{ name: string; scope: "PERSONAL" | "SHARED"; widgets: Array<{ id: string; type: string; title?: string }> }>({
     name: "",
     scope: "PERSONAL",
@@ -191,7 +226,7 @@ export function DashboardsPage() {
   const save = useMutation({
     mutationFn: () => {
       const payload = { name: draft.name.trim(), scope: draft.scope, widgets: draft.widgets as never[] };
-      return selectedId && editing && dashboards.data?.some((d) => d.id === selectedId && d.ownerId === user?.id)
+      return selectedId && editing === "saved" && dashboards.data?.some((d) => d.id === selectedId && d.ownerId === user?.id)
         ? dashboardApi.update(selectedId, payload)
         : dashboardApi.create(payload);
     },
@@ -229,7 +264,7 @@ export function DashboardsPage() {
         { id: "w6", type: "MY_QUEUE" }
       ]
     });
-    setEditing(true);
+    setEditing("new");
   };
 
   const startEdit = (dashboard: DashboardRow) => {
@@ -238,7 +273,7 @@ export function DashboardsPage() {
       scope: dashboard.scope,
       widgets: ((dashboard.widgets as unknown as Array<{ id: string; type: string; title?: string }>) ?? []).map((w) => ({ ...w }))
     });
-    setEditing(true);
+    setEditing("saved");
   };
 
   if (!features.planning) {
@@ -259,43 +294,38 @@ export function DashboardsPage() {
   const isMine = selected?.ownerId === user?.id;
 
   return (
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <LayoutDashboard className="h-5 w-5 text-primary" />
-            Dashboards
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Build your own view. Shared dashboards show each person their own projects, so publishing a layout never
-            publishes data.
-          </p>
-        </div>
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          {(dashboards.data ?? []).length > 0 && (
-            <Select value={selectedId ?? ""} onValueChange={setSelectedId}>
-              <SelectTrigger className="w-[220px]">
-                <SelectValue placeholder="Pick a dashboard" />
-              </SelectTrigger>
-              <SelectContent>
-                {dashboards.data!.map((d) => (
-                  <SelectItem key={d.id} value={d.id}>
-                    {d.name}
-                    {d.scope === "SHARED" ? " (shared)" : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Button className="shrink-0" onClick={startNew}>
-            <Plus className="h-4 w-4" />
-            New
-          </Button>
-        </div>
-      </div>
+    <div className="grid min-w-0 gap-5">
+      <PageHeader
+        title="Dashboards"
+        description="Your own view. Sharing a dashboard shares its layout, never the data."
+        icon={LayoutDashboard}
+        actions={
+          <>
+            {(dashboards.data ?? []).length > 0 && (
+              <Select value={selectedId ?? ""} onValueChange={setSelectedId}>
+                <SelectTrigger aria-label="Dashboard" className="min-h-[44px] w-[220px]">
+                  <SelectValue placeholder="Pick a dashboard" />
+                </SelectTrigger>
+                <SelectContent>
+                  {dashboards.data!.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
+                      {d.scope === "SHARED" ? " (shared)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <Button className="shrink-0" onClick={startNew}>
+              <Plus className="h-4 w-4" />
+              New
+            </Button>
+          </>
+        }
+      />
 
       <Tabs defaultValue="view" className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-        <TabsList className="w-full justify-start sm:w-auto">
+        <TabsList className="h-auto w-full justify-start sm:w-auto sm:justify-self-start [&>[role=tab]]:min-h-[44px]">
           <TabsTrigger value="view">Dashboard</TabsTrigger>
           <TabsTrigger value="deliveries">Scheduled delivery</TabsTrigger>
         </TabsList>
@@ -304,7 +334,7 @@ export function DashboardsPage() {
           {editing ? (
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-base">{selected && isMine ? "Edit dashboard" : "New dashboard"}</CardTitle>
+                <CardTitle className="text-base">{editing === "saved" && isMine ? "Edit dashboard" : "New dashboard"}</CardTitle>
                 <CardDescription>Pick the tiles you want. Every tile means the same thing on every dashboard.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
@@ -315,7 +345,7 @@ export function DashboardsPage() {
                   </div>
                   <div className="grid gap-1.5">
                     <Label>Visibility</Label>
-                    <label className="flex h-9 items-center gap-2 text-sm">
+                    <label className="flex min-h-[44px] items-center gap-2 text-sm">
                       <Switch
                         checked={draft.scope === "SHARED"}
                         disabled={!canShare}
@@ -338,7 +368,7 @@ export function DashboardsPage() {
                             setDraft({ ...draft, widgets: draft.widgets.map((w, i) => (i === index ? { ...w, type: v } : w)) })
                           }
                         >
-                          <SelectTrigger className="h-8 w-[240px] text-xs">
+                          <SelectTrigger aria-label={`Tile ${index + 1}`} className="min-h-[44px] w-full text-sm sm:w-[300px]">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -347,15 +377,19 @@ export function DashboardsPage() {
                                 {c.label}
                               </SelectItem>
                             ))}
+                            {catalogue.data && !catalogue.data.some((c) => c.type === widget.type) && (
+                              <SelectItem value={widget.type}>A tile you have no access to</SelectItem>
+                            )}
                           </SelectContent>
                         </Select>
-                        <span className="text-xs text-muted-foreground">
+                        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
                           {(catalogue.data ?? []).find((c) => c.type === widget.type)?.description}
                         </span>
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="ml-auto h-7 px-1.5"
+                          className="ml-auto h-[44px] w-[44px] p-0"
+                          aria-label={`Remove tile ${index + 1}`}
                           onClick={() => setDraft({ ...draft, widgets: draft.widgets.filter((_, i) => i !== index) })}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -366,7 +400,7 @@ export function DashboardsPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="justify-self-start"
+                    className="min-h-[44px] justify-self-start"
                     disabled={draft.widgets.length >= 24}
                     onClick={() =>
                       setDraft({ ...draft, widgets: [...draft.widgets, { id: `w${Date.now()}`, type: "OPEN_ITEMS" }] })
@@ -410,10 +444,10 @@ export function DashboardsPage() {
                 {selected?.owner && !isMine && <span className="text-xs text-muted-foreground">by {selected.owner.name}</span>}
                 {isMine && (
                   <>
-                    <Button size="sm" variant="outline" className="h-7" onClick={() => selected && startEdit(selected)}>
+                    <Button size="sm" variant="outline" className="min-h-[44px]" onClick={() => selected && startEdit(selected)}>
                       Edit
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-7" disabled={remove.isPending} onClick={() => remove.mutate(selected!.id)}>
+                    <Button size="sm" variant="ghost" className="h-[44px] w-[44px] p-0" aria-label={`Delete ${selected?.name}`} disabled={remove.isPending} onClick={() => remove.mutate(selected!.id)}>
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </>
@@ -422,7 +456,7 @@ export function DashboardsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-7"
+                    className="min-h-[44px]"
                     onClick={() => {
                       startEdit(selected);
                       setDraft((d) => ({ ...d, name: `${selected.name} copy`, scope: "PERSONAL" }));
@@ -434,11 +468,7 @@ export function DashboardsPage() {
                 )}
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {(data.data?.widgets ?? []).map((widget) => (
-                  <Widget key={widget.id} widget={widget} />
-                ))}
-              </div>
+              <TileGrid widgets={data.data?.widgets ?? []} />
             </>
           )}
         </TabsContent>
@@ -502,7 +532,7 @@ function Deliveries({ dashboards }: { dashboards: DashboardRow[] }) {
         <CardTitle className="text-base">Scheduled delivery</CardTitle>
         <CardDescription>
           Emails a dashboard on a schedule. Recipients don&apos;t need an account — the report is built with{" "}
-          <span className="font-medium">your</span> access, so only send it to people you would show it to.
+          <span className="font-medium">your</span> access, so only send it to people you would show it to. HR figures are never emailed: the email says where to see them.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">

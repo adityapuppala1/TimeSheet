@@ -4,6 +4,10 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { useState } from "react";
+import { useHrmsStatus } from "../../lib/use-hrms";
+import { PersonAssetsCard } from "../assets/PersonAssetsCard";
+import { ReportPayLink } from "../pay/PersonPayLink";
 import { runInBackground } from "../../lib/run-in-background";
 import { teamApi } from "../../services/api";
 import { useAuthStore } from "../../store/auth";
@@ -11,20 +15,41 @@ import { PersonAvatar } from "../attendance/attendance-ui";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 
-function PersonRow({ name, email, avatarUrl }: Readonly<{ name: string; email: string; avatarUrl?: string | null }>) {
+function PersonRow({ name, email, avatarUrl, userId }: Readonly<{ name: string; email: string; avatarUrl?: string | null; userId?: string }>) {
   return (
-    <li className="flex min-w-0 items-center gap-3 rounded-xl border border-border bg-muted/20 p-3">
+    <li className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/20 p-3">
       <PersonAvatar name={name} avatarUrl={avatarUrl} className="h-9 w-9" />
       <div className="min-w-0">
         <p className="truncate text-sm font-medium">{name}</p>
         <p className="truncate text-xs text-muted-foreground">{email}</p>
       </div>
+      {userId && (
+        <div className="flex w-full min-w-0 flex-wrap gap-2 empty:hidden">
+          <ReportPayLink userId={userId} name={name} />
+          <ReportEquipment userId={userId} name={name} />
+        </div>
+      )}
     </li>
+  );
+}
+
+/** What a direct report holds, on request (no serial numbers: the server leaves them out). */
+function ReportEquipment({ userId, name }: Readonly<{ userId: string; name: string }>) {
+  const [open, setOpen] = useState(false);
+  if (useHrmsStatus()?.entitled.assets !== true) return null;
+  return (
+    <div className={open ? "grid w-full min-w-0 gap-2" : "grid min-w-0"}>
+      <Button variant="outline" className="min-h-[44px] justify-self-start" aria-expanded={open} aria-label={`Equipment of ${name}`} onClick={() => setOpen(!open)}>
+        Equipment
+      </Button>
+      {open && <PersonAssetsCard subject="people" id={userId} title={`Equipment of ${name}`} quiet={false} />}
+    </div>
   );
 }
 
 export function HrMyTeamTab() {
   const manager = useAuthStore((s) => s.user?.manager ?? null);
+  const onboarding = useHrmsStatus()?.entitled.onboarding === true;
   const reports = useQuery({ queryKey: ["team", "reports"], queryFn: teamApi.reports, retry: false });
   return (
     <div className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:grid-cols-2 sm:p-4">
@@ -59,7 +84,7 @@ export function HrMyTeamTab() {
         {reports.data && reports.data.length > 0 && (
           <ul className="grid min-w-0 gap-2">
             {reports.data.map((r) => (
-              <PersonRow key={r.id} name={r.name} email={r.email} avatarUrl={r.avatarUrl} />
+              <PersonRow key={r.id} userId={r.id} name={r.name} email={r.email} avatarUrl={r.avatarUrl} />
             ))}
           </ul>
         )}
@@ -68,6 +93,11 @@ export function HrMyTeamTab() {
         <Link to="/app/team" className="focus-ring inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
           Open My team
         </Link>
+        {onboarding && (
+          <Link to="/app/my-joiners" className="focus-ring ml-4 inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
+            My joiners
+          </Link>
+        )}
       </div>
     </div>
   );

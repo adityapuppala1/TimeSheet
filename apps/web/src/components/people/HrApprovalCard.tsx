@@ -12,6 +12,7 @@ import { Link } from "react-router";
 import { HR_CHANGE_FLAG_LABELS, HR_CHANGE_KIND_LABELS, permissions, type HrChangeRequestView, type HrRevealedValues } from "@timesheet/shared";
 import { HR_CHANGE_STATUS_TEXT, HR_CHANGE_STATUS_TONE, HR_REASON_HELP, NOTE_MAX, expiryLabel, isValidRejectNote } from "../../lib/hr-approvals";
 import { monthTitle, payrollMonthPath, workspaceRequestMonth } from "../../lib/hr-payroll";
+import { errorCode } from "../../lib/hr-support";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { cn } from "../../lib/utils";
@@ -22,6 +23,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { PersonAvatar } from "../attendance/attendance-ui";
+import { HrDocumentChangeFiles } from "./HrDocumentChangeFiles";
 
 export interface HrApprovalCardProps {
   request: HrChangeRequestView;
@@ -45,8 +47,40 @@ function when(iso: string): string {
   return WHEN_FORMAT.format(new Date(iso));
 }
 
-const approveText = (workspace: boolean): string =>
-  workspace ? "The month re-opens straight away so its attendance and leave can be corrected. A decision cannot be undone from here." : "It is applied straight away and the person is told. A decision cannot be undone from here.";
+const PAY_APPROVE_TEXT: Partial<Record<HrChangeRequestView["kind"], string>> = {
+  PAY_RECORD: "The new pay counts from its first day. A decision cannot be undone from here.",
+  PAY_ROUND: "The pay records are written straight after. A decision cannot be undone from here."
+};
+
+/** Pay changes keep their own rules: the server alone says who may see them, and nothing is masked in part. */
+const isPay = (request: HrChangeRequestView): boolean => PAY_APPROVE_TEXT[request.kind] !== undefined;
+
+const approveText = (request: HrChangeRequestView): string => {
+  const pay = PAY_APPROVE_TEXT[request.kind];
+  if (pay) return pay;
+  return request.scope === "workspace" ? "The month re-opens straight away so its attendance and leave can be corrected. A decision cannot be undone from here." : "It is applied straight away and the person is told. A decision cannot be undone from here.";
+};
+
+/** 409 HR_PAY_CHANGED on approving: the request is stale, and only its sender can put that right. */
+const staleText = (request: HrChangeRequestView): string =>
+  request.kind === "PAY_ROUND"
+    ? `This pay review no longer matches the records, so it cannot be approved. ${request.maker.name} withdraws it, refreshes the line and sends it again.`
+    : `The pay record changed after this was sent, so it cannot be approved. ${request.maker.name} withdraws it and sends it again.`;
+
+const masked = (request: HrChangeRequestView, value: string | null): string | null => (isPay(request) ? "Hidden" : value);
+
+/** A document change has nothing to reveal: its sealed values are only ids. */
+const revealable = (request: HrChangeRequestView, held: readonly string[]): boolean =>
+  request.kind !== "DOCUMENT_CHANGE" && (isPay(request) || held.includes(permissions.HR_SENSITIVE_VIEW)) && request.canReveal;
+
+function ReviewLink({ request }: Readonly<{ request: HrChangeRequestView }>) {
+  if (request.kind !== "PAY_ROUND") return null;
+  return (
+    <Link to={`/app/people/pay/reviews/${encodeURIComponent(request.field)}`} className="focus-ring inline-flex min-h-[44px] items-center rounded text-xs text-primary underline-offset-2 hover:underline">
+      Open the pay review
+    </Link>
+  );
+}
 
 /** A person is a link to their page; a workspace request ("Whole workspace") is plain text, never a link. */
 function SubjectName({ request }: Readonly<{ request: HrChangeRequestView }>) {
@@ -78,6 +112,17 @@ function ValueBox({ label, value }: Readonly<{ label: string; value: string | nu
   );
 }
 
+/** What would change: the two files for a document change, the two (masked) values for everything else. */
+function RequestValues({ request, revealed }: Readonly<{ request: HrChangeRequestView; revealed: HrRevealedValues | null }>) {
+  if (request.kind === "DOCUMENT_CHANGE") return <HrDocumentChangeFiles requestId={request.id} status={request.status} makerId={request.maker.id} />;
+  return (
+    <dl className="grid gap-2 sm:grid-cols-2">
+      <ValueBox label="Current" value={revealed ? revealed.before : masked(request, request.beforeMasked)} />
+      <ValueBox label="New" value={revealed ? revealed.after : masked(request, request.afterMasked)} />
+    </dl>
+  );
+}
+
 export function HrApprovalCard({ request, held, busy, highlighted = false, onApprove, onReject, onCancel, onRevealError }: Readonly<HrApprovalCardProps>) {
   const [revealed, setRevealed] = useState<HrRevealedValues | null>(null);
   const [revealPending, setRevealPending] = useState(false);
@@ -87,6 +132,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
   const [lastDialog, setLastDialog] = useState<Exclude<Dialog, null>>("approve");
   const [deciding, setDeciding] = useState(false);
   const [note, setNote] = useState("");
+  const [stale, setStale] = useState(false);
   const noteId = useId();
   const helpId = useId();
 
@@ -120,7 +166,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
 
   const pending = request.status === "PENDING";
   const mayApprove = held.includes(permissions.HR_APPROVE);
-  const mayReveal = held.includes(permissions.HR_SENSITIVE_VIEW) && request.canReveal;
+  const mayReveal = revealable(request, held);
   const canDecide = pending && mayApprove && request.canDecide;
   const workspace = request.scope === "workspace";
   const workspaceMonth = workspaceRequestMonth(request);
@@ -141,7 +187,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
   };
   const confirmDisabled = busy || deciding || (dialog === "reject" && !isValidRejectNote(note)) || note.length > NOTE_MAX;
   const dialogCopy: Record<Exclude<Dialog, null>, { title: string; text: string; action: string; label: string }> = {
-    approve: { title: "Approve this change?", text: approveText(workspace), action: "Approve", label: "Note (optional)" },
+    approve: { title: "Approve this change?", text: approveText(request), action: "Approve", label: "Note (optional)" },
     reject: { title: "Reject this change?", text: "The request is closed and the person who asked is told. A note is required.", action: "Reject", label: "Why are you rejecting it?" },
     cancel: { title: "Cancel your request?", text: "Nobody will be able to approve it afterwards.", action: "Cancel request", label: "Reason (optional)" }
   };
@@ -156,7 +202,11 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
       else if (dialog === "reject") await onReject(text);
       else if (dialog === "cancel") await onCancel(text || undefined);
       closeDialog();
-    } catch {
+    } catch (err) {
+      if (isPay(request) && errorCode(err) === "HR_PAY_CHANGED") {
+        setStale(true);
+        closeDialog();
+      }
       // The inbox already toasted the failure; keep the dialog and the typed note so the person can retry.
     } finally {
       setDeciding(false);
@@ -174,6 +224,7 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
             {request.field !== "-" && <span>{`: ${fieldText(request.fieldLabel, workspaceMonth)}`}</span>}
           </p>
           <MonthLink month={workspaceMonth} show={mayOpenMonth} />
+          <ReviewLink request={request} />
         </div>
         <Badge variant={HR_CHANGE_STATUS_TONE[request.status]}>{HR_CHANGE_STATUS_TEXT[request.status]}</Badge>
       </div>
@@ -190,10 +241,9 @@ export function HrApprovalCard({ request, held, busy, highlighted = false, onApp
         </p>
       )}
 
-      <dl className="grid gap-2 sm:grid-cols-2">
-        <ValueBox label="Current" value={revealed ? revealed.before : request.beforeMasked} />
-        <ValueBox label="New" value={revealed ? revealed.after : request.afterMasked} />
-      </dl>
+      {stale && pending && <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">{staleText(request)}</p>}
+
+      <RequestValues request={request} revealed={revealed} />
 
       {revealed && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">

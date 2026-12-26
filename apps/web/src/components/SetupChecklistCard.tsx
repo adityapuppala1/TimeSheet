@@ -28,6 +28,7 @@ import { usePlanningFeatures } from "../lib/use-planning";
 import { summarizeSetup } from "../lib/setup-checklist";
 import { aiOverviewApi, goalApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
+import { pageAllowed } from "../lib/module-access";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
 
@@ -176,7 +177,7 @@ function UserSetupChecklist() {
     });
   }
 
-  const { ordered, total, completed, hasBlockingOpen } = summarizeSetup([...items, ...setupItems]);
+  const { ordered, total, completed, hasBlockingOpen } = summarizeSetup([...items, ...setupItems].filter((item) => pageAllowed(user, item.to)));
 
   // Nothing left to do — or dismissed and nothing workflow-blocking remains.
   if (completed === total) return null;

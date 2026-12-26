@@ -1,7 +1,8 @@
 /**
  * WHAT: the Workspace Settings tab for Attendance & Leave (V17 A1) — the master switch, punch-in,
- * reminders, holiday calendars, missed-day reasons, AI insights and privacy, as a board over
- * folding sections (the ChangeManagementSettingsCard shape).
+ * reminders, holiday calendars, missed-day reasons, analytics and privacy, as a board over folding
+ * sections (components/settings/settings-board.tsx). Probation, exit encashment and birthdays are
+ * on the People (HR) tab (AttendancePeopleSections.tsx) and AI switches on the AI tab.
  *
  * WHY EVERYTHING STARTS OFF: the module touches people's mornings (a punch-in prompt) and their
  * location, so an upgrade must never switch any of it on. The admin opts in here.
@@ -15,18 +16,20 @@
  */
 import { calendarAssignmentLine, groupHolidaysByMonth, holidayDateLabel, holidaySummary } from "../../lib/holiday-groups";
 import { ScopePicker } from "../../components/attendance/ScopePicker";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Lock, MessageSquareWarning, Pencil, Plus } from "lucide-react";
+import { Activity, AlarmClock, ArrowLeftRight, Banknote, BarChart3, BellRing, CalendarClock, CalendarDays, CalendarRange, Clock, Fingerprint, Home, Lock, LogOut, MapPin, MessageSquareWarning, Pencil, PencilLine, Plane, Plug, Plus, QrCode, Scale, ShieldCheck, SlidersHorizontal, Timer, type LucideIcon } from "lucide-react";
+import { Link } from "react-router";
+import { BoardSections, useBoardSections, type BoardSection } from "../../components/settings/settings-board";
+import type { SectionState } from "../../components/settings/settings-sections";
+import { ATTENDANCE_SETTINGS_KEY, SAVE_BARS_CLASS, serverMessage, useStagedAttendance } from "./attendance-staged";
 import { CardError } from "../../components/attendance/attendance-ui";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../components/ui/alert-dialog";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
@@ -42,12 +45,7 @@ import {
   COVERAGE_MIN_GROUP,
   COVERAGE_PEOPLE,
   COVERAGE_PERCENT,
-  changesPayload,
-  cleanDraft,
-  diffLeaveSettings,
-  diffSettings,
   AUTO_PUNCH_OUT_MINUTES,
-  impactReasons,
   LATE_MARK_DEDUCTION_DAYS,
   LATE_MARK_THRESHOLD,
   matchPreset,
@@ -58,39 +56,35 @@ import {
   settingsSections,
   settingsSummary,
   stagePreset,
-  type NavSection,
   type PresetId,
-  type SettingsDraft,
   WORK_HOURS_THRESHOLD_MINUTES
 } from "../../lib/attendance-settings-model";
 import { DEFAULT_ATTRIBUTION, DEFAULT_TILE_URL, tileUrlProblem } from "../../lib/tile-url";
-import { planSettingsSave, runSettingsSave } from "../../lib/attendance-settings-save";
+import { HrReadOnlyNote } from "../../components/people/hr-org-ui";
+import { useAuthStore } from "../../store/auth";
 import { runInBackground } from "../../lib/run-in-background";
 import { cn } from "../../lib/utils";
 import {
   attendanceAdminApi,
-  MY_TODAY_QUERY_KEY,
   type AttendanceSettings,
   type HolidayCalendarRow,
   type HolidayRow,
   type MissedReasonOptionRow
 } from "../../services/attendance-api";
-import { LEAVE_STATUS_KEY, leaveAdminApi, type LeaveSettings } from "../../services/leave-api";
+import { leaveAdminApi, type LeaveSettings } from "../../services/leave-api";
 import { StagedNumber, StagedSegment, StagedSelect, StagedToggle } from "./attendance-fields";
 import { AttendanceConfirmDelete } from "./AttendanceConfirmDelete";
 import { OptionalHolidayCapField } from "./OptionalHolidayCapField";
 import { AttendanceSourcesSection } from "./AttendanceSourcesSection";
 import { CompOffSettingsSection } from "../../components/attendance/CompOff";
 import { ShiftsSettingsSection } from "../../components/attendance/Shifts";
+import { RosterSettingsSection } from "../../components/attendance/roster/RosterSettingsSection";
 import { WorkSitesSection } from "../../components/attendance/WorkSites";
 import { KioskDevicesSection } from "../../components/attendance/Kiosk";
 import { DataTransferSection } from "./DataTransferSection";
-import { ExitEncashmentField, ProbationFields, WfhFields } from "./HrPolicySections";
-import { BalanceAdjustments, LEAVE_SETTINGS_KEY, LEAVE_TYPES_KEY, LeaveSettingsFields, LeaveTypesSection } from "./LeaveSettingsSections";
+import { WfhFields } from "./HrPolicySections";
+import { BalanceAdjustments, LEAVE_TYPES_KEY, LeaveSettingsFields, LeaveTypesSection } from "./LeaveSettingsSections";
 
-const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
-
-const SETTINGS_KEY = ["attendance-admin", "settings"] as const;
 const CALENDARS_KEY = ["attendance-admin", "calendars"] as const;
 const REASONS_KEY = ["attendance-admin", "reasons"] as const;
 
@@ -99,89 +93,29 @@ const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
 export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
-  const config = useQuery({ queryKey: SETTINGS_KEY, queryFn: attendanceAdminApi.settings.get });
-  const entitled = Boolean(config.data?.entitlements.attendanceEnabled);
-  const leaveEntitled = Boolean(config.data?.entitlements.leaveManagementEnabled);
+  // An HR Admin runs this tab except its AI fields, sources and import and export; the server refuses those too.
+  const superAdmin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
+  const control = useBoardSections({ tab: "attendance", defaults: ["overview"] });
+  const staged = useStagedAttendance({ readOnly, withLeave: true, onRefused: control.reveal });
+  const { config, leaveCfg, saved, savedLeave, values, leaveValues, leaveEntitled, dirtySections, disabled, changed, stage, stageLeave, refreshHrViews } = staged;
+  const entitled = Boolean(config.data?.entitlements?.attendanceEnabled);
   const calendars = useQuery({ queryKey: CALENDARS_KEY, queryFn: attendanceAdminApi.calendars.list, enabled: entitled });
   const reasons = useQuery({ queryKey: REASONS_KEY, queryFn: attendanceAdminApi.reasons.list, enabled: entitled });
-  const leaveCfg = useQuery({ queryKey: LEAVE_SETTINGS_KEY, queryFn: leaveAdminApi.settings, enabled: leaveEntitled });
   const leaveTypes = useQuery({ queryKey: LEAVE_TYPES_KEY, queryFn: leaveAdminApi.types, enabled: leaveEntitled });
-
-  const [section, setSection] = useState("overview");
-  const [draft, setDraft] = useState<SettingsDraft>({});
-  const [leaveDraft, setLeaveDraft] = useState<Partial<LeaveSettings>>({});
-  const [confirm, setConfirm] = useState<{ reasons: string[]; people: number | null } | null>(null);
-
-  const saved = config.data?.settings;
-  const savedLeave = leaveCfg.data?.settings;
-  const changes = useMemo(() => (saved ? diffSettings(saved, draft) : []), [saved, draft]);
-  const leaveChanges = useMemo(() => (savedLeave ? diffLeaveSettings(savedLeave, leaveDraft) : []), [savedLeave, leaveDraft]);
-  const dirty = changes.length + leaveChanges.length;
-  const sections = useMemo(() => settingsSections(leaveEntitled, !readOnly), [leaveEntitled, readOnly]);
-
-  // WFH and probation screens key off the HR status, so a switch must reach them at once, not after staleTime.
-  const refreshHrViews = () => {
-    for (const queryKey of [["attendance", "hr"], ["attendance", "wfh"], ["attendance", "probation"], ["leave", "types"], ["leave", "preview"]]) {
-      runInBackground(queryClient.invalidateQueries({ queryKey }));
-    }
-  };
-
-  const afterSave = () => {
-    setDraft({});
-    setLeaveDraft({});
-    setConfirm(null);
-    toast.success("Settings saved");
-    runInBackground(queryClient.invalidateQueries({ queryKey: SETTINGS_KEY }));
-    runInBackground(queryClient.invalidateQueries({ queryKey: LEAVE_SETTINGS_KEY }));
-    // The sidebar and the leave screens key off these, so they must notice the switch at once.
-    runInBackground(queryClient.invalidateQueries({ queryKey: LEAVE_STATUS_KEY }));
-    runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
-    refreshHrViews();
-  };
-
-  const saveAll = useMutation({
-    mutationFn: async () => {
-      // Only attendance must be loaded: on the Team plan (or when the leave GET failed) there is no leave half.
-      if (!saved) throw new Error("not loaded");
-      const plan = planSettingsSave({ attendancePayload: changesPayload(saved, draft), leaveLoaded: Boolean(savedLeave), leaveChangeCount: leaveChanges.length, leaveDraft });
-      const outcome = await runSettingsSave(plan, { saveAttendance: attendanceAdminApi.settings.update, saveLeave: leaveAdminApi.updateSettings });
-      if (outcome.status === "failed") throw outcome.error;
-      return outcome;
-    },
-    onSuccess: (outcome) => {
-      if (outcome.status === "saved") {
-        afterSave();
-        return;
-      }
-      // Half-saved: the attendance part is live, so it leaves the staged set; only leave stays staged.
-      setDraft({});
-      setConfirm(null);
-      runInBackground(queryClient.invalidateQueries({ queryKey: SETTINGS_KEY }));
-      runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
-      refreshHrViews();
-      toast.error("Attendance settings saved; leave settings were not", {
-        description: serverMessage(outcome.error, "Your leave changes are still staged. Try saving again.")
-      });
-    },
-    onError: (err: unknown) => {
-      toast.error("Could not save", { description: serverMessage(err, "Nothing was lost; your changes are still staged.") });
-      setConfirm(null);
-    }
-  });
 
   // An immediate save for the one control that is not staged (source priorities in the Sources section).
   const saveNow = useMutation({
     mutationFn: (payload: Partial<AttendanceSettings>) => attendanceAdminApi.settings.update(payload),
     onSuccess: () => {
       toast.success("Saved");
-      runInBackground(queryClient.invalidateQueries({ queryKey: SETTINGS_KEY }));
+      runInBackground(queryClient.invalidateQueries({ queryKey: ATTENDANCE_SETTINGS_KEY }));
       refreshHrViews();
     },
     onError: (err: unknown) => toast.error("Could not save", { description: serverMessage(err, "Try again.") })
   });
 
   if (config.isLoading) return <Skeleton className="h-64 w-full" />;
-  if (config.isError || !config.data || !saved) {
+  if (config.isError || !config.data || !saved || !values) {
     return <CardError message="Attendance settings could not be loaded." onRetry={() => runInBackground(config.refetch())} />;
   }
   const { entitlements } = config.data;
@@ -208,63 +142,13 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
     );
   }
 
-  const values: AttendanceSettings = { ...saved, ...draft };
-  const leaveValues: LeaveSettings | null = savedLeave ? { ...savedLeave, ...leaveDraft } : null;
-  const disabled = readOnly || saveAll.isPending;
-  const stage = (patch: SettingsDraft) => setDraft((d) => cleanDraft(saved, { ...d, ...patch }));
-  const stageLeave = (patch: Partial<LeaveSettings>) =>
-    setLeaveDraft((d) => {
-      const next = { ...d, ...patch } as Partial<LeaveSettings>;
-      for (const k of Object.keys(next) as Array<keyof LeaveSettings>) if (savedLeave && next[k] === savedLeave[k]) delete next[k];
-      return next;
-    });
-  const changed = (key: keyof AttendanceSettings) => key in draft;
   const on = config.data.effective;
   const hrEntitled = Boolean(entitlements.hrPoliciesEnabled);
   const enabledTypes = (leaveTypes.data ?? []).filter((t) => t.enabled).length;
-
-  const requestSave = async () => {
-    // The server refuses this combination too (422); saying so here keeps the draft intact.
-    const punchOutProblem = punchOutSettingsProblem({ ...saved, ...draft });
-    if (punchOutProblem) {
-      setSection("punch-out");
-      toast.error("Check the punch-out settings", { description: punchOutProblem });
-      return;
-    }
-    const absenceProblem = absenceSettingsProblem({ ...saved, ...draft });
-    if (absenceProblem) {
-      setSection("absence");
-      toast.error("Check the absence insights settings", { description: absenceProblem });
-      return;
-    }
-    const reasonsList = impactReasons(saved, draft);
-    if (reasonsList.length === 0) {
-      saveAll.mutate();
-      return;
-    }
-    let people: number | null = null;
-    try {
-      people = (await attendanceAdminApi.settings.impact()).people;
-    } catch {
-      /* the count is context, not a gate: confirm without it */
-    }
-    setConfirm({ reasons: reasonsList, people });
-  };
-
-  const summary = settingsSummary(values);
   const preset = matchPreset(values);
 
-  return (
-    <div className="grid min-w-0 gap-4">
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <SectionNav sections={sections} value={section} onChange={setSection} dirtySections={dirtySections(changes, leaveChanges)} />
-        <div className="grid min-w-0 content-start gap-4 pb-24">
-          <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" aria-live="polite">
-            <span className="font-semibold text-foreground">Right now: </span>
-            {summary}
-          </p>
-
-          {section === "overview" && (
+  const forms: Record<string, () => ReactNode> = {
+    overview: () => (
             <div className="grid gap-4">
               <StagedToggle
                 id="att-enabled"
@@ -279,9 +163,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 <PresetPicker active={preset} disabled={disabled} onPick={(id) => stage(stagePreset(values, id))} />
               </StagedToggle>
             </div>
-          )}
-
-          {section === "punch-in" && (
+    ),
+    "punch-in": () => (
             <div className="grid gap-4">
               <PresetPicker active={preset} disabled={disabled} onPick={(id) => stage(stagePreset(values, id))} />
               <StagedToggle
@@ -346,9 +229,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 />
               </StagedToggle>
             </div>
-          )}
-
-          {section === "reminders" && (
+    ),
+    reminders: () => (
             <div className="grid gap-4">
             <StagedToggle
               id="att-reminder"
@@ -397,14 +279,12 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               onChange={(v) => stage({ unexplainedDayDigestEnabled: v })}
             />
             </div>
-          )}
-
-          {section === "punch-out" && <PunchOutFields values={values} disabled={disabled} changed={changed} stage={stage} />}
-
-          {section === "holidays" && <HolidayCalendarsEditor readOnly={readOnly} query={calendars} />}
-          {section === "shifts" && <ShiftsSettingsSection readOnly={readOnly} />}
-
-          {section === "reasons" && (
+    ),
+    "punch-out": () => <PunchOutFields values={values} disabled={disabled} changed={changed} stage={stage} />,
+    holidays: () => <HolidayCalendarsEditor readOnly={readOnly} query={calendars} />,
+    shifts: () => <ShiftsSettingsSection readOnly={readOnly} />,
+    roster: () => <RosterSettingsSection values={values} disabled={disabled} changed={changed} stage={stage} onManageShifts={() => control.pick("shifts")} />,
+    reasons: () => (
             <div className="grid gap-4">
               <StagedToggle
                 id="att-reasons"
@@ -417,9 +297,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               />
               <MissedReasonsEditor readOnly={readOnly} query={reasons} />
             </div>
-          )}
-
-          {section === "corrections" && (
+    ),
+    corrections: () => (
             <StagedToggle
               id="att-regularization"
               label="Let people ask to correct a past day's punch"
@@ -432,9 +311,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               <StagedNumber id="att-reg-days" label="How many days back" hint="Today is never corrected this way: people punch as usual." value={values.regularizationMaxDaysBack} min={1} max={60} disabled={disabled} onChange={(v) => stage({ regularizationMaxDaysBack: v })} />
               <StagedNumber id="att-reg-cap" label="Corrections per person per month" hint="Pending and approved requests count; cancelled and rejected ones do not." value={values.regularizationMonthlyCap} min={1} max={31} disabled={disabled} onChange={(v) => stage({ regularizationMonthlyCap: v })} />
             </StagedToggle>
-          )}
-
-          {section === "sites" && (
+    ),
+    sites: () => (
             <div className="grid min-w-0 gap-4">
               <StagedSegment
                 label="When someone punches in from the web outside every site"
@@ -451,9 +329,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               <WorkSitesSection readOnly={readOnly} />
               <StreetMapFields values={values} disabled={disabled} changed={changed} stage={stage} />
             </div>
-          )}
-
-          {section === "kiosk" && (
+    ),
+    kiosk: () => (
             <div className="grid min-w-0 gap-4">
               <StagedToggle
                 id="att-kiosk"
@@ -466,21 +343,9 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               />
               <KioskDevicesSection readOnly={readOnly} />
             </div>
-          )}
-
-          {section === "celebrations" && (
-            <StagedToggle
-              id="att-celebrations"
-              label="Show birthdays and work anniversaries this week"
-              hint="Off by default. A small strip on the Dashboard and the Team leave calendar, for the people each person can already see in the team view. Day and month only, never a year or an age; people can opt out on their Profile. Admins set join dates in User management."
-              checked={values.celebrationsEnabled}
-              disabled={disabled}
-              changed={changed("celebrationsEnabled")}
-              onChange={(v) => stage({ celebrationsEnabled: v })}
-            />
-          )}
-
-          {section === "overtime" && (
+    ),
+    overtime: () => (
+            <div className="grid min-w-0 gap-4">
             <StagedToggle
               id="att-overtime"
               label="Count overtime"
@@ -495,16 +360,17 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               <StagedToggle
                 id="att-ot-approval"
                 label="Overtime needs approval"
-                hint="Off: payroll reports the computed hours. On: people claim each finished week and their approver decides; payroll reports approved hours only."
+                hint={`Off: payroll reports the computed hours. On: people claim each finished week and their approver decides; payroll reports approved hours only.${superAdmin ? "" : " Only a super admin can change this."}`}
                 checked={values.overtimeRequireApproval}
-                disabled={disabled}
+                disabled={disabled || !superAdmin}
                 changed={changed("overtimeRequireApproval")}
                 onChange={(v) => stage({ overtimeRequireApproval: v })}
               />
             </StagedToggle>
-          )}
-          {section === "overtime" && <WorkHoursFields values={values} disabled={disabled} changed={changed} stage={stage} />}
-          {section === "late-marks" && (
+              <WorkHoursFields values={values} disabled={disabled} changed={changed} stage={stage} />
+            </div>
+    ),
+    "late-marks": () => (
             <LateMarkFields
               values={values}
               saved={saved}
@@ -514,12 +380,11 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               leaveEntitled={leaveEntitled}
               leaveTypes={(leaveTypes.data ?? []).map((t) => ({ id: t.id, name: t.name, enabled: t.enabled }))}
             />
-          )}
-          {section === "absence" && <AbsenceInsightFields values={values} saved={saved} disabled={disabled} changed={changed} stage={stage} />}
-          {section === "wfh" && <WfhFields values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />}
-          {section === "probation" && <ProbationFields values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />}
-          {section === "payroll" && (
-            <>
+    ),
+    absence: () => <AbsenceInsightFields values={values} saved={saved} disabled={disabled} changed={changed} stage={stage} />,
+    wfh: () => <WfhFields values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />,
+    payroll: () => (
+<div className="grid min-w-0 gap-4">
               <StagedToggle
                 id="att-payroll-absent-unpaid"
                 label="Count absent days as unpaid in the payroll export"
@@ -534,65 +399,43 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 label="Lock payroll months"
                 hint="Off by default. On: an admin who runs the payroll export can lock a month after review (Attendance, Organisation). A locked month keeps its exported figures exactly, and punches, corrections, leave decisions and late-mark decisions for it are refused until it is unlocked with a reason. Admins are told when a month is locked or unlocked. It stays on, and cannot be turned off here, while HR payroll is switched on in People settings."
                 checked={values.payrollLockEnabled}
-                disabled={disabled}
+                disabled={disabled || (saved.payrollLockEnabled && !superAdmin)}
                 changed={changed("payrollLockEnabled")}
                 onChange={(v) => stage({ payrollLockEnabled: v })}
               />
-            </>
-          )}
-
-          {section === "leave-types" && <LeaveTypesSection readOnly={readOnly} hrEntitled={hrEntitled} />}
-          {section === "leave-settings" && (
+              {saved.payrollLockEnabled && !superAdmin && !disabled && <HrReadOnlyNote>Only a super admin can switch the lock off. Locked months stay locked.</HrReadOnlyNote>}
+            </div>
+    ),
+    "leave-types": () => <LeaveTypesSection readOnly={readOnly} hrEntitled={hrEntitled} />,
+    "leave-settings": () => (
             <div className="grid min-w-0 gap-4">
               <LeaveSettingsPanel query={leaveCfg} saved={savedLeave} values={leaveValues} readOnly={readOnly} enabledTypes={enabledTypes} onChange={stageLeave} />
-              <ExitEncashmentField values={values} disabled={disabled} changed={changed} stage={stage} entitled={hrEntitled} />
               <CompOffSettingsSection readOnly={readOnly} />
             </div>
-          )}
-          {section === "leave-balances" && <BalanceAdjustments readOnly={readOnly} />}
-
-          {section === "import-export" && !readOnly && <DataTransferSection />}
-
-          {section === "sources" && (
-            <AttendanceSourcesSection readOnly={readOnly} locked={!entitlements.attendanceIntegrationsEnabled} settings={saved} onSaveSettings={(p) => saveNow.mutate(p)} />
-          )}
-
-          {section === "analytics" && (
+    ),
+    "leave-balances": () => <BalanceAdjustments readOnly={readOnly} />,
+    "import-export": () => <DataTransferSection />,
+    sources: () => <AttendanceSourcesSection readOnly={readOnly} locked={!entitlements.attendanceIntegrationsEnabled} settings={saved} onSaveSettings={(p) => saveNow.mutate(p)} />,
+    analytics: () => (
             <div className="grid gap-4">
               {!entitlements.attendanceAiInsightsEnabled && <PlanNote text="AI insights are part of the Enterprise plan." />}
-              <StagedToggle
-                id="att-ai-self"
-                label="Insights for each person about themselves"
-                hint="Their own patterns only."
-                checked={values.aiInsightsSelf}
-                disabled={disabled || !entitlements.attendanceAiInsightsEnabled}
-                changed={changed("aiInsightsSelf")}
-                onChange={(v) => stage({ aiInsightsSelf: v })}
-              />
-              <StagedToggle
-                id="att-ai-manager"
-                label="Insights for managers about their team"
-                hint="Aggregates only — never raw location, face data or anyone's free-text notes."
-                checked={values.aiInsightsManager}
-                disabled={disabled || !entitlements.attendanceAiInsightsEnabled}
-                changed={changed("aiInsightsManager")}
-                onChange={(v) => stage({ aiInsightsManager: v })}
-              />
-              <StagedToggle
-                id="att-ai-org"
-                label="Organisation-wide insights for super admins"
-                hint="Aggregates across the workspace."
-                checked={values.aiInsightsOrg}
-                disabled={disabled || !entitlements.attendanceAiInsightsEnabled}
-                changed={changed("aiInsightsOrg")}
-                onChange={(v) => stage({ aiInsightsOrg: v })}
-              />
+              {superAdmin ? (
+                <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  AI insights are switched on and off under{" "}
+                  <Link to="/app/settings?tab=ai&section=capabilities&area=attendance" className="focus-ring inline-flex min-h-[44px] items-center rounded font-medium text-primary underline">
+                    AI, Capabilities & autonomy
+                  </Link>
+                  .
+                </p>
+              ) : (
+                <HrReadOnlyNote>Only a super admin can switch AI insights on or off or change how often they refresh.</HrReadOnlyNote>
+              )}
               <StagedNumber id="att-min-group" label="Smallest group an aggregate may describe" hint="Below this, an average is really one person. Minimum 3." value={values.minGroupSize} min={3} max={100} disabled={disabled} onChange={(v) => stage({ minGroupSize: v })} />
               <StagedSegment
                 label="Refresh AI suggestions"
                 hint="AI suggestions are reused for this long; rule-based suggestions are always current."
                 value={values.aiInsightsFrequency}
-                disabled={disabled || !entitlements.attendanceAiInsightsEnabled}
+                disabled={disabled || !superAdmin || !entitlements.attendanceAiInsightsEnabled}
                 onChange={(v) => stage({ aiInsightsFrequency: v })}
                 options={[
                   { value: "DAILY", label: "Daily" },
@@ -611,9 +454,8 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
                 <StagedSelect id="att-expected-start" label="Expected start" hint="In each person's own timezone." value={String(values.expectedStartMinute)} options={EXPECTED_START_OPTIONS} disabled={disabled} onChange={(v) => stage({ expectedStartMinute: Number(v) })} />
               </StagedToggle>
             </div>
-          )}
-
-          {section === "privacy" && (
+    ),
+    privacy: () => (
             <div className="grid gap-4">
               <div className="grid min-w-0 gap-1.5">
                 <Label htmlFor="att-consent">Location consent text</Label>
@@ -630,205 +472,72 @@ export function AttendanceSettingsCard({ readOnly }: { readOnly: boolean }) {
               </div>
               <StagedNumber id="att-retention" label="Keep raw location, IP and device for (days)" hint="After this the evidence is cleared; the punch time and source are kept." value={values.locationRetentionDays} min={1} max={3650} disabled={disabled} onChange={(v) => stage({ locationRetentionDays: v })} />
             </div>
-          )}
+    )
+  };
 
-          {!on && section !== "overview" && <p className="text-xs text-muted-foreground">Attendance is off, so nothing here affects anyone yet.</p>}
-        </div>
-      </div>
+  const sections: BoardSection[] = settingsSections(leaveEntitled, superAdmin, saved.rosterEnabled !== undefined, superAdmin).map((s) => {
+    const meta = SECTION_META[s.id];
+    const active = meta.on?.(values, leaveValues);
+    let status: { state: SectionState; stateLabel: string } = { state: "off", stateLabel: "Settings" };
+    if (dirtySections.has(s.id)) status = { state: "attention", stateLabel: "Unsaved changes" };
+    else if (s.id === "sources" && !entitlements.attendanceIntegrationsEnabled) status = { state: "off", stateLabel: "Not in your plan" };
+    else if (active !== undefined) status = active ? { state: "live", stateLabel: "On" } : { state: "off", stateLabel: "Off" };
+    return { id: s.id, group: s.group, name: s.label, blurb: meta.blurb, Icon: meta.Icon, ...status, render: forms[s.id] };
+  });
 
-      {dirty > 0 && !readOnly && (
-        <DirtyBar changes={[...changes, ...leaveChanges]} saving={saveAll.isPending} onDiscard={() => { setDraft({}); setLeaveDraft({}); }} onSave={() => runInBackground(requestSave())} />
-      )}
-
-      <ImpactDialog confirm={confirm} onCancel={() => setConfirm(null)} onConfirm={() => saveAll.mutate()} />
+  return (
+    <div className="grid min-w-0 gap-4 pb-24">
+      <BoardSections
+        title="Attendance & Leave"
+        summary={
+          <span aria-live="polite">
+            <span className="font-semibold text-foreground">Right now: </span>
+            {settingsSummary(values)}
+          </span>
+        }
+        sections={sections}
+        control={control}
+        between={!on && <p className="text-xs text-muted-foreground">Attendance is off, so nothing here affects anyone yet.</p>}
+      />
+      {staged.bar && <div className={SAVE_BARS_CLASS}>{staged.bar}</div>}
+      {staged.dialog}
     </div>
   );
 }
+
+type SectionMeta = { Icon: LucideIcon; blurb: string; on?: (v: AttendanceSettings, leave: LeaveSettings | null) => boolean };
+
+/** Each section's tile. Sections without `on` have nothing to switch, so they show no on/off state. */
+const SECTION_META: Record<string, SectionMeta> = {
+  overview: { Icon: CalendarDays, blurb: "The master switch and the presets.", on: (v) => v.attendanceEnabled },
+  "punch-in": { Icon: Fingerprint, blurb: "The punch-in prompt, location and the face check.", on: (v) => v.punchInMode !== "OFF" },
+  reminders: { Icon: BellRing, blurb: "Punch-in reminders and unexplained days.", on: (v) => v.punchInReminderEnabled || v.unexplainedDayNudgeEnabled || v.unexplainedDayDigestEnabled },
+  "punch-out": { Icon: LogOut, blurb: "Reminders and automatic punch-out.", on: (v) => v.punchOutReminderEnabled || v.autoPunchOutEnabled },
+  holidays: { Icon: CalendarRange, blurb: "Holiday calendars and who follows them." },
+  shifts: { Icon: Clock, blurb: "Shifts and who works them." },
+  roster: { Icon: CalendarClock, blurb: "The weekly roster and shift swaps.", on: (v) => Boolean(v.rosterEnabled) },
+  reasons: { Icon: MessageSquareWarning, blurb: "Why a past day has no time.", on: (v) => v.missedDayReasonEnabled },
+  corrections: { Icon: PencilLine, blurb: "Asking to fix a past punch.", on: (v) => v.regularizationEnabled },
+  sites: { Icon: MapPin, blurb: "Work sites, the outside-site rule and the street map.", on: (v) => v.requireSite !== "OFF" || v.streetMapEnabled },
+  kiosk: { Icon: QrCode, blurb: "Punch in by scanning a kiosk's code.", on: (v) => v.kioskEnabled },
+  overtime: { Icon: Timer, blurb: "Overtime and worked hours from punches.", on: (v) => v.overtimeEnabled || v.workHoursEnabled },
+  "late-marks": { Icon: AlarmClock, blurb: "Proposed deductions for repeated lateness.", on: (v) => v.lateMarkEnabled },
+  absence: { Icon: Activity, blurb: "Absence score, patterns, coverage and alerts.", on: (v) => v.bradfordEnabled || v.absencePatternEnabled || v.coverageWarningEnabled || v.aiAttendanceSummaryEnabled || v.attendanceAnomalyAlertsEnabled },
+  wfh: { Icon: Home, blurb: "Requests and the quarterly allowance.", on: (v) => v.wfhEnabled },
+  payroll: { Icon: Banknote, blurb: "Absent days in the export and month locking.", on: (v) => v.payrollAbsentIsUnpaid || v.payrollLockEnabled },
+  "leave-types": { Icon: Plane, blurb: "The kinds of leave people can take." },
+  "leave-settings": { Icon: SlidersHorizontal, blurb: "Leave year, approvals, lapse and comp-off.", on: (_v, leave) => Boolean(leave?.leaveEnabled) },
+  "leave-balances": { Icon: Scale, blurb: "Correct a person's balance." },
+  sources: { Icon: Plug, blurb: "Where punches come from, in what order." },
+  analytics: { Icon: BarChart3, blurb: "Group size, AI refresh and the expected start time." },
+  privacy: { Icon: ShieldCheck, blurb: "Location consent and how long evidence is kept." },
+  "import-export": { Icon: ArrowLeftRight, blurb: "Move HR policy and records between installations." }
+};
 
 function LeaveSettingsPanel({ query, saved, values, readOnly, enabledTypes, onChange }: Readonly<{ query: { isLoading: boolean; isError: boolean; refetch: () => Promise<unknown>; data?: { leaveYearLockedMessage?: string | null } }; saved: LeaveSettings | undefined; values: LeaveSettings | null; readOnly: boolean; enabledTypes: number; onChange: (patch: Partial<LeaveSettings>) => void }>) {
   if (query.isLoading) return <Skeleton className="h-40 w-full" />;
   if (query.isError || !values || !saved) return <CardError message="Leave settings could not be loaded." onRetry={() => runInBackground(query.refetch())} />;
   return <LeaveSettingsFields saved={saved} values={values} readOnly={readOnly} enabledTypes={enabledTypes} yearLockedMessage={query.data?.leaveYearLockedMessage ?? null} onChange={onChange} />;
-}
-
-function DirtyBar({ changes, saving, onDiscard, onSave }: Readonly<{ changes: Array<{ label: string; from: string; to: string }>; saving: boolean; onDiscard: () => void; onSave: () => void }>) {
-  const n = changes.length;
-  const preview = changes.slice(0, 2).map((c) => c.label + ": " + c.from + " → " + c.to).join(" · ") + (n > 2 ? " · +" + (n - 2) + " more" : "");
-  return (
-    <div className="sticky bottom-[68px] z-30 flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-card p-3 pr-16 shadow-lg lg:bottom-4" role="region" aria-label="Unsaved changes">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold tabular-nums">{n} unsaved {n === 1 ? "change" : "changes"}</p>
-        <p className="truncate text-xs text-muted-foreground">{preview}</p>
-      </div>
-      <Button variant="ghost" className="min-h-[44px]" disabled={saving} onClick={onDiscard}>Discard</Button>
-      <Button className="min-h-[44px]" disabled={saving} onClick={onSave}>{saving ? "Saving…" : "Save"}</Button>
-    </div>
-  );
-}
-
-function ImpactDialog({ confirm, onCancel, onConfirm }: Readonly<{ confirm: { reasons: string[]; people: number | null } | null; onCancel: () => void; onConfirm: () => void }>) {
-  const people = confirm?.people;
-  let title = "This affects everyone";
-  if (people != null) title = "This affects " + people + (people === 1 ? " person" : " people");
-  return (
-    <AlertDialog open={Boolean(confirm)} onOpenChange={(o) => !o && onCancel()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="grid gap-2">
-              <ul className="list-disc pl-5">{confirm?.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
-              <p>Save these changes?</p>
-            </div>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Go back</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Save changes</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-/** Which nav sections hold unsaved values, so the nav can say where the work is. */
-function dirtySections(changes: Array<{ key: string }>, leaveChanges: unknown[]): Set<string> {
-  const map: Record<string, string> = {
-    attendanceEnabled: "overview",
-    punchInMode: "punch-in",
-    locationMode: "punch-in",
-    punchInFaceRequired: "punch-in",
-    faceFailureRule: "punch-in",
-    punchInReminderEnabled: "reminders",
-    punchInReminderHour: "reminders",
-    unexplainedDayNudgeEnabled: "reminders",
-    unexplainedDayNudgeNotifyEnabled: "reminders",
-    unexplainedDayDigestEnabled: "reminders",
-    missedDayReasonEnabled: "reasons",
-    aiInsightsSelf: "analytics",
-    aiInsightsManager: "analytics",
-    aiInsightsOrg: "analytics",
-    minGroupSize: "analytics",
-    aiInsightsFrequency: "analytics",
-    latenessEnabled: "analytics",
-    expectedStartMinute: "analytics",
-    locationConsentText: "privacy",
-    locationRetentionDays: "privacy",
-    regularizationEnabled: "corrections",
-    regularizationMaxDaysBack: "corrections",
-    regularizationMonthlyCap: "corrections",
-    requireSite: "sites",
-    streetMapEnabled: "sites",
-    streetMapTileUrl: "sites",
-    streetMapAttribution: "sites",
-    kioskEnabled: "kiosk",
-    celebrationsEnabled: "celebrations",
-    overtimeEnabled: "overtime",
-    overtimeDailyThresholdHours: "overtime",
-    overtimeWeeklyThresholdHours: "overtime",
-    overtimeRequireApproval: "overtime",
-    punchOutReminderEnabled: "punch-out",
-    punchOutReminderAfterMinutes: "punch-out",
-    autoPunchOutEnabled: "punch-out",
-    autoPunchOutAfterMinutes: "punch-out",
-    workHoursEnabled: "overtime",
-    workHoursOvertimeAfterMinutes: "overtime",
-    workHoursShortAfterMinutes: "overtime",
-    workHoursDayOffAsOvertime: "overtime",
-    lateMarkEnabled: "late-marks",
-    lateMarkThreshold: "late-marks",
-    lateMarkDeductionDays: "late-marks",
-    lateMarkRepeat: "late-marks",
-    lateMarkLeaveTypeId: "late-marks",
-    payrollAbsentIsUnpaid: "payroll",
-    payrollLockEnabled: "payroll",
-    bradfordEnabled: "absence",
-    bradfordCountUnapproved: "absence",
-    bradfordVisibleToEmployee: "absence",
-    bradfordReviewThreshold: "absence",
-    bradfordConcernThreshold: "absence",
-    bradfordSeriousThreshold: "absence",
-    bradfordReviewLabel: "absence",
-    bradfordConcernLabel: "absence",
-    bradfordSeriousLabel: "absence",
-    absencePatternEnabled: "absence",
-    absencePatternWindowDays: "absence",
-    absencePatternSharePercent: "absence",
-    absencePatternMinDays: "absence",
-    coverageWarningEnabled: "absence",
-    coverageThresholdPercent: "absence",
-    coverageThresholdPeople: "absence",
-    coverageGroupBy: "absence",
-    coverageMinGroupSize: "absence",
-    aiAttendanceSummaryEnabled: "absence",
-    attendanceAnomalyAlertsEnabled: "absence",
-    anomalyLocationKm: "absence",
-    anomalyPunchShiftMinutes: "absence",
-    wfhEnabled: "wfh",
-    wfhDaysPerQuarter: "wfh",
-    wfhWorkModes: "wfh",
-    wfhRequiresApproval: "wfh",
-    wfhOverQuotaRule: "wfh",
-    probationEnabled: "probation",
-    probationMonths: "probation",
-    probationReminderDays: "probation",
-    exitEncashmentMaxDays: "leave-settings"
-  };
-  const out = new Set(changes.map((c) => map[c.key]).filter(Boolean));
-  if (leaveChanges.length > 0) out.add("leave-settings");
-  return out;
-}
-
-function SectionNav({ sections, value, onChange, dirtySections: dirtySet }: Readonly<{ sections: NavSection[]; value: string; onChange: (id: string) => void; dirtySections: Set<string> }>) {
-  const groups = ["Attendance", "Leave", "Workspace"] as const;
-  return (
-    <>
-      <div className="lg:hidden">
-        <Label htmlFor="att-section-select" className="sr-only">
-          Settings section
-        </Label>
-        <Select value={value} onValueChange={onChange}>
-          <SelectTrigger id="att-section-select" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {sections.map((s) => (
-              <SelectItem key={s.id} value={s.id}>
-                {s.label}
-                {dirtySet.has(s.id) ? " •" : ""}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <nav aria-label="Settings sections" className="hidden content-start gap-4 lg:sticky lg:top-20 lg:grid lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto">
-        {groups.map((g) => {
-          const items = sections.filter((s) => s.group === g);
-          if (items.length === 0) return null;
-          return (
-            <div key={g} className="grid gap-0.5">
-              <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{g}</p>
-              {items.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-current={value === s.id ? "page" : undefined}
-                  onClick={() => onChange(s.id)}
-                  className={cn(
-                    "focus-ring flex min-h-[40px] items-center justify-between gap-2 rounded-md px-3 text-left text-sm transition-colors",
-                    value === s.id ? "bg-primary/10 font-semibold text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <span className="truncate">{s.label}</span>
-                  {dirtySet.has(s.id) && <span className="h-2 w-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Unsaved changes" />}
-                </button>
-              ))}
-            </div>
-          );
-        })}
-      </nav>
-    </>
-  );
 }
 
 function PresetPicker({ active, disabled, onPick }: Readonly<{ active: PresetId; disabled: boolean; onPick: (id: PresetId) => void }>) {
@@ -1430,6 +1139,7 @@ function AbsenceInsightFields({
   changed,
   stage
 }: Readonly<{ values: AttendanceSettings; saved: AttendanceSettings; disabled: boolean; changed: (k: keyof AttendanceSettings) => boolean; stage: (d: Partial<AttendanceSettings>) => void }>) {
+  const superAdmin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
   const problem = absenceSettingsProblem(values);
   const thresholdRange = `Between ${BRADFORD_THRESHOLD.min} and ${BRADFORD_THRESHOLD.max.toLocaleString("en-GB")}.`;
   return (
@@ -1613,10 +1323,11 @@ function AbsenceInsightFields({
         label="Weekly team summary for managers"
         hint="Off by default. Every Monday at 08:00 in their own timezone, each manager gets a short summary of last week for their direct reports, at the top of Team insights. With workspace AI on and budget left, AI writes it from the team's figures (people are sent as P1, P2, never by name); otherwise a fixed template does. Admins get their own team's summary only."
         checked={values.aiAttendanceSummaryEnabled}
-        disabled={disabled}
+        disabled={disabled || !superAdmin}
         changed={changed("aiAttendanceSummaryEnabled")}
         onChange={(v) => stage({ aiAttendanceSummaryEnabled: v })}
       />
+      {!superAdmin && !disabled && <HrReadOnlyNote>Only a super admin can switch the weekly team summary on or off, because AI writes it.</HrReadOnlyNote>}
       <StagedToggle
         id="att-anomaly-alerts"
         label="Anomaly alerts"

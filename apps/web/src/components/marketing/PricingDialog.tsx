@@ -11,9 +11,9 @@
  * ahead of the build. A row nobody has implemented is a support ticket at best and a refund at
  * worst, so when in doubt it doesn't go in.
  */
-import { BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, planTierPriceLabel, type PlanTier } from "@timesheet/shared";
+import { isHrmsModuleReady, UNLIMITED_PLAN_ITEMS, BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, planTierPriceLabel, type HrmsModule, type PlanTier } from "@timesheet/shared";
 import { Check, Minus } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -24,6 +24,7 @@ import {
   DialogHeader,
   DialogTitle
 } from "../ui/dialog";
+import { NO_GAPS, STANDARD_GAPS, withGaps, type PlanGaps, type PlanRowGroup } from "./plan-gaps";
 
 export type Cell = boolean | string;
 
@@ -44,6 +45,8 @@ const TIER_LABEL: Record<string, string> = {
 
 const usd = (amount: number) => (amount === 0 ? "—" : `$${amount.toLocaleString("en-US")}/mo`);
 /** The backup cadence a tier permits, in the words the console and the scheduler use. */
+const openJobsCell = (limit: number) => (limit >= UNLIMITED_PLAN_ITEMS ? "unlimited open jobs" : `up to ${limit} open jobs`);
+
 const backupCadence = (tier: PlanTier): Cell => {
   const frequency = PLAN_TIER_LIMITS[tier].backupFrequency;
   return frequency === "NONE" ? false : BACKUP_FREQUENCY_LABEL[frequency];
@@ -64,12 +67,19 @@ export interface Row {
   enterprise: Cell;
 }
 
+/** A row for an HR module, or nothing while the module is not built (HRMS_MODULES_NOT_READY in the shared package). */
+function hrModuleRow(module: HrmsModule, label: string, key: "hrmsPerformanceEnabled" | "hrmsPerformanceAdvancedEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsConnectorsEnabled"): Row[] {
+  if (!isHrmsModuleReady(module)) return [];
+  return [{ label, starter: PLAN_TIER_LIMITS.STARTER[key], team: PLAN_TIER_LIMITS.TEAM[key], enterprise: PLAN_TIER_LIMITS.ENTERPRISE[key] }];
+}
+
 /**
  * THE ONE SOURCE OF PLAN CONTENTS. The landing page's pricing cards (landing/plan-lists.ts) read
  * these exact rows for their short and expanded lists, so a plan is described in one place: this
- * array, whose tier-varying cells come from PLAN_TIER_LIMITS.
+ * array, whose tier-varying cells come from PLAN_TIER_LIMITS. A cell is also off when the plan leaves out a module the row
+ * names (plan-gaps.ts).
  */
-export const PLAN_COMPARISON_GROUPS: Array<{ group: string; rows: Row[] }> = [
+const EVERY_GROUP: PlanRowGroup[] = [
   {
     group: "Core",
     rows: [
@@ -157,6 +167,19 @@ export const PLAN_COMPARISON_GROUPS: Array<{ group: string; rows: Row[] }> = [
         enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrPoliciesEnabled
       },
       {
+        label: "Positions and headcount plan",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsPositionsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsPositionsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsPositionsEnabled
+      },
+      {
+        label: "Hiring",
+        hint: "Requisitions with approvals, jobs, candidates, referrals and a careers page.",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsHiringEnabled,
+        team: `up to ${PLAN_TIER_LIMITS.TEAM.maxOpenJobs} open jobs`,
+        enterprise: openJobsCell(PLAN_TIER_LIMITS.ENTERPRISE.maxOpenJobs)
+      },
+      {
         label: "Offboarding and exits",
         starter: PLAN_TIER_LIMITS.STARTER.hrmsOffboardingEnabled,
         team: PLAN_TIER_LIMITS.TEAM.hrmsOffboardingEnabled,
@@ -168,6 +191,16 @@ export const PLAN_COMPARISON_GROUPS: Array<{ group: string; rows: Row[] }> = [
         team: PLAN_TIER_LIMITS.TEAM.hrmsPayrollEnabled,
         enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsPayrollEnabled
       },
+      ...hrModuleRow("performance", "Performance: goals, check-ins and review cycles", "hrmsPerformanceEnabled"),
+      ...hrModuleRow("performance", "Feedback from colleagues, calibration and improvement plans", "hrmsPerformanceAdvancedEnabled"),
+      ...hrModuleRow("helpdesk", "HR help: cases, policy answers and private reports", "hrmsHelpdeskEnabled"),
+      ...hrModuleRow("expenses", "Expense claims with approvals", "hrmsExpensesEnabled"),
+      ...hrModuleRow("assets", "Company assets", "hrmsAssetsEnabled"),
+      ...hrModuleRow("pay", "Pay records and pay reviews, encrypted", "hrmsPayEnabled"),
+      ...hrModuleRow("announcements", "HR announcements with read and confirmed counts", "hrmsAnnouncementsEnabled"),
+      ...hrModuleRow("surveys", "Short surveys, anonymous if you want", "hrmsSurveysEnabled"),
+      ...hrModuleRow("training", "Training register with certificates", "hrmsTrainingEnabled"),
+      ...hrModuleRow("connectors", "Job postings, background checks and signed letters", "hrmsConnectorsEnabled"),
       {
         label: "Attendance integrations and AI attendance insights",
         starter: PLAN_TIER_LIMITS.STARTER.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.STARTER.attendanceAiInsightsEnabled,
@@ -394,6 +427,8 @@ export const PLAN_COMPARISON_GROUPS: Array<{ group: string; rows: Row[] }> = [
   }
 ];
 
+export const PLAN_COMPARISON_GROUPS: PlanRowGroup[] = withGaps(EVERY_GROUP, STANDARD_GAPS);
+
 function CellValue({ value }: { value: Cell }) {
   if (value === true) {
     return (
@@ -414,7 +449,8 @@ function CellValue({ value }: { value: Cell }) {
   return <span className="text-xs font-medium">{value}</span>;
 }
 
-export function PricingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function PricingDialog({ open, onOpenChange, gaps = NO_GAPS }: { open: boolean; onOpenChange: (open: boolean) => void; gaps?: PlanGaps }) {
+  const groups = useMemo(() => withGaps(PLAN_COMPARISON_GROUPS, gaps), [gaps]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* The dialog itself no longer scrolls — the table's own container does (below). Two scroll
@@ -460,7 +496,7 @@ export function PricingDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               </tr>
             </thead>
             <tbody>
-              {PLAN_COMPARISON_GROUPS.map(({ group, rows }) => (
+              {groups.map(({ group, rows }) => (
                 <Fragment key={group}>
                   <tr>
                     <th

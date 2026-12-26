@@ -175,7 +175,7 @@ const DESTINATION_COPY: Record<string, { title: string; body: string; selector?:
   },
   "/app/settings": {
     title: "Workspace settings",
-    body: "Every workspace-wide switch: reminders, AI and its budget, identity verification, integrations and billing. Super Admin only, so one person owns each of these decisions.",
+    body: "The workspace-wide switches. A super admin sees all of them: reminders, AI and its budget, identity verification, integrations and billing. An HR Admin sees Attendance & Leave and People (HR).",
     selector: '[data-tour="settings-tabs"]'
   }
 };

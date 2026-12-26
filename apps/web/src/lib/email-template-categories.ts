@@ -4,7 +4,7 @@
  * Email templates screen and its analytics table run over them.
  * WHY BY PREFIX, NOT A LIST: template keys are added by every feature (`services/template-store
  * .service.ts`), and a hand-kept list would silently leave each new key out of its group. The key's
- * dotted prefix already names its area, so a new `leave.*` key lands under Leave & HR the day it
+ * dotted prefix already names its area, so a new `leave.*` key lands under Leave the day it
  * ships. The few keys whose prefix is not their area (`sla.breach`, `reminder.punch_in`) are listed
  * explicitly, and anything unrecognised falls into "Other" rather than disappearing.
  * HOW: pure functions only — the page maps category ids to icons, so this file has no React and
@@ -17,6 +17,11 @@ export type EmailTemplateCategoryId =
   | "timesheets"
   | "attendance"
   | "leave"
+  | "people"
+  | "hiring"
+  | "joining"
+  | "exits"
+  | "pay"
   | "tickets"
   | "face"
   | "digests"
@@ -35,7 +40,12 @@ export const EMAIL_TEMPLATE_CATEGORIES: EmailTemplateCategory[] = [
   { id: "billing", label: "Billing", description: "Trials, payments, plan changes and file storage limits." },
   { id: "timesheets", label: "Timesheets & approvals", description: "Submissions, approvals, reminders and escalations." },
   { id: "attendance", label: "Attendance", description: "Punches, late marks, payroll and absence alerts." },
-  { id: "leave", label: "Leave & HR", description: "Leave requests, lapses and probation." },
+  { id: "leave", label: "Leave", description: "Leave requests, decisions and days that will lapse." },
+  { id: "people", label: "People & HR", description: "Record changes, documents, help desk, performance, equipment and reports." },
+  { id: "hiring", label: "Hiring & candidates", description: "Emails to candidates, interviews and hiring approvals." },
+  { id: "joining", label: "Onboarding & joining", description: "Joining pages and checklists for new starters." },
+  { id: "exits", label: "Exits & probation", description: "Probation, resignations, clearance, handover and equipment to return." },
+  { id: "pay", label: "Pay & expenses", description: "Payroll, pay records and expense claims. No amounts in any of them." },
   { id: "tickets", label: "Tickets", description: "Assignment, status, comments and SLA." },
   { id: "face", label: "Face verification", description: "Enrolment, flagged checks and reviews." },
   { id: "digests", label: "Digests & reports", description: "Scheduled weekly and periodic summaries." },
@@ -54,8 +64,24 @@ const EXACT: Record<string, EmailTemplateCategoryId> = {
   "reminder.punch_in": "attendance",
   "reminder.punch_out": "attendance",
   "goal.digest": "digests",
-  "user.invite": "account"
+  "report.scheduled": "digests",
+  "user.invite": "account",
+  // HR keys whose area is narrower than "People & HR", the home of every other hr.* key.
+  "hr.wfh_cancelled": "attendance",
+  "hr.interview": "hiring",
+  "hr.feedback_due": "hiring",
+  "hr.approval_waiting": "hiring",
+  "hr.approval_decided": "hiring",
+  "hr.checklist_overdue": "joining",
+  "hr.probation": "exits",
+  "hr.asset_return": "exits",
+  "hr.payroll": "pay",
+  "hr.payroll_action": "pay",
+  "hr.pay_record": "pay",
+  "hr.pay_round": "pay"
 };
+
+const WHOLE_KEYS = new Set(["welcome", "reset"]);
 
 const PREFIX: Array<[string, EmailTemplateCategoryId]> = [
   ["welcome", "account"],
@@ -67,8 +93,13 @@ const PREFIX: Array<[string, EmailTemplateCategoryId]> = [
   ["timesheet.", "timesheets"],
   ["reminder.", "timesheets"],
   ["attendance.", "attendance"],
+  ["roster.", "attendance"],
   ["leave.", "leave"],
-  ["hr.", "leave"],
+  ["hr.candidate_", "hiring"],
+  ["hr.joiner_", "joining"],
+  ["hr.exit", "exits"],
+  ["hr.expense_", "pay"],
+  ["hr.", "people"],
   ["ticket.", "tickets"],
   ["face.", "face"],
   ["digest.", "digests"],
@@ -81,7 +112,8 @@ export function categoryOf(key: string): EmailTemplateCategoryId {
   const exact = EXACT[key];
   if (exact) return exact;
   for (const [prefix, id] of PREFIX) {
-    if (prefix.endsWith(".") ? key.startsWith(prefix) : key === prefix) return id;
+    // "welcome" and "reset" are whole keys; everything else is the start of a key.
+    if (WHOLE_KEYS.has(prefix) ? key === prefix : key.startsWith(prefix)) return id;
   }
   return "other";
 }

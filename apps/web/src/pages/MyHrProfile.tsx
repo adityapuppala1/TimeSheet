@@ -10,6 +10,7 @@ import { UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { PersonAvatar } from "../components/attendance/attendance-ui";
+import { MyPlanCard } from "../components/joining/MyPlanCard";
 import { HrDownloadMyDataMenu } from "../components/people/HrDownloadMyDataMenu";
 import { HrIdentityStrip } from "../components/people/HrIdentityStrip";
 import { HrMyChecklistsCard } from "../components/people/HrMyChecklistsCard";
@@ -21,6 +22,7 @@ import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
 import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
+import { MyLeavingCard } from "../components/exit-work/MyLeavingCard";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
 import { HR_MODULE_OFF_BANNER } from "../lib/hr-profile";
@@ -74,7 +76,7 @@ export function MyHrProfilePage({ account }: Readonly<{ account?: ReactNode }>) 
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
-          <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} />
+          <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} accountType={view.accountType} />
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0">
               <HrProfileTabs userId="me" view={view} mode="self" extraTabs={extraTabs} />
@@ -82,11 +84,13 @@ export function MyHrProfilePage({ account }: Readonly<{ account?: ReactNode }>) 
             <div className="grid min-w-0 gap-4">
               <HrProfileCompleteness view={view} />
               <HrMyChecklistsCard />
+              <MyPlanCard />
               <HrSubjectChanges userId="me" />
               <HrMyPayrollCard />
             </div>
           </div>
           {/* Account actions sit at the foot: resigning is rare and must not be the first thing on the page. */}
+          <MyLeavingCard />
           <HrMyExitCard />
         </>
       )}

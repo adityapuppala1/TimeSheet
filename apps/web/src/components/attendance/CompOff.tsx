@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarPlus, Inbox } from "lucide-react";
 import { useEffect, useState } from "react";
 import { runInBackground } from "../../lib/run-in-background";
+import { decidesAsLine } from "../../lib/decides-as";
 import { compOffApi, type CompOffRow, type CompOffSettings } from "../../services/leave-api";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
@@ -197,7 +198,7 @@ export function CompOffInbox() {
               <div className="min-w-0">
                 <p className="truncate font-medium">{r.user?.name ?? "Someone"}</p>
                 <p className="text-xs text-muted-foreground">{compOffLine(r)}</p>
-                {r.onBehalfOf && <p className="text-xs text-muted-foreground">You are deciding on behalf of their approver.</p>}
+                {decidesAsLine(r) && <p className="text-xs text-muted-foreground">{decidesAsLine(r)}</p>}
                 {r.reason && <p className="mt-1 text-xs">“{r.reason}”</p>}
               </div>
               {rejecting === r.id ? (

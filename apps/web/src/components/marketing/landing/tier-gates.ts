@@ -7,7 +7,7 @@
  * WHY NOT TYPED: gates FAIL CLOSED (see Landing.tsx's header). An over-generous badge means a customer is
  * refused at the moment they try to use what they were shown.
  */
-import { PLAN_TIER_LIMITS, type ChatPlatform, type PlanTier, type PlanTierLimits } from "@timesheet/shared";
+import { deniedByPlan, PLAN_COLUMN_OWNER, PLAN_TIER_LIMITS, PLAN_TIER_SUB_MODULE_DENIES, type ChatPlatform, type PlanTier, type PlanTierLimits } from "@timesheet/shared";
 
 /** Every boolean capability gate on a plan. Keeps `lowestTierFor` from being handed a seat count. */
 export type CapabilityGate = {
@@ -22,9 +22,15 @@ export function lowestTierFor(gate: CapabilityGate): string {
   return TIER_LABEL[lowestTierKeyFor(gate)];
 }
 
+/** The plan has the switch, and does not leave its module out by name. */
+function includes(tier: PlanTier, gate: CapabilityGate): boolean {
+  const owner = PLAN_COLUMN_OWNER[gate];
+  return PLAN_TIER_LIMITS[tier][gate] && !(owner !== undefined && deniedByPlan(PLAN_TIER_SUB_MODULE_DENIES[tier]).has(owner));
+}
+
 /** The same lookup, as the tier key (tests compare it with the limits directly). */
 export function lowestTierKeyFor(gate: CapabilityGate): PlanTier {
-  return TIER_ORDER.find((candidate) => PLAN_TIER_LIMITS[candidate][gate]) ?? "ENTERPRISE";
+  return TIER_ORDER.find((candidate) => includes(candidate, gate)) ?? "ENTERPRISE";
 }
 
 /** The cheapest plan that allows a chat platform, or null if none does. */

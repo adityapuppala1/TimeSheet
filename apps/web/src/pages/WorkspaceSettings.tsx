@@ -3,16 +3,15 @@
  * configuration this app has: reminders/schedule, email channels, ticketing SLA/types, AI
  * provider/toggles/model/budget, email intake + routing rules, chat integrations + routing
  * rules, SSO (Google/Microsoft/SAML/LDAP), BCC/forms.
- * WHY one page with many tabs, not many separate pages: every tab is SUPER_ADMIN-only and reads/
+ * WHY one page with many tabs, not many separate pages: every tab reads/
  * writes the same small set of tenant-wide singleton settings rows (`GlobalSettings`,
  * `GlobalAISettings`, `GlobalTicketSettings`, etc.) — one page keeps the "you're editing
  * workspace-wide config" framing consistent instead of scattering it across the nav.
- * ACCESS: this whole page is SUPER_ADMIN-only — gated three ways that must stay in sync:
- * `RequireRole` on the route (App.tsx), `role: "SUPER_ADMIN"` on the nav entries in both
- * Sidebar.tsx and command-palette.tsx, and `requireSuperAdmin` on the backing routes in
- * settings.controller.ts. It previously rendered a read-only view for other roles; that was
- * dropped so responsibility for every workspace-wide enable/disable sits with one person.
- * WHY `readOnly` is still threaded through every card even though it's now always `false`: the
+ * ACCESS: a super admin sees every tab. An HR Admin sees only "Attendance & Leave" and "People (HR)";
+ * the other tabs are neither shown nor fetched for them. One rule decides, `canOpenWorkspaceSettings`
+ * (utils/settings-tabs.ts), read by the route (App.tsx), Sidebar.tsx and command-palette.tsx. The server
+ * decides again on every route (`requireSuperAdmin`, `requireAttendanceSettings`, `requireHrSettings`).
+ * WHY `readOnly` is still threaded through the super admin's cards even though it's now always `false`: the
  * plumbing is kept deliberately, so re-introducing a read-only tier (e.g. letting ADMIN view but
  * not change) is a one-line change here rather than re-threading a prop through 14 cards. Cards
  * must keep honouring it.
@@ -32,7 +31,8 @@ import {
   type GlobalSettings,
   type GlobalTicketSettings,
   type NotificationPreferences,
-  type RoleName
+  type RoleName,
+  canChangeHrSettings
 } from "@timesheet/shared";
 import {
   AlarmClock,
@@ -65,7 +65,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useSearchParams, useLocation } from "react-router";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -79,8 +79,9 @@ import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/toaster";
+import { RoleAccessCard } from "./settings/RoleAccessCard";
 import { MATRIX_ROLES } from "../utils/email-matrix-roles";
-import { initialSettingsTab } from "../utils/settings-tabs";
+import { initialSettingsTab, settingsTabsFor } from "../utils/settings-tabs";
 import {
   emailIntakeApi,
   labelApi,
@@ -103,7 +104,9 @@ import { SsoSettingsCard } from "./settings/SsoSettingsCard";
 import { CompanyDomainsCard } from "./settings/CompanyDomainsCard";
 import { SecurityDevOpsSettingsCard } from "./settings/SecurityDevOpsSettingsCard";
 import { FaceVerificationSettingsCard } from "./settings/FaceVerificationSettingsCard";
-import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
+import { HrSettingsSections } from "../components/people/HrSettingsSections";
+import { PartClosed } from "../components/access/PartClosed";
+import { useModuleAllowed } from "../lib/module-access";
 import { AttendanceSettingsCard } from "./settings/AttendanceSettingsCard";
 import { BrandingSettingsCard } from "./settings/BrandingSettingsCard";
 import { MaintenanceSettingsCard } from "./settings/MaintenanceSettingsCard";
@@ -113,9 +116,10 @@ import { StorageAndLogsCard } from "./settings/StorageAndLogsCard";
 import { AISettingsTab } from "./settings/AISettingsTab";
 import { PageHeader } from "../components/PageHeader";
 import { SectionBoard, SettingsSection, useOpenSections, type BoardEntry } from "../components/settings/settings-sections";
+import { VirusScanToggle } from "../components/settings/VirusScanToggle";
 import { countOf, liveOrError, liveOrOff } from "../lib/settings-state";
 import { runInBackground } from "../lib/run-in-background";
-import { automatedDropsNote } from "../lib/email-intake-status";
+import { automatedDropsNote, INTAKE_NOT_IN_PLAN } from "../lib/email-intake-status";
 
 interface ToggleRow {
   key: keyof NotificationPreferences;
@@ -248,17 +252,28 @@ function formatHour(hour: number): string {
 
 export function WorkspaceSettingsPage() {
   const user = useAuthStore((s) => s.user);
-  // Always true in practice — the route is RequireRole-gated, so a non-super-admin never renders
-  // this component. Kept as belt-and-braces (and to keep the `readOnly` plumbing meaningful) so
-  // that if the route gate is ever loosened, every control stays disabled rather than silently
-  // becoming editable. See this file's header comment.
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const mayChangeHr = canChangeHrSettings(user);
   /* Controlled rather than `defaultValue` so one panel can send an admin to another — the
      Integrations tab points at Single sign-on now that SCIM lives there, and a pointer nobody can
      follow is just an apology. Seeded from the URL for the same reason: a link that names a tab and
      doesn't open it is the same broken promise, just made by an email instead of a card. */
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState(() => initialSettingsTab(searchParams));
+  const attendanceMine = useModuleAllowed("attendance.setup");
+  const hrMine = useModuleAllowed("hr_settings");
+  const [tab, setTab] = useState(() => {
+    const first = initialSettingsTab(searchParams, user?.role);
+    return first === "attendance" && !searchParams.has("tab") && !attendanceMine && hrMine ? "people" : first;
+  });
+  // A link inside a tab (to another tab's section) changes only the address, so follow it.
+  const { key: locationKey } = useLocation();
+  useEffect(() => {
+    const requested = searchParams.get("tab");
+    if (requested && settingsTabsFor(user?.role).has(requested)) setTab(requested);
+  }, [locationKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The long tabs stay mounted once opened: a link to another tab must not drop a staged draft.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  if ((tab === "attendance" || tab === "people" || tab === "access") && !seen.has(tab)) setSeen(new Set([...seen, tab]));
 
   return (
     <div className="grid min-w-0 gap-5">
@@ -267,7 +282,7 @@ export function WorkspaceSettingsPage() {
         icon={ShieldCheck}
         description={<>{isSuperAdmin
               ? "Tune workspace-wide reminders, notification channels, and BCC behavior. Changes apply to everyone."
-              : "Read-only view. Only the super admin can change these settings."}</>}
+              : "Attendance, leave and People (HR) for this workspace. Changes apply to everyone. A super admin runs the other settings."}</>}
       />
 
       {/* `grid-cols-[minmax(0,1fr)]` is load-bearing, not tidying — and `min-w-0` alone is NOT
@@ -280,133 +295,154 @@ export function WorkspaceSettingsPage() {
           track lets the column shrink below min-content, making each panel responsible for its
           own overflow instead of exporting it to the page. */}
       <Tabs value={tab} onValueChange={setTab} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-        <TabsList data-tour="settings-tabs" className="w-full justify-start sm:w-auto">
-          {/* First: it is the one tab about what the product LOOKS like rather than what it does,
-              and it is the first thing a new workspace personalises. */}
-          <TabsTrigger value="branding">Branding</TabsTrigger>
-          <TabsTrigger value="reminders">Reminders & schedule</TabsTrigger>
-          <TabsTrigger value="emails">Email channels</TabsTrigger>
-          <TabsTrigger value="mail-server">Mail server</TabsTrigger>
-          <TabsTrigger value="ticketing">Ticketing</TabsTrigger>
-          {/* Sits next to Ticketing on purpose: planning extends the ticket, it isn't a separate
-              product, and an admin looking for "where do I turn on the Gantt" looks near the
-              thing it plans. */}
-          <TabsTrigger value="planning">Planning</TabsTrigger>
-          <TabsTrigger value="changes">Change management</TabsTrigger>
-          <TabsTrigger value="ai">AI</TabsTrigger>
-          <TabsTrigger value="email-intake">Email intake</TabsTrigger>
-          <TabsTrigger value="chat-integrations">Chat integrations</TabsTrigger>
-          <TabsTrigger value="security-devops">Security & DevOps</TabsTrigger>
-          <TabsTrigger value="face-verification">Face verification</TabsTrigger>
+        <TabsList data-tour="settings-tabs" className="h-auto w-full justify-start sm:w-auto [&>[role=tab]]:min-h-[44px]">
+          {isSuperAdmin && (
+            <>
+              {/* First: it is the one tab about what the product LOOKS like rather than what it does,
+                  and it is the first thing a new workspace personalises. */}
+              <TabsTrigger value="branding">Branding</TabsTrigger>
+              <TabsTrigger value="reminders">Reminders & schedule</TabsTrigger>
+              <TabsTrigger value="emails">Email channels</TabsTrigger>
+              <TabsTrigger value="access">Roles & access</TabsTrigger>
+              <TabsTrigger value="mail-server">Mail server</TabsTrigger>
+              <TabsTrigger value="ticketing">Ticketing</TabsTrigger>
+              {/* Sits next to Ticketing on purpose: planning extends the ticket, it isn't a separate
+                  product, and an admin looking for "where do I turn on the Gantt" looks near the
+                  thing it plans. */}
+              <TabsTrigger value="planning">Planning</TabsTrigger>
+              <TabsTrigger value="changes">Change management</TabsTrigger>
+              <TabsTrigger value="ai">AI</TabsTrigger>
+              <TabsTrigger value="email-intake">Email intake</TabsTrigger>
+              <TabsTrigger value="chat-integrations">Chat integrations</TabsTrigger>
+              <TabsTrigger value="security-devops">Security & DevOps</TabsTrigger>
+              <TabsTrigger value="face-verification">Face verification</TabsTrigger>
+            </>
+          )}
           <TabsTrigger value="attendance">Attendance & Leave</TabsTrigger>
           <TabsTrigger value="people">People (HR)</TabsTrigger>
-          <TabsTrigger value="integrations">Integrations</TabsTrigger>
-          <TabsTrigger value="billing">Billing</TabsTrigger>
-          <TabsTrigger value="public-api">Public API</TabsTrigger>
-          {/* Next to Public API on purpose: both hand an outside system a bearer token against
-              this workspace. The difference an admin must not miss is that this one's caller is a
-              language model, which is why its own tab leads with that. */}
-          <TabsTrigger value="mcp">MCP server</TabsTrigger>
-          <TabsTrigger value="sso">Single sign-on</TabsTrigger>
-          <TabsTrigger value="maintenance">Maintenance</TabsTrigger>
-          <TabsTrigger value="storage">Storage & logs</TabsTrigger>
-          <TabsTrigger value="bcc">BCC & forms</TabsTrigger>
+          {isSuperAdmin && (
+            <>
+              <TabsTrigger value="integrations">Integrations</TabsTrigger>
+              <TabsTrigger value="billing">Billing</TabsTrigger>
+              <TabsTrigger value="public-api">Public API</TabsTrigger>
+              {/* Next to Public API on purpose: both hand an outside system a bearer token against
+                  this workspace. The difference an admin must not miss is that this one's caller is a
+                  language model, which is why its own tab leads with that. */}
+              <TabsTrigger value="mcp">MCP server</TabsTrigger>
+              <TabsTrigger value="sso">Single sign-on</TabsTrigger>
+              <TabsTrigger value="maintenance">Maintenance</TabsTrigger>
+              <TabsTrigger value="storage">Storage & logs</TabsTrigger>
+              <TabsTrigger value="bcc">BCC & forms</TabsTrigger>
+            </>
+          )}
         </TabsList>
 
-        {/* No readOnly prop: the card's own mutations are SUPER_ADMIN-gated on the server, and a
-            non-admin simply never reaches this route (see App.tsx's RequireRole). */}
-        <TabsContent value="branding">
-          <BrandingSettingsCard />
+        {isSuperAdmin && (
+          <>
+            {/* No readOnly prop: the card's own mutations are SUPER_ADMIN-gated on the server, and a
+    non-admin never gets this tab. */}
+            <TabsContent value="branding">
+              <BrandingSettingsCard />
+            </TabsContent>
+
+            <TabsContent value="reminders">
+              <ReminderScheduleCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="emails">
+              <EmailChannelsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            {/* Kept mounted once opened: staged changes survive a look at another tab. */}
+            <TabsContent value="access" forceMount={seen.has("access") || undefined} className="data-[state=inactive]:hidden">
+              <RoleAccessCard />
+            </TabsContent>
+
+            <TabsContent value="mail-server">
+              <MailServerSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="ticketing">
+              <TicketingSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="changes">
+              <ChangeManagementSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="planning">
+              <PlanningSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="ai">
+              <AISettingsTab readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="email-intake">
+              <EmailIntakeSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="chat-integrations">
+              <ChatIntegrationsSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+
+            <TabsContent value="face-verification">
+              <FaceVerificationSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+          </>
+        )}
+
+        <TabsContent value="attendance" forceMount={seen.has("attendance") || undefined} className="data-[state=inactive]:hidden">
+          {attendanceMine ? <AttendanceSettingsCard readOnly={!isSuperAdmin && !mayChangeHr} /> : <PartClosed part="attendance.setup" />}
         </TabsContent>
 
-        <TabsContent value="reminders">
-          <ReminderScheduleCard readOnly={!isSuperAdmin} />
+        {/* The only place HR settings are changed: a super admin or an HR Admin, holding hr:config. */}
+        <TabsContent value="people" forceMount={seen.has("people") || undefined} className="data-[state=inactive]:hidden">
+          {hrMine ? <HrSettingsSections readOnly={!mayChangeHr} /> : <PartClosed part="hr_settings" />}
         </TabsContent>
 
-        <TabsContent value="emails">
-          <EmailChannelsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+        {isSuperAdmin && (
+          <>
+            <TabsContent value="security-devops">
+              <SecurityDevOpsSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
 
-        <TabsContent value="mail-server">
-          <MailServerSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="integrations">
+              <IntegrationsSettingsCard readOnly={!isSuperAdmin} onGoToSso={() => setTab("sso")} />
+            </TabsContent>
 
-        <TabsContent value="ticketing">
-          <TicketingSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="billing">
+              <BillingSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
 
-        <TabsContent value="changes">
-          <ChangeManagementSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="public-api">
+              <PublicApiSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
 
-        <TabsContent value="planning">
-          <PlanningSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="mcp">
+              <McpServerSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
 
-        <TabsContent value="ai">
-          <AISettingsTab readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="sso" className="grid gap-5">
+              <SsoSettingsCard readOnly={!isSuperAdmin} />
+              <CompanyDomainsCard />
+            </TabsContent>
 
-        <TabsContent value="email-intake">
-          <EmailIntakeSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="maintenance">
+              <MaintenanceSettingsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
 
-        <TabsContent value="chat-integrations">
-          <ChatIntegrationsSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            {/* No readOnly prop: this tab is diagnostics only — the paths are env-managed and there
+                is nothing on it to write. See StorageAndLogsCard's header for why. */}
+            <TabsContent value="storage">
+              <StorageAndLogsCard />
+            </TabsContent>
 
-        <TabsContent value="face-verification">
-          <FaceVerificationSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        <TabsContent value="attendance">
-          <AttendanceSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        {/* Same component as /app/people/settings. SUPER_ADMIN holds hr:config by seed, and the card
-            re-checks the permission itself, so a super admin whose grant was removed sees it read-only. */}
-        <TabsContent value="people">
-          <HrmsSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        <TabsContent value="security-devops">
-          <SecurityDevOpsSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        <TabsContent value="integrations">
-          <IntegrationsSettingsCard readOnly={!isSuperAdmin} onGoToSso={() => setTab("sso")} />
-        </TabsContent>
-
-        <TabsContent value="billing">
-          <BillingSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        <TabsContent value="public-api">
-          <PublicApiSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        <TabsContent value="mcp">
-          <McpServerSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        <TabsContent value="sso" className="grid gap-5">
-          <SsoSettingsCard readOnly={!isSuperAdmin} />
-          <CompanyDomainsCard />
-        </TabsContent>
-
-        <TabsContent value="maintenance">
-          <MaintenanceSettingsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
-
-        {/* No readOnly prop: this tab is diagnostics only — the paths are env-managed and there
-            is nothing on it to write. See StorageAndLogsCard's header for why. */}
-        <TabsContent value="storage">
-          <StorageAndLogsCard />
-        </TabsContent>
-
-        <TabsContent value="bcc">
-          <BccAndFormsCard readOnly={!isSuperAdmin} />
-        </TabsContent>
+            <TabsContent value="bcc">
+              <BccAndFormsCard readOnly={!isSuperAdmin} />
+            </TabsContent>
+          </>
+        )}
       </Tabs>
     </div>
   );
@@ -1162,8 +1198,9 @@ function TicketingSettingsCard({ readOnly }: { readOnly: boolean }) {
                 </p>
               </div>
               <VirusScanToggle
-                enabled={settings.data?.virusScanEnabled ?? false}
+                enabled={settings.data?.virusScanEnabled}
                 readOnly={readOnly}
+                saving={update.isPending}
                 onToggle={(v) => update.mutate({ virusScanEnabled: v })}
               />
 
@@ -1717,6 +1754,13 @@ function EmailIntakeSettingsCard({ readOnly }: { readOnly: boolean }) {
             !settings.isError && <Skeleton className="h-40 w-full" />
           ) : (
             <>
+              {settings.data?.notInPlan && (
+                <Alert variant="warning">
+                  <ShieldAlert />
+                  <AlertTitle>Email intake is not running</AlertTitle>
+                  <AlertDescription>{INTAKE_NOT_IN_PLAN}</AlertDescription>
+                </Alert>
+              )}
               {settings.data?.lastPollError && (
                 <Alert variant="destructive">
                   <ShieldAlert />
@@ -2010,66 +2054,6 @@ function EmailIntakeSettingsCard({ readOnly }: { readOnly: boolean }) {
           </div>
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-/**
- * The malware-scanning switch, with its own connectivity check beside it.
- *
- * THE TEST BUTTON IS NOT A CONVENIENCE. This setting fails CLOSED: with it on and no clamd
- * reachable, every upload in the workspace is refused. Finding that out from a colleague's failed
- * attachment is the wrong order, so the check sits next to the switch that causes it — and the
- * copy says what happens when the scanner is down, before somebody flips it and discovers.
- */
-function VirusScanToggle({
-  enabled,
-  readOnly,
-  onToggle
-}: {
-  enabled: boolean;
-  readOnly: boolean;
-  onToggle: (value: boolean) => void;
-}) {
-  const [result, setResult] = useState<{ ok: boolean; message: string; version?: string } | null>(null);
-  const test = useMutation({
-    mutationFn: () => settingsApi.testVirusScanner(),
-    onSuccess: setResult,
-    onError: () => setResult({ ok: false, message: "The check itself couldn't run. Try again." })
-  });
-
-  return (
-    <div className="grid gap-3 rounded-lg border border-border bg-muted/30 p-4">
-      <div className="flex items-start gap-4">
-        <div className="flex-1">
-          <Label>Scan uploads for malware</Label>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            Off by default, because it needs a ClamAV daemon this deployment can reach. With it on, a file that
-            cannot be scanned is <strong>refused rather than stored</strong> — so check the connection below before
-            switching it on, or uploads will start failing.
-          </p>
-        </div>
-        <Switch checked={enabled} disabled={readOnly} onCheckedChange={onToggle} />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="sm" disabled={readOnly || test.isPending} onClick={() => test.mutate()}>
-          <ShieldCheck className="h-3.5 w-3.5" />
-          {test.isPending ? "Checking…" : "Test scanner connection"}
-        </Button>
-        {result && (
-          <span className={`text-xs ${result.ok ? "text-success" : "text-destructive"}`}>
-            {result.message}
-            {result.version ? ` (${result.version})` : ""}
-          </span>
-        )}
-      </div>
-
-      {/* Said plainly, because "we scan uploads" is routinely over-read. */}
-      <p className="text-xs leading-5 text-muted-foreground">
-        A signature scanner catches known malware. It does not make an HTML file safe — that is handled separately by
-        the extension allow-list and by serving every download as an attachment rather than as a page.
-      </p>
     </div>
   );
 }

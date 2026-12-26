@@ -90,6 +90,15 @@ export interface PayrollLockStateDto {
   history: Array<{ version: number; lockedAt: string; lockedBy: string; contentHash: string; rows: number; forced: boolean }>;
 }
 
+export interface PayrollLeftOutDto {
+  userId: string;
+  name: string;
+  /** In the month's last locked version, not in it now. */
+  wasLocked: boolean;
+  /** Not an employee (External), with attendance, leave or hours in the month. */
+  external: boolean;
+}
+
 export interface PayrollReportDto {
   month: string;
   leaveYearClosed: boolean;
@@ -99,6 +108,8 @@ export interface PayrollReportDto {
   pending: PendingCounts & { total: number; items: PendingItem[] };
   totals: PayrollTotalsDto;
   rows: PayrollRowDto[];
+  /** People somebody may miss in an open month. Empty for a locked one. */
+  leftOut?: PayrollLeftOutDto[];
   lock: PayrollLockStateDto;
   /** Set when the figures come from a locked snapshot. */
   lockedSnapshot: { version: number; lockedByName: string; lockedAt: string; contentHash: string } | null;
@@ -127,6 +138,21 @@ export function monthLabel(month: string): string {
   if (!isMonthKey(month)) return month;
   const [y, m] = month.split("-").map(Number);
   return `${MONTHS[m - 1]} ${y}`;
+}
+
+const LEFT_OUT_NAMED = 10;
+const namesOf = (people: readonly PayrollLeftOutDto[]) => {
+  const more = people.length - LEFT_OUT_NAMED;
+  return people.slice(0, LEFT_OUT_NAMED).map((p) => p.name).join(", ") + (more > 0 ? ` and ${more} more` : "");
+};
+/** Who is not in an open month, in words: from its last locked version first, then External people with something in it. */
+export function leftOutLines(leftOut: readonly PayrollLeftOutDto[] | undefined): string[] {
+  const before = (leftOut ?? []).filter((p) => p.wasLocked);
+  const external = (leftOut ?? []).filter((p) => p.external && !p.wasLocked);
+  const lines: string[] = [];
+  if (before.length > 0) lines.push(`In the last locked version of this month, and not in it now: ${namesOf(before)}.`);
+  if (external.length > 0) lines.push(`Not employees, so left out although they have attendance, leave or hours in this month: ${namesOf(external)}.`);
+  return lines;
 }
 
 /** What is wrong with an unlock reason, or null when it may be sent. */

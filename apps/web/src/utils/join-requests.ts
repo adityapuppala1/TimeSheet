@@ -3,7 +3,8 @@
  * request lapses, which roles may be granted, and how a refusal is told. Pure, so
  * tests/unit/join-requests.test.ts pins each one.
  */
-import { isHrRole, roles, UNLIMITED_SEATS, type RoleName } from "@timesheet/shared";
+import { roles, UNLIMITED_SEATS, type RoleName } from "@timesheet/shared";
+import { needsHrAuthority } from "./user-admin";
 
 /** The line under the role picker: what one approval uses. `full` disables Approve. */
 export function seatLine(limit: number, active: number): { text: string; full: boolean } {
@@ -37,7 +38,7 @@ export function expiresInLabel(expiresAt: string, now = new Date()): string {
  *  super admin's call — the server refuses it from anyone else; this only keeps the picker honest. */
 export function grantableRoles(viewerRole: string | undefined, opts: { hrmsCore?: boolean } = {}): RoleName[] {
   if (viewerRole !== "SUPER_ADMIN") return ["EMPLOYEE"];
-  return ["EMPLOYEE", ...roles.filter((role) => role !== "EMPLOYEE" && (opts.hrmsCore || !isHrRole(role))).reverse()];
+  return ["EMPLOYEE", ...roles.filter((role) => role !== "EMPLOYEE" && (opts.hrmsCore || !needsHrAuthority(role))).reverse()];
 }
 
 /** A 402 is the seat limit, which the admin fixes in Billing — said as that, with the way there. */

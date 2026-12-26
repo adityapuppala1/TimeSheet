@@ -95,7 +95,7 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <PersonAvatar name={p.name} className="h-12 w-12 ring-2 ring-primary/25" />
             <Badge variant={STATUS_BADGE[p.status]}>{preJoinerStatusLabel(p.status)}</Badge>
-            <Badge variant={TONE_BADGE[join.tone]}>{join.text}</Badge>
+            {p.status !== "JOINED" && <Badge variant={TONE_BADGE[join.tone]}>{join.text}</Badge>}
           </div>
         </CardHeader>
         <CardContent className="grid min-w-0 gap-3">

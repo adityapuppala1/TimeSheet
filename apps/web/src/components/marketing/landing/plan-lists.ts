@@ -15,6 +15,7 @@
  * A row that carries a value prints "Label: value" ("Active users: Up to 10"); a plain tick prints the
  * label. The wording is the dialog's own, so the card and the comparison cannot disagree.
  */
+import { NO_GAPS, withGaps, type PlanGaps, type PlanRowGroup } from "../plan-gaps";
 import { PLAN_COMPARISON_GROUPS, type Cell, type Row } from "../PricingDialog";
 
 export type PlanKey = "starter" | "team" | "enterprise";
@@ -55,9 +56,8 @@ export const SHORT_LABELS: Record<PlanKey, string[]> = {
   ]
 };
 
-const ALL_ROWS: Row[] = PLAN_COMPARISON_GROUPS.flatMap(({ rows }) => rows);
-
-/** Enterprise's short list opens with this, the phrase its expanded list already uses ("Everything in Team, plus"). */
+/** Enterprise's short list opens with this, the phrase its expanded list already uses ("Everything in Team, plus"). Both only
+ *  while it is true: see `enterpriseHasTeam`. */
 export const ENTERPRISE_LEAD = "Everything in Team";
 
 /** Rows whose label only makes sense inside their group ("Your provider, your key" is an AI row). The short
@@ -67,8 +67,12 @@ const NEEDS_GROUP = new Set(["Your provider, your key"]);
 /** The part of a group name before " — " ("AI — always bring your own key" -> "AI"). */
 const groupLead = (group: string): string => group.split(" — ")[0];
 
-function groupOf(row: Row): string | undefined {
-  return PLAN_COMPARISON_GROUPS.find(({ rows }) => rows.includes(row))?.group;
+const missesTeam = (row: Row) => isOn(row.team) && !isOn(row.enterprise);
+/** False once Enterprise leaves out something Team has. Then its card lists everything it does have. */
+export const enterpriseHasTeam = (gaps: PlanGaps = NO_GAPS): boolean => !withGaps(PLAN_COMPARISON_GROUPS, gaps).some(({ rows }) => rows.some(missesTeam));
+
+function groupOf(groups: readonly PlanRowGroup[], row: Row): string | undefined {
+  return groups.find(({ rows }) => rows.includes(row))?.group;
 }
 
 /** "Label" for a tick, "Label: value" for a cell that carries one. */
@@ -77,23 +81,27 @@ export function lineFor(row: Row, plan: PlanKey): string {
   return typeof cell === "string" ? `${row.label}: ${cell}` : row.label;
 }
 
-/** The short list for a plan, in the order of `SHORT_LABELS`. Rows the plan does not include are dropped. */
-export function shortLines(plan: PlanKey): string[] {
+/** The short list for a plan, in the order of `SHORT_LABELS`. Rows the plan does not include are dropped. `gaps`: what the plans
+ *  of this deployment leave out at the moment. */
+export function shortLines(plan: PlanKey, gaps: PlanGaps = NO_GAPS): string[] {
+  const groups = withGaps(PLAN_COMPARISON_GROUPS, gaps);
+  const all = groups.flatMap(({ rows }) => rows);
   const lines = SHORT_LABELS[plan].flatMap((label) => {
-    const row = ALL_ROWS.find((candidate) => candidate.label === label);
+    const row = all.find((candidate) => candidate.label === label);
     if (!row || !isOn(row[plan])) return [];
-    const group = NEEDS_GROUP.has(label) ? groupOf(row) : undefined;
+    const group = NEEDS_GROUP.has(label) ? groupOf(groups, row) : undefined;
     return [group ? `${groupLead(group)}: ${lineFor(row, plan)}` : lineFor(row, plan)];
   });
-  return plan === "enterprise" ? [ENTERPRISE_LEAD, ...lines] : lines;
+  return plan === "enterprise" && enterpriseHasTeam(gaps) ? [ENTERPRISE_LEAD, ...lines] : lines;
 }
 
 /** The full list for a plan, grouped as the comparison dialog groups it. Empty groups are dropped. */
-export function fullGroups(plan: PlanKey): PlanGroup[] {
-  return PLAN_COMPARISON_GROUPS.map(({ group, rows }) => ({
+export function fullGroups(plan: PlanKey, gaps: PlanGaps = NO_GAPS): PlanGroup[] {
+  const onlyExtras = plan === "enterprise" && enterpriseHasTeam(gaps);
+  return withGaps(PLAN_COMPARISON_GROUPS, gaps).map(({ group, rows }) => ({
     group,
     lines: rows
-      .filter((row) => isOn(row[plan]) && (plan !== "enterprise" || row.enterprise !== row.team))
+      .filter((row) => isOn(row[plan]) && (!onlyExtras || row.enterprise !== row.team))
       .map((row) => lineFor(row, plan))
   })).filter((entry) => entry.lines.length > 0);
 }

@@ -31,6 +31,7 @@ import { Button } from "./ui/button";
 import { plainTextLength, safeHtml } from "../lib/safe-html";
 import { cn } from "../lib/utils";
 import { aiApi, type AIRefineAvailability, type AIRefineField, type AIRefineResult } from "../services/api";
+import { useModuleAllowed } from "../lib/module-access";
 
 const AVAILABILITY_KEY = ["ai", "refine", "availability"] as const;
 
@@ -183,6 +184,8 @@ export function AiRefineTrigger({ state, className }: { state: AiRefineState; cl
   const reduced = useReducedMotion();
   const blocked = state.blockedReason !== null;
   const busy = state.phase === "loading";
+  const allowed = useModuleAllowed("ai.helpers");
+  if (!allowed) return null;
 
   return (
     <>

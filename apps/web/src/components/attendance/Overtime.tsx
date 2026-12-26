@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox } from "lucide-react";
 import { useState } from "react";
 import { addDayKeys } from "../../lib/attendance-calendar";
+import { decidesAsLine } from "../../lib/decides-as";
 import { shortDay } from "../../lib/attendance-status";
 import { runInBackground } from "../../lib/run-in-background";
 import { overtimeApi, type OvertimeClaimRow, type OvertimeWeekRow } from "../../services/attendance-api";
@@ -22,6 +23,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
+import { useModuleAllowed } from "../../lib/module-access";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 export const OVERTIME_KEY = ["attendance", "overtime"] as const;
@@ -30,8 +32,17 @@ const STATUS_TEXT: Record<OvertimeClaimRow["status"], string> = { PENDING: "Wait
 /** The overtime switch as the signed-in person sees it: null while off. */
 export function useOvertime(): { requireApproval: boolean } | null {
   const today = useMyToday();
+  const allowed = useModuleAllowed("attendance.overtime");
   const o = today.data?.overtime;
-  return o?.enabled ? { requireApproval: o.requireApproval } : null;
+  return allowed && o?.enabled ? { requireApproval: o.requireApproval } : null;
+}
+
+/** Whether to ask for claims to decide. Without punch-in there is no switch to read, so the list is asked and says "off" itself. */
+export function useOvertimeToDecide(): boolean {
+  const on = useOvertime();
+  const punch = useModuleAllowed("attendance.punch");
+  const allowed = useModuleAllowed("attendance.overtime");
+  return allowed && (!punch || Boolean(on?.requireApproval));
 }
 
 /** "2.5h" (pure). */
@@ -115,25 +126,25 @@ export function MyOvertimeCard() {
 
 /** For the nav badge: claims waiting on me (0 while off or approval is off). */
 export function useOvertimeInboxCount(enabled: boolean, canApprove: boolean): number {
-  const on = useOvertime();
+  const on = useOvertimeToDecide();
   const q = useQuery({
     queryKey: [...OVERTIME_KEY, "inbox"],
     queryFn: overtimeApi.inbox,
-    enabled: enabled && canApprove && Boolean(on?.requireApproval),
+    enabled: enabled && canApprove && on,
     staleTime: 60_000,
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
     retry: false
   });
-  return enabled && on?.requireApproval ? (q.data?.total ?? 0) : 0;
+  return enabled && on ? (q.data?.total ?? 0) : 0;
 }
 
 export function OvertimeInbox() {
-  const on = useOvertime();
+  const on = useOvertimeToDecide();
   const invalidate = useInvalidate();
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const inbox = useQuery({ queryKey: [...OVERTIME_KEY, "inbox"], queryFn: overtimeApi.inbox, enabled: Boolean(on?.requireApproval) });
+  const inbox = useQuery({ queryKey: [...OVERTIME_KEY, "inbox"], queryFn: overtimeApi.inbox, enabled: on });
   const decide = useMutation({
     mutationFn: ({ id, decision, text }: { id: string; decision: "APPROVE" | "REJECT"; text?: string }) => overtimeApi.decide(id, decision, text),
     onSuccess: (_r, v) => {
@@ -147,7 +158,7 @@ export function OvertimeInbox() {
       invalidate();
     }
   });
-  if (!on?.requireApproval) return null;
+  if (!on || inbox.data?.off) return null;
   const items = inbox.data?.items ?? [];
   return (
     <SectionCard title="Overtime claims" description="Hours above the expected week. Approved hours go to the payroll export." headingId="att-overtime-inbox">
@@ -161,7 +172,7 @@ export function OvertimeInbox() {
               <div className="min-w-0">
                 <p className="truncate font-medium">{r.user?.name ?? "Someone"}</p>
                 <p className="text-xs text-muted-foreground">{overtimeWeekLine({ ...r, overtimeHours: r.hours })}</p>
-                {r.onBehalfOf && <p className="text-xs text-muted-foreground">You are deciding on behalf of their approver.</p>}
+                {decidesAsLine(r) && <p className="text-xs text-muted-foreground">{decidesAsLine(r)}</p>}
               </div>
               {rejecting === r.id ? (
                 <div className="grid gap-2">

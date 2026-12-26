@@ -26,8 +26,10 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, DOCUMENT_SEARCH_EMBEDDING_MODELS, isDocumentSearchEmbeddingModel, type GlobalAISettings } from "@timesheet/shared";
 import { Activity, Bot, CircleDollarSign, Cpu, Database, Download, FileText, FlaskConical, Gauge, KeyRound, Loader2, Save, ShieldAlert, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { AiFeatureUsagePanel } from "../../components/AiFeatureUsagePanel";
+import { summarise } from "../../components/ai-settings/capability-filters";
 import { SectionBoard, SettingsSection, ToggleRow, useOpenSections, type BoardEntry } from "../../components/settings/settings-sections";
 import { aiCapabilitiesVerdict, aiDatasetsVerdict, aiEvalsVerdict, aiFeaturesVerdict, aiPromptsVerdict, aiSpendVerdict, liveOrOff, type TileVerdict } from "../../lib/settings-state";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
@@ -41,7 +43,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Skeleton } from "../../components/ui/skeleton";
 import { Switch } from "../../components/ui/switch";
 import { toast } from "../../components/ui/toaster";
-import { aiDatasetApi, aiPromptApi, settingsApi, type AIProviderConfigRow, type AIUsageRow } from "../../services/api";
+import { aiDatasetApi, aiPromptApi, settingsApi, type AIProviderConfigRow, type AIUsageRow, type AutonomyEntry } from "../../services/api";
 import { AIAutonomyCard } from "./AIAutonomyCard";
 import { AIDatasetsCard } from "./AIDatasetsCard";
 import { AIEvalsCard } from "./AIEvalsCard";
@@ -182,13 +184,12 @@ function aiBoard(input: {
   runtime: { state: string; modelId: string | null } | undefined;
   spend: number | undefined;
   budget: number | null | undefined;
-  capabilities: Array<{ featureEnabled: boolean }> | undefined;
+  capabilities: AutonomyEntry[] | undefined;
   autonomyEnabled: boolean;
   prompts: Array<{ customized: boolean }> | undefined;
   datasetCount: number | undefined;
 }): BoardEntry[] {
-  const caps = input.capabilities ?? [];
-  const capsOn = caps.filter((c) => c.featureEnabled).length;
+  const caps = summarise(input.capabilities ?? []);
   const customised = (input.prompts ?? []).filter((p) => p.customized).length;
   const tile = (id: string, name: string, blurb: string, Icon: BoardEntry["Icon"], v: TileVerdict): BoardEntry => ({ id, name, blurb, Icon, value: v.value, state: v.state, stateLabel: v.label });
   return [
@@ -196,7 +197,7 @@ function aiBoard(input: {
     tile("providers", "Providers", "Ranked; the top enabled one takes every call, the rest are fallbacks.", KeyRound, providerFigure(input.providers)),
     tile("native", "Run a model on this server", "A model on this machine's CPU: no per-call cost, nothing leaves the box.", Cpu, runtimeFigure(input.runtime)),
     tile("usage", "Usage & spend", "Estimated cost, tokens and calls by provider, model and feature.", CircleDollarSign, aiSpendVerdict(input.spend, input.budget, input.aiOn)),
-    tile("capabilities", "Capabilities & autonomy", "Each capability: whether it runs, and how much it may do without you.", Bot, aiCapabilitiesVerdict(input.aiOn, capsOn, caps.length, input.autonomyEnabled)),
+    tile("capabilities", "Capabilities & autonomy", "Each capability: whether it runs, and how much it may do without you.", Bot, aiCapabilitiesVerdict(input.aiOn, caps.on, caps.switchable, input.autonomyEnabled)),
     tile("runs", "Agent runs", "What ran unattended, as whom, and every step it took.", Activity, liveOrOff(input.aiOn, "Recording", "AI is off")),
     tile("quality", "Quality", "Unusable responses, what people did with suggestions, ratings. Last 30 days.", Gauge, liveOrOff(input.aiOn && input.captureOn, "Measuring", "Capture is off")),
     tile("prompts", "Prompts", "What each capability is told, editable without a release.", FileText, aiPromptsVerdict(customised, input.prompts?.length)),
@@ -310,6 +311,13 @@ export function AISettingsTab({ readOnly }: { readOnly: boolean }) {
   const datasets = useQuery({ queryKey: ["ai", "datasets"], queryFn: aiDatasetApi.list });
 
   const sections = useOpenSections(OPEN_KEY, ["features"]);
+  // `?section=` opens that section, so a link from another tab lands on it.
+  const [searchParams] = useSearchParams();
+  const linked = searchParams.get("section");
+  const { reveal } = sections;
+  useEffect(() => {
+    if (linked) reveal(linked, PREFIX);
+  }, [linked, reveal]);
   const aiOn = Boolean(settings.data?.aiEnabled);
   const captureOn = Boolean(settings.data?.aiCaptureEnabled);
 
@@ -363,7 +371,7 @@ export function AISettingsTab({ readOnly }: { readOnly: boolean }) {
             <AlertTitle>AI settings could not be loaded</AlertTitle>
             <AlertDescription className="flex flex-wrap items-center gap-2">
               <span>The master switch and data-retention settings are unavailable until the saved policy loads.</span>
-              <Button size="sm" variant="outline" onClick={() => settings.refetch()}>Retry</Button>
+              <Button size="sm" variant="outline" onClick={() => settings.refetch()}>Try again</Button>
             </AlertDescription>
           </Alert>
         )}
@@ -651,12 +659,7 @@ export function AISettingsTab({ readOnly }: { readOnly: boolean }) {
       {/* Above quality/prompts/datasets because it answers the question people arrive at this tab
           asking once AI is on: not "how well is it doing" but "what is it allowed to do without me". */}
       <SettingsSection {...section("capabilities")}>
-        <AIAutonomyCard
-          readOnly={readOnly}
-          aiEnabled={aiOn}
-          settings={settings.data}
-          onToggleFeature={(key, value) => update.mutate({ [key]: value } as never)}
-        />
+        <AIAutonomyCard readOnly={readOnly} aiEnabled={aiOn} />
       </SettingsSection>
 
       {/* Directly under the ladder: you set how much authority a capability holds up there, and watch

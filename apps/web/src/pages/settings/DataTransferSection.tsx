@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { CSV_ACCEPT, FileDropzone, JSON_ACCEPT } from "../../components/ui/file-dropzone";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
@@ -271,17 +272,16 @@ function TemplateCell({ info }: Readonly<{ info: DatasetInfo }>) {
 
 function UploadFlow({ info }: Readonly<{ info: DatasetInfo }>) {
   const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
-  const [fileName, setFileName] = useState("");
+  const [chosen, setChosen] = useState<File | null>(null);
+  const fileName = chosen?.name ?? "";
   const [content, setContent] = useState("");
   const [result, setResult] = useState<TransferResult | null>(null);
 
   const reset = () => {
-    setFileName("");
+    setChosen(null);
     setContent("");
     setResult(null);
-    if (fileRef.current) fileRef.current.value = "";
   };
   const preview = useMutation({
     mutationFn: (text: string) => dataTransferApi.preview(info.id, text),
@@ -310,7 +310,7 @@ function UploadFlow({ info }: Readonly<{ info: DatasetInfo }>) {
       return reset();
     }
     const text = await file.text();
-    setFileName(file.name);
+    setChosen(file);
     setContent(text);
     preview.mutate(text);
   };
@@ -330,16 +330,16 @@ function UploadFlow({ info }: Readonly<{ info: DatasetInfo }>) {
     <div className="grid min-w-0 gap-3">
       <div className="grid gap-1.5 sm:max-w-sm">
         <Label htmlFor={`tr-file-${info.id}`}>Upload a {info.json ? "JSON" : "CSV"} file</Label>
-        <Input
-          ref={fileRef}
+        <FileDropzone
           id={`tr-file-${info.id}`}
-          type="file"
-          accept={info.json ? ".json,application/json" : ".csv,text/csv"}
+          files={chosen ? [chosen] : []}
+          maxFiles={1}
+          accept={info.json ? JSON_ACCEPT : CSV_ACCEPT}
           disabled={preview.isPending || apply.isPending}
-          className="h-[44px] sm:h-9"
-          onChange={(e) => {
+          hint={`One ${info.json ? "JSON" : "CSV"} file, up to 1 MB`}
+          onChange={([file]) => {
             // The read and the dry run both report their own errors; nothing is written yet.
-            choose(e.target.files?.[0]).catch(() => toast.error("Could not read that file"));
+            choose(file).catch(() => toast.error("Could not read that file"));
           }}
         />
         <p className="text-xs text-muted-foreground">The file is checked first. Nothing changes until you apply it.</p>

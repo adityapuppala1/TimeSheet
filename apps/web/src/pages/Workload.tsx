@@ -53,6 +53,7 @@ import {
   type WorkloadRowData
 } from "../services/api";
 import { DateRangePicker } from "../components/ui/date-range-picker";
+import { workloadLeftOut } from "../utils/inactive-people";
 import { runInBackground } from "../lib/run-in-background";
 import { localWindowFromToday } from "../lib/local-day";
 import { allocationText, cellFigure, overCapacityMark, ramp, type WorkloadMeasure } from "../lib/workload-cell";
@@ -300,6 +301,7 @@ export function WorkloadPage() {
           />
         </div>
       )}
+      {workloadLeftOut(data?.summary.notEmployees) && <p className="text-xs text-muted-foreground">{workloadLeftOut(data?.summary.notEmployees)}</p>}
 
       {(conflicts.data ?? []).length > 0 && (
         <Card className="border-warning/40">

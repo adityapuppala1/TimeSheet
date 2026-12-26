@@ -23,6 +23,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { toast } from "../ui/toaster";
+import { useModuleAllowed } from "../../lib/module-access";
 
 export interface CelebrationItem {
   userId: string;
@@ -126,7 +127,8 @@ export function celebrationText(item: CelebrationItem): string {
 }
 
 export function CelebrationsStrip() {
-  const week = useQuery({ queryKey: CELEBRATIONS_WEEK_KEY, queryFn: celebrationsApi.week, staleTime: 10 * 60_000, retry: false });
+  const allowed = useModuleAllowed("celebrations");
+  const week = useQuery({ queryKey: CELEBRATIONS_WEEK_KEY, queryFn: celebrationsApi.week, enabled: allowed, staleTime: 10 * 60_000, retry: false });
   if (!week.data?.enabled || week.data.items.length === 0) return null;
   return (
     <section aria-label="Birthdays and work anniversaries this week" className="min-w-0 rounded-lg border bg-card p-3">

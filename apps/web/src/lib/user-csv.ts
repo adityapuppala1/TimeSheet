@@ -4,12 +4,13 @@
  * preview. The server repeats every check and is the authority — apps/api/src/services/user-csv.service.ts
  * holds the same header list; change both together.
  */
-import { roles } from "@timesheet/shared";
+import { accountTypeLabels, roles } from "@timesheet/shared";
 export type UserCsvKey =
   | "name"
   | "email"
   | "role"
   | "status"
+  | "accountType"
   | "designation"
   | "department"
   | "managerEmail"
@@ -32,6 +33,7 @@ export const USER_CSV_COLUMNS: Array<{ key: UserCsvKey; label: string; required?
   { key: "email", label: "Email", required: true, aliases: ["email address", "e-mail"] },
   { key: "role", label: "Role", required: true },
   { key: "status", label: "Status" },
+  { key: "accountType", label: "Account type", superAdminOnly: true },
   { key: "designation", label: "Job title", aliases: ["designation", "title"] },
   { key: "department", label: "Department", aliases: ["dept", "team"] },
   { key: "managerEmail", label: "Manager email", aliases: ["reports to email"] },
@@ -58,7 +60,7 @@ export function userCsvHeaderKey(header: string): string {
   return KEY_BY_HEADER.get(normalize(header)) ?? header.trim();
 }
 
-/** The columns this viewer sees in the preview and the sample: no birthday unless super admin. */
+/** The columns this viewer sees in the preview and the sample: no birthday and no account type unless super admin. */
 export function userCsvColumns(isSuperAdmin: boolean) {
   return USER_CSV_COLUMNS.filter((c) => isSuperAdmin || !c.superAdminOnly);
 }
@@ -83,10 +85,22 @@ export function userCsvDateProblem(row: Partial<Record<string, string>>): string
   return null;
 }
 
+/**
+ * The preview's check of the account type for a NEW account (the server checks again). When the file also updates people, the
+ * column is only read for the new ones, which a preview cannot tell apart, so it stays quiet.
+ */
+export function userCsvAccountTypeProblem(row: Partial<Record<string, string>>, ctx: { isSuperAdmin: boolean; updating: boolean }): string | null {
+  const type = row.accountType?.trim().toUpperCase();
+  if (!type || type === "EMPLOYEE" || ctx.updating) return null;
+  if (type === "SYSTEM") return "System accounts are made by the app and can't be imported";
+  if (type !== "EXTERNAL") return `Unknown account type "${row.accountType}". Use ${accountTypeLabels.EMPLOYEE} or ${accountTypeLabels.EXTERNAL}`;
+  return ctx.isSuperAdmin ? null : "Only a super admin can add an external account";
+}
+
 export function userCsvSample(isSuperAdmin: boolean): string {
   const columns = userCsvColumns(isSuperAdmin).map((c) => c.key);
   const people: Array<Partial<Record<UserCsvKey, string>>> = [
-    { name: "Priya Sharma", email: "priya.sharma@example.com", role: "MANAGER", status: "ACTIVE", designation: "Engineering Manager", department: "Engineering", employeeCode: "EMP-1001", phoneNumber: "+919876543210", employmentType: "FULL_TIME", joinDate: "2021-04-01", dateOfBirth: "1990-12-24", githubUsername: "priyasharma", faceVerification: "Workspace default" },
+    { name: "Priya Sharma", email: "priya.sharma@example.com", role: "MANAGER", status: "ACTIVE", designation: "Engineering Manager", department: "Engineering", employeeCode: "EMP-1001", phoneNumber: "+919876543210", accountType: "Employee", employmentType: "FULL_TIME", joinDate: "2021-04-01", dateOfBirth: "1990-12-24", githubUsername: "priyasharma", faceVerification: "Workspace default" },
     { name: "Rahul Verma", email: "rahul.verma@example.com", role: "EMPLOYEE", status: "ACTIVE", designation: "Backend Engineer", managerEmail: "priya.sharma@example.com", employeeCode: "EMP-1002", employmentType: "FULL_TIME", joinDate: "2023-01-16", githubUsername: "rahulverma" },
     { name: "Ananya Iyer", email: "ananya.iyer@example.com", role: "EMPLOYEE", designation: "Frontend Engineer", managerEmail: "priya.sharma@example.com", employeeCode: "EMP-1003", employmentType: "INTERN", joinDate: "2026-06-02", faceVerification: "Required" }
   ];
@@ -96,7 +110,7 @@ export function userCsvSample(isSuperAdmin: boolean): string {
     "# 1. Keep the header row. Headers are matched loosely (case and spaces ignored), and the file you",
     "#    download from the people table (Export) uploads as it is; columns this import does not know",
     "#    (Online, Last login…) are ignored.",
-    `# 2. Required: name, email, role. role is one of ${roles.join(", ")} (HR and HR_ADMIN: super admins only, and only when the plan includes HRMS core).`,
+    `# 2. Required: name, email, role. role is one of ${roles.join(", ")} (HR, HR_ADMIN and RECRUITER: super admins only, and only when the plan includes HRMS core).`,
     "# 3. Optional: status (ACTIVE, INACTIVE, PENDING_VERIFICATION; blank = ACTIVE), designation (job title),",
     "#    department (80 characters at most),",
     "#    managerEmail (may name someone else in this same file), employeeCode (unique), phoneNumber",
@@ -106,10 +120,14 @@ export function userCsvSample(isSuperAdmin: boolean): string {
     "#    it decides who can take maternity and paternity leave), githubUsername, faceVerification",
     "#    (Required or Workspace default), password (blank = a random one; they choose their own at first sign-in).",
     ...(isSuperAdmin
-      ? ["# 4. dateOfBirth (YYYY-MM-DD): super admins only. Colleagues only ever see the day and month."]
+      ? [
+          "# 4. Super admins only: dateOfBirth (YYYY-MM-DD; colleagues only ever see the day and month) and accountType",
+          "#    (Employee or External; blank = Employee). Only employees count in attendance, leave, payroll, HR and reports.",
+          "#    System accounts are made by the app and can't be imported."
+        ]
       : ["# 4. Birthdays can only be imported by a super admin; a date of birth column is ignored for you."]),
     "# 5. People who already exist: tick “Update people who already exist” to fill in their details from",
-    "#    the file. Empty cells leave a field as it is; name, role, status and password are never changed",
+    "#    the file. Empty cells leave a field as it is; name, role, status, account type and password are never changed",
     "#    by an import (use Edit). Without the tick, an existing email is reported as an error.",
     "# 6. Lines starting with # are ignored.",
     columns.join(","),

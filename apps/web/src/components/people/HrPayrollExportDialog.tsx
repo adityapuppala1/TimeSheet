@@ -5,6 +5,8 @@ import { HR_PAYROLL_DEFAULT_PROFILE, HR_PAYROLL_PROFILE_LABELS, hrPayrollProfile
 import { HR_PAYROLL_BANK_OPEN_HINT, HR_PAYROLL_BANK_WARNING, HR_PAYROLL_PROFILE_HELP, canCorrect, monthTitle, payrollServerMessage } from "../../lib/hr-payroll";
 import { HR_SETTINGS_KEY, hrApi, hrPayrollApi } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
+import { usePayModule } from "../../lib/use-hr-pay";
+import { IncludePay } from "../pay/IncludePay";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -30,6 +32,8 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
   const [picked, setPicked] = useState<HrPayrollProfile | null>(null);
   const [bank, setBank] = useState(false);
   const [corrections, setCorrections] = useState(false);
+  const [pay, setPay] = useState(false);
+  const payInPlan = usePayModule().entitled;
   const fallback = settings.data?.payrollExportProfile;
   const profile = picked ?? (fallback && isHrPayrollProfile(fallback) ? fallback : HR_PAYROLL_DEFAULT_PROFILE);
   const version = view.version;
@@ -37,7 +41,8 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
     mutationFn: async (kind: "export" | "fnf" | "register") => {
       if (kind === "fnf") return hrPayrollApi.downloadFnf(view.month);
       if (kind === "register") return hrPayrollApi.downloadRegister(view.month);
-      return hrPayrollApi.downloadExport(view.month, { profile, bank: bank && view.can.exportBank, corrections: corrections && canCorrect(version), version });
+      const changesOnly = corrections && canCorrect(version);
+      return hrPayrollApi.downloadExport(view.month, { profile, bank: bank && view.can.exportBank, corrections: changesOnly, version, ...(pay && payInPlan && !changesOnly ? { pay: true } : {}) });
     },
     onSuccess: () => toast.success("Download started", { description: monthTitle(view.month) }),
     onError: (err) => toast.error("Could not download the file", { description: payrollServerMessage(err) })
@@ -87,6 +92,7 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
             <Label htmlFor={`${id}-corr`} className="min-w-0 break-words font-normal">{`Corrections only (changes since version ${(version ?? 2) - 1})`}</Label>
           </div>
         )}
+        {payInPlan && <IncludePay month={view.month} checked={pay} corrections={corrections && canCorrect(version)} onChange={setPay} />}
         <div className="grid min-w-0 gap-2 border-t border-border pt-3">
           <p className="text-xs text-muted-foreground">Other files</p>
           <div className="flex flex-wrap gap-2">

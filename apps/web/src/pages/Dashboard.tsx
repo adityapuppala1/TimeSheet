@@ -17,6 +17,8 @@
  * segment gaps so state is never encoded by color alone.
  * WHO renders this: `App.tsx`'s `/app` (index) route.
  */
+import { AnnouncementsCard } from "../components/announcements/AnnouncementsCard";
+import { SurveysCard } from "../components/surveys/SurveysCard";
 import { CelebrationsStrip } from "../components/attendance/Celebrations";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../components/PageHeader";
@@ -81,6 +83,9 @@ import { changeApi, dashboardApi, reportApi, ticketApi, timesheetApi, type Admin
 import { DateRangePicker, type DateRangeValue } from "../components/ui/date-range-picker";
 import type { CalendarDayAnnotations } from "../components/ui/calendar-primitives";
 import { useAuthStore } from "../store/auth";
+import { homeModules } from "../lib/home-modules";
+import { useChangesOn } from "../lib/use-changes-on";
+import { Show } from "../components/access/Show";
 import { useCardLayout } from "../lib/use-media-query";
 import { useWorkingDays } from "../lib/use-planning";
 import { clampGridRange, dayOffWeight, dayStatusLookup, laneLabel, type DayStatusLookup } from "../lib/day-grid";
@@ -197,10 +202,18 @@ function pickOverview<D, Q extends { isError: boolean; data?: unknown }>(
   return { shown: pick.derived, shownSource: pick.source, shownFailed: pick.source.isError && !pick.source.data };
 }
 
+/** Every tile, or all but the security one when that module is switched off. */
+function tilesFor<T extends { label: string }>(security: boolean, tiles: T[]): T[] {
+  return security ? tiles : tiles.filter((tile) => !tile.label.startsWith("Security"));
+}
+
 export function Dashboard() {
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.permissions.includes("reports:view");
   const { teamView, cardAudience, hoursWhat } = overviewScope(user?.permissions);
+  /** Which parts of this page the role may use; everything is true when nothing is switched off. */
+  const home = homeModules(user);
+  const changesOn = useChangesOn();
   // The sidebar's own planning-settings read (shared cache), not a second request.
   const workingDays = useWorkingDays();
 
@@ -232,14 +245,14 @@ export function Dashboard() {
   const admin = useQuery({
     queryKey: ["admin-summary", range.from, range.to],
     queryFn: () => reportApi.admin(rangeParams),
-    enabled: isAdmin,
+    enabled: home.summary,
     refetchInterval: 120_000,
     refetchIntervalInBackground: false
   });
   const security = useQuery({
     queryKey: ["reports", "security-insights"],
     queryFn: reportApi.securityInsights,
-    enabled: isAdmin,
+    enabled: home.securityFigures,
     refetchInterval: 60_000
   });
   // The range is in the KEY as well as the request: without it React Query serves the previous
@@ -252,27 +265,28 @@ export function Dashboard() {
   const timesheets = useQuery({
     queryKey: ["timesheets", "mine", user?.id, range.from, range.to],
     queryFn: () => timesheetApi.list({ ...rangeParams, userId: user?.id }),
-    enabled: Boolean(user?.id)
+    enabled: home.mine
   });
   /** The same person's rows for the comparison window, so "vs the same days last week" is computed
    *  from that week's own rows rather than from whatever of it the newest-100 page happened to hold. */
   const previous = useQuery({
     queryKey: ["timesheets", "mine", user?.id, comparison?.from, comparison?.to],
     queryFn: () => timesheetApi.list({ from: comparison!.from, to: comparison!.to, userId: user?.id }),
-    enabled: Boolean(user?.id && comparison)
+    enabled: Boolean(user?.id && comparison && home.hours)
   });
   // Counted server-side and UNCAPPED. The list above is capped, which silently dropped projects
   // from the rollup on any busy account — see dashboardApi.myMonth.
   const myMonth = useQuery({
     queryKey: ["dashboard", "my-month", range.from, range.to, teamView],
-    queryFn: () => dashboardApi.myMonth(myMonthParams)
+    queryFn: () => dashboardApi.myMonth(myMonthParams),
+    enabled: home.hours
   });
   /**
    * TODAY, whatever range the page is showing. The banner says "Today's timesheet is logged" or "No
    * entry for today yet" and drives the SLA warning, so it must not be asked about a week: given the
    * page's Monday-to-today range, any entry earlier in the week silenced the warning all week.
    */
-  const daily = useQuery({ queryKey: ["daily-status", "today"], queryFn: () => reportApi.dailyStatus() });
+  const daily = useQuery({ queryKey: ["daily-status", "today"], queryFn: () => reportApi.dailyStatus(), enabled: home.dailyStatus });
   /** The person's own rows failed to load — every personal figure would otherwise read as zero. */
   const personalFailed = timesheets.isError && !timesheets.data;
   /**
@@ -284,7 +298,7 @@ export function Dashboard() {
    * filter, so it restores that reach rather than adding a new cost, and React Query shares the
    * one cache entry with History and Timesheet.
    */
-  const recent = useQuery({ queryKey: ["timesheets"], queryFn: () => timesheetApi.list() });
+  const recent = useQuery({ queryKey: ["timesheets"], queryFn: () => timesheetApi.list(), enabled: home.hours });
   /**
    * The day timeline's own data, and the reason it is a separate request from the cards above.
    *
@@ -296,14 +310,16 @@ export function Dashboard() {
    */
   const timelineEntries = useQuery({
     queryKey: ["timesheets", "timeline", range.from, range.to],
-    queryFn: () => timesheetApi.list({ ...rangeParams, scope: "team" })
+    queryFn: () => timesheetApi.list({ ...rangeParams, scope: "team" }),
+    enabled: home.hours
   });
   /** Who is expected to log (same scope as the timeline) — entries alone cannot show someone who logged nothing. */
   const teamRoster = useQuery({
     queryKey: ["timesheets", "team-roster"],
     queryFn: timesheetApi.teamRoster,
     staleTime: 5 * 60_000,
-    retry: false
+    retry: false,
+    enabled: home.hours
   });
   /**
    * 7.0.0: leave, holidays and attendance per person per day for the same window and the same
@@ -315,6 +331,7 @@ export function Dashboard() {
     queryFn: () => attendanceApi.dayGrid(gridRange.from, gridRange.to),
     staleTime: 60_000,
     retry: false,
+    enabled: home.dayGrid,
     placeholderData: (prev) => prev
   });
   const dayStatus = useMemo(() => dayStatusLookup(dayGrid.data), [dayGrid.data]);
@@ -323,12 +340,12 @@ export function Dashboard() {
   const previousTeam = useQuery({
     queryKey: ["timesheets", "timeline", comparison?.from, comparison?.to],
     queryFn: () => timesheetApi.list({ from: comparison!.from, to: comparison!.to, scope: "team" }),
-    enabled: Boolean(teamView && comparison)
+    enabled: Boolean(teamView && comparison && home.hours)
   });
   const myTickets = useQuery({
     queryKey: ["tickets", "for-dashboard", user?.id],
     queryFn: () => ticketApi.list({ assigneeId: user!.id, status: "OPEN,IN_PROGRESS,IN_REVIEW,REOPENED" }),
-    enabled: Boolean(user?.id && user.permissions.includes("tickets:view"))
+    enabled: Boolean(user?.id && user.permissions.includes("tickets:view") && home.tickets)
   });
   /**
    * Only for the calendar's hover counts, which is why it asks for `mine` rather than the whole
@@ -342,7 +359,7 @@ export function Dashboard() {
   const changes = useQuery({
     queryKey: ["changes", "for-dashboard", user?.id],
     queryFn: () => changeApi.list({ mine: true }),
-    enabled: Boolean(user?.id),
+    enabled: Boolean(home.changes && changesOn),
     retry: false
   });
 
@@ -489,6 +506,7 @@ export function Dashboard() {
   // See lib/admin-tiles.ts: "now" tiles carry no delta, period tiles carry a visible comparison, and
   // a figure that did not load is a dash. The risk score is null — not 0 — until it has loaded.
   const adminStats = dashboardAdminTiles(admin.data, security.data?.riskScore ?? null, { periodIn, comparisonLabel });
+  const shownTiles = tilesFor(home.security, adminStats);
 
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const firstName = user?.name?.split(" ")[0] ?? "there";
@@ -519,21 +537,27 @@ export function Dashboard() {
             className="w-full sm:w-60"
             dayAnnotations={dayAnnotations}
           />
-          {isAdmin && (
+          {home.approveButton && (
             <Button asChild variant="outline">
               <Link to="/app/approvals"><CheckCircle2 className="h-4 w-4" />Approvals</Link>
             </Button>
           )}
-          <Button asChild>
-            <Link to="/app/timesheet"><CalendarPlus2 className="h-4 w-4" />Log new entry</Link>
-          </Button>
+          <Show when={home.log}>
+            <Button asChild>
+              <Link to="/app/timesheet"><CalendarPlus2 className="h-4 w-4" />Log new entry</Link>
+            </Button>
+          </Show>
           </>
         }
       />
 
+      <AnnouncementsCard />
+      <SurveysCard />
+
       {/* 7.0.0: renders nothing unless celebrations are on and someone in view has a day this week. */}
       <CelebrationsStrip />
 
+      <Show when={home.focus}>
       <FocusLane
         hours={personalFailed ? null : derived.loggedHours}
         pendingCount={personalFailed ? null : derived.pendingCount}
@@ -542,6 +566,7 @@ export function Dashboard() {
         periodLabel={periodLabel}
         loading={timesheets.isLoading || myTickets.isLoading}
       />
+      </Show>
 
       {/* First-run checklist — self-hides once complete (or dismissed, unless a REQUIRED face
           enrollment is pending, which blocks real submissions and so stays visible). */}
@@ -549,16 +574,16 @@ export function Dashboard() {
       <GoalsGlanceCard />
 
       {/* Personal daily status hero */}
-      <DailyStatusBanner status={daily.data} loading={daily.isLoading} />
+      <Show when={home.dailyStatus}><DailyStatusBanner status={daily.data} loading={daily.isLoading} /></Show>
 
       {/* Open tickets assigned to me — any role */}
-      <MyTicketsBanner tickets={myTickets.data} loading={myTickets.isLoading} />
+      <Show when={home.tickets}><MyTicketsBanner tickets={myTickets.data} loading={myTickets.isLoading} /></Show>
 
       {/* ---- Hero band: week at a glance / activity / progress ---- */}
       {/* Your hours did not load: a dash and a Retry in place of three cards that would otherwise all
           read "0.0h" — a claim that you logged nothing. */}
-      {shownFailed && <QueryError what={hoursWhat} onRetry={() => shownSource.refetch()} />}
-      {!shownFailed && (
+      {home.hours && shownFailed && <QueryError what={hoursWhat} onRetry={() => shownSource.refetch()} />}
+      {home.hours && !shownFailed && (
       <div data-tour="dashboard-overview" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <HeroCard delay={0}>
           <WeekAtAGlance
@@ -594,6 +619,7 @@ export function Dashboard() {
             audience={cardAudience}
             workingDays={shown.workingDaysToDate}
             periodLabel={periodIn}
+            showTickets={home.tickets}
             completion={myMonth.data?.completion}
             totals={myMonth.data?.totals}
           />
@@ -601,6 +627,7 @@ export function Dashboard() {
       </div>
       )}
 
+      <Show when={home.hours}>
       {/* ---- Day timeline — real entries on a real clock, any loaded date ---- */}
       <DayTimeline
         entriesByDate={timelineDays}
@@ -631,21 +658,22 @@ export function Dashboard() {
           <DateRangePicker id="fill-dialog-range" value={range} onChange={setRange} allowAllTime={false} className="w-60" dayAnnotations={dayAnnotations} />
         }
       />
+      </Show>
 
       {/* Admin / manager: workforce daily logging snapshot */}
       {/* Admin / manager: workforce snapshot and the stat tiles. A failed summary is a dash and a
           Retry, never a row of zeroes (components/QueryState.tsx). */}
-      {isAdmin && (
+      {home.summary && (
         <QueryState query={admin} what="the workforce summary" loading={<Skeleton className="h-40 w-full" />}>
           {(data) => (
-            <WorkforceSnapshot data={data} periodLabel={periodLabel} periodIn={periodIn} comparisonLabel={comparisonLabel} />
+            <WorkforceSnapshot showTickets={home.tickets} data={data} periodLabel={periodLabel} periodIn={periodIn} comparisonLabel={comparisonLabel} />
           )}
         </QueryState>
       )}
 
-      {isAdmin && (
+      {home.summary && (
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-5">
-          {adminStats.map((stat, index) => (
+          {shownTiles.map((stat, index) => (
             <Enter key={stat.label} delay={index * 0.05} duration={0.25} className="h-full [&>*]:h-full">
               <StatCard label={stat.label} value={stat.value} tone={stat.tone} trend={stat.trend} trendLabel={stat.trendLabel} hint={stat.hint} />
             </Enter>
@@ -653,6 +681,7 @@ export function Dashboard() {
         </div>
       )}
 
+      <Show when={home.hours}>
       {/*
         STACKED, NOT SIDE BY SIDE. These were a 1.3fr/0.7fr split, which gave project utilization
         about a third of the page — and a categorical axis in a third of a page is where the label
@@ -716,7 +745,9 @@ export function Dashboard() {
       </div>
 
       {/* ---- Per-project rollup — the Trackline "Project List", from data already loaded ---- */}
-      <ProjectRollup rollup={myMonth.data} loading={myMonth.isLoading} periodLabel={periodLabel} audience={cardAudience} />
+      <ProjectRollup showTickets={home.tickets} rollup={myMonth.data} loading={myMonth.isLoading} periodLabel={periodLabel} audience={cardAudience} />
+      </Show>
+
     </div>
   );
 }
@@ -1080,8 +1111,10 @@ function ProgressCard({
   workingDays,
   periodLabel,
   completion,
-  totals
+  totals,
+  showTickets
 }: {
+  showTickets: boolean;
   loading: boolean;
   /** People whose hours are counted — the target is per person, so a team's target is one
    *  person's times the people who logged. 1 for the personal view. */
@@ -1137,6 +1170,7 @@ function ProgressCard({
           detail={approvedDetail}
           tone="success"
         />
+        <Show when={showTickets}>
         <TickMeter
           label="Tickets closed"
           percent={completion?.ticketPct ?? null}
@@ -1145,6 +1179,7 @@ function ProgressCard({
           }
           tone="info"
         />
+        </Show>
         {/* Absent, not zeroed, when change management is off — a bar reading 0% would claim a
             measurement of something the workspace does not do. */}
         {totals?.changes && (
@@ -1766,12 +1801,20 @@ const ROLLUP_PAGE_SIZE = 10;
  * yet. "None of your tickets here are done" and "you have no tickets here" are different facts, and a
  * dashboard that renders both as 0% is the kind that gets quoted in a meeting.
  */
+/** The rollup's footnote: only the counts it shows are snapshots. */
+function countsNote(tickets: boolean, changes: boolean): string {
+  const kinds = [tickets && "ticket", changes && "change"].filter(Boolean).join(" and ");
+  return kinds ? ` ${kinds.charAt(0).toUpperCase()}${kinds.slice(1)} counts are a snapshot of now, not of the period.` : "";
+}
+
 function ProjectRollup({
+  showTickets,
   rollup,
   loading,
   periodLabel,
   audience
 }: {
+  showTickets: boolean;
   rollup: MyMonthRollup | undefined;
   loading: boolean;
   periodLabel: string;
@@ -1799,10 +1842,8 @@ function ProjectRollup({
         <CardDescription>
           {audience
             ? `Every project you are assigned to or ${audience} logged against ${periodPhrase(periodLabel)} — hours across ${audience},`
-            : `Every project you are assigned to or have logged against ${periodPhrase(periodLabel)} — hours,`} approval progress, how each
-          project&apos;s tickets stand{showChanges ? ", and the changes raised against it" : ""}. Counted server-side over
-          the whole period, so a busy one cannot push a project off the list. Ticket
-          {showChanges ? " and change" : ""} counts are a snapshot of now, not of the period.
+            : `Every project you are assigned to or have logged against ${periodPhrase(periodLabel)} — hours,`} approval progress{showTickets ? ", how each project's tickets stand" : ""}{showChanges ? ", and the changes raised against it" : ""}. Counted server-side over
+          the whole period, so a busy one cannot push a project off the list.{countsNote(showTickets, showChanges)}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -1830,9 +1871,11 @@ function ProjectRollup({
                       <th className="p-2 font-medium">Project</th>
                       <th className="p-2 text-right font-medium">Hours</th>
                       <th className="p-2 text-right font-medium">Entries</th>
+                      <Show when={showTickets}>
                       <th className="p-2 text-right font-medium">Open</th>
                       <th className="p-2 text-right font-medium">Closed</th>
                       <th className="p-2 text-right font-medium">Done</th>
+                      </Show>
                       {showChanges && <th className="p-2 text-right font-medium">Changes</th>}
                       {showChanges && <th className="p-2 text-right font-medium">CM done</th>}
                       <th className="whitespace-nowrap p-2 pl-5 text-right font-medium">Last entry</th>
@@ -1856,6 +1899,7 @@ function ProjectRollup({
                           </td>
                           <td className="p-2 text-right font-semibold tabular-nums">{formatHours(row.monthHours)}</td>
                           <td className="p-2 text-right tabular-nums text-muted-foreground">{row.entries}</td>
+                          <Show when={showTickets}>
                           <td className="p-2 text-right" data-testid="rollup-open">
                             {row.tickets.open > 0 ? (
                               <HoverTip>
@@ -1885,6 +1929,7 @@ function ProjectRollup({
                           <td className="p-2 text-right text-xs font-semibold tabular-nums" data-testid="rollup-done">
                             {donePct === null ? <span className="font-normal text-muted-foreground">—</span> : `${donePct}%`}
                           </td>
+                          </Show>
                           {showChanges && (
                             <td className="p-2 text-right" data-testid="rollup-changes">
                               {row.changes && row.changes.raised > 0 ? (
@@ -1935,10 +1980,12 @@ function ProjectRollup({
                       <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
                         <span>{row.entries} entries · last {formatDate(row.lastDate)}</span>
                         <span className="flex items-center gap-1.5">
+                          <Show when={showTickets}>
                           {row.tickets.open > 0 && <Badge variant="info">{row.tickets.open} open</Badge>}
                           {row.tickets.closed > 0 && <Badge variant="success">{row.tickets.closed} closed</Badge>}
+                          </Show>
                           {row.changes && row.changes.raised > 0 && <Badge variant="warning">{row.changes.raised} CM</Badge>}
-                          {donePct !== null && <span className="font-semibold tabular-nums">{donePct}% done</span>}
+                          <Show when={showTickets && donePct !== null}><span className="font-semibold tabular-nums">{donePct}% done</span></Show>
                         </span>
                       </div>
                     </div>
@@ -2101,11 +2148,13 @@ function MyTicketsBanner({ tickets, loading }: { tickets?: TicketRow[]; loading:
 }
 
 function WorkforceSnapshot({
+  showTickets,
   data,
   periodLabel,
   periodIn,
   comparisonLabel
 }: {
+  showTickets: boolean;
   data: AdminSummary;
   periodLabel: string;
   periodIn: string;
@@ -2166,8 +2215,10 @@ function WorkforceSnapshot({
             comparison as the row above, so the three read as one picture rather than three widgets
             that happen to share a card. */}
         <div className="grid grid-cols-2 gap-2.5 text-sm sm:grid-cols-4">
+          <Show when={showTickets}>
           <SnapshotStat label="Tickets raised" value={formatNumber(data.ticketsRaised)} trend={ticketsRaisedTrend} trendLabel={comparisonLabel} />
           <SnapshotStat label="Tickets closed" value={formatNumber(data.ticketsClosed)} trend={ticketsClosedTrend} trendLabel={comparisonLabel} />
+          </Show>
           {/* Absent, not zeroed, when change management is off. */}
           {data.changesRaised !== null && (
             <SnapshotStat label="Changes raised" value={formatNumber(data.changesRaised)} trend={changesRaisedTrend} trendLabel={comparisonLabel} />

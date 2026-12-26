@@ -6,6 +6,8 @@
  * `managerId`-filtered queries — not a company-wide org chart.
  * WHO calls the backing API: `controllers/team.controller.ts`.
  */
+import { moduleAllowed } from "../lib/module-access";
+import { TeamNow } from "../components/people/insights/TeamNow";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/ui/empty-state";
@@ -23,8 +25,10 @@ import {
 } from "recharts";
 import { HrTeamExitsCard } from "../components/people/HrTeamExitsCard";
 import { HrProbationReviewsCard } from "../components/people/HrProbationReviewsCard";
+import { HrTeamReviewCard } from "../components/performance/HrPerfCards";
 import { OrgChartTree } from "../components/OrgChartTree";
 import { PeopleSearchCard } from "../components/people/PeopleSearchCard";
+import { ReportPayLink } from "../components/pay/PersonPayLink";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -42,7 +46,18 @@ import { useAuthStore } from "../store/auth";
 import { usePublishAskContext } from "../store/ask-page-context";
 import { useCardLayout } from "../lib/use-media-query";
 import { runInBackground } from "../lib/run-in-background";
+import { teamLeftOut } from "../utils/inactive-people";
 import { useTimesheetDecision, type TimesheetDecisionState } from "../components/useTimesheetDecision";
+import { IfModule } from "../components/access/IfModule";
+
+/** The list's columns that are read from `stats`. */
+const TOTAL_COLUMNS = new Set(["pending", "approved", "rejected", "slaBreaches", "approvedHours"]);
+
+type WithTotals = TeamReport & { stats: Record<"total" | "pending" | "approved" | "rejected" | "slaBreached" | "approvedHours", number> };
+
+function hasTimesheetTotals(person: TeamReport): person is WithTotals {
+  return person.stats?.pending != null;
+}
 
 function initialsFor(name?: string) {
   if (!name) return "?";
@@ -87,9 +102,12 @@ export function Team() {
    * requests that can only 403, filling an employee's console with errors to render nothing.
    */
   const user = useAuthStore((s) => s.user);
-  const canApprove = Boolean(user?.permissions.includes(permissions.TIMESHEETS_APPROVE));
+  const canApprove = Boolean(user?.permissions.includes(permissions.TIMESHEETS_APPROVE)) && moduleAllowed(user, "timesheets.approvals");
 
-  const reports = useQuery({ queryKey: ["team", "reports"], queryFn: teamApi.reports, enabled: canApprove });
+  // Losing "Approve time" takes the figures away, not the people: the server then sends the list without totals.
+  const approvalsLost = !moduleAllowed(user, "timesheets.approvals") && moduleAllowed(user, "organisation.org_chart");
+  const reports = useQuery({ queryKey: ["team", "reports"], queryFn: teamApi.reports, enabled: canApprove || approvalsLost });
+  const showReports = canApprove || (approvalsLost && Boolean(reports.data?.length));
   const summary = useQuery({ queryKey: ["team", "sla-summary"], queryFn: teamApi.slaSummary, refetchInterval: 30_000, enabled: canApprove });
   const escalations = useQuery({ queryKey: ["team", "escalations"], queryFn: teamApi.escalations, enabled: canApprove });
 
@@ -158,6 +176,9 @@ export function Team() {
     [decision]
   );
 
+  /** The server leaves the totals out for a reader without timesheet access; no column of dashes then. */
+  const hasTotals = (reports.data ?? []).some(hasTimesheetTotals);
+
   const reportColumns = useMemo<ColumnDef<any, any>[]>(
     () => [
       {
@@ -181,6 +202,7 @@ export function Team() {
                 <span className="block truncate font-medium hover:underline">{row.original.name}</span>
                 {row.original.bio && <span className="line-clamp-1 block text-xs text-muted-foreground">{row.original.bio}</span>}
               </button>
+              <ReportPayLink userId={row.original.id} name={row.original.name} />
             </div>
           );
         }
@@ -193,29 +215,29 @@ export function Team() {
       },
       {
         id: "pending",
-        accessorFn: (row: any) => row.stats.pending,
+        accessorFn: (row: any) => row.stats?.pending,
         header: () => <span className="block text-right">Pending</span>,
         cell: ({ row }) => (
           <div className="text-right">
-            {row.original.stats.pending > 0 ? <Badge variant="warning">{row.original.stats.pending}</Badge> : <span className="text-muted-foreground">0</span>}
+            {row.original.stats!.pending > 0 ? <Badge variant="warning">{row.original.stats!.pending}</Badge> : <span className="text-muted-foreground">0</span>}
           </div>
         )
       },
       {
         id: "approved",
-        accessorFn: (row: any) => row.stats.approved,
+        accessorFn: (row: any) => row.stats?.approved,
         header: () => <span className="block text-right">Approved · 90d</span>,
-        cell: ({ row }) => <span className="block text-right font-semibold text-success">{row.original.stats.approved}</span>
+        cell: ({ row }) => <span className="block text-right font-semibold text-success">{row.original.stats!.approved}</span>
       },
       {
         id: "rejected",
-        accessorFn: (row: any) => row.stats.rejected,
+        accessorFn: (row: any) => row.stats?.rejected,
         header: () => <span className="block text-right">Rejected · 90d</span>,
-        cell: ({ row }) => <span className="block text-right text-muted-foreground">{row.original.stats.rejected}</span>
+        cell: ({ row }) => <span className="block text-right text-muted-foreground">{row.original.stats!.rejected}</span>
       },
       {
         id: "slaBreaches",
-        accessorFn: (row: any) => row.stats.slaBreached,
+        accessorFn: (row: any) => row.stats?.slaBreached,
         // "Approval", spelled out: this counts Timesheet.slaBreachAt — submissions that sat past
         // their approval deadline (sla.service.ts) — and a bare "SLA breaches" on a people page
         // reads as ticket SLAs, which live in ticket-sla.service.ts and are labeled "Ticket SLA"
@@ -223,8 +245,8 @@ export function Team() {
         header: () => <span className="block text-right">Approval SLA breaches · 90d</span>,
         cell: ({ row }) => (
           <div className="text-right">
-            {row.original.stats.slaBreached > 0 ? (
-              <Badge variant="destructive">{row.original.stats.slaBreached}</Badge>
+            {row.original.stats!.slaBreached > 0 ? (
+              <Badge variant="destructive">{row.original.stats!.slaBreached}</Badge>
             ) : (
               <span className="text-muted-foreground">0</span>
             )}
@@ -233,9 +255,9 @@ export function Team() {
       },
       {
         id: "approvedHours",
-        accessorFn: (row: any) => row.stats.approvedHours,
+        accessorFn: (row: any) => row.stats?.approvedHours,
         header: () => <span className="block text-right">Approved hours · 90d</span>,
-        cell: ({ row }) => <span className="block text-right font-semibold">{formatHours(row.original.stats.approvedHours)}</span>
+        cell: ({ row }) => <span className="block text-right font-semibold">{formatHours(row.original.stats!.approvedHours)}</span>
       },
       {
         id: "contact",
@@ -255,13 +277,14 @@ export function Team() {
     ],
     []
   );
+  const shownColumns = hasTotals ? reportColumns : reportColumns.filter((column) => !TOTAL_COLUMNS.has(column.id!));
 
   return (
     <div className="grid gap-5">
       {/* The page is honestly named for what this viewer actually gets: an approver sees their
           team's queue, everybody else sees the reporting lines. */}
       <PageHeader
-        title={canApprove ? "My team" : "Org chart"}
+        title={showReports ? "My team" : "Org chart"}
         icon={Users2}
         description={
           canApprove
@@ -270,8 +293,10 @@ export function Team() {
         }
       />
 
-      <HrTeamExitsCard />
-      <HrProbationReviewsCard />
+      <IfModule module="organisation.org_chart"><TeamNow /></IfModule>
+      <IfModule module="exits.work"><HrTeamExitsCard /></IfModule>
+      <IfModule module="probation"><HrProbationReviewsCard /></IfModule>
+      <IfModule module="performance.team"><HrTeamReviewCard /></IfModule>
 
       {/* Top stats — approver only: every figure here is about approving other people's work. */}
       {canApprove && (
@@ -361,14 +386,15 @@ export function Team() {
         </Card>
       )}
 
-      {/* Direct reports — approver only. */}
-      {canApprove && (
+      {/* Direct reports — an approver, or a manager who lost only the approval figures. */}
+      {showReports && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <TrendingUp className="h-4 w-4 text-primary" /> Direct reports
           </CardTitle>
-          <CardDescription>Roll-up of every report's submissions, approvals, and SLA history.</CardDescription>
+          <CardDescription>{canApprove ? "Roll-up of every report's submissions, approvals, and SLA history." : "The people who report to you."}</CardDescription>
+          {teamLeftOut(summary.data?.notEmployees) && <p className="text-xs text-muted-foreground">{teamLeftOut(summary.data?.notEmployees)}</p>}
         </CardHeader>
         <CardContent className="p-0">
           {/* Mobile card list — same data as the 8-column table below (see docs/ROADMAP.md's
@@ -397,13 +423,16 @@ export function Team() {
                           <TooltipContent>{person.email}</TooltipContent>
                         </Tooltip>
                       </div>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span>Pending: {person.stats.pending > 0 ? <Badge variant="warning">{person.stats.pending}</Badge> : "0"}</span>
-                        <span>Approved: <span className="font-semibold text-success">{person.stats.approved}</span></span>
-                        <span>Rejected: {person.stats.rejected}</span>
-                        <span>Approval SLA breaches: {person.stats.slaBreached > 0 ? <Badge variant="destructive">{person.stats.slaBreached}</Badge> : "0"}</span>
-                        <span>Approved hours (90 days): <span className="font-semibold text-foreground">{formatHours(person.stats.approvedHours)}</span></span>
-                      </div>
+                      {hasTimesheetTotals(person) && (
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span>Pending: {person.stats.pending > 0 ? <Badge variant="warning">{person.stats.pending}</Badge> : "0"}</span>
+                          <span>Approved: <span className="font-semibold text-success">{person.stats.approved}</span></span>
+                          <span>Rejected: {person.stats.rejected}</span>
+                          <span>Approval SLA breaches: {person.stats.slaBreached > 0 ? <Badge variant="destructive">{person.stats.slaBreached}</Badge> : "0"}</span>
+                          <span>Approved hours (90 days): <span className="font-semibold text-foreground">{formatHours(person.stats.approvedHours)}</span></span>
+                        </div>
+                      )}
+                      <ReportPayLink userId={person.id} name={person.name} />
                     </div>
                   );
                 })}
@@ -413,7 +442,7 @@ export function Team() {
           {!cardLayout && (
             <div className="p-3">
               <DataTable
-                columns={reportColumns}
+                columns={shownColumns}
                 data={reports.data ?? []}
                 isLoading={reports.isLoading}
                 searchPlaceholder="Search direct reports..."

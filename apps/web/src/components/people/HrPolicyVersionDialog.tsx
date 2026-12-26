@@ -12,6 +12,7 @@ import { runInBackground } from "../../lib/run-in-background";
 import { hrPoliciesApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { FileDropzone } from "../ui/file-dropzone";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toast } from "../ui/toaster";
@@ -82,7 +83,7 @@ export function HrPolicyVersionDialog({ policyId, onClose, onCloseFocus }: Reado
         >
           <div className="grid min-w-0 gap-1.5">
             <Label htmlFor={`${base}-file`}>File</Label>
-            <input id={`${base}-file`} type="file" accept={HR_DOCUMENT_ACCEPT} className="focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1 file:text-primary" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <FileDropzone id={`${base}-file`} files={file ? [file] : []} onChange={([next]) => setFile(next ?? null)} maxFiles={1} pickerAccept={HR_DOCUMENT_ACCEPT} disabled={sending} hint={`PDF, PNG, JPEG or WebP, up to ${HR_DOCUMENT_MAX_BYTES / (1024 * 1024)} MB`} />
           </div>
           <div className="grid min-w-0 gap-1.5">
             <Label htmlFor={`${base}-note`}>Change note (optional)</Label>

@@ -362,14 +362,68 @@ const FEATURES: Feature[] = [
     group: "Track the work",
     gate: "attendanceEnabled",
     title: "Attendance, holidays and missed-day reasons",
-    body: "Off until an admin switches it on. Then a punch-in after login — optional (a banner) or mandatory — with location and a face check as separate, off-by-default options; managers see a map of who punched near which site but only a distance, and only a super admin ever sees coordinates; a street map is a separate opt-in. Holiday calendars adjust expected hours, an 11:00 reminder email can be muted per role, and a past working day with no entries asks for a reason from a dropdown (or Other). Punches arrive from the web, the API, a signed webhook, MCP, CSV or an HRMS/biometric feed, each record keeping its source, with source priority settling conflicts. Shifts (night shifts included) set each person's expected hours, and work sites can label, flag or block a punch by place. Employees can request a correction for a missed punch and claim weekly overtime, both approved by their manager, and a rotating single-use QR code on a kiosk screen lets people punch in from their own phone. Worked hours, overtime and short days, late-mark proposals a super admin confirms, forgotten punch-outs reminded or closed, a payroll-ready summary and daily register with a month lock, an absence score and pattern flag for managers, and an AI weekly summary that never sees names. Once it is on, the home dashboard and Reports show leave, holidays and missed punch-ins, and a day off is never counted as a gap."
+    body: "Off until an admin switches it on. Then a punch-in after login — optional (a banner) or mandatory — with location and a face check as separate, off-by-default options; managers see a map of who punched near which site but only a distance, and only a super admin ever sees coordinates; a street map is a separate opt-in. Holiday calendars adjust expected hours, an 11:00 reminder email can be muted per role, and a past working day with no entries asks for a reason from a dropdown (or Other). Punches arrive from the web, the API, a signed webhook, MCP, CSV or an HRMS/biometric feed, each record keeping its source, with source priority settling conflicts. Shifts (night shifts included) set each person's expected hours, managers can publish a weekly roster and approve shift swaps, and work sites can label, flag or block a punch by place. Employees can request a correction for a missed punch and claim weekly overtime, both approved by their manager, and a rotating single-use QR code on a kiosk screen lets people punch in from their own phone. Worked hours, overtime and short days, late-mark proposals a super admin confirms, forgotten punch-outs reminded or closed, a payroll-ready summary and daily register with a month lock, an absence score and pattern flag for managers, and an AI weekly summary that never sees names. Once it is on, the home dashboard and Reports show leave, holidays and missed punch-ins, and a day off is never counted as a gap."
   },
   {
     icon: UsersRound,
     group: "Track the work",
     gate: "hrmsCoreEnabled",
     title: "People (HR), opt-in and plan-tiered",
-    body: "An HR module that stays off until a workspace switches it on. Team plans get an encrypted HR profile where a second person checks every bank, ID or legal-name change, a private document store with verification and expiry reminders, policy and privacy-notice acknowledgements, joining checklists for pre-joiners, retention reviews with a two-person erase, and a Download my data export for each person. Enterprise adds probation reviews, exits with notice rules and deactivation on the last day, and a payroll hand-off file for your provider. No salary is ever calculated, and Ask AI never reads HR data."
+    body: "An HR module that stays off until a workspace switches it on. Team plans get an encrypted HR profile where a second person checks every bank, ID or legal-name change, a private document store with one document per type (a person asks HR to replace or remove one), policy acknowledgements, joining checklists, an equipment register, retention reviews with a two-person erase, and a Download my data export. Enterprise adds probation reviews, exits, a payroll hand-off file for your provider and pay records kept as you type them. No salary or tax is calculated, and Ask AI has no tool that reads HR records."
+  },
+  {
+    icon: UsersRound,
+    group: "Track the work",
+    gate: "hrmsHiringEnabled",
+    title: "Hiring, from request to day one",
+    body: "A hiring request is approved, becomes a job, and goes on your own careers page or a private link. Candidates move across a board, with referrals and up to 50 résumés uploaded at once for a person to check before anyone is added. Interviewers get calendar invitations and lock in their feedback, an approved offer is accepted on a private link, and the new joiner gets a joining page before day one. AI never scores, ranks or rejects a candidate. Team plans run five open jobs at once; Enterprise has no limit and adds positions and a headcount plan."
+  },
+  {
+    icon: Target,
+    group: "Track the work",
+    gate: "hrmsPerformanceEnabled",
+    title: "Performance reviews with goals the manager agreed",
+    body: "Each person writes weighted goals, the manager approves them and check-ins record progress. A review cycle collects the self review and the manager review, publishes results and asks the person to confirm they have read them. Enterprise adds peer feedback, calibration with a logged reason for every change, and improvement plans."
+  },
+  {
+    icon: Inbox,
+    group: "Track the work",
+    gate: "hrmsHelpdeskEnabled",
+    title: "HR help, and a private way to report harassment",
+    body: "People raise a request with files, HR assigns it, replies and keeps internal notes, and categories carry target times. A serious concern goes separately to a named committee, and only the people allowed to read it can. Questions about policy can be answered by quoting a policy that applies to the person, when a super admin switches that AI help on."
+  },
+  {
+    icon: Wallet,
+    group: "Track the work",
+    gate: "hrmsExpensesEnabled",
+    title: "Expense claims from receipt to paid",
+    body: "Claims with receipts, a second currency and a billable-to-client mark go through your own approval steps. Finance groups approved claims into a batch, downloads a CSV, pays in your bank and records the reference; the product moves no money. Reading an amount from a receipt with AI is optional and a person checks it."
+  },
+  {
+    icon: FileText,
+    group: "Track the work",
+    gate: "hrmsOffboardingEnabled",
+    title: "Leaving, without loose ends",
+    body: "Resignations and notice periods, sign-off by each department, a handover list for open tickets, projects, team members and approvals, a due date for the final settlement, and relieving and experience letters as PDFs. The account is deactivated after the last working day. Attrition and the reasons people left can be downloaded. The settlement amount is worked out by your payroll provider, not here."
+  },
+  {
+    icon: Bell,
+    group: "Track the work",
+    gate: "hrmsAnnouncementsEnabled",
+    title: "News, surveys and training",
+    body: "HR announcements to the whole company or chosen people, with a please-confirm and reminders. On Enterprise, short surveys that can be anonymous, with no result shown for fewer than five answers, and a training register with sessions, seats, due dates and certificates that expire."
+  },
+  {
+    icon: KeyRound,
+    group: "Platform & security",
+    title: "Choose what each role can use",
+    body: "One page lists every module against every role. Switch a module or a part of it off for a role, see what depends on it, and view the product as that role before saving. It only takes access away, nothing is deleted, and super admins keep everything. Accounts marked External, such as an auditor or a client, are left out of attendance, leave, payroll and HR."
+  },
+  {
+    icon: ShieldCheck,
+    group: "Platform & security",
+    title: "Uploads checked for malware",
+    body: "Run ClamAV beside the product and switch scanning on: each upload is checked before it is stored. Files with a password and archives too large to check in full are refused, and so is everything while the scanner does not answer. The switch turns on only after a test with harmless samples passes. It is off until you set it up."
   },
   {
     icon: CalendarCheck,
@@ -826,7 +880,7 @@ export function Landing() {
   // be able to answer for themselves without writing to us first.
   const [deploymentOpen, setDeploymentOpen] = useState(false);
   // Whether the trial buttons lead anywhere — see hooks/use-signup-status.ts.
-  const { open: signupOpen, trialDays } = useSignupStatus();
+  const { open: signupOpen, trialDays, planGaps } = useSignupStatus();
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-background">
@@ -989,6 +1043,7 @@ export function Landing() {
         <Section id="pricing" className="border-y border-border bg-muted/30">
           <PricingSection
             plans={PRICING}
+            gaps={planGaps}
             signupOpen={signupOpen}
             trialDays={trialDays}
             trialPlan={TIER_LABEL[SELF_SERVE_TRIAL_TIER]}
@@ -1008,7 +1063,7 @@ export function Landing() {
 
       <LandingFooter />
 
-      <PricingDialog open={pricingOpen} onOpenChange={setPricingOpen} />
+      <PricingDialog open={pricingOpen} onOpenChange={setPricingOpen} gaps={planGaps} />
       <DeploymentDialog open={deploymentOpen} onOpenChange={setDeploymentOpen} />
     </div>
   );

@@ -11,6 +11,8 @@ export const Progress = React.forwardRef<
 >(({ className, value, indicatorClassName, ...props }, ref) => (
   <ProgressPrimitive.Root
     ref={ref}
+    // Radix reads this for aria-valuenow: without it a screen reader hears a bar with no value. Clamped, as it refuses more than 100.
+    value={value == null ? value : Math.min(100, Math.max(0, value))}
     className={cn("relative h-2 w-full overflow-hidden rounded-full bg-muted", className)}
     {...props}
   >

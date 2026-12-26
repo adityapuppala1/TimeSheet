@@ -41,10 +41,12 @@ export function ProofStrip({ capabilityCount, signupOpen, trialDays, trialPlan }
     { value: 0, prefix: "$", label: "AI markup: it runs on your key" }
   ];
 
+  // Without the trial fact there are five: the last one takes the spare cell instead of leaving it empty.
+  const columns = stats.length === 5 ? "lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1" : "lg:grid-cols-6";
   return (
     <StatBand
       stats={stats}
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-3 lg:grid-cols-6"
+      className={`grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-3 ${columns}`}
     />
   );
 }

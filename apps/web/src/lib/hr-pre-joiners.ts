@@ -118,7 +118,9 @@ export function preJoinerServerMessage(error: unknown, fallback = "Something wen
     if (typeof message === "string" && message.trim() !== "" && code.startsWith("HR_PRE_JOINER_") && code !== "HR_PRE_JOINER_CHANGED") return message;
     return FALLBACK_MESSAGES[code] ?? fallback;
   }
-  if (r?.status === 422 && typeof r.data?.message === "string" && r.data.message.trim() !== "") return r.data.message;
+  // The numbering refusals are fixed texts too, and say what to change.
+  const numbering = typeof code === "string" && code.startsWith("HR_CODE_");
+  if ((r?.status === 422 || numbering) && typeof r?.data?.message === "string" && r.data.message.trim() !== "") return r.data.message;
   return fallback;
 }
 

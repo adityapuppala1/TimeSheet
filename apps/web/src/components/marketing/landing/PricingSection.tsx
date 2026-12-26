@@ -29,7 +29,8 @@ import { Link } from "react-router";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Reveal } from "../Reveal";
-import { fullGroups, shortLines, type PlanKey } from "./plan-lists";
+import { NO_GAPS, type PlanGaps } from "../plan-gaps";
+import { enterpriseHasTeam, fullGroups, shortLines, type PlanKey } from "./plan-lists";
 import { SectionHead } from "./SectionHead";
 import "./landing.css";
 
@@ -61,6 +62,7 @@ export function PricingSection({
   signupOpen,
   trialDays,
   trialPlan,
+  gaps = NO_GAPS,
   onCompare,
   onCompareDeployments
 }: {
@@ -69,6 +71,8 @@ export function PricingSection({
   signupOpen: boolean | undefined;
   trialDays: number;
   trialPlan: string;
+  /** What the plans of this deployment leave out at the moment. */
+  gaps?: PlanGaps;
   onCompare: () => void;
   onCompareDeployments: () => void;
 }) {
@@ -143,8 +147,8 @@ export function PricingSection({
 
                   {expanded ? (
                     <div id={`${listsId}-${key}`} className="mt-5 flex-1 space-y-4">
-                      {isEnterprise && <p className="text-sm font-semibold">Everything in Team, plus:</p>}
-                      {fullGroups(key).map((group) => (
+                      {isEnterprise && enterpriseHasTeam(gaps) && <p className="text-sm font-semibold">Everything in Team, plus:</p>}
+                      {fullGroups(key, gaps).map((group) => (
                         <div key={group.group}>
                           <h4 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{group.group}</h4>
                           <ul className="mt-1.5 grid gap-1.5">
@@ -160,7 +164,7 @@ export function PricingSection({
                     </div>
                   ) : (
                     <ul id={`${listsId}-${key}`} className="mt-5 grid flex-1 content-start gap-2.5">
-                      {shortLines(key).map((line) => (
+                      {shortLines(key, gaps).map((line) => (
                         <li key={line} className="flex items-start gap-2 text-sm">
                           <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
                           <span>{line}</span>

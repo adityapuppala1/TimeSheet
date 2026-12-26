@@ -29,9 +29,11 @@ export interface HrChecklistTaskRowProps {
   onAction: (action: ChecklistRowAction, task: HrChecklistTaskView) => void;
   /** "hr": a node for the document link, by person (the parent builds it). */
   documentLink?: React.ReactNode;
+  /** Where the task's action is done (lib/hr-checklist-actions). */
+  actionLink?: React.ReactNode;
 }
 
-export function HrChecklistTaskRow({ task, mode, subject, kind, busy, readOnly = false, onAction, documentLink }: Readonly<HrChecklistTaskRowProps>) {
+export function HrChecklistTaskRow({ task, mode, subject, kind, busy, readOnly = false, onAction, documentLink, actionLink }: Readonly<HrChecklistTaskRowProps>) {
   const [open, setOpen] = useState(false);
   const titleId = useId();
   const due = dueLabel(task);
@@ -98,6 +100,7 @@ export function HrChecklistTaskRow({ task, mode, subject, kind, busy, readOnly =
           {documentLink && <span className="ml-2">{documentLink}</span>}
         </p>
       )}
+      {actionLink && task.status !== "DONE" && <div className="text-sm">{actionLink}</div>}
       {waitingForDocument && !readOnly && <p className="break-words text-xs text-muted-foreground">You can mark this done once the document has been checked by HR.</p>}
       {mode === "hr" && task.note && <p className="whitespace-pre-line break-words text-xs text-muted-foreground">Note: {task.note}</p>}
       {mode === "hr" && task.doneAt && task.doneBy && (

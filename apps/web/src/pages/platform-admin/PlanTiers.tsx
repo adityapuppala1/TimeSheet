@@ -1,7 +1,8 @@
 /**
  * WHAT: the platform-admin console's plan-tier configuration screen — everything
  * `services/plan-limits.service.ts` reads as a tier DEFAULT: seat limit, AI budget ceiling, the
- * SSO and chat allow-lists, ten boolean capabilities and seven quotas.
+ * SSO and chat allow-lists, the capabilities and the quotas. Whole modules and their parts are chosen in the table at the top
+ * (PlanModules.tsx); what is left under "Other features" is what that table does not list.
  *
  * WHY IT IS GENERATED RATHER THAN HAND-LISTED: this screen used to render four knobs and one
  * feature checkbox while the platform enforced twenty-one entitlements. The gap was structural,
@@ -36,13 +37,13 @@
  * tier is priced per contract", which is not the same as 0.
  *
  * SCOPE, unchanged: an individual org can still override seat limit and AI budget on its own
- * record (see `Organizations.tsx`); everything else here is tier-only, with no per-org override.
+ * record (see `Organizations.tsx`); modules, capabilities and quotas on its Org 360 page.
  *
  * WHO calls the backing API: `controllers/platform-admin.controller.ts`'s plan-tier-limits
  * routes, via `platformAdminPlanTierApi`.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { BACKUP_FREQUENCY_LABEL, platformCapabilities, platformRoleHas, UNLIMITED_PLAN_ITEMS, type BackupFrequency } from "@timesheet/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -57,8 +58,11 @@ import { TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } f
 import { toast } from "../../components/ui/toaster";
 import { cn } from "../../lib/utils";
 import { ConsolePage, ConsoleSection, ConsoleTable, EmptyState, Field, FieldGrid, Num, PRIMARY_BTN, Toolbar } from "./console-ui";
+import { PLAN_ACCESS_KEY } from "./plan-access-ui";
+import { PlanModules } from "./PlanModules";
+import { changedFields, draftFromRow, OTHER_CAPABILITIES, type TierDraft } from "./plan-tier-draft";
 import { usePlatformAdminAuthStore } from "../../store/platform-admin-auth";
-import { PLAN_CAPABILITIES, PLAN_QUOTAS, platformAdminBillingApi, platformAdminPlanTierApi, type ChatPlatform, type PlanCapabilityKey, type PlanQuotaKey, type PlanTierLimitRow, type SsoProvider } from "../../services/platform-admin-api";
+import { PLAN_QUOTAS, platformAdminBillingApi, platformAdminPlanTierApi, type ChatPlatform, type PlanTierLimitRow, type SsoProvider } from "../../services/platform-admin-api";
 import { runInBackground } from "../../lib/run-in-background";
 
 type PlanTier = PlanTierLimitRow["tier"];
@@ -73,58 +77,6 @@ const CHAT_PLATFORM_LABEL: Record<ChatPlatform, string> = {
   GOOGLE_CHAT: "Google Chat",
   TELEGRAM: "Telegram"
 };
-
-/* ------------------------------------------------------------------------------------------- */
-/* One tier's unsaved edits                                                                     */
-/* ------------------------------------------------------------------------------------------- */
-
-/** Numbers are held as strings because they are held by `<input type="number">`; an empty box has
- *  to survive being empty while it is being retyped, and `Number("")` is 0. */
-type TierDraft = {
-  seatLimit: string;
-  budget: string;
-  /** The list price in MAJOR units as typed ("8", "8.50"), converted to minor units on save. An
-   *  EMPTY string is meaningful and is not zero: it means "this tier has no list price", which is
-   *  what Enterprise is. `payloadFromDraft` sends `null` for it, and the API accepts null. */
-  listPrice: string;
-  providers: SsoProvider[];
-  chatPlatforms: ChatPlatform[];
-  capabilities: Record<PlanCapabilityKey, boolean>;
-  quotas: Record<PlanQuotaKey, string>;
-  backupFrequency: BackupFrequency;
-  maxBackupDestinations: string;
-  backupPitrEnabled: boolean;
-};
-
-const draftFromRow = (row: PlanTierLimitRow): TierDraft => ({
-  seatLimit: row.seatLimit.toString(),
-  budget: row.aiMonthlyBudgetCeilingUsd,
-  // Null becomes "", not "0". The difference is the whole point: an unset price is excluded from
-  // MRR, and a zero price is a free tier that is counted.
-  listPrice: row.listPricePerSeatMinor === null || row.listPricePerSeatMinor === undefined ? "" : (row.listPricePerSeatMinor / 100).toString(),
-  providers: row.allowedSsoProviders,
-  chatPlatforms: row.allowedChatPlatforms,
-  capabilities: Object.fromEntries(PLAN_CAPABILITIES.map((c) => [c.key, row[c.key]])) as Record<PlanCapabilityKey, boolean>,
-  quotas: Object.fromEntries(PLAN_QUOTAS.map((q) => [q.key, String(row[q.key] ?? 0)])) as Record<PlanQuotaKey, string>,
-  backupFrequency: row.backupFrequency ?? "NONE",
-  maxBackupDestinations: String(row.maxBackupDestinations ?? 0),
-  backupPitrEnabled: row.backupPitrEnabled ?? false
-});
-
-const payloadFromDraft = (draft: TierDraft) => ({
-  seatLimit: Number(draft.seatLimit),
-  aiMonthlyBudgetCeilingUsd: Number(draft.budget),
-  // `Math.round` because a price typed as "8.005" must not reach the database as 800.5 minor
-  // units. An empty box sends null, which CLEARS the price rather than setting it to nothing owed.
-  listPricePerSeatMinor: draft.listPrice.trim() === "" ? null : Math.round(Number(draft.listPrice) * 100),
-  allowedSsoProviders: draft.providers,
-  allowedChatPlatforms: draft.chatPlatforms,
-  ...draft.capabilities,
-  ...(Object.fromEntries(PLAN_QUOTAS.map((q) => [q.key, Number(draft.quotas[q.key]) || 0])) as Record<PlanQuotaKey, number>),
-  backupFrequency: draft.backupFrequency,
-  maxBackupDestinations: Number(draft.maxBackupDestinations) || 0,
-  backupPitrEnabled: draft.backupPitrEnabled
-});
 
 /* ------------------------------------------------------------------------------------------- */
 /* The shared row list both layouts render                                                      */
@@ -292,20 +244,20 @@ const ENTITLEMENT_GROUPS: EntitlementGroup[] = [
   },
   {
     id: "features",
-    title: "Features",
+    title: "Other features",
     note: (
       <>
-        Every capability here <strong className="text-muted-foreground">fails closed</strong> except face verification's enforcement leg, which fails open on
+        Modules and their parts are chosen under <a href="#plan-modules" className="font-medium text-primary underline underline-offset-4">Modules by plan</a>. Every capability here <strong className="text-muted-foreground">fails closed</strong> except face verification's enforcement leg, which fails open on
         purpose — a lapsed plan must stop demanding identity checks, never lock a workforce out of logging their own time. Unchecking face verification also
         starts each affected org's 30-day biometric-data purge grace window.
       </>
     ),
-    rows: PLAN_CAPABILITIES.map((capability) => ({
+    rows: OTHER_CAPABILITIES.map((capability) => ({
       kind: "toggle" as const,
       id: capability.key,
       label: capability.label,
       hint: capability.hint,
-      get: (d: TierDraft) => d.capabilities[capability.key],
+      get: (d: TierDraft) => d.capabilities[capability.key] ?? false,
       set: (d: TierDraft, v: boolean): TierDraft => ({ ...d, capabilities: { ...d.capabilities, [capability.key]: v } })
     }))
   },
@@ -345,20 +297,38 @@ export function PlatformAdminPlanTiers() {
   // One draft per tier, held here rather than inside a per-tier card, because the matrix needs all
   // three at once and because the two layouts must share a draft — see the file header.
   const [drafts, setDrafts] = useState<Record<string, TierDraft>>({});
+  const loaded = useRef<Record<string, string>>({});
+  /** Of the values the draft was made from. It covers fields this page does not show, so it can change while they do not. */
+  const versions = useRef<Record<string, string>>({});
   useEffect(() => {
-    // Re-sync when the list changes under us (another admin saved, or the query refetched). Same
-    // trade the per-card version made: a refetch wins over unsaved edits.
+    // Re-sync a tier when its values changed under us (another admin saved). One that came back the same keeps its unsaved
+    // edits: a save in the module table above also loads this list again.
     if (!limits.data) return;
-    setDrafts(Object.fromEntries(limits.data.map((row) => [row.tier, draftFromRow(row)])));
+    const fresh = limits.data.map((row) => ({ tier: row.tier, draft: draftFromRow(row) })).filter((r) => loaded.current[r.tier] !== JSON.stringify(r.draft));
+    for (const row of limits.data) versions.current[row.tier] = row.version;
+    for (const { tier, draft } of fresh) loaded.current[tier] = JSON.stringify(draft);
+    if (fresh.length > 0) setDrafts((prev) => ({ ...prev, ...Object.fromEntries(fresh.map((r) => [r.tier, r.draft])) }));
   }, [limits.data]);
 
   const save = useMutation({
-    mutationFn: (row: PlanTierLimitRow) => platformAdminPlanTierApi.update(row.tier, payloadFromDraft(drafts[row.tier] ?? draftFromRow(row))),
+    /** Only what was edited here: a colleague's save, or one in the module table, must not be undone by the rest of the row. */
+    mutationFn: async (row: PlanTierLimitRow) => {
+      const changes = changedFields(JSON.parse(loaded.current[row.tier]) as TierDraft, drafts[row.tier]);
+      if (Object.keys(changes).length > 0) await platformAdminPlanTierApi.update(row.tier, { ...changes, version: versions.current[row.tier] });
+    },
     onSuccess: () => {
       toast.success("Saved");
       runInBackground(queryClient.invalidateQueries({ queryKey: ["platform-admin", "plan-tier-limits"] }));
+      runInBackground(queryClient.invalidateQueries({ queryKey: PLAN_ACCESS_KEY }));
     },
-    onError: (err: any) => toast.error("Could not save", { description: err?.response?.data?.message ?? "Try again." })
+    onError: (err: any) => {
+      if (err?.response?.data?.code !== "PLAN_TIER_CHANGED") {
+        toast.error("Could not save", { description: err?.response?.data?.message ?? "Try again." });
+        return;
+      }
+      toast.error("Somebody else saved while you were working", { description: "Nothing was saved. The page shows the latest values now: make your change again." });
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["platform-admin", "plan-tier-limits"] }));
+    }
   });
   const savingTier = save.isPending ? (save.variables?.tier ?? null) : null;
 
@@ -372,13 +342,15 @@ export function PlatformAdminPlanTiers() {
     <ConsolePage
       eyebrow="Tenants"
       title="Plan tiers"
-      description="Every entitlement the platform enforces, per tier — seats, AI budget, the SSO and chat allow-lists, ten capabilities and seven quotas. Seat limit and AI budget can be overridden per organization on its own record; everything else here is tier-only."
+      description="What each plan includes: modules and their parts, seats, AI budget, sign-in and chat choices, and limits. One workspace can differ from its plan: set that on its own page."
     >
       {/* Hidden, not disabled, for a role without `platform:billing`: `GET /billing-settings` is
           itself a BILLING capability, so rendering the card for a SUPPORT or READ_ONLY operator
           would paint an error where a card should be. The route stays open to them because the
           plan-tier limits above ARE readable by everyone — the Stripe credentials are not. */}
       {canSeeBilling && <StripeBillingCard />}
+
+      <PlanModules canEdit={canSeeBilling} />
 
       {limits.isLoading && <Skeleton className="h-64 w-full" />}
       {!limits.isLoading && tiers.length === 0 && (

@@ -24,6 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Skeleton } from "../components/ui/skeleton";
 import { inboxApi, planApi, copilotApi, settingsApi, askAiApi, type AiAskExchangeRow, type SuggestedProviderOrderEntry } from "../services/api";
 import { useAuthStore } from "../store/auth";
+import { moduleOpen } from "../lib/module-access";
 import { cn } from "../lib/utils";
 import { runInBackground } from "../lib/run-in-background";
 
@@ -94,7 +95,7 @@ export function IntelligenceCenterPage() {
   const user = useAuthStore((state) => state.user);
   const canSeeRisk = Boolean(user?.permissions.includes(permissions.REPORTS_VIEW));
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
-  const canAsk = Boolean(user?.permissions.includes(permissions.TICKETS_VIEW));
+  const canAsk = Boolean(user?.permissions.includes(permissions.TICKETS_VIEW)) && moduleOpen(user, "ai.ask");
 
   const brief = useQuery({ queryKey: ["inbox", "brief"], queryFn: inboxApi.brief, staleTime: 60_000 });
   const work = useQuery({ queryKey: ["plan", "my-work"], queryFn: planApi.myWork, staleTime: 30_000 });

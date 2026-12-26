@@ -48,6 +48,7 @@ export function ProjectBudgetPanel({ projectId }: { projectId: string }) {
   // Burn billed in another currency: said beside "Spent", never added to it — the API keeps it out of
   // the burn, burn %, the forecast and the alerts, because there is no exchange rate to add it with.
   const elsewhere = otherCurrencyBurnText(budget?.otherCurrencyBurn);
+  const expensesElsewhere = otherCurrencyBurnText(budget?.otherCurrencyExpenses);
 
   return (
     <div className="grid gap-4">
@@ -86,6 +87,13 @@ export function ProjectBudgetPanel({ projectId }: { projectId: string }) {
           tone={budget?.overBudgetRisk ? "destructive" : "default"}
           icon={<TrendingDown className="h-4 w-4" />}
         />
+        {Boolean(budget?.expenses || expensesElsewhere) && (
+          <StatCard
+            label="Billed expenses"
+            value={money(budget?.expenses ?? 0, currency)}
+            hint={expensesElsewhere ? `Also claimed in other currencies, not in this figure: ${expensesElsewhere}.` : "Counted with Spent for the percentage and the alert."}
+          />
+        )}
         <StatCard label="Progress" value={`${progressPct}%`} icon={<Clock className="h-4 w-4" />} />
       </div>
 

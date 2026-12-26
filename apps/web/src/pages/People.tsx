@@ -1,11 +1,15 @@
 /**
- * WHAT: the People (HR) pages. The directory mounts HrDirectory; settings mounts the real HrmsSettingsCard. Routes and gates live in App.tsx and
- * the sidebar entries in components/Sidebar.tsx.
+ * WHAT: the People (HR) pages: directory, probation, approvals, documents and templates. Routes and gates live in App.tsx and
+ * the sidebar entries in components/Sidebar.tsx. HR settings are in Workspace settings only.
  */
-import { ClipboardCheck, FileCheck2, FileCog, FileText, SlidersHorizontal, Users } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
-import { useProbationEnabled } from "../components/attendance/WorkFromHome";
+import { ClipboardCheck, FileCheck2, FileCog, FileText, UserCheck, Users } from "lucide-react";
+import { Link, Navigate, useSearchParams } from "react-router";
+import { ProbationAdminView } from "../components/attendance/Probation";
+import { useHrStatus, useProbationEnabled } from "../components/attendance/WorkFromHome";
+import { EmptyState } from "../components/ui/empty-state";
+import { Skeleton } from "../components/ui/skeleton";
 import { canManageProbation } from "../lib/attendance-analytics";
+import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useAuthStore } from "../store/auth";
 import { HrDirectory } from "../components/people/HrDirectory";
 import { HrPageHeader, HrTabsList } from "../components/people/ui";
@@ -16,7 +20,6 @@ import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { HrDocumentQueue } from "../components/people/HrDocumentQueue";
 import { HrChecklistTemplates } from "../components/people/HrChecklistTemplates";
 import { HrDocumentTypes } from "../components/people/HrDocumentTypes";
-import { HrmsSettingsCard } from "./settings/HrmsSettingsCard";
 
 export function PeopleDirectoryPage() {
   const user = useAuthStore((s) => s.user);
@@ -29,9 +32,37 @@ export function PeopleDirectoryPage() {
         title="People directory"
         icon={Users}
         description="Everyone's HR record. Open a person to see or update their profile."
-        actions={showProbation ? <Link to="/app/attendance/org?view=probation" className="focus-ring inline-flex min-h-[44px] items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline">Probation reviews and confirmations</Link> : undefined}
+        actions={showProbation ? <Link to="/app/people/probation" className="focus-ring inline-flex min-h-[44px] items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline">Probation reviews and confirmations</Link> : undefined}
       />
       <HrDirectory />
+    </div>
+  );
+}
+
+/** Who sees it is the old Attendance > Organisation > Probation rule: tracking on, and an admin or hr:manage. */
+export function PeopleProbationPage() {
+  const user = useAuthStore((s) => s.user);
+  const status = useHrStatus();
+  const mayManage = Boolean(user) && canManageProbation({ role: user?.role ?? "", permissions: user?.permissions ?? [] });
+  // Probation notices link here for everybody who gets one. A manager's reviews are in My team, so take them there.
+  if (user && !mayManage && TEAM_VIEW_ROLES.has(user.role)) return <Navigate to="/app/team#probation-reviews" replace />;
+  let body = <ProbationAdminView />;
+  if (status.isLoading) body = <Skeleton className="h-64 w-full" />;
+  else if (!mayManage) {
+    body = (
+      <EmptyState
+        icon={UserCheck}
+        title="This page is for HR and admins"
+        description="Ask HR if you need to know about a probation."
+      />
+    );
+  } else if (!status.data?.probationEnabled) {
+    body = <EmptyState icon={UserCheck} title="Probation tracking is off" description="A super admin or an HR Admin switches it on in Workspace settings, People (HR)." />;
+  }
+  return (
+    <div className="grid min-w-0 gap-5">
+      <HrPageHeader title="Probation" icon={UserCheck} description="Who is on probation, when it ends, and confirming or extending it." />
+      {body}
     </div>
   );
 }
@@ -91,15 +122,6 @@ export function PeopleTemplatesPage() {
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title="HR templates" icon={FileCheck2} description="Checklists HR starts for a person. Editing a template never changes checklists already started." />
       <HrChecklistTemplates />
-    </div>
-  );
-}
-
-export function PeopleSettingsPage() {
-  return (
-    <div className="grid min-w-0 gap-5">
-      <HrPageHeader title="HR settings" icon={SlidersHorizontal} description="Switch People (HR) modules on and set the HR policies for this workspace." />
-      <HrmsSettingsCard readOnly={false} />
     </div>
   );
 }

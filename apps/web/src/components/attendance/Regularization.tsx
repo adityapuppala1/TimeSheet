@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox, PencilLine } from "lucide-react";
 import { useState } from "react";
 import { runInBackground } from "../../lib/run-in-background";
+import { decidesAsLine } from "../../lib/decides-as";
 import { addDayKeys } from "../../lib/attendance-calendar";
 import { clockText } from "../../lib/attendance-status";
 import { MY_TODAY_QUERY_KEY, regularizationApi, type RegularizationRow } from "../../services/attendance-api";
@@ -23,6 +24,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
+import { useModuleAllowed } from "../../lib/module-access";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
@@ -31,8 +33,17 @@ export const REGULARIZATION_KEY = ["attendance", "regularizations"] as const;
 /** The corrections switch as the signed-in person sees it: null while off. */
 export function useRegularization(): { maxDaysBack: number } | null {
   const today = useMyToday();
+  const allowed = useModuleAllowed("attendance.corrections");
   const r = today.data?.regularization;
-  return r?.enabled ? { maxDaysBack: r.maxDaysBack } : null;
+  return allowed && r?.enabled ? { maxDaysBack: r.maxDaysBack } : null;
+}
+
+/** Whether to ask for corrections to decide. Without punch-in there is no switch to read, so the list is asked and says "off" itself. */
+export function useCorrectionsToDecide(): boolean {
+  const reg = useRegularization();
+  const punch = useModuleAllowed("attendance.punch");
+  const allowed = useModuleAllowed("attendance.corrections");
+  return allowed && (!punch || Boolean(reg));
 }
 
 /** "HH:mm" from an ISO instant, in the browser's zone (pure apart from the zone). */
@@ -155,11 +166,11 @@ export function RegularizationDayAction({ date, punchInAt, punchOutAt }: Readonl
 
 /** For the nav badge: corrections waiting on me (0 while off). */
 export function useRegularizationPending(enabled: boolean): number {
-  const reg = useRegularization();
+  const reg = useCorrectionsToDecide();
   const q = useQuery({
     queryKey: [...REGULARIZATION_KEY, "inbox"],
     queryFn: regularizationApi.inbox,
-    enabled: enabled && Boolean(reg),
+    enabled: enabled && reg,
     staleTime: 60_000,
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
@@ -179,7 +190,7 @@ function InboxItem({ r, busy, onDecide }: Readonly<{ r: RegularizationRow; busy:
           {r.workDate} · asks for {pair(r.punchInAt, r.punchOutAt)}
         </p>
         <p className="text-xs text-muted-foreground">Recorded now: {pair(r.originalPunchInAt, r.originalPunchOutAt)}</p>
-        {r.onBehalfOf && <p className="text-xs text-muted-foreground">You are deciding on behalf of their approver.</p>}
+        {decidesAsLine(r) && <p className="text-xs text-muted-foreground">{decidesAsLine(r)}</p>}
         {r.reason && <p className="mt-1 break-words text-xs">“{r.reason}”</p>}
       </div>
       {rejecting ? (
@@ -212,9 +223,9 @@ function InboxItem({ r, busy, onDecide }: Readonly<{ r: RegularizationRow; busy:
 }
 
 export function RegularizationInbox() {
-  const reg = useRegularization();
+  const reg = useCorrectionsToDecide();
   const invalidate = useInvalidate();
-  const inbox = useQuery({ queryKey: [...REGULARIZATION_KEY, "inbox"], queryFn: regularizationApi.inbox, enabled: Boolean(reg) });
+  const inbox = useQuery({ queryKey: [...REGULARIZATION_KEY, "inbox"], queryFn: regularizationApi.inbox, enabled: reg });
   const decide = useMutation({
     mutationFn: ({ id, decision, note }: { id: string; decision: "APPROVE" | "REJECT"; note?: string }) => regularizationApi.decide(id, decision, note),
     onSuccess: (_r, v) => {
@@ -226,7 +237,7 @@ export function RegularizationInbox() {
       invalidate();
     }
   });
-  if (!reg) return null;
+  if (!reg || inbox.data?.off) return null;
   const items = inbox.data?.items ?? [];
   return (
     <SectionCard title="Attendance corrections" description="Missed or wrong punches for a past day. Approving replaces that day's punch; the original stays in the history." headingId="att-reg-inbox">

@@ -26,6 +26,9 @@ import { Topbar } from "../components/Topbar";
 import { AppLoader } from "../components/ui/app-loader";
 import { ContextualAiPanel } from "../components/ContextualAiPanel";
 import { useAuthStore } from "../store/auth";
+import { NotForRole } from "../components/access/NotForRole";
+import { moduleOpen, pageAllowed } from "../lib/module-access";
+import { MODULE_REFUSED_EVENT } from "../services/api";
 import { loginUrlFor } from "../utils/return-to";
 
 export function AppLayout() {
@@ -54,6 +57,23 @@ export function AppLayout() {
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per signed-in user
   }, [user?.id]);
+  // A call was refused because this role has lost a module (somebody changed it while this tab was open): read the
+  // session again, so the menu and the page follow.
+  useEffect(() => {
+    let last = 0;
+    const refresh = () => {
+      if (Date.now() - last < 10_000) return;
+      last = Date.now();
+      authApi
+        .me()
+        .then(setUser)
+        .catch(() => {
+          /* the next request says the same again */
+        });
+    };
+    window.addEventListener(MODULE_REFUSED_EVENT, refresh);
+    return () => window.removeEventListener(MODULE_REFUSED_EVENT, refresh);
+  }, [setUser]);
   // The SAME loader the route-level Suspense fallback uses (App.tsx's PageShell). A page refresh
   // crosses both gates in turn — session hydration first, then the lazy route chunk — and when the
   // two looked different that read as the app loading twice. One loader, one message.
@@ -97,12 +117,12 @@ export function AppLayout() {
               without it the last ~56px of every page's content renders underneath the fixed
               bar on phone/tablet (e.g. a page-bottom submit button becomes unreachable). */}
           <div className="mx-auto w-full max-w-7xl p-4 pb-32 lg:p-6 lg:pb-6">
-            <Outlet />
+            {pageAllowed(user, `${location.pathname}${location.search}`) ? <Outlet /> : <NotForRole />}
           </div>
           <MobileNav />
         </main>
       </div>
-      {user.permissions.includes("tickets:view") && <ContextualAiPanel key={`${user.id}:${user.role}`} />}
+      {user.permissions.includes("tickets:view") && moduleOpen(user, "ai.ask") && <ContextualAiPanel key={`${user.id}:${user.role}`} />}
       {/* Overlays the shell rather than replacing it, for the same reason BackendHealthGate does:
           unmounting the app would destroy in-progress state, and the gate lifts on its own the
           moment the server says the requirements are met. */}

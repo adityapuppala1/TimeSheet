@@ -15,6 +15,7 @@ import { toast } from "../ui/toaster";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { HrChecklistNoteDialog } from "./HrChecklistNoteDialog";
 import { HrChecklistTaskRow } from "./HrChecklistTaskRow";
+import { ChecklistActionLink } from "../joining/ChecklistActionLink";
 
 export function HrMyTasksCard() {
   const status = useHrmsStatus();
@@ -65,7 +66,7 @@ export function HrMyTasksCard() {
         ))}
         <ul className="grid min-w-0 gap-2">
           {items.map((item) => (
-            <HrChecklistTaskRow key={item.task.id} task={item.task} mode="mine" subject={item.subject} kind={item.kind} busy={busyTaskId !== null} readOnly={!checklistKindOn(status, item.kind)} onAction={onAction} />
+            <HrChecklistTaskRow key={item.task.id} task={item.task} mode="mine" subject={item.subject} kind={item.kind} busy={busyTaskId !== null} readOnly={!checklistKindOn(status, item.kind)} onAction={onAction} actionLink={item.task.action ? <ChecklistActionLink action={item.task.action} subject={item.subject} mode="mine" /> : undefined} />
           ))}
         </ul>
       </CardContent>

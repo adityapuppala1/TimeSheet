@@ -59,19 +59,22 @@ import { OptionalHolidayControl } from "./OptionalHolidayControl";
 import { CoverageNote } from "./AbsenceInsights";
 import { MyLapseForecastLine } from "./LeaveLiability";
 import { optionalSummary, optionalTaken } from "../../lib/holiday-opt-in";
+import { pageAllowed } from "../../lib/module-access";
+import { useAuthStore } from "../../store/auth";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
 /* ---------------------------------- sub-navigation ---------------------------------- */
 
 export function LeaveNav() {
+  const user = useAuthStore((s) => s.user);
   const wfhOn = useWfhEnabled();
   const items = [
     { to: "/app/attendance/leave", label: "Apply", icon: CalendarPlus, end: true },
     { to: "/app/attendance/leave/requests", label: "My requests", icon: List, end: false },
     ...(wfhOn ? [{ to: "/app/attendance/leave/wfh", label: "Work from home", icon: Home, end: false }] : []),
     { to: "/app/attendance/leave/holidays", label: "Holidays", icon: Star, end: false }
-  ];
+  ].filter((item) => pageAllowed(user, item.to));
   return (
     <nav aria-label="Leave" className="flex gap-2 overflow-x-auto pb-1">
       {items.map((i) => (

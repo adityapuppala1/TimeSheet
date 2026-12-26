@@ -268,7 +268,7 @@ export const SheetContent = React.forwardRef<
     <SheetOverlay />
     <DialogPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
       {children}
-      <DialogPrimitive.Close className="focus-ring absolute right-4 top-4 z-20 rounded-sm opacity-70 transition hover:opacity-100">
+      <DialogPrimitive.Close className="focus-ring absolute right-4 top-4 z-20 rounded-sm opacity-70 transition after:absolute after:-inset-[15px] hover:opacity-100">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

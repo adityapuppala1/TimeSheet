@@ -1,7 +1,8 @@
-/** The person's own PROFILE_SENSITIVE requests: waiting ones (with Cancel) and the last 90 days of decisions. Masked values only. */
+/** The person's own requests (profile values and document changes): waiting ones (with Cancel) and the last 90 days of decisions. Masked values only. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { HR_CHANGE_STATUS_TEXT, HR_CHANGE_STATUS_TONE } from "../../lib/hr-approvals";
+import { documentsChanged } from "../../lib/hr-documents-changed";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrApprovalsApi, hrProfileApi, hrProfileChangesKey } from "../../services/hr-api";
@@ -19,6 +20,10 @@ function timeline(createdAt: string, decidedAt: string | null): string {
   return decidedAt ? requested + ", decided " + WHEN.format(new Date(decidedAt)) : requested;
 }
 
+/** A document request has no values to compare: its masked words say what was asked. */
+const DOCUMENT_ASKS: Record<string, string> = { "New copy": "Asked for a new copy to replace it", Removed: "Asked for it to be removed" };
+const documentAsk = (i: { beforeMasked: string | null; afterMasked: string | null }) => (i.beforeMasked === "Document on file" ? DOCUMENT_ASKS[i.afterMasked ?? ""] : undefined);
+
 export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>) {
   const qc = useQueryClient();
   const list = useQuery({ queryKey: hrProfileChangesKey(userId), queryFn: () => hrProfileApi.changes(userId) });
@@ -28,7 +33,8 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
     mutationFn: (id: string) => hrApprovalsApi.cancel(id),
     onSuccess: async () => {
       toast.success("Request cancelled");
-      await qc.invalidateQueries({ queryKey: ["hr", "profile"] });
+      // A cancelled DOCUMENT_CHANGE also clears the notice on the Documents tab.
+      await documentsChanged(qc);
       setTarget(null);
     },
     onError: (err) => toast.error("Could not cancel the request", { description: serverMessage(err, "Try again.") })
@@ -47,7 +53,11 @@ export function HrSubjectChanges({ userId }: Readonly<{ userId: "me" | string }>
         <p className="min-w-0 text-sm font-semibold">{i.fieldLabel}</p>
         <Badge variant={HR_CHANGE_STATUS_TONE[i.status]}>{HR_CHANGE_STATUS_TEXT[i.status]}</Badge>
       </div>
-      <p className="break-all font-mono text-xs text-muted-foreground">{`${i.beforeMasked ?? "Not added"} to ${i.afterMasked ?? "Not added"}`}</p>
+      {documentAsk(i) ? (
+        <p className="text-xs text-muted-foreground">{documentAsk(i)}</p>
+      ) : (
+        <p className="break-all font-mono text-xs text-muted-foreground">{`${i.beforeMasked ?? "Not added"} to ${i.afterMasked ?? "Not added"}`}</p>
+      )}
       <p className="text-xs text-muted-foreground">{timeline(i.createdAt, i.decidedAt)}</p>
       {i.madeByMe && i.decisionNote && <p className="whitespace-pre-line break-words text-xs">Note: {i.decisionNote}</p>}
       {i.status === "PENDING" && i.canCancel && (

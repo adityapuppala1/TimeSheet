@@ -1,3 +1,5 @@
+import { canChangeHrSettings, type HrmsViewer } from "@timesheet/shared";
+
 /**
  * Which tab Workspace Settings opens on, decided from the URL.
  *
@@ -25,6 +27,7 @@ export const SETTINGS_TABS = new Set([
   "branding",
   "reminders",
   "emails",
+  "access",
   "mail-server",
   "ticketing",
   "planning",
@@ -46,12 +49,27 @@ export const SETTINGS_TABS = new Set([
   "bcc"
 ]);
 
+/** The two tabs an HR Admin runs. Every other tab is the super admin's and is neither shown nor fetched for them. */
+export const HR_ADMIN_SETTINGS_TABS = new Set(["attendance", "people"]);
+
+/** Who may open Workspace settings: a super admin (all of it) or an HR Admin with hr:config (their two tabs). The route
+ *  (App.tsx), Sidebar.tsx and command-palette.tsx all ask this one rule. */
+export function canOpenWorkspaceSettings(user: HrmsViewer): boolean {
+  return user?.role === "SUPER_ADMIN" || canChangeHrSettings(user);
+}
+
+export function settingsTabsFor(role: string | undefined): ReadonlySet<string> {
+  return role === "SUPER_ADMIN" ? SETTINGS_TABS : HR_ADMIN_SETTINGS_TABS;
+}
+
 /** The tab to open on. `?tab=` wins when it names a real tab; `?billing=` (Stripe's redirect, which
  *  carries `success` or `cancelled`) falls back to Billing; everything else gets the default.
  *  Read once, at mount — after that the tab strip belongs to the user. */
-export function initialSettingsTab(params: URLSearchParams): string {
+export function initialSettingsTab(params: URLSearchParams, role: string | undefined): string {
   const requested = params.get("tab");
-  if (requested && SETTINGS_TABS.has(requested)) return requested;
+  const tabs = settingsTabsFor(role);
+  if (requested && tabs.has(requested)) return requested;
+  if (!tabs.has("reminders")) return "attendance";
   if (params.has("billing")) return "billing";
   return "reminders";
 }

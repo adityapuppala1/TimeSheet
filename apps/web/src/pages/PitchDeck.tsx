@@ -130,7 +130,7 @@ const SURFACES = [
   { title: "Plan", body: "Gantt with four dependency types, baselines, critical path, portfolios, capacity, budgets, and a risk score from six measured signals." },
   { title: "Track", body: "Timesheets and Jira-style ticketing on the same rows, with saved views, custom fields and admin-defined workflows." },
   { title: "Attend", body: "Optional punch-in, holiday calendars, missed-day reasons and leave with balances and approvals — off until a workspace opts in, from Team up, with shifts, work sites, correction requests, overtime claims, comp-off, a kiosk QR punch, approval cover, calendar sync and a payroll CSV, punches accepted from the web, API, webhook, MCP, CSV or an HRMS, and a dashboard that never counts a day off as a gap. Since 7.5: worked hours and overtime, late-mark proposals a super admin confirms, forgotten-punch-out reminders, a payroll month lock, an absence score, a punch map for managers and an AI weekly summary built from counts only." },
-  { title: "People", body: "An opt-in HR module, plan-tiered: encrypted profiles with a second person checking bank, ID and name changes, a private document store with expiry reminders, joining checklists and policy acknowledgements — retention reviews with a two-person erase and Download my data — and from Enterprise probation reviews, exits with notice rules and a payroll hand-off file. No salary is calculated, and Ask AI never reads HR data." },
+  { title: "People", body: "An opt-in HR module, plan-tiered: hiring from request to offer, a joining page, encrypted profiles with a second person checking bank, ID and name changes, documents, policies, performance reviews, HR help with private reports and an equipment register. Enterprise adds positions, exits and settlement dates, expense claims, surveys, training, pay records and a payroll hand-off file. No salary or tax is calculated." },
   { title: "Intake", body: "Email, Slack, Teams, Google Chat, Telegram and public request forms — all landing as routed, prioritized tickets." },
   { title: "Connect", body: "GitHub repo, branch and PR pickers; webhooks from GitLab, Bitbucket, Gitea, Forgejo and Azure DevOps; SonarQube's quality gate and issues, and eslint --format json, taken verbatim; an optional CI or quality gate on Resolved." },
   { title: "Verify", body: "A resolved security ticket is a claim the next scan settles — verified fixed with the run and commit that proved it, or reopened with the evidence and the SLA clock restarted. Findings are fingerprinted so a nightly scan stops multiplying them, and routed by repository and path to the module that owns the code." },
@@ -141,7 +141,8 @@ const SURFACES = [
   { title: "Govern", body: "Change management with risk derived from impact × likelihood, the workspace's own approval chain, and a register that reports its own change-failure rate and approval turnaround." },
   { title: "Automate", body: "Named AI teammates and reviewable flows — assembled from capabilities the workspace already runs, propose-by-default, priced per run on the same ledger as human work." },
   { title: "Operate", body: "A control plane for whoever runs the deployment: one maintenance window armed across every workspace and read-only inside them, per-tenant database monitoring with a year of growth history, five operator roles with a two-person rule on what cannot be undone, and an AI advisor that reads the metrics and proposes — never executes." },
-  { title: "Account", body: "A nightly per-workspace snapshot behind list-price MRR, churn, NRR/GRR, trial conversion and signup cohorts, plus account health that names the signal rather than returning a score — and a fleet alert digest that only reports what changed." }
+  { title: "Account", body: "A nightly per-workspace snapshot behind list-price MRR, churn, NRR/GRR, trial conversion and signup cohorts, plus account health that names the signal rather than returning a score — and a fleet alert digest that only reports what changed." },
+  { title: "Access", body: "Each role can be given less: a module or a part of it switched off per role, with what depends on it shown first. Accounts marked External stay out of attendance, leave, payroll and HR, and uploads can be checked by your own ClamAV before they are stored." }
 ];
 
 /** Deployment posture. All of it is a property of the repository, not a plan. */
@@ -186,6 +187,11 @@ const NEXT = [
     title: "Verification beyond the scanner",
     body: "A resolved security ticket is now settled by the next scan. The same argument applies to a change request that claims a defect is fixed and to a test run that claims a regression is gone, and neither is wired to the verification ladder yet. Deliberately not generalised on day one: the security case is the one with a fingerprint stable enough to prove absence, and building the abstraction before the second instance exists is how it gets built wrong.",
     status: "Scoped, not started"
+  },
+  {
+    title: "Outside services for hiring",
+    body: "Posting to a job board, ordering a background check and sending an offer for signature are recorded by hand today. The connection layer is built, but no vendor is connected: each one needs the customer's own account and that vendor's API.",
+    status: "Waiting on vendor access"
   }
 ];
 

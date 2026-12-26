@@ -20,7 +20,7 @@ export function CardError({ message, onRetry }: Readonly<{ message: string; onRe
         <span className="min-w-0">{message}</span>
       </p>
       <Button size="sm" variant="outline" onClick={onRetry} className="min-h-[44px] sm:min-h-8">
-        Retry
+        Try again
       </Button>
     </div>
   );

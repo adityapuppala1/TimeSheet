@@ -85,8 +85,8 @@ export const SLIDES = [
     points: [
       ["Plan", "Gantt with four dependency types, baselines, critical path, portfolios, capacity, budgets, and a risk score from six measured signals."],
       ["Track", "Timesheets and Jira-style ticketing on the same rows, with saved views, custom fields and admin-defined workflows."],
-      ["Attend", "Optional punch-in, holiday calendars, missed-day reasons and leave with balances and approvals — off until a workspace opts in, from Team up, with shifts, work sites, correction requests, overtime claims, comp-off, a kiosk QR punch, approval cover, calendar sync and a payroll CSV, punches accepted from the web, API, webhook, MCP, CSV or an HRMS, and a dashboard that never counts a day off as a gap. Since 7.5: worked hours and overtime, late-mark proposals a super admin confirms, forgotten-punch-out reminders, a payroll month lock, an absence score, a punch map for managers and an AI weekly summary built from counts only."],
-      ["People", "An opt-in HR module, plan-tiered: encrypted profiles with a second person checking bank, ID and name changes, a private document store with expiry reminders, joining checklists and policy acknowledgements — retention reviews with a two-person erase and Download my data — and from Enterprise probation reviews, exits with notice rules and a payroll hand-off file. No salary is calculated, and Ask AI never reads HR data."],
+      ["Attend", "Optional punch-in, rosters, leave and overtime, late marks and a payroll month lock. From Team up."],
+      ["People", "Opt-in HR, plan-tiered: hiring, joining, encrypted records, reviews and HR help; exits, expenses and pay records on Enterprise. No salary is calculated."],
       ["Intake", "Email, Slack, Teams, Google Chat, Telegram and public request forms — all landing as routed, prioritized tickets."],
       ["Connect", "GitHub repo, branch and PR pickers; webhooks from GitLab, Bitbucket, Gitea, Forgejo and Azure DevOps; SonarQube's quality gate and issues, and eslint --format json, taken verbatim; an optional CI or quality gate on Resolved."],
       ["Verify", "A resolved security ticket is a claim the next scan settles — verified fixed with the run and commit that proved it, or reopened with the evidence and the SLA clock restarted. Findings are fingerprinted so a nightly scan stops multiplying them, and routed by repository and path to the module that owns the code."],
@@ -97,7 +97,8 @@ export const SLIDES = [
       ["Govern", "Change management with risk from impact × likelihood, the workspace's own approval chain, and a register reporting its own change-failure rate."],
       ["Automate", "Named AI teammates and reviewable flows — propose-by-default, priced per run on the same ledger as human work."],
       ["Operate", "A control plane for whoever runs the deployment: one maintenance window armed across every workspace and read-only inside them, per-tenant database monitoring with a year of growth history, five operator roles with a two-person rule on what cannot be undone, and an AI advisor that proposes rather than executes."],
-      ["Account", "A nightly per-workspace snapshot behind list-price MRR, churn, NRR/GRR, trial conversion and signup cohorts, plus account health that names the signal rather than returning a score — and a fleet alert digest that only reports what changed."]
+      ["Account", "A nightly per-workspace snapshot behind list-price MRR, churn, NRR/GRR, trial conversion and signup cohorts, plus account health that names the signal rather than returning a score — and a fleet alert digest that only reports what changed."],
+      ["Access", "Each role can be given less: a module or a part of it switched off per role, with what depends on it shown first. Accounts marked External stay out of attendance, leave, payroll and HR, and uploads can be checked by your own ClamAV before they are stored."]
     ]
   },
   {
@@ -182,13 +183,14 @@ export const SLIDES = [
   {
     id: "next",
     label: "What's next",
-    title: "Five things, honestly labelled",
+    title: "Six things, honestly labelled",
     points: [
-      ["Ambient identity verification — deliberately gated on consent design", "Face checks are hands-free inside the dialog today. Continuous background scanning is the obvious next step and is deliberately not built: a camera running unprompted during ordinary work is a different consent posture, and that is a customer's decision to opt into rather than ours to assume."],
+      ["Ambient identity verification — deliberately gated on consent design", "Continuous background face scanning is deliberately not built: a camera running unprompted is a consent decision for the customer."],
       ["Retrieval for Ask AI — scoped, not started", "Today Ask AI stuffs the most recently updated tickets into the prompt and never uses the question to choose which ones. A ticket outside that window is invisible, and no amount of prompt tuning fixes that."],
       ["Evaluation-gated prompt rollout — next", "The pieces exist: golden sets, prompt versions, and a scoring runner. The next step is refusing to activate a prompt version that scores worse than the one it replaces."],
-      ["Invoicing on top of attestations — under consideration", "Subscription billing is done: Stripe checkout, in-place plan changes with proration, the customer portal and invoice history. What is missing is the other direction — invoicing a client for the approved, rate-snapshotted, identity-verified hours the attestation PDF already proves. The record exists; the billing document does not."],
-      ["Verification beyond the scanner — scoped, not started", "A resolved security ticket is now settled by the next scan. The same argument applies to a change request claiming a defect is fixed and a test run claiming a regression is gone, and neither is wired to the ladder yet. Deliberately not generalised on day one: building the abstraction before the second instance exists is how it gets built wrong."]
+      ["Invoicing on top of attestations — under consideration", "Subscription billing is done. Invoicing a client for the approved hours an attestation proves is not."],
+      ["Verification beyond the scanner — scoped, not started", "The next scan settles a security fix today. Change requests and test runs are not yet verified the same way."],
+      ["Outside services for hiring — waiting on vendor access", "Job boards, background checks and e-signature are recorded by hand. No vendor is connected yet: each needs your own account and its API."]
     ]
   },
   {

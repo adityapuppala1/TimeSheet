@@ -109,6 +109,8 @@ import {
   shiftDay
 } from "../components/email/EmailAnalyticsDetail";
 
+/** The API leaves their real sends out (services/private-mail.ts). */
+const PRIVATE_LOGS = new Set(["hr.help_update", "hr.survey"]);
 const FALLBACK_DEFAULT = `<h2>Title</h2>
 <p>Hi {{name}}, your action is required.</p>
 <p>You can use any of the listed variables.</p>`;
@@ -530,8 +532,8 @@ function TemplateBreakdownCard({
           <CardTitle className="text-base">Per-template breakdown</CardTitle>
           <CardDescription>
             Counts come from <code>EmailLog</code>, reconciled back to these cards. Rows marked{" "}
-            <Badge variant="warning">shared</Badge> report a combined total for two templates that the log cannot
-            tell apart — don't add those two rows together.
+            <Badge variant="warning">shared</Badge> report a combined total for templates that the log cannot
+            tell apart — don't add those rows together.
           </CardDescription>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center xl:max-w-[640px] xl:justify-end">
@@ -813,6 +815,7 @@ function FailureBreakdownCard() {
       </CardHeader>
       <CardContent className="grid gap-3">
         {failures.isLoading && <Skeleton className="h-24 w-full" />}
+        {data && <p className="text-xs text-muted-foreground">HR help notices are never listed here, for privacy. Send a test of that template to check delivery.</p>}
         {data && data.reasons.length === 0 && (
           <div className="grid place-items-center gap-2 py-8 text-center text-sm text-muted-foreground">
             <CheckCircle2 className="h-5 w-5 text-success" />
@@ -1712,7 +1715,7 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
                         {(log.data ?? []).length === 0 && !log.isLoading && (
                           <div className="grid place-items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
                             <Mail className="h-5 w-5" />
-                            <p>No sends yet for this template.</p>
+                            <p>{PRIVATE_LOGS.has(template?.key ?? "") ? "Only test sends are listed here. Real ones are left out for privacy." : "No sends yet for this template."}</p>
                           </div>
                         )}
                         {(log.data ?? []).map((entry: EmailLogRow) => (

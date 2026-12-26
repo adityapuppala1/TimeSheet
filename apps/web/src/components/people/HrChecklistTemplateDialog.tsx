@@ -7,6 +7,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import {
+  HR_CHECKLIST_ACTION_KIND,
+  HR_CHECKLIST_ACTION_LABELS,
   HR_CHECKLIST_DESCRIPTION_MAX,
   HR_CHECKLIST_LIVE_KINDS,
   HR_CHECKLIST_KIND_LABELS,
@@ -19,8 +21,10 @@ import {
   HR_CHECKLIST_TASK_DESCRIPTION_MAX,
   HR_CHECKLIST_TASK_TITLE_MAX,
   HR_CHECKLIST_MONTH_OWNER_ROLES,
+  hrChecklistActions,
   hrChecklistOwnerRoles,
   hrChecklistTemplateInputSchema,
+  type HrChecklistAction,
   type HrChecklistKind,
   type HrChecklistOwnerRole,
   type HrChecklistTemplateDetailView,
@@ -64,6 +68,7 @@ interface TaskDraft {
   offsetDays: string;
   required: boolean;
   docTypeId: string;
+  action: HrChecklistAction | "";
 }
 
 interface Draft {
@@ -74,7 +79,7 @@ interface Draft {
 }
 
 let nextKey = 1;
-const blankTask = (): TaskDraft => ({ key: nextKey++, title: "", description: "", ownerRole: "HR", ownerUserId: null, ownerName: null, offsetDays: "0", required: true, docTypeId: "" });
+const blankTask = (): TaskDraft => ({ key: nextKey++, title: "", description: "", ownerRole: "HR", ownerUserId: null, ownerName: null, offsetDays: "0", required: true, docTypeId: "", action: "" });
 
 function draftOf(detail: HrChecklistTemplateDetailView | null, firstKind: HrChecklistKind): Draft {
   if (!detail) return { kind: firstKind, name: "", description: "", tasks: [blankTask()] };
@@ -91,7 +96,8 @@ function draftOf(detail: HrChecklistTemplateDetailView | null, firstKind: HrChec
       ownerName: t.owner?.name ?? null,
       offsetDays: String(t.offsetDays),
       required: t.required,
-      docTypeId: t.requiresDocumentType?.id ?? ""
+      docTypeId: t.requiresDocumentType?.id ?? "",
+      action: t.action ?? ""
     }))
   };
 }
@@ -130,7 +136,9 @@ function bodyOf(draft: Draft) {
       ownerUserId: HR_CHECKLIST_NAMED_OWNER_ROLES.includes(t.ownerRole) ? t.ownerUserId : null,
       offsetDays: parseOffset(t.offsetDays),
       required: t.required,
-      requiresDocumentTypeId: t.docTypeId === "" ? null : t.docTypeId
+      requiresDocumentTypeId: t.docTypeId === "" ? null : t.docTypeId,
+      // What the task opens; left out when nothing.
+      ...(t.action === "" ? {} : { action: t.action })
     }))
   };
 }
@@ -194,7 +202,10 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
   const changeKind = (kind: HrChecklistKind) =>
-    setDraft((d) => ({ ...d, kind, tasks: d.tasks.map((t) => (ownerRolesFor(kind).includes(t.ownerRole) ? t : { ...t, ownerRole: "HR", ownerUserId: null, ownerName: null })) }));
+    setDraft((d) => ({ ...d, kind, tasks: d.tasks.map((t) => {
+      const owned = ownerRolesFor(kind).includes(t.ownerRole) ? t : { ...t, ownerRole: "HR" as const, ownerUserId: null, ownerName: null };
+      return t.action !== "" && HR_CHECKLIST_ACTION_KIND[t.action] !== kind ? { ...owned, action: "" as const } : owned;
+    }) }));
   const patchTask = (key: number, p: Partial<TaskDraft>) => setDraft((d) => ({ ...d, tasks: d.tasks.map((t) => (t.key === key ? { ...t, ...p } : t)) }));
   const removeTask = (key: number) => setDraft((d) => ({ ...d, tasks: d.tasks.filter((x) => x.key !== key) }));
   const move = (index: number, by: -1 | 1) =>
@@ -330,6 +341,19 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
                   ))}
                 </select>
               </div>
+              {hrChecklistActions.some((a) => HR_CHECKLIST_ACTION_KIND[a] === draft.kind) && (
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor={`${id}-action`}>{`Task ${i + 1} opens`}</Label>
+                  <select id={`${id}-action`} className={selectClass} value={t.action} onChange={(e) => patchTask(t.key, { action: e.target.value as HrChecklistAction | "" })}>
+                    <option value="">Nothing</option>
+                    {hrChecklistActions.filter((a) => HR_CHECKLIST_ACTION_KIND[a] === draft.kind).map((a) => (
+                      <option key={a} value={a}>
+                        {HR_CHECKLIST_ACTION_LABELS[a]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="flex min-h-[44px] items-center gap-2">
                 <Checkbox id={`${id}-req`} checked={t.required} onCheckedChange={(v) => patchTask(t.key, { required: v === true })} />
                 <Label htmlFor={`${id}-req`}>{`Task ${i + 1} is required`}</Label>

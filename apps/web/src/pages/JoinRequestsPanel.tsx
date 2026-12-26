@@ -13,6 +13,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Inbox, UserPlus, X } from "lucide-react";
 import { useState } from "react";
+import type { AccountType } from "@timesheet/shared";
+import { AccountTypeField } from "../components/users/AccountType";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
@@ -49,12 +51,13 @@ function ApproveDialog({ request, onClose }: { request: JoinRequestRow | null; o
   const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
   const roles = grantableRoles(viewerRole, { hrmsCore });
   const [role, setRole] = useState<string>("EMPLOYEE");
+  const [accountType, setAccountType] = useState<AccountType>("EMPLOYEE");
   const [refusal, setRefusal] = useState<{ text: string; billing: boolean } | null>(null);
   const billing = useQuery({ queryKey: ["billing", "status"], queryFn: billingApi.status, enabled: Boolean(request) });
   const seats = billing.data ? seatLine(billing.data.seatLimit, billing.data.activeSeats) : null;
 
   const approve = useMutation({
-    mutationFn: () => joinRequestApi.approve(request!.id, role === "EMPLOYEE" ? undefined : role),
+    mutationFn: () => joinRequestApi.approve(request!.id, { role: role === "EMPLOYEE" ? undefined : role, accountType: accountType === "EMPLOYEE" ? undefined : accountType }),
     onSuccess: (result) => {
       toast.success(result.linked ? `${request!.name} already had an account — linked` : `${request!.name} was added`, {
         description: result.linked ? "No new seat was used." : "They've been emailed a link to choose their password."
@@ -62,13 +65,14 @@ function ApproveDialog({ request, onClose }: { request: JoinRequestRow | null; o
       runInBackground(queryClient.invalidateQueries({ queryKey: ["join-requests"] }));
       runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
       runInBackground(queryClient.invalidateQueries({ queryKey: ["billing", "status"] }));
-      onClose();
+      close();
     },
     onError: (err) => setRefusal(approveErrorMessage(err))
   });
 
   const close = () => {
     setRole("EMPLOYEE");
+    setAccountType("EMPLOYEE");
     setRefusal(null);
     onClose();
   };
@@ -96,6 +100,7 @@ function ApproveDialog({ request, onClose }: { request: JoinRequestRow | null; o
           </Select>
           {roles.length === 1 && <p className="text-xs text-muted-foreground">Only a super admin can add someone as more than an Employee.</p>}
         </div>
+        {viewerRole === "SUPER_ADMIN" && <AccountTypeField id="join-account-type" value={accountType} onChange={setAccountType} canChange />}
         {seats && <p className={`text-sm ${seats.full ? "text-destructive" : "text-muted-foreground"}`}>{seats.text}</p>}
         {refusal && (
           <p className="text-sm text-destructive">

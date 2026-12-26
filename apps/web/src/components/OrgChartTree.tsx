@@ -19,7 +19,7 @@ import { select } from "d3-selection";
 // patch `.transition()` itself relies on.
 import "d3-transition";
 import { zoom, zoomIdentity, type D3ZoomEvent } from "d3-zoom";
-import { ChevronsDownUp, ChevronsUpDown, Crown, HeartHandshake, Maximize2, Minus, Plus, Shield, ShieldCheck, User, UserCog, UsersRound } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Crown, HeartHandshake, Maximize2, Minus, Plus, Shield, ShieldCheck, User, UserCog, UserSearch, UsersRound } from "lucide-react";
 import { roles } from "@timesheet/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { OrgChartNode } from "../services/api";
@@ -46,6 +46,7 @@ const ROLE_STYLES: Record<string, { icon: typeof Crown; badge: string; ring: str
   HR: { icon: HeartHandshake, badge: "bg-teal-500/15 text-teal-600 dark:text-teal-400", ring: "border-teal-500/40" },
   MANAGER: { icon: Shield, badge: "bg-amber-500/15 text-amber-600 dark:text-amber-400", ring: "border-amber-500/40" },
   TEAM_LEAD: { icon: UserCog, badge: "bg-sky-500/15 text-sky-600 dark:text-sky-400", ring: "border-sky-500/40" },
+  RECRUITER: { icon: UserSearch, badge: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400", ring: "border-indigo-500/40" },
   EMPLOYEE: { icon: User, badge: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400", ring: "border-emerald-500/40" }
 };
 const DEFAULT_ROLE_STYLE = { icon: User, badge: "bg-muted text-muted-foreground", ring: "border-border" };

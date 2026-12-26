@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
 import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density } from "@timesheet/shared";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -39,6 +39,7 @@ import { TwoFactorPanel } from "../components/TwoFactorPanel";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { DataTable } from "../components/ui/data-table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { FileDropzone } from "../components/ui/file-dropzone";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Separator } from "../components/ui/separator";
@@ -49,6 +50,7 @@ import { useAuthStore } from "../store/auth";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
 import { MyHrProfilePage } from "./MyHrProfile";
+import { IfModule } from "../components/access/IfModule";
 
 /** `unknown` gets the laptop too: the parser refuses to guess, and a question-mark glyph would
  *  read as an error rather than as "we could not tell". */
@@ -69,7 +71,7 @@ function relativeTime(iso: string | null): string {
   return `${days} day${days === 1 ? "" : "s"} ago`;
 }
 
-const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/gif"];
+const AVATAR_ACCEPT = { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/gif": [".gif"] };
 const MAX_AVATAR_MB = 5;
 
 /** Every country libphonenumber knows, named in English and sorted for the picker — built once
@@ -143,7 +145,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
   const [nextPassword, setNextPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [confirmRemoveAvatar, setConfirmRemoveAvatar] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [picked, setPicked] = useState<File[]>([]);
 
   const profileMutation = useMutation({
     mutationFn: () =>
@@ -168,6 +170,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
     mutationFn: (file: File) => authApi.uploadAvatar(file),
     onSuccess: (updated) => {
       setUser(updated);
+      setPicked([]);
       runInBackground(queryClient.invalidateQueries({ queryKey: ["users"] }));
       toast.success("Photo updated", { description: "Your new picture shows up across the workspace." });
     },
@@ -329,25 +332,6 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
     );
   }, [name, bio, phoneE164, effectiveTimezone, user]);
 
-  function pickAvatar() {
-    fileInputRef.current?.click();
-  }
-
-  function handleAvatarFile(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      toast.error("Unsupported image", { description: "PNG, JPG, JPEG, or GIF only." });
-      return;
-    }
-    if (file.size > MAX_AVATAR_MB * 1024 * 1024) {
-      toast.error("Image too large", { description: `Keep it under ${MAX_AVATAR_MB} MB.` });
-      return;
-    }
-    avatarMutation.mutate(file);
-  }
-
   const avatarSrc = fileUrl(user?.avatarUrl);
   const bioCount = bio.trim().length;
 
@@ -380,11 +364,22 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
                 </div>
               )}
             </div>
-            <div className="grid gap-2">
+            <div className="grid min-w-0 flex-1 basis-64 gap-2">
+              <FileDropzone
+                aria-label="Upload photo"
+                files={picked}
+                maxFiles={1}
+                maxSizeMb={MAX_AVATAR_MB}
+                accept={AVATAR_ACCEPT}
+                disabled={avatarMutation.isPending}
+                hint={`PNG, JPG, JPEG or GIF, up to ${MAX_AVATAR_MB} MB`}
+                onRetry={() => picked[0] && avatarMutation.mutate(picked[0])}
+                onChange={(files) => {
+                  setPicked(files);
+                  if (files[0]) avatarMutation.mutate(files[0]);
+                }}
+              />
               <div className="flex flex-wrap gap-2">
-                <Button type="button" onClick={pickAvatar} disabled={avatarMutation.isPending}>
-                  <Camera className="h-4 w-4" />Upload photo
-                </Button>
                 {user?.avatarUrl && (
                   <Button
                     type="button"
@@ -392,18 +387,11 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
                     onClick={() => setConfirmRemoveAvatar(true)}
                     disabled={removeAvatarMutation.isPending}
                   >
-                    <Trash2 className="h-4 w-4" />Remove
+                    <Trash2 className="h-4 w-4" />Remove photo
                   </Button>
                 )}
               </div>
               <p className="text-xs text-muted-foreground">Your photo appears in the sidebar, top bar, audit log, and team pages.</p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/jpg,image/gif"
-                className="hidden"
-                onChange={handleAvatarFile}
-              />
             </div>
           </div>
         </CardContent>
@@ -547,7 +535,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
 
         <AppearanceCard />
 
-        <CalendarFeedCard />
+        <IfModule module="leave.calendar_feed"><CalendarFeedCard /></IfModule>
 
         <CelebrationsProfileCard />
 

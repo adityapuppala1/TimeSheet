@@ -3,9 +3,10 @@
  * (the API enforces the same). While HR documents is off, every write control is hidden and a banner says why.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, FileCog, MoreHorizontal, Plus } from "lucide-react";
+import { ChevronDown, FileCog, MoreHorizontal, Plus, Search, SearchX } from "lucide-react";
 import { useRef, useState } from "react";
 import { HR_DOCUMENT_CATEGORY_LABELS, permissions, type HrDocumentCategory, type HrDocumentTypeView } from "@timesheet/shared";
+import { groupByCategory } from "../../lib/hr-document-list";
 import { HR_DOCUMENTS_OFF_BANNER, documentErrorMessage, typeFlagLabels } from "../../lib/hr-documents";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -16,6 +17,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
@@ -24,12 +26,16 @@ import { HrDocumentTypeDialog } from "./HrDocumentTypeDialog";
 import { HrEmptyState, revealProps } from "./ui";
 
 const NO_PERMISSIONS: string[] = [];
-/** Group order: what a new starter hands over first, the managed and catch-all groups last. */
-const CATEGORY_ORDER: readonly HrDocumentCategory[] = ["IDENTITY", "ADDRESS", "EDUCATION", "EMPLOYMENT", "MEDICAL", "POLICY_ACK", "OTHER"];
-
-/** The types by category in CATEGORY_ORDER; empty groups are left out and each group keeps the list's own order. Pure. */
+/** The types by category in the fixed order; empty groups are left out and each group keeps the list's own order. Pure. */
 export function groupTypesByCategory(types: readonly HrDocumentTypeView[]): Array<{ category: HrDocumentCategory; types: HrDocumentTypeView[] }> {
-  return CATEGORY_ORDER.map((category) => ({ category, types: types.filter((t) => t.category === category) })).filter((g) => g.types.length > 0);
+  return groupByCategory(types, (t) => t.category).map((g) => ({ category: g.category, types: g.items }));
+}
+
+/** Matches the name, the description and the group's name, whatever the case. */
+function searchTypes(types: readonly HrDocumentTypeView[], query: string): HrDocumentTypeView[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return [...types];
+  return types.filter((t) => [t.name, t.description ?? "", HR_DOCUMENT_CATEGORY_LABELS[t.category]].some((text) => text.toLowerCase().includes(q)));
 }
 
 export function HrDocumentTypes() {
@@ -48,6 +54,8 @@ export function HrDocumentTypes() {
 
   const list = useQuery({ queryKey: hrDocumentTypesKey(includeArchived), queryFn: () => hrDocumentsApi.types(includeArchived), retry: false });
   const rows = list.data ?? [];
+  const [query, setQuery] = useState("");
+  const found = searchTypes(rows, query);
 
   const open = (type: HrDocumentTypeView | null) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -81,17 +89,19 @@ export function HrDocumentTypes() {
           <AlertDescription>{HR_DOCUMENTS_OFF_BANNER}</AlertDescription>
         </Alert>
       )}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 shadow-xs">
-        {canConfig ? (
+      <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-xs sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="relative min-w-0 sm:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input type="search" aria-label="Search document types" placeholder="Search document types" className="min-h-[44px] pl-9" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+        {canConfig && (
           <div className="flex min-h-[44px] items-center gap-2">
             <Checkbox id="hr-types-archived" checked={showArchived} onCheckedChange={(v) => setShowArchived(v === true)} />
             <Label htmlFor="hr-types-archived">Show archived</Label>
           </div>
-        ) : (
-          <span />
         )}
         {canWrite && (
-          <Button type="button" className="min-h-[44px] w-full sm:w-auto" onClick={() => open(null)}>
+          <Button type="button" className="min-h-[44px] w-full sm:ml-auto sm:w-auto" onClick={() => open(null)}>
             <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
             New document type
           </Button>
@@ -114,21 +124,34 @@ export function HrDocumentTypes() {
         </div>
       )}
       {list.data && rows.length === 0 && <HrEmptyState compact icon={FileCog} title="No document types yet." />}
-      {rows.length > 0 && (
+      {rows.length > 0 && found.length === 0 && (
+        <HrEmptyState
+          compact
+          icon={SearchX}
+          title="No document type matches your search."
+          action={
+            <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setQuery("")}>
+              Clear search
+            </Button>
+          }
+        />
+      )}
+      {found.length > 0 && (
         <div className="grid min-w-0 gap-4">
-          {groupTypesByCategory(rows).map((g, gi) => (
+          {groupTypesByCategory(found).map((g, gi) => (
             <details key={g.category} open {...revealProps(gi, "group grid min-w-0 gap-2")}>
               <summary className="focus-ring flex min-h-[44px] cursor-pointer list-none items-center gap-2 rounded-lg px-1 text-sm font-semibold [&::-webkit-details-marker]:hidden">
                 <ChevronDown className="h-4 w-4 text-muted-foreground -rotate-90 transition-transform group-open:rotate-0" aria-hidden="true" />
                 {HR_DOCUMENT_CATEGORY_LABELS[g.category]}
                 <Badge variant="muted">{g.types.length}</Badge>
               </summary>
-              <ul className="grid min-w-0 gap-2">
+              <ul className="grid min-w-0 gap-2 lg:grid-cols-2">
                 {g.types.map((t) => (
                   <li key={t.id} className={`grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center ${t.archived ? "opacity-70" : ""}`}>
                     <div className="grid min-w-0 gap-1.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="min-w-0 break-words text-sm font-medium">{t.name}</span>
+                        {t.category !== "POLICY_ACK" && <Badge variant="info">{t.allowSeveral ? "Several" : "One per person"}</Badge>}
                         {t.archived && <Badge variant="muted">Archived</Badge>}
                       </div>
                       <div className="flex min-w-0 flex-wrap gap-1.5">

@@ -1,10 +1,18 @@
-/** Who this is at a glance: role, department and tenure chips. Shared by the person page and My profile. Renders nothing when all three are empty. */
-import { Briefcase, Building2, CalendarClock } from "lucide-react";
+/** Who this is at a glance: role, department and tenure chips, and the account type when it is not an employee's. Shared by the person page and My profile. Renders nothing when all are empty. */
+import { accountTypeLabels, type AccountType } from "@timesheet/shared";
+import { Briefcase, Building2, CalendarClock, Tag } from "lucide-react";
 import { tenureLabel } from "../../lib/hr-profile";
 
-export function HrIdentityStrip({ designation, department, joinDate }: Readonly<{ designation: string | null; department: string | null; joinDate: string | null }>) {
+export function HrIdentityStrip({
+  designation,
+  department,
+  joinDate,
+  accountType
+}: Readonly<{ designation: string | null; department: string | null; joinDate: string | null; accountType?: AccountType }>) {
   const tenure = tenureLabel(joinDate, new Date());
+  const tag = accountType && accountType !== "EMPLOYEE" ? `${accountTypeLabels[accountType]} account` : null;
   const items = [
+    { Icon: Tag, label: "Account type", value: tag },
     { Icon: Briefcase, label: "Role", value: designation },
     { Icon: Building2, label: "Department", value: department },
     { Icon: CalendarClock, label: "With the company", value: tenure }

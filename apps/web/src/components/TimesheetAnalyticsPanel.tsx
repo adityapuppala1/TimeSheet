@@ -206,7 +206,7 @@ function AnalyticsBody({ data }: { data: TimesheetAnalytics }) {
             Not counted anywhere above: {formatHours(excluded.draftHours)} still in draft and {formatHours(excluded.rejectedHours)} rejected.
           </p>
         )}
-        <InactivePeopleNote count={data.hiddenInactivePeople} className="px-0 pb-0 pt-0" />
+        <InactivePeopleNote count={data.hiddenInactivePeople} notEmployees={data.hiddenNotEmployees} className="px-0 pb-0 pt-0" />
       </div>
 
       {/* ---------------------------------------------------------------- approvals */}

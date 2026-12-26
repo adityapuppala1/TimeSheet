@@ -21,6 +21,7 @@ import { useParams } from "react-router";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
+import { DocumentViewer, linkedDocument, type ViewableDocument } from "../components/ui/document-viewer";
 import { Label } from "../components/ui/label";
 import { Skeleton } from "../components/ui/skeleton";
 import { Textarea } from "../components/ui/textarea";
@@ -29,6 +30,7 @@ import { fileUrl, guestApprovalApi } from "../services/api";
 export function GuestApprovalPage() {
   const { token = "" } = useParams();
   const [comment, setComment] = useState("");
+  const [viewing, setViewing] = useState<ViewableDocument | null>(null);
   const [pending, setPending] = useState<"APPROVED" | "REJECTED" | null>(null);
   const [done, setDone] = useState<"APPROVED" | "REJECTED" | null>(null);
 
@@ -118,17 +120,18 @@ export function GuestApprovalPage() {
                 <div className="grid gap-1.5">
                   <Label className="text-xs uppercase text-muted-foreground">Files</Label>
                   {item.attachments.map((file) => (
-                    <a
+                    <button
                       key={file.id}
-                      href={fileUrl(file.url) ?? "#"}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="flex items-center gap-2 text-sm text-primary hover:underline"
+                      type="button"
+                      title={`View ${file.fileName}`}
+                      onClick={() => setViewing(linkedDocument(file.fileName, fileUrl(file.url) ?? ""))}
+                      className="focus-ring flex min-h-[44px] items-center gap-2 rounded-sm break-all text-left text-sm text-primary hover:underline"
                     >
                       <FileText className="h-3.5 w-3.5" />
                       {file.fileName}
-                    </a>
+                    </button>
                   ))}
+                  <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
                 </div>
               )}
             </div>

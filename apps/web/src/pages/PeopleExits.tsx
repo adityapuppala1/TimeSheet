@@ -6,7 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { LogOut, Plus } from "lucide-react";
 import { useState } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { permissions, type HrExitListView } from "@timesheet/shared";
+import { canConfigureHrms, permissions, type HrExitListView } from "@timesheet/shared";
+import { ExitNumbers } from "../components/exit-work/ExitNumbers";
+import { ExitWorkTab, ExitKpis } from "../components/exit-work/ExitTabs";
 import { HrExitDetail } from "../components/people/HrExitDetail";
 import { HrExitList } from "../components/people/HrExitList";
 import { HrExitRecordDialog } from "../components/people/HrExitRecordDialog";
@@ -22,6 +24,11 @@ import { useAuthStore } from "../store/auth";
 
 const NO_PERMISSIONS: string[] = [];
 const VIEW_PARAM: Record<string, HrExitListView> = { left: "left", withdrawn: "withdrawn" };
+const WORK_TABS = [
+  { value: "clearance", label: "Clearance" },
+  { value: "settlement", label: "Settlement" },
+  { value: "numbers", label: "Numbers" }
+] as const;
 
 export function PeopleExitsPage() {
   const [params, setParams] = useSearchParams();
@@ -29,11 +36,13 @@ export function PeopleExitsPage() {
   const held = useAuthStore((s) => s.user?.permissions) ?? NO_PERMISSIONS;
   const [recording, setRecording] = useState(false);
   const view: HrExitListView = VIEW_PARAM[params.get("view") ?? ""] ?? "open";
+  const tab = WORK_TABS.find((t) => t.value === params.get("view"))?.value ?? view;
+  const user = useAuthStore((s) => s.user);
   const on = status?.enabled.offboarding === true;
   const canWrite = on && held.includes(permissions.HR_MANAGE);
   const setView = (v: string) => {
     const next = new URLSearchParams(params);
-    if (v === "left" || v === "withdrawn") next.set("view", v);
+    if (v !== "open") next.set("view", v);
     else next.delete("view");
     setParams(next, { replace: true });
   };
@@ -53,7 +62,8 @@ export function PeopleExitsPage() {
         }
       />
       {status && !on && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_EXITS_OFF_BANNER}</p>}
-      <Tabs value={view} onValueChange={setView}>
+      <ExitKpis configure={canConfigureHrms(user)} />
+      <Tabs value={tab} onValueChange={setView}>
         <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           <TabsTrigger value="open" className="min-h-[44px]">
             Open
@@ -64,9 +74,16 @@ export function PeopleExitsPage() {
           <TabsTrigger value="withdrawn" className="min-h-[44px]">
             Withdrawn
           </TabsTrigger>
+          {WORK_TABS.map((t) => (
+            <TabsTrigger key={t.value} value={t.value} className="min-h-[44px]">
+              {t.label}
+            </TabsTrigger>
+          ))}
         </HrTabsList>
-        <TabsContent value={view}>
-          <HrExitList view={view} />
+        <TabsContent value={tab}>
+          {tab === "numbers" && <ExitNumbers />}
+          {(tab === "clearance" || tab === "settlement") && <ExitWorkTab filter={tab === "clearance" ? "OPEN" : "SETTLEMENT"} />}
+          {tab === view && <HrExitList view={view} />}
         </TabsContent>
       </Tabs>
       {canWrite && <HrExitRecordDialog open={recording} onClose={() => setRecording(false)} />}
@@ -74,13 +91,13 @@ export function PeopleExitsPage() {
   );
 }
 
-/** One exit: facts, actions, timeline, F&F, the exit checklist and the confidential section (HrExitDetail). */
+/** One exit. HrExitDetail draws the header with its tabs; this page draws one only until the exit is there. */
 export function PeopleExitPage() {
   const { exitId = "" } = useParams();
   const q = useQuery({ queryKey: hrExitKey(exitId), queryFn: () => hrExitsApi.get(exitId), retry: false, enabled: exitId !== "" });
   return (
     <div className="grid min-w-0 gap-5">
-      <HrPageHeader title={q.data ? `${q.data.subject.name}'s exit` : "Exit"} icon={LogOut} crumbLabel="Exit" />
+      {!q.data && <HrPageHeader title="Exit" icon={LogOut} crumbLabel="Exit" />}
       {q.isLoading && <Skeleton className="h-40 w-full" aria-busy="true" aria-label="Loading the exit" />}
       {q.isError && (
         <div role="alert" className="grid min-w-0 gap-3 rounded-lg border border-destructive/40 p-4">

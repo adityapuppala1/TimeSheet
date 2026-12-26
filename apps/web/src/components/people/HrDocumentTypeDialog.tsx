@@ -44,6 +44,7 @@ interface Draft {
   requiresVerification: boolean;
   hasExpiry: boolean;
   maskedCopyOnly: boolean;
+  allowSeveral: boolean;
   sensitive: boolean;
   retention: string;
 }
@@ -60,6 +61,7 @@ function draftOf(t: HrDocumentTypeView | null): Draft {
     requiresVerification: t?.requiresVerification ?? true,
     hasExpiry: t?.hasExpiry ?? false,
     maskedCopyOnly: t?.maskedCopyOnly ?? false,
+    allowSeveral: t?.allowSeveral ?? false,
     sensitive: t?.sensitive ?? false,
     retention: String(t?.retentionYearsAfterExit ?? HR_DOCUMENT_RETENTION_DEFAULT_YEARS)
   };
@@ -97,6 +99,7 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
       requiresVerification: d.requiresVerification,
       hasExpiry: d.hasExpiry,
       maskedCopyOnly: d.maskedCopyOnly,
+      allowSeveral: d.allowSeveral,
       sensitive: medical ? true : d.sensitive,
       retentionYearsAfterExit: d.retention.trim() === "" ? Number.NaN : Number(d.retention)
     });
@@ -123,7 +126,7 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
     }
   };
 
-  const check = (id: string, label: string, key: "employeeCanUpload" | "requiresVerification" | "hasExpiry" | "maskedCopyOnly") => (
+  const check = (id: string, label: string, key: "employeeCanUpload" | "requiresVerification" | "hasExpiry" | "maskedCopyOnly" | "allowSeveral") => (
     <div className="flex min-h-[44px] items-center gap-2">
       <Checkbox id={`${base}-${id}`} checked={d[key]} onCheckedChange={(v) => set(key, v === true)} />
       <Label htmlFor={`${base}-${id}`}>{label}</Label>
@@ -182,6 +185,7 @@ function TypeForm({ type, onClose, sendingRef }: Readonly<{ type: HrDocumentType
         {check("ver", "HR checks each upload", "requiresVerification")}
         {check("exp", "Has an expiry date", "hasExpiry")}
         {check("mask", "Masked copy only (last 4 digits)", "maskedCopyOnly")}
+        {check("several", "A person can have several of these", "allowSeveral")}
         </FormSection>
         <FormSection title="Upload">
         <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>

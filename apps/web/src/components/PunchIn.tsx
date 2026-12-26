@@ -47,16 +47,18 @@ import { FaceVerificationDialog } from "./FaceVerificationDialog";
 import { PunchScan, type ScanMode } from "./PunchScan";
 import { AutoClosedBadge } from "./attendance/AutoClosedBadge";
 import { accuracyText, LOCATION_ISSUE_COPY, locationIssueOf, type LocationIssue } from "../lib/punch-location";
+import { useModuleAllowed } from "../lib/module-access";
 
 /** Long enough for a phone to get a GPS fix indoors, short enough that nobody waits on a spinner. */
 const GEO_TIMEOUT_MS = 10_000;
 
 export function useMyToday() {
   const user = useAuthStore((s) => s.user);
+  const punch = useModuleAllowed("attendance.punch");
   return useQuery({
     queryKey: MY_TODAY_QUERY_KEY,
     queryFn: attendanceApi.myToday,
-    enabled: Boolean(user),
+    enabled: Boolean(user) && punch,
     staleTime: 60_000,
     retry: false
   });
@@ -617,7 +619,9 @@ export function PunchInController() {
     if (user) setDismissal(readDismissal(user.id, localDay));
   }, [user, localDay, setDismissal]);
 
-  const data = today.isError ? null : today.data;
+  // Without punch-in there is nothing to wait for: null, so the tour and the face prompt are not held back.
+  const punchAllowed = useModuleAllowed("attendance.punch");
+  const data = today.isError || !punchAllowed ? null : today.data;
   const decision = decidePunchIn({
     today: data,
     onboardingBlocked,

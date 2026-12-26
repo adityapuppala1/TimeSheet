@@ -1,3 +1,4 @@
+import { trackUploads } from "../lib/upload-progress";
 import type { ObservedDirectory } from "../lib/sso-microsoft";
 import type { EmailIntakeAutomatedDrops } from "../lib/email-intake-status";
 import axios, { type AxiosRequestConfig } from "axios";
@@ -40,7 +41,7 @@ import type {
   TicketBranchPrStatus,
   TicketPriority,
   TicketStatus,
-  TicketType, AppearancePreference, WorkspaceStorageUsage } from "@timesheet/shared";
+  TicketType, AppearancePreference, WorkspaceStorageUsage, AccountType, AccountTypeImpact, PlanTier, HrReportKey, HrReportView } from "@timesheet/shared";
 
 /**
  * Defaults to a relative `/api` path. In dev, Vite proxies `/api` and `/uploads`
@@ -87,7 +88,7 @@ export function apiUrl(path: string): string {
  *  server-side and PDF/report exports stream). */
 const REQUEST_TIMEOUT_MS = 30_000;
 
-export const api = axios.create({ baseURL: API_BASE_URL, withCredentials: true, timeout: REQUEST_TIMEOUT_MS });
+export const api = trackUploads(axios.create({ baseURL: API_BASE_URL, withCredentials: true, timeout: REQUEST_TIMEOUT_MS }));
 
 let inMemoryAccessToken: string | null = null;
 export function setAccessToken(token: string | null) {
@@ -207,6 +208,11 @@ async function refreshAccessToken(): Promise<string> {
   return response.data.accessToken;
 }
 
+/** Sent when the server refuses a call because the active role (or the plan) does not have that module. Its `message`
+ *  is already a plain sentence, so screens show it as it is; AppLayout re-reads the session so the menus follow. */
+export const MODULE_REFUSED_EVENT = "ts:module-refused";
+const MODULE_REFUSED_CODES = new Set(["MODULE_OFF_FOR_ROLE", "MODULE_NOT_IN_PLAN"]);
+
 api.interceptors.response.use(
   (response) => {
     // Any successful response proves the backend is reachable — lets the gate clear itself the
@@ -216,6 +222,7 @@ api.interceptors.response.use(
   },
   async (error) => {
     if (isBackendUnreachableError(error)) notifyReachability(false);
+    if (error.response?.status === 403 && MODULE_REFUSED_CODES.has(error.response.data?.code)) window.dispatchEvent(new Event(MODULE_REFUSED_EVENT));
 
     // 503 + code MAINTENANCE is the server saying "the workspace is closed on purpose" — a
     // different animal from every other 503 (which the health gate treats as an outage) and
@@ -528,7 +535,7 @@ export const authApi = {
    *  the deployment gives each workspace its own address (2026-10-01). Never rate-limited against
    *  the signup budget; see app.ts. */
   signupStatus: async () =>
-    (await api.get<{ open: boolean; trialDays: number; trialTier: string; rootDomain: string | null }>("/signup/status")).data,
+    (await api.get<{ open: boolean; trialDays: number; trialTier: string; rootDomain: string | null; planGaps?: Partial<Record<PlanTier, string[]>> }>("/signup/status")).data,
   signupStart: async (email: string) =>
     (await api.post<{ token: string; message: string }>("/signup/start", { email })).data,
   /** The code is checked HERE, once, and the answer is a decision (utils/signup-flow.ts): sign in,
@@ -1321,6 +1328,8 @@ export interface TimesheetAnalytics {
   /** People whose hours are in `totals` but who have no `utilisation` row, because they are no
    *  longer active. Without this the two would look like they disagreed. */
   hiddenInactivePeople?: number;
+  /** The same for people who are not employees (External). */
+  hiddenNotEmployees?: number;
   truncated: boolean;
 }
 
@@ -1387,6 +1396,8 @@ export interface UserRow {
   name: string;
   email: string;
   status: "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION";
+  /** Only EMPLOYEE counts in attendance, leave, payroll, HR and reports. */
+  accountType?: AccountType;
   avatarUrl: string | null;
   bio: string | null;
   designation: string | null;
@@ -1440,6 +1451,7 @@ export interface UserPageQuery {
   roleId?: string;
   designation?: string;
   status?: "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION";
+  accountType?: AccountType;
   online?: "online" | "offline";
   sort?: "name" | "email" | "createdAt" | "lastSeenAt" | "role";
   dir?: "asc" | "desc";
@@ -1672,7 +1684,7 @@ export interface JoinRequestRow {
 /** Users → Requests — see join-request.controller.ts. Needs `users:manage`. */
 export const joinRequestApi = {
   list: async (filter: "pending" | "decided") => (await api.get<JoinRequestRow[]>("/join-requests", { params: { filter } })).data,
-  approve: async (id: string, role?: string) => (await api.post<{ userId: string; linked: boolean }>(`/join-requests/${id}/approve`, { role })).data,
+  approve: async (id: string, as: { role?: string; accountType?: string } = {}) => (await api.post<{ userId: string; linked: boolean }>(`/join-requests/${id}/approve`, as)).data,
   decline: async (id: string, note?: string) => api.post(`/join-requests/${id}/decline`, { note: note || undefined })
 };
 
@@ -1709,6 +1721,8 @@ export const userApi = {
   roles: async () => (await api.get("/users/roles")).data,
   create: async (payload: unknown) => (await api.post<CreatedUser>("/users", payload)).data,
   update: async (id: string, payload: unknown) => (await api.patch(`/users/${id}`, payload)).data,
+  /** Super admins: what an account stops counting in when it is tagged External. */
+  accountTypeImpact: async (id: string) => (await api.get<AccountTypeImpact>(`/users/${id}/account-type-impact`)).data,
   remove: async (id: string) => api.delete(`/users/${id}`),
   /** Omit `password` and the server generates a random one-time password, returned ONCE as
    *  `generatedPassword` (stored only as a hash). Passing a password uses it verbatim. Either
@@ -1739,8 +1753,8 @@ export interface TeamReport {
   avatarUrl: string | null;
   bio: string | null;
   role: string;
-  /** `pending` is now; the rest cover the last `windowDays` (90). */
-  stats: { total: number; pending: number; approved: number; rejected: number; slaBreached: number; approvedHours: number; windowDays?: number };
+  /** `pending` is now; the rest cover the last `windowDays` (90). Left out, or null, when the reader may not see timesheet figures. */
+  stats?: { total: number | null; pending: number | null; approved: number | null; rejected: number | null; slaBreached: number | null; approvedHours: number | null; windowDays?: number } | null;
 }
 
 /** GET /team/people-search: public fields only (the server's allowlist). */
@@ -1772,6 +1786,8 @@ export const teamApi = {
   slaSummary: async () =>
     (
       await api.get<{
+        /** Direct reports who are not employees: in these figures, not in the list. */
+        notEmployees?: number;
         /** Awaiting approval now — no comparison. */
         submitted: number;
         /** Approval deadlines that fell today (IST) and passed before a decision; the same day last week. */
@@ -1818,6 +1834,41 @@ export interface TeamHoursTrend {
 /** Mirrors the API's AiAutonomyLevel enum, weakest first. */
 export type AutonomyLevel = "SUGGEST" | "AUTO_APPLY" | "AUTONOMOUS";
 
+/** Which part of the product a capability belongs to; the AI tab groups and filters by it. */
+export type CapabilityArea =
+  | "tickets"
+  | "planning"
+  | "changes"
+  | "engineering"
+  | "writing"
+  | "reports"
+  | "identity"
+  | "attendance"
+  | "people"
+  | "hiring";
+
+/** Where a capability's on/off switch is stored. Null control = it has no switch. */
+export interface CapabilityControl {
+  source: "ai" | "hrms" | "attendance";
+  key: string;
+}
+
+export interface CapabilityOption {
+  key: string;
+  label: string;
+  hint: string;
+  enabled: boolean;
+}
+
+export interface CapabilityUsage {
+  /** The capability its calls are logged under, when that is another one: a total counts them once. */
+  sharedWith: string | null;
+  calls30d: number;
+  failures30d: number;
+  costUsd30d: number;
+  lastUsedAt: string | null;
+}
+
 export interface AutonomyEntry {
   capability: string;
   title: string;
@@ -1843,6 +1894,17 @@ export interface AutonomyEntry {
   /** The GlobalAISettings switch behind this capability, so one row can carry both controls.
    *  Null for a capability that reaches no model. */
   featureToggle: string | null;
+  area: CapabilityArea;
+  /** One sentence: what it reads and what it never reads. */
+  reads: string | null;
+  control: CapabilityControl | null;
+  enabled: boolean;
+  /** A plan or module is off: shown with the switch, which cannot be turned on. */
+  lockedReason: string | null;
+  /** Separate switches inside one capability (attendance insights: self, manager, org). */
+  options: CapabilityOption[];
+  /** Null: it never calls a model. */
+  usage: CapabilityUsage | null;
 }
 
 export interface AutonomyCatalogue {
@@ -2329,6 +2391,14 @@ export interface StorageAndLogStatus {
   };
 }
 
+/** `notes`: the scanner works, but its administrator should change something. */
+export interface VirusScannerTest {
+  ok: boolean;
+  message: string;
+  version?: string;
+  notes?: string[];
+}
+
 export const settingsApi = {
   /** Safe for any authenticated role. Use this from non-settings pages instead of `getAI`/
    *  `getTicketing`, which are super-admin-only. */
@@ -2372,6 +2442,8 @@ export const settingsApi = {
   updateAiProvider: async (id: string, payload: Partial<AIProviderConfigInput>) =>
     (await api.patch<AIProviderConfigRow>(`/settings/ai/providers/${id}`, payload)).data,
   deleteAiProvider: async (id: string) => api.delete(`/settings/ai/providers/${id}`),
+  /** "HR data uses". null: the same as the rest. */
+  setHrDataProvider: async (providerId: string | null) => (await api.put<{ hrDataProviderId: string | null }>("/settings/ai/hr-data-provider", { providerId })).data,
   /** Rewrites priority to match this exact order — the whole list, not a delta. */
   reorderAiProviders: async (orderedIds: string[]) =>
     (await api.post<AIProviderConfigRow[]>("/settings/ai/providers/reorder", { orderedIds })).data,
@@ -2391,6 +2463,9 @@ export const settingsApi = {
    *  caller should surface the server's message rather than a generic one. */
   updateAIAutonomy: async (payload: { capability: string; level: AutonomyLevel }) =>
     (await api.patch<AutonomyEntry>("/settings/ai/autonomy", payload)).data,
+  /** The one way any AI capability is switched on or off; `option` picks one of its `options`. */
+  setAICapabilitySwitch: async ({ capability, ...body }: { capability: string; enabled: boolean; option?: string }) =>
+    (await api.patch<AutonomyEntry>(`/settings/ai/capabilities/${encodeURIComponent(capability)}/switch`, body)).data,
   getAIUsageSummary: async (params: { from: string; to: string; feature?: string }) =>
     (await api.get<AIUsageBreakdown>("/settings/ai/usage-summary", { params })).data,
   /** AI QUALITY (not cost) — see api/src/services/ai-quality.service.ts for why the headline
@@ -2500,11 +2575,9 @@ export const settingsApi = {
   ) => (await api.patch<SsoProviderConfig & { warnings?: string[] }>(`/settings/sso/${provider}`, payload)).data,
   /** Tests the SAVED configuration, not what is in the form — see the route's own comment for why
    *  a pass recorded against unsaved values would be exactly the false assurance to avoid. */
-  /** Is clamd actually reachable? Same contract as the mail and SSO testers: a failure is an
-   *  answer, not an exception. Worth checking BEFORE switching scanning on, because the setting
-   *  fails closed — an unreachable scanner refuses every upload in the workspace. */
-  testVirusScanner: async () =>
-    (await api.post<{ ok: boolean; message: string; version?: string }>("/settings/security/virus-scan/test")).data,
+  /** Does the malware scanner really find malware? It is sent harmless samples. Same contract as the
+   *  mail and SSO testers: a failure is an answer, not an exception. */
+  testVirusScanner: async () => (await api.post<VirusScannerTest>("/settings/security/virus-scan/test")).data,
 
   testSso: async (provider: "google" | "microsoft" | "saml" | "ldap", payload: { probeEmail?: string } = {}) =>
     (await api.post<SsoTestResult>(`/settings/sso/${provider}/test-connection`, payload)).data,
@@ -3895,7 +3968,7 @@ export const ticketTypeApi = {
 /** Admin-only: mailbox connection, routing rules, and module-assignee rules for email-to-ticket intake. */
 export const emailIntakeApi = {
   // The GET also carries the loop guard's drop tally, which the shared settings type does not name.
-  getSettings: async () => (await api.get<EmailIntakeSettings & { automatedDrops?: EmailIntakeAutomatedDrops }>("/email-intake/settings")).data,
+  getSettings: async () => (await api.get<EmailIntakeSettings & { automatedDrops?: EmailIntakeAutomatedDrops; notInPlan?: boolean }>("/email-intake/settings")).data,
   updateSettings: async (payload: {
     imapHost?: string | null;
     imapPort?: number;
@@ -5107,6 +5180,8 @@ export interface WorkloadBoard {
   agentRows: AgentWorkloadRowData[];
   summary: {
     people: number;
+    /** People with bookings or hours in the window who are not employees: in no row and no figure. */
+    notEmployees?: number;
     overAllocated: number;
     unbooked: number;
     totalCapacityHours: number;
@@ -5165,6 +5240,9 @@ export interface ProjectBudgetRow {
   /** Approved, billable burn billed in other currencies: beside `burn`, never in it. Optional so an
    *  older server reads as "none". */
   otherCurrencyBurn?: Array<{ currency: string; amount: number }>;
+  /** HRMS phase 7: billable lines of approved and paid expense claims, in `currency`. `burn` stays approved time only. */
+  expenses?: number;
+  otherCurrencyExpenses?: Array<{ currency: string; amount: number }>;
   burnPct: number | null;
   billableHours: number;
   nonBillableHours: number;
@@ -6109,10 +6187,11 @@ export const WIDGET_TYPES = [
   "PRIORITY_MIX",
   "PROJECT_MIX"
 ] as const;
-export type WidgetTypeValue = (typeof WIDGET_TYPES)[number];
+/** An HR report as a tile. Which of them somebody may add comes with the catalogue. */
+export type WidgetTypeValue = (typeof WIDGET_TYPES)[number] | `HR_${HrReportKey}`;
 
 /** Shape decides which component draws it, so a new STAT widget needs no new UI. */
-export type WidgetShapeValue = "STAT" | "SERIES" | "BREAKDOWN" | "TABLE";
+export type WidgetShapeValue = "STAT" | "SERIES" | "BREAKDOWN" | "TABLE" | "REPORT";
 
 export interface WidgetDescriptorRow {
   type: WidgetTypeValue;
@@ -6152,6 +6231,8 @@ export interface ResolvedWidget {
   hint?: string | null;
   points?: Array<{ label: string; value: number; secondary?: number }>;
   rows?: Array<Record<string, NumericOrString>>;
+  /** Shape REPORT: built as the person who looks. */
+  report?: HrReportView;
   /** Set when the tile could not be computed. Shown instead of a zero — a zero is a claim. */
   unavailable?: string;
 }

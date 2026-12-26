@@ -20,6 +20,7 @@ import { ArrowRight, Target } from "lucide-react";
 import { Link } from "react-router";
 import { goalApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
+import { moduleAllowed } from "../lib/module-access";
 import { usePlanningFeatures } from "../lib/use-planning";
 import { Badge } from "./ui/badge";
 import { Card, CardContent } from "./ui/card";
@@ -36,12 +37,12 @@ export function GoalsGlanceCard() {
   const goals = useQuery({
     queryKey: ["goals", "list"],
     queryFn: goalApi.list,
-    enabled: Boolean(features.goals && user),
+    enabled: Boolean(features.goals && user) && moduleAllowed(user, "planning.goals"),
     retry: false,
     staleTime: 60_000
   });
 
-  if (!features.goals || !user) return null;
+  if (!features.goals || !user || !moduleAllowed(user, "planning.goals")) return null;
 
   const mine = (goals.data ?? []).filter((g) => g.ownerId === user.id && g.status === "ACTIVE");
   // Unmeasurable counts as needing a look: "we cannot tell yet" is usually fixed by linking the goal

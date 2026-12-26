@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router";
 import { HrIdentityStrip } from "../components/people/HrIdentityStrip";
+import { PersonPayLink } from "../components/pay/PersonPayLink";
 import { HrExportRecordMenu } from "../components/people/HrExportRecordMenu";
 import { HrPersonExitLink } from "../components/people/HrExitList";
 import { HrPersonChecklists } from "../components/people/HrPersonChecklists";
 import { HrProfileCompleteness } from "../components/people/HrProfileCompleteness";
 import { HrProfileTabs } from "../components/people/HrProfileTabs";
 import { HrSubjectChanges } from "../components/people/HrSubjectChanges";
+import { PersonJoiningCards } from "../components/joining/PersonJoiningCards";
 import { PersonAvatar } from "../components/attendance/attendance-ui";
 import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -54,6 +56,7 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
           view ? (
             <div className="flex min-w-0 flex-wrap gap-2">
               <HrPersonExitLink userId={userId} />
+              <PersonPayLink userId={userId} />
               <HrExportRecordMenu userId={userId} />
             </div>
           ) : undefined
@@ -90,7 +93,7 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
-          <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} />
+          <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} accountType={view.accountType} />
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0">
               <HrProfileTabs userId={userId} view={view} mode="hr" />
@@ -101,6 +104,7 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
               <HrPersonChecklists userId={userId} name={view.name} />
             </div>
           </div>
+          <PersonJoiningCards userId={userId} name={view.name} />
         </>
       )}
     </div>

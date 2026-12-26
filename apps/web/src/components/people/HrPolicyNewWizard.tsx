@@ -29,6 +29,7 @@ import { ScopePicker, type ScopeValue } from "../attendance/ScopePicker";
 import { Button } from "../ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { FORM_FIELD_FULL, FormSection, RequiredMark } from "../ui/form-section";
+import { FileDropzone } from "../ui/file-dropzone";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
@@ -197,18 +198,19 @@ export function HrPolicyNewWizard({ onClose, sendingRef }: Readonly<{ onClose: (
                   File
                   <RequiredMark />
                 </Label>
-                <input
+                <FileDropzone
                   id={`${base}-file`}
-                  type="file"
-                  accept={ACCEPT}
                   aria-required="true"
-                  className="focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1 file:text-primary"
-                  onChange={(e) => {
-                    setFile(e.target.files?.[0] ?? null);
+                  files={file ? [file] : []}
+                  maxFiles={1}
+                  pickerAccept={ACCEPT}
+                  hint={`PDF or Word (.docx), up to ${HR_DOCUMENT_MAX_BYTES / (1024 * 1024)} MB`}
+                  onChange={([next]) => {
+                    setFile(next ?? null);
                     setProblem(null);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">{`PDF or Word (.docx), up to ${HR_DOCUMENT_MAX_BYTES / (1024 * 1024)} MB. Draft with AI reads it and lays it out for you to review; your file is not kept. Use my file as-is publishes the PDF unchanged (PDF only).`}</p>
+                <p className="text-xs text-muted-foreground">Draft with AI reads it and lays it out for you to review; your file is not kept. Use my file as-is publishes the PDF unchanged (PDF only).</p>
               </div>
             )}
             {origin === "template" && (

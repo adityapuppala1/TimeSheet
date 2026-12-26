@@ -9,18 +9,21 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
+import { FileDropzone } from "../../components/ui/file-dropzone";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Skeleton } from "../../components/ui/skeleton";
 import { toast } from "../../components/ui/toaster";
 import { brandingApi, brandingLogoUrl } from "../../services/api";
 
+const LOGO_ACCEPT = { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/gif": [".gif"] };
+
 export function BrandingSettingsCard() {
   const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [picked, setPicked] = useState<File[]>([]);
   const branding = useQuery({ queryKey: ["branding"], queryFn: brandingApi.get });
   const [name, setName] = useState("");
 
@@ -36,6 +39,7 @@ export function BrandingSettingsCard() {
   const upload = useMutation({
     mutationFn: (file: File) => brandingApi.uploadLogo(file),
     onSuccess: () => {
+      setPicked([]);
       void invalidate();
       toast.success("Logo updated", { description: "It now appears in the sidebar and on the sign-in page." });
     },
@@ -112,31 +116,27 @@ export function BrandingSettingsCard() {
                   </div>
                 ))}
               </div>
+              <FileDropzone
+                aria-label={branding.data?.hasLogo ? "Replace logo" : "Upload logo"}
+                files={picked}
+                maxFiles={1}
+                maxSizeMb={5}
+                accept={LOGO_ACCEPT}
+                disabled={upload.isPending}
+                hint="PNG, JPG, JPEG or GIF, up to 5 MB"
+                onRetry={() => picked[0] && upload.mutate(picked[0])}
+                onChange={(files) => {
+                  setPicked(files);
+                  if (files[0]) upload.mutate(files[0]);
+                }}
+              />
               <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif"
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    // Reset first: picking the SAME file twice fires no change event otherwise,
-                    // so a failed upload could not be retried without choosing something else.
-                    event.target.value = "";
-                    if (file) upload.mutate(file);
-                  }}
-                />
-                <Button variant="outline" disabled={upload.isPending} onClick={() => fileInputRef.current?.click()}>
-                  {upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
-                  {branding.data?.hasLogo ? "Replace logo" : "Upload logo"}
-                </Button>
                 {branding.data?.hasLogo && (
                   <Button variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>
                     <Trash2 className="h-4 w-4" />
                     Remove
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">PNG, JPG, JPEG or GIF · up to 5 MB.</p>
               </div>
             </div>
 
