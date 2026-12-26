@@ -407,20 +407,32 @@ The essentials for a production go-live, roughly in the order a new customer wou
 
 Off by default. In order:
 
-1. **Entitlements.** Starter has none. Team has profiles, documents, policies, onboarding and retention reviews;
-   Download my data has no plan gate. Enterprise adds probation reviews and extensions (they need the HR policies plan feature and
-   the attendance probation setting), exits and the payroll hand-off (which also needs attendance). A platform admin can override a tier per workspace in the platform console.
+1. **Entitlements.** Starter has none (Download my data has no plan gate).
+   - Team: profiles, documents, policies, onboarding, retention, hiring (five open jobs at once), performance, HR help
+     and private reports, equipment, announcements.
+   - Enterprise adds: positions and headcount, expense claims, pay records, surveys, training, outside services, peer
+     feedback, calibration and improvement plans, probation reviews (they also need the HR policies plan feature and the
+     attendance probation setting), exits, and the payroll hand-off (also needs attendance).
+   A platform admin can change what a tier or a single workspace includes in the platform console.
 2. **Keys and storage.** Set `HR_DATA_KEYS` (`v1:` and 64 hex characters) and make sure
    `STORAGE_HR_DIR` is its own volume. Back up both together with the database. See
    [DEPLOYMENT.md § People (HR)](DEPLOYMENT.md#people-hr-keys-replicas-and-upgrading); an existing
    install must add the key by hand.
-3. **Switch it on.** People > HR settings, the core switch first, then each module the plan allows.
-4. **Roles.** Assign HR and HR Admin to the right people (Users). HR works the records and the
-   inbox; HR Admin configures, approves and reads the data access log.
-5. **Publish the privacy notice** (People > Policy library) before anyone is asked to accept it.
-6. **Settings.** The notice period, probation length and review checkpoints, the retention period and
-   the payroll provider format.
-7. **Read [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md)** with your counsel.
+3. **Switch it on.** Workspace settings > People (HR), the core switch first, then each module the plan allows.
+4. **Roles.** Assign HR, HR Admin and Recruiter in Users. HR works the records; HR Admin configures, approves and reads
+   the data access log; Recruiter runs their own jobs. Keep two people able to approve. Under Workspace settings >
+   Roles & access, switch off what a role should not have.
+5. **Account types.** Mark auditors, clients and test accounts External so they are not counted in attendance, leave,
+   payroll or HR.
+6. **Publish the privacy notice** (People > Policy library) before anyone is asked to accept it. For hiring, also write
+   the candidate privacy notice before switching the careers page on.
+7. **Settings.** Notice, probation and retention; employee ID numbering; approval chains; for private reports, at least
+   two committee members of each kind. AI help in People is off until switched on under Workspace settings > AI.
+8. **Outside services.** Job boards, background checks and e-signature are recorded by hand: no vendor connector ships
+   yet. Leave `HR_TEST_CONNECTIONS` empty for any workspace where real people are hired.
+9. **Virus scanning** (recommended once outsiders upload résumés): run a scanner, set `CLAMAV_HOST`, then switch it on.
+   See [DEPLOYMENT.md § Virus scanning of uploads](DEPLOYMENT.md#virus-scanning-of-uploads).
+10. **Read [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md)** with your counsel.
 
 ---
 
@@ -449,9 +461,10 @@ Run through this for the specific organization before calling it live:
 
 ## Ongoing operations
 
-- **New migrations reaching every tenant** (SaaS shape) — after merging a schema migration:
-  `npm run migrate:tenants -w apps/api` (see `scripts/migrate-all-tenants.ts`) fans it out across
-  every `ACTIVE`/`SUSPENDED` org's own database, isolating one org's failure from the rest.
+- **New migrations reaching every tenant** (SaaS shape): apply the control-plane and tenant migrations **before the new
+  code serves traffic**. `npm run migrate:tenants -w apps/api` (see `scripts/migrate-all-tenants.ts`) fans the tenant
+  ones out across every `ACTIVE`/`SUSPENDED` organization's database, isolating one failure from the rest. Who runs it
+  for you is listed in [DEPLOYMENT.md § Keeping every tenant's schema current](DEPLOYMENT.md#keeping-every-tenants-schema-current).
 - **Re-check `npm audit`** on a recurring cadence (monthly is reasonable) — advisories publish
   against already-pinned versions even without you changing code.
 - **Re-run `npm run test:e2e`** before any production deploy that touches auth, tickets,

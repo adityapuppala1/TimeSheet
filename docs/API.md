@@ -40,7 +40,10 @@ httpOnly refresh cookie, resolved to an organization by the request's `Host` hea
   update, voids the person's other outstanding links, re-checks the account is ACTIVE, lifts any
   sign-in lockout on it, and sends `account.password_changed`. **403** while password sign-in is off.
 - `POST /auth/change-password` `{ currentPassword, nextPassword }` — also voids outstanding reset links.
-- `GET /auth/me` — carries `passwordChangeRequired`.
+- `GET /auth/me` — carries `passwordChangeRequired`, and `deniedModules`: the keys the active role has lost (see
+  [Roles & access](#roles--access)). Sign-in, the two-factor step and switching role answer the same field. `permissions` is already
+  without the keys that went with those modules. Two more lists explain them: `planModules` (left out by the plan) and `closedModules`
+  (switched off for the workspace, whatever the role). They only hide menus and pages; the services keep their own checks.
 
 **Password policy** (`utils/password-policy.ts`), on change, reset, the welcome link, and every
 password an admin types (create, CSV, single and bulk reset): at least 8 characters, at most **72
@@ -240,7 +243,30 @@ halves of that (`tests/unit/branding-storage.test.ts`).
   when the collision is with a soft-deleted account, which is invisible in every list (this used
   to leak an unhandled 500)
 - `POST /users/bulk` — CSV bulk-import, same optional `designation` column per row
-- `PATCH /users/:id` — `designation` updatable independently of every other field
+- `PATCH /users/:id` — `designation` updatable independently of every other field. An active super admin may give any role to anyone,
+  themselves included (the plan check for HR roles stays); a role they add to their own account is audited as
+  `user.self_role_granted` with the role names, and one they take off again (any but SUPER_ADMIN) as `user.self_role_removed`. Nobody
+  else may give themselves an HR role
+- **Account type.** Every user row carries `accountType`: `EMPLOYEE` (default), `EXTERNAL` or `SYSTEM`. Only employees count in
+  attendance, leave, work from home, comp-off, the roster, payroll, HR lists and reports. `SYSTEM` belongs to the app (service accounts
+  and AI identities) and can be neither chosen nor changed: `409 ACCOUNT_TYPE_SYSTEM`. `POST /users` and `PATCH /users/:id` accept
+  `accountType` (EMPLOYEE or EXTERNAL); setting it is for SUPER_ADMIN, otherwise `403 ACCOUNT_TYPE_FORBIDDEN` (sending the stored value
+  back is no change). A change is audited as `user.account_type_changed` with the user id, the field and the two values.
+  - From EXTERNAL to EMPLOYEE the same save must carry `joinDate`, the day they are employed from: otherwise
+    `422 EMPLOYED_FROM_REQUIRED`. Leave, attendance and payroll count from that day.
+  - `GET /users/:id/account-type-impact` *(SUPER_ADMIN)* → what stops counting when the account becomes External, for the warning in the
+    edit dialog: the counts `openLeave`, `rosterDays`, `openChecklists`, `openExits`, `corrections`, `workFromHome`, `compOff`,
+    `overtime`, `payRequests`, `expenseClaims` and `equipment`, and `payrollMonths` (YYYY-MM, oldest first): every month that is not
+    locked in which they have attendance, leave or hours, and the current one. They are left out of those months completely.
+  - Accounts made by SCIM or by the first single sign-on are always EMPLOYEE; a super admin changes the type afterwards.
+  - `GET /users/paged`, `GET /users/export.csv` and the filter of `POST /users/bulk-action` take `accountType`.
+  - **Refused for a non-employee** with `409 NOT_AN_EMPLOYEE`: a punch in (web and kiosk), a correction, overtime, comp-off, optional
+    holiday, leave, work-from-home or expense request, a balance adjustment, a resignation or a new exit, and a pay change. Leave sent by
+    an integration is stored as REJECTED with the reason; a punch from a device matches no employee. A punch out, and deciding or
+    cancelling something that was already open, still work. Approving a waiting attendance
+    correction is refused the same way and it stays pending; it can be rejected.
+  - **Payroll.** A locked month keeps its saved figures. A month that was locked and opened again keeps the External people of its last
+    saved version when it is counted again. Any other open month leaves them out completely; `leftOut` in `GET /leave/payroll` names them.
 - `DELETE /users/:id`
 - `POST /users/:id/reset-password` — also revokes every session the target has, the same as the
   emailed reset does; an admin reset is usually a response to a compromise, and a new hash alone
@@ -249,7 +275,7 @@ halves of that (`tests/unit/branding-storage.test.ts`).
 **Who may act on whom** (`services/user-authority.service.ts`, every single-user and bulk route):
 only a SUPER_ADMIN may act on an account that holds SUPER_ADMIN (primary role or a `UserRole`
 grant) or grant SUPER_ADMIN — `403` otherwise, and no password comes back. Deactivating, deleting or
-removing roles from your own account is `422`, and so is anything that would leave no active super
+removing roles from your own account is `422` (a super admin may remove any of their own roles but SUPER_ADMIN), and so is anything that would leave no active super
 admin (a holder is an ACTIVE account whose primary role is SUPER_ADMIN **or** which holds a
 `UserRole` row for it). A user becoming ACTIVE needs a free seat (`402`; bulk ACTIVATE is refused
 whole), and every seat-changing path syncs the Stripe quantity, reconciled nightly at 03:50. A
@@ -282,7 +308,7 @@ deliberately left alone, and a call site reading `...NOT_DEACTIVATED` cannot be 
 **Totals are never recomputed.** A hidden person's tickets still count in `total`, their hours still
 count in `totals.hours` and `totals.people`, and their approvals still move the median. The work was
 really done; only the named row goes. Each narrowed payload therefore carries a count of what it
-dropped — `hiddenInactive`, `hiddenInactiveAssignees`, `hiddenInactivePeople`,
+dropped — `hiddenInactive`, `hiddenInactiveAssignees`, `hiddenInactivePeople`, `hiddenNotEmployees` (External people),
 `hiddenInactiveApprovers` — so the UI can print a footnote rather than looking like it lost data.
 All are **optional** in the web client's types, so a newer SPA against an older server degrades to
 no footnote instead of to `undefined`.
@@ -386,7 +412,7 @@ the same `projects:manage` right.
   entry's author, and never an approver who sits BELOW the author in the reporting line (deciding your
   own manager's hours) — `403` for every role, admins included. Two exceptions keep every entry
   decidable: an author with no (non-deleted) manager may be decided by any other approver, and an
-  author who is the workspace's only eligible approver may decide their own (audited
+  author who is the workspace's only eligible approver (counting every role people hold, not only the active one) may decide their own (audited
   `soleApprover: true`). The face check is spent only after these checks pass. An SLA escalation goes
   only to someone who may decide the entry, else to nobody. The approver's notice is its own template,
   `timesheet.awaiting_review`, under the `emailSlaBreach` toggle. Each decision writes with
@@ -702,7 +728,8 @@ scope and keep the visibility they have, because narrowing those would change wh
   before, null when empty, with its sample size), `openTickets`, and SLA breaches counted from each
   ticket's due date (so they appear even where the breach sweep is off); "resolved this week" is the
   India week to date. The old `avgResolution*` and `openSlaBreachesYesterday` fields are gone.
-- `GET /team/sla-summary` — scoped to the calling manager's direct reports: point-in-time counts
+- `GET /team/sla-summary` — scoped to the calling manager's direct reports, External ones included (`notEmployees` says how many;
+  `/team/reports` lists employees only): point-in-time counts
   ("now", no delta) plus `breachedLastWeek`; the `*Yesterday` fields are gone.
 - `GET /team/reports/:userId/hours-trend` — authenticated, with **no separate role check because
   the lookup *is* the scope check**: the user is fetched with `managerId = <the caller>` **and the
@@ -978,6 +1005,31 @@ nothing. The roster would be a list of names with no relationship to what the wo
 - `GET /settings/ai/autonomy` carries `claimedBy` per capability, so the settings screen names the
   teammate that depends on a level before somebody lowers it. **Display only** — `AiCapabilityPolicy`
   remains the single lever, and the roster deliberately does not duplicate the control.
+- `GET /settings/ai/autonomy` *(SUPER_ADMIN)* also carries, per capability, what the "Capabilities &
+  autonomy" section shows: `area` (the group), `reads` (what the model is given, or `null`), `control`
+  (`{ source: "ai" | "hrms" | "attendance", key }`, or `null` when it has no switch of its own),
+  `enabled` (what is stored), `lockedReason` (why it cannot be switched **on** now, or `null`),
+  `options` (attendance insights only: `self`, `manager`, `org`, each with its own `enabled`) and
+  `usage` (`calls30d`, which includes failed calls, `failures30d`, `costUsd30d`, and `lastUsedAt`,
+  `null` when never used; `sharedWith` names the capability whose calls these are counted with).
+  `usage` is `null` for a capability that never calls a model.
+- `PATCH /settings/ai/capabilities/:capability/switch` *(SUPER_ADMIN)*: strict body
+  `{ enabled, option? }`; answers the changed entry. The switch is written to the settings it already
+  lived in, and audited there. Switching on is refused with that module's own plan or module error
+  (a People helper needs the modules it works in, such as Hiring or HR help);
+  **switching off always works**. Attendance insights without `option` switches all three audiences.
+  `404 AI_CAPABILITY_NOT_FOUND`, `422 AI_CAPABILITY_OPTION`, `409 AI_CAPABILITY_NO_SWITCH`,
+  `409 HR_REQUEST_BUSY` (someone else is saving; nothing was changed).
+  Celebration messages (`celebration_messages`) can be switched on only while the Celebrations page is on
+  (`403 CELEBRATIONS_OFF`). Off, the page uses its written templates.
+- `PUT /settings/ai/hr-data-provider` *(SUPER_ADMIN)* `{ providerId: string | null }`: the one provider HR
+  data may go to; `null` is "same as the rest". `GET /settings/ai` returns it as `hrDataProviderId`. While
+  one is chosen, an HR AI call that it does not answer fails with `409 HR_AI_PROVIDER` and is never sent
+  to another. Ask AI and agents switch to it once they have read HR data; what is typed into Ask AI before
+  that goes to the usual provider. The switch lasts until the person clears their Ask AI history, and
+  document search then matches words only (no embeddings call). Evaluations of saved HR examples are
+  graded by the chosen provider too. Deleting the chosen provider is
+  `409 AI_PROVIDER_IN_USE`.
 
 ### The identity, and its three fences
 
@@ -1111,7 +1163,8 @@ gains a project next week widens every goal linked to it without anyone touching
 Every `/resources` route needs `resources:manage` and both the workspace toggle and the tier
 entitlement, except the budget panel which needs only `reports:view`.
 
-- `GET /resources/workload?from=&to=&granularity=&projectId=` — the person × bucket grid. Each
+- `GET /resources/workload?from=&to=&granularity=&projectId=` — the person × bucket grid, employees only
+  (`summary.notEmployees` counts the External people with bookings or hours in the window). Each
   cell carries `capacityHours` (gross capacity **minus** time off, i.e. what is actually
   available), `bookedHours`, `loggedHours` and `allocationPct`. `allocationPct` is **null** when
   there is no capacity to divide by; `isOverAllocated` carries the meaning in that case. The
@@ -1202,7 +1255,7 @@ Dashboards themselves are **not** behind the planning toggle — several widget 
 tickets and hours, which every workspace already has.
 
 - `GET /dashboards/catalogue` — the widget types the server will resolve, each with its `shape`
-  (`STAT`, `SERIES`, `BREAKDOWN`, `TABLE`) and a description. The catalogue is **closed**: a
+  (`STAT`, `SERIES`, `BREAKDOWN`, `TABLE`, `REPORT`) and a description. The catalogue is **closed**: a
   client cannot invent a widget by inventing a `type`, and a widget cannot carry its own query.
   Both are on purpose. An open catalogue means "open items" gets defined once per dashboard and
   two tiles claiming the same label quietly disagree; it also means a widget definition becomes
@@ -1222,6 +1275,12 @@ tickets and hours, which every workspace already has.
   A widget that cannot be computed comes back with `unavailable` and **no value**. A zero would
   be a claim — "no overdue work" and "I could not check" are opposite messages — and one bad
   tile never takes the page down with it.
+
+  `HR_*` types are the HR reports (`REPORT`: figures, one chart and notes). They are built by the report
+  itself **as the viewer**, with its access, module, plan and small-group rules. A report the viewer may
+  not open is `unavailable`, and is not in their catalogue. HR figures are **never mailed**: a scheduled
+  dashboard says so in their place. Opening a dashboard with HR tiles counts as one HR report opened
+  (120 a minute per person, `429 HR_SUPPORT_RATE_LIMITED`).
 
 - `GET|POST|DELETE /dashboards/subscriptions[/:id]` — email a dashboard on a `DAILY`, `WEEKLY` or
   `MONTHLY` cadence to any list of addresses, including people with no account. Recipients are
@@ -1896,6 +1955,75 @@ Omitting `emailRoleMutes` from a PATCH leaves the stored map untouched. See
 [DATABASE.md](DATABASE.md#per-role-email-mutes-globalnotificationsettingsemailrolemutes) for the
 column and why NULL is the correct default forever.
 
+## Roles & access
+
+Which modules each role can use. One catalogue for the whole product, `ACCESS_CATALOGUE` in
+`packages/shared/src/access-catalogue.ts`: areas, modules (`leave`) and sub-modules (`leave.wfh`), each with its API rules, pages,
+permission keys, emails, what it needs and what works less well without it. The rules are pure functions in `access-rules.ts`.
+
+What a person can use = the plan AND the workspace switch AND this AND their permission keys AND the usual own-records checks. The
+stored map (`GlobalNotificationSettings.roleModuleDenies`, NULL = nothing off) only takes away:
+
+```json
+{ "leave.wfh": ["EMPLOYEE"], "hiring": ["HR"] }
+```
+
+All three routes are for a SUPER_ADMIN by the role they work in now.
+
+- `GET /settings/role-access` — `RoleAccessView`: `version`, `denies`, `unreadable`, `states[role][key]` = `{ state, reason, because }`
+  (`on`, `off`, `partly`, `not_in_plan`, `module_off`, `not_available`, `always_on`), `plan`, `switches`, and `people[role]` =
+  `{ active, held }`. An `on` cell with a `reason` is open only to people who are named for it (equipment keepers, those who pay claims,
+  case handlers, hiring managers); the `menu` of the preview leaves it out.
+- `POST /settings/role-access/preview` `{ denies, role? }` — saves nothing. For every role that changes, plus `role`: `stops` (with
+  `because` when it goes along with something else), `starts`, `mustAlsoSwitchOn`, `loses`, `openApprovals` (how many decisions wait
+  for people who would lose the module), `newRequests` (`{ key, title, goesTo: "OTHERS" | "NOBODY", who }`: where requests made after
+  the save go), `notCounted` (`{ key, title, what }`: work that may wait too but is not counted), `people`, and the `menu` and `states`
+  that role would then have. `ownUndecided` (`{ key, title, people: [{ id, name }] }`) names who would have nobody left to decide their
+  own hours, leave or attendance requests.
+- `PUT /settings/role-access` `{ denies, version }` — replaces the whole map and answers the new view. Leave a role out to put it back
+  to standard. **409** `ROLE_ACCESS_CHANGED` when somebody saved since `version` was read. **400** `ROLE_ACCESS_INVALID` (with
+  `details.problems`) for an unknown module or role, for SUPER_ADMIN, and for a module that is always on. Audited as
+  `settings.role_access_changed` with what went on and off per role. The other super admins get a notice and the email
+  `account.role_access_changed`.
+
+**The guard** is in `requireAuth` (`services/module-access.service.ts`), after the password and two-factor gates. It answers:
+
+| Code | Status | When |
+| --- | --- | --- |
+| `MODULE_OFF_FOR_ROLE` | 403 | The active role has lost the module of this route. |
+| `MODULE_NOT_IN_PLAN` | 403 | The plan leaves the module out (`PlanTierLimit.subModuleDenies`, `Organization.subModuleOverrides`). Super admins too. |
+| `ACCESS_CHECK_UNAVAILABLE` | 503 | The choices could not be read and there is no earlier copy. Super admins pass. |
+
+A route used by several modules closes only when all of those the role can have are off. Until then it works without the permissions of
+those that are off, and a route with two sides (the person and HR, the reviewer and the employee, the case desk and who asked) refuses
+the side whose module is off with the same codes: the services read `deniedModules` for that. Without `timesheets.approvals`,
+`GET /team/reports` lists the people with `stats: null`, and `GET /team/escalations` and `/team/sla-summary` are closed.
+`GET /reports/daily-status` (one's own day) goes with `timesheets.log`. Without `face`, an admin keeps only their own face picture and data. Open
+routes are matched exactly: nothing below them is open.
+Search, the daily brief, dashboards, the approval lists and the cards on My work and My team stay open and leave out what is lost. The
+same rules hold for MCP, Ask AI, agent runs, calendar feeds, scheduled reports and the weekly digest. A notice or email is held back
+only when the person has lost its module in **every** role they hold. Public API keys, webhooks and guest approval links have no role
+and are not affected.
+
+**New requests** never go to an approver who lost the module in every role they hold. Leave, comp-off, work from home, overtime and
+corrections go to the pool that decides for people without a manager, timesheets to another approver, changes to super admins, and an
+approval chain passes the person over. Requests that are already open stay where they are, except a waiting
+step of an HR approval chain, which moves to the fallback person as when somebody leaves. Taking the module from the others never lets
+a person decide their own hours or requests: these wait. Naming such a person for a ticket sign-off
+answers **422** `APPROVER_WITHOUT_MODULE`.
+
+**Workflows and agents** follow the person, not the AI teammate: a teammate's own account ignores role choices (never the plan). A run
+needs `ai.agents` and `ai.workflows` (and `planning.suggestions` to spread work again) for whom it acts as and for whoever built the
+workflow, when it is queued and again when it starts. Otherwise a workflow run ends as `STOPPED` and an agent run as `FAILED`, with a
+reason that starts with "Skipped:". The author of a workflow counts by any role they hold, whoever starts a run themselves by the role
+they work in. A step that changes a ticket needs the author to have `tickets.items`, one that changes a change `changes.requests`;
+without it the workflow stops at that step.
+
+A choice is in force at once on the server that saved it and within five seconds on every other. When it can't be read, the last good
+copy stays in force. A new signed-in route must be added to the catalogue, or listed there as open with its reason.
+`tests/unit/role-access-routes.test.ts` fails otherwise. It also pins the open routes, the routes without a sign-in and the shared
+routes that one switch alone does not close (`tests/helpers/access-pinned-routes.ts`).
+
 ## Outbound email: pacing and the send queue
 
 Every outbound email goes through `services/mail.service.ts#sendMail`. Two mechanisms keep it from
@@ -2453,10 +2581,11 @@ an `@acme.com` address that Acme has a workspace would enumerate customers. A co
 registrable domain (public suffix list, private suffixes included): `eng.acme.com` → `acme.com`,
 `acme.co.uk` stays itself, and `*.onmicrosoft.com` is never one company.
 
-- `GET /signup/status` — `{ open, trialDays, trialTier, rootDomain }`. Public, and mounted ahead of the
+- `GET /signup/status` — `{ open, trialDays, trialTier, rootDomain, planGaps }`. Public, and mounted ahead of the
   signup limiter (it has its own, 60 a minute) because the landing page asks on every visit.
   `rootDomain` is what a new workspace's address hangs off — the page shows `<slug>.<rootDomain>`
-  rather than guessing from its own host.
+  rather than guessing from its own host. `planGaps[tier]` lists the module keys a plan leaves out, so the price list never promises
+  them; it is `{}` when it can't be read. Kept for a minute, and read again after a plan is saved.
 - `POST /signup/start` `{ email }` — **403** `code: "SIGNUP_CLOSED"` while closed; **422** for a
   personal address (97 providers, `rediffmail.com` and `yahoo.co.in` among them), a throwaway inbox
   (22 services, its own message), a domain an operator blocked in the console (same message as a
@@ -2521,7 +2650,8 @@ or, when it has none, its active admins, so a request is never left with nobody 
 - `GET /join-requests?filter=pending|decided` — pending oldest first; decided (approved, declined,
   expired) newest first with `decidedBy`. A pending request past `expiresAt` is written `EXPIRED` when
   read — no job has to run.
-- `POST /join-requests/:id/approve` `{ role? }` — `EMPLOYEE` unless the caller is a super admin.
+- `POST /join-requests/:id/approve` `{ role?, accountType? }` — `EMPLOYEE` unless the caller is a super admin.
+  `accountType` (EMPLOYEE, the default, or EXTERNAL) is for a super admin too, and has no effect when an existing account is linked.
   Re-checks the workspace is ACTIVE (**409** `WORKSPACE_UNAVAILABLE`) and the seat limit (**402**);
   an address that already has an active account is **linked** (`{ linked: true }`, no seat used); an
   archived or deactivated one is **409** — restore it from Users. A new account gets an unusable
@@ -2684,7 +2814,9 @@ state with the tenant app.
   `PATCH /billing-settings`, `GET /analytics` (aggregate numbers only, never row-level tenant content).
   Since 5.0.0 a tier also carries `listPricePerSeatMinor` / `listPriceCurrency` — the operator-editable
   **list price** every revenue figure in the console is derived from. `null` means the tier is priced
-  per contract and is excluded from MRR; `0` means free and is counted. `GET /analytics` is now the
+  per contract and is excluded from MRR; `0` means free and is counted. `PATCH` changes the fields sent, needs the `version` from
+  `GET` (**409** `PLAN_TIER_CHANGED` when somebody saved since), and refuses the
+  columns that *Modules by plan* saves (**422**). `GET /analytics` is now the
   live "as of right now" path only: everything historical reads the nightly snapshot below.
 
 ### Governance: roles, MFA, two-person actions and reasons (5.0.0)
@@ -2773,7 +2905,8 @@ Same prefix and auth, different router (`platform-admin-console.controller.ts`).
   `PUT|DELETE /email-templates/:key` edit and revert; `POST /email-templates/:key/preview`
   server-renders a draft with sample values (the editor's preview — never a second client-side
   renderer); `POST /email-templates/:key/test` `{ to }` sends one, filed as a test;
-  `GET /email-templates/:key/log` is that template's last 40 sends.
+  `GET /email-templates/:key/log` is that template's last 40 sends. The scheduled dashboard mail is
+  `report.scheduled`.
 - `GET /email-log`, `GET /email-log/:id` (returns the body as it was sent),
   `POST /email-log/:id/resend`, `GET /email-analytics` (90 days: totals, per template, per day,
   grouped failure reasons).
@@ -3062,7 +3195,28 @@ only while somebody had the Monitoring page open. These routes are the alerts le
   awaited, not detached, because an override that is not on the record is an override nobody can
   explain later. A quota value that is negative, fractional or above the ceiling is a **422
   `OVERRIDE_INVALID`** naming the key; the write path refuses what the read path (which runs inside
-  every entitlement check and must never throw) drops silently.
+  every entitlement check and must never throw) drops silently. `GET` answers a `version` and `PUT` needs it: **409**
+  `FEATURE_OVERRIDES_CHANGED` when somebody saved since. What *Modules by plan* holds is neither listed nor replaced here, and
+  naming such a key is a **422** `OVERRIDE_IN_MODULES`.
+- **Modules by plan** (`services/plan-access.service.ts`; the rules are in `packages/shared/src/plan-access.ts`, the keys are those of
+  [Roles & access](#roles--access)). Whole modules, and the parts that have one, are the tier's `*Enabled` columns;
+  `PlanTierLimit.subModuleDenies` names the other parts that are left out. Reading and previewing is open to every operator.
+  - `GET /plan-access` — `{ tiers: [{ tier, version, capabilities, denies, limits, workspaces }] }`.
+  - `POST /plan-access/:tier/preview` `{ capabilities, denies }` — saves nothing: `stops` (with `because`), `starts`, `loses`,
+    `unlisted: { stops, starts }` (columns without a row of their own, such as leave encashment), and `workspaces: { total, affected }`.
+  - `PUT /plan-access/:tier` `{ capabilities, denies, version }` (`platform:billing`) — answers the new view.
+  - `GET /organizations/:orgId/plan-access` — `{ version, tier, onTrial, tierChoice, exceptions: { capabilities, parts }, limits }`.
+    `capabilities` are the same keys as in `feature-overrides`; `parts` is `Organization.subModuleOverrides` (key → on or off): the operator's
+    answers as given. A neighbour that is closed only because a shared column was opened for one part is worked out on read, and only
+    while the tier itself leaves that neighbour out.
+  - `POST /organizations/:orgId/plan-access/preview` `{ capabilities, parts }` — the same, with `beyondPlan` instead of `workspaces`: the parts,
+    settings pages and columns that go past the tier.
+  - `PUT /organizations/:orgId/plan-access` `{ capabilities, parts, version, acknowledgeGrants? }` (`platform:operate` **plus** a reason).
+
+  A save is refused with **409** `PLAN_ACCESS_CHANGED` when somebody saved since `version` was read, **400** `PLAN_ACCESS_INVALID` (with
+  `details.problems`) for an unknown key, administration or an always-on part, and **422** `PLAN_ACCESS_BEYOND_PLAN` when a workspace
+  would get more than its tier without `acknowledgeGrants`. Audited as `plan_tier.modules_changed` and `organization.modules_changed`,
+  keys only. The change applies at once in the process that saved and within 5 seconds in the others. Nothing is deleted.
 - `GET /organizations/:orgId/timeline?days=` (`platform:read`) — one merged incident timeline per
   workspace, from audit rows, backup runs, alert conditions appearing and clearing, maintenance
   broadcasts and failed platform email. It is the Org 360 page's narrative half, and like the rest
@@ -3262,6 +3416,15 @@ delivery cannot be refreshed. Rate limit: 120 requests/minute per IP. **Send tes
 settings signs a test delivery server-side and runs it through the same handler: it is verified
 and logged (marked *test*) and never creates attendance.
 
+### Weekly roster
+
+Under `/api/attendance/roster`, for any signed-in employee; what is allowed follows from who reports to whom. Off until
+switched on (Workspace settings > Attendance & Leave > Roster).
+
+- `GET /status`, `/my?week=`, `/teams`, `/board?managerId=&week=`, `/swap-options?date=`, `/swaps?scope=`.
+- `PUT /board` (the draft), `PUT /needs`, `POST /board/publish`, `/board/discard`, `/board/clear`: whoever plans the team.
+- `POST /swaps`, then `POST /swaps/:id/answer` (the colleague), `/decide` (the manager or HR) and `/withdraw`.
+
 ### Attendance (signed-in app): team, timeline, history, analytics
 
 These are the routes behind the Attendance page. They use the normal session cookie / bearer token
@@ -3308,11 +3471,17 @@ its plan lacks it. Dates are `YYYY-MM-DD`.
   missed-day reasons) only for people who opted in. `422 HOLIDAY_NOT_OPTIONAL`, `409 HOLIDAY_PASSED`,
   `409 OPTIONAL_HOLIDAY_LIMIT` at the calendar's yearly cap.
 
-Admin configuration (super admin writes, admin reads) lives under `/api/attendance/admin`:
+Configuration for a super admin, or an HR Admin holding `hr:config` (`403` for anyone else), lives under `/api/attendance/admin`.
+The AI fields (`aiInsightsSelf`, `aiInsightsManager`, `aiInsightsOrg`, `aiInsightsFrequency`, `aiAttendanceSummaryEnabled`) change
+only for a super admin: from an HR Admin a changed value is `403 SETTING_SUPER_ADMIN_ONLY`, an unchanged one is accepted. The same
+holds for the switches that decide whether a request is checked, and by whom: `wfhRequiresApproval`, `overtimeRequireApproval`,
+`trustExternalApprovals` and `leaveApprovalFallback`; for a leave type without approval (`requiresApproval: false` on create, switching
+it off, enabling such a type, or changing anything on it but its name, colour, order, or switching it off or approval on); and for switching `payrollLockEnabled` off.
+`GET /people` (`{ items: [{ id, name }] }`) feeds the tab's person pickers. Routes:
 `GET|PUT /settings`; `GET|POST /calendars`, `PUT|DELETE /calendars/:id` (7.0.0: `maxOptionalPerYear`,
 a whole number 0–366 or `null` for no limit — optional holidays one person may take per calendar year); holidays at
 `POST /calendars/:id/holidays` and `PUT|DELETE /calendars/:id/holidays/:holidayId`;
-`GET|POST /missed-reasons`, `PUT|DELETE /missed-reasons/:id`. Sources and integrations are under
+`GET|POST /missed-reasons`, `PUT|DELETE /missed-reasons/:id`. Sources and integrations (super admin only) are under
 `/api/attendance/admin/integrations`: `GET|POST /sources`, `DELETE /sources/:id`,
 `POST /sources/:id/rotate-secret`, `POST /sources/:id/test`, `GET /events` (delivery log),
 `POST /events/:id/replay`, and `POST /import/preview` then `POST /import/commit` for CSV.
@@ -3357,8 +3526,12 @@ field in a body is refused. One request may not span more than 93 days or cross 
 **Who decides.** The person's manager (`User.managerId`, captured as `approverId`) while that manager
 is an active account; otherwise the admin pool — any ADMIN or SUPER_ADMIN, or SUPER_ADMIN only when
 `leaveApprovalFallback` is `SUPER_ADMINS`. A SUPER_ADMIN may decide any request; when it was not
-theirs it is marked `overriddenBySuperAdmin` and audited. Nobody decides their own request except a
-SUPER_ADMIN (an override). An unknown id and somebody else's request get the **same** `403`.
+theirs it is marked `overriddenBySuperAdmin` and audited. Nobody decides their own request,
+whichever role they switched into; the one exception is a SUPER_ADMIN while no other active account
+could decide it (an override; people who hold a deciding role but act as another one count). That decision has its own audit action
+(`leave.self_decided`, `compoff.self_decided`, `attendance.overtime_self_decided`, `attendance.regularization_self_decided`,
+`attendance.wfh_self_decided`, `attendance.late_mark_self_decided`), the other administrators and HR admins get an in-app notice, and the
+request is listed in the person's own queue with `soleDecider: true`. An unknown id and somebody else's request get the **same** `403`.
 
 **Concurrency.** A decision is a conditional update (`PENDING` → decided) in the same transaction
 as the `DEBIT`, whose idempotency key `DEBIT:<requestId>` is unique in the database: a double click
@@ -3398,14 +3571,15 @@ Errors carry a `code`: `LEAVE_TYPE_UNAVAILABLE`, `LEAVE_INVALID_SPAN`, `LEAVE_OU
 halves of one day do not overlap), `LEAVE_INSUFFICIENT_BALANCE` (`details.available`,
 `details.requested`), `LEAVE_ALREADY_DECIDED`, `LEAVE_NOT_CANCELLABLE`.
 
-Super-admin configuration under `/api/leave/admin` (reads need no entitlement; writes need the
+Configuration for a super admin, or an HR Admin holding `hr:config`, under `/api/leave/admin` (reads need no entitlement; writes need the
 plan): `GET|PUT /settings` (`{ leaveEnabled, leaveYearStartMonth, trustExternalApprovals,
 leaveApprovalFallback }` — switching on needs at least one enabled type; `leaveYearStartMonth` is
 refused with 409 `LEAVE_YEAR_LOCKED` once any balance-ledger row or leave request exists, and GET
 also returns `leaveYearLocked` / `leaveYearLockedMessage`), `GET|POST /types`,
 `PUT /types/:id` (no delete: disable instead), `POST /adjustments` (`{ userId, leaveTypeId,
-leaveYear?, delta, reason }`), `GET /balances/:userId?year=` (balances plus the ledger), and
-`POST /accrual/run` (posts what is due now; idempotent).
+leaveYear?, delta, reason }`; your own balance is `403 LEAVE_ADJUST_SELF`, except for a super admin with no other active super admin or HR Admin, audited as
+`leave.own_balance_adjusted`), and, for a super admin only,
+`GET /balances/:userId?year=` (balances plus the ledger) and `POST /accrual/run` (posts what is due now; idempotent).
 
 **Accrual** runs nightly (02:20): every slot due this leave year and not yet posted, keyed
 `ACCRUAL:<user>:<type>:<YYYY-MM>` so re-runs write nothing; a joiner accrues from their joining
@@ -3443,7 +3617,7 @@ the same fields, and the source's match field applies when only `identifier` is 
 
 #### Shifts (7.0.0)
 
-Super admin, under `/api/attendance/admin` (writes need the `attendanceEnabled` plan):
+A super admin, or an HR Admin holding `hr:config`, under `/api/attendance/admin` (writes need the `attendanceEnabled` plan):
 
 - `GET /shifts` — `{ shifts, assignments }`.
 - `POST /shifts`, `PUT /shifts/:id` — `{ name, startMinute, endMinute, breakMinutes, workingDays }`; minutes are
@@ -3494,7 +3668,7 @@ Rows carry `originalPunchInAt` / `originalPunchOutAt` (the punch when the reques
 
 #### Work sites (7.0.0)
 
-Super admin, under `/api/attendance/admin` (writes need the `attendanceEnabled` plan):
+A super admin, or an HR Admin holding `hr:config`, under `/api/attendance/admin` (writes need the `attendanceEnabled` plan):
 
 - `GET /sites` — `{ sites: [{ id, name, latitude, longitude, radiusM, enabled }] }`.
 - `POST /sites`, `PUT /sites/:id` — `{ name, latitude, longitude, radiusM, enabled? }`; numbers only (latitude
@@ -3692,11 +3866,11 @@ calls answer `403 KIOSK_OFF` while off.
 
 | Method | Path | Who | Notes |
 |---|---|---|---|
-| GET | `/api/attendance/admin/kiosks` | SUPER_ADMIN | `{ items, enabled }`; never a token |
-| POST | `/api/attendance/admin/kiosks` | SUPER_ADMIN | `{ name, siteId? }` → `201 { kiosk, token }`; the token is shown once, only its SHA-256 is kept |
-| PUT | `/api/attendance/admin/kiosks/:id` | SUPER_ADMIN | `{ name?, siteId? }`; an unknown site is `422` |
-| POST | `/api/attendance/admin/kiosks/:id/rotate` | SUPER_ADMIN | new token and signing salt (the old token and its codes stop at once); un-revokes |
-| POST | `/api/attendance/admin/kiosks/:id/revoke` | SUPER_ADMIN | `204` |
+| GET | `/api/attendance/admin/kiosks` | SUPER_ADMIN, HR_ADMIN | `{ items, enabled }`; never a token |
+| POST | `/api/attendance/admin/kiosks` | SUPER_ADMIN, HR_ADMIN | `{ name, siteId? }` → `201 { kiosk, token }`; the token is shown once, only its SHA-256 is kept |
+| PUT | `/api/attendance/admin/kiosks/:id` | SUPER_ADMIN, HR_ADMIN | `{ name?, siteId? }`; an unknown site is `422` |
+| POST | `/api/attendance/admin/kiosks/:id/rotate` | SUPER_ADMIN, HR_ADMIN | new token and signing salt (the old token and its codes stop at once); un-revokes. A create or rotate by an HR admin is announced to the super admins in the app |
+| POST | `/api/attendance/admin/kiosks/:id/revoke` | SUPER_ADMIN, HR_ADMIN | `204` |
 | GET | `/api/attendance/kiosk/status` | signed in | `{ enabled }` |
 | GET | `/api/attendance/kiosk/device/code` | the device (`X-Kiosk-Token` header) | `{ code, nonce, expiresAt, refreshInMs, kioskName, siteName }`; `401 KIOSK_UNAUTHORIZED` for an unknown or revoked token; 30/min per IP |
 | GET | `/api/attendance/kiosk/device/code/used?nonce=` | the device (`X-Kiosk-Token` header) | `{ used }`: has the code on screen been used? The screen polls it every 3 s and fetches a fresh code once it has; 60/min per IP |
@@ -3759,7 +3933,7 @@ All are off until switched on and need leave on (`leaveEnabled` and the `leaveMa
 plan, Enterprise), except the calendar feed, which also works with only attendance on (holidays).
 
 **Comp-off** (Workspace Settings → Attendance & Leave → Leave settings; also `PUT
-/api/leave/admin/comp-off`, super admin, body `{ compOffEnabled, compOffHalfDayHours (default 4),
+/api/leave/admin/comp-off`, super admin or HR Admin, body `{ compOffEnabled, compOffHalfDayHours (default 4),
 compOffFullDayHours (default 8), compOffLeaveTypeCode (default "CO"), compOffExpiryDays (null =
 never) }`, any subset). Switching on is refused (`409 COMPOFF_TYPE_DISABLED`) until the credited type
 exists and is enabled; the migration inserts a disabled `CO`.
@@ -3791,7 +3965,7 @@ exists and is enabled; the migration inserts a disabled `CO`.
 - While a delegation covers today (server calendar day), the delegate's leave inbox, comp-off inbox
   and badge include the requests captured for the delegator (who must still be active), approval
   notifications go to the delegate too, and a decision is audited with `onBehalfOf`. One hop only;
-  nobody decides their own request.
+  covering never lets anyone decide their own request.
 
 **Calendar feed.**
 
@@ -4021,7 +4195,7 @@ Operating guidance — what an operator is actually turning on, and how to conne
 
 - `POST /api/attendance/punch-out` — stamps today's WEB punch with the server clock (no body; a time in the body is ignored). Same gates as punch-in (module on, web punching not OFF). Idempotent (`200 { updated: false }` when already out); `409` with no punch-in today, or when today's punch came from another source. Goes through the ingest service as a WEB event and is audited as `attendance.punched_out`.
 - `GET /api/attendance/me/holidays?from=&to=` — the person's holiday calendar (own, else default), at most 400 days.
-- `GET /api/attendance/admin/impact` (super admin) — `{ people }`, the number a workspace-wide setting change reaches.
+- `GET /api/attendance/admin/impact` (super admin or HR Admin) — `{ people }`, the number a workspace-wide setting change reaches.
 - `GET /api/attendance/me/history` days now also carry `punchOutAt`, `isWorkingDay`, `leave`, `hours` and `reasonCode` (own data only).
 - `GET /api/attendance/analytics/org` now carries `trend` (daily presence, `null` below the k-anonymity floor) and `hours` (average logged vs expected).
 - `GET /api/leave/inbox` items carry `balanceAfter` for pending requests. `GET /api/attendance/me/today` carries `latenessEnabled`/`expectedStartMinute` only when lateness is on.
@@ -4063,7 +4237,8 @@ their direct reports, ADMIN and SUPER_ADMIN everyone. The Team filters `departme
 - `GET /attendance/late-marks/me` — the caller's own marks and proposals.
 - `GET /attendance/late-marks?view=open|all&month=` — the list for the review card (team scope; SUPER_ADMIN sees all).
 - `POST /attendance/late-marks/recalculate` *(SUPER_ADMIN)* — recompute for a month.
-- `POST /attendance/late-marks/:id/confirm | waive | reverse | keep` *(SUPER_ADMIN only)* — `confirm`
+- `POST /attendance/late-marks/:id/confirm | waive | reverse | keep` *(SUPER_ADMIN only; one's own is
+  `403 LATE_MARK_OWN` while another active super admin exists)* — `confirm`
   writes ledger row `LATEMARK:<id>` (reversal `LATEMARK-REVERSAL:<id>`); `waive`, `reverse` and `keep`
   take a `reason`. Statuses are `PROPOSED`, `CONFIRMED`, `WAIVED`, `VOID`, `REVERSED`.
 
@@ -4085,7 +4260,9 @@ their direct reports, ADMIN and SUPER_ADMIN everyone. The Team filters `departme
 **Payroll** *(ADMIN and SUPER_ADMIN only, `403` otherwise; all audited)*
 
 - `GET /leave/payroll?month=&format=csv|summary` — the CSV, or the payroll-ready summary with totals and Notes.
-- `GET /leave/payroll/register?month=` — the daily register CSV (one row per person per day).
+- `GET /leave/payroll?month=` (JSON) also carries `leftOut: [{ userId, name, wasLocked, external }]` for a month that is not locked:
+  people of its last locked version who are not in it any more, and External people with attendance, leave or hours in it.
+- `GET /leave/payroll/register?month= — the daily register CSV (one row per person per day).
 - `GET /leave/payroll/lock?month=` — lock state: who, when, snapshot hash and version history.
 - `POST /leave/payroll/lock` `{ month, force? }` — freeze a month. `409 PAYROLL_PENDING_ITEMS` lists
   waiting items unless `force`.
@@ -4093,6 +4270,9 @@ their direct reports, ADMIN and SUPER_ADMIN everyone. The Team filters `departme
 - A locked month answers exports from its snapshot, and writes that would change it (leave, corrections,
   comp-off, overtime claims, timesheet save, patch, delete, approve, reject, reopen, missed-day reasons)
   are refused with `409 PAYROLL_MONTH_LOCKED`.
+- In a workspace that has locked a month with the HR payroll hand-off (two people), or has one sent or refused there, a new month cannot be locked here
+  (`409 PAYROLL_LOCK_NEEDS_APPROVAL`) and a month two people locked cannot be unlocked here (`409 PAYROLL_REOPEN_NEEDS_REQUEST`), also
+  while that module is switched off. Such a month stays closed to changes whatever is switched off later.
 
 **Leave liability and lapse** *(read-only; `{ enabled: false }` while off; nothing writes the ledger)*
 
@@ -4109,6 +4289,8 @@ their direct reports, ADMIN and SUPER_ADMIN everyone. The Team filters `departme
   birth, GitHub username, face verification, and (import only) password. Headers match loosely; unknown
   columns are ignored; each row is checked alone and a bad row is reported, not fatal. Date of birth is
   exported and imported by SUPER_ADMIN only; for others it is dropped with a row warning.
+- The CSV also has an **Account type** column (Employee, External, System). On import it is read for new people only: empty means
+  Employee, External needs a SUPER_ADMIN, System is refused. An update never changes it and warns when the file has another value.
 - `PATCH /users/:id` accepts `department`, `employeeCode` and `phoneNumber`.
 - `PUT /attendance/admin/shifts/:id` takes `graceMinutes`, and shift assignments take an `effectiveTo` end date.
 
@@ -4127,7 +4309,9 @@ for the new alerts (all default **on**, each sending only once its feature is on
 Everything under `/api/hr`, behind the session (no API-key scope, no MCP tool, and Ask AI never reads
 it). Gates are **permission keys**, never role names: `hr:view`, `hr:manage`, `hr:config`,
 `hr:approve`, `hr:sensitive:view`, `hr:documents:sensitive`, `hr:payroll`. "Module" is the plan
-entitlement plus the workspace switch (People > HR settings). A refused write with the module off is
+entitlement plus the workspace switch (Workspace settings > People (HR)).
+**Changing a module's settings also needs SUPER_ADMIN as the active role** (table below); HR's daily
+work with `hr:config` does not. A refused write with the module off is
 `403 HRMS_MODULE_OFF`; **reads of stored records keep working** after a switch-off or a downgrade.
 Every response is `Cache-Control: no-store`, and no body or error ever quotes a value the caller sent.
 
@@ -4137,7 +4321,26 @@ Every response is `Cache-Control: no-store`, and no body or error ever quotes a 
 |---|---|---|
 | `GET /status` | signed in | Booleans the web uses to show People (entitled, enabled, has requests) |
 | `GET /settings` | `hr:view` | The HR settings; still readable after a downgrade |
-| `PUT /settings` | `hr:config` | Save settings; refuses a switch-on the plan lacks. Includes `accessLogRetentionYears` (1 to 50, default 7): how long data access log rows are kept |
+| `PUT /settings` | settings admin | Save settings; refuses a switch-on the plan lacks. Includes `accessLogRetentionYears` (1 to 50, default 7): how long data access log rows are kept |
+| `PUT /number-series/:scope`, `PUT /approval-chains/:kind`, `POST /approval-chains/:kind/test` | settings admin | Employee IDs, approval chains and their test. Reads: `hr:view`. The People AI switches change (super admin only) with `PATCH /settings/ai/capabilities/:capability/switch` |
+| `PUT /hiring/settings`, `PUT /hiring/interview-offer-settings`, `PUT /joining/settings`, `PUT /performance/settings`, `PUT /pay/settings` | settings admin | Module settings. Reads: `hr:config` |
+| `PUT /help/settings`, `PUT /expenses/settings`, `PUT /exits/settings` | settings admin | Module settings. Reads: `hr:view` or `hr:config` |
+| `POST /help/committee`, `PATCH` and `DELETE /help/committee/:memberId` | super admin | The members of the committee that reads private reports |
+| `PUT /help/committee/settings` | settings admin | Its dates, how long reports are kept and the outside contact |
+| `PUT /assets/settings`, `POST /assets/types`, `PUT /assets/types/:id`, `POST /assets/types/:id/archive` | settings admin | Equipment settings and types. Settings read: `hr:config` |
+
+"Settings admin" means the **active** role is SUPER_ADMIN or HR_ADMIN and holds `hr:config`; anyone else is refused with
+`403 HR_SETTINGS_ROLE`. "Super admin" means the active role is SUPER_ADMIN.
+
+A few fields inside these forms change only for a super admin, because they widen what HR itself can see or do, or are AI
+switches: `checkerFallbackToSuperAdmin`, `accessLogRetentionYears` and `includeBankInPayrollExport` (`PUT /settings`); `staffIds`,
+`managersSeePay`, `employeesSeePay` and `includeInPayrollExport` (`PUT /pay/settings`); `payerIds` (`PUT /expenses/settings`);
+`aiAllowed` of a category (`PUT /help/settings`); `offerApproval` and `approversSeePay` (`PUT /hiring/interview-offer-settings`).
+Switching `enabled`, `payrollEnabled` or `helpdeskEnabled` off (`PUT /settings`) is for a super admin too; switching them on is not.
+From an HR Admin a changed value is `403 SETTING_SUPER_ADMIN_ONLY`; the same form
+with those fields unchanged is saved. Audit rows of settings hold the names of the changed fields and ids, never the values. An
+approval chain's row (`hr.approval_chain_updated`) holds its steps and fallback person before and after, by type and id, and the super
+admins get an in-app notice when somebody else changes one.
 
 ### Approvals (the maker-checker inbox)
 
@@ -4175,6 +4378,12 @@ Every response is `Cache-Control: no-store`, and no body or error ever quotes a 
 | `POST /people/:userId/documents` | `hr:manage` | Upload for a person (multipart) |
 
 Sensitive document kinds also need `hr:documents:sensitive`. Not-found: `HR_DOCUMENT_NOT_FOUND`, `HR_DOCUMENT_TYPE_NOT_FOUND`.
+
+An employee does not replace or delete their own document that is on file. They ask: `POST
+/documents/:documentId/change-requests/replace` (multipart `file` and `reason`) or `.../change-requests/remove`
+(`{ reason }`), and an HR approver decides it under `/approvals`; `GET /approvals/:id/document` shows both files. A rejected
+document takes a new version directly. One live document per type unless the type has `allowSeveral`, in which case a new
+upload needs a `label`: `409 HR_DOCUMENT_TYPE_ON_FILE`, `409 HR_DOCUMENT_LABEL_TAKEN`.
 
 ### Policies and the privacy notice
 
@@ -4284,6 +4493,124 @@ Errors: `HR_PAYROLL_MONTH_NOT_FOUND`, `HR_PAYROLL_VERSION_NOT_FOUND`, `HR_PAYROL
 | `GET /access-report` | `hr:config` and `hr:view` | Who revealed, opened or exported whose data, when, from which IP; filters `from`, `to`, `actorId`, `subjectUserId`, `category`, `own`, `cursor`. No module gate |
 | `GET /access-report/export.csv` | same | The same query as CSV (formula-safe); no values are ever in a row |
 
+### Many résumés at once
+
+All under `/hr/hiring/resume-batches`, for a person who may add a candidate to the job. An upload is seen by its owner only
+(`404 HR_RESUME_BATCH_NOT_FOUND` for anyone else, or once it is finished or expired). Nobody is a candidate before `/save`.
+
+| Route | Purpose |
+|---|---|
+| `GET /` | Your unfinished uploads |
+| `POST /` `{ jobId, personInformed: true }` | Start one; at most 5 open per person (`409 HR_RESUME_BATCH_LIMIT`) |
+| `GET /:id` | Its files with state, details found, how they were read, repeats and earlier applications; `working` while files are read |
+| `POST /:id/files` (multipart `resume`) | Send one PDF or DOCX, up to 5 MB. A file that is refused is listed with its reason |
+| `POST /:id/zip` (multipart `zip`) | Send one zip, up to 50 MB. `422 HR_RESUME_ZIP_INVALID` refuses an unsafe one whole; `408 HR_RESUME_ZIP_SLOW` when it takes over 90 seconds to arrive |
+| `PUT /:id/items/:itemId`, `POST /:id/items/:itemId/remove` | Correct a row, or take it out |
+| `POST /:id/save` `{ itemIds, sourceId }` | Add the chosen people. Answers `added`, `skipped` (had applied already) and `failed` rows |
+| `POST /:id/discard` | Remove the upload and its files (`204`) |
+
+An upload holds 50 files (`409 HR_RESUME_BATCH_FULL`) and is deleted with its files after 7 days. A zip may list 500 entries and unpack
+to 5 MB a file, 150 MB in all and 100 times its size; encrypted, split and ZIP64 archives, unsafe paths and links are refused, and a zip
+inside a zip is never opened. Two files at a time per person, one zip at a time per workspace and three per server: `429` and `503` carry `Retry-After`.
+
+### Announcements, surveys and training
+
+Three modules, each with its own plan entitlement and workspace switch; with the module off every route here is `403 HRMS_MODULE_OFF`,
+reads included. For the people of the workspace only (an outside or system account gets `404 HR_NOT_FOUND`). "HR" is `hr:view` with
+`hr:manage`. `GET /settings` needs `hr:config`, `PUT /settings` a settings admin. Rows that change carry a `version`; an old one is `409`.
+
+| Route under `/announcements` | Who | Purpose |
+|---|---|---|
+| `GET /mine`, `POST /mine/:id/read`, `POST /mine/:id/confirm` `{ round }` | signed in | The news meant for you now, by your department, site or role of today |
+| `GET /` (`page`), `GET /options`, `GET /:id`, `GET /:id/people` (`show`, `page`) | HR | What was written, and who has read and confirmed it |
+| `POST /`, `PUT /:id` `{ version, announcement, askAgain }`, `DELETE /:id` | HR | Write and change; only a draft can be deleted |
+| `POST /:id/publish`, `/withdraw`, `/remind`; `POST /count` | HR | `count` says how many people an audience is today |
+| `POST /wording` `{ body, tone }` | HR | Another wording from AI. Nothing is stored or sent |
+
+| Route under `/surveys` | Who | Purpose |
+|---|---|---|
+| `GET /mine`, `POST /mine/:id/answers` `{ anonymous, answers }` | signed in | Open surveys. `anonymous` is the promise the person read; `409` when the survey is something else. Answering an anonymous survey writes no audit row, access log line or telemetry. `409` also when the survey was changed in that moment or is already settled |
+| `GET /`, `GET /options`, `GET /:id`, `POST /`, `PUT /:id`, `DELETE /:id`, `POST /count` | HR | Up to 10 questions. Nothing can be changed or deleted once a survey is open. `counts.answered` is `null` below 5 while an anonymous survey is open |
+| `POST /:id/publish`, `/extend` `{ version, closesAt }`, `/close`, `/remind` | HR | An open survey can only stay open longer or close; a closed one never opens again. `/remind` answers `{ reminded }`, `null` for an anonymous survey |
+| `GET /:id/results` | HR | An anonymous survey answers `NOT_CLOSED` until it has closed. Under 5 answers a question is `null`; small groups are put together (`others`) |
+| `POST /:id/themes` `{ questionId }` | HR | AI themes of one text question, from 5 answers up. Nothing is stored |
+
+| Route under `/training` | Who | Purpose |
+|---|---|---|
+| `GET /mine`, `POST /mine/:id/finish`, `/session`, `/goal`, `/certificate` (multipart `data`, `file`) | signed in | Your own courses |
+| `GET /team` | signed in | Status of the people who report to you, without files or notes |
+| `GET /entries/:id` | the person, the reviewer, HR | Training in the period of a performance entry |
+| `GET /certificates/:id` | the person, HR | The file, as a download. `HEAD` is refused |
+| `GET /`, `GET /options`, `GET /courses/:id`, `POST /courses`, `PUT /courses/:id`, `POST /courses/:id/archive` | HR | Courses |
+| `POST /courses/:id/sessions`, `PUT /sessions/:id`, `POST /sessions/:id/cancel` | HR | Dates with seats |
+| `POST /courses/:id/assign`, `POST /rules/:id/end` | HR | To people (`ids`, `dueOn`), or one department or job title (`dueDays`), where newcomers get it within the hour |
+| `GET /records` (`courseId`, `state`, `departmentId`, `q`, `page`), `GET /records/export` | HR | Who has what; the CSV holds at most 10,000 rows and is audited |
+| `POST /records/:id/finish`, `/session`, `/check`, `/take-back` | HR | Never for your own record: `finish` and `check` refuse it |
+
+How an anonymous answer is stored: while the survey is open, one row for each question of the survey (skipped ones too), each with a random id
+and one sealed text of a fixed length that holds the question, the answer and the group; no other column says anything. When it has closed, the
+answers are opened once, those of small groups removed, and the rest stored under new ids; the list of who answered is replaced by numbers.
+What is left: somebody with an old database dump AND the HR key (`HR_DATA_KEYS`), or who runs the server, could still link answers to a
+person. Keep dumps and the key apart. Settling runs hourly, also while the module is off.
+
+Goal titles in training answers follow the rules of Performance: none while it is off, and a manager sees them only as the reviewer of that
+entry. A person can't finish a course themselves when they were the last to change it.
+
+Errors: `HR_ANNOUNCEMENT_*`, `HR_SURVEY_*` and `HR_TRAINING_*`, each with `_NOT_FOUND` (404), `_CHANGED` (409), `_STATE` (409) and `_INVALID`;
+`HR_SURVEY_TOO_FEW_PEOPLE` (an anonymous survey for fewer than 5), `HR_SURVEY_ANSWER_INVALID`.
+
+### Outside services
+
+Job boards, background checks and e-signature: by hand, or through a connected service. Entitlement `hrmsConnectorsEnabled` (Enterprise) and
+workspace switch `connectorsEnabled`, on top of Hiring; with the module off every route but `/setup/left` is `403 HRMS_MODULE_OFF`. `<part>` is `postings`
+(`:id` of a job), `checks` (of an application) or `signatures` (of an offer). Every item route answers the whole panel.
+
+| Route under `/services` | Who | Purpose |
+|---|---|---|
+| `GET /<part>/of/:id` | postings: who runs the job; checks: `hr:manage` with `hr:documents:sensitive`; signatures: who sees the pay | Items, status, history and what may be done |
+| `POST /<part>/of/:id` `{ by: "SERVICE" }` or `{ by: "HAND", title, openedOn, ... }` | the same | Start. A check also needs `agreed: true`, `consentHow`, `consentOn` and `checks` |
+| `POST /<part>/:id/again`, `/changes`, `/close`, `/cancel`, `/refresh`, `/declined`, `/withdrawn` `{ version }` | the same | One step; `can` in the panel says which. `/withdrawn` is for a check: consent taken back, so it stops and its result, note and report are deleted |
+| `POST /checks/:id/finish` `{ version, result, note }` | the same | `CLEAR`, `CONCERN` or `INCOMPLETE`. Nothing else happens by itself |
+| `POST /checks/:id/file`, `/signatures/:id/file` (multipart `data`, then `file`); `GET` the same | the same | The report or the signed letter, encrypted. Each opening is logged |
+| `GET /setup`, `GET /setup/:kind/log` | `hr:config` | Connections, what is still to be deleted at a service (`left`) and the last 100 log lines. Keys are never answered |
+| `GET /setup/left`, `POST /setup/left/:id/done` | `hr:config` | Only `left`, and a person deleted it at the service (audited). Both also work while the module is off or not in the plan |
+| `PUT /setup/:kind` `{ version, provider, values, leaveBehind?, sameAccount? }`, `POST /setup/:kind/test`, `/new-secret`, `/disconnect` | super admin | `webhookSecret` is in the answer that made it, once |
+
+Messages from a service arrive at `POST /api/hr-services/...`, the address shown in the settings. The signature covers the time and the raw
+body; a message that is old, forged, for another workspace or for a disconnected service gets the same `404`, a repeated one is answered but
+changes nothing, and one over 32 KB is `413`. Calls to a service pass the outbound address guard, time out, and are tried again in the
+background a limited number of times, always under the same key. A service that recognises the key does the work once. For one that does not,
+nothing is sent again after an answer got lost: the item shows `UNCLEAR` and a person decides, so a second one goes out only when a person
+asks for it without looking there first. Taking something back (cancel, take down, erase) is tried for about a week; what is not confirmed
+by then, or may be there without an id, is in `left` until a person marks it as done. Disconnecting or changing the service while such calls
+wait is `409 HR_SERVICE_STILL_TO_DELETE` unless `leaveBehind` is `true`. New keys while the service holds items are
+`409 HR_SERVICE_SAME_ACCOUNT` until `sameAccount` says; with `false` those items are followed by hand. A workspace in its payment grace period gets the `404` for
+messages, and its calls wait. Errors: `HR_SERVICE_NOT_FOUND` (404), `HR_SERVICE_CHANGED` and
+`HR_SERVICE_STATE` (409), `HR_SERVICE_INVALID` (400 or 422).
+
+### Hiring, joining, performance and the other People modules
+
+Each group below follows the same gates as the rest of People: the plan, the module switch, then permission keys and
+own-record or own-team scope. The routers are in `apps/api/src/controllers/hr-*.controller.ts`.
+
+| Under `/api/hr` | What it does | Lowest plan |
+|---|---|---|
+| `/org` | Departments, designations, grades and matching the text on people's records to them | Team |
+| `/positions`, `/headcount-plan` | Approved positions, their holders, the position chart and the headcount plan | Enterprise |
+| `/requisitions`, `/approval-requests` | Hiring requests, and the steps each approver decides | Team |
+| `/hiring` | Jobs, the candidate board, applications, CSV import, referrals, candidate export, merge and erase, interview plans, interviews and offers | Team |
+| `/joining`, `/assets` | Joiner links and plans, joining letters, joiner questions; the equipment register and who holds what | Team |
+| `/performance` | Cycles, goals, reviews, peer requests and improvement plans (peer feedback, calibration and plans need Enterprise) | Team |
+| `/help`, `/private-cases` | HR help requests, replies and files; private reports and their committee | Team |
+| `/expenses` | Claims, receipts, payment batches and their CSV | Enterprise |
+| `/exits` | Also department clearance, handover lists, settlement dates, leaving letters and attrition figures | Enterprise |
+| `/pay` | Pay records and pay reviews. No salary is calculated | Enterprise |
+| `/insights` | The HR dashboard, reports, their CSV and scheduled deliveries | by the module each figure comes from |
+
+Without a session, by private link or by the workspace's own address: `/api/shared/careers` (the careers page and
+applications), `/api/shared/offers` (read, accept or decline an offer), `/api/shared/joining` (the joiner's page) and
+`POST /api/hr-services/webhook/:orgSlug/:part` (signed messages from a connected outside service). All are rate limited.
+
 ### Shared error codes
 
 | Code | Status | Meaning |
@@ -4291,7 +4618,11 @@ Errors: `HR_PAYROLL_MONTH_NOT_FOUND`, `HR_PAYROLL_VERSION_NOT_FOUND`, `HR_PAYROL
 | `HRMS_MODULE_OFF` | 403 | The plan or the workspace switch does not allow this write; reads still work |
 | `HR_PERSON_ERASED` | 409 | The person's record was erased; the listed writes refuse |
 | `HR_REQUEST_BUSY` | 409 | Another change to the same record is in progress; retry |
+| `HR_SETTINGS_ROLE` | 403 | Only a super admin or an HR Admin can change HR settings |
+| `SETTING_SUPER_ADMIN_ONLY` | 403 | An HR Admin changed a field that only a super admin changes |
 | `HR_SELF_MAKER` | 403 | You cannot decide your own request |
+| `HR_EXPENSE_OWN_CLAIM` | 409 | Your own claim: another person pays it or sends it back |
+| `HR_EXPENSE_OWN_APPROVAL` | 409 | You approved a claim in this batch, and another payer is there to pay it. With nobody else, paying is allowed and audited as `hr.expense_batch_paid_own_approval` |
 | `HR_NO_CHECKER` | 409 | No second person can check this request |
 | `HR_KEYS_MISSING` | 503 | `HR_DATA_KEYS` is not set |
 | `HR_RATE_LIMIT_UNAVAILABLE` | 503 | The shared allowance could not be checked; a download, reveal or export is refused (uploads and writes go through) |
