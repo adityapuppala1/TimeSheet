@@ -28,6 +28,16 @@
  * hour, so it already stopped counting) and maybe an orphan file. This deletes the reservation and, when no
  * document has its id, the file. Never throws; logs a count only.
  *
+ * Then the proposed documents nobody asked about (HR document changes R8: sweepUnrequestedHrDocumentProposals): a crash between storing a
+ * person's new copy and making its request leaves one behind. It runs before the purged-file sweep, so the bytes go in the same tick.
+ * Never throws; logs a count only.
+ *
+ * Then the shredded resumes (programme phase 3 D9: sweepShreddedHrCandidateFiles): the bytes of replaced and erased ones that could
+ * not be removed at once. Never throws; logs a count only.
+ *
+ * Then the support modules (programme phase 7: services/hr-support/ticks.ts): private reports past their keeping time, and shredded
+ * files of HR cases and expenses. Never throws.
+ *
  * Outside any SLA_ENABLED gate on purpose: this is not an SLA feature. Mail goes through the normal
  * mail service, so a dev box sends real mail only when a request actually expired.
  */
@@ -36,8 +46,11 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
 import { expireDueHrChangeRequests, notifyExpiredHrChanges } from "../services/hr-change/hr-change.service.js";
 import { forgetExpiredWorkEmailSwaps } from "../services/hr-profile/email-swap.js";
+import { sweepUnrequestedHrDocumentProposals } from "../services/hr-documents/document-change.handler.js";
 import { sweepPurgedHrDocumentFiles } from "../services/hr-documents/document-purge.handler.js";
 import { sweepDeadHrStorageReservations } from "../services/hr-documents/document-quota.js";
+import { sweepShreddedHrCandidateFiles } from "../services/hr-hiring/files.js";
+import { runHrSupportDaily } from "../services/hr-support/ticks.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { errorCodeOf } from "../utils/error-code.js";
 
@@ -67,6 +80,19 @@ export async function forgetWorkEmailSwaps(now: Date = new Date()): Promise<numb
   }
 }
 
+/** One org's proposed documents no request is about (a crash's leftovers). Never throws (a failure is logged by code only). Exported for
+ *  tests and a manual run. */
+export async function sweepUnrequestedProposals(now: Date = new Date()): Promise<number> {
+  try {
+    const shredded = await sweepUnrequestedHrDocumentProposals(now);
+    if (shredded > 0) console.info(`[hr-change-expiry] ${requireTenantContext().orgSlug}: discarded ${shredded} proposed HR document(s) nobody asked about.`);
+    return shredded;
+  } catch (error) {
+    console.error(`[hr-change-expiry] the proposed HR document sweep failed: ${errorCodeOf(error)}`);
+    return 0;
+  }
+}
+
 /** One org's purged-file sweep. Never throws (a failure is logged by code only). Exported for tests and a manual run. */
 export async function sweepPurgedDocumentFiles(): Promise<number> {
   try {
@@ -92,6 +118,18 @@ export async function sweepDeadStorageReservations(now: Date = new Date()): Prom
   }
 }
 
+/** One org's shredded resumes whose bytes are still on disk. Never throws. Exported for tests and a manual run. */
+export async function sweepShreddedCandidateFiles(): Promise<number> {
+  try {
+    const removed = await sweepShreddedHrCandidateFiles();
+    if (removed > 0) console.info(`[hr-change-expiry] ${requireTenantContext().orgSlug}: removed ${removed} shredded candidate file(s).`);
+    return removed;
+  } catch (error) {
+    console.error(`[hr-change-expiry] the shredded candidate file sweep failed: ${errorCodeOf(error)}`);
+    return 0;
+  }
+}
+
 export function startHrChangeExpiryWorker(): void {
   if (started) return;
   started = true;
@@ -100,8 +138,11 @@ export function startHrChangeExpiryWorker(): void {
     running = true;
     runOncePerTick("hr-change-expiry", "day", () => runForEveryOrg("hr-change-expiry", async () => {
         await forgetWorkEmailSwaps();
+        await sweepUnrequestedProposals();
         await sweepPurgedDocumentFiles();
         await sweepDeadStorageReservations();
+        await sweepShreddedCandidateFiles();
+        await runHrSupportDaily();
         await runHrChangeExpiry();
       }))
       .catch((error) => console.error(`[hr-change-expiry] run failed: ${errorCodeOf(error)}`))

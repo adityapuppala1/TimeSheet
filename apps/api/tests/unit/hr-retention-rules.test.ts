@@ -32,7 +32,7 @@ describe("hrRetentionPlan (D10)", () => {
       { category: "documents", label: "Restricted documents", until: "2029-03-31", count: 1 },
       { category: "profile", label: "HR profile and personal details", until: "2034-03-31", count: 1 },
       { category: "documents", label: "Degree certificate", until: "2034-03-31", count: 1 },
-      { category: "exits", label: "Exit reason and interview", until: "2034-03-31", count: 1 },
+      { category: "exits", label: "Exit reason, interview, and notes of the clearance and handover", until: "2034-03-31", count: 1 },
       { category: "checklists", label: "Checklist notes", until: "2034-03-31", count: 2 },
       { category: "probation_reviews", label: "Probation reviews", until: "2034-03-31", count: 1 }
     ]);

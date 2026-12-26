@@ -9,6 +9,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
+import { HRMS_MODULES_NOT_READY } from "@timesheet/shared";
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -20,6 +21,19 @@ function freshRow(): Row {
     onboardingEnabled: false,
     offboardingEnabled: false,
     payrollEnabled: false,
+    positionsEnabled: false,
+    hiringEnabled: false,
+    performanceEnabled: false,
+    helpdeskEnabled: false,
+    expensesEnabled: false,
+    assetsEnabled: false,
+    payEnabled: false,
+    announcementsEnabled: false,
+    surveysEnabled: false,
+    trainingEnabled: false,
+    connectorsEnabled: false,
+    positionRequired: false,
+    overBudgetRule: "ANYONE",
     noticeDaysByType: null,
     probationReviewCheckpoints: null,
     includeBankInPayrollExport: false,
@@ -46,10 +60,21 @@ const TEAM = {
   hrmsOnboardingEnabled: true,
   hrmsOffboardingEnabled: false,
   hrmsPayrollEnabled: false,
+  hrmsPositionsEnabled: false,
+  hrmsHiringEnabled: true,
+  hrmsPerformanceEnabled: false,
+  hrmsHelpdeskEnabled: false,
+  hrmsExpensesEnabled: false,
+  hrmsAssetsEnabled: false,
+  hrmsPayEnabled: false,
+  hrmsAnnouncementsEnabled: false,
+  hrmsSurveysEnabled: false,
+  hrmsTrainingEnabled: false,
+  hrmsConnectorsEnabled: false,
   attendanceEnabled: true,
   hrDocumentStorageMb: 2048
 };
-const STARTER = { ...TEAM, hrmsCoreEnabled: false, hrmsDocumentsEnabled: false, hrmsOnboardingEnabled: false, hrDocumentStorageMb: 0 };
+const STARTER = { ...TEAM, hrmsCoreEnabled: false, hrmsDocumentsEnabled: false, hrmsOnboardingEnabled: false, hrmsHiringEnabled: false, hrDocumentStorageMb: 0 };
 let entitlements: typeof TEAM = { ...TEAM };
 
 vi.mock("../../src/config/prisma.js", () => ({
@@ -91,12 +116,23 @@ const ALL_ON = {
   onboardingEnabled: true,
   offboardingEnabled: true,
   payrollEnabled: true,
+  positionsEnabled: true,
+  hiringEnabled: true,
+  performanceEnabled: false,
+  helpdeskEnabled: false,
+  expensesEnabled: false,
+  assetsEnabled: false,
+  payEnabled: false,
+  announcementsEnabled: false,
+  surveysEnabled: false,
+  trainingEnabled: false,
+  connectorsEnabled: false,
   noticeDaysByType: {},
   probationReviewCheckpoints: [30, 60, 90],
   includeBankInPayrollExport: false,
   checkerFallbackToSuperAdmin: false
 };
-const ALL_OFF = { ...ALL_ON, enabled: false, documentsEnabled: false, onboardingEnabled: false, offboardingEnabled: false, payrollEnabled: false };
+const ALL_OFF = { ...ALL_ON, enabled: false, documentsEnabled: false, onboardingEnabled: false, offboardingEnabled: false, payrollEnabled: false, positionsEnabled: false, hiringEnabled: false };
 
 beforeEach(() => {
   row = freshRow();
@@ -112,14 +148,14 @@ beforeEach(() => {
 describe("computeHrmsStatus", () => {
   it("TEAM-like entitlements with every switch on: offboarding and payroll stay off", () => {
     const s = computeHrmsStatus(TEAM, ALL_ON);
-    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false });
-    expect(s.enabled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false });
+    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
+    expect(s.enabled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
     expect(s.documentStorageMb).toBe(2048);
   });
 
   it("core switched off: every module reads not enabled, entitlement unchanged", () => {
     const s = computeHrmsStatus(TEAM, { ...ALL_ON, enabled: false });
-    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false });
+    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
     expect(Object.values(s.enabled).every((v) => v === false)).toBe(true);
   });
 
@@ -148,7 +184,7 @@ describe("getHrmsSettings", () => {
     // Plan 6 D10: the retention period reads 8 (the column default) for a row that has none; plan 7 D9: the export
     // profile reads GENERIC.
     // Gap fix A5: the access log keep period reads 7 (the column default) for a row that has none.
-    expect(view).toEqual({ ...ALL_OFF, hrRecordRetentionYears: 8, payrollExportProfile: "GENERIC", accessLogRetentionYears: 7, updatedAt: null, encryptionKeysConfigured: true });
+    expect(view).toEqual({ ...ALL_OFF, hrRecordRetentionYears: 8, payrollExportProfile: "GENERIC", accessLogRetentionYears: 7, positionRequired: false, overBudgetRule: "ANYONE", updatedAt: null, encryptionKeysConfigured: true });
     // The single-row upsert on the fixed id: two first reads can never make two rows.
     expect(upsert).toHaveBeenCalledWith({ where: { id: HRMS_SETTINGS_ID }, update: {}, create: { id: HRMS_SETTINGS_ID } });
     expect(HRMS_SETTINGS_ID).toBe("global");
@@ -193,7 +229,7 @@ describe("getHrmsSettings", () => {
 describe("saveHrmsSettings", () => {
   it("refuses switching core on when the plan lacks hrmsCoreEnabled, with HRMS_NOT_IN_PLAN", async () => {
     entitlements = { ...STARTER };
-    const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true }).catch((e: unknown) => e);
+    const err = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AppError);
     expect(err).toMatchObject({ statusCode: 403, code: "HRMS_NOT_IN_PLAN", message: "People (HR) is not included in this plan." });
     expect(update).not.toHaveBeenCalled();
@@ -202,14 +238,14 @@ describe("saveHrmsSettings", () => {
 
   it("refuses a sub-module the plan lacks, by name", async () => {
     row = { ...freshRow(), enabled: true };
-    const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true, payrollEnabled: true }).catch((e: unknown) => e);
+    const err = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true, payrollEnabled: true }).catch((e: unknown) => e);
     expect(err).toMatchObject({ statusCode: 403, code: "HRMS_NOT_IN_PLAN" });
     expect((err as Error).message).toMatch(/is not included in this plan\.$/);
     expect(update).not.toHaveBeenCalled();
   });
 
   it("refuses a sub-module on while core is off, with HRMS_CORE_OFF", async () => {
-    const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, documentsEnabled: true }).catch((e: unknown) => e);
+    const err = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, documentsEnabled: true }).catch((e: unknown) => e);
     expect(err).toMatchObject({ statusCode: 422, code: "HRMS_CORE_OFF", message: "Switch on People (HR) first." });
     expect(update).not.toHaveBeenCalled();
   });
@@ -218,22 +254,22 @@ describe("saveHrmsSettings", () => {
     row = { ...freshRow(), enabled: true, documentsEnabled: true, updatedById: "sa-1" };
     entitlements = { ...STARTER };
 
-    const kept = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true, documentsEnabled: true, noticeDaysByType: { FULL_TIME: 60 } });
+    const kept = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true, documentsEnabled: true, noticeDaysByType: { FULL_TIME: 60 } });
     expect(kept.enabled).toBe(true);
     expect(kept.noticeDaysByType).toEqual({ FULL_TIME: 60 });
 
     // Turning core off while the sub-module switch is carried unchanged is a turn-off: accepted.
-    const off = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: false, documentsEnabled: true, noticeDaysByType: { FULL_TIME: 60 } });
+    const off = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: false, documentsEnabled: true, noticeDaysByType: { FULL_TIME: 60 } });
     expect(off.enabled).toBe(false);
 
-    const allOff = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, noticeDaysByType: { FULL_TIME: 60 } });
+    const allOff = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, noticeDaysByType: { FULL_TIME: 60 } });
     expect(allOff.documentsEnabled).toBe(false);
     expect(update).toHaveBeenCalledTimes(3);
   });
 
   it("turning things off never needs the control plane, so it works while the plan read is failing", async () => {
     row = { ...freshRow(), enabled: true };
-    await saveHrmsSettings({ id: "sa-1" }, ALL_OFF);
+    await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, ALL_OFF);
     expect(entitlementsCalls).not.toHaveBeenCalled();
   });
 
@@ -252,13 +288,13 @@ describe("saveHrmsSettings", () => {
       null,
       "x"
     ]) {
-      await expect(saveHrmsSettings({ id: "sa-1" }, body)).rejects.toBeInstanceOf(ZodError);
+      await expect(saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, body)).rejects.toBeInstanceOf(ZodError);
     }
     expect(update).not.toHaveBeenCalled();
   });
 
   it("stores the PARSED values, not the raw body", async () => {
-    await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, noticeDaysByType: { FULL_TIME: 30, CONTRACT: 15 }, probationReviewCheckpoints: [30, 90] });
+    await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, noticeDaysByType: { FULL_TIME: 30, CONTRACT: 15 }, probationReviewCheckpoints: [30, 90] });
     const data = update.mock.calls[0][0].data;
     expect(data).toMatchObject({
       noticeDaysByType: { FULL_TIME: 30, CONTRACT: 15 },
@@ -269,20 +305,16 @@ describe("saveHrmsSettings", () => {
     expect(data).not.toHaveProperty("id");
   });
 
-  it("audits hr.settings_updated: {from, to} for switches, key names only for the notice/probation policy", async () => {
+  it("audits hr.settings_updated with the names of what changed, never a value", async () => {
     await saveHrmsSettings(
-      { id: "hra-1" },
+      { id: "hra-1", role: "SUPER_ADMIN" },
       { ...ALL_OFF, enabled: true, noticeDaysByType: { FULL_TIME: 45 }, probationReviewCheckpoints: [45, 90], includeBankInPayrollExport: true }
     );
     expect(auditFn).toHaveBeenCalledTimes(1);
     const [actorId, action, entity, entityId, metadata] = auditFn.mock.calls[0];
     expect([actorId, action, entity, entityId]).toEqual(["hra-1", "hr.settings_updated", "HrmsSettings", "global"]);
     expect(metadata).toEqual({
-      changed: ["enabled", "noticeDaysByType", "probationReviewCheckpoints", "includeBankInPayrollExport"],
-      switches: {
-        enabled: { from: false, to: true },
-        includeBankInPayrollExport: { from: false, to: true }
-      }
+      changed: ["enabled", "noticeDaysByType", "probationReviewCheckpoints", "includeBankInPayrollExport"]
     });
     // No policy values: not the notice days, not the checkpoints.
     expect(JSON.stringify(metadata)).not.toContain("45");
@@ -293,7 +325,7 @@ describe("saveHrmsSettings", () => {
     row = { ...freshRow(), enabled: true };
     expect((await getHrmsStatusCached()).enabled.core).toBe(true);
     auditFn.mockRejectedValueOnce(new Error("audit down"));
-    await expect(saveHrmsSettings({ id: "sa-1" }, ALL_OFF)).rejects.toThrow("audit down");
+    await expect(saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, ALL_OFF)).rejects.toThrow("audit down");
     expect(update).toHaveBeenCalledTimes(1);
     // The committed switch-off is visible at once, not after the TTL.
     expect((await getHrmsStatusCached()).enabled.core).toBe(false);
@@ -301,17 +333,51 @@ describe("saveHrmsSettings", () => {
 
   it("a save that changes nothing writes nothing and audits nothing", async () => {
     row = { ...freshRow(), noticeDaysByType: { INTERN: 7 }, updatedById: "sa-1" };
-    const view = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, noticeDaysByType: { INTERN: 7 } });
+    const view = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, noticeDaysByType: { INTERN: 7 } });
     expect(view.noticeDaysByType).toEqual({ INTERN: 7 });
     expect(update).not.toHaveBeenCalled();
     expect(auditFn).not.toHaveBeenCalled();
   });
 });
 
+describe("outside services", () => {
+  const sold = { ...TEAM, hrmsConnectorsEnabled: true };
+
+  it("need hiring, in the plan and in the workspace", () => {
+    const on = { ...ALL_ON, connectorsEnabled: true };
+    expect(computeHrmsStatus(sold, on).enabled).toMatchObject({ hiring: true, connectors: true });
+    expect(computeHrmsStatus({ ...sold, hrmsHiringEnabled: false }, on).entitled.connectors).toBe(false);
+    expect(computeHrmsStatus(sold, { ...on, hiringEnabled: false })).toMatchObject({ entitled: { connectors: true }, enabled: { connectors: false } });
+    expect(computeHrmsStatus(sold, ALL_ON).enabled.connectors).toBe(false);
+  });
+});
+
+describe("modules that are not built yet", () => {
+  const SWITCHES = { performance: "performanceEnabled", helpdesk: "helpdeskEnabled", expenses: "expensesEnabled", assets: "assetsEnabled", pay: "payEnabled", announcements: "announcementsEnabled", surveys: "surveysEnabled", training: "trainingEnabled", connectors: "connectorsEnabled" } as const;
+
+  it("are in the plan when it sells them, and on only when switched on", () => {
+    const sold = { ...TEAM, hrmsPerformanceEnabled: true, hrmsHelpdeskEnabled: true, hrmsExpensesEnabled: true, hrmsAssetsEnabled: true, hrmsPayEnabled: true };
+    const s = computeHrmsStatus(sold, { ...ALL_ON, assetsEnabled: true });
+    expect(s.entitled).toMatchObject({ performance: true, helpdesk: true, expenses: true, assets: true });
+    expect(s.enabled).toMatchObject({ performance: false, helpdesk: false, expenses: false, assets: true });
+  });
+
+  it("cannot be switched on, whatever the plan and the key ring say", async () => {
+    for (const module of HRMS_MODULES_NOT_READY) {
+      row = { ...freshRow(), enabled: true };
+      const key = SWITCHES[module as keyof typeof SWITCHES];
+      const err = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true, [key]: true }).catch((e: unknown) => e);
+      expect(err, module).toMatchObject({ statusCode: 409, code: "HRMS_MODULE_NOT_READY" });
+    }
+    expect(update).not.toHaveBeenCalled();
+    expect(entitlementsCalls).not.toHaveBeenCalled();
+  });
+});
+
 describe("saveHrmsSettings without an HR key ring", () => {
   it("refuses switching core on without a key ring, with HR_KEYS_MISSING, before asking the plan", async () => {
     keyRingConfigured = false;
-    const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true }).catch((e: unknown) => e);
+    const err = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AppError);
     expect(err).toMatchObject({ statusCode: 409, code: "HR_KEYS_MISSING", message: "Set HR_DATA_KEYS on the server before switching on People (HR)." });
     expect(entitlementsCalls).not.toHaveBeenCalled();
@@ -327,7 +393,7 @@ describe("saveHrmsSettings without an HR key ring", () => {
       ["offboardingEnabled", "Offboarding"],
       ["payrollEnabled", "Payroll hand-off"]
     ] as const) {
-      const err = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true, [field]: true }).catch((e: unknown) => e);
+      const err = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true, [field]: true }).catch((e: unknown) => e);
       expect(err, field).toBeInstanceOf(AppError);
       expect(err, field).toMatchObject({ statusCode: 409, code: "HR_KEYS_MISSING", message: `Set HR_DATA_KEYS on the server before switching on ${label}.` });
     }
@@ -338,9 +404,9 @@ describe("saveHrmsSettings without an HR key ring", () => {
   it("still saves other fields while core stays on without a ring, and lets core be switched off", async () => {
     row = { ...freshRow(), enabled: true, updatedById: "sa-0" };
     keyRingConfigured = false;
-    const kept = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true, noticeDaysByType: { FULL_TIME: 30 } });
+    const kept = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true, noticeDaysByType: { FULL_TIME: 30 } });
     expect(kept.noticeDaysByType).toEqual({ FULL_TIME: 30 });
-    const off = await saveHrmsSettings({ id: "sa-1" }, ALL_OFF);
+    const off = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, ALL_OFF);
     expect(off.enabled).toBe(false);
   });
 
@@ -354,7 +420,7 @@ describe("saveHrmsSettings without an HR key ring", () => {
 describe("shared canViewHrms / canConfigureHrms", () => {
   it("the key only (SUPER_ADMIN through its seeded grant); never the role name, never a signed-out caller", async () => {
     const { canViewHrms, canConfigureHrms, hrmsModules, HRMS_DEFAULT_CHECKPOINTS } = await import("@timesheet/shared");
-    expect(hrmsModules).toEqual(["core", "documents", "onboarding", "offboarding", "payroll"]);
+    expect(hrmsModules).toEqual(["core", "documents", "onboarding", "offboarding", "payroll", "positions", "hiring", "performance", "helpdesk", "expenses", "assets", "pay", "announcements", "surveys", "training", "connectors"]);
     expect(HRMS_DEFAULT_CHECKPOINTS).toEqual([30, 60, 90]);
     expect(canViewHrms({ role: "SUPER_ADMIN", permissions: [] })).toBe(false);
     expect(canViewHrms({ role: "SUPER_ADMIN", permissions: ["hr:view", "hr:config"] })).toBe(true);
@@ -377,7 +443,7 @@ describe("getHrmsStatus", () => {
     row = { ...freshRow(), enabled: true, documentsEnabled: true };
     const status = await getHrmsStatus();
     expect(entitlementsCalls).toHaveBeenCalledWith("org-1");
-    expect(status.enabled).toEqual({ core: true, documents: true, onboarding: false, offboarding: false, payroll: false });
+    expect(status.enabled).toEqual({ core: true, documents: true, onboarding: false, offboarding: false, payroll: false, positions: false, hiring: false, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
   });
 
   it("fails closed: a control-plane error is not read as 'entitled'", async () => {
@@ -406,7 +472,7 @@ describe("getHrmsStatusCached (/api/hr/status)", () => {
 
   it("a successful save drops the cache, so the next status read sees it", async () => {
     expect((await getHrmsStatusCached()).enabled.core).toBe(false);
-    await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, enabled: true });
+    await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, enabled: true });
     expect((await getHrmsStatusCached()).enabled.core).toBe(true);
   });
 
@@ -502,17 +568,17 @@ describe("gap fix A5: the data access log keep period", () => {
 
   it("a save may set it (1-50, a whole number from a number only) and is audited with {from, to}; a save without it keeps the stored one", async () => {
     row = { ...freshRow(), accessLogRetentionYears: 7 };
-    const saved = await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, accessLogRetentionYears: 2 });
+    const saved = await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, accessLogRetentionYears: 2 });
     expect(saved.accessLogRetentionYears).toBe(2);
     expect(update.mock.calls[0][0].data).toMatchObject({ accessLogRetentionYears: 2 });
     expect(auditFn.mock.calls[0][1]).toBe("hr.settings_updated");
     // Final review fix: a workspace keep period, not about any person, so "who shortened the access log" is answerable.
-    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["accessLogRetentionYears"], switches: { accessLogRetentionYears: { from: 7, to: 2 } } });
+    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["accessLogRetentionYears"] });
     update.mockClear();
-    expect((await saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF })).accessLogRetentionYears).toBe(2);
+    expect((await saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF })).accessLogRetentionYears).toBe(2);
     expect(update).not.toHaveBeenCalled();
     for (const bad of [0, 51, 1.5, "3"]) {
-      await expect(saveHrmsSettings({ id: "sa-1" }, { ...ALL_OFF, accessLogRetentionYears: bad }), String(bad)).rejects.toBeInstanceOf(ZodError);
+      await expect(saveHrmsSettings({ id: "sa-1", role: "SUPER_ADMIN" }, { ...ALL_OFF, accessLogRetentionYears: bad }), String(bad)).rejects.toBeInstanceOf(ZodError);
     }
   });
 });

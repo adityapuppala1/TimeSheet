@@ -79,7 +79,10 @@ const MESSAGES: Record<string, string> = {
   HR_POLICY_INVALID: "Check the form and try again.",
   UNKNOWN_SITE: "Choose work sites from the list.",
   HR_REQUEST_BUSY: "Someone else is changing this right now. Try again in a few seconds.",
-  HRMS_MODULE_OFF: "People (HR) is switched off, so you can't do that right now."
+  HRMS_MODULE_OFF: "People (HR) is switched off, so you can't do that right now.",
+  HR_POLICY_DRAFT_UNSUPPORTED: "Upload a PDF or Word (.docx) file.",
+  HR_POLICY_DRAFT_NO_TEXT: "This file has no readable text (it may be a scanned image). Upload a text-based PDF or a Word file.",
+  HR_POLICY_DRAFT_TOO_LONG: "This file is too long to draft in one go. Split it into smaller policies, or use it as-is."
 };
 
 /** A friendly FIXED message by `code`, then by status, never the server's own text. */

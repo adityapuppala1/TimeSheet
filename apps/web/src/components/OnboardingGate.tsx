@@ -120,7 +120,7 @@ export function OnboardingGate() {
         </ul>
 
         <Button asChild className="mt-5 w-full">
-          <Link to={ESCAPE_HATCH}>Go to my profile</Link>
+          <Link to={`${ESCAPE_HATCH}?tab=account`}>Go to my profile</Link>
         </Button>
         <p className="mt-3 text-center text-xs text-muted-foreground">
           Stuck? Your workspace admin can help — the requirements are set by them, not by us.

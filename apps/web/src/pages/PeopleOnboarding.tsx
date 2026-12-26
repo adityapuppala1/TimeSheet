@@ -7,6 +7,8 @@ import { Plus, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { permissions, type HrPreJoinerListStatus } from "@timesheet/shared";
+import { JoinerPageTabs } from "../components/joining/JoinerPageTabs";
+import { JoiningNumbersSection } from "../components/joining/JoiningNumbers";
 import { HrPreJoinerDetail } from "../components/people/HrPreJoinerDetail";
 import { HrPreJoinerDialog } from "../components/people/HrPreJoinerDialog";
 import { HrPreJoinerList } from "../components/people/HrPreJoinerList";
@@ -55,6 +57,7 @@ export function PeopleOnboardingPage() {
       />
       {status && !on && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{HR_PRE_JOINERS_OFF_BANNER}</p>}
       <HrSeatHeadroomBanner />
+      <JoiningNumbersSection />
       <Tabs value={view} onValueChange={setView}>
         <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
           <TabsTrigger value="upcoming" className="min-h-[44px]">
@@ -94,7 +97,7 @@ export function PeopleOnboardingPersonPage() {
           </div>
         </div>
       )}
-      {q.data && <HrPreJoinerDetail preJoiner={q.data} />}
+      {q.data && <JoinerPageTabs joiner={q.data} overview={<HrPreJoinerDetail preJoiner={q.data} />} />}
     </div>
   );
 }

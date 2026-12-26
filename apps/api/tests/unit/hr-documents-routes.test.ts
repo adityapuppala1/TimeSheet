@@ -72,6 +72,7 @@ const TYPE_VIEW = {
   requiresVerification: true,
   hasExpiry: false,
   maskedCopyOnly: false,
+  allowSeveral: false,
   sensitive: true,
   restricted: true,
   retentionYearsAfterExit: 8,
@@ -86,6 +87,7 @@ const TYPE_INPUT = {
   requiresVerification: true,
   hasExpiry: true,
   maskedCopyOnly: false,
+  allowSeveral: false,
   sensitive: true,
   retentionYearsAfterExit: 8
 };
@@ -109,6 +111,9 @@ const createHrDocumentType = vi.fn(async (_a: unknown, _b: unknown) => ({ ...TYP
 const updateHrDocumentType = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...TYPE_VIEW }));
 const setHrDocumentTypeArchived = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...TYPE_VIEW, archived: true }));
 const requestHrDocumentPurge = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...CHANGE_VIEW }));
+const requestHrDocumentReplace = vi.fn(async (_a: unknown, _id: string, _u: { buffer: Buffer; originalName: string; fields: unknown }) => ({ ...CHANGE_VIEW, kind: "DOCUMENT_CHANGE" }));
+const requestHrDocumentRemoval = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ ...CHANGE_VIEW, kind: "DOCUMENT_CHANGE" }));
+const getHrDocumentChange = vi.fn(async (_a: unknown, _id: string) => ({ action: "REPLACE", current: { ...DOC_VIEW }, proposed: { ...DOC_VIEW } }));
 const revealHrProfileField = vi.fn(async (_a: unknown, _id: string, _b: unknown) => ({ field: "pan", value: "ABCDE1234F" }));
 
 vi.mock("../../src/middleware/auth.js", async () => {
@@ -184,6 +189,12 @@ vi.mock("../../src/services/hr-documents/document-type.service.js", () => ({
 
 vi.mock("../../src/services/hr-documents/document-purge.handler.js", () => ({
   requestHrDocumentPurge: (a: unknown, id: string, b: unknown) => requestHrDocumentPurge(a, id, b)
+}));
+
+vi.mock("../../src/services/hr-documents/document-change.handler.js", () => ({
+  requestHrDocumentReplace: (a: unknown, id: string, u: { buffer: Buffer; originalName: string; fields: unknown }) => requestHrDocumentReplace(a, id, u),
+  requestHrDocumentRemoval: (a: unknown, id: string, b: unknown) => requestHrDocumentRemoval(a, id, b),
+  getHrDocumentChange: (a: unknown, id: string) => getHrDocumentChange(a, id)
 }));
 
 // Plan 3b Task 6: the storage meter and the Expiring view on the same router.
@@ -335,6 +346,9 @@ const ROUTES = {
   verify: () => request(app()).post(`/api/hr/documents/${DOC_ID}/verify`).send({}),
   reject: () => request(app()).post(`/api/hr/documents/${DOC_ID}/reject`).send({ reason: "Blurred copy" }),
   purge: () => request(app()).post(`/api/hr/documents/${DOC_ID}/purge`).send({ reason: "Full number visible" }),
+  askReplace: () => request(app()).post(`/api/hr/documents/${DOC_ID}/change-requests/replace`).field("reason", "A clearer copy").attach("file", PDF, ID_FILE_NAME),
+  askRemove: () => request(app()).post(`/api/hr/documents/${DOC_ID}/change-requests/remove`).send({ reason: "Filed twice" }),
+  behindRequest: () => request(app()).get(`/api/hr/approvals/${CHANGE_VIEW.id}/document`),
   remove: () => request(app()).delete(`/api/hr/documents/${DOC_ID}`),
   myList: () => request(app()).get("/api/hr/profile/me/documents"),
   myUpload: () => upload("/api/hr/profile/me/documents"),
@@ -352,6 +366,9 @@ const SERVICE: Record<RouteName, ReturnType<typeof vi.fn>> = {
   verify: verifyHrDocument,
   reject: rejectHrDocument,
   purge: requestHrDocumentPurge,
+  askReplace: requestHrDocumentReplace,
+  askRemove: requestHrDocumentRemoval,
+  behindRequest: getHrDocumentChange,
   remove: deleteHrDocument,
   myList: listHrDocuments,
   myUpload: uploadHrDocument,
@@ -364,7 +381,7 @@ const okStatus = (name: RouteName) => OK_STATUS[name] ?? 200;
 const MOCKS = [...new Set(Object.values(SERVICE)), revealHrProfileField];
 
 /** Who reaches what: every other route is a 403 for that caller. */
-const SIGNED_IN_ROUTES: RouteName[] = ["types", "download", "remove", "myList", "myUpload"];
+const SIGNED_IN_ROUTES: RouteName[] = ["types", "download", "remove", "myList", "myUpload", "askReplace", "askRemove", "behindRequest"];
 const HR_ROUTES: RouteName[] = ["queue", "verify", "reject", "purge", "personList", "personUpload"];
 const CONFIG_ROUTES: RouteName[] = ["typeCreate", "typeUpdate", "typeArchive"];
 
@@ -436,6 +453,8 @@ describe("/api/hr document routes: who reaches what", () => {
         ["post", `/api/hr/documents/${id}/verify`],
         ["post", `/api/hr/documents/${id}/reject`],
         ["post", `/api/hr/documents/${id}/purge`],
+        ["post", `/api/hr/documents/${id}/change-requests/remove`],
+        ["post", `/api/hr/documents/${id}/change-requests/replace`],
         ["delete", `/api/hr/documents/${id}`]
       ] as const) {
         if (bad === "types" && method === "get") continue; // GET /documents/types/download is not a document route
@@ -673,7 +692,7 @@ describe("uploads (multipart)", () => {
         () => request(app()).post(path).field("typeId", TYPE_ID).field("a", "1").field("b", "1").field("c", "1").field("d", "1").attach("file", PDF, "a.pdf"),
         "HR_DOCUMENT_FORM_INVALID"
       ],
-      ["a field value over 64 bytes", () => request(app()).post(path).field("typeId", "x".repeat(65)).attach("file", PDF, "a.pdf"), "HR_DOCUMENT_FORM_INVALID"],
+      ["a field value over 240 bytes", () => request(app()).post(path).field("typeId", "x".repeat(241)).attach("file", PDF, "a.pdf"), "HR_DOCUMENT_FORM_INVALID"],
       ["a repeated field", () => request(app()).post(path).field("typeId", TYPE_ID).field("typeId", TYPE_ID).attach("file", PDF, "a.pdf"), "HR_DOCUMENT_INVALID"],
       ["a malformed typeId", () => request(app()).post(path).field("typeId", "not-a-type").attach("file", PDF, "a.pdf"), "HR_DOCUMENT_INVALID"]
     ];
@@ -686,6 +705,34 @@ describe("uploads (multipart)", () => {
       expect(JSON.stringify(res.body), what).not.toMatch(/userId|upload"|a\.pdf|b\.pdf|Unexpected field/);
     }
     expect(uploadHrDocument).not.toHaveBeenCalled();
+  });
+
+  it("HR document changes R10: a replacement passes the file, the reason and the actor on; a reason of 500 characters fits the form; the refusals are the upload's", async () => {
+    const path = `/api/hr/documents/${DOC_ID}/change-requests/replace`;
+    const reason = "é".repeat(500);
+    const ok = await request(app()).post(path).field("reason", reason).field("expiresOn", "2031-02-28").attach("file", PDF, ID_FILE_NAME);
+    expect([ok.status, ok.body.kind]).toEqual([200, "DOCUMENT_CHANGE"]);
+    const [who, id, passed] = requestHrDocumentReplace.mock.calls[0];
+    expect(who).toMatchObject({ id: currentUserId });
+    expect(id).toBe(DOC_ID);
+    expect(passed.fields).toEqual({ reason, expiresOn: "2031-02-28" });
+    expect(JSON.stringify(ok.body)).not.toContain(ID_FILE_NAME);
+    requestHrDocumentReplace.mockClear();
+
+    const bad: Array<[() => request.Test, number, string]> = [
+      [() => request(app()).post(path).attach("file", PDF, "a.pdf"), 422, "HR_DOCUMENT_INVALID"],
+      [() => request(app()).post(path).field("reason", "A clearer copy").field("typeId", TYPE_ID).attach("file", PDF, "a.pdf"), 422, "HR_DOCUMENT_INVALID"],
+      [() => request(app()).post(path).field("reason", "A clearer copy"), 422, "HR_DOCUMENT_NO_FILE"],
+      [() => request(app()).post(path).send({ reason: "A clearer copy" }), 415, "HR_DOCUMENT_MULTIPART_ONLY"]
+    ];
+    for (const [send, status, code] of bad) {
+      const res = await send();
+      expect([res.status, res.body.code]).toEqual([status, code]);
+    }
+    expect(requestHrDocumentReplace).not.toHaveBeenCalled();
+    const noReason = await request(app()).post(`/api/hr/documents/${DOC_ID}/change-requests/remove`).send({});
+    expect([noReason.status, noReason.body.code]).toEqual([422, "HR_DOCUMENT_INVALID"]);
+    expect(requestHrDocumentRemoval).not.toHaveBeenCalled();
   });
 
   it("a validation failure anywhere on these routes is a fixed 422 HR_DOCUMENT_INVALID, never the issue list or a key the client chose", async () => {

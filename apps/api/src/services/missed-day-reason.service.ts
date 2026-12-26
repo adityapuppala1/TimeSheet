@@ -4,7 +4,8 @@
  * THE RULE (isMissedDayReasonRequired, pure): a reason is required when somebody creates the FIRST
  * entry for a working day that is already over for them —
  *   (a) the work date is before the author's own today (their timezone, not the server's);
- *   (b) it is a working day (GlobalPlanningSettings.workingDays) and not a holiday in their calendar;
+ *   (b) it is a working day (GlobalPlanningSettings.workingDays, or what a published roster says of the day) and not a holiday in
+ *       their calendar;
  *   (c) they have ZERO entries on that date (any status — a rejected entry is still a logged day);
  *   (d) the module is on (workspace toggle + plan) and missedDayReasonEnabled is set;
  * and no MissedDayReason already exists for that day — it is asked once per day, never again.
@@ -20,6 +21,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
+import { rosterWorksInRange } from "./attendance-shift.service.js";
+import { isEmployee } from "./people-visibility.service.js";
 import { assertMonthOpen } from "./payroll-month-guard.service.js";
 import { findHoliday, findLeaveForDay, isAttendanceOn } from "./attendance-punch.service.js";
 import { weekdayOfDateKey } from "./attendance-day-status.js";
@@ -40,6 +43,8 @@ export interface MissedDayRuleInput {
   /** The author's local today, YYYY-MM-DD. */
   todayKey: string;
   workingDays: readonly number[];
+  /** What a published roster says of the day; null or omitted = `workingDays` decides. */
+  rosterWorks?: boolean | null;
   isHoliday: boolean;
   /** Entries the author already has on that date (not deleted, any status). */
   existingEntries: number;
@@ -54,7 +59,7 @@ export function isMissedDayReasonRequired(input: MissedDayRuleInput): boolean {
   if (!input.enabled) return false;
   // YYYY-MM-DD compares correctly as a string. Today and the future never need a reason.
   if (input.workDateKey >= input.todayKey) return false;
-  if (!input.workingDays.includes(weekdayOfDateKey(input.workDateKey))) return false;
+  if (!(input.rosterWorks ?? input.workingDays.includes(weekdayOfDateKey(input.workDateKey)))) return false;
   if (input.isHoliday) return false;
   if (input.existingEntries > 0) return false;
   return !input.hasReason;
@@ -107,9 +112,12 @@ export async function missedDayReasonState(
 ): Promise<{ required: boolean; options: MissedReasonOptionView[] }> {
   // Cheap exits first: the module gate, then the calendar facts, before any per-day query.
   if (workDateKey >= todayKey || !(await isMissedDayReasonOn())) return { required: false, options: [] };
-  const planning = await getPlanningSettings();
-  if (!planning.workingDays.includes(weekdayOfDateKey(workDateKey))) return { required: false, options: [] };
-  const user = await client.user.findUnique({ where: { id: userId }, select: { holidayCalendarId: true } });
+  const [planning, roster] = await Promise.all([getPlanningSettings(), rosterWorksInRange([userId], workDateKey, workDateKey)]);
+  const rosterWorks = roster(userId, workDateKey);
+  if (!(rosterWorks ?? planning.workingDays.includes(weekdayOfDateKey(workDateKey)))) return { required: false, options: [] };
+  const user = await client.user.findUnique({ where: { id: userId }, select: { holidayCalendarId: true, accountType: true } });
+  // Somebody who is no employee has no working days here to account for.
+  if (user && !isEmployee(user)) return { required: false, options: [] };
   const workDate = new Date(`${workDateKey}T00:00:00Z`);
   const [holiday, existingEntries, reason] = await Promise.all([
     findHoliday(user?.holidayCalendarId ?? null, workDateKey, userId),
@@ -124,6 +132,7 @@ export async function missedDayReasonState(
     workDateKey,
     todayKey,
     workingDays: planning.workingDays,
+    rosterWorks,
     isHoliday: Boolean(holiday) || fullDayLeave,
     existingEntries,
     hasReason: Boolean(reason),

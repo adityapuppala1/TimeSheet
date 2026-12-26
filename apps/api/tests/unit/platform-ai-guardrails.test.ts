@@ -83,6 +83,7 @@ const health = {
         indexCount: 5,
         widestIndexes: [],
         largestTables: [
+          { name: "HrPrivateCase", estimatedRows: 4, dataBytes: 9_000_000, indexBytes: 0, totalBytes: 9_000_000, freeBytes: 0, fragmentation: 0, engine: "InnoDB", collation: "utf8mb4", avgRowBytes: 100, indexCount: 1, autoIncrementUsePercent: null, hasPrimaryKey: true },
           { name: "TimeEntry", estimatedRows: 90, dataBytes: 1_500_000, indexBytes: 800_000, totalBytes: 2_300_000, freeBytes: 400_000, fragmentation: 0.15, engine: "InnoDB", collation: "utf8mb4", avgRowBytes: 100, indexCount: 3, autoIncrementUsePercent: 12, hasPrimaryKey: true },
           { name: "AuditLog", estimatedRows: 10, dataBytes: 500_000, indexBytes: 200_000, totalBytes: 700_000, freeBytes: 100_000, fragmentation: 0.12, engine: "InnoDB", collation: "utf8mb4", avgRowBytes: 90, indexCount: 2, autoIncrementUsePercent: 4, hasPrimaryKey: true }
         ]

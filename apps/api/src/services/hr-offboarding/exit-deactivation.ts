@@ -138,6 +138,9 @@ async function completeExitTx(tx: Prisma.TransactionClient, exitId: string, user
   const { changed } = await deactivateUserTx(tx, userId);
   await tx.hrExit.update({ where: { id: exitId }, data: { status: "COMPLETED", completedAt: now, openKey: null } });
   await auditTx(tx, undefined, "hr.exit_completed", HR_EXIT_ENTITY, exitId, { exitId }, WORKER_ACTOR);
+  // Programme phase 8 D14: the holder is inactive now, so the position counts as vacant (hrVacancyOf). The holder is not cleared.
+  const position = await tx.hrPosition.findUnique({ where: { holderId: userId }, select: { id: true, code: true, status: true } });
+  if (position?.status === "OPEN") await auditTx(tx, undefined, "hr.position_vacated", "HrPosition", position.id, { code: position.code, exitId, subjectUserId: userId }, WORKER_ACTOR);
   if (changed) await auditTx(tx, undefined, "user.deactivated", "User", userId, { cause: "exit" }, WORKER_ACTOR);
   return "completed";
 }

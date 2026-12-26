@@ -10,7 +10,7 @@
  * The workspace id passed to approval is the TENANT CONTEXT's, never the body's: a request cannot
  * name a different workspace to check seats or status against.
  */
-import { permissions, roles } from "@timesheet/shared";
+import { accountTypes, permissions, roles } from "@timesheet/shared";
 import { Router } from "express";
 import { z } from "zod";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -22,7 +22,7 @@ export const joinRequestRouter = Router();
 joinRequestRouter.use(requireAuth, requirePermission(permissions.USERS_MANAGE));
 
 const listSchema = z.object({ query: z.object({ filter: z.enum(["pending", "decided"]).optional() }) });
-const approveSchema = z.object({ body: z.object({ role: z.enum(roles).optional() }) });
+const approveSchema = z.object({ body: z.object({ role: z.enum(roles).optional(), accountType: z.enum(accountTypes).optional() }) });
 const declineSchema = z.object({ body: z.object({ note: z.string().max(500).optional() }) });
 
 joinRequestRouter.get("/", validate(listSchema), async (req, res) => {
@@ -33,7 +33,8 @@ joinRequestRouter.get("/", validate(listSchema), async (req, res) => {
 joinRequestRouter.post("/:id/approve", validate(approveSchema), async (req, res) => {
   const result = await approveJoinRequest(String(req.params.id), { id: req.user!.id, role: req.user!.role }, {
     orgId: requireTenantContext().orgId,
-    role: req.body?.role
+    role: req.body?.role,
+    accountType: req.body?.accountType
   });
   res.json(result);
 });

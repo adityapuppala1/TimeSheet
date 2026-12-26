@@ -2,7 +2,7 @@ import axios, { type AxiosRequestConfig } from "axios";
 /* TYPE-ONLY, and erased at build: the platform console reads the very same tenant health
    services a workspace's own Maintenance tab does, so a second copy of these shapes could
    only drift out of step with the first. No runtime coupling to the tenant axios client. */
-import type { PlatformRole } from "@timesheet/shared";
+import { isHrmsModuleReady, type HrmsModule, type OrgPlanAccessPreview, type OrgPlanAccessView, type PlanAccessPreview, type PlanAccessView, type PlanChoice, type PlanExceptions, type PlatformRole } from "@timesheet/shared";
 import type { ApiPerformanceOverview, StatusPage, SystemHealthSnapshot } from "./api";
 import { askPlatformReason, PLATFORM_REASON_HEADER, PLATFORM_REASON_MIN, reasonRequirementFor } from "./platform-reason";
 import { accountGateFromError, type ConsoleAccountGate } from "../lib/platform-console";
@@ -222,6 +222,11 @@ export interface OrgDetail extends OrgListRow {
   authMethod: { passwordLoginEnabled: boolean; requireSsoOnly: boolean } | null;
 }
 
+/** The hint of an entitlement whose module may not be built yet. HRMS_MODULES_NOT_READY in the shared package decides. */
+function hintFor(module: HrmsModule, hint: string): string {
+  return isHrmsModuleReady(module) ? hint : `Not available yet, so this has no effect. ${hint}`;
+}
+
 /**
  * The boolean entitlements a tier carries, in the order the console renders them.
  *
@@ -249,7 +254,19 @@ export const PLAN_CAPABILITIES = [
   { key: "hrmsDocumentsEnabled", label: "HR documents", hint: "Secure per-employee documents, verification, expiry reminders and policy acknowledgements. Requires HRMS core. Paired with HR document storage." },
   { key: "hrmsOnboardingEnabled", label: "Onboarding", hint: "Pre-joiners and joining checklists. Requires HRMS core." },
   { key: "hrmsOffboardingEnabled", label: "Offboarding", hint: "Resignations, notice periods, exit checklists and interviews. Requires HRMS core." },
-  { key: "hrmsPayrollEnabled", label: "Payroll hand-off", hint: "Monthly payroll checklists and provider export profiles. No salary calculation. Requires HRMS core and Attendance." }
+  { key: "hrmsPayrollEnabled", label: "Payroll hand-off", hint: "Monthly payroll checklists and provider export profiles. No salary calculation. Requires HRMS core and Attendance." },
+  { key: "hrmsPositionsEnabled", label: "Positions", hint: "Positions, vacancies, the headcount plan and the company org chart. Requires HRMS core." },
+  { key: "hrmsHiringEnabled", label: "Hiring", hint: "Hiring requests, jobs, candidates, referrals and the careers page. Requires HRMS core. Paired with Max open jobs." },
+  { key: "hrmsPerformanceEnabled", label: "Performance", hint: hintFor("performance", "Goals, check-ins and review cycles. Requires HRMS core.") },
+  { key: "hrmsPerformanceAdvancedEnabled", label: "Performance, advanced", hint: hintFor("performance", "Feedback from colleagues, calibration and improvement plans. Requires Performance.") },
+  { key: "hrmsHelpdeskEnabled", label: "HR help", hint: hintFor("helpdesk", "HR cases, answers from policies and private reports. Requires HRMS core.") },
+  { key: "hrmsExpensesEnabled", label: "Expenses", hint: hintFor("expenses", "Expense claims, approvals and payment lists. Requires HRMS core.") },
+  { key: "hrmsAssetsEnabled", label: "Assets", hint: hintFor("assets", "Company assets and who holds them. Requires HRMS core.") },
+  { key: "hrmsPayEnabled", label: "Pay records", hint: hintFor("pay", "Encrypted pay history and pay reviews. No salary calculation. Requires HRMS core.") },
+  { key: "hrmsAnnouncementsEnabled", label: "Announcements", hint: hintFor("announcements", "News from HR, with read and confirmed counts. Requires HRMS core.") },
+  { key: "hrmsSurveysEnabled", label: "Surveys", hint: hintFor("surveys", "Short surveys, anonymous if wanted. Requires HRMS core.") },
+  { key: "hrmsTrainingEnabled", label: "Training", hint: hintFor("training", "Courses, sessions, certificates and a report. Requires HRMS core.") },
+  { key: "hrmsConnectorsEnabled", label: "Outside services", hint: hintFor("connectors", "Job postings, background checks and signed letters, by hand or through a service. Requires Hiring.") }
 ] as const;
 
 /** The countable ceilings. `0` means the tier cannot use that resource at all; 1,000,000 is the
@@ -262,6 +279,7 @@ export const PLAN_QUOTAS = [
   { key: "maxDashboards", label: "Max dashboards" },
   { key: "maxGoals", label: "Max goals" },
   { key: "maxChangePolicies", label: "Max change policies" },
+  { key: "maxOpenJobs", label: "Max open jobs (open or on hold)" },
   { key: "hrDocumentStorageMb", label: "HR document storage (MB)" },
   { key: "storageLimitMb", label: "File storage, all uploads (MB)" }
 ] as const;
@@ -271,6 +289,8 @@ export type PlanQuotaKey = (typeof PLAN_QUOTAS)[number]["key"];
 
 export type PlanTierLimitRow = {
   tier: PlanTier;
+  /** Sent back with a save: 409 PLAN_TIER_CHANGED when somebody saved since. */
+  version: string;
   seatLimit: number;
   aiMonthlyBudgetCeilingUsd: string;
   allowedSsoProviders: Array<SsoProvider>;
@@ -440,7 +460,7 @@ export const platformAdminPlanTierApi = {
         listPriceCurrency: string;
       } & Record<PlanCapabilityKey, boolean> &
         Record<PlanQuotaKey, number>
-    >
+    > & { version: string }
   ) => (await platformAdminApi.patch<PlanTierLimitRow>(`/plan-tier-limits/${tier}`, payload)).data
 };
 
@@ -1914,9 +1934,12 @@ export interface OrgOverrideView {
   organizationId: string;
   slug: string;
   effectiveTier: string;
+  /** Sent back with a save: 409 FEATURE_OVERRIDES_CHANGED when somebody saved since. */
+  version: string;
+  /** Without the keys the module table holds; a save keeps those as they are. */
   overrides: Record<string, boolean | number>;
   classified: ClassifiedOverride[];
-  /** Every key that MAY be overridden, with what this workspace's tier gives it. Sent by the server
+  /** Every key that MAY be overridden here, with what this workspace's tier gives it. Sent by the server
    *  rather than hard-coded here: the allowlist is the authority, and a console copy of it would be
    *  a list of switches that silently does nothing the first time the two drift. */
   available: Array<{ key: string; kind: "boolean" | "quota"; tierValue: boolean | number }>;
@@ -1943,6 +1966,18 @@ export const platformAlertsApi = {
   timeline: async (orgId: string, days = 90) =>
     (await platformAdminApi.get<{ entries: TimelineEntry[]; since: string; truncated: boolean }>(`/organizations/${orgId}/timeline`, { params: { days } })).data,
   featureOverrides: async (orgId: string) => (await platformAdminApi.get<OrgOverrideView>(`/organizations/${orgId}/feature-overrides`)).data,
-  saveFeatureOverrides: async (orgId: string, overrides: Record<string, boolean | number>, acknowledgeGrants: boolean) =>
-    (await platformAdminApi.put<OrgOverrideView>(`/organizations/${orgId}/feature-overrides`, { overrides, acknowledgeGrants })).data
+  saveFeatureOverrides: async (orgId: string, overrides: Record<string, boolean | number>, version: string, acknowledgeGrants: boolean) =>
+    (await platformAdminApi.put<OrgOverrideView>(`/organizations/${orgId}/feature-overrides`, { overrides, version, acknowledgeGrants })).data
+};
+
+/** Modules by plan, and the exceptions of one workspace. A save sends the version it was made from: 409 PLAN_ACCESS_CHANGED
+ *  when somebody saved since. The previews save nothing. */
+export const planAccessApi = {
+  get: async () => (await platformAdminApi.get<PlanAccessView>("/plan-access")).data,
+  preview: async (tier: PlanTier, choice: PlanChoice) => (await platformAdminApi.post<PlanAccessPreview>(`/plan-access/${tier}/preview`, choice)).data,
+  save: async (tier: PlanTier, choice: PlanChoice, version: string) => (await platformAdminApi.put<PlanAccessView>(`/plan-access/${tier}`, { ...choice, version })).data,
+  org: async (orgId: string) => (await platformAdminApi.get<OrgPlanAccessView>(`/organizations/${orgId}/plan-access`)).data,
+  previewOrg: async (orgId: string, exceptions: PlanExceptions) => (await platformAdminApi.post<OrgPlanAccessPreview>(`/organizations/${orgId}/plan-access/preview`, exceptions)).data,
+  saveOrg: async (orgId: string, exceptions: PlanExceptions, version: string, acknowledgeGrants: boolean) =>
+    (await platformAdminApi.put<OrgPlanAccessView>(`/organizations/${orgId}/plan-access`, { ...exceptions, version, acknowledgeGrants })).data
 };

@@ -9,6 +9,7 @@ import {
   isWeekendDay,
   previousBusinessDayKey,
   startOfZonedDayUtc,
+  zonedWallTimeToUtc,
   zonedParts,
   type ZonedParts
 } from "../utils/recipient-time.js";
@@ -18,8 +19,10 @@ import { runOncePerTick } from "../services/job-claim.service.js";
 import { getAttendanceSettings } from "../services/attendance-settings.service.js";
 import { findLeaveInRange, isAttendanceOn } from "../services/attendance-punch.service.js";
 import { loadHolidays } from "../services/attendance-team.service.js";
-import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
+import { COUNTED_PEOPLE, ACTIVE_EMPLOYEE_WHERE } from "../services/people-visibility.service.js";
 import { resolveDayStatus } from "../services/attendance-day-status.js";
+import { rosteredShiftsForUsers, rosterWorksInRange, type ResolvedShift, type RosterWorks } from "../services/attendance-shift.service.js";
+import type { RosterRead } from "../services/attendance-roster/published-days.js";
 import { getPlanningSettings } from "../services/planning.service.js";
 import { runPunchOutSweep } from "../services/attendance-punch-out.service.js";
 
@@ -31,7 +34,7 @@ import { runPunchOutSweep } from "../services/attendance-punch-out.service.js";
  * at runtime without restarting the API.
  *
  * Two distinct firings per weekday:
- *  - At `dailyReminderHour`: email every active EMPLOYEE / TEAM_LEAD / HR / HR_ADMIN who
+ *  - At `dailyReminderHour`: email every active EMPLOYEE / TEAM_LEAD / HR / HR_ADMIN / RECRUITER who
  *    has NOT logged a timesheet for *today*.
  *  - At `escalationReminderHour`: for the previous business day, if a
  *    user still hasn't logged, send them a "this has been escalated"
@@ -88,9 +91,11 @@ function recipientNow(now: Date, timezone: string | null | undefined): ZonedPart
 function reminderWindow(
   parts: ZonedParts,
   targetHour: number,
-  weekdaysOnly: boolean
+  weekdaysOnly: boolean,
+  rosterWorks: boolean | null = null
 ): { send: true } | { send: false; reason: "weekend" | "wrong-hour" } {
-  if (weekdaysOnly && isWeekendDay(parts.weekday)) return { send: false, reason: "weekend" };
+  // A published roster day decides for itself: silent on a day off, and a rostered Saturday is a day of work.
+  if (rosterWorks === false || (rosterWorks === null && weekdaysOnly && isWeekendDay(parts.weekday))) return { send: false, reason: "weekend" };
   if (parts.hour !== targetHour) return { send: false, reason: "wrong-hour" };
   return { send: true };
 }
@@ -98,13 +103,11 @@ function reminderWindow(
 async function getTargetUsers() {
   return prisma.user.findMany({
     where: {
-      status: "ACTIVE",
-      deletedAt: null,
-      // People only. An AI teammate is an ACTIVE EMPLOYEE row (agent-identity.ts) that never logs a
+      // Employees only. An AI teammate is an ACTIVE EMPLOYEE row (agent-identity.ts) that never logs a
       // timesheet, so it was reminded every afternoon and its owner was emailed an escalation every
       // morning. The same population as the workforce card (admin-summary.service.ts#WORKFORCE_WHERE).
-      isAgent: false,
-      role: { name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] } }
+      ...ACTIVE_EMPLOYEE_WHERE,
+      role: { name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN", "RECRUITER"] } }
     },
     // `timezone` is the whole point of this worker's scheduling — see the header. It is nullable,
     // and a null follows the workspace zone rather than being skipped.
@@ -133,6 +136,14 @@ async function alreadyNotifiedToday(userId: string, category: string, since: Dat
   return count > 0;
 }
 
+/** What the roster says for the people whose hour it is, on the day `dayOf` asks about. One read, and none when it is nobody's hour. */
+async function rosterAtHour(users: ReadonlyArray<{ id: string; timezone: string | null }>, now: Date, hour: number, dayOf: (parts: ZonedParts) => string): Promise<RosterWorks> {
+  const due = users.map((user) => ({ id: user.id, parts: recipientNow(now, user.timezone) })).filter(({ parts }) => parts.hour === hour);
+  if (due.length === 0) return () => null;
+  const days = due.map(({ parts }) => dayOf(parts)).sort((a, b) => a.localeCompare(b));
+  return rosterWorksInRange(due.map(({ id }) => id), days[0], days.at(-1)!, { now });
+}
+
 /* ============================== 4 PM reminder ============================== */
 
 export async function runDailyReminders(now: Date = new Date()): Promise<{ sent: number }> {
@@ -140,13 +151,14 @@ export async function runDailyReminders(now: Date = new Date()): Promise<{ sent:
   const deadlineHour = String(Math.max(0, Math.min(23, settings.dailyReminderHour + 1)));
 
   const users = await getTargetUsers();
+  const rosterWorks = await rosterAtHour(users, now, settings.dailyReminderHour, (parts) => parts.dateKey);
   let sent = 0;
 
   for (const user of users) {
     // Their clock, not ours. A user whose local Friday is already the server's Saturday used to be
     // dropped here for the next three days — see the file header.
     const parts = recipientNow(now, user.timezone);
-    if (!reminderWindow(parts, settings.dailyReminderHour, settings.remindOnWeekdaysOnly).send) continue;
+    if (!reminderWindow(parts, settings.dailyReminderHour, settings.remindOnWeekdaysOnly, rosterWorks(user.id, parts.dateKey)).send) continue;
 
     // "Today" is the recipient's today, which is the day their timesheet is actually about.
     const dateLabel = parts.dateKey;
@@ -185,6 +197,8 @@ export async function runDailyReminders(now: Date = new Date()): Promise<{ sent:
 export async function runEscalationReminders(now: Date = new Date()): Promise<{ employees: number; managers: number }> {
   const settings = await getGlobalNotificationSettings();
   const users = await getTargetUsers();
+  const missedOf = (parts: ZonedParts) => previousBusinessDayKey(parts, { weekdaysOnly: settings.remindOnWeekdaysOnly });
+  const rosterWorks = await rosterAtHour(users, now, settings.escalationReminderHour, missedOf);
   let employees = 0;
   let managers = 0;
 
@@ -195,7 +209,9 @@ export async function runEscalationReminders(now: Date = new Date()): Promise<{ 
     // The business day BEFORE theirs — so a Monday-morning escalation asks about their Friday,
     // even when the server has not reached Monday yet. With weekends worked it is the calendar day
     // before, so each missed day is escalated once rather than Friday three times.
-    const missedLabel = previousBusinessDayKey(parts, { weekdaysOnly: settings.remindOnWeekdaysOnly });
+    const missedLabel = missedOf(parts);
+    // Rostered off that day: nothing was missed.
+    if (rosterWorks(user.id, missedLabel) === false) continue;
     const missedUtc = dateKeyToUtc(missedLabel);
     const dayStart = startOfZonedDayUtc(now, user.timezone, workspaceZone());
 
@@ -290,14 +306,24 @@ export async function runEscalationReminders(now: Date = new Date()): Promise<{ 
  * owes a punch, so resolveDayStatus keeps it PENDING) or a punch from ANY source (web, API,
  * webhook, MCP, CSV) all stay silent. Idempotent per recipient-day through the Notification table.
  *
+ * A PUBLISHED ROSTER DAY decides for itself: silent on a day off and before the rostered shift has started, and a rostered Saturday
+ * is reminded. Without one the workspace's week counts, as before.
+ *
  * NO N+1: the people whose local hour matches are found first, then ONE query per fact (holidays,
  * leave, records, earlier reminders) for that whole set — the attendance-team.service shape.
  */
 async function getPunchInRecipients() {
   return prisma.user.findMany({
     where: { ...COUNTED_PEOPLE, status: "ACTIVE" },
-    select: { id: true, name: true, timezone: true, holidayCalendarId: true }
+    select: { id: true, name: true, timezone: true, holidayCalendarId: true, managerId: true }
   });
+}
+
+/** The shift of everybody whose day a published roster decides, one read a date. An assigned shift is left out: it never changed this reminder. */
+async function rosteredShifts(due: ReadonlyArray<{ user: { id: string; managerId: string | null }; dateKey: string }>, read: RosterRead): Promise<Map<string, ResolvedShift>> {
+  const dates = [...new Set(due.map((d) => d.dateKey))];
+  const found = await Promise.all(dates.map((date) => rosteredShiftsForUsers(due.filter((d) => d.dateKey === date).map((d) => d.user), date, read)));
+  return new Map(found.flatMap((shifts) => [...shifts]));
 }
 
 export async function runPunchInReminders(now: Date = new Date()): Promise<{ sent: number }> {
@@ -315,9 +341,10 @@ export async function runPunchInReminders(now: Date = new Date()): Promise<{ sen
   const ids = due.map((d) => d.user.id);
   const dateKeys = [...new Set(due.map((d) => d.dateKey))].sort((a, b) => a.localeCompare(b));
   const earliest = new Date(Math.min(...due.map((d) => d.dayStart.getTime())));
-  const [holidayOf, leaveOf, records, notified] = await Promise.all([
+  const [holidayOf, leaveOf, rosterOf, records, notified] = await Promise.all([
     loadHolidays(due.map((d) => d.user.holidayCalendarId ?? null), dateKeys[0], dateKeys.at(-1)!),
     findLeaveInRange(ids, dateKeys[0], dateKeys.at(-1)!),
+    rosteredShifts(due, { settings, now }),
     prisma.attendanceRecord.findMany({
       where: { userId: { in: ids }, workDate: { in: dateKeys.map(dateKeyToUtc) }, voidedAt: null },
       select: { userId: true, workDate: true }
@@ -331,6 +358,8 @@ export async function runPunchInReminders(now: Date = new Date()): Promise<{ sen
 
   let sent = 0;
   for (const { user, dateKey, dayStart } of due) {
+    const shift = rosterOf.get(user.id) ?? null;
+    if (shift?.roster === "SHIFT" && now < zonedWallTimeToUtc(dateKey, Math.floor(shift.startMinute / 60), shift.startMinute % 60, user.timezone, workspaceZone())) continue;
     const day = resolveDayStatus({
       dateKey,
       workingDays: planning.workingDays,
@@ -339,7 +368,8 @@ export async function runPunchInReminders(now: Date = new Date()): Promise<{ sen
       punchedIn: punched.has(`${user.id}|${dateKey}`),
       now,
       timeZone: user.timezone,
-      fallbackZone: workspaceZone()
+      fallbackZone: workspaceZone(),
+      shift
     });
     // PENDING is the only "working day, not in yet" verdict for today (ABSENT needs the day over).
     if (day.status !== "PENDING") continue;

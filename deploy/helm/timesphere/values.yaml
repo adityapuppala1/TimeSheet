@@ -182,6 +182,9 @@ env:
   # service, the MySQL StatefulSet. FALSE is correct for essentially every cluster install;
   # flip it only if a webhook receiver genuinely lives on an internal address.
   allowPrivateNetworkEgress: false
+  # The workspaces (short names, with commas) that are offered the made-up "Test connection (no real
+  # service)" for job boards, background checks and e-signature. Never one where people are hired.
+  hrTestConnections: ""
   # Connections per tenant Prisma client. The code default (5) is multi-tenant arithmetic —
   # 50 cached tenant clients x 5 must stay under MySQL max_connections. A Shape-1 single-org
   # install has ONE live tenant, and load testing showed 5 caps the authed path near 90 req/s
@@ -233,6 +236,10 @@ mail:
 # variables existed in the API's env schema and in no deployment surface at all. An empty host
 # leaves the service pointing at 127.0.0.1, which is the pod itself — correct only if you run
 # clamd as a sidecar. Point it at a Service name to use a shared scanner.
+#
+# The chart does not install clamd. Run yours with these clamd.conf settings (the clamav/clamav image takes
+# them as CLAMD_CONF_<name> variables): AlertEncrypted yes, AlertExceedsMax yes, StreamMaxLength 110M,
+# MaxFileSize 110M. See docs/DEPLOYMENT.md, "Virus scanning of uploads".
 clamav:
   host: ""
   port: 3310

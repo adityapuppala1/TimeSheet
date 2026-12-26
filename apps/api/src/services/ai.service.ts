@@ -47,7 +47,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { z } from "zod";
 import type { TicketPriority } from "@prisma/client";
-import { resolveProviderLabel, AI_ANSWER_STYLE_GUIDANCE, type AIProvider } from "@timesheet/shared";
+import { resolveProviderLabel, AI_ANSWER_STYLE_GUIDANCE, HR_REMINDER_MAX, type AIProvider, type HrAnnouncementTone, type HrCandidateUpdateDraft, type HrInterviewQuestions, type HrJoiningAnswer, type HrLetterWording, type HrLetterWordingInput, type HrTidyNotes, type HrOrgAliasKind, type HrPerfGapList, type HrPerfGoalWording, type HrPerfGoalWordingRequest, type HrPolicyCitation, type HrReceiptFill, type HrResumeEvidence, type HrResumeFill } from "@timesheet/shared";
 import { env } from "../config/env.js";
 import { isNativeProviderBaseUrl } from "../config/native-ai.js";
 import { prisma } from "../config/prisma.js";
@@ -62,7 +62,117 @@ import { AppError } from "../middleware/error.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { assertPublicEgressTarget } from "../utils/egress.js";
 import { resolvePrompt } from "./ai-prompt.service.js";
+import { COMPANY_POLICY_DRAFT_FEATURE, COMPANY_POLICY_DRAFT_JSON_SCHEMA, buildCompanyPolicyDraftPrompt } from "./company-policy-draft-prompt.js";
+import {
+  HR_GOAL_WORDING_FEATURE,
+  HR_GOAL_WORDING_JSON_SCHEMA,
+  HR_REVIEW_COMMENT_FEATURE,
+  HR_REVIEW_COMMENT_JSON_SCHEMA,
+  HR_REVIEW_GAPS_FEATURE,
+  HR_REVIEW_GAPS_JSON_SCHEMA,
+  acceptHrGoalWording,
+  acceptHrReviewComment,
+  acceptHrReviewGaps,
+  buildHrGoalWordingPrompt,
+  buildHrReviewCommentPrompt,
+  buildHrReviewGapsPrompt,
+  type HrDraftSentence,
+  type HrGapGoal
+} from "./hr-performance-prompt.js";
+import {
+  acceptHrJoiningAnswer,
+  acceptHrPhotoCheck,
+  buildHrJoiningAnswerPrompt,
+  buildHrPhotoCheckPrompt,
+  buildHrTestPhotoPrompt,
+  HR_JOINING_ANSWER_FEATURE,
+  HR_JOINING_ANSWER_JSON_SCHEMA,
+  HR_PHOTO_CHECK_FEATURE,
+  HR_PHOTO_CHECK_JSON_SCHEMA,
+  HR_TEST_PHOTO_JSON_SCHEMA,
+  readsHrTestPhoto,
+  type HrJoiningGuide
+} from "./hr-joining-prompts.js";
+import {
+  acceptHrCaseCategory,
+  acceptHrCaseReply,
+  acceptHrPolicyAnswer,
+  acceptHrReceiptFill,
+  buildHrCaseCategoryPrompt,
+  buildHrCaseReplyPrompt,
+  buildHrPolicyAnswerPrompt,
+  buildHrReceiptFillPrompt,
+  HR_CASE_CATEGORY_FEATURE,
+  HR_CASE_REPLY_FEATURE,
+  HR_CASE_REPLY_JSON_SCHEMA,
+  HR_POLICY_ANSWER_FEATURE,
+  HR_POLICY_ANSWER_JSON_SCHEMA,
+  HR_RECEIPT_FILL_FEATURE,
+  HR_RECEIPT_FILL_JSON_SCHEMA,
+  hrCaseCategoryJsonSchema,
+  type HrCaseReplyFacts,
+  type HrPolicySource
+} from "./hr-support-prompts.js";
+import {
+  acceptHrPoints,
+  acceptHrReportAnswer,
+  buildHrBriefPrompt,
+  buildHrRemindersPrompt,
+  buildHrReportQuestionPrompt,
+  HR_BRIEF_JSON_SCHEMA,
+  HR_BRIEFING_FEATURE,
+  HR_REPORT_QUESTION_FEATURE,
+  HR_REPORT_QUESTION_JSON_SCHEMA,
+  type HrAskFound,
+  type HrAskRow,
+  type HrBriefFact,
+  type HrBriefPoint
+} from "./hr-insights-prompts.js";
+import {
+  acceptHrHandoverNotes,
+  acceptHrLeaverThemes,
+  buildHrHandoverPrompt,
+  buildHrLeaverThemesPrompt,
+  HR_EXIT_HANDOVER_FEATURE,
+  HR_EXIT_HANDOVER_JSON_SCHEMA,
+  HR_EXIT_THEMES_FEATURE,
+  HR_EXIT_THEMES_JSON_SCHEMA,
+  type HrHandoverFacts,
+  type HrInterviewText,
+  type HrThemeFound
+} from "./hr-exit-prompts.js";
+import {
+  acceptHrAnnouncementWording,
+  acceptHrSurveyThemes,
+  buildHrAnnouncementWordingPrompt,
+  buildHrSurveyThemesPrompt,
+  HR_ANNOUNCEMENT_WORDING_FEATURE,
+  HR_ANNOUNCEMENT_WORDING_JSON_SCHEMA,
+  HR_SURVEY_THEMES_FEATURE
+} from "./hr-culture-prompts.js";
+import { HR_CANDIDATE_UPDATE_FEATURE, HR_CANDIDATE_UPDATE_JSON_SCHEMA, acceptHrCandidateUpdate, buildHrCandidateUpdatePrompt, type HrCandidateUpdateFacts } from "./hr-candidate-update-prompt.js";
+import {
+  acceptHrInterviewNotes,
+  acceptHrInterviewQuestions,
+  acceptHrOfferWording,
+  buildHrInterviewNotesPrompt,
+  buildHrInterviewQuestionsPrompt,
+  buildHrOfferWordingPrompt,
+  HR_INTERVIEW_NOTES_FEATURE,
+  HR_INTERVIEW_NOTES_JSON_SCHEMA,
+  HR_INTERVIEW_QUESTIONS_FEATURE,
+  HR_INTERVIEW_QUESTIONS_JSON_SCHEMA,
+  HR_OFFER_WORDING_FEATURE,
+  HR_OFFER_WORDING_JSON_SCHEMA,
+  type HrInterviewQuestionFacts
+} from "./hr-interview-offer-prompt.js";
+import { hrDataProvider, hrProviderFailed, isHrDataFeature, isHrDataTool, isHrProviderStop, usedHrTool } from "./hr-ai-provider.js";
+import { HR_JOB_DRAFT_FEATURE, acceptHrJobDraft, buildHrJobDraftPrompt, type HrJobDraftFacts } from "./hr-job-description-prompt.js";
+import { HR_ORG_MATCH_FEATURE, acceptHrOrgMatches, buildHrOrgMatchPrompt, hrOrgMatchJsonSchema } from "./hr-org-match-prompt.js";
 import { HR_POLICY_DRAFT_FEATURE, POLICY_DRAFT_JSON_SCHEMA, buildPolicyDraftPrompt, neutraliseDocumentDelimiters } from "./hr-policy-ai-draft-prompt.js";
+import { HR_RESUME_EVIDENCE_FEATURE, acceptHrResumeEvidence, buildHrResumeEvidencePrompt, hrResumeEvidenceJsonSchema } from "./hr-resume-evidence-prompt.js";
+import { HR_RESUME_FILL_FEATURE, HR_RESUME_FILL_JSON_SCHEMA, acceptHrResumeFill, buildHrResumeFillPrompt } from "./hr-resume-fill-prompt.js";
+import type { HrResumeLine } from "./hr-resume-text.js";
 import { openUiPromptBlock } from "./ai-openui.service.js";
 import { buildAskSystemPrompt, buildAskUserTurn } from "./ai-ask-prompt.js";
 import { answerHasFigures, buildConversationMemory, CLARIFY_CALL, latestPriorLookups, memoryRefetchNudge, type PriorExchange } from "./ai-ask-context.js";
@@ -137,7 +247,10 @@ export async function getGlobalAISettings() {
   );
 }
 
-type AISettingsRow = Awaited<ReturnType<typeof getGlobalAISettings>>;
+type AISettingsRow = Awaited<ReturnType<typeof getGlobalAISettings>> & {
+  /** The provider whose model `model` is (preflight). Absent: unknown. */
+  providerConfigId?: string | null;
+};
 
 /** Decrypts a stored key if one was set; falls back to the env var for the default Anthropic path
  *  only. Structurally typed so the same function serves both the deprecated GlobalAISettings
@@ -357,6 +470,8 @@ export interface CallChatParams {
    *  Defaults to `"judgment"` in `callChat` itself, so the ~27 call sites that never think about
    *  this at all keep today's exact behavior. */
   tier?: TaskTier;
+  /** The prompt holds HR data although `feature` is not an HR one: an HR tool's answer in Ask AI or an agent step. */
+  hrData?: boolean;
 }
 
 export interface CallChatUsage {
@@ -861,14 +976,21 @@ export function stripReasoning(text: string): string {
  */
 const SLOT_WAIT_MS = 10_000;
 
+/** The one provider this call may use, when it carries HR data and one was chosen for that (hr-ai-provider.ts). */
+const hrConfigFor = (settings: AISettingsRow, params: Pick<CallChatParams, "feature" | "hrData">) =>
+  params.hrData || isHrDataFeature(params.feature) ? hrDataProvider(settings) : Promise.resolve(null);
+
 async function callChat(settings: AISettingsRow, params: CallChatParams): Promise<CallChatOutcome> {
   // The demand is built here rather than asked of the caller: `callChat` already holds both halves
   // of it, and the ~27 capability functions that call this should not have to learn a routing
   // concept to keep working. Prompt LENGTH only — the text itself never leaves this frame.
-  const configs = await getEnabledProviderConfigsForTask(params.tier ?? "judgment", {
-    maxTokens: params.maxTokens,
-    promptChars: params.prompt.length + (params.system?.length ?? 0)
-  });
+  const hrOnly = await hrConfigFor(settings, params);
+  const configs = hrOnly
+    ? [hrOnly]
+    : await getEnabledProviderConfigsForTask(params.tier ?? "judgment", {
+        maxTokens: params.maxTokens,
+        promptChars: params.prompt.length + (params.system?.length ?? 0)
+      });
   const settle = await reserveAiSpend(await effectiveMonthlyBudgetUsd(settings));
   let lastError: unknown;
   try {
@@ -876,7 +998,8 @@ async function callChat(settings: AISettingsRow, params: CallChatParams): Promis
     for (let i = 0; i < configs.length; i++) {
       const config = configs[i];
       const apiKey = resolveApiKey(config);
-      const model = i === 0 ? params.model : config.model;
+      // `params.model` is a model of the provider preflight chose; the HR one can be another.
+      const model = i === 0 && (!hrOnly || settings.providerConfigId === hrOnly.id) ? params.model : config.model;
       const providerLabel = resolveProviderLabel(config.provider, config.baseUrl);
 
       // ADMISSION CONTROL, before a socket is opened. A provider already running its ceiling gets
@@ -943,6 +1066,7 @@ async function callChat(settings: AISettingsRow, params: CallChatParams): Promis
         slot.release();
       }
     }
+    if (hrOnly) throw hrProviderFailed();
     // Every configured provider was tried and every one failed availability-wise. When they were
     // all merely SATURATED, say so plainly rather than surfacing whichever timeout happened last —
     // "busy, try again" is actionable in a way "the provider returned an error" is not.
@@ -989,7 +1113,8 @@ export type AIFeatureToggle =
   | "emailFailureTriageEnabled"
   | "requirementsStudioEnabled"
   | "openUiEnabled"
-  | "documentSearchEnabled";
+  | "documentSearchEnabled"
+  | "celebrationMessagesEnabled";
 
 /** Throws a 403 unless AI is enabled workspace-wide AND the specific feature's toggle is on. */
 export async function assertAIFeatureEnabled(feature: AIFeatureToggle): Promise<Awaited<ReturnType<typeof getGlobalAISettings>>> {
@@ -1174,7 +1299,39 @@ const CONTENT_CAPTURE_DENYLIST = new Set([
   // The HR policy draft reads a whole uploaded policy document, which the feature promises never to
   // store (hr-policy-ai-draft.service.ts). Its call site already passes no prompt or output; this
   // keeps that true if someone adds them later.
-  "hr_policy_import_draft"
+  "hr_policy_import_draft",
+  // New policy > Draft with AI reads a whole uploaded policy file, which is never stored unless HR publishes it.
+  "company_policy_draft",
+  // People's department and job title text (HRMS): no HR text is kept as AI content.
+  "hr_department_match",
+  // What a company is hiring for (HRMS).
+  "hr_job_description",
+  // Goals and reviews of people at work (HRMS performance).
+  "hr_goal_wording",
+  "hr_review_comment",
+  "hr_review_gaps",
+  // A candidate's résumé, and an email to them (HRMS hiring).
+  "hr_resume_fill",
+  "hr_resume_evidence",
+  "hr_candidate_update",
+  // An interviewer's notes about a candidate, and offer letters (HRMS interviews and offers).
+  "hr_interview_questions",
+  "hr_interview_notes",
+  "hr_offer_wording",
+  // Questions, requests and receipts of people at work (HRMS support).
+  "hr_policy_answer",
+  "hr_case_reply",
+  "hr_case_category",
+  "hr_receipt_fill",
+  // Photos and questions of people who are about to join (HRMS joining).
+  "hr_document_photo_check",
+  "hr_joining_answers",
+  // Work of a leaver, and what leavers said (HRMS exits).
+  "hr_exit_handover",
+  "hr_exit_themes",
+  // News HR is writing, and what people wrote in a survey (HRMS).
+  "hr_announcement_wording",
+  "hr_survey_themes"
 ]);
 
 /**
@@ -1310,6 +1467,8 @@ export async function logAIUsage(params: {
   /** A cost the caller already priced (cache-aware, see costForUsage). Absent = priced here from
    *  the token counts at the full input rate. */
   costUsd?: number;
+  /** As in CallChatParams. */
+  hrData?: boolean;
 }): Promise<{ interactionId: string | null }> {
   const costUsdEstimate = params.costUsd ?? estimateCostUsd(params.model, params.inputTokens, params.outputTokens);
   // Prefer the provider that actually served the call (CallChatOutcome.provider, threaded through
@@ -1355,6 +1514,7 @@ export async function logAIUsage(params: {
 
 async function captureInteraction(params: {
   feature: string;
+  hrData?: boolean;
   model: string;
   ticketId?: string;
   userId?: string;
@@ -1369,7 +1529,9 @@ async function captureInteraction(params: {
   const settings = await getGlobalAISettings();
   if (!settings.aiCaptureEnabled) return null;
 
-  const storeContent = settings.aiCaptureContentEnabled && !CONTENT_CAPTURE_DENYLIST.has(params.feature);
+  // Stored text is judged by another model later (evals), which would take HR data past the provider chosen for it.
+  const keptWithHrProvider = settings.hrDataProviderId !== null && (params.hrData === true || isHrDataFeature(params.feature));
+  const storeContent = settings.aiCaptureContentEnabled && !keptWithHrProvider && !CONTENT_CAPTURE_DENYLIST.has(params.feature);
   // The redaction middle path: these features' content is stored, but credentials with a
   // recognisable shape (a gitleaks title IS the leaked secret; CI logs print tokens) are masked
   // first. See REDACTED_CAPTURE_FEATURES for why this beats both denylisting and storing raw.
@@ -1997,8 +2159,9 @@ function startOfWeek(date: Date): Date {
  * `feature` is null for a capability whose switch lives OUTSIDE GlobalAISettings — V17 A6
  * attendance insights are gated per audience by GlobalAttendanceSettings plus a plan entitlement,
  * checked by the caller. The master switch, the budget and the provider are still enforced here.
+ * Those are all HR features, so the provider is the one chosen for HR data; a named HR switch says so with `hrData`.
  */
-async function preflight(feature: AIFeatureToggle | null) {
+async function preflight(feature: AIFeatureToggle | null, hrData = feature === null) {
   const settings = feature ? await assertAIFeatureEnabled(feature) : await assertAIMasterEnabled();
 
   // Plan-tier enforcement (Phase B7): clamp the org's own optional budget against its plan
@@ -2012,8 +2175,8 @@ async function preflight(feature: AIFeatureToggle | null) {
 
   await assertWithinBudget(effectiveBudget);
 
-  const [primary] = await getEnabledProviderConfigs();
-  return { settings: { ...settings, provider: primary.provider, model: primary.model, baseUrl: primary.baseUrl, apiKey: primary.apiKey } };
+  const primary = (hrData ? await hrDataProvider(settings) : null) ?? (await getEnabledProviderConfigs())[0];
+  return { settings: { ...settings, provider: primary.provider, model: primary.model, baseUrl: primary.baseUrl, apiKey: primary.apiKey, providerConfigId: primary.id } };
 }
 
 function firstTextBlock(content: Anthropic.ContentBlock[]): string {
@@ -3615,7 +3778,7 @@ export async function explainThresholdRecommendation(rec: {
   sampleSize: number;
   summary: string;
 }): Promise<string | null> {
-  const { settings } = await preflight("facePolicyCopilotEnabled");
+  const { settings } = await preflight("facePolicyCopilotEnabled", true);
 
   const prompt = [
     "You are advising a workspace administrator on a face-verification match threshold.",
@@ -3887,8 +4050,8 @@ export async function generateAttendanceInsights(params: {
  * occasion carries the years of service. Never a date of birth, a birth year or an age — the caller
  * does not have them in scope (tests/unit/celebrations-page.test.ts proves the prompt).
  *
- * Gated by the master switch, the budget and the plan ceiling (preflight). The workspace switch
- * that matters is celebrationsEnabled, which the caller checks. Callers treat a throw as "use a
+ * Gated by the master switch, its own switch in the AI tab, the budget and the plan ceiling (preflight). The caller checks
+ * celebrationsEnabled. Callers treat a throw as "use a
  * hand-written template this time" — never as an error for the user.
  */
 export async function generateCelebrationMessage(params: {
@@ -3899,7 +4062,7 @@ export async function generateCelebrationMessage(params: {
   years?: number;
   userId?: string;
 }): Promise<{ text: string; model: string }> {
-  const { settings } = await preflight(null);
+  const { settings } = await preflight("celebrationMessagesEnabled", true);
   const p = await resolvePrompt("celebration_messages", { firstName: params.firstName, occasion: params.occasion, tone: params.tone });
   const model = economyModelFor(settings);
   const startedAt = Date.now();
@@ -4025,6 +4188,307 @@ export async function draftHrPolicyChunk(params: {
   return { raw, model: chat.model };
 }
 
+/* ------------------------------- Company policy draft (HR policy library) -------------- */
+
+/** The AI gate for New policy > Draft with AI: master switch, budget, provider (preflight). Throws an AppError when off. */
+export async function assertCompanyPolicyDraftAiReady(): Promise<void> {
+  await preflight(null);
+}
+
+/**
+ * Restructures one uploaded policy file's text into the standard layout and returns the model's JSON, UNCHECKED (the caller
+ * sanitises it: company-policy-draft-prompt.ts#sanitiseCompanyPolicyDraft). The text is never stored: the usage log gets
+ * counts only and the feature is on CONTENT_CAPTURE_DENYLIST. The editable half of the prompt comes from resolvePrompt
+ * (which never throws); the delimiters around the text are added in code.
+ */
+export async function draftCompanyPolicyText(params: { text: string; userId?: string; signal?: AbortSignal }): Promise<{ raw: Record<string, unknown> | null; model: string }> {
+  const { settings } = await preflight(null);
+  const p = await resolvePrompt(COMPANY_POLICY_DRAFT_FEATURE, {});
+  const prompt = buildCompanyPolicyDraftPrompt(p.text, params.text);
+  // The caller hung up while the gates ran: spend nothing. callChat takes no signal, so a call already sent runs to the end.
+  if (params.signal?.aborted) throw new AppError(499, "The request was cancelled.");
+  const startedAt = Date.now();
+  const chat = await callChat(settings, {
+    feature: COMPANY_POLICY_DRAFT_FEATURE,
+    model: settings.model,
+    maxTokens: 8000,
+    prompt,
+    jsonSchema: { name: "company_policy_draft", schema: COMPANY_POLICY_DRAFT_JSON_SCHEMA }
+  });
+  const raw = parseJsonResponse(chat.text, z.record(z.string(), z.unknown()));
+  await logAIUsage({
+    feature: COMPANY_POLICY_DRAFT_FEATURE,
+    params: { chars: params.text.length },
+    parseOk: raw !== null,
+    model: chat.model,
+    provider: chat.provider,
+    inputTokens: chat.usage.inputTokens,
+    outputTokens: chat.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId,
+    promptVersionId: p.promptVersionId,
+    promptFallbackReason: p.fallbackReason
+  });
+  return { raw, model: chat.model };
+}
+
+/* ------------------------------- Department and designation matching (HRMS) ------------- */
+
+/** Is workspace AI on, within budget and configured? False on any failure: the HR page works without it. */
+export async function isHrOrgMatchAiReady(): Promise<boolean> {
+  return preflight(null).then(
+    () => true,
+    // The provider chosen for HR data cannot be used: the helpers stay on screen and say so when used, instead of vanishing.
+    isHrProviderStop
+  );
+}
+
+/**
+ * Which official name each text most likely means: text index -> target index, only pairs that were sent
+ * (hr-org-match-prompt.ts#acceptHrOrgMatches). The usage log gets counts only.
+ */
+export async function matchHrOrgTexts(params: { kind: HrOrgAliasKind; texts: readonly string[]; targets: readonly string[]; userId?: string }): Promise<Map<number, number>> {
+  const { settings } = await preflight(null);
+  const startedAt = Date.now();
+  const chat = await callChat(settings, {
+    feature: HR_ORG_MATCH_FEATURE,
+    model: economyModelFor(settings),
+    tier: "economy",
+    maxTokens: 3000,
+    prompt: buildHrOrgMatchPrompt(params.kind, params.texts, params.targets),
+    jsonSchema: { name: "hr_department_match", schema: hrOrgMatchJsonSchema(params.texts.length, params.targets.length) }
+  });
+  const raw = parseJsonResponse(chat.text, z.record(z.string(), z.unknown()));
+  await logAIUsage({
+    feature: HR_ORG_MATCH_FEATURE,
+    params: { kind: params.kind, texts: params.texts.length, targets: params.targets.length },
+    parseOk: raw !== null,
+    model: chat.model,
+    provider: chat.provider,
+    inputTokens: chat.usage.inputTokens,
+    outputTokens: chat.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId
+  });
+  return acceptHrOrgMatches(raw, params.texts.length, params.targets.length);
+}
+
+/** A job description draft in plain text, or "" when the answer held none. The usage log gets counts only. */
+export async function draftHrJobDescription(facts: HrJobDraftFacts, userId: string): Promise<string> {
+  const { settings } = await preflight(null);
+  const startedAt = Date.now();
+  const chat = await callChat(settings, {
+    feature: HR_JOB_DRAFT_FEATURE,
+    model: economyModelFor(settings),
+    tier: "economy",
+    maxTokens: 1500,
+    prompt: buildHrJobDraftPrompt(facts)
+  });
+  const text = acceptHrJobDraft(chat.text);
+  await logAIUsage({
+    feature: HR_JOB_DRAFT_FEATURE,
+    params: { skills: facts.skills.length },
+    parseOk: text !== "",
+    model: chat.model,
+    provider: chat.provider,
+    inputTokens: chat.usage.inputTokens,
+    outputTokens: chat.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId
+  });
+  return text;
+}
+
+/* ------------------------------- Hiring: résumés and candidate emails (HRMS) ------------ */
+
+/** One JSON answer for a hiring capability, unchecked. The usage log gets counts only: never a résumé, a name or an email. */
+async function askHrHiring(params: { feature: string; prompt: string; schema: Record<string, unknown>; maxTokens: number; economy: boolean; counts: Record<string, number>; userId: string | null; images?: Array<{ mediaType: string; base64: string }> }): Promise<Record<string, unknown> | null> {
+  const { settings } = await preflight(null);
+  const startedAt = Date.now();
+  const chat = await callChat(settings, {
+    feature: params.feature,
+    model: params.economy ? economyModelFor(settings) : settings.model,
+    ...(params.economy ? { tier: "economy" as const } : {}),
+    maxTokens: params.maxTokens,
+    prompt: params.prompt,
+    ...(params.images?.length ? { images: params.images } : {}),
+    jsonSchema: { name: params.feature, schema: params.schema }
+  });
+  const raw = parseJsonResponse(chat.text, z.record(z.string(), z.unknown()));
+  await logAIUsage({
+    feature: params.feature,
+    params: params.counts,
+    parseOk: raw !== null,
+    model: chat.model,
+    provider: chat.provider,
+    inputTokens: chat.usage.inputTokens,
+    outputTokens: chat.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId ?? undefined
+  });
+  return raw;
+}
+
+/** The form's fields from a résumé, or null without a usable answer. `userId` null: the public careers page. */
+export async function readHrResumeFields(lines: readonly HrResumeLine[], userId: string | null): Promise<HrResumeFill | null> {
+  const raw = await askHrHiring({ feature: HR_RESUME_FILL_FEATURE, prompt: buildHrResumeFillPrompt(lines), schema: HR_RESUME_FILL_JSON_SCHEMA, maxTokens: 500, economy: true, counts: { lines: lines.length }, userId });
+  return acceptHrResumeFill(raw, lines);
+}
+
+/** Where the résumé mentions each skill, or null without a usable answer. `lines` must come from redactHrResume. */
+export async function findHrResumeEvidence(lines: readonly HrResumeLine[], skills: readonly string[], userId: string): Promise<HrResumeEvidence["rows"] | null> {
+  const raw = await askHrHiring({
+    feature: HR_RESUME_EVIDENCE_FEATURE,
+    prompt: buildHrResumeEvidencePrompt(skills, lines),
+    schema: hrResumeEvidenceJsonSchema(skills.length),
+    maxTokens: 3000,
+    economy: false,
+    counts: { lines: lines.length, skills: skills.length },
+    userId
+  });
+  return acceptHrResumeEvidence(raw, skills, lines);
+}
+
+/** A status email for the recruiter to edit, or null without a usable answer. */
+export async function draftHrCandidateUpdateText(facts: HrCandidateUpdateFacts, userId: string): Promise<HrCandidateUpdateDraft | null> {
+  const raw = await askHrHiring({ feature: HR_CANDIDATE_UPDATE_FEATURE, prompt: buildHrCandidateUpdatePrompt(facts), schema: HR_CANDIDATE_UPDATE_JSON_SCHEMA, maxTokens: 600, economy: true, counts: {}, userId });
+  return acceptHrCandidateUpdate(raw);
+}
+
+/** Questions for these skills, or null without a usable answer. */
+export async function writeHrInterviewQuestions(facts: HrInterviewQuestionFacts, userId: string): Promise<HrInterviewQuestions | null> {
+  const raw = await askHrHiring({ feature: HR_INTERVIEW_QUESTIONS_FEATURE, prompt: buildHrInterviewQuestionsPrompt(facts), schema: HR_INTERVIEW_QUESTIONS_JSON_SCHEMA, maxTokens: 1500, economy: true, counts: { skills: facts.skills.length }, userId });
+  return acceptHrInterviewQuestions(raw, facts.skills);
+}
+
+/** An interviewer's notes in order, or null without a usable answer. `notes`: the person taken out (removeHrPerson). */
+export async function orderHrInterviewNotes(notes: string, userId: string): Promise<HrTidyNotes | null> {
+  const raw = await askHrHiring({ feature: HR_INTERVIEW_NOTES_FEATURE, prompt: buildHrInterviewNotesPrompt(notes), schema: HR_INTERVIEW_NOTES_JSON_SCHEMA, maxTokens: 2500, economy: false, counts: { length: notes.length }, userId });
+  return acceptHrInterviewNotes(raw, notes);
+}
+
+/** A letter with the same placeholders, or null without a usable answer. */
+export async function rewordHrOfferLetter({ body, change }: HrLetterWordingInput, userId: string): Promise<HrLetterWording | null> {
+  const raw = await askHrHiring({ feature: HR_OFFER_WORDING_FEATURE, prompt: buildHrOfferWordingPrompt(body, change), schema: HR_OFFER_WORDING_JSON_SCHEMA, maxTokens: 6000, economy: false, counts: { length: body.length }, userId });
+  return acceptHrOfferWording(raw, body);
+}
+
+/** A clearer goal, or null without a usable answer. */
+export async function wordHrGoal(request: HrPerfGoalWordingRequest, userId: string): Promise<HrPerfGoalWording | null> {
+  const raw = await askHrHiring({ feature: HR_GOAL_WORDING_FEATURE, prompt: buildHrGoalWordingPrompt(request), schema: HR_GOAL_WORDING_JSON_SCHEMA, maxTokens: 400, economy: true, counts: {}, userId });
+  return acceptHrGoalWording(raw, request);
+}
+
+/** Sentences for the reviewer to edit, or null without a usable answer. `sources`: names taken out (hrNameRemover). `levels`: the scale's
+ *  level names, for the filter only; they are not sent. */
+export async function draftHrReviewComment(sources: readonly string[], levels: readonly string[], userId: string): Promise<HrDraftSentence[] | null> {
+  const raw = await askHrHiring({ feature: HR_REVIEW_COMMENT_FEATURE, prompt: buildHrReviewCommentPrompt(sources), schema: HR_REVIEW_COMMENT_JSON_SCHEMA, maxTokens: 1200, economy: false, counts: { sources: sources.length }, userId });
+  return acceptHrReviewComment(raw, sources, levels);
+}
+
+/** What the reviewer's comments leave out, as codes, or null without a usable answer. */
+export async function findHrReviewGaps(goals: readonly HrGapGoal[], userId: string): Promise<HrPerfGapList | null> {
+  const raw = await askHrHiring({ feature: HR_REVIEW_GAPS_FEATURE, prompt: buildHrReviewGapsPrompt(goals), schema: HR_REVIEW_GAPS_JSON_SCHEMA, maxTokens: 600, economy: true, counts: { goals: goals.length }, userId });
+  return acceptHrReviewGaps(raw, goals);
+}
+
+/* ------------------------------- HR support: policy answers, cases and receipts (HRMS) --- */
+
+/** Each text has been through redactHrSupportText (services/hr-support-ai/). null: the policies do not answer it. */
+export async function answerHrPolicyQuestion(question: string, sources: readonly HrPolicySource[], userId: string): Promise<{ answer: string; citations: HrPolicyCitation[] } | null> {
+  const raw = await askHrHiring({ feature: HR_POLICY_ANSWER_FEATURE, prompt: buildHrPolicyAnswerPrompt(question, sources), schema: HR_POLICY_ANSWER_JSON_SCHEMA, maxTokens: 1200, economy: false, counts: { sections: sources.length }, userId });
+  return acceptHrPolicyAnswer(raw, sources);
+}
+
+export async function draftHrCaseReplyText(facts: HrCaseReplyFacts, sources: readonly HrPolicySource[], userId: string): Promise<{ text: string; citations: HrPolicyCitation[] } | null> {
+  const raw = await askHrHiring({ feature: HR_CASE_REPLY_FEATURE, prompt: buildHrCaseReplyPrompt(facts, sources), schema: HR_CASE_REPLY_JSON_SCHEMA, maxTokens: 1200, economy: false, counts: { sections: sources.length, messages: facts.messages.length }, userId });
+  return acceptHrCaseReply(raw, sources);
+}
+
+/** The place in `names`, or null when none fits. */
+export async function suggestHrCaseCategoryIndex(subject: string, details: string, names: readonly string[], userId: string): Promise<number | null> {
+  const raw = await askHrHiring({ feature: HR_CASE_CATEGORY_FEATURE, prompt: buildHrCaseCategoryPrompt(subject, details, names), schema: hrCaseCategoryJsonSchema(names.length), maxTokens: 100, economy: true, counts: { categories: names.length }, userId });
+  return acceptHrCaseCategory(raw, names.length);
+}
+
+/** `lines` null: the receipt is the picture in `images`. */
+export async function readHrReceiptFields(lines: readonly string[] | null, images: Array<{ mediaType: string; base64: string }>, userId: string): Promise<HrReceiptFill | null> {
+  const raw = await askHrHiring({ feature: HR_RECEIPT_FILL_FEATURE, prompt: buildHrReceiptFillPrompt(lines), schema: HR_RECEIPT_FILL_JSON_SCHEMA, maxTokens: 300, economy: true, counts: { lines: lines?.length ?? 0, images: images.length }, userId, images });
+  return acceptHrReceiptFill(raw, new Date().toLocaleDateString("en-CA"));
+}
+
+/* ------------------------------- Leavers: handover notes and themes (HRMS) ------------------- */
+
+export async function draftHrHandoverNotes(items: readonly HrHandoverFacts[], max: number, userId: string): Promise<Map<number, string>> {
+  const raw = await askHrHiring({ feature: HR_EXIT_HANDOVER_FEATURE, prompt: buildHrHandoverPrompt(items), schema: HR_EXIT_HANDOVER_JSON_SCHEMA, maxTokens: 4000, economy: false, counts: { items: items.length }, userId });
+  return acceptHrHandoverNotes(raw, items, max);
+}
+
+export async function findHrLeaverThemes(interviews: readonly HrInterviewText[], userId: string): Promise<HrThemeFound[]> {
+  // The number of interviews is no count for the usage log: it can be a small group.
+  const raw = await askHrHiring({ feature: HR_EXIT_THEMES_FEATURE, prompt: buildHrLeaverThemesPrompt(interviews), schema: HR_EXIT_THEMES_JSON_SCHEMA, maxTokens: 1500, economy: false, counts: {}, userId });
+  return acceptHrLeaverThemes(raw, interviews);
+}
+
+/* ------------------------------- Announcements and surveys (HRMS) ------------------- */
+
+/** HR's own text in other words, or null without a usable answer. */
+export async function wordHrAnnouncement(body: string, tone: HrAnnouncementTone, userId: string): Promise<string | null> {
+  const raw = await askHrHiring({ feature: HR_ANNOUNCEMENT_WORDING_FEATURE, prompt: buildHrAnnouncementWordingPrompt(body, tone), schema: HR_ANNOUNCEMENT_WORDING_JSON_SCHEMA, maxTokens: 4000, economy: true, counts: { length: body.length }, userId });
+  return acceptHrAnnouncementWording(raw, body);
+}
+
+/** `texts`: names and numbers taken out by the caller. How many there are is no count for the usage log: it can be a small group. */
+export async function findHrSurveyThemes(question: string, texts: readonly string[], userId: string): Promise<HrThemeFound[]> {
+  const raw = await askHrHiring({ feature: HR_SURVEY_THEMES_FEATURE, prompt: buildHrSurveyThemesPrompt(question, texts), schema: HR_EXIT_THEMES_JSON_SCHEMA, maxTokens: 1500, economy: false, counts: {}, userId });
+  return acceptHrSurveyThemes(raw, texts);
+}
+
+/* ------------------------------- Insights: brief, reminders and questions (HRMS) ------------------- */
+
+export async function writeHrBriefPoints(facts: readonly HrBriefFact[], userId: string): Promise<HrBriefPoint[]> {
+  const raw = await askHrHiring({ feature: HR_BRIEFING_FEATURE, prompt: buildHrBriefPrompt(facts), schema: HR_BRIEF_JSON_SCHEMA, maxTokens: 800, economy: true, counts: { facts: facts.length }, userId });
+  return acceptHrPoints(raw, facts);
+}
+
+export async function draftHrReminderTexts(facts: readonly HrBriefFact[], userId: string): Promise<HrBriefPoint[]> {
+  const raw = await askHrHiring({ feature: HR_BRIEFING_FEATURE, prompt: buildHrRemindersPrompt(facts), schema: HR_BRIEF_JSON_SCHEMA, maxTokens: 800, economy: true, counts: { facts: facts.length }, userId });
+  return acceptHrPoints(raw, facts, HR_REMINDER_MAX);
+}
+
+/** null: no usable answer. The question is in no log. */
+export async function answerHrReportQuestion(page: string, question: string, rows: readonly HrAskRow[], userId: string): Promise<HrAskFound | null> {
+  const raw = await askHrHiring({ feature: HR_REPORT_QUESTION_FEATURE, prompt: buildHrReportQuestionPrompt(page, question, rows), schema: HR_REPORT_QUESTION_JSON_SCHEMA, maxTokens: 800, economy: false, counts: { rows: rows.length }, userId });
+  return acceptHrReportAnswer(raw, page, rows);
+}
+
+/* ------------------------------- Joining: photos and questions (HRMS) ------------------- */
+
+/** The model that reads photos, as services/hr-joining-ai/ remembers whether it can. */
+export async function hrImageModel(): Promise<string> {
+  const { settings } = await preflight(null);
+  return `${settings.provider}:${economyModelFor(settings)}`.slice(0, 191);
+}
+
+const askHrPhoto = (prompt: string, schema: Record<string, unknown>, image: { mediaType: string; base64: string }) =>
+  askHrHiring({ feature: HR_PHOTO_CHECK_FEATURE, prompt, schema, maxTokens: 200, economy: true, counts: { images: 1 }, userId: null, images: [image] });
+
+/** Whether the model in use can read a picture at all. null: its answer could not be read. */
+export async function readsHrTestImage(png: Buffer): Promise<boolean | null> {
+  return readsHrTestPhoto(await askHrPhoto(buildHrTestPhotoPrompt(), HR_TEST_PHOTO_JSON_SCHEMA, { mediaType: "image/png", base64: png.toString("base64") }));
+}
+
+/** A photo of an education certificate, never of another document (services/hr-joining/documents.ts checks that). */
+export async function readHrPhotoFacts(image: { mediaType: string; base64: string }): Promise<{ readable: boolean; name: string | null } | null> {
+  return acceptHrPhotoCheck(await askHrPhoto(buildHrPhotoCheckPrompt(), HR_PHOTO_CHECK_JSON_SCHEMA, image));
+}
+
+/** The question has been through redactHrSupportText. */
+export async function answerHrJoiningQuestion(question: string, guides: readonly HrJoiningGuide[]): Promise<HrJoiningAnswer> {
+  const raw = await askHrHiring({ feature: HR_JOINING_ANSWER_FEATURE, prompt: buildHrJoiningAnswerPrompt(question, guides), schema: HR_JOINING_ANSWER_JSON_SCHEMA, maxTokens: 600, economy: true, counts: { guides: guides.length }, userId: null });
+  return acceptHrJoiningAnswer(raw, guides);
+}
+
 /* ------------------------------- Face review summary ------------------------------------- */
 
 const FaceReviewSummarySchema = z.object({
@@ -4046,7 +4510,7 @@ const FaceReviewSummarySchema = z.object({
 export async function summarizeFaceReviewAttempt(params: {
   attemptId: string;
 }): Promise<{ summary: string; risk: "LOW" | "MEDIUM" | "HIGH"; recommendation: string } | null> {
-  const { settings } = await preflight("faceReviewSummaryEnabled");
+  const { settings } = await preflight("faceReviewSummaryEnabled", true);
 
   const attempt = await prisma.faceVerificationAttempt.findUnique({
     where: { id: params.attemptId },
@@ -4227,6 +4691,8 @@ const JudgementSchema = z.object({ equivalent: z.boolean(), reason: z.string() }
 export async function judgeAnswerEquivalence(params: {
   expected: string;
   actual: string;
+  /** As in CallChatParams: the answers judged may hold HR data. */
+  hrData?: boolean;
 }): Promise<{ equivalent: boolean; reason: string } | null> {
   const { settings } = await preflight("aiEvalJudgeEnabled");
 
@@ -4251,6 +4717,7 @@ export async function judgeAnswerEquivalence(params: {
 
   const startedAt = Date.now();
   const result = await callChat(settings, { feature: "eval_judge",
+    hrData: params.hrData,
     model: settings.model,
     maxTokens: 200,
     prompt,
@@ -5055,6 +5522,8 @@ export async function askWorkspaceChat(input: {
   readOnly?: boolean;
   /** Earlier turns, newest LAST, with the tool calls they made — see buildConversationMemory. */
   history: PriorExchange[];
+  /** An HR tool answered earlier in the conversation, also before `history` starts (hr-ai-provider.ts#hrDataInConversation). */
+  hrDataBefore?: boolean;
   toolCtx: AiChatToolContext;
   userId: string;
   /** Who is asking, for "log time for me" and "my tickets" to resolve without a tool call. */
@@ -5064,7 +5533,7 @@ export async function askWorkspaceChat(input: {
   /** The re-validated page context line, or "" — user turn only. */
   pageContext?: string;
 }, deps: AskChatDeps = DEFAULT_ASK_DEPS): Promise<AskChatResult> {
-  const { preflight, callChat, logAIUsage } = deps;
+  const { preflight, callChat } = deps;
   const { settings } = await preflight("workspaceSearchEnabled");
 
   const NL = String.fromCharCode(10);
@@ -5076,6 +5545,7 @@ export async function askWorkspaceChat(input: {
     id: input.toolCtx.req.user.id,
     role: input.toolCtx.req.user.role,
     permissions: input.toolCtx.req.user.permissions,
+    deniedModules: input.toolCtx.req.user.deniedModules,
     readOnly: input.readOnly === true
   };
   // search_documents is a per-workspace opt-in: hidden from the prompt when off, and refused by its
@@ -5090,6 +5560,10 @@ export async function askWorkspaceChat(input: {
 
   const transcript: string[] = [];
   const toolCalls: AskChatResult["toolCalls"] = [];
+  // From an HR tool's answer on, in this question or an earlier one, the conversation goes only to the provider chosen for HR data.
+  const hrBefore = input.hrDataBefore === true || input.history.some((turn) => usedHrTool(turn.toolCalls));
+  const holdsHrData = () => hrBefore || usedHrTool(toolCalls);
+  const logAIUsage = (params: Parameters<AskChatDeps["logAIUsage"]>[0]) => deps.logAIUsage({ ...params, hrData: holdsHrData() });
   let inputTokens = 0;
   let outputTokens = 0;
   let costUsd = 0;
@@ -5126,7 +5600,7 @@ export async function askWorkspaceChat(input: {
       extra
     });
 
-    const result = await callChat(settings, { feature: "ask_ai", model: settings.model, maxTokens: askMaxTokens, system, prompt });
+    const result = await callChat(settings, { feature: "ask_ai", model: settings.model, maxTokens: askMaxTokens, system, prompt, hrData: holdsHrData() });
     // inputTokens is the whole prompt (cached parts included); the cost prices each part once.
     inputTokens += result.usage.inputTokens;
     outputTokens += result.usage.outputTokens;
@@ -5411,7 +5885,7 @@ export async function askWorkspaceChat(input: {
         // never shown — a hallucinated name, or one suggested by text inside a tool result — and the
         // gate refuses it on identity, not on the model's willingness to behave.
         assertToolAllowed(tool, actor);
-        const output = await tool.run(parsed.args ?? {}, input.toolCtx);
+        const output = await tool.run(parsed.args ?? {}, { ...input.toolCtx, hrData: holdsHrData() });
         if (typeof output === "string") result = sanitiseToolResult(output);
         else {
           result = sanitiseToolResult(output.content);
@@ -6464,6 +6938,7 @@ export async function planAgentStep(input: {
   userId?: string;
 }): Promise<{ decision: AgentDecision | null; costUsd: number; raw: string }> {
   const { settings } = await preflight(input.featureToggle);
+  const hrData = input.transcript.some((entry) => isHrDataTool(entry.tool));
 
   const prompt = [
     "You are an assistant taking bounded, auditable steps inside a workspace, acting for one named person.",
@@ -6507,6 +6982,7 @@ export async function planAgentStep(input: {
   ].join("\n");
 
   const chat = await callChat(settings, { feature: "agent_step",
+    hrData,
     model: settings.model,
     maxTokens: 1024,
     prompt,
@@ -6538,6 +7014,7 @@ export async function planAgentStep(input: {
     // should show the stepping separately from the capability's one-shot path. Which capability
     // was stepping is in the params.
     feature: "agent_step",
+    hrData,
     model: chat.model,
     provider: chat.provider,
     inputTokens: chat.usage.inputTokens,

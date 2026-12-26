@@ -7,6 +7,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import {
+  HR_CHECKLIST_ACTION_KIND,
+  HR_CHECKLIST_ACTION_LABELS,
   HR_CHECKLIST_DESCRIPTION_MAX,
   HR_CHECKLIST_LIVE_KINDS,
   HR_CHECKLIST_KIND_LABELS,
@@ -19,8 +21,10 @@ import {
   HR_CHECKLIST_TASK_DESCRIPTION_MAX,
   HR_CHECKLIST_TASK_TITLE_MAX,
   HR_CHECKLIST_MONTH_OWNER_ROLES,
+  hrChecklistActions,
   hrChecklistOwnerRoles,
   hrChecklistTemplateInputSchema,
+  type HrChecklistAction,
   type HrChecklistKind,
   type HrChecklistOwnerRole,
   type HrChecklistTemplateDetailView,
@@ -29,14 +33,16 @@ import {
 import { checklistKindOn, checklistServerMessage } from "../../lib/hr-checklists";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { runInBackground } from "../../lib/run-in-background";
-import { hrChecklistTemplateKey, hrChecklistsApi, hrDocumentTypesKey, hrDocumentsApi, hrProfileApi } from "../../services/hr-api";
+import { hrChecklistTemplateKey, hrChecklistsApi, hrDocumentTypesKey, hrDocumentsApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { FORM_FIELD_FULL, FormSection, REQUIRED_LABEL_CLASS } from "../ui/form-section";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
+import { PersonPicker } from "./PersonPicker";
 import { toast } from "../ui/toaster";
 
 export interface HrChecklistTemplateDialogProps {
@@ -62,6 +68,7 @@ interface TaskDraft {
   offsetDays: string;
   required: boolean;
   docTypeId: string;
+  action: HrChecklistAction | "";
 }
 
 interface Draft {
@@ -72,7 +79,7 @@ interface Draft {
 }
 
 let nextKey = 1;
-const blankTask = (): TaskDraft => ({ key: nextKey++, title: "", description: "", ownerRole: "HR", ownerUserId: null, ownerName: null, offsetDays: "0", required: true, docTypeId: "" });
+const blankTask = (): TaskDraft => ({ key: nextKey++, title: "", description: "", ownerRole: "HR", ownerUserId: null, ownerName: null, offsetDays: "0", required: true, docTypeId: "", action: "" });
 
 function draftOf(detail: HrChecklistTemplateDetailView | null, firstKind: HrChecklistKind): Draft {
   if (!detail) return { kind: firstKind, name: "", description: "", tasks: [blankTask()] };
@@ -89,7 +96,8 @@ function draftOf(detail: HrChecklistTemplateDetailView | null, firstKind: HrChec
       ownerName: t.owner?.name ?? null,
       offsetDays: String(t.offsetDays),
       required: t.required,
-      docTypeId: t.requiresDocumentType?.id ?? ""
+      docTypeId: t.requiresDocumentType?.id ?? "",
+      action: t.action ?? ""
     }))
   };
 }
@@ -128,7 +136,9 @@ function bodyOf(draft: Draft) {
       ownerUserId: HR_CHECKLIST_NAMED_OWNER_ROLES.includes(t.ownerRole) ? t.ownerUserId : null,
       offsetDays: parseOffset(t.offsetDays),
       required: t.required,
-      requiresDocumentTypeId: t.docTypeId === "" ? null : t.docTypeId
+      requiresDocumentTypeId: t.docTypeId === "" ? null : t.docTypeId,
+      // What the task opens; left out when nothing.
+      ...(t.action === "" ? {} : { action: t.action })
     }))
   };
 }
@@ -147,7 +157,7 @@ export function HrChecklistTemplateDialog({ open, template, onClose, onCloseFocu
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         onCloseAutoFocus={onCloseFocus}
-        className="max-h-[100dvh] min-w-0 overflow-y-auto max-md:h-[100dvh] max-md:max-w-none max-md:rounded-none sm:max-w-2xl"
+        className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto sm:max-w-3xl"
       >
         <DialogHeader className="border-b border-border pb-3">
           <DialogTitle>{template ? "Edit template" : "New template"}</DialogTitle>
@@ -192,7 +202,10 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
   const changeKind = (kind: HrChecklistKind) =>
-    setDraft((d) => ({ ...d, kind, tasks: d.tasks.map((t) => (ownerRolesFor(kind).includes(t.ownerRole) ? t : { ...t, ownerRole: "HR", ownerUserId: null, ownerName: null })) }));
+    setDraft((d) => ({ ...d, kind, tasks: d.tasks.map((t) => {
+      const owned = ownerRolesFor(kind).includes(t.ownerRole) ? t : { ...t, ownerRole: "HR" as const, ownerUserId: null, ownerName: null };
+      return t.action !== "" && HR_CHECKLIST_ACTION_KIND[t.action] !== kind ? { ...owned, action: "" as const } : owned;
+    }) }));
   const patchTask = (key: number, p: Partial<TaskDraft>) => setDraft((d) => ({ ...d, tasks: d.tasks.map((t) => (t.key === key ? { ...t, ...p } : t)) }));
   const removeTask = (key: number) => setDraft((d) => ({ ...d, tasks: d.tasks.filter((x) => x.key !== key) }));
   const move = (index: number, by: -1 | 1) =>
@@ -240,6 +253,7 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
         runInBackground(save());
       }}
     >
+      <FormSection title="Template">
       {kinds.length > 1 && !template && (
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${base}-kind`}>Kind of checklist</Label>
@@ -253,14 +267,15 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
         </div>
       )}
       <div className="grid min-w-0 gap-1.5">
-        <Label htmlFor={`${base}-name`}>Name</Label>
-        <Input id={`${base}-name`} value={draft.name} maxLength={HR_CHECKLIST_NAME_MAX + 20} autoComplete="off" onChange={(e) => patch({ name: e.target.value })} />
+        <Label htmlFor={`${base}-name`} className={REQUIRED_LABEL_CLASS}>Name</Label>
+        <Input id={`${base}-name`} aria-required="true" value={draft.name} maxLength={HR_CHECKLIST_NAME_MAX + 20} autoComplete="off" onChange={(e) => patch({ name: e.target.value })} />
       </div>
-      <div className="grid min-w-0 gap-1.5">
-        <Label htmlFor={`${base}-desc`}>Description (optional)</Label>
+      <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>
+        <Label htmlFor={`${base}-desc`}>Description</Label>
         <Textarea id={`${base}-desc`} rows={2} maxLength={HR_CHECKLIST_DESCRIPTION_MAX + 50} value={draft.description} onChange={(e) => patch({ description: e.target.value })} />
       </div>
-
+      </FormSection>
+      <h3 className="border-b border-border/60 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tasks</h3>
       <ol className="grid min-w-0 gap-3" aria-label="Tasks">
         {draft.tasks.map((t, i) => {
           const named = HR_CHECKLIST_NAMED_OWNER_ROLES.includes(t.ownerRole);
@@ -270,11 +285,11 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
             <li key={t.key} className="grid min-w-0 gap-3 rounded-lg border border-border p-3">
               <p className="text-sm font-medium">{`Task ${i + 1}`}</p>
               <div className="grid min-w-0 gap-1.5">
-                <Label htmlFor={`${id}-title`}>{`Task ${i + 1} title`}</Label>
-                <Input id={`${id}-title`} value={t.title} maxLength={HR_CHECKLIST_TASK_TITLE_MAX + 20} autoComplete="off" onChange={(e) => patchTask(t.key, { title: e.target.value })} />
+                <Label htmlFor={`${id}-title`} className={REQUIRED_LABEL_CLASS}>{`Task ${i + 1} title`}</Label>
+                <Input id={`${id}-title`} aria-required="true" value={t.title} maxLength={HR_CHECKLIST_TASK_TITLE_MAX + 20} autoComplete="off" onChange={(e) => patchTask(t.key, { title: e.target.value })} />
               </div>
               <div className="grid min-w-0 gap-1.5">
-                <Label htmlFor={`${id}-desc`}>{`Task ${i + 1} description (optional)`}</Label>
+                <Label htmlFor={`${id}-desc`}>{`Task ${i + 1} description`}</Label>
                 <Textarea id={`${id}-desc`} rows={2} maxLength={HR_CHECKLIST_TASK_DESCRIPTION_MAX + 50} value={t.description} onChange={(e) => patchTask(t.key, { description: e.target.value })} />
               </div>
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -326,6 +341,19 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
                   ))}
                 </select>
               </div>
+              {hrChecklistActions.some((a) => HR_CHECKLIST_ACTION_KIND[a] === draft.kind) && (
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor={`${id}-action`}>{`Task ${i + 1} opens`}</Label>
+                  <select id={`${id}-action`} className={selectClass} value={t.action} onChange={(e) => patchTask(t.key, { action: e.target.value as HrChecklistAction | "" })}>
+                    <option value="">Nothing</option>
+                    {hrChecklistActions.filter((a) => HR_CHECKLIST_ACTION_KIND[a] === draft.kind).map((a) => (
+                      <option key={a} value={a}>
+                        {HR_CHECKLIST_ACTION_LABELS[a]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="flex min-h-[44px] items-center gap-2">
                 <Checkbox id={`${id}-req`} checked={t.required} onCheckedChange={(v) => patchTask(t.key, { required: v === true })} />
                 <Label htmlFor={`${id}-req`}>{`Task ${i + 1} is required`}</Label>
@@ -383,7 +411,7 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
       )}
       <DialogFooter className="gap-2">
         <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-          Not yet
+          Cancel
         </Button>
         <Button type="submit" className="min-h-[44px]" disabled={sending}>
           {sending ? "Saving..." : "Save template"}
@@ -395,49 +423,13 @@ function TemplateForm({ template, detail, onClose }: Readonly<{ template: HrChec
 
 /** Optional: a named person for an HR, IT, Finance or Admin task. Empty puts the task in HR's unassigned list. */
 function OwnerPicker({ id, label, name, onPick }: Readonly<{ id: string; label: string; name: string | null; onPick: (p: { id: string; name: string } | null) => void }>) {
-  const [search, setSearch] = useState("");
-  const term = search.trim();
-  const people = useQuery({ queryKey: ["hr", "checklist-templates", "owner-search", term], queryFn: () => hrProfileApi.directory({ search: term }), enabled: term.length >= 2, retry: false });
-  const candidates = (people.data?.items ?? []).filter((p) => p.status === "ACTIVE").slice(0, 6);
-  const choose = (p: { id: string; name: string }) => {
-    onPick({ id: p.id, name: p.name });
-    setSearch("");
-  };
   return (
-    <div className="grid min-w-0 gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {name ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="min-w-0 break-words text-sm">{name}</span>
-          <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => onPick(null)}>
-            Clear person
-          </Button>
-        </div>
-      ) : (
-        <>
-          <Input id={id} type="search" autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} aria-describedby={`${id}-help`} />
-          <p id={`${id}-help`} className="text-xs text-muted-foreground">
-            Leave empty to put it in HR's unassigned list.
-          </p>
-          {people.isError && <p className="text-sm text-destructive">Could not search people. Try again.</p>}
-          {people.data && candidates.length === 0 && <p className="text-sm text-muted-foreground">No active people found.</p>}
-          {candidates.length > 0 && (
-            <ul className="grid min-w-0 gap-1" aria-label="People">
-              {candidates.map((p) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    className="focus-ring flex min-h-[44px] w-full min-w-0 items-center rounded-md border border-border px-2 text-left text-sm"
-                    onClick={() => choose(p)}
-                  >
-                    <span className="min-w-0 break-words">{p.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-    </div>
+    <PersonPicker
+      label={label}
+      inputId={id}
+      help="Leave empty to put it in HR's unassigned list."
+      value={name ? { id: "", name } : null}
+      onChange={onPick}
+    />
   );
 }

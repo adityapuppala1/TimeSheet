@@ -38,7 +38,7 @@ import { AppError } from "../middleware/error.js";
 import { decryptSecret, encryptSecret } from "../utils/encryption.js";
 import { callAnthropic, callOpenAICompatible } from "./ai.service.js";
 import type { AccountHealth } from "./platform-account-health.js";
-import { getTenantHealth } from "./platform-tenant-health.service.js";
+import { getTenantHealth, isPrivateTable } from "./platform-tenant-health.service.js";
 import { getOrgUsageProfile } from "./platform-revenue.service.js";
 import { getTenantDbTrend } from "./tenant-db-metrics.service.js";
 import { platformAudit } from "./platform-audit.service.js";
@@ -247,7 +247,7 @@ export function buildAdvisorFacts(input: {
           metadataQueryMs: db.queryMs,
           tablesWithoutPrimaryKey: db.schema.tablesWithoutPrimaryKey.slice(0, 20),
           indexHeavyTables: db.schema.indexHeavyTables.slice(0, 20),
-          largestTables: db.schema.largestTables.slice(0, 10).map((table) => ({
+          largestTables: db.schema.largestTables.filter((table) => !isPrivateTable(table.name)).slice(0, 10).map((table) => ({
             name: table.name,
             totalMb: mb(table.totalBytes),
             rows: table.estimatedRows,

@@ -29,18 +29,21 @@ import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings, isoDate } from "./attendance-settings.service.js";
 import { assertMonthOpen } from "./payroll-month-guard.service.js";
-import { resolveDayStatus, todayKeyFor } from "./attendance-day-status.js";
+import { resolveDayStatus, todayKeyFor, weekdayOfDateKey } from "./attendance-day-status.js";
+import { rosterWorksInRange } from "./attendance-shift.service.js";
 import { loadHolidays } from "./attendance-team.service.js";
 import { audit } from "./audit.service.js";
 import { emitDomainEvent } from "./domain-events.js";
 import { dispatchNotification } from "./notify.service.js";
 import { decisionEmail, requestedEmail } from "./attendance-request-mail.js";
 import { getPlanningSettings } from "./planning.service.js";
-import { NOT_DEACTIVATED } from "./people-visibility.service.js";
+import { NOT_DEACTIVATED, assertEmployee } from "./people-visibility.service.js";
 import { isYearSettled, settleLateMovement } from "./leave-settlement.service.js";
-import { addDaysKey, leaveYearOf } from "./leave-calc.js";
+import { addDaysKey, isWorkday, leaveYearOf } from "./leave-calc.js";
 import { delegatesOf } from "./approval-delegation.service.js";
-import { assertLeaveOn, isLeaveOn, MAX_BACKDATE_DAYS, resolveDecisionRight, type Fallback } from "./leave.service.js";
+import { approverForNew, approverPoolRoles, assertLeaveOn, isLeaveOn, MAX_BACKDATE_DAYS, queueOwnerWhere, queueRight, resolveDecisionRight, waitsOnActor, type Fallback } from "./leave.service.js";
+import { holderWhere } from "./hr-recipients.js";
+import { recordOwnDecision } from "./admin-notices.js";
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const dayStart = (k: string) => new Date(`${k}T00:00:00.000Z`);
@@ -157,10 +160,12 @@ export async function compOffEligibility(userId: string, workDate: string, now: 
   if (workDate < addDaysKey(today, -MAX_BACKDATE_DAYS)) {
     return { ...base, eligible: false, dayKind: null, holidayName: null, hoursLogged: 0, days: 0, problem: `Comp-off can be requested up to ${MAX_BACKDATE_DAYS} days after the day worked.` };
   }
-  const holidayOf = await loadHolidays([person.holidayCalendarId], workDate, workDate);
+  const [holidayOf, rosterWorks] = await Promise.all([loadHolidays([person.holidayCalendarId], workDate, workDate), rosterWorksInRange([userId], workDate, workDate)]);
+  // A published roster day decides for itself: a rostered Saturday is a day of work, a rostered Monday off is a day off.
+  const works = isWorkday(workDate, { workingDays: planning.workingDays, worksOn: (d) => rosterWorks(userId, d) });
   const day = resolveDayStatus({
     dateKey: workDate,
-    workingDays: planning.workingDays,
+    workingDays: works ? [weekdayOfDateKey(workDate)] : [],
     holiday: holidayOf(person.holidayCalendarId, workDate, person.id),
     leave: null,
     punchedIn: false,
@@ -190,9 +195,9 @@ async function approverRecipients(request: { userId: string; approverId: string 
     const manager = await prisma.user.findFirst({ where: { id: request.approverId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } });
     if (manager) return [manager, ...(await delegatesOf(manager.id)).filter((d) => d.id !== request.userId && d.id !== manager.id)];
   }
-  const roles = fallback === "SUPER_ADMINS" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+  const roles = approverPoolRoles(fallback);
   return prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, id: { not: request.userId }, role: { name: { in: roles as never } } },
+    where: { ...holderWhere(roles), id: { not: request.userId } },
     select: { id: true, name: true },
     take: 25
   });
@@ -215,10 +220,12 @@ export async function requestCompOff(input: { userId: string; workDate: string; 
   await assertCompOffOn();
   const now = input.now ?? new Date();
   const settings = await getAttendanceSettings();
-  const person = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, name: true, email: true, employeeCode: true, managerId: true } });
+  const person = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, name: true, email: true, employeeCode: true, managerId: true, accountType: true } });
   if (!person) throw new AppError(404, "User not found");
+  assertEmployee(person);
   // A worked day in a locked payroll month: its comp-off could never be approved (payroll-month-guard).
   await assertMonthOpen(input.userId, input.workDate, settings);
+  const approverId = await approverForNew(input.userId, person.managerId, "leave.comp_off", settings.leaveApprovalFallback ?? "ADMINS");
   const created = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, input.userId);
     const elig = await compOffEligibility(input.userId, input.workDate, now, tx);
@@ -237,7 +244,7 @@ export async function requestCompOff(input: { userId: string; workDate: string; 
         days: elig.days,
         reason: input.reason?.trim() || null,
         status: "PENDING",
-        approverId: person.managerId ?? null
+        approverId
       },
       include: { user: USER_SELECT }
     });
@@ -287,7 +294,7 @@ export async function listCompOffInbox(actor: { id: string; role: string }, now:
   const settings = await getAttendanceSettings();
   const fallback: Fallback = settings.leaveApprovalFallback ?? "ADMINS";
   const rows = await prisma.compOffRequest.findMany({
-    where: { status: "PENDING", userId: { not: actor.id } },
+    where: { status: "PENDING", ...queueOwnerWhere(actor) },
     orderBy: { workDate: "asc" },
     take: 500,
     include: { user: USER_SELECT }
@@ -297,9 +304,8 @@ export async function listCompOffInbox(actor: { id: string; role: string }, now:
   const activeIds = new Set(active.map((u) => u.id));
   const out = [];
   for (const r of rows) {
-    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, now);
-    // A super admin's OVERRIDE is not "waiting on them": the inbox lists what is theirs to decide.
-    if (right && right.right !== "OVERRIDE") out.push({ ...publicCompOff(r), onBehalfOf: right.onBehalfOfId });
+    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, "leave.comp_off", now);
+    if (waitsOnActor(right)) out.push({ ...publicCompOff(r), ...queueRight(right) });
   }
   return { total: out.length, items: out };
 }
@@ -311,7 +317,7 @@ export async function decideCompOff(input: { actor: { id: string; role: string; 
   const fallback: Fallback = settings.leaveApprovalFallback ?? "ADMINS";
   const request = await prisma.compOffRequest.findUnique({ where: { id: input.requestId } });
   if (!request) throw new AppError(403, OUT_OF_SCOPE);
-  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, now);
+  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, "leave.comp_off", now);
   if (!right) throw new AppError(403, OUT_OF_SCOPE);
   if (request.status !== "PENDING") throw new AppError(409, `This request is already ${request.status.toLowerCase()}.`, { code: "COMPOFF_ALREADY_DECIDED" });
   const approve = input.decision === "APPROVE";
@@ -369,6 +375,9 @@ export async function decideCompOff(input: { actor: { id: string; role: string; 
     overriddenBySuperAdmin: right.right === "OVERRIDE",
     ...(right.onBehalfOfId ? { onBehalfOf: right.onBehalfOfId } : {})
   });
+  if (right.own) {
+    await recordOwnDecision(input.actor, { action: "compoff.self_decided", entity: "CompOffRequest", entityId: request.id, decision: approve ? "APPROVED" : "REJECTED", what: "comp-off request" });
+  }
   if (approve && person) emitDomainEvent("compoff.approved", webhookPayload(decided, person, type?.code));
   await notifyCompOffDecided(request, input.actor, { approve, days, workDate, typeName: type?.name ?? null, expiresOn, note: input.note ?? null });
   return publicCompOff(decided);

@@ -163,13 +163,27 @@ async function evictLeastRecentlyUsed() {
  *     views name them; the list extras, the reminder worker, audits, notices, logs and Ask AI never do.
  *   - HRMS phase 6: an exit's resignation reason and exit interview answers, both ciphertext (plan 6 D2, D6).
  *     Only the exit detail view decrypts them; lists, the workers, audits, notices, logs and Ask AI never do.
+ *   - HRMS programme phase 3: a candidate's email and phone, what an application sent of them, its sealed expected pay and hashed
+ *     address, and a resume's key, hash and path. Only services/hr-hiring/ names them; a hiring manager never gets them.
+ *   - HRMS programme phase 4: a requisition's sealed pay range, an offer's sealed pay and letter, the hashes of its link and of the
+ *     address it was answered from, and an interviewer's rough notes. Only services/hr-interviews/, hr-offers/ and
+ *     hr-requisitions/ name them.
+ *   - HRMS programme phase 7: the sealed texts of HR cases, everything sealed of a private report, and the keys, hashes, names and
+ *     paths of their files and of receipts. Only services/hr-helpdesk/, hr-private-cases/ and hr-expenses/ name them.
+ *   - HRMS programme phase 6: goals, review texts, ratings and scores, peer feedback, calibration reasons and improvement plan texts.
+ *     Only services/hr-performance/, the anonymiser and the export name them.
+ *   - HRMS programme phase 5: the hash of a joiner's link, and everything sealed of a joiner's details, questions, background check
+ *     and letters. Only services/hr-joining/ and hr-letters/, the anonymiser and the export name them.
+ *   - HRMS programme phase 8: clearance notes, and every amount and note of pay records and pay reviews. Only services/hr-offboarding/,
+ *     hr-exit-work/ and hr-pay/, the anonymiser and the export name them.
  */
 export const TENANT_CLIENT_OMIT = {
   user: { dateOfBirth: true, gender: true },
-  hrChangeRequest: { payloadEnc: true, beforeEnc: true, matchIdx: true },
+  hrChangeRequest: { payloadEnc: true, beforeEnc: true, decisionNoteEnc: true, matchIdx: true },
   employeeProfile: {
     panEnc: true,
     uanEnc: true,
+    esiEnc: true,
     bankAccountEnc: true,
     bankAccountIdx: true,
     legalName: true,
@@ -183,7 +197,50 @@ export const TENANT_CLIENT_OMIT = {
   hrPolicyAcknowledgement: { ipAddress: true },
   hrPreJoiner: { personalEmail: true, phone: true },
   hrProbationReview: { strengths: true, improvements: true },
-  hrExit: { reasonEnc: true, interviewEnc: true }
+  hrExit: { reasonEnc: true, interviewEnc: true },
+  hrCandidate: { email: true, phone: true, phoneKey: true },
+  hrApplication: { sentName: true, sentPhone: true, expectedPayEnc: true, ipHash: true },
+  hrCandidateFile: { dataKeyEnc: true, sha256: true, storageKey: true },
+  hrResumeBatchItem: { detailsEnc: true },
+  hrRequisition: { budgetEnc: true },
+  hrScorecard: { notes: true },
+  hrOffer: { tokenHash: true, answerIpHash: true },
+  hrOfferVersion: { payEnc: true, letterEnc: true },
+  hrCase: { detailsEnc: true, ratingCommentEnc: true },
+  hrCaseEvent: { textEnc: true },
+  hrCaseFile: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true },
+  hrPrivateCase: { raisedByEnc: true, raisedByIdx: true, bodyEnc: true },
+  hrPrivateCaseEvent: { bodyEnc: true },
+  hrPrivateCaseReader: { personEnc: true, personIdx: true },
+  hrPrivateCaseFile: { metaEnc: true, dataKeyEnc: true, storageKey: true },
+  hrPrivateCaseAccess: { entryEnc: true },
+  hrPerfCycle: { calibrationLog: true },
+  hrPerfEntry: { finalRating: true, acknowledgementComment: true, hrNotes: true },
+  hrPerfSheet: { goals: true, sentGoals: true, note: true },
+  hrPerfGoalChange: { reason: true, beforeGoals: true, afterGoals: true, note: true },
+  hrPerfCheckIn: { comment: true },
+  hrPerfReview: { content: true, score: true, workFacts: true, returnedNote: true },
+  hrPerfPeerRequest: { strengths: true, improvements: true },
+  hrPerfRatingChange: { fromRating: true, toRating: true, reason: true },
+  hrImprovementPlan: { reason: true, targets: true, support: true, extensions: true, outcomeNote: true },
+  hrImprovementPlanNote: { note: true },
+  hrExpenseReceipt: { nameEnc: true, dataKeyEnc: true, sha256: true, sourceSha256: true, storageKey: true },
+  hrJoinerLink: { tokenHash: true },
+  hrJoinerPortal: { cannotJoinEnc: true },
+  hrJoinerDetails: { dataEnc: true },
+  hrJoinerQuestion: { textEnc: true, answerEnc: true },
+  hrBackgroundCheck: { noteEnc: true },
+  hrLetter: { payEnc: true, letterEnc: true },
+  hrExitClearance: { noteEnc: true },
+  hrPayRecord: { payEnc: true, noteEnc: true },
+  hrPayRound: { budgetEnc: true, overBudgetNoteEnc: true },
+  hrPayRoundLine: { payEnc: true, noteEnc: true },
+  hrSurveyAnswer: { textEnc: true, groupEnc: true },
+  hrSurveyNamedAnswer: { answersEnc: true },
+  hrTrainingCertificate: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true },
+  hrServiceConnection: { secretsEnc: true, webhookSecretEnc: true },
+  hrServiceRequest: { noteEnc: true },
+  hrServiceFile: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**

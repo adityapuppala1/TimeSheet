@@ -26,6 +26,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { GitHubMark } from "../../components/ui/connector-marks";
+import { FileDropzone, JSON_ACCEPT } from "../../components/ui/file-dropzone";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
@@ -170,6 +171,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
 
   const [vaptAssessor, setVaptAssessor] = useState("");
   const [vaptJson, setVaptJson] = useState("");
+  const [vaptFiles, setVaptFiles] = useState<File[]>([]);
   const uploadVapt = useMutation({
     mutationFn: () => {
       let parsed: unknown;
@@ -193,6 +195,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
       });
       setVaptJson("");
       setVaptAssessor("");
+      setVaptFiles([]);
     },
     onError: (err: any) => toast.error("Upload failed", { description: err?.message ?? err?.response?.data?.message ?? "Try again." })
   });
@@ -652,24 +655,19 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
             />
           </div>
           <div className="grid gap-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="vapt-json">Findings (JSON)</Label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline">
-                <FileUp className="h-3.5 w-3.5" />
-                Load from file
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  className="hidden"
-                  disabled={readOnly}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleVaptFile(file);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            </div>
+            <Label htmlFor="vapt-json">Findings (JSON)</Label>
+            <FileDropzone
+              aria-label="Findings file"
+              files={vaptFiles}
+              maxFiles={1}
+              accept={JSON_ACCEPT}
+              disabled={readOnly}
+              hint="One JSON file. It fills the box below."
+              onChange={(files) => {
+                setVaptFiles(files);
+                if (files[0]) handleVaptFile(files[0]);
+              }}
+            />
             <Textarea
               id="vapt-json"
               rows={8}

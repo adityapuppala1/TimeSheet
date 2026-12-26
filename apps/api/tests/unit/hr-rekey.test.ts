@@ -85,6 +85,11 @@ interface FakeTable {
   profiles: ProfileRow[];
   /** HrDocument rows (plan 3a Task 7: live ones carry a wrapped data key, purged ones null). */
   docs: DocRow[];
+  /** Programme phase 3: candidates' expected pay and résumé keys. Empty unless a test fills them. */
+  applications: Array<{ id: string; expectedPayEnc: string | null }>;
+  candidateFiles: DocRow[];
+  /** Programme phase 7: rows of the support tables, by table. */
+  support: Record<string, Cells[]>;
   client: PrismaClient;
   queryRaw: ReturnType<typeof vi.fn>;
   executeRaw: ReturnType<typeof vi.fn>;
@@ -104,22 +109,58 @@ const REREAD = /^SELECT `(\w+)` AS value FROM `(\w+)` WHERE `(\w+)` = \?$/;
 const PROBE = /^SELECT COUNT\(\*\) AS n FROM information_schema\.COLUMNS WHERE TABLE_SCHEMA = DATABASE\(\) AND TABLE_NAME = \? AND COLUMN_NAME = \?$/;
 
 const FAKE_SCHEMA: Record<string, { idColumn: string; columns: string[] }> = {
-  HrChangeRequest: { idColumn: "id", columns: ["payloadEnc", "beforeEnc", "matchIdx", "payloadHash"] },
-  EmployeeProfile: { idColumn: "userId", columns: ["panEnc", "uanEnc", "bankAccountEnc", "bankAccountIdx"] },
+  HrChangeRequest: { idColumn: "id", columns: ["payloadEnc", "beforeEnc", "decisionNoteEnc", "matchIdx", "payloadHash"] },
+  EmployeeProfile: { idColumn: "userId", columns: ["panEnc", "uanEnc", "esiEnc", "bankAccountEnc", "bankAccountIdx"] },
   /** Plan 3a: empty unless a test seeds `docs` (the wrapped data keys' rotation, plan 3a Task 7). */
   HrDocument: { idColumn: "id", columns: ["dataKeyEnc"] },
   /** Plan 6 D2/D6: an exit's sealed reason and interview. Always empty here: the `field` path is covered above. */
-  HrExit: { idColumn: "id", columns: ["reasonEnc", "interviewEnc"] }
+  HrExit: { idColumn: "id", columns: ["reasonEnc", "interviewEnc"] },
+  /** Programme phase 3. */
+  HrApplication: { idColumn: "id", columns: ["expectedPayEnc"] },
+  HrCandidateFile: { idColumn: "id", columns: ["dataKeyEnc"] },
+  /** Bulk upload: always empty here, like HrExit. */
+  HrResumeBatchItem: { idColumn: "id", columns: ["detailsEnc"] },
+  /** Programme phase 4: always empty here, like HrExit. */
+  HrRequisition: { idColumn: "id", columns: ["budgetEnc"] },
+  HrOfferVersion: { idColumn: "id", columns: ["payEnc", "letterEnc"] },
+  /** Programme phase 5: empty unless a test fills `support`. */
+  HrJoinerDetails: { idColumn: "preJoinerId", columns: ["dataEnc"] },
+  HrJoinerPortal: { idColumn: "preJoinerId", columns: ["cannotJoinEnc"] },
+  HrJoinerQuestion: { idColumn: "id", columns: ["textEnc", "answerEnc"] },
+  HrBackgroundCheck: { idColumn: "id", columns: ["noteEnc"] },
+  HrLetter: { idColumn: "id", columns: ["letterEnc", "payEnc"] },
+  /** Programme phase 7: empty unless a test fills `support`. */
+  HrCase: { idColumn: "id", columns: ["detailsEnc", "ratingCommentEnc"] },
+  HrCaseEvent: { idColumn: "id", columns: ["textEnc"] },
+  HrCaseFile: { idColumn: "id", columns: ["nameEnc", "dataKeyEnc"] },
+  HrExpenseReceipt: { idColumn: "id", columns: ["nameEnc", "dataKeyEnc"] },
+  /** Programme phase 8: the same. */
+  HrExitClearance: { idColumn: "id", columns: ["noteEnc"] },
+  HrPayRecord: { idColumn: "id", columns: ["payEnc", "noteEnc"] },
+  HrPayRound: { idColumn: "id", columns: ["budgetEnc", "overBudgetNoteEnc"] },
+  HrPayRoundLine: { idColumn: "id", columns: ["payEnc", "noteEnc"] },
+  /** Surveys and training: the same. */
+  HrSurveyAnswer: { idColumn: "id", columns: ["textEnc", "groupEnc"] },
+  HrSurveyNamedAnswer: { idColumn: "id", columns: ["answersEnc"] },
+  HrTrainingCertificate: { idColumn: "id", columns: ["nameEnc", "dataKeyEnc"] },
+  HrServiceConnection: { idColumn: "id", columns: ["secretsEnc", "webhookSecretEnc"] },
+  HrServiceRequest: { idColumn: "id", columns: ["noteEnc"] },
+  HrServiceFile: { idColumn: "id", columns: ["nameEnc", "dataKeyEnc"] },
+  HrPrivateCase: { idColumn: "id", columns: ["raisedByEnc", "raisedByIdx", "bodyEnc"] },
+  HrPrivateCaseEvent: { idColumn: "id", columns: ["bodyEnc"] },
+  HrPrivateCaseReader: { idColumn: "id", columns: ["personEnc", "personIdx"] },
+  HrPrivateCaseFile: { idColumn: "id", columns: ["metaEnc", "dataKeyEnc"] },
+  HrPrivateCaseAccess: { idColumn: "id", columns: ["entryEnc"] }
 };
 
 function fakeTable(rows: Row[], profiles: ProfileRow[] = [], docs: DocRow[] = []): FakeTable {
-  const state = { rows, profiles, docs, missing: false } as FakeTable;
+  const state = { rows, profiles, docs, applications: [], candidateFiles: [], support: {}, missing: false } as FakeTable;
   const normalise = (q: Prisma.Sql) => q.sql.replace(/\s+/g, " ").replaceAll(" COLLATE utf8mb4_bin", "").trim();
   const tableOf = (name: string): { idColumn: string; rows: Cells[] } => {
     const shape = FAKE_SCHEMA[name];
     if (!shape) throw new Error(`fake has no table ${name}`);
-    const rowsByTable: Record<string, unknown[]> = { HrChangeRequest: state.rows, EmployeeProfile: state.profiles, HrDocument: state.docs, HrExit: [] };
-    return { idColumn: shape.idColumn, rows: rowsByTable[name] as unknown as Cells[] };
+    const rowsByTable: Record<string, unknown[]> = { HrChangeRequest: state.rows, EmployeeProfile: state.profiles, HrDocument: state.docs, HrExit: [], HrApplication: state.applications, HrCandidateFile: state.candidateFiles, HrResumeBatchItem: [], HrRequisition: [], HrOfferVersion: [], ...state.support };
+    return { idColumn: shape.idColumn, rows: (rowsByTable[name] ?? []) as unknown as Cells[] };
   };
   const column = (table: string, name: string) => {
     if (!FAKE_SCHEMA[table]?.columns.includes(name)) throw new Error(`fake table ${table} has no column ${name}`);
@@ -339,7 +380,7 @@ describe("rekeyHrData", () => {
       expect(printed).not.toContain(row.payloadEnc);
       expect(JSON.stringify(report)).not.toContain(row.payloadEnc);
     }
-    expect(printed).not.toMatch(/secret/);
+    expect(printed).not.toMatch(/ secret/);
   });
 
   it("refuses an identifier not in HR_CIPHER_COLUMNS", async () => {
@@ -397,7 +438,7 @@ describe("rekeyHrData", () => {
     const printed = formatHrRekeyReport(report).join("\n");
     expect(printed).toMatch(/v7=1/);
     expect(printed).toMatch(/HR_KEY_VERSION_UNKNOWN/);
-    expect(`${printed}\n${JSON.stringify(report)}`).not.toMatch(/secret/);
+    expect(`${printed}\n${JSON.stringify(report)}`).not.toMatch(/ secret/);
   });
 
   it("--apply refuses the workspace, writing nothing, when rows already on the active version do not open with this ring's active key (HR_REKEY_KEY_MISMATCH)", async () => {
@@ -415,7 +456,7 @@ describe("rekeyHrData", () => {
     expect(hrRekeyReportFailed(report)).toBe(true);
     const printed = formatHrRekeyReport(report).join("\n");
     expect(printed).toMatch(/HR_REKEY_KEY_MISMATCH/);
-    expect(`${printed}\n${JSON.stringify(report)}`).not.toMatch(/secret/);
+    expect(`${printed}\n${JSON.stringify(report)}`).not.toMatch(/ secret/);
   });
 
   it("--apply with no row on the active version yet checks older rows with their own key, and refuses on a mismatch", async () => {
@@ -754,16 +795,23 @@ describe("rekeyHrData: EmployeeProfile and blind indexes (plan 2 Task 6)", () =>
     expect(JSON.stringify(table.profiles)).toBe(before);
   });
 
-  it("the matchIdx recompute is the PROFILE_SENSITIVE handler's own matchIndex, the only handler that declares one", async () => {
+  it("the matchIdx recompute is the handler's own matchIndex, for both kinds that declare one", async () => {
     const envRing = getHrKeyRing();
     const request = bankRequest("req-pin", envRing, "0001-2345 6789");
     const expected = await runInTenant(fakeTable([]).client, async () => PROFILE_CHANGE_HANDLER.matchIndex!(bankChange("0001-2345 6789"))!.index, ORG, SLUG);
 
     expect(recomputeHrBlindIndex(registered("HrChangeRequest", "matchIdx"), { id: "req-pin", source: request.payloadEnc, guard: request.payloadHash! }, ORG, envRing)).toBe(expected);
 
-    // A second kind with a matchIndex would need its own source in HR_CIPHER_COLUMNS: fail loudly here.
+    // A joiner's details hold the bank among other fields (programme phase 5); the index is the same one.
+    const joining = { bank: bankChange("0001-2345 6789").value, pan: "ABCPE1234F" };
+    const sealed = sealPayload(joining, aadFor("req-joining", "payload"), envRing);
+    const ofJoining = await runInTenant(fakeTable([]).client, async () => hrChangeHandler("JOINING_DETAILS")!.matchIndex!(joining)!.index, ORG, SLUG);
+    expect(ofJoining).toBe(expected);
+    expect(recomputeHrBlindIndex(registered("HrChangeRequest", "matchIdx"), { id: "req-joining", source: sealed.payloadEnc, guard: sealed.payloadHash }, ORG, envRing)).toBe(expected);
+
+    // Another kind with a matchIndex would need its own source in HR_CIPHER_COLUMNS: fail loudly here.
     const withMatchIndex = hrChangeKinds.filter((kind) => hrChangeHandler(kind)?.matchIndex !== undefined);
-    expect(withMatchIndex).toEqual(["PROFILE_SENSITIVE"]);
+    expect(withMatchIndex).toEqual(["PROFILE_SENSITIVE", "JOINING_DETAILS"]);
   });
 
   it("refuses an idColumn that is not 'id' or 'userId'", async () => {
@@ -839,6 +887,23 @@ describe("rekeyHrData: HrDocument wrapped data keys (plan 3a Task 7)", () => {
   });
 });
 
+describe("rekeyHrData: candidates (programme phase 3)", () => {
+  it("--apply moves a résumé's key and the expected pay, each under its own entity; an erased row is skipped", async () => {
+    const fileAad = { orgId: ORG, entity: "HrCandidateFile", id: "f-1", field: "dataKey" };
+    const payAad = { orgId: ORG, entity: "HrApplication", id: "a-1", field: "expectedPay" };
+    const dek = newHrDataKey();
+    const table = fakeTable([]);
+    table.candidateFiles.push({ id: "f-1", dataKeyEnc: wrapHrDataKey(dek, fileAad, RING_1) }, { id: "f-2", dataKeyEnc: null });
+    table.applications.push({ id: "a-1", expectedPayEnc: encryptHrField("18 lakh", payAad, RING_1) }, { id: "a-2", expectedPayEnc: null });
+    const report = await rekey(table, { apply: true, verify: true, ring: RING_12 });
+    expect(report.refused).toBeNull();
+    for (const [name, column] of [["HrCandidateFile", "dataKeyEnc"], ["HrApplication", "expectedPayEnc"]]) expect(columnOf(report, name, column)).toMatchObject({ rewritten: 1, failed: 0, verified: 1, verifyFailed: 0 });
+    expect(unwrapHrDataKey(table.candidateFiles[0].dataKeyEnc!, fileAad, RING_2_ONLY).equals(dek)).toBe(true);
+    expect(decryptHrField(table.applications[0].expectedPayEnc!, payAad, RING_2_ONLY)).toBe("18 lakh");
+    expect([table.candidateFiles[1].dataKeyEnc, table.applications[1].expectedPayEnc]).toEqual([null, null]);
+  });
+});
+
 describe("hrCipherOps", () => {
   it("moves a wrapped data key with its own sub-key (rewrap), never as a field value", () => {
     const dek = randomBytes(32);
@@ -882,7 +947,7 @@ describe("HR_CIPHER_COLUMNS", () => {
       expect(Object.isFrozen(column)).toBe(true);
       expect(column.table).toMatch(/^[A-Za-z]\w*$/);
       expect(column.column).toMatch(/^[A-Za-z]\w*$/);
-      expect(["id", "userId"]).toContain(column.idColumn);
+      expect(["id", "userId", "preJoinerId"]).toContain(column.idColumn);
       expect(["field", "dataKey", "blindIndex"]).toContain(column.kind);
       if (column.source) expect(Object.isFrozen(column.source)).toBe(true);
       expect(() => assertHrCipherColumnShape(column)).not.toThrow();
@@ -953,5 +1018,24 @@ describe("parseHrRekeyArgs", () => {
   it("refuses unknown arguments and a bad batch size", () => {
     expect(() => parseHrRekeyArgs(["--aply"])).toThrow(/--aply/);
     for (const bad of ["0", "-1", "1.5", "abc", "100000"]) expect(() => parseHrRekeyArgs([`--batch-size=${bad}`])).toThrow(/batch-size/);
+  });
+});
+
+describe("rekeyHrData: private reports (programme phase 7 D13)", () => {
+  it("the sealed person and their index move together, so the person still finds their report once the old key is gone", async () => {
+    const table = fakeTable([]);
+    const aad = (entity: string, id: string, field: string) => ({ orgId: ORG, entity, id, field });
+    const index = (keyRing: HrKeyRing) => hrBlindIndex("privateCasePerson", USER_A, ORG, keyRing);
+    table.support = {
+      HrPrivateCase: [{ id: "r-1", raisedByEnc: encryptHrField(USER_A, aad("HrPrivateCase", "r-1", "raisedBy"), RING_1), raisedByIdx: index(RING_1), bodyEnc: encryptHrField("{}", aad("HrPrivateCase", "r-1", "body"), RING_1) }],
+      HrPrivateCaseReader: [{ id: "p-1", personEnc: encryptHrField(USER_A, aad("HrPrivateCaseReader", "p-1", "person"), RING_1), personIdx: index(RING_1) }]
+    };
+    const report = await rekey(table, { apply: true, verify: true, ring: RING_12 });
+    expect(hrRekeyReportFailed(report)).toBe(false);
+    const [[row], [reader]] = [table.support.HrPrivateCase, table.support.HrPrivateCaseReader];
+    expect([row.raisedByIdx, reader.personIdx]).toEqual([index(RING_2_ONLY), index(RING_2_ONLY)]);
+    expect(decryptHrField(row.raisedByEnc!, aad("HrPrivateCase", "r-1", "raisedBy"), RING_2_ONLY)).toBe(USER_A);
+    expect(decryptHrField(reader.personEnc!, aad("HrPrivateCaseReader", "p-1", "person"), RING_2_ONLY)).toBe(USER_A);
+    expect(JSON.stringify(report)).not.toContain(USER_A);
   });
 });

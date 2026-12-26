@@ -13,6 +13,7 @@ import { Label } from "../../components/ui/label";
 import { toast } from "../../components/ui/toaster";
 import { EXIT_ENCASHMENT_DAYS, PROBATION_MONTHS, PROBATION_REMINDER_DAYS, WFH_DAYS_PER_QUARTER, WORK_MODE_LABEL } from "../../lib/attendance-settings-model";
 import type { AttendanceSettings, WorkMode } from "../../services/attendance-api";
+import { useAuthStore } from "../../store/auth";
 import { StagedNumber, StagedSegment, StagedToggle } from "./attendance-fields";
 
 type Stage = (patch: Partial<AttendanceSettings>) => void;
@@ -38,6 +39,7 @@ export function WfhFields({
 }: Readonly<{ values: AttendanceSettings; disabled: boolean; changed: (k: keyof AttendanceSettings) => boolean; stage: Stage; entitled: boolean }>) {
   // A locked plan can still turn a policy OFF (the API only refuses turning one on).
   const lockOn = disabled || !entitled;
+  const superAdmin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
   const modes = values.wfhWorkModes ?? [];
   const toggleMode = (mode: WorkMode, on: boolean) => {
     const next = WORK_MODES.filter((m) => (m === mode ? on : modes.includes(m)));
@@ -80,9 +82,9 @@ export function WfhFields({
         <StagedToggle
           id="att-wfh-approval"
           label="Requests need approval"
-          hint="Off: a request inside the quota is approved at once. On: an approver decides."
+          hint={`Off: a request inside the quota is approved at once. On: an approver decides.${superAdmin ? "" : " Only a super admin can change this."}`}
           checked={values.wfhRequiresApproval}
-          disabled={disabled}
+          disabled={disabled || !superAdmin}
           changed={changed("wfhRequiresApproval")}
           onChange={(v) => stage({ wfhRequiresApproval: v })}
         />

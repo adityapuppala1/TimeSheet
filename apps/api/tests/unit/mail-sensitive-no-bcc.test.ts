@@ -47,7 +47,7 @@ beforeEach(() => {
   } as unknown as PrismaClient;
 });
 
-const send = (args: { html: string; sensitive?: boolean }, org: string) =>
+const send = (args: { html: string; sensitive?: boolean; template?: string }, org: string) =>
   runInTenant(client, () => sendMail({ to: "new.hr@acme.test", subject: "s", template: "reset", ...args }), `${org}-${Date.now()}`);
 
 const bccOf = (msg: Record<string, unknown> | undefined) => {
@@ -59,6 +59,11 @@ describe("the super-admin audit BCC", () => {
   it("copies ordinary mail to the super admins when the workspace turned it on", async () => {
     await send({ html: "<p>Your timesheet was approved.</p>" }, "org-plain");
     expect(bccOf(hoisted.sent[0])).toEqual(["founder@acme.test", "sa2@acme.test"]);
+  });
+
+  it("never copies the notice that private reports share with ordinary cases, whoever sends it", async () => {
+    await send({ html: "<p>You have an update.</p>", template: "hr.help_update" }, "org-private");
+    expect(bccOf(hoisted.sent[0])).toEqual([]);
   });
 
   it("never copies a message marked sensitive", async () => {

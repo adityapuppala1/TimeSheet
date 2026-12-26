@@ -38,9 +38,10 @@ import { audit } from "./audit.service.js";
 import { CSV_MAX_CHARS, CSV_MAX_ROWS, parseCsv } from "./attendance-csv.service.js";
 import { attendanceSettingsBody, calendarBody, getAttendanceEntitlements, getAttendanceSettings } from "./attendance-settings.service.js";
 import { isRealIsoDate } from "./user-csv.service.js";
-import { adjustBalance, applyLeave, assertTypeHrRuleAllowed, getBalances, leaveSettingsBody, leaveTypeBody, leaveTypeColumns } from "./leave.service.js";
+import { adjustBalance, applyLeave, assertMayAdjustOwn, assertTypeHrRuleAllowed, getBalances, leaveSettingsBody, leaveTypeBody, leaveTypeColumns } from "./leave.service.js";
 import { saveAttendanceSettings, saveLeaveSettings, validateAttendanceSettings, validateLeaveSettings } from "./settings-save.service.js";
 import { recordImportedWfh } from "./work-from-home.service.js";
+import { isEmployee, ACTIVE_EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 export const TRANSFER_DATASETS = ["policy", "holidays", "leave-balances", "leave-records", "wfh", "optional-holidays", "attendance"] as const;
 export type TransferDataset = (typeof TRANSFER_DATASETS)[number];
@@ -158,6 +159,7 @@ type PersonLite = {
   email: string;
   employeeCode: string | null;
   holidayCalendarId: string | null;
+  accountType?: string | null;
 };
 
 export interface PeopleIndex {
@@ -166,8 +168,19 @@ export interface PeopleIndex {
 
 const nameKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
+/** Leave, balances and work from home are for employees: a row about another account says so instead of "no such person". */
+function employeesOnly(found: ReturnType<PeopleIndex["find"]>): ReturnType<PeopleIndex["find"]> {
+  if (!found.person || isEmployee(found.person)) return found;
+  return { person: null, problem: `${found.person.name} is not tagged as an employee.` };
+}
+
 /** Pure: the lookup the import rows use. */
 export function peopleIndexOf(people: readonly PersonLite[]): PeopleIndex {
+  const all = indexOfAll(people);
+  return { find: (email, code, name) => employeesOnly(all.find(email, code, name)) };
+}
+
+function indexOfAll(people: readonly PersonLite[]): PeopleIndex {
   const byEmail = new Map(people.map((p) => [p.email.toLowerCase(), p]));
   const byCode = new Map(people.filter((p) => p.employeeCode).map((p) => [p.employeeCode!.toLowerCase(), p]));
   const byName = new Map<string, PersonLite[]>();
@@ -211,7 +224,8 @@ async function loadPeople(): Promise<PeopleIndex> {
       name: true,
       email: true,
       employeeCode: true,
-      holidayCalendarId: true
+      holidayCalendarId: true,
+      accountType: true
     },
     take: 20_000
   });
@@ -740,7 +754,7 @@ export async function transferHolidays(text: string, dryRun: boolean): Promise<T
 
 export async function exportBalances(): Promise<string> {
   const people = await prisma.user.findMany({
-    where: { deletedAt: null, status: "ACTIVE" },
+    where: ACTIVE_EMPLOYEE_WHERE,
     select: { id: true, name: true, email: true, employeeCode: true },
     orderBy: { name: "asc" },
     take: 5000
@@ -803,7 +817,9 @@ export async function transferBalances(actorId: string, text: string, dryRun: bo
     if (!current) return skipRow(r.line, subject, `${type.code} does not apply to this person (policy scope).`);
     const delta = r2(target - current.balance);
     if (delta === 0) return { line: r.line, subject, action: "UNCHANGED", detail: `${current.balance} day(s) already`, errors: [] };
-    if (!dryRun) await adjustBalance(actorId, { userId: person.id, leaveTypeId: type.id, leaveYear: balances.leaveYear, delta, reason: `Imported balance: set to ${target}` });
+    // The preview says no where the import would (adjustBalance).
+    if (person.id === actorId) await assertMayAdjustOwn({ id: actorId, role: "SUPER_ADMIN" });
+    if (!dryRun) await adjustBalance({ id: actorId, role: "SUPER_ADMIN" }, { userId: person.id, leaveTypeId: type.id, leaveYear: balances.leaveYear, delta, reason: `Imported balance: set to ${target}` });
     return { line: r.line, subject, action: "ADJUST", detail: `${current.balance} → ${target} (${signed(delta)}) in ${balances.leaveYear}`, errors: [] };
     },
     (r) => balanceSubject(index, types, r)

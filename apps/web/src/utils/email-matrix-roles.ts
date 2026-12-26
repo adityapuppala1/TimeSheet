@@ -9,6 +9,7 @@ import type { RoleName } from "@timesheet/shared";
  */
 export const MATRIX_ROLES: ReadonlyArray<{ role: RoleName; label: string; short: string }> = [
   { role: "EMPLOYEE", label: "Employee", short: "Emp" },
+  { role: "RECRUITER", label: "Recruiter", short: "Rec" },
   { role: "TEAM_LEAD", label: "Team Leader", short: "TL" },
   { role: "MANAGER", label: "Manager", short: "Mgr" },
   { role: "HR", label: "HR", short: "HR" },

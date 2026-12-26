@@ -118,6 +118,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from "../components/ui/alert-dialog";
+import { DocumentViewer, linkedDocument, type ViewableDocument } from "../components/ui/document-viewer";
 import { FileDropzone } from "../components/ui/file-dropzone";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -162,6 +163,7 @@ export function iconForType(type: string) {
  *  circular import. TicketKanban.tsx still imports both from this module. */
 import { PRIORITY_VARIANT, STATUS_VARIANT, TONE_ACCENT_CLASS, TONE_BORDER_CLASS } from "../lib/ticket-visuals";
 import { runInBackground } from "../lib/run-in-background";
+import { IfModule } from "../components/access/IfModule";
 export { PRIORITY_VARIANT, STATUS_VARIANT };
 
 export function serverMessage(err: any, fallback: string) {
@@ -2176,7 +2178,7 @@ function TicketDetailSheet({
               </div>
 
               {/* Sprint membership and points (V12). Renders nothing while the feature is off. */}
-              <TicketSprintFields ticketId={ticket.id} projectId={ticket.project.id} sprintId={ticket.sprintId} storyPoints={ticket.storyPoints} canEdit={canWork} />
+              <IfModule module="planning.sprints"><TicketSprintFields ticketId={ticket.id} projectId={ticket.project.id} sprintId={ticket.sprintId} storyPoints={ticket.storyPoints} canEdit={canWork} /></IfModule>
 
               {/* Admin-defined fields for this ticket type. Renders nothing when none apply. */}
               <TicketCustomFields ticketId={ticket.id} ticketType={ticket.type} canEdit={canWork} />
@@ -2239,11 +2241,11 @@ function TicketDetailSheet({
                 </TabsContent>
 
                 <TabsContent value="approvals">
-                  <TicketApprovalsPanel ticketId={ticket.id} />
+                  <IfModule module="tickets.signoffs"><TicketApprovalsPanel ticketId={ticket.id} /></IfModule>
                 </TabsContent>
 
                 <TabsContent value="proofing">
-                  <ProofingPanel attachments={ticket.attachments} />
+                  <IfModule module="tickets.proofing"><ProofingPanel attachments={ticket.attachments} /></IfModule>
                 </TabsContent>
 
                 <TabsContent value="links">
@@ -2908,6 +2910,7 @@ function AttachmentsPanel({
 }) {
   const [pending, setPending] = useState<File[]>([]);
   const [removing, setRemoving] = useState<TicketAttachmentRow | null>(null);
+  const [viewing, setViewing] = useState<ViewableDocument | null>(null);
   const upload = useMutation({
     mutationFn: () => ticketApi.attachments.upload(ticketId, pending),
     onSuccess: () => {
@@ -2925,7 +2928,8 @@ function AttachmentsPanel({
 
   return (
     <div className="grid gap-3">
-      <FileDropzone files={pending} onChange={setPending} />
+      <FileDropzone files={pending} onChange={setPending} disabled={upload.isPending} onRetry={() => upload.mutate()} />
+      <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
       {pending.length > 0 && (
         <Button size="sm" onClick={() => upload.mutate()} disabled={upload.isPending}>
           Upload {pending.length} file(s)
@@ -2935,9 +2939,9 @@ function AttachmentsPanel({
         {attachments.length === 0 && <p className="text-sm text-muted-foreground">No attachments yet.</p>}
         {attachments.map((a) => (
           <li key={a.id} className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
-            <a href={fileUrl(a.url)} target="_blank" rel="noreferrer" className="min-w-0 wrap-anywhere text-primary hover:underline">
+            <button type="button" title={`View ${a.fileName}`} onClick={() => setViewing(linkedDocument(a.fileName, fileUrl(a.url) ?? ""))} className="focus-ring min-h-9 min-w-0 rounded-sm text-left wrap-anywhere text-primary hover:underline">
               {a.fileName}
-            </a>
+            </button>
             {(canManage || a.uploadedBy?.id === currentUserId) && (
               <Button
                 type="button"

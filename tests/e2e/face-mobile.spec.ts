@@ -15,7 +15,7 @@ test.describe("face enrollment on a phone", () => {
 
   test("the profile face card, wizard open, stays inside the viewport", async ({ page }) => {
     await signIn(page, "employee");
-    await page.goto("/app/profile");
+    await page.goto("/app/profile?tab=account");
 
     const card = page.getByText("Face verification", { exact: true }).first();
     let cardVisible = true;

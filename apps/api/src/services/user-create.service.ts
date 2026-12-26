@@ -26,7 +26,7 @@
  * code only. The welcome path keeps its existing `[user.welcome]` line (sendWelcomeEmail), unchanged.
  */
 import type { Prisma } from "@prisma/client";
-import type { EmploymentTypeKey, RoleName } from "@timesheet/shared";
+import type { AccountType, EmploymentTypeKey, RoleName } from "@timesheet/shared";
 import { controlPrisma } from "../config/control-prisma.js";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -35,6 +35,7 @@ import { errorCodeOf } from "../utils/error-code.js";
 import { assertPasswordPolicy } from "../utils/password-policy.js";
 import { generateTempPassword, hashPassword, opaqueToken } from "../utils/security.js";
 import { withoutUserSecrets } from "../utils/user-secrets.js";
+import { newAccountType } from "./account-type.service.js";
 import { audit, auditTx } from "./audit.service.js";
 import { templates } from "./mail-templates.js";
 import { dispatchTransactional } from "./notify.service.js";
@@ -72,6 +73,8 @@ export interface CreateUserInput {
   joinDate?: string | null;
   siteId?: string | null;
   employmentType?: EmploymentTypeKey | null;
+  /** Absent: an employee. EXTERNAL is a super admin's choice; SYSTEM is never one (account-type.service.ts). */
+  accountType?: AccountType;
 }
 
 /**
@@ -94,7 +97,7 @@ type UserCreateData = Omit<Prisma.UserUncheckedCreateInput, "notificationPrefere
 
 /**
  * The checked, ready-to-write account. OPAQUE to callers: built only by `prepareUserCreate`, read only by
- * `insertUserTx` and `finishUserCreate`. It holds the generated password (temporary mode only) and never leaves the API.
+ * `insertUserTx` and `finishUserCreate` (`withEmployeeCode` sets a late code). It holds the generated password (temporary mode only) and never leaves the API.
  */
 export interface PreparedUserCreate {
   readonly data: Readonly<UserCreateData>;
@@ -264,6 +267,7 @@ export async function prepareUserCreate(actor: UserCreateActor, input: CreateUse
   // An admin-TYPED password meets the same policy a person's own does (it is temporary, but whoever signs in first
   // chooses the real one, so a guessable temporary password is an open door until its owner uses it).
   if (input.password) assertPasswordPolicy(input.password, { email: input.email });
+  const accountType = newAccountType(actor, input.accountType);
   // Plan-tier seat enforcement, re-checked on every creation (not cached), counting the population billed.
   await assertSeatAvailable(1, options.seatMessage).catch((error: unknown) => {
     throw error instanceof AppError && error.statusCode === 402 ? new AppError(402, error.message, { code: "USER_SEAT_LIMIT" }) : error;
@@ -297,6 +301,7 @@ export async function prepareUserCreate(actor: UserCreateActor, input: CreateUse
       email: input.email,
       roleId: role.id,
       status: "ACTIVE",
+      accountType,
       passwordHash,
       // The admin knows a temporary password; the person it belongs to should not keep it (prompted, never forced).
       mustChangePassword: !linkCredential,
@@ -312,6 +317,14 @@ export async function prepareUserCreate(actor: UserCreateActor, input: CreateUse
     generatedPassword,
     credential: options.credential
   };
+}
+
+/** The same account with this employee code, for a caller that only knows the code inside its transaction (conversion's automatic
+ *  codes). The code's format is checked; whether it is free is the caller's check, and the unique index has the last word. */
+export function withEmployeeCode(prepared: PreparedUserCreate, code: string): PreparedUserCreate {
+  const { data, errors } = cleanProfileFields({ employeeCode: code });
+  if (errors.length || !data.employeeCode) throw new AppError(422, errors.join(" ") || "Enter an employee ID.");
+  return { ...prepared, data: { ...prepared.data, employeeCode: data.employeeCode }, employeeCode: data.employeeCode };
 }
 
 /**

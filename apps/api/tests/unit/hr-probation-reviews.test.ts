@@ -442,7 +442,7 @@ describe("notices and HR free text (D4, D11, D14; Review Focus 4)", () => {
         category: "hr.probation_reminder",
         title: "Ravi Test submitted Asha Test's final review",
         body: "Open Probation to decide what happens next.",
-        link: "/app/attendance/org?view=probation",
+        link: "/app/people/probation",
         email: { templateKey: "hr.probation" }
       });
     }

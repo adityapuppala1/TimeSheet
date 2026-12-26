@@ -12,6 +12,8 @@ import request from "supertest";
 
 const actor = { id: "sa-1", name: "Root", email: "r@x.io", role: "SUPER_ADMIN", permissions: [] as string[] };
 let currentRole = "SUPER_ADMIN";
+let currentPermissions: string[] = [];
+let storedSettings: Record<string, unknown> = {};
 
 const entitlements = {
   attendanceEnabled: true,
@@ -21,7 +23,9 @@ const entitlements = {
 };
 
 const settingsRow = { id: "global", attendanceEnabled: false, punchInMode: "OFF" };
-const upsert = vi.fn().mockResolvedValue(settingsRow);
+/** A read is an upsert that updates nothing; `saved()` is the rest. */
+const upsert = vi.fn(async (_args: { update: Record<string, unknown> }) => ({ ...settingsRow, ...storedSettings }));
+const saved = () => upsert.mock.calls.filter(([args]) => Object.keys(args.update).length > 0);
 const holidayCreate = vi.fn();
 const calendarFindUnique = vi.fn();
 const auditFn = vi.fn().mockResolvedValue(undefined);
@@ -36,7 +40,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
   return {
     ...actual,
     requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
-      req.user = { ...actor, role: currentRole, permissions: [] } as never;
+      req.user = { ...actor, role: currentRole, permissions: currentPermissions } as never;
       next();
     }
   };
@@ -44,9 +48,9 @@ vi.mock("../../src/middleware/auth.js", async () => {
 
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
-    globalAttendanceSettings: { upsert: (...a: unknown[]) => upsert(...a), findUnique: async () => ({ id: "global", missedDayReasonEnabled: reasonSettingOn }) },
+    globalAttendanceSettings: { upsert: (a: { update: Record<string, unknown> }) => upsert(a), findUnique: async () => ({ id: "global", missedDayReasonEnabled: reasonSettingOn, ...storedSettings }) },
     holidayCalendar: { findUnique: (...a: unknown[]) => calendarFindUnique(...a), findMany: vi.fn().mockResolvedValue([]) },
-    user: { count: async () => 42 },
+    user: { count: async () => 42, findMany: async () => [{ id: "emp-1", name: "Asha" }] },
     attendanceSite: {
       count: async () => siteCount,
       findMany: async () => [],
@@ -74,6 +78,9 @@ vi.mock("../../src/services/plan-limits.service.js", () => ({
 
 vi.mock("../../src/services/audit.service.js", () => ({ audit: (...a: unknown[]) => auditFn(...a) }));
 
+const deleteShift = vi.fn();
+vi.mock("../../src/services/attendance-roster/switch-off.js", async (importOriginal) => ({ ...(await importOriginal<object>()), deleteShiftOffRoster: (id: string) => deleteShift(id) }));
+
 const { attendanceSettingsRouter } = await import("../../src/controllers/attendance-settings.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 const { attendanceSettingsBody, isoDate } = await import("../../src/services/attendance-settings.service.js");
@@ -88,6 +95,8 @@ function app() {
 
 beforeEach(() => {
   currentRole = "SUPER_ADMIN";
+  currentPermissions = [];
+  storedSettings = {};
   entitlements.attendanceEnabled = true;
   entitlements.attendanceAiInsightsEnabled = false;
   upsert.mockClear();
@@ -121,6 +130,17 @@ describe("attendance settings validation", () => {
   });
 });
 
+describe("DELETE /shifts/:id", () => {
+  it("records how many plans lost the shift, and records nothing for a shift that is not there", async () => {
+    deleteShift.mockResolvedValueOnce({ draftWeeks: 2, teamNeeds: 1 });
+    await request(app()).delete("/a/shifts/s-1").expect(204);
+    expect(auditFn.mock.calls).toEqual([["sa-1", "attendance.shift_deleted", "AttendanceShift", "s-1", { draftWeeks: 2, teamNeeds: 1 }]]);
+    deleteShift.mockResolvedValueOnce(null);
+    await request(app()).delete("/a/shifts/s-2").expect(404);
+    expect(auditFn).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("/api/attendance/admin permissions and entitlement", () => {
   it("/impact names how many people a change touches, for super admins only", async () => {
     currentRole = "SUPER_ADMIN";
@@ -134,6 +154,56 @@ describe("/api/attendance/admin permissions and entitlement", () => {
     await request(app()).get("/a/settings").expect(403);
     await request(app()).put("/a/settings").send({ attendanceEnabled: true }).expect(403);
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("an HR Admin with hr:config runs this tab; without the key, and in every other role, it is closed", async () => {
+    currentRole = "HR_ADMIN";
+    await request(app()).get("/a/settings").expect(403);
+    currentPermissions = ["hr:config"];
+    await request(app()).get("/a/settings").expect(200);
+    await request(app()).put("/a/settings").send({ punchInReminderHour: 10 }).expect(200);
+    expect((await request(app()).get("/a/people").expect(200)).body).toEqual({ items: [{ id: "emp-1", name: "Asha" }] });
+    for (const role of ["ADMIN", "HR", "MANAGER"]) {
+      currentRole = role;
+      await request(app()).put("/a/settings").send({ punchInReminderHour: 10 }).expect(403);
+      await request(app()).get("/a/people").expect(403);
+    }
+  });
+
+  it("an HR Admin's save takes the other fields with the AI switches unchanged, and refuses a changed one", async () => {
+    entitlements.attendanceAiInsightsEnabled = true;
+    storedSettings = { aiInsightsSelf: true, aiInsightsOrg: false, aiInsightsFrequency: "WEEKLY", aiAttendanceSummaryEnabled: false };
+    currentRole = "HR_ADMIN";
+    currentPermissions = ["hr:config"];
+    const same = { punchInReminderHour: 10, aiInsightsSelf: true, aiInsightsOrg: false, aiInsightsFrequency: "WEEKLY", aiAttendanceSummaryEnabled: false };
+    await request(app()).put("/a/settings").send(same).expect(200);
+    // Not written at all, so a super admin's change a moment earlier is never put back.
+    expect(Object.keys(saved()[0][0].update).sort()).toEqual(["locationConsentText", "punchInReminderHour", "updatedById"]);
+    upsert.mockClear();
+    for (const change of [{ aiInsightsSelf: false }, { aiInsightsManager: true }, { aiInsightsOrg: true }, { aiInsightsFrequency: "DAILY" }, { aiAttendanceSummaryEnabled: true }]) {
+      const refused = await request(app()).put("/a/settings").send({ punchInReminderHour: 11, ...change });
+      expect([refused.status, refused.body.code]).toEqual([403, "SETTING_SUPER_ADMIN_ONLY"]);
+    }
+    expect(saved()).toEqual([]);
+    currentRole = "SUPER_ADMIN";
+    await request(app()).put("/a/settings").send({ aiAttendanceSummaryEnabled: true }).expect(200);
+  });
+
+  it("an HR Admin never changes what needs approval, nor switches the payroll month lock off", async () => {
+    storedSettings = { wfhRequiresApproval: true, overtimeRequireApproval: true, payrollLockEnabled: true };
+    currentRole = "HR_ADMIN";
+    currentPermissions = ["hr:config"];
+    for (const change of [{ wfhRequiresApproval: false }, { overtimeRequireApproval: false }, { payrollLockEnabled: false }]) {
+      const refused = await request(app()).put("/a/settings").send({ punchInReminderHour: 11, ...change });
+      expect([refused.status, refused.body.code]).toEqual([403, "SETTING_SUPER_ADMIN_ONLY"]);
+    }
+    expect(saved()).toEqual([]);
+    await request(app()).put("/a/settings").send({ punchInReminderHour: 11, wfhRequiresApproval: true, payrollLockEnabled: true }).expect(200);
+    // Switching the lock ON is theirs; an off that is already off is not written.
+    storedSettings = { payrollLockEnabled: false };
+    upsert.mockClear();
+    await request(app()).put("/a/settings").send({ payrollLockEnabled: false, punchInReminderHour: 9 }).expect(200);
+    expect(Object.keys(saved()[0][0].update)).not.toContain("payrollLockEnabled");
   });
 
   it("lets a super admin read the locked state when the plan lacks attendance", async () => {
@@ -177,11 +247,8 @@ describe("/api/attendance/admin permissions and entitlement", () => {
 
   it("saves and audits when entitled", async () => {
     await request(app()).put("/a/settings").send({ attendanceEnabled: true, punchInReminderHour: 10 }).expect(200);
-    expect(upsert).toHaveBeenCalledTimes(1);
-    expect(auditFn).toHaveBeenCalledWith("sa-1", "attendance.settings_updated", "GlobalAttendanceSettings", "global", {
-      attendanceEnabled: true,
-      punchInReminderHour: 10
-    });
+    expect(saved()).toHaveLength(1);
+    expect(auditFn).toHaveBeenCalledWith("sa-1", "attendance.settings_updated", "GlobalAttendanceSettings", "global", { changed: ["attendanceEnabled", "punchInReminderHour"] });
   });
 
   it("needs the AI entitlement to turn an AI insight on, but not to turn one off", async () => {

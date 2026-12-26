@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { HrEmptyState } from "./ui";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
+import { documentsChanged } from "../../lib/hr-documents-changed";
 import { HrApprovalCard } from "./HrApprovalCard";
 
 const NO_PERMISSIONS: readonly string[] = [];
@@ -50,7 +51,8 @@ export function HrApprovalsInbox() {
     document.getElementById(`hr-request-${deepId}`)?.scrollIntoView?.({ block: "center" });
   }, [deepId, items.length, extra]);
 
-  const refresh = () => runInBackground(queryClient.invalidateQueries({ queryKey: ["hr", "approvals"] }));
+  // A decision can change documents too (DOCUMENT_CHANGE, DOCUMENT_PURGE).
+  const refresh = () => runInBackground(documentsChanged(queryClient));
   const onError = (err: unknown, title: string) => {
     const code = approvalErrorCode(err);
     // Busy means nothing was written: the card stays as it is so the person can simply try again.

@@ -5,6 +5,7 @@
  *
  *   GET /:month/export.csv?profile=&bank=&corrections=&version=   hr:payroll; bank=1 also needs the workspace setting
  *                                                                  and hr:sensitive:view               exportPayrollCsv
+ *                                                                  pay=1 also needs the pay setting and sight of pay (phase 8 D24)
  *   GET /:month/fnf.csv                                            hr:payroll                          exportFnfCsv
  *   GET /:month/register.csv                                       hr:payroll                          exportRegisterCsv
  *
@@ -42,15 +43,16 @@ import { AppError } from "../middleware/error.js";
 import { hrSharedRateLimit } from "../middleware/hr-shared-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { getHrmsSettings } from "../services/hrms-settings.service.js";
+import { assertPayExportAllowed } from "../services/hr-pay/export-columns.js";
 import { assertPayrollAccess, payrollModeOf } from "../services/hr-payroll/payroll-access.js";
 import { exportFnfCsv } from "../services/hr-payroll/payroll-fnf.js";
-import { exportPayrollCsv, exportRegisterCsv } from "../services/hr-payroll/payroll-render.js";
+import { exportPayrollCsv, exportRegisterCsv, payWithCorrections } from "../services/hr-payroll/payroll-render.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn } from "./hr-documents.controller.js";
 
 const ROUTE_TAG = "hr-payroll-export";
 /** Files one person may download per hour, per workspace, across the three routes. */
 export const HR_PAYROLL_EXPORTS_PER_HOUR = 30;
-/** Bank and PAN exports one person may make per hour, per workspace (D10). */
+/** Exports with bank and PAN (D10) or with pay (programme phase 8 D24) one person may make per hour, per workspace. */
 export const HR_PAYROLL_BANK_EXPORTS_PER_HOUR = 10;
 const LIMIT_MESSAGE = "You've downloaded a lot of payroll files in the last hour. Try again later.";
 const noQuery = hrStrictObject({});
@@ -70,8 +72,9 @@ function limiter(bucket: string, limit: number, skip?: (req: Request) => boolean
 }
 
 const wantsBank = (req: Request) => req.query.bank === "1";
+const wantsPay = (req: Request) => req.query.pay === "1";
 export const hrPayrollExportRateLimit = limiter("hr-payroll-export", HR_PAYROLL_EXPORTS_PER_HOUR);
-export const hrPayrollBankExportRateLimit = limiter("hr-payroll-bank-export", HR_PAYROLL_BANK_EXPORTS_PER_HOUR, (req) => !wantsBank(req));
+export const hrPayrollBankExportRateLimit = limiter("hr-payroll-bank-export", HR_PAYROLL_BANK_EXPORTS_PER_HOUR, (req) => !wantsBank(req) && !wantsPay(req));
 
 /** :month first: a malformed month is refused before any gate. */
 const monthCheck: RequestHandler = (req, _res, next) => {
@@ -94,6 +97,18 @@ const bankGate: RequestHandler = async (req, _res, next) => {
     if (!wantsBank(req)) return next();
     const allowed = req.user?.permissions?.includes(permissions.HR_SENSITIVE_VIEW) && (await getHrmsSettings()).includeBankInPayrollExport;
     next(allowed ? undefined : new AppError(403, "Exporting bank details needs the workspace setting and sensitive-field access.", { code: "HR_PAYROLL_BANK_FORBIDDEN" }));
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** Programme phase 8 D24: pay=1 needs the pay setting, the module and sight of pay; never in a corrections file. */
+const payGate: RequestHandler = async (req, _res, next) => {
+  try {
+    if (!wantsPay(req)) return next();
+    if (req.query.corrections === "1") throw payWithCorrections();
+    await assertPayExportAllowed(hrActorOf(req));
+    next();
   } catch (error) {
     next(error);
   }
@@ -122,13 +137,14 @@ const base = [hrNoStore, hrSignedIn, monthCheck, payrollGate];
 
 export const hrPayrollExportRouter = Router();
 
-hrPayrollExportRouter.get("/:month/export.csv", ...base, bankGate, hrPayrollExportRateLimit, hrPayrollBankExportRateLimit, async (req, res) => {
+hrPayrollExportRouter.get("/:month/export.csv", ...base, bankGate, payGate, hrPayrollExportRateLimit, hrPayrollBankExportRateLimit, async (req, res) => {
   const query = exportQueryOf(req);
   const file = await exportPayrollCsv(hrActorOf(req), {
     month: monthOf(req),
     profile: query.profile,
     withBank: query.bank,
     corrections: query.corrections,
+    withPay: query.pay,
     version: query.version,
     actor: hrActorOf(req),
     mode: await payrollModeOf()

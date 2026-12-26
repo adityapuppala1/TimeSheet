@@ -13,6 +13,8 @@
  * see their own permitted projects, and a shared dashboard can therefore never be used to
  * exfiltrate a project somebody was not already allowed to see.
  *
+ * HR tiles are the exception to the project scope: each follows the viewer's own HR access (dashboard-hr-widgets.ts).
+ *
  * WHO CALLS THIS: `controllers/dashboard.controller.ts`, and the report-subscription worker when
  * it renders a dashboard into an email.
  */
@@ -25,8 +27,13 @@ import { istWeekStarts, weekIndexFor } from "./ticket-analytics.service.js";
 import { OPEN_TICKET_STATUS } from "./workspace-metrics.js";
 import { platformToday } from "../utils/date-window.js";
 import { platformDayKey } from "../utils/platform-time.js";
+import { errorCodeOf } from "../utils/error-code.js";
+import { hasModule } from "./module-access.service.js";
+import { HR_WIDGET_TYPES, hrTileResolver, hrWidgetsFor, isHrWidget, HR_WIDGET_CATALOGUE, type HrWidgetType } from "./dashboard-hr-widgets.js";
+import type { HrReportView } from "@timesheet/shared";
+import type { InsightViewer } from "./hr-insights/viewer.js";
 
-export const WIDGET_TYPES = [
+const WORK_WIDGET_TYPES = [
   "OPEN_ITEMS",
   "OVERDUE_ITEMS",
   "HOURS_LOGGED",
@@ -40,10 +47,13 @@ export const WIDGET_TYPES = [
   "PRIORITY_MIX",
   "PROJECT_MIX"
 ] as const;
-export type WidgetType = (typeof WIDGET_TYPES)[number];
+type WorkWidgetType = (typeof WORK_WIDGET_TYPES)[number];
+export type WidgetType = WorkWidgetType | HrWidgetType;
+/** The HR reports follow the viewer's HR access, not the project scope (dashboard-hr-widgets.ts). */
+export const WIDGET_TYPES: readonly WidgetType[] = [...WORK_WIDGET_TYPES, ...HR_WIDGET_TYPES];
 
 /** How a widget wants to be drawn — the client picks a component from this, not from the type. */
-export type WidgetShape = "STAT" | "SERIES" | "BREAKDOWN" | "TABLE";
+export type WidgetShape = "STAT" | "SERIES" | "BREAKDOWN" | "TABLE" | "REPORT";
 
 export interface WidgetConfig {
   /** Null/absent = every project the viewer can see. */
@@ -59,7 +69,7 @@ export interface WidgetDescriptor {
   description: string;
 }
 
-/** The catalogue the builder renders from, served rather than duplicated client-side. */
+/** The catalogue the builder renders from, served rather than duplicated client-side (catalogueFor). */
 export const WIDGET_CATALOGUE: WidgetDescriptor[] = [
   { type: "OPEN_ITEMS", label: "Open work items", shape: "STAT", description: "Everything not resolved or closed." },
   { type: "OVERDUE_ITEMS", label: "Overdue", shape: "STAT", description: "Past its planned end date or its SLA." },
@@ -77,8 +87,14 @@ export const WIDGET_CATALOGUE: WidgetDescriptor[] = [
   // never disagree about what "open" means. Neither touches people, so neither needs the
   // inactive-user visibility rule.
   { type: "PRIORITY_MIX", label: "Priority mix", shape: "BREAKDOWN", description: "Open work by priority." },
-  { type: "PROJECT_MIX", label: "Open work by project", shape: "BREAKDOWN", description: "Where open work sits across your projects." }
+  { type: "PROJECT_MIX", label: "Open work by project", shape: "BREAKDOWN", description: "Where open work sits across your projects." },
+  ...HR_WIDGET_CATALOGUE
 ];
+
+/** The tiles this person may add. HR tiles are offered only to somebody who may open that report. */
+export async function catalogueFor(viewer: InsightViewer): Promise<WidgetDescriptor[]> {
+  return [...WIDGET_CATALOGUE.filter((w) => !isHrWidget(w.type)), ...(await hrWidgetsFor(viewer))];
+}
 
 export interface WidgetResult {
   type: WidgetType;
@@ -91,6 +107,8 @@ export interface WidgetResult {
   points?: Array<{ label: string; value: number; secondary?: number }>;
   /** TABLE. */
   rows?: Array<Record<string, string | number | null>>;
+  /** REPORT. The HR report as its own page draws it. */
+  report?: HrReportView;
   /** Set when the widget cannot be computed — shown in place of a number rather than as a zero,
    *  because a zero is a claim and "not available" is not. */
   unavailable?: string;
@@ -105,8 +123,8 @@ function weekLabelShort(weekStart: Date): string {
 }
 
 /** "INR 42% (₹4,200 of ₹10,000)" — one currency's line of the budget-burn hint. */
-function currencyBurnLine(t: { currency: string; burnPct: number | null; burn: number; budget: number }): string {
-  return `${t.currency} ${t.burnPct ?? 0}% (${money(t.burn, t.currency)} of ${money(t.budget, t.currency)})`;
+function currencyBurnLine(t: { currency: string; burnPct: number | null; burn: number; expenses: number; budget: number }): string {
+  return `${t.currency} ${t.burnPct ?? 0}% (${money(t.burn + t.expenses, t.currency)} of ${money(t.budget, t.currency)})`;
 }
 
 /** Money for a widget hint, in its own currency and the workspace's en-IN grouping. A tile used
@@ -125,16 +143,35 @@ function money(amount: number, currency: string): string {
  * `projectIds` is passed in already narrowed by the caller — the resolver never widens it, which
  * is what makes a SHARED dashboard safe.
  */
+/** A tile shows while the viewer still has one of these modules. */
+const WIDGET_MODULES: Record<WorkWidgetType, readonly string[]> = {
+  OPEN_ITEMS: ["tickets.items"],
+  OVERDUE_ITEMS: ["tickets.items"],
+  VELOCITY: ["tickets.items"],
+  STATUS_MIX: ["tickets.items"],
+  PRIORITY_MIX: ["tickets.items"],
+  PROJECT_MIX: ["tickets.items"],
+  UPCOMING_MILESTONES: ["tickets.items"],
+  MY_QUEUE: ["tickets.my_work"],
+  HOURS_LOGGED: ["timesheets.log", "timesheets.approvals", "reports.timesheets"],
+  BUDGET_BURN: ["planning.portfolio"],
+  RISK_BANDS: ["planning.portfolio"],
+  WORKLOAD_SUMMARY: ["planning.workload"]
+};
+
 export async function resolveWidget(params: {
-  type: WidgetType;
+  type: WorkWidgetType;
   config: WidgetConfig;
   projectIds: string[];
   viewerId: string;
+  /** What the viewer's role has lost ("Roles & access"). */
+  deniedModules?: readonly string[];
 }): Promise<WidgetResult> {
   const { type, config, projectIds, viewerId } = params;
   const scoped = config.projectId ? projectIds.filter((id) => id === config.projectId) : projectIds;
   const shape = WIDGET_CATALOGUE.find((w) => w.type === type)?.shape ?? "STAT";
 
+  if (!WIDGET_MODULES[type].some((key) => hasModule(params, key))) return { type, shape, unavailable: "Switched off for your role" };
   if (scoped.length === 0) {
     return { type, shape, unavailable: "No projects in scope" };
   }
@@ -217,7 +254,7 @@ export async function resolveWidget(params: {
         shape,
         value: only.burnPct,
         unit: "%",
-        hint: `${money(only.burn, only.currency)} of ${money(only.budget, only.currency)} across ${only.budgetedProjects} budgeted project${only.budgetedProjects === 1 ? "" : "s"}${elsewhereNote}`
+        hint: `${money(only.burn + only.expenses, only.currency)} of ${money(only.budget, only.currency)} across ${only.budgetedProjects} budgeted project${only.budgetedProjects === 1 ? "" : "s"}${elsewhereNote}`
       };
     }
 
@@ -406,20 +443,27 @@ export async function resolveDashboard(params: {
   widgets: Array<{ id: string; type: WidgetType; title?: string; config?: WidgetConfig }>;
   projectIds: string[];
   viewerId: string;
+  deniedModules?: readonly string[];
+  /** Who looks at the HR tiles. null: the dashboard goes out by mail, where they hold no figures. */
+  hrViewer: InsightViewer | null;
 }): Promise<Array<WidgetResult & { id: string; title: string }>> {
+  const hrTile = hrTileResolver(params.hrViewer);
   return Promise.all(
     params.widgets.map(async (widget) => {
       const title = widget.title || WIDGET_CATALOGUE.find((w) => w.type === widget.type)?.label || widget.type;
       try {
+        if (isHrWidget(widget.type)) return { type: widget.type, shape: "REPORT" as const, ...(await hrTile(widget.type)), id: widget.id, title };
         const result = await resolveWidget({
           type: widget.type,
           config: widget.config ?? {},
           projectIds: params.projectIds,
-          viewerId: params.viewerId
+          viewerId: params.viewerId,
+          deniedModules: params.deniedModules
         });
         return { ...result, id: widget.id, title };
       } catch (error) {
-        console.error(`[dashboard] widget ${widget.type} failed:`, (error as Error).message);
+        // An HR query's own error text can hold values of its rows.
+        console.error(`[dashboard] widget ${widget.type} failed:`, isHrWidget(widget.type) ? errorCodeOf(error) : (error as Error).message);
         return {
           id: widget.id,
           title,

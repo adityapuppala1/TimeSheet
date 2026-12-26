@@ -16,6 +16,9 @@
  * `OrgDatabase` in the control-plane schema actually provisions, and the control plane holds the
  * registry — organisations, their connection, SSO, plan limits — and no application tables at all.
  *
+ * THE REAL NUMBER IS IN THE DOM FROM THE FIRST RENDER (an sr-only span); the counting digits are
+ * aria-hidden decoration on top. A screen reader or a test never sees an intermediate value.
+ *
  * REDUCED MOTION: the final values render immediately and nothing counts. A number that animates is
  * a flourish on a fact; the fact is the part that matters.
  */
@@ -27,7 +30,9 @@ interface Stat {
   suffix?: string;
   label: string;
   /** The sentence that makes the number checkable rather than decorative. */
-  hint: string;
+  hint?: string;
+  /** Rendered before the number, e.g. a currency symbol. */
+  prefix?: string;
 }
 
 /**
@@ -48,6 +53,9 @@ function useCountUp(value: number, enabled: boolean) {
     const node = ref.current;
     if (!node) return;
 
+    // The visible digits start at zero only once we know they will count (the real number is already in
+    // the DOM, in the sr-only span below, so nothing reads this zero).
+    setShown(0);
     let frame = 0;
     let started = false;
     const observer = new IntersectionObserver(
@@ -87,13 +95,33 @@ function StatValue({ stat, animate }: { stat: Stat; animate: boolean }) {
   // number came out the same flat blue. Sized to the digits, the sweep is actually visible.
   return (
     <span ref={ref} className="inline-block bg-linear-to-r from-primary to-info bg-clip-text tabular-nums text-transparent">
-      {shown}
-      {stat.suffix}
+      {animate ? (
+        <>
+          {/* While counting, the FINAL value stays in the DOM for screen readers and tests; the moving
+              digits are decoration (aria-hidden). */}
+          <span className="sr-only">
+            {stat.prefix}
+            {stat.value}
+            {stat.suffix}
+          </span>
+          <span aria-hidden>
+            {stat.prefix}
+            {shown}
+            {stat.suffix}
+          </span>
+        </>
+      ) : (
+        <>
+          {stat.prefix}
+          {stat.value}
+          {stat.suffix}
+        </>
+      )}
     </span>
   );
 }
 
-export function StatBand({ stats }: { stats: Stat[] }) {
+export function StatBand({ stats, className }: { stats: Stat[]; className?: string }) {
   const [animate, setAnimate] = useState(false);
 
   // Read once on mount rather than at module scope: this is a client-only capability, and reading
@@ -104,7 +132,7 @@ export function StatBand({ stats }: { stats: Stat[] }) {
   }, []);
 
   return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-4">
+    <dl className={className ?? "grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-4"}>
       {stats.map((stat) => (
         <div
           key={stat.label}
@@ -114,7 +142,7 @@ export function StatBand({ stats }: { stats: Stat[] }) {
             <StatValue stat={stat} animate={animate} />
           </dd>
           <dt className="mt-1.5 text-sm font-semibold">{stat.label}</dt>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{stat.hint}</p>
+          {stat.hint && <p className="mt-1 text-xs leading-5 text-muted-foreground">{stat.hint}</p>}
         </div>
       ))}
     </dl>

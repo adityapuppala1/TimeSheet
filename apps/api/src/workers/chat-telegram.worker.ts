@@ -10,6 +10,7 @@ import cron from "node-cron";
 import { prisma } from "../config/prisma.js";
 import { getGlobalAISettings } from "../services/ai.service.js";
 import { processInboundChatMessage, type ParsedInboundChatMessage } from "../services/chat-intake.service.js";
+import { isSubModuleAllowed } from "../services/module-access.service.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
@@ -70,6 +71,10 @@ async function pollOnce() {
     });
     return;
   }
+
+  // Read before anything is taken from Telegram: when the plan can't be read, this throws and the messages wait there for the
+  // next minute. A plan without tickets drops them below, like a chat that is switched off.
+  await isSubModuleAllowed("tickets.items");
 
   const offset = integration.telegramUpdateOffset ?? undefined;
   let updates: TelegramUpdate[] = [];

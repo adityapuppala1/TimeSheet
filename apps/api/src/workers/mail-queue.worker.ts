@@ -26,6 +26,7 @@ import cron from "node-cron";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { attemptEmailDelivery } from "../services/mail.service.js";
+import { isPrivateMail } from "../services/private-mail.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
 
@@ -48,6 +49,7 @@ const BATCH_SIZE = 50;
  */
 const ORPHAN_AFTER_MS = 5 * 60_000;
 
+/** Tries the mails that are due. The counts are for the log, so they leave out the private notices (`private-mail.ts`). */
 export async function drainMailQueue(): Promise<{ attempted: number; sent: number; deferred: number; failed: number }> {
   const now = new Date();
   const due = await prisma.emailLog.findMany({
@@ -64,9 +66,10 @@ export async function drainMailQueue(): Promise<{ attempted: number; sent: numbe
     // load, and these are notifications whose value decays with age.
     orderBy: { createdAt: "asc" },
     take: BATCH_SIZE,
-    select: { id: true, to: true, subject: true, attempts: true, metadata: true, payload: true }
+    select: { id: true, to: true, subject: true, template: true, attempts: true, metadata: true, payload: true }
   });
 
+  let attempted = 0;
   let sent = 0;
   let deferred = 0;
   let failed = 0;
@@ -83,17 +86,21 @@ export async function drainMailQueue(): Promise<{ attempted: number; sent: numbe
         where: { id: row.id },
         data: { status: "FAILED", nextAttemptAt: null, errorMessage: "Queued with no renderable body — cannot be retried." }
       });
+      if (isPrivateMail(row.template)) continue;
+      attempted++;
       failed++;
       continue;
     }
 
     const result = await attemptEmailDelivery(row);
+    if (isPrivateMail(row.template)) continue;
+    attempted++;
     if (result.status === "SENT") sent++;
     else if (result.status === "QUEUED") deferred++;
     else failed++;
   }
 
-  return { attempted: due.length, sent, deferred, failed };
+  return { attempted, sent, deferred, failed };
 }
 
 export function startMailQueueWorker(): void {

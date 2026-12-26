@@ -6,6 +6,7 @@
  * so a new column on an HR model fails here until someone decides its erase action and its export, and neither the
  * anonymiser (Task 5) nor the export (Task 6) can silently miss it.
  */
+import { readFileSync } from "node:fs";
 import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import {
@@ -47,7 +48,20 @@ describe("HR_SUBJECT_INVENTORY", () => {
     for (const model of HR_INVENTORY_NON_SUBJECT_MODELS) expect(HR_MODELS).toContain(model);
     expect([...HR_INVENTORY_NON_SUBJECT_MODELS].sort()).toEqual(
       // Gap fix D1 (Lane D): the storage meter's lock row and the in-flight reservations. Gap fix A3 (Lane A): the rate-limit counters.
-      ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrDocumentType", "HrmsSettings", "HrStorageMeter", "HrStorageReservation", "HrRateLimitCounter"].sort()
+      // Programme phase 1: the organisation, number series and approval chains (settings; they name staff by id only).
+      // Phase 2: planned headcount per department and the POS/REQ counters.
+      // Phase 6: the settings, the cycle itself, and which reminder went out on which day (ids only).
+      ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrCompanyPolicy", "HrCompanyPolicyVersion", "HrDocumentType", "HrmsSettings", "HrStorageMeter", "HrStorageReservation", "HrRateLimitCounter", "HrDepartment", "HrDesignation", "HrGrade", "HrOrgText", "HrNumberSeries", "HrApprovalChain", "HrHeadcountPlan", "HrCodeCounter", "HrHiringSettings", "HrCandidateNotice", "HrPerfSettings", "HrPerfCycle", "HrPerfReminder", "HrInterviewOfferSettings",
+        // Phase 7: settings, policy texts, batches, last openings; and the private reports, which keep their own clock and are in no export.
+        "HrHelpdeskSettings", "HrCaseSeen", "HrExpenseSettings", "HrExpenseBatch", "HrExpenseBatchClaim", "HrPolicySection", "HrPolicyText", "HrPrivateSettings", "HrCommitteeMember", "HrCommitteeChange", "HrPrivateCase", "HrPrivateCaseEvent", "HrPrivateCaseReader", "HrPrivateCaseFile", "HrPrivateCaseAccess",
+        // Phase 5: settings, whether a model reads images, and equipment. Who had it is in HrAssetIssue and HrAssetEvent.
+        "HrJoiningSettings", "HrImageModelCheck", "HrAssetSettings", "HrAssetType", "HrAsset",
+        // Phase 8: settings, and a pay review itself (its lines are in the inventory). Phase 9: which reminder went out on which day.
+        "HrExitSettings", "HrPaySettings", "HrPayRound", "HrInsightReminder",
+        // Announcements, surveys and training: settings, what HR wrote, and the rules. An anonymous answer is about nobody: no column says whose it is.
+        "HrModuleSettings", "HrAnnouncement", "HrSurvey", "HrSurveyAnswer", "HrTrainingCourse", "HrTrainingSession", "HrTrainingRule",
+        // Outside services: the keys of a connected one, and the calls still to make.
+        "HrServiceConnection", "HrServiceTask"].sort()
     );
     // One entry per column.
     const keys = HR_SUBJECT_INVENTORY.map((c) => `${c.model}.${c.column}`);
@@ -60,7 +74,10 @@ describe("HR_SUBJECT_INVENTORY", () => {
     expect(cipher.map((c) => `${c.model}.${c.column}`)).toEqual(
       expect.arrayContaining(["EmployeeProfile.panEnc", "EmployeeProfile.bankAccountIdx", "HrChangeRequest.payloadEnc", "HrDocument.dataKeyEnc", "HrExit.reasonEnc", "HrExit.interviewEnc"])
     );
-    for (const c of cipher) expect(["crypto_shred", "null", "delete_row"], `${c.model}.${c.column}`).toContain(c.erase);
+    // The budget of a requisition is about an opening, not about anybody (phase 4 D16): it goes with no person.
+    const ABOUT_NOBODY = "HrRequisition.budgetEnc";
+    // "candidate_rule": erased with the candidate (hr-hiring/candidates.service.ts), not with a member of staff.
+    for (const c of cipher.filter((x) => `${x.model}.${x.column}` !== ABOUT_NOBODY)) expect(["crypto_shred", "null", "delete_row", "candidate_rule"], `${c.model}.${c.column}`).toContain(c.erase);
     // Ciphertext is never exported: the views mask from the *Last4 copies (D12).
     for (const c of cipher) expect([c.exportSelf, c.exportHr], `${c.model}.${c.column}`).toEqual([false, false]);
   });
@@ -90,6 +107,14 @@ describe("HR_SUBJECT_INVENTORY", () => {
     expect(entry("HrExit", "reasonEnc")).toMatchObject({ erase: "null" });
     // Everything the self edition carries, the HR edition carries too.
     for (const c of HR_SUBJECT_INVENTORY.filter((x) => x.exportSelf)) expect(c.exportHr, `${c.model}.${c.column}`).toBe(true);
+  });
+
+  it("what belongs to a candidate is never exported with a member of staff, and erasing the candidate clears all of it", () => {
+    const own = HR_SUBJECT_INVENTORY.filter((c) => c.erase === "candidate_rule");
+    for (const c of own) expect([c.exportSelf, c.exportHr], `${c.model}.${c.column}`).toEqual([false, false]);
+    const service = readFileSync(new URL("../../src/services/hr-hiring/candidates.service.ts", import.meta.url), "utf8");
+    const erased = service.split("const ERASED_APPLICATION = {")[1].split("}")[0];
+    for (const c of own.filter((x) => x.model === "HrApplication")) expect(erased, c.column).toContain(`${c.column}: `);
   });
 
   it("the erase actions are D11's", () => {

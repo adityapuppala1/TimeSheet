@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   inApp: [] as Array<Record<string, any>>,
@@ -90,6 +90,8 @@ vi.mock("../../src/workers/run-for-every-org.js", () => ({
   })
 }));
 const sweep = vi.hoisted(() => ({ byOrg: {} as Record<string, Array<Record<string, any>>>, failOn: null as string | null, failAfterBatch: null as string | null }));
+// Programme phase 7: its own sweeps, and the modules they load, are tested with it.
+vi.mock("../../src/services/hr-support/ticks.js", () => ({ runHrSupportDaily: async () => undefined }));
 vi.mock("../../src/services/hr-change/hr-change.service.js", async () => {
   const { requireTenantContext } = await import("../../src/config/tenant-context.js");
   const notices = await import("../../src/services/hr-change/notices.js");
@@ -397,6 +399,11 @@ describe("templates", () => {
 });
 
 describe("the daily expiry worker", () => {
+  // The worker pulls in most of the services: loaded here, so a busy machine does not use up the first test's time.
+  beforeAll(async () => {
+    await import("../../src/workers/hr-change-expiry.worker.js");
+  }, 60_000);
+
   it("expires due rows in each org once per day, tells each maker, and a failing org does not stop the rest", async () => {
     orgRun.orgs = ["acme", "bad", "zeta"];
     sweep.failOn = "bad";

@@ -13,6 +13,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../../components/ui/dialog";
+import { FileDropzone } from "../../components/ui/file-dropzone";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { toast } from "../../components/ui/toaster";
@@ -107,7 +108,6 @@ export function PolicyAiDraftDialog({ trigger }: Readonly<{ trigger: ReactNode }
   const [content, setContent] = useState("");
   const [result, setResult] = useState<TransferResult | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const prevStage = useRef<Stage>("upload");
 
@@ -202,7 +202,6 @@ export function PolicyAiDraftDialog({ trigger }: Readonly<{ trigger: ReactNode }
     if (f.size > DRAFT_MAX_BYTES) {
       setError("That file is larger than 15 MB. Use a smaller document.");
       setFile(null);
-      if (fileRef.current) fileRef.current.value = "";
       return;
     }
     setFile(f);
@@ -253,7 +252,6 @@ export function PolicyAiDraftDialog({ trigger }: Readonly<{ trigger: ReactNode }
             onMode={setMode}
             error={error}
             pending={drafting.isPending}
-            fileRef={fileRef}
             onChoose={choose}
             onDraft={() => { setError(""); drafting.mutate(); }}
           />
@@ -367,17 +365,16 @@ interface UploadStageProps {
   onMode: (m: Mode) => void;
   error: string;
   pending: boolean;
-  fileRef: React.RefObject<HTMLInputElement | null>;
   onChoose: (f: File | undefined) => void;
   onDraft: () => void;
 }
 
-function UploadStage({ file, mode, onMode, error, pending, fileRef, onChoose, onDraft }: Readonly<UploadStageProps>) {
+function UploadStage({ file, mode, onMode, error, pending, onChoose, onDraft }: Readonly<UploadStageProps>) {
   return (
     <div className="grid gap-4">
       <div className="grid gap-1.5 sm:max-w-sm">
-        <Label htmlFor="ai-draft-file" className={WRAP}>Policy document (PDF, DOCX, TXT or MD, up to 15 MB)</Label>
-        <Input ref={fileRef} id="ai-draft-file" type="file" accept={DRAFT_ACCEPT} disabled={pending} className="h-[44px] sm:h-9" onChange={(e) => onChoose(e.target.files?.[0])} />
+        <Label htmlFor="ai-draft-file" className={WRAP}>Policy document</Label>
+        <FileDropzone id="ai-draft-file" files={file ? [file] : []} onChange={([next]) => onChoose(next)} maxFiles={1} pickerAccept={DRAFT_ACCEPT} disabled={pending} hint="PDF, DOCX, TXT or MD, up to 15 MB" />
       </div>
       <fieldset className="grid gap-2" disabled={pending}>
         <legend className="mb-1 text-sm font-medium">How do you want to review it?</legend>

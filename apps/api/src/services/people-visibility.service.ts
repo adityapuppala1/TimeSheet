@@ -40,7 +40,9 @@
  * ticket assigned to somebody who has left still appears on the board and still counts in every
  * total, because somebody has to notice it and reassign it.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { AppError } from "../middleware/error.js";
 
 /**
  * The predicate, as a Prisma fragment, for spreading into a larger `where`.
@@ -51,16 +53,62 @@ import { prisma } from "../config/prisma.js";
 export const NOT_DEACTIVATED = { status: { not: "INACTIVE" }, deletedAt: null } as const;
 
 /**
- * NOT_DEACTIVATED, and a person: not an AI agent identity.
+ * WHO IS AN EMPLOYEE: the one answer for attendance, leave, work from home, comp-off, roster, payroll, HR and every per-person report.
  *
- * An AI teammate is an ACTIVE user row (agent-identity.ts), so every per-person breakdown that
- * asked only "not deactivated" listed it as a colleague — on the leaderboard, in the workload
- * heatmap, as an idle 0% row in utilisation, on the org chart. What an agent did is reported as its
- * own series (workload.service.ts#loadAgentWorkload), never as a person. Use this for anything that
- * COUNTS or RANKS people; NOT_DEACTIVATED alone stays right for a filter that must still be able to
- * pick an agent (the Tickets page's "Raised by").
+ * `User.accountType` says who an account belongs to. EMPLOYEE is the default; EXTERNAL is an auditor, a client or a test account;
+ * SYSTEM is a service account (Chat Intake, GitHub Integration) or an AI identity. Only EMPLOYEE counts. `isAgent` is asked as well,
+ * so an AI identity made by an older version (which knows no tag) is still left out.
+ *
+ * NOT for authentication, seats, ticket reporters and assignees, or for who holds a role (approvers, payers, committee members, digest
+ * recipients): an external accountant may hold the payroll role. Those ask ACTIVE_PERSON_WHERE.
+ * tests/unit/employee-where-guard.test.ts fails when an HR, attendance, leave or payroll file filters on `isAgent` or "@system.local"
+ * by itself again.
  */
-export const COUNTED_PEOPLE = { ...NOT_DEACTIVATED, isAgent: false } as const;
+export const EMPLOYEE_WHERE = { accountType: "EMPLOYEE", isAgent: false } as const;
+
+/** The same rule for raw SQL, over the alias `u` of the User table. */
+export const EMPLOYEE_SQL = Prisma.sql`u.accountType = 'EMPLOYEE' AND u.isAgent = 0`;
+
+/** An employee who works here now: active, not awaiting verification, not deleted. */
+export const ACTIVE_EMPLOYEE_WHERE = { status: "ACTIVE", deletedAt: null, ...EMPLOYEE_WHERE } as const;
+
+/** A human's account, employee or external, for looking somebody up by name. Never an AI identity or an account the app uses. */
+export const PERSON_WHERE = { isAgent: false, accountType: { not: "SYSTEM" } } as const;
+
+/** Somebody who can hold a role and act on it, employee or external. Never an AI identity. */
+export const ACTIVE_PERSON_WHERE = { status: "ACTIVE", deletedAt: null, isAgent: false } as const;
+
+/**
+ * NOT_DEACTIVATED, and an employee (EMPLOYEE_WHERE).
+ *
+ * An AI teammate and an intake account are ACTIVE user rows, so every per-person breakdown that asked only "not deactivated" listed
+ * them as colleagues: on the leaderboard, as an idle 0% row in utilisation, on the org chart, in the payroll export. What an agent did
+ * is reported as its own series (workload.service.ts#loadAgentWorkload), never as a person. Use this for anything that COUNTS or
+ * RANKS people; NOT_DEACTIVATED alone stays right for a filter that must still be able to pick an agent (the Tickets page's
+ * "Raised by").
+ */
+export const COUNTED_PEOPLE = { ...NOT_DEACTIVATED, ...EMPLOYEE_WHERE } as const;
+
+/** Somebody tagged External who still has access: named in no per-person report, and each such report says that they are left out. */
+export const EXTERNAL_PEOPLE = { ...NOT_DEACTIVATED, accountType: "EXTERNAL", isAgent: false } as const;
+
+export const notAnEmployee = () =>
+  new AppError(409, "This account is not tagged as an employee, so attendance, leave, payroll and HR records do not apply to it. A super admin can change the account type in Users.", {
+    code: "NOT_AN_EMPLOYEE"
+  });
+
+/** Over a row that selected `accountType`. A row without it (an older caller) counts as an employee, the column's default. */
+export const isEmployee = (person: { accountType?: string | null }): boolean => !person.accountType || person.accountType === EMPLOYEE_WHERE.accountType;
+
+/** For a write about one person, over the row the caller has read (select `accountType`). What exists already is never touched. */
+export function assertEmployee(person: { accountType?: string | null }): void {
+  if (!isEmployee(person)) throw notAnEmployee();
+}
+
+/** The same by id, for a caller that has not read the person. An unknown id is the caller's to answer. */
+export async function assertEmployeeById(userId: string, db: Pick<Prisma.TransactionClient, "user"> = prisma): Promise<void> {
+  assertEmployee((await db.user.findUnique({ where: { id: userId }, select: { accountType: true } })) ?? {});
+}
 
 /**
  * Resolve display names for a set of people, keeping only those who are still shown.

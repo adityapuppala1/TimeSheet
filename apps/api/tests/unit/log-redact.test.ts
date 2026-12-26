@@ -6,8 +6,9 @@
 import express from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { errorHandler } from "../../src/middleware/error.js";
-import { redactUrlForLog } from "../../src/utils/log-redact.js";
+import { AppError, errorHandler } from "../../src/middleware/error.js";
+import { hrRouteErrors } from "../../src/middleware/hr-route-errors.js";
+import { leftOutOfAccessLog, redactUrlForLog } from "../../src/utils/log-redact.js";
 
 const TOKEN = "a".repeat(64);
 
@@ -37,6 +38,40 @@ describe("redactUrlForLog", () => {
     expect(redactUrlForLog(`/api/calendar/feed/${TOKEN}-team.ics`)).toBe("/api/calendar/feed/[redacted]-team.ics");
     expect(redactUrlForLog("/api/auth/sso/callback?code=abc&state=xyz")).toBe("/api/auth/sso/callback?code=[redacted]&state=[redacted]");
     expect(redactUrlForLog("/api/projects")).toBe("/api/projects");
+  });
+});
+
+describe("requests without an access log line", () => {
+  it("leaves out private reports and feedback requests, and nothing else", () => {
+    for (const path of ["/api/hr/performance/peer-requests/r-1/submit", "/api/hr/performance/peer-requests", "/API/HR/Private-Cases?x=1", "/api/hr//private-cases", "/api/hr/private-cases/r-1/files"]) expect(leftOutOfAccessLog(path), path).toBe(true);
+    for (const path of ["/api/hr/performance/entries/e-1", "/api/hr/cases/c-1", "/api/projects?next=1", "/api/hr/private-cases-help"]) expect(leftOutOfAccessLog(path), path).toBe(false);
+  });
+});
+
+describe("a failure on a route without an access log line", () => {
+  it("is logged by its code: not the route, the method, the message or the stack", async () => {
+    const logged: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args.map((a) => (a instanceof Error ? a.stack : String(a))).join(" ")));
+    const app = express();
+    app.post("/api/hr/private-cases", () => {
+      throw new Error("raisePrivateReport failed");
+    });
+    app.get("/api/hr/private-cases/:id", () => {
+      throw new AppError(503, "This cannot be opened right now.", { code: "HR_PRIVATE_BUSY" });
+    });
+    app.use(hrRouteErrors("hr-help"), errorHandler);
+    await request(app).post("/api/hr/private-cases").expect(500);
+    await request(app).get("/api/hr/private-cases/r-1").expect(503);
+    expect(logged).toEqual(["[hr-help] a request failed: Error", "[error] a request failed: HR_INTERNAL", "[error] a request failed: HR_PRIVATE_BUSY"]);
+  });
+});
+
+describe("anonymous feedback requests (programme phase 6 D13)", () => {
+  it("the log does not say which request was opened, answered or declined", () => {
+    for (const path of ["/api/hr/performance/peer-requests/r-1", "/api/hr/performance/peer-requests/r-1/submit", "/API/HR/Performance/Peer-Requests/r-1/decline"]) {
+      expect(redactUrlForLog(path)).toMatch(/peer-requests\/\[redacted\]$/i);
+    }
+    expect(redactUrlForLog("/api/hr/performance/entries/e-1")).toBe("/api/hr/performance/entries/e-1");
   });
 });
 

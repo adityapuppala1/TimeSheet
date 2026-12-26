@@ -141,6 +141,12 @@ describe("request and decide", () => {
     expect(notifications).toEqual([expect.objectContaining({ userId: "mgr", category: "leave.requested" })]);
   });
 
+  it("a super admin does not approve their own work day off while another super admin is there", async () => {
+    addUser(world, { id: "super2", role: "SUPER_ADMIN" });
+    world.compOffRequest.push({ id: "own", userId: "super", approverId: null, status: "PENDING", workDate: new Date(`${SAT}T00:00:00Z`), days: 1 });
+    await expect(svc.decideCompOff({ actor: actor("super"), requestId: "own", decision: "APPROVE", now: NOW })).rejects.toMatchObject({ statusCode: 403 });
+  });
+
   it("the manager approves: the CO type is credited once, keyed, in the approval date's leave year", async () => {
     const r = await svc.requestCompOff({ userId: "emp", workDate: SAT, now: NOW });
     const done = await svc.decideCompOff({ actor: actor("mgr"), requestId: r.id, decision: "APPROVE", now: NOW });

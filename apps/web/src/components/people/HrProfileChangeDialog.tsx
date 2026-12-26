@@ -169,7 +169,7 @@ export function HrProfileChangeDialog({ userId, field, onClose, onCloseFocus }: 
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending}>
               {sending ? "Sending..." : "Send for approval"}

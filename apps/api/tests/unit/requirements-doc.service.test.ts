@@ -19,6 +19,8 @@ vi.mock("../../src/services/ai.service.js", async (importOriginal) => {
   };
 });
 
+const scanUpload = vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ scanned: false, clean: true }));
+vi.mock("../../src/services/virus-scan.service.js", () => ({ assertUploadIsClean: (...a: unknown[]) => scanUpload(...a) }));
 vi.mock("../../src/services/requirements-doc-import.service.js", () => ({
   extractRequirementsImportText: vi.fn()
 }));
@@ -136,6 +138,16 @@ describe("analyzeImportedDocument", () => {
     vi.mocked(client.requirementsDocument.findUnique).mockResolvedValue({ ...BASE_DOC, status: "ARCHIVED", interviewTranscript: [] } as never);
 
     await expect(runInTenant(client, () => analyzeImportedDocument("doc-1", FAKE_FILE, "user-1"))).rejects.toMatchObject({ statusCode: 422 });
+    expect(extractRequirementsImportText).not.toHaveBeenCalled();
+  });
+
+  it("has the file scanned before anything reads it", async () => {
+    const client = createFakeTenantClient();
+    vi.mocked(client.requirementsDocument.findUnique).mockResolvedValue({ ...BASE_DOC, interviewTranscript: [] } as never);
+    vi.mocked(extractRequirementsImportText).mockClear();
+    scanUpload.mockRejectedValueOnce(new Error("refused by the scanner"));
+
+    await expect(runInTenant(client, () => analyzeImportedDocument("doc-1", FAKE_FILE, "user-1"))).rejects.toThrow("refused by the scanner");
     expect(extractRequirementsImportText).not.toHaveBeenCalled();
   });
 

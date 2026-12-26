@@ -30,6 +30,9 @@
  *     approval shredding the row (dataKeyEnc and sha256 NULL), the sweep unlinking the file, and the
  *     audit clause that hides the engine's purge-request rows (a JSON path on metadata.kind) running as
  *     real SQL: it drops exactly those rows and keeps every other one.
+ *   - HR document changes (docs/superpowers/plans/2026-12-26-hr-document-changes.md): R1's one live document per person and type under
+ *     concurrency (staged as D14's is), and the DOCUMENT_CHANGE request end to end: its approval, its three other closes, a stale
+ *     one, who may see it, and the audit clause that hides its rows.
  *   - 3b D9 (Task 3): the expiry sweep claims a reminder stage with a conditional UPDATE on
  *     expiryRemindedDays, so two sweeps started at once (two replicas) remind a document once.
  *
@@ -45,7 +48,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mysqlAdapter } from "../../src/utils/prisma-adapter.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
@@ -128,6 +131,8 @@ const { setHrDocumentsDirForTests } = await import("../../src/services/hr-docume
 const { HR_FILE_MAGIC } = await import("../../src/utils/hr-crypto.js");
 // Registers DOCUMENT_PURGE at load, as handlers/index.ts does in the app.
 const purge = await import("../../src/services/hr-documents/document-purge.handler.js");
+// Registers DOCUMENT_CHANGE the same way.
+const change = await import("../../src/services/hr-documents/document-change.handler.js");
 const engine = await import("../../src/services/hr-change/hr-change.service.js");
 const { askAiAuditExclusion, hrAuditWhere } = await import("../../src/utils/hr-audit-visibility.js");
 const expiry = await import("../../src/services/hr-documents/document-expiry.js");
@@ -143,8 +148,8 @@ let tenant: PrismaClient;
 let storeDir: string;
 /** entityIds of the audit rows the purge test writes itself (the "other rows" the purge clause must keep). */
 const syntheticAuditIds: string[] = [];
-const ids = { owner: "", hr: "", hrNoSens: "", admin: "" };
-const typeIds = { pan: "", lowerRace: "", raiseRace: "", dupRace: "", decideRace: "", expiry: "", quotaEdge: "" };
+const ids = { owner: "", hr: "", hrNoSens: "", admin: "", other: "", manager: "" };
+const typeIds = { pan: "", lowerRace: "", raiseRace: "", dupRace: "", decideRace: "", expiry: "", quotaEdge: "", single: "", several: "", medical: "" };
 const run = <T>(fn: () => Promise<T>) => runInTenant(tenant, fn, ORG, "hr-documents-integration");
 const employee = (id: string) => ({ id, role: "EMPLOYEE", permissions: [] as string[], ip: "127.0.0.1" });
 const hrNoSens = (id: string) => ({ id, role: "HR", permissions: ["hr:view", "hr:manage"], ip: "127.0.0.1" });
@@ -203,13 +208,17 @@ async function addUser(key: keyof typeof ids, roleName: string) {
   ids[key] = user.id;
 }
 
-async function addType(key: keyof typeof typeIds, over: { sensitive: boolean; category: "IDENTITY" | "OTHER" }) {
+async function addType(key: keyof typeof typeIds, over: { sensitive: boolean; category: "IDENTITY" | "OTHER" | "MEDICAL"; several?: boolean }) {
   const row = await tenant.hrDocumentType.create({
-    data: { name: `Test ${key} type ${RUN}`, category: over.category, sensitive: over.sensitive, employeeCanUpload: true, sortOrder: 900 },
+    data: { name: `Test ${key} type ${RUN}`, category: over.category, sensitive: over.sensitive, employeeCanUpload: true, allowSeveral: over.several ?? false, sortOrder: 900 },
     select: { id: true }
   });
   typeIds[key] = row.id;
 }
+
+let labels = 0;
+/** One more document of a type that allows several needs a label of its own (R2). */
+const freshLabel = () => `Test copy ${++labels}`;
 
 const typeInput = (key: keyof typeof typeIds, sensitive: boolean) => ({
   name: `Test ${key} type ${RUN}`,
@@ -220,6 +229,7 @@ const typeInput = (key: keyof typeof typeIds, sensitive: boolean) => ({
   requiresVerification: true,
   hasExpiry: false,
   maskedCopyOnly: false,
+  allowSeveral: false,
   sensitive,
   retentionYearsAfterExit: 8
 });
@@ -234,13 +244,19 @@ beforeAll(async () => {
   await addUser("hr", "HR");
   await addUser("hrNoSens", "HR");
   await addUser("admin", "HR_ADMIN");
-  await addType("pan", { sensitive: true, category: "IDENTITY" });
+  await addUser("other", "EMPLOYEE");
+  await addUser("manager", "MANAGER");
+  await tenant.user.update({ where: { id: ids.owner }, data: { managerId: ids.manager } });
+  await addType("single", { sensitive: false, category: "OTHER" });
+  await addType("several", { sensitive: false, category: "OTHER", several: true });
+  await addType("medical", { sensitive: true, category: "MEDICAL", several: true });
+  await addType("pan", { sensitive: true, category: "IDENTITY", several: true });
   await addType("lowerRace", { sensitive: true, category: "IDENTITY" });
   await addType("raiseRace", { sensitive: false, category: "OTHER" });
-  await addType("dupRace", { sensitive: false, category: "OTHER" });
-  await addType("decideRace", { sensitive: false, category: "OTHER" });
+  await addType("dupRace", { sensitive: false, category: "OTHER", several: true });
+  await addType("decideRace", { sensitive: false, category: "OTHER", several: true });
   await addType("expiry", { sensitive: false, category: "OTHER" });
-  await addType("quotaEdge", { sensitive: false, category: "OTHER" });
+  await addType("quotaEdge", { sensitive: false, category: "OTHER", several: true });
 });
 
 afterEach(() => {
@@ -262,6 +278,7 @@ afterAll(async () => {
     const created = Object.values(typeIds).filter(Boolean);
     await tenant.auditLog.deleteMany({ where: { entity: "HrDocumentType", entityId: { in: created } } });
     await tenant.hrDocumentType.deleteMany({ where: { id: { in: created } } });
+    await tenant.user.updateMany({ where: { id: { in: people } }, data: { managerId: null } });
     await tenant.user.deleteMany({ where: { id: { in: people } } });
     await tenant.$disconnect();
   }
@@ -271,7 +288,7 @@ describe("HR documents: real database and disk", () => {
   it("an upload at the quota edge on real MySQL is refused with HR_STORAGE_FULL and leaves no file behind", async () => {
     const MB = 1024 * 1024;
     const bytes = pdf("quota-edge");
-    const upload = () => run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "q.pdf", fields: { typeId: typeIds.pan } }));
+    const upload = () => run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "q.pdf", fields: { typeId: typeIds.pan, label: freshLabel() } }));
     // SUM over the real table (other files' rows included), as the engine computes it.
     const used = await quota.hrDocumentUsageBytes(tenant);
     const quotaMb = Math.ceil(used / MB) + 1;
@@ -308,7 +325,7 @@ describe("HR documents: real database and disk", () => {
     const dir = () => path.join(storeDir, ORG);
     const filesNow = async () => (fs.existsSync(dir()) ? (await fsp.readdir(dir())).sort((a, b) => a.localeCompare(b)) : []);
     const selfUpload = (who: string, tag: string) =>
-      run(() => svc.uploadHrDocument(employee(who), who, "self", { buffer: pdf(tag), originalName: `${tag}.pdf`, fields: { typeId: typeIds.quotaEdge } }));
+      run(() => svc.uploadHrDocument(employee(who), who, "self", { buffer: pdf(tag), originalName: `${tag}.pdf`, fields: { typeId: typeIds.quotaEdge, label: freshLabel() } }));
 
     /** An owner-less filler (as a policy file is) leaving `room` bytes under a quota of whole MB; returns its id. */
     async function fillTo(room: number): Promise<string> {
@@ -395,7 +412,7 @@ describe("HR documents: real database and disk", () => {
   });
 
   it("ciphertext at rest: the file on disk starts with HR_FILE_MAGIC and does not contain TS-PLAINTEXT-MARKER; the row holds no plaintext name", async () => {
-    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("at-rest"), originalName: ORIGINAL_NAME, fields: { typeId: typeIds.pan } }));
+    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("at-rest"), originalName: ORIGINAL_NAME, fields: { typeId: typeIds.pan, label: freshLabel() } }));
     const file = await fsp.readFile(path.join(storeDir, ORG, `${view.id}.bin`));
     expect(file.subarray(0, HR_FILE_MAGIC.length).equals(HR_FILE_MAGIC)).toBe(true);
     expect(file.includes(Buffer.from(MARKER, "latin1"))).toBe(false);
@@ -412,7 +429,7 @@ describe("HR documents: real database and disk", () => {
   });
 
   it("the default tenant client never returns dataKeyEnc, sha256 or storageKey", async () => {
-    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("omit"), originalName: "a.pdf", fields: { typeId: typeIds.pan } }));
+    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("omit"), originalName: "a.pdf", fields: { typeId: typeIds.pan, label: freshLabel() } }));
     const row = await tenant.hrDocument.findUniqueOrThrow({ where: { id: view.id } });
     const keys = Object.keys(row);
     expect(keys).toContain("fileName");
@@ -423,7 +440,7 @@ describe("HR documents: real database and disk", () => {
 
   it("download returns the exact uploaded PDF bytes and writes one hr.document_viewed row", async () => {
     const bytes = pdf("download");
-    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "b.pdf", fields: { typeId: typeIds.pan } }));
+    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "b.pdf", fields: { typeId: typeIds.pan, label: freshLabel() } }));
     const file = await run(() => svc.downloadHrDocument(hrAdmin(ids.admin), view.id));
     expect(file.bytes.equals(bytes)).toBe(true);
     expect(file.mime).toBe("application/pdf");
@@ -436,7 +453,7 @@ describe("HR documents: real database and disk", () => {
   });
 
   it("a row copied to another id (same file) fails to decrypt (HR_DECRYPT_FAILED)", async () => {
-    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("copy"), originalName: "c.pdf", fields: { typeId: typeIds.pan } }));
+    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("copy"), originalName: "c.pdf", fields: { typeId: typeIds.pan, label: freshLabel() } }));
     const original = await tenant.hrDocument.findUniqueOrThrow({ where: { id: view.id }, select: { dataKeyEnc: true, sha256: true } });
     const copyId = randomUUID();
     await fsp.copyFile(path.join(storeDir, ORG, `${view.id}.bin`), path.join(storeDir, ORG, `${copyId}.bin`));
@@ -511,10 +528,10 @@ describe("HR documents: real database and disk", () => {
     const bytes = pdf("dup-race");
     const hold = holdAudit("hr.document_uploaded");
     // The first is held INSIDE its transaction: type share-locked, subject X-locked, row inserted, not committed.
-    const first = run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "f.pdf", fields: { typeId: typeIds.dupRace } }));
+    const first = run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "f.pdf", fields: { typeId: typeIds.dupRace, label: freshLabel() } }));
     await hold.reached;
     // The second passes the early check (the first is not committed), writes its file, shares the type lock and must block on the User row.
-    const second = run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "f.pdf", fields: { typeId: typeIds.dupRace } })).then(
+    const second = run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: bytes, originalName: "f.pdf", fields: { typeId: typeIds.dupRace, label: freshLabel() } })).then(
       () => ({ ok: true as const }),
       (error: unknown) => ({ ok: false as const, error })
     );
@@ -545,7 +562,7 @@ describe("HR documents: real database and disk", () => {
     const PAIR_LOCK = "%`User`%IN (%ORDER BY id FOR UPDATE%";
     let n = 0;
     const freshDocument = () =>
-      run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf(`decide-${++n}`), originalName: "g.pdf", fields: { typeId: typeIds.decideRace } }));
+      run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf(`decide-${++n}`), originalName: "g.pdf", fields: { typeId: typeIds.decideRace, label: freshLabel() } }));
     const audits = (id: string) => tenant.auditLog.findMany({ where: { entity: "HrDocument", entityId: id, action: { not: "hr.document_uploaded" } }, select: { action: true, actorId: true, metadata: true } });
 
     it("two HR users verifying the same document at once: exactly one succeeds, the other gets 409 HR_DOCUMENT_DECIDED", async () => {
@@ -611,17 +628,16 @@ describe("HR documents: real database and disk", () => {
       expect(sentNotices).toEqual([]);
     });
 
-    it("a verify holding its locks beats the owner's delete: the delete waits on the subject's row, then sees VERIFIED and is 403", async () => {
+    it("the owner's delete is refused at once, even while a verify holds its locks, and the verify is not disturbed", async () => {
       const doc = await freshDocument();
       sentNotices.length = 0;
       const hold = holdAudit("hr.document_verified");
       const verifying = run(() => svc.verifyHrDocument(hrAdmin(ids.admin), doc.id));
       await hold.reached;
-      const deleting = settle(run(() => svc.deleteHrDocument(employee(ids.owner), doc.id)));
-      await untilLockWait("%`User`%WHERE id = %FOR UPDATE%");
+      // Round 3: the owner never deletes, so the answer needs no lock and comes while the verify still holds its own.
+      const outcome = await settle(run(() => svc.deleteHrDocument(employee(ids.owner), doc.id)));
       hold.release();
       expect((await verifying).status).toBe("VERIFIED");
-      const outcome = await deleting;
       expect(outcome.ok ? null : outcome.error).toMatchObject({ statusCode: 403, code: "HR_DOCUMENT_FORBIDDEN" });
       const row = await tenant.hrDocument.findUniqueOrThrow({ where: { id: doc.id }, select: { status: true, deletedAt: true } });
       expect(row).toEqual({ status: "VERIFIED", deletedAt: null });
@@ -630,8 +646,245 @@ describe("HR documents: real database and disk", () => {
     });
   });
 
+  describe("HR document changes: one per type, labels, and asking HR for a change", () => {
+    const REASON = "The first scan is hard to read";
+    const file = (tag: string, fields: Record<string, unknown> = {}) => ({ buffer: pdf(tag), originalName: ORIGINAL_NAME, fields });
+    const add = (typeId: string, tag: string, label?: string, who = employee(ids.owner), via: "self" | "hr" = "self") =>
+      run(() => svc.uploadHrDocument(who, ids.owner, via, file(tag, { typeId, ...(label === undefined ? {} : { label }) })));
+    const version = (who: ReturnType<typeof hrFull>, documentId: string, tag: string) => run(() => svc.uploadHrDocumentVersion(who, documentId, file(tag)));
+    const askReplace = (documentId: string, tag: string) => run(() => change.requestHrDocumentReplace(employee(ids.owner), documentId, file(tag, { reason: REASON })));
+    const askRemove = (documentId: string) => run(() => change.requestHrDocumentRemoval(employee(ids.owner), documentId, { reason: REASON }));
+    const approve = async (requestId: string, who = hrAdmin(ids.admin)) => {
+      const { payloadHash } = await tenant.hrChangeRequest.findUniqueOrThrow({ where: { id: requestId }, select: { payloadHash: true } });
+      return run(() => engine.approveHrChangeRequest(who, requestId, { payloadHash }));
+    };
+    const proposalOf = (documentId: string) => tenant.hrDocument.findFirstOrThrow({ where: { proposedFor: documentId, purgedAt: null }, select: { id: true } });
+    const rowOf = (id: string) =>
+      tenant.hrDocument.findUniqueOrThrow({
+        where: { id },
+        select: { status: true, isCurrent: true, version: true, versionGroupId: true, label: true, proposedFor: true, decidedById: true, deletedAt: true, purgedAt: true, dataKeyEnc: true, sha256: true }
+      });
+    const mine = async (typeId: string) => (await run(() => svc.listHrDocuments(employee(ids.owner), ids.owner, "self", {}))).filter((d) => d.type.id === typeId);
+    const onDisk = (id: string) => fs.existsSync(path.join(storeDir, ORG, `${id}.bin`));
+    const refusal = (statusCode: number, code: string) => ({ statusCode, code });
+    /** Each test starts with no document of its types. */
+    beforeEach(async () => {
+      const mineHere = { userId: ids.owner, typeId: { in: [typeIds.single, typeIds.several, typeIds.medical] } };
+      const docs = await tenant.hrDocument.findMany({ where: mineHere, select: { id: true } });
+      const requests = await tenant.hrChangeRequest.findMany({ where: { kind: "DOCUMENT_CHANGE" }, select: { id: true } });
+      await tenant.auditLog.deleteMany({ where: { entityId: { in: [...docs, ...requests].map((r) => r.id) } } });
+      await tenant.hrChangeRequest.deleteMany({ where: { kind: "DOCUMENT_CHANGE" } });
+      await tenant.hrDocument.deleteMany({ where: mineHere });
+    });
+
+    it("R1: a second document of a type that allows one is refused, by the owner and by HR; two uploads at once leave one", async () => {
+      const hold = holdAudit("hr.document_uploaded");
+      const first = add(typeIds.single, "single-first");
+      await hold.reached;
+      // It passes the early check (the first is not committed), writes its file and must wait for the owner's User row.
+      const second = add(typeIds.single, "single-second").then(() => null, (e: unknown) => e);
+      await untilLockWait("%`User`%FOR UPDATE%");
+      hold.release();
+      const kept = await first;
+      expect(await second).toMatchObject(refusal(409, "HR_DOCUMENT_TYPE_ON_FILE"));
+      expect((await tenant.hrDocument.findMany({ where: { typeId: typeIds.single }, select: { id: true } })).map((r) => r.id)).toEqual([kept.id]);
+      const files = (await fsp.readdir(path.join(storeDir, ORG))).map((f) => f.slice(0, -4));
+      expect(await tenant.hrDocument.count({ where: { id: { in: files } } })).toBe(files.length);
+
+      await expect(add(typeIds.single, "single-third", undefined, hrFull(ids.hr), "hr")).rejects.toMatchObject(refusal(409, "HR_DOCUMENT_TYPE_ON_FILE"));
+      // A rejected one counts too.
+      await run(() => svc.rejectHrDocument(hrFull(ids.hr), kept.id, { reason: REASON }));
+      await expect(add(typeIds.single, "single-fourth")).rejects.toMatchObject(refusal(409, "HR_DOCUMENT_TYPE_ON_FILE"));
+
+      // Undelete refuses while another is live, and works once it is gone.
+      await run(() => svc.deleteHrDocument(hrFull(ids.hr), kept.id));
+      const next = await add(typeIds.single, "single-next");
+      await expect(run(() => svc.undeleteHrDocument(hrFull(ids.hr), kept.id))).rejects.toMatchObject(refusal(409, "HR_DOCUMENT_TYPE_ON_FILE"));
+      await run(() => svc.deleteHrDocument(hrFull(ids.hr), next.id));
+      expect((await run(() => svc.undeleteHrDocument(hrFull(ids.hr), kept.id))).deleted).toBe(false);
+    });
+
+    it("R1: two documents of one type from before the rule stay readable, and nothing deletes them", async () => {
+      await tenant.hrDocumentType.update({ where: { id: typeIds.single }, data: { allowSeveral: true } });
+      const a = await add(typeIds.single, "old-a", "Old a");
+      const b = await add(typeIds.single, "old-b", "Old b");
+      await tenant.hrDocument.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { label: null } });
+      await tenant.hrDocumentType.update({ where: { id: typeIds.single }, data: { allowSeveral: false } });
+      expect((await mine(typeIds.single)).map((d) => d.id).sort()).toEqual([a.id, b.id].sort());
+      expect((await run(() => svc.downloadHrDocument(employee(ids.owner), a.id))).bytes.equals(pdf("old-a"))).toBe(true);
+      await expect(add(typeIds.single, "old-c")).rejects.toMatchObject(refusal(409, "HR_DOCUMENT_TYPE_ON_FILE"));
+    });
+
+    it("R2: several with labels, a taken one refused whatever its case, and kept by a new version", async () => {
+      await expect(add(typeIds.several, "no-label")).rejects.toMatchObject(refusal(422, "HR_DOCUMENT_LABEL_REQUIRED"));
+      const a = await add(typeIds.several, "several-a", "Test bachelors");
+      await add(typeIds.several, "several-b", "Test masters");
+      await expect(add(typeIds.several, "several-c", "TEST Bachelors")).rejects.toMatchObject(refusal(409, "HR_DOCUMENT_LABEL_TAKEN"));
+      expect(await version(hrFull(ids.hr), a.id, "several-a2")).toMatchObject({ version: 2, label: "Test bachelors" });
+      expect((await mine(typeIds.several)).map((d) => d.label).sort()).toEqual(["Test bachelors", "Test masters"]);
+    });
+
+    it("R4: the owner's own new version is refused on PENDING and VERIFIED, and works on REJECTED", async () => {
+      const doc = await add(typeIds.single, "r4-first");
+      await expect(version(employee(ids.owner), doc.id, "r4-pending")).rejects.toMatchObject(refusal(403, "HR_DOCUMENT_FORBIDDEN"));
+      await run(() => svc.verifyHrDocument(hrFull(ids.hr), doc.id));
+      await expect(version(employee(ids.owner), doc.id, "r4-verified")).rejects.toMatchObject(refusal(403, "HR_DOCUMENT_FORBIDDEN"));
+      await tenant.hrDocument.update({ where: { id: doc.id }, data: { status: "REJECTED" } });
+      await expect(askReplace(doc.id, "r4-ask")).rejects.toMatchObject(refusal(403, "HR_DOCUMENT_FORBIDDEN"));
+      expect(await version(employee(ids.owner), doc.id, "r4-rejected")).toMatchObject({ version: 2, status: "PENDING" });
+    });
+
+    it("R6, R7: the proposal is in no list, queue or history; its approval makes it the next version, checked, with the label", async () => {
+      const doc = await add(typeIds.several, "replace-v1", "Test masters");
+      const request = await askReplace(doc.id, "replace-v2");
+      expect(request).toMatchObject({ kind: "DOCUMENT_CHANGE", status: "PENDING", fieldLabel: "HR document", beforeMasked: "Document on file", afterMasked: "New copy" });
+      const proposed = await proposalOf(doc.id);
+      expect(await rowOf(proposed.id)).toMatchObject({ isCurrent: false, versionGroupId: null, label: null, status: "PENDING" });
+      const lists = JSON.stringify([
+        (await run(() => svc.listHrDocuments(hrFull(ids.hr), ids.owner, "hr", { includeDeleted: "true" }))).map((d) => d.id),
+        (await run(() => svc.listHrDocumentQueue(hrFull(ids.hr), {}))).items.map((d) => d.id),
+        (await run(() => svc.listHrDocumentVersions(hrFull(ids.hr), doc.id))).map((d) => d.id)
+      ]);
+      expect(lists).toContain(doc.id);
+      expect(lists).not.toContain(proposed.id);
+      expect((await mine(typeIds.several))[0]).toMatchObject({ id: doc.id, changeRequest: { id: request.id, action: "REPLACE", proposedDocumentId: proposed.id, canCancel: true } });
+      // A second request, or a new version of the owner's, waits its turn.
+      await expect(askRemove(doc.id)).rejects.toMatchObject(refusal(409, "HR_REQUEST_PENDING"));
+
+      // Who sees it: the owner and HR; another employee and the manager get the 404 of an unknown id.
+      expect((await run(() => change.getHrDocumentChange(hrAdmin(ids.admin), request.id))).proposed?.id).toBe(proposed.id);
+      expect((await run(() => svc.downloadHrDocument(hrAdmin(ids.admin), proposed.id))).bytes.equals(pdf("replace-v2"))).toBe(true);
+      for (const who of [employee(ids.other), { ...employee(ids.manager), role: "MANAGER" }]) {
+        await expect(run(() => svc.downloadHrDocument(who, proposed.id))).rejects.toMatchObject(refusal(404, "HR_DOCUMENT_NOT_FOUND"));
+        await expect(run(() => change.getHrDocumentChange(who, request.id))).rejects.toMatchObject(refusal(404, "HR_REQUEST_NOT_FOUND"));
+      }
+
+      await approve(request.id);
+      expect(await rowOf(proposed.id)).toMatchObject({ isCurrent: true, version: 2, versionGroupId: doc.id, label: "Test masters", status: "VERIFIED", proposedFor: null, decidedById: ids.admin });
+      expect(await rowOf(doc.id)).toMatchObject({ isCurrent: false, deletedAt: null });
+      expect((await mine(typeIds.several)).map((d) => d.id)).toEqual([proposed.id]);
+
+      // The audit clause as real SQL: the request's rows need the documents key.
+      const seen = (perms: string[]) => tenant.auditLog.count({ where: { AND: [{ entityId: request.id }, hrAuditWhere(perms)] } });
+      expect(await seen(["hr:view", "hr:approve", "hr:documents:sensitive"])).toBeGreaterThan(0);
+      expect(await seen(["hr:view", "hr:approve"])).toBe(0);
+      const audits = await tenant.auditLog.findMany({ where: { entityId: { in: [request.id, doc.id, proposed.id] } }, select: { action: true, metadata: true } });
+      expect(audits.map((a) => a.action)).toEqual(expect.arrayContaining(["hr.document_change_proposed", "hr.document_replaced", "hr.change_approved"]));
+      expect(JSON.stringify(audits)).not.toMatch(/masters|PAN_ABCDE/i);
+    });
+
+    it("R8: rejected, cancelled and expired requests shred the proposal in the same step and leave the document alone", async () => {
+      const doc = await add(typeIds.single, "close-v1");
+      const before = await rowOf(doc.id);
+      const closers: Array<[string, (id: string) => Promise<unknown>]> = [
+        ["REJECTED", (id) => run(() => engine.rejectHrChangeRequest(hrAdmin(ids.admin), id, { note: "The scan is cut off" }))],
+        ["CANCELLED", (id) => run(() => engine.cancelHrChangeRequest(employee(ids.owner), id, {}))],
+        ["EXPIRED", async (id) => {
+          await tenant.hrChangeRequest.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+          await run(() => engine.expireDueHrChangeRequests());
+        }]
+      ];
+      for (const [status, close] of closers) {
+        const request = await askReplace(doc.id, `close-${status}`);
+        const proposed = await proposalOf(doc.id);
+        await close(request.id);
+        expect((await tenant.hrChangeRequest.findUniqueOrThrow({ where: { id: request.id }, select: { status: true } })).status).toBe(status);
+        expect(await rowOf(proposed.id), status).toMatchObject({ dataKeyEnc: null, sha256: null, purgedAt: expect.any(Date) });
+        await expect(run(() => svc.downloadHrDocument(employee(ids.owner), proposed.id))).rejects.toMatchObject(refusal(404, "HR_DOCUMENT_NOT_FOUND"));
+        expect(await rowOf(doc.id), status).toEqual(before);
+        expect(onDisk(proposed.id)).toBe(true);
+        await run(() => purge.sweepPurgedHrDocumentFiles());
+        expect(onDisk(proposed.id)).toBe(false);
+      }
+      expect((await mine(typeIds.single))[0]).toMatchObject({ id: doc.id, changeRequest: null, can: { requestReplace: true } });
+    });
+
+    it("R7: an approved removal deletes every version; HR can undo it", async () => {
+      const v1 = await add(typeIds.single, "remove-v1");
+      const v2 = await version(hrFull(ids.hr), v1.id, "remove-v2");
+      const request = await askRemove(v2.id);
+      expect(await run(() => change.getHrDocumentChange(employee(ids.owner), request.id))).toMatchObject({ action: "REMOVE", current: { id: v2.id }, proposed: null });
+      await approve(request.id);
+      for (const id of [v1.id, v2.id]) expect(await rowOf(id)).toMatchObject({ deletedAt: expect.any(Date), purgedAt: null });
+      expect(await mine(typeIds.single)).toEqual([]);
+      await run(() => svc.undeleteHrDocument(hrFull(ids.hr), v2.id));
+      expect((await mine(typeIds.single)).map((d) => d.id)).toEqual([v2.id]);
+    });
+
+    it("R7: HR replaced the document while the request waited: approving is 409 HR_BEFORE_CHANGED, rejecting still works", async () => {
+      const doc = await add(typeIds.single, "stale-v1");
+      const request = await askReplace(doc.id, "stale-owner");
+      const proposed = await proposalOf(doc.id);
+      const byHr = await version(hrFull(ids.hr), doc.id, "stale-hr");
+      await expect(approve(request.id)).rejects.toMatchObject(refusal(409, "HR_BEFORE_CHANGED"));
+      expect(await rowOf(proposed.id)).toMatchObject({ proposedFor: doc.id, purgedAt: null });
+      expect((await mine(typeIds.single)).map((d) => d.id)).toEqual([byHr.id]);
+      await run(() => engine.rejectHrChangeRequest(hrAdmin(ids.admin), request.id, { note: "HR already replaced it" }));
+      expect((await rowOf(proposed.id)).purgedAt).toBeInstanceOf(Date);
+    });
+
+    it("a document deleted for good takes the new copy proposed for it, also for an older version; the request can then only be closed", async () => {
+      const doc = await add(typeIds.single, "gone-v1");
+      const request = await askReplace(doc.id, "gone-new");
+      const proposed = await proposalOf(doc.id);
+      // HR's own new version makes the asked-about one an older version, whose proposal must go too.
+      const byHr = await version(hrFull(ids.hr), doc.id, "gone-hr");
+      const wipe = await run(() => purge.requestHrDocumentPurge(hrFull(ids.hr), byHr.id, { reason: REASON }));
+      await approve(wipe.id);
+      expect(await rowOf(proposed.id)).toMatchObject({ dataKeyEnc: null, sha256: null, purgedAt: expect.any(Date), deletedAt: expect.any(Date) });
+      await expect(run(() => svc.downloadHrDocument(employee(ids.owner), proposed.id))).rejects.toMatchObject(refusal(404, "HR_DOCUMENT_NOT_FOUND"));
+      await expect(approve(request.id)).rejects.toMatchObject(refusal(409, "HR_BEFORE_CHANGED"));
+      // Its owner still finds it in their own list, and can close it.
+      const own = await run(() => engine.listSubjectHrChanges(employee(ids.owner), ids.owner, ["DOCUMENT_CHANGE"]));
+      expect(own.find((r) => r.id === request.id)).toMatchObject({ status: "PENDING", canCancel: true });
+      expect(await run(() => engine.cancelHrChangeRequest(employee(ids.owner), request.id))).toMatchObject({ status: "CANCELLED" });
+    });
+
+    it("R7 under concurrency: HR's new version holds the owner's lock, the approval waits for it and is then refused; one current version is left", async () => {
+      const doc = await add(typeIds.single, "race-v1");
+      const request = await askReplace(doc.id, "race-owner");
+      const hold = holdAudit("hr.document_version_uploaded");
+      const byHr = version(hrFull(ids.hr), doc.id, "race-hr");
+      await hold.reached;
+      const approving = approve(request.id).then(() => null, (e: unknown) => e);
+      await untilLockWait("%`User`%FOR UPDATE%");
+      hold.release();
+      const { id } = await byHr;
+      expect(await approving).toMatchObject(refusal(409, "HR_BEFORE_CHANGED"));
+      expect((await tenant.hrDocument.findMany({ where: { versionGroupId: doc.id, isCurrent: true }, select: { id: true } })).map((r) => r.id)).toEqual([id]);
+    });
+
+    it("a medical document's request is hidden from an approver without hr:documents:sensitive", async () => {
+      const doc = await add(typeIds.medical, "medical-v1", "Test fitness");
+      const request = await askReplace(doc.id, "medical-v2");
+      const proposed = await proposalOf(doc.id);
+      const blind = { ...hrAdmin(ids.admin), permissions: ["hr:view", "hr:manage", "hr:approve", "hr:sensitive:view"] };
+      await expect(run(() => engine.getHrChangeRequestView(blind, request.id))).rejects.toMatchObject(refusal(404, "HR_REQUEST_NOT_FOUND"));
+      await expect(run(() => change.getHrDocumentChange(blind, request.id))).rejects.toMatchObject(refusal(404, "HR_REQUEST_NOT_FOUND"));
+      await expect(approve(request.id, blind)).rejects.toMatchObject(refusal(404, "HR_REQUEST_NOT_FOUND"));
+      await expect(run(() => svc.downloadHrDocument(blind, proposed.id))).rejects.toMatchObject(refusal(404, "HR_DOCUMENT_NOT_FOUND"));
+      expect((await run(() => change.getHrDocumentChange(hrAdmin(ids.admin), request.id))).current?.id).toBe(doc.id);
+    });
+
+    it("the daily sweep shreds an hour-old proposal nobody asked about and leaves a waiting one", async () => {
+      const doc = await add(typeIds.single, "sweep-v1");
+      await askReplace(doc.id, "sweep-waits");
+      const waiting = await proposalOf(doc.id);
+      const orphanFor = await add(typeIds.several, "sweep-other", "Test sweep");
+      const orphan = randomUUID();
+      const old = new Date(Date.now() - 2 * 3_600_000);
+      await tenant.hrDocument.create({
+        data: { id: orphan, userId: ids.owner, typeId: typeIds.several, fileName: "x.pdf", mime: "application/pdf", sizeBytes: 10, status: "PENDING", isCurrent: false, proposedFor: orphanFor.id, dataKeyEnc: "wrapped", uploadedById: ids.owner, createdAt: old }
+      });
+      await tenant.hrDocument.update({ where: { id: waiting.id }, data: { createdAt: old } });
+      expect(await run(() => change.sweepUnrequestedHrDocumentProposals())).toBe(1);
+      expect(await rowOf(orphan)).toMatchObject({ dataKeyEnc: null, purgedAt: expect.any(Date) });
+      expect((await rowOf(waiting.id)).purgedAt).toBeNull();
+    });
+  });
+
   it("purge end to end on real MySQL: request, approve, the row is shredded, the sweep removes the file", async () => {
-    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("purge"), originalName: "h.pdf", fields: { typeId: typeIds.pan } }));
+    const view = await run(() => svc.uploadHrDocument(employee(ids.owner), ids.owner, "self", { buffer: pdf("purge"), originalName: "h.pdf", fields: { typeId: typeIds.pan, label: freshLabel() } }));
     const file = path.join(storeDir, ORG, `${view.id}.bin`);
     const request = await run(() => purge.requestHrDocumentPurge(hrFull(ids.hr), view.id, { reason: "Unmasked copy uploaded by mistake" }));
     expect(request).toMatchObject({ kind: "DOCUMENT_PURGE", status: "PENDING", field: view.id, fieldLabel: "Document file", beforeMasked: "Document file", afterMasked: "Deleted for good" });

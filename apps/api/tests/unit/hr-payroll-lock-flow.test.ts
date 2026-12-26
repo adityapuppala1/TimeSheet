@@ -176,9 +176,10 @@ describe("the lock is required while the module is on (D2)", () => {
     expect(out.lock).toMatchObject({ version: 1 });
     expect(month.calls).toBe(calls);
     expect(out.report.rows.find((r) => r.userId === "asha")).toMatchObject({ lossOfPayDays: 0, payableDays: 30 });
-    // The payroll switch off as well (the module off): no guard, as before the module existed.
+    // The payroll switch off as well (the module off): two people locked this month, so it stays closed. Another one is open.
     world.hrmsSettings[0].payrollEnabled = false;
-    await run(() => guard.assertMonthOpen("asha", "2026-11-12", flagOff));
+    expect(await refusedWith(run(() => guard.assertMonthOpen("asha", "2026-11-12", flagOff)))).toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    await run(() => guard.assertMonthOpen("asha", "2026-10-12", flagOff));
   });
 
   it("self-heal: payrollModeOf with the module on turns the stored flag on, audited with no person", async () => {

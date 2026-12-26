@@ -4,10 +4,12 @@
  * plain async (blob straight to saveBlob), never through a query or mutation cache. No count of hidden items is shown.
  */
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileCheck2, Lock } from "lucide-react";
+import { Download, Eye, FileCheck2, Lock } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import type { HrDocumentQueueItem } from "@timesheet/shared";
+import type { HrDocumentQueueItem, HrDocumentView } from "@timesheet/shared";
+import { documentName } from "../../lib/hr-document-list";
+import { documentsChanged, refreshIfStale } from "../../lib/hr-documents-changed";
 import { HR_DOCUMENTS_OFF_BANNER, HR_DOCUMENT_STATUS_TEXT, documentErrorMessage, documentStatusTone, downloadErrorMessage } from "../../lib/hr-documents";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
@@ -18,6 +20,7 @@ import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrDocumentReasonDialog } from "./HrDocumentReasonDialog";
+import { HrDocumentViewer } from "./HrDocumentViewer";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { HrEmptyState, revealProps } from "./ui";
 
@@ -42,7 +45,8 @@ export function HrDocumentQueue() {
       else next.delete(key);
       return next;
     });
-  const [reject, setReject] = useState<HrDocumentQueueItem | null>(null);
+  const [reject, setReject] = useState<HrDocumentView | null>(null);
+  const [viewingId, setViewingId] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
 
   const list = useInfiniteQuery({
@@ -62,9 +66,8 @@ export function HrDocumentQueue() {
       el.focus();
     }
   };
-  const refresh = () => qc.invalidateQueries({ queryKey: ["hr", "documents"] });
 
-  const download = async (doc: HrDocumentQueueItem) => {
+  const download = async (doc: HrDocumentView) => {
     mark(`dl:${doc.id}`, true);
     try {
       await hrDocumentsApi.download(doc);
@@ -74,17 +77,23 @@ export function HrDocumentQueue() {
       mark(`dl:${doc.id}`, false);
     }
   };
-  const verify = async (doc: HrDocumentQueueItem) => {
+  const verify = async (doc: HrDocumentView) => {
     mark(`vf:${doc.id}`, true);
     try {
       await hrDocumentsApi.verify(doc.id);
       toast.success("Document verified.");
-      await refresh();
+      await documentsChanged(qc);
     } catch (err) {
       toast.error(documentErrorMessage(err, "Could not verify it. Try again."));
+      refreshIfStale(qc, err);
     } finally {
       mark(`vf:${doc.id}`, false);
     }
+  };
+
+  const askReason = (doc: HrDocumentView) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReject(doc);
   };
 
   return (
@@ -115,7 +124,7 @@ export function HrDocumentQueue() {
         <ul className="grid min-w-0 gap-3">
           {items.map((doc, i) => {
             const can = doc.locked ? null : doc.can;
-            const name = doc.type.name;
+            const name = documentName(doc);
             return (
               <li key={doc.id} {...revealProps(i, "grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 shadow-xs transition-colors hover:bg-primary/5 focus-within:bg-primary/5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center")}>
                 <div className="grid min-w-0 gap-1.5">
@@ -139,13 +148,19 @@ export function HrDocumentQueue() {
                 {can && (
                   <div className="flex min-w-0 flex-wrap gap-2">
                     {can.download && (
+                      <Button type="button" className="min-h-[44px]" aria-label={`View ${name} for ${doc.subject.name}`} onClick={() => setViewingId(doc.id)}>
+                        <Eye className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                        View
+                      </Button>
+                    )}
+                    {can.download && (
                       <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Download ${name} for ${doc.subject.name}`} disabled={busy.has(`dl:${doc.id}`)} onClick={() => runInBackground(download(doc))}>
                         <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
                         {busy.has(`dl:${doc.id}`) ? "Downloading..." : "Download"}
                       </Button>
                     )}
                     {on && can.verify && (
-                      <Button type="button" className="min-h-[44px]" aria-label={`Verify ${name} for ${doc.subject.name}`} disabled={busy.has(`vf:${doc.id}`)} onClick={() => runInBackground(verify(doc))}>
+                      <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Verify ${name} for ${doc.subject.name}`} disabled={busy.has(`vf:${doc.id}`)} onClick={() => runInBackground(verify(doc))}>
                         Verify
                       </Button>
                     )}
@@ -155,10 +170,7 @@ export function HrDocumentQueue() {
                         variant="outline"
                         className="min-h-[44px]"
                         aria-label={`Don't accept ${name} for ${doc.subject.name}`}
-                        onClick={() => {
-                          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-                          setReject(doc);
-                        }}
+                        onClick={() => askReason(doc)}
                       >
                         Don't accept
                       </Button>
@@ -177,6 +189,13 @@ export function HrDocumentQueue() {
           </Button>
         </div>
       )}
+      <HrDocumentViewer
+        doc={items.find((d) => d.id === viewingId) ?? null}
+        on={on}
+        busy={busy}
+        handlers={{ download: (d) => runInBackground(download(d)), verify: (d) => runInBackground(verify(d)), reject: askReason }}
+        onClose={() => setViewingId(null)}
+      />
       <HrDocumentReasonDialog mode="reject" doc={reject} onClose={() => setReject(null)} onCloseFocus={restoreFocus} />
     </div>
   );

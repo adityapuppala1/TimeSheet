@@ -26,11 +26,13 @@ const h = vi.hoisted(() => ({
   claims: new Set<string>(),
   dismissals: [] as Array<{ userId: string; insightId: string; period: string }>,
   sent: [] as any[],
-  failDispatch: false
+  failDispatch: false,
+  roster: new Map<string, boolean>()
 }));
 
 const inRange = (d: string, w: any) => (!w?.gte || d >= w.gte.toISOString().slice(0, 10)) && (!w?.lte || d <= w.lte.toISOString().slice(0, 10));
 const ids = (w: any): string[] | null => (typeof w === "string" ? [w] : (w?.in ?? null));
+const rosterShift = (d: string, works: boolean) => ({ startMinute: 540, endMinute: 1020, breakMinutes: 0, workingDays: works ? [new Date(`${d}T12:00:00Z`).getUTCDay()] : [] });
 const day = (d: string) => new Date(`${d}T00:00:00Z`);
 
 vi.mock("../../src/config/prisma.js", () => ({
@@ -73,7 +75,10 @@ vi.mock("../../src/services/workspace-directory.service.js", () => ({ tenantBase
 vi.mock("../../src/services/attendance-settings.service.js", () => ({ getAttendanceSettings: vi.fn(async () => h.settings) }));
 vi.mock("../../src/services/attendance-punch.service.js", () => ({ isAttendanceOn: vi.fn(async () => true) }));
 vi.mock("../../src/services/planning.service.js", () => ({ getPlanningSettings: vi.fn(async () => ({ workingDays: [1, 2, 3, 4, 5] })) }));
-vi.mock("../../src/services/attendance-shift.service.js", () => ({ shiftsForUsersInRange: vi.fn(async () => new Map()) }));
+vi.mock("../../src/services/attendance-shift.service.js", () => ({
+  shiftsForUsersInRange: vi.fn(async () => new Map([...h.roster].map(([key, works]) => [key.split("|")[0], (d: string) => (d === key.split("|")[1] ? rosterShift(d, works) : null)]))),
+  rosterWorksInRange: vi.fn(async () => (id: string, d: string) => h.roster.get(`${id}|${d}`) ?? null)
+}));
 vi.mock("../../src/services/leave-query.service.js", () => ({ loadApprovedLeave: vi.fn(async () => () => null) }));
 vi.mock("../../src/services/attendance-team.service.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/attendance-team.service.js")>();
@@ -109,6 +114,7 @@ beforeEach(() => {
   h.dismissals = [];
   h.sent = [];
   h.failDispatch = false;
+  h.roster.clear();
 });
 
 /* ================================ weekly digest ================================ */
@@ -197,6 +203,24 @@ describe("next-day nudge email", () => {
     expect(g.previousWorkingDay("2026-12-14", [1, 2, 3, 4, 5])).toBe("2026-12-11");
     expect(g.previousWorkingDay("2026-12-10", [1, 2, 3, 4, 5])).toBe("2026-12-09");
     expect(g.previousWorkingDay("2026-12-10", [])).toBeNull();
+  });
+
+  it("follows a published roster: silent on a day off, asks about a rostered Saturday, and never about a rostered day off", async () => {
+    h.people = [person("asha", "Asha Rao", "meera")];
+    h.roster.set("asha|2026-12-10", false);
+    expect((await inTenant(() => g.runUnexplainedNudge(THU_0910))).sent).toBe(0);
+
+    // Wednesday was rostered off: her last day of work was Tuesday, which has a punch.
+    h.roster.clear();
+    h.roster.set("asha|2026-12-09", false);
+    expect((await inTenant(() => g.runUnexplainedNudge(THU_0910))).sent).toBe(0);
+
+    // Monday 14 December asks about the rostered Saturday, not about Friday.
+    h.roster.clear();
+    h.roster.set("asha|2026-12-12", true);
+    h.records = punchedExcept("asha", ["2026-12-12"]);
+    expect((await inTenant(() => g.runUnexplainedNudge(new Date("2026-12-14T03:40:00Z")))).sent).toBe(1);
+    expect(h.sent[0].email.vars.date).toBe("2026-12-12");
   });
 
   it("tells the person only, about their own previous working day, with a link to that day", async () => {

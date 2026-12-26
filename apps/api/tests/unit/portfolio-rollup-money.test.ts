@@ -91,8 +91,8 @@ describe("GET /portfolios/rollup", () => {
   it("totals money per currency, over budgeted projects only", async () => {
     const res = await request(app).get("/portfolios/rollup").expect(200);
     expect(res.body.totals.money).toEqual([
-      { currency: "INR", budget: 1000, burn: 500, burnPct: 50, budgetedProjects: 1, unbudgetedBurn: 300 },
-      { currency: "USD", budget: 100, burn: 80, burnPct: 80, budgetedProjects: 1, unbudgetedBurn: 0 }
+      { currency: "INR", budget: 1000, burn: 500, burnPct: 50, budgetedProjects: 1, unbudgetedBurn: 300, expenses: 0, unbudgetedExpenses: 0 },
+      { currency: "USD", budget: 100, burn: 80, burnPct: 80, budgetedProjects: 1, unbudgetedBurn: 0, expenses: 0, unbudgetedExpenses: 0 }
     ]);
   });
 

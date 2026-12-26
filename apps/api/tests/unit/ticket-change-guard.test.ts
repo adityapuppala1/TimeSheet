@@ -20,6 +20,7 @@ import { runInTenant } from "../helpers/tenant-context.js";
 
 const actor = { id: "admin-1", name: "Ada", email: "ada@acme.test", role: "ADMIN", permissions: [] as string[] };
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {

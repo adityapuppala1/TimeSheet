@@ -145,6 +145,7 @@ function addType(id: string, name: string, over: Record<string, unknown> = {}) {
     requiresVerification: true,
     hasExpiry: false,
     maskedCopyOnly: false,
+    allowSeveral: false,
     sensitive: false,
     retentionYearsAfterExit: 8,
     sortOrder: 0,
@@ -299,7 +300,7 @@ describe("pre-joiner documents (plan 4b D12)", () => {
       locked: false
     });
     // The uploader may not check their own upload (S5); a pre-joiner document is never purge-requested.
-    expect(view.can).toEqual({ download: true, verify: false, reject: false, delete: true, requestPurge: false });
+    expect(view.can).toEqual({ download: true, verify: false, reject: false, delete: true, requestPurge: false, newVersion: true, history: true, restoreVersion: true, undelete: false, requestReplace: false, requestRemoval: false });
 
     const row = docRow(view.id);
     expect(row).toMatchObject({ userId: null, preJoinerId: pj, uploadedById: "hal", typeId: T_PAN });
@@ -436,13 +437,17 @@ describe("pre-joiner documents (plan 4b D12)", () => {
     expect(world.hrDocument).toHaveLength(0);
   });
 
-  it("the duplicate check is per pre-joiner: the same file for two pre-joiners is fine, twice for one is 409 HR_DOCUMENT_DUPLICATE", async () => {
+  it("the duplicate check is per pre-joiner: the same file for two pre-joiners is fine, twice for one is 409 HR_DOCUMENT_TYPE_ON_FILE (or HR_DOCUMENT_DUPLICATE for a type that allows several)", async () => {
     const one = addPreJoiner();
     const two = addPreJoiner({ name: "Ravi Test" });
     await uploadFor(one, { typeId: T_DEGREE }, HAL(), pdf("same"));
     await uploadFor(two, { typeId: T_DEGREE }, HAL(), pdf("same"));
     const again = await refusedWith(uploadFor(one, { typeId: T_DEGREE }, HAL(), pdf("same")));
-    expect([again.statusCode, again.code]).toEqual([409, "HR_DOCUMENT_DUPLICATE"]);
+    expect([again.statusCode, again.code]).toEqual([409, "HR_DOCUMENT_TYPE_ON_FILE"]);
+    const degree = world.hrDocumentType.find((t) => t.id === T_DEGREE)!;
+    degree.allowSeveral = true;
+    expect((await refusedWith(uploadFor(one, { typeId: T_DEGREE, label: "Test masters" }, HAL(), pdf("same")))).code).toBe("HR_DOCUMENT_DUPLICATE");
+    degree.allowSeveral = false;
     expect(world.hrDocument).toHaveLength(2);
     // The same file on a user's record does not clash with a pre-joiner's either.
     const userCopy = await run(() => svc.uploadHrDocument(HAL(), "eve", "hr", upload({ typeId: T_DEGREE }, pdf("same"))));
@@ -527,7 +532,7 @@ describe("pre-joiner documents (plan 4b D12)", () => {
   it("the quota counts pre-joiner bytes like any other", async () => {
     const pj = addPreJoiner();
     addDoc({ preJoinerId: pj, sizeBytes: 100 * 1024 * 1024 });
-    const full = await refusedWith(uploadFor(pj, { typeId: T_DEGREE }));
+    const full = await refusedWith(uploadFor(pj, { typeId: T_PAN }));
     expect(full.code).toBe("HR_STORAGE_FULL");
     const userFull = await refusedWith(run(() => svc.uploadHrDocument(HAL(), "eve", "hr", upload({ typeId: T_DEGREE }))));
     expect(userFull.code).toBe("HR_STORAGE_FULL");

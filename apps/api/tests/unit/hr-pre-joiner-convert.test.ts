@@ -659,12 +659,110 @@ describe("refusals", () => {
     expect(preJoinerRow(pj).status).toBe("ACCEPTED");
   });
 
-  it("an unknown body key, a missing employee ID or a bad work email is refused by the strict schema before anything is read", async () => {
+  it("an unknown body key, a bad work email or a bad date is refused by the strict schema, and a missing employee ID by the service while codes are not automatic", async () => {
     const pj = addPreJoiner();
     for (const b of [body({ password: "Secret123!" }), { workEmail: WORK_EMAIL, joinDate: JOIN }, body({ workEmail: "not-an-email" }), body({ joinDate: "2026-02-30" })]) {
       await expect(run(() => convert.convertHrPreJoiner(HR(), pj, b))).rejects.toThrow();
     }
+    expect(await refusedWith(doConvert(pj, { workEmail: WORK_EMAIL, joinDate: JOIN }))).toMatchObject({ statusCode: 422, code: "HR_PRE_JOINER_CODE_INVALID" });
     expect(world.user.filter((u) => u.email === WORK_EMAIL)).toHaveLength(0);
+  });
+});
+
+describe("automatic employee codes (programme phase 1 D5)", () => {
+  const AUTO = { workEmail: WORK_EMAIL, joinDate: JOIN };
+  const REASON = "Kept from the old system";
+  const addSeries = (over: Record<string, unknown> = {}) =>
+    world.hrNumberSeries.push({ scope: "DEFAULT", enabled: true, prefix: "ACM", separator: "-", yearMode: "NONE", includeDepartment: false, digits: 4, nextNumber: 7, resetYearly: false, counterYear: null, updatedById: "hana", updatedAt: new Date("2026-12-01T00:00:00Z"), createdAt: new Date("2026-12-01T00:00:00Z"), ...over });
+  const HANA = () => actor("hana", "HR_ADMIN");
+  const actions = () => world.auditLog.map((a) => a.action);
+
+  it("gives the next code and moves the number, with the series locked after the manager; HR needs no hr:config", async () => {
+    addSeries();
+    const pj = addPreJoiner();
+    raw.length = 0;
+    await doConvert(pj, AUTO);
+    expect(accountOf()).toMatchObject({ employeeCode: "ACM-0007" });
+    expect(world.hrNumberSeries[0]).toMatchObject({ nextNumber: 8, updatedById: "hana" });
+    const locked = raw.map((r) => r.sql);
+    const manager = locked.findIndex((s) => /`User`.*LOCK IN SHARE MODE/.test(s) && !/ORDER BY/.test(s));
+    const series = locked.findIndex((s) => /`HrNumberSeries`.*FOR UPDATE/.test(s));
+    expect(manager).toBeGreaterThan(-1);
+    expect(series).toBeGreaterThan(manager);
+    expect(actions()).not.toContain("hr.employee_code_overridden");
+  });
+
+  it("the employment type's own series wins, and skips codes in use, whatever their case or owner", async () => {
+    addSeries();
+    addSeries({ scope: "FULL_TIME", prefix: "FT", nextNumber: 1 });
+    addHrUser(world, { id: "old", role: "EMPLOYEE", employeeCode: "ft-0001" });
+    addHrUser(world, { id: "older", role: "EMPLOYEE", employeeCode: "FT-0002", deletedAt: new Date() });
+    await doConvert(addPreJoiner(), AUTO);
+    expect(accountOf()!.employeeCode).toBe("FT-0003");
+    expect(world.hrNumberSeries.map((s) => s.nextNumber)).toEqual([7, 4]);
+  });
+
+  it("a switched-off series leaves the code to HR, and a reason is ignored", async () => {
+    addSeries({ enabled: false });
+    const pj = addPreJoiner();
+    expect(await refusedWith(doConvert(pj, AUTO))).toMatchObject({ statusCode: 422, code: "HR_PRE_JOINER_CODE_INVALID" });
+    await doConvert(pj, body({ employeeCodeReason: REASON }));
+    expect(accountOf()!.employeeCode).toBe(CODE);
+    expect(preJoinerRow(pj).employeeCodeReason).toBeNull();
+    expect(world.hrNumberSeries[0].nextNumber).toBe(7);
+  });
+
+  it("typing a code over an automatic one needs hr:config and a reason; the audit row holds neither the code nor the reason", async () => {
+    addSeries();
+    const pj = addPreJoiner();
+    const before = snapshot();
+    expect(await refusedWith(doConvert(pj, body({ employeeCodeReason: REASON })))).toMatchObject({ statusCode: 403, code: "HR_CODE_OVERRIDE_FORBIDDEN" });
+    expect(await refusedWith(doConvert(pj, body(), HANA()))).toMatchObject({ statusCode: 422, code: "HR_CODE_OVERRIDE_REASON" });
+    expect(await refusedWith(doConvert(pj, { ...AUTO, employeeCodeReason: REASON }, HANA()))).toMatchObject({ statusCode: 422, code: "HR_CODE_OVERRIDE_REASON" });
+    expect(snapshot()).toBe(before);
+
+    const result = await doConvert(pj, body({ employeeCodeReason: REASON }), HANA());
+    expect(accountOf()!.employeeCode).toBe(CODE);
+    expect(world.hrNumberSeries[0].nextNumber).toBe(7);
+    expect(preJoinerRow(pj).employeeCodeReason).toBe(REASON);
+    const row = world.auditLog.find((a) => a.action === "hr.employee_code_overridden");
+    expect(row).toMatchObject({ actorId: "hana", entityId: pj, metadata: { preJoinerId: pj, userId: result.userId } });
+    expect(JSON.stringify(world.auditLog)).not.toContain(CODE);
+    expect(JSON.stringify(world.auditLog)).not.toContain(REASON);
+  });
+
+  it("a conversion that fails after taking a number gives it back", async () => {
+    addSeries();
+    const pj = addPreJoiner();
+    const create = client.employeeProfile.create;
+    client.employeeProfile.create = async () => {
+      throw Object.assign(new Error("lost"), { code: "P2034" });
+    };
+    expect(await refusedWith(doConvert(pj, AUTO))).toMatchObject({ code: "HR_REQUEST_BUSY" });
+    expect(world.hrNumberSeries[0].nextNumber).toBe(7);
+    client.employeeProfile.create = create;
+    await doConvert(pj, AUTO);
+    expect(accountOf()!.employeeCode).toBe("ACM-0007");
+  });
+
+  it("an automatic code somebody else took in the last moment is 'busy', never 'already used'", async () => {
+    addSeries();
+    const pj = addPreJoiner();
+    const create = client.user.create;
+    client.user.create = async () => {
+      throw Object.assign(new Error("dup"), { code: "P2002", meta: { target: ["User_employeeCode_key"] } });
+    };
+    expect(await refusedWith(doConvert(pj, AUTO))).toMatchObject({ statusCode: 409, code: "HR_REQUEST_BUSY" });
+    client.user.create = create;
+    expect(preJoinerRow(pj).status).toBe("ACCEPTED");
+  });
+
+  it("no free number left is 409 HR_CODE_IN_USE_RANGE and writes nothing", async () => {
+    addSeries({ digits: 3, nextNumber: 1000 });
+    const pj = addPreJoiner();
+    const before = snapshot();
+    expect(await refusedWith(doConvert(pj, AUTO))).toMatchObject({ statusCode: 409, code: "HR_CODE_IN_USE_RANGE" });
+    expect(snapshot()).toBe(before);
   });
 });
 

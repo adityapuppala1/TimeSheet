@@ -23,8 +23,8 @@
  * `tests/unit/hr-audit-visibility.test.ts` keeps the inventory of every other `auditLog` read and why
  * it is safe without this.
  */
-import type { Prisma } from "@prisma/client";
-import { permissions, type HrChangeKind } from "@timesheet/shared";
+import { Prisma, type HrChangeKind } from "@prisma/client";
+import { permissions } from "@timesheet/shared";
 
 export const HR_AUDIT_PREFIX = "hr.";
 
@@ -56,12 +56,14 @@ export const HR_DOCUMENT_TYPE_AUDIT_ENTITY = "HrDocumentType";
  * tests/integration/hr-documents.integration.test.ts), scoped to the request entity: a row of any other
  * entity, whatever its metadata, is never dropped by the NOT around it. A request row without a `kind`
  * compares as NULL and is hidden too, which fails closed; the engine writes `kind` on every row it audits.
+ * DOCUMENT_CHANGE (HR document changes, R5) names a document in the same way and is hidden with it.
  */
 export const HR_DOCUMENT_PURGE_KIND = "DOCUMENT_PURGE";
+export const HR_DOCUMENT_CHANGE_KIND = "DOCUMENT_CHANGE";
 const HR_CHANGE_AUDIT_ENTITY = "HrChangeRequest";
 
 function documentPurgeChangeRows(): Prisma.AuditLogWhereInput {
-  return { entity: HR_CHANGE_AUDIT_ENTITY, metadata: { path: "$.kind", equals: HR_DOCUMENT_PURGE_KIND } };
+  return { entity: HR_CHANGE_AUDIT_ENTITY, OR: [HR_DOCUMENT_PURGE_KIND, HR_DOCUMENT_CHANGE_KIND].map((kind) => ({ metadata: { path: "$.kind", equals: kind } })) };
 }
 
 /**
@@ -117,7 +119,9 @@ export const HR_SUBJECT_HIDDEN_KINDS: readonly HrChangeKind[] = [
   "NOTICE_WAIVE",
   "LWD_CHANGE",
   "FNF_SIGNOFF",
-  "RETENTION_ERASE"
+  "RETENTION_ERASE",
+  // Programme phase 8 D18: nobody learns of a pay change before its first day.
+  "PAY_RECORD"
 ];
 
 /** The engine's rows about a request of a hidden kind (probation, exit, retention): the documentPurgeChangeRows JSON-path
@@ -162,6 +166,27 @@ export const HR_ACCESS_LOG_ACTIONS = [
   "hr.profile_viewed",
   "hr.pre_joiner_viewed",
   "hr.exit_viewed",
+  // Programme phase 6 (D18, D23): HR opened a submitted review, or downloaded a cycle.
+  "hr.performance_review_viewed",
+  "hr.performance_exported",
+  // Programme phase 7 D5: a file of an HR case, a receipt, or the payment list of a batch was opened.
+  "hr.case_file_opened",
+  "hr.expense_receipt_opened",
+  "hr.expense_batch_downloaded",
+  // Programme phase 5: what a joiner filled in, a background check, a letter with pay or as a file, the equipment list.
+  "hr.joining_details_viewed",
+  "hr.background_check_viewed",
+  "hr.letter_viewed",
+  "hr.letter_downloaded",
+  "hr.assets_exported",
+  // Programme phase 9 D14.
+  "hr.report_downloaded",
+  "hr.report_opened",
+  // Programme phase 8 D17: somebody's pay was read, or left the server in a file.
+  "hr.pay_viewed",
+  "hr.pay_review_viewed",
+  "hr.pay_review_exported",
+  "hr.payroll_pay_exported",
   // Gap fix A5: the nightly worker's note that it deleted rows past the keep period (a system row, counts and a day only).
   "hr.access_log_pruned"
 ] as const;
@@ -208,6 +233,21 @@ const HR_PAYROLL_REOPEN_KIND: HrChangeKind = "PAYROLL_REOPEN";
 export interface HrOwnAuditRefs {
   exitIds: readonly string[];
   retentionCaseIds: readonly string[];
+  /** Programme phase 5 D16: their documents of a type that is never shown to them (HrDocumentType.hiddenFromPerson). */
+  hiddenDocumentIds: readonly string[];
+  /** Programme phase 5 D16: the checks on them. A row from before they joined names no user, so the check's id decides. */
+  backgroundCheckIds: readonly string[];
+}
+
+/** The rows on the caller's hidden documents and background checks, whatever the action, and the engine's rows about deleting such a
+ *  document (metadata.field is its id). Without `own`, every row of the kind (fails closed). */
+function ownHiddenRecordRows(own: HrOwnAuditRefs | undefined): Prisma.AuditLogWhereInput[] {
+  if (!own) return [{ entity: { in: [HR_DOCUMENT_AUDIT_ENTITY, HR_BACKGROUND_CHECK_AUDIT_ENTITY] } }, documentPurgeChangeRows()];
+  return [
+    { entity: HR_DOCUMENT_AUDIT_ENTITY, entityId: { in: [...own.hiddenDocumentIds] } },
+    { entity: HR_BACKGROUND_CHECK_AUDIT_ENTITY, entityId: { in: [...own.backgroundCheckIds] } },
+    ...own.hiddenDocumentIds.map((id) => ({ AND: [documentPurgeChangeRows(), { metadata: { path: "$.field", equals: id } }] }))
+  ];
 }
 
 /** The `prefix` rows about the caller's own `entity` rows: entity = `entity` and entityId among `ids`. A row of that prefix on
@@ -217,6 +257,39 @@ function ownEntityRows(prefix: string, entity: string, ids: readonly string[] | 
   if (!ids) return { action: { startsWith: prefix } };
   return { action: { startsWith: prefix }, OR: [{ entity: { not: entity } }, { entityId: { in: [...ids] } }] };
 }
+
+/** Programme phase 6 D2, D23: HR never acts on, or watches, their own review or improvement plan. Every row on these two tables names
+ *  its person in metadata.subjectUserId. Rows about a cycle (HrPerfCycle) name nobody and stay. */
+export const HR_PERFORMANCE_SUBJECT_ENTITIES: readonly string[] = ["HrPerfEntry", "HrImprovementPlan"];
+
+/** Programme phase 6 D17: that somebody has an improvement plan is known to hr:config, its manager and the person, so its rows need
+ *  hr:config on top of hr:view, on the Audit log page and in HR's edition of a person's file. By table and by action (fails closed). */
+export const HR_IMPROVEMENT_PLAN_AUDIT_ENTITIES: readonly string[] = ["HrImprovementPlan", "HrImprovementPlanNote"];
+export const HR_IMPROVEMENT_PLAN_AUDIT_PREFIX = "hr.performance_plan_";
+
+/** Programme phase 7 D6: nobody is the desk of their own case, so its rows (a note, an escalation, who has it) are not theirs to see. */
+export const HR_CASE_AUDIT_ENTITY = "HrCase";
+
+/** Programme phase 8 D17: a change of somebody's pay is not theirs to see before its first day. Every row on these tables names metadata.subjectUserId. */
+export const HR_PAY_SUBJECT_ENTITIES: readonly string[] = ["HrPayPerson", "HrPayRecord"];
+/** The line of a pay review about somebody (on the HrPayRound row): the same. */
+export const HR_PAY_LINE_AUDIT_PREFIX = "hr.pay_line_";
+/** ... and that pay changed at all is known to hr:pay only. By action, by table and by the kinds of the change engine (fails closed). */
+export const HR_PAY_AUDIT_PREFIX = "hr.pay_";
+/** In SQL the "_" of the prefix stands for any one character, so it takes "hr.payroll_..." too. Those rows are not about somebody's pay
+ *  record and stay: they are taken out by name. */
+const payActionRows = (): Prisma.AuditLogWhereInput => ({ AND: [{ action: { startsWith: HR_PAY_AUDIT_PREFIX } }, { NOT: { action: { startsWith: "hr.payroll" } } }] });
+export const HR_PAY_AUDIT_ENTITIES: readonly string[] = [...HR_PAY_SUBJECT_ENTITIES, "HrPayRound"];
+const HR_PAY_KINDS: readonly HrChangeKind[] = ["PAY_RECORD", "PAY_ROUND"];
+/** Every row but the engine's rows about a pay request. NULL-safe: a request row without a kind is not about pay (the engine writes the
+ *  kind on every row; a test pins that) and stays as visible as it was, where a bare NOT would drop it. */
+function noPayRequestRows(): Prisma.AuditLogWhereInput {
+  const kinds = HR_PAY_KINDS.map((kind) => ({ metadata: { path: "$.kind", equals: kind } }));
+  return { OR: [{ entity: { not: HR_CHANGE_AUDIT_ENTITY } }, { metadata: { path: "$.kind", equals: Prisma.DbNull } }, { NOT: { OR: kinds } }] };
+}
+
+/** Programme phase 5 D16: nobody learns from the log that a check on them is kept. Every row on this table names metadata.subjectUserId (null before joining). */
+export const HR_BACKGROUND_CHECK_AUDIT_ENTITY = "HrBackgroundCheck";
 
 /** Gap fix C2's row, HR recording a former employee's exit day (services/hr-retention/retention-exit-date.ts writes it, with
  *  metadata.subjectUserId). A literal here so this file imports nothing from services/; a test pins the two together. */
@@ -233,6 +306,8 @@ export const HR_FORMER_EMPLOYEE_EXIT_DATE_AUDIT_ACTION = "hr.former_employee_exi
  *     (by entity id, `own`; ownEntityRows). Without `own`, every exit and retention row (fails closed).
  *   - final review fix: `hr.former_employee_exit_date_set` (HR recording a former employee's exit day): `metadata.subjectUserId`
  *     (the action name is the scalar beside it; one without the path is hidden from every hr:view holder).
+ *   - programme phase 5 D16: every row on one of their documents they are never shown, and on a background check on them (by entity
+ *     id, `own`; ownHiddenRecordRows): opening the report would otherwise tell them that there is one.
  * NULL, AND FAILING CLOSED: a JSON path missing from a row compares as NULL, and NOT(NULL) drops the row for EVERY caller. So each
  * JSON comparison sits beside a scalar one that is FALSE for the rows it must leave alone (entity not User for the second branch,
  * the request entity and a probation kind for the third): a row of those shapes WITHOUT a subjectUserId is hidden from every hr:view
@@ -246,9 +321,15 @@ export function hrOwnSubjectRows(callerId: string, own?: HrOwnAuditRefs): Prisma
       { AND: [{ action: { startsWith: HR_PROBATION_AUDIT_PREFIX }, entity: { not: "User" } }, aboutCaller] },
       // Final review fix: HR recording a former employee's exit day (gap fix C2) is HR's administrative action about them.
       { AND: [{ action: HR_FORMER_EMPLOYEE_EXIT_DATE_AUDIT_ACTION }, aboutCaller] },
+      { AND: [{ entity: { in: [...HR_PERFORMANCE_SUBJECT_ENTITIES] } }, aboutCaller] },
+      { AND: [{ entity: HR_CASE_AUDIT_ENTITY }, aboutCaller] },
+      { AND: [{ entity: HR_BACKGROUND_CHECK_AUDIT_ENTITY }, aboutCaller] },
+      { AND: [{ entity: { in: [...HR_PAY_SUBJECT_ENTITIES] } }, aboutCaller] },
+      { AND: [{ action: { startsWith: HR_PAY_LINE_AUDIT_PREFIX } }, aboutCaller] },
       ...hiddenKindChangeRows().map((rows) => ({ AND: [rows, aboutCaller] })),
       ownEntityRows(HR_EXIT_AUDIT_PREFIX, HR_EXIT_AUDIT_ENTITY, own?.exitIds),
-      ownEntityRows(HR_RETENTION_AUDIT_PREFIX, HR_RETENTION_AUDIT_ENTITY, own?.retentionCaseIds)
+      ownEntityRows(HR_RETENTION_AUDIT_PREFIX, HR_RETENTION_AUDIT_ENTITY, own?.retentionCaseIds),
+      ...ownHiddenRecordRows(own)
     ]
   };
 }
@@ -326,7 +407,7 @@ export function canSeeHrAudit(permissionKeys: readonly string[] | null | undefin
  * per key it lacks:
  * `{ NOT: { action: { in: [approver-only] } } }` without `hr:approve`, and
  * `{ NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, <purge request rows>] } }`
- * without `hr:documents:sensitive` (the purge request rows: plan 3a Task 7, documentPurgeChangeRows). No clause is `{}`, one is that clause, two are `{ AND: [both] }`. Always
+ * without `hr:documents:sensitive`, and the improvement plan rows without `hr:config` (programme phase 6 D17) (the purge request rows: plan 3a Task 7, documentPurgeChangeRows). No clause is `{}`, one is that clause, two are `{ AND: [both] }`. Always
  * combined through AND by the caller.
  */
 export function hrAuditWhere(permissionKeys: readonly string[] | null | undefined, callerId: string | null, own?: HrOwnAuditRefs): Prisma.AuditLogWhereInput {
@@ -336,6 +417,12 @@ export function hrAuditWhere(permissionKeys: readonly string[] | null | undefine
   if (!permissionKeys?.includes(permissions.HR_APPROVE)) clauses.push({ NOT: { action: { in: [...HR_APPROVER_ONLY_AUDIT_ACTIONS] } } });
   if (!permissionKeys?.includes(permissions.HR_DOCUMENTS_SENSITIVE)) {
     clauses.push({ NOT: { OR: [{ action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } }, { entity: HR_DOCUMENT_AUDIT_ENTITY }, documentPurgeChangeRows()] } });
+  }
+  if (!permissionKeys?.includes(permissions.HR_PAY)) {
+    clauses.push({ NOT: { OR: [payActionRows(), { entity: { in: [...HR_PAY_AUDIT_ENTITIES] } }] } }, noPayRequestRows());
+  }
+  if (!permissionKeys?.includes(permissions.HR_CONFIG)) {
+    clauses.push({ NOT: { OR: [{ entity: { in: [...HR_IMPROVEMENT_PLAN_AUDIT_ENTITIES] } }, { action: { startsWith: HR_IMPROVEMENT_PLAN_AUDIT_PREFIX } }] } });
   }
   if (clauses.length === 0) return {};
   return clauses.length === 1 ? clauses[0] : { AND: clauses };

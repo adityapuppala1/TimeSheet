@@ -27,13 +27,15 @@
  *   - A CRASH between the reservation and the commit leaves a row and maybe a file nobody stores. A reservation
  *     older than HR_STORAGE_RESERVATION_TTL_MS is DEAD: it no longer counts, it cannot be consumed (409
  *     HR_REQUEST_BUSY, the caller removes its file), and the daily sweep (sweepDeadHrStorageReservations, on the
- *     hr-change-expiry tick) deletes it and, when no HrDocument row has its id, removes its orphan file. The
+ *     hr-change-expiry tick) deletes it and, when no row holding an HR file has its id, removes its orphan file. The
  *     delete comes FIRST and is conditional, so an upload that commits meanwhile either consumed it (the sweep
  *     deletes nothing and touches no file) or finds it gone and removes its own file.
  *   - LOCKS: the reservation's transaction holds the meter row only (no cycle is possible with one lock); the
  *     storing transaction's reservation delete touches a row no other upload names, after its own locks, so
  *     the 3a lock order is unchanged.
  *   - No refusal and no log line carries a byte count, a person's id or a name: the messages are fixed.
+ *   - Programme phase 3 D9: candidates' resumes (HrCandidateFile not shredded) share the quota, the reservations and the sweep.
+ *   - Programme phase 7 D4: so do files on HR cases, private reports (bytes only) and expense receipts.
  *   - D8: the storage view is an HR-side read (hr:view) with no module gate, so it still works after a
  *     downgrade (the quota then reads 0). Its usedBytes includes MEDICAL files a viewer without
  *     hr:documents:sensitive cannot list (as 3a D7 accepts for counts): one workspace-wide total, no
@@ -78,9 +80,27 @@ async function sumSizes(db: Prisma.TransactionClient, where: Prisma.HrDocumentWh
 /** A quota in bytes; anything that is not a positive, finite number of MB is no storage at all (fails closed). */
 const quotaBytesOf = (quotaMb: number): number => (Number.isFinite(quotaMb) && quotaMb > 0 ? quotaMb * MB : 0);
 
-/** SUM(sizeBytes) of HrDocument rows with purgedAt null (deleted ones and policy files included, D12). */
+/** SUM(sizeBytes) of HrDocument rows with purgedAt null (deleted ones and policy files included, D12), and of resumes kept. */
 export async function hrDocumentUsageBytes(db: Prisma.TransactionClient): Promise<number> {
-  return sumSizes(db, { purgedAt: null });
+  const documents = await sumSizes(db, { purgedAt: null });
+  const kept = { where: { shreddedAt: null }, _sum: { sizeBytes: true } } as const;
+  // One after the other: this also runs inside a transaction.
+  const files = [await db.hrCandidateFile.aggregate(kept), await db.hrCaseFile.aggregate(kept), await db.hrPrivateCaseFile.aggregate(kept), await db.hrExpenseReceipt.aggregate(kept), await db.hrTrainingCertificate.aggregate(kept), await db.hrServiceFile.aggregate(kept)];
+  return files.reduce((sum, { _sum }) => sum + Number(_sum.sizeBytes ?? 0), documents);
+}
+
+/** Whether a stored file has this id, in any table that holds HR files. */
+async function isStoredHrFile(id: string): Promise<boolean> {
+  const one = { where: { id }, select: { id: true } } as const;
+  return (
+    (await prisma.hrDocument.findUnique(one)) !== null ||
+    (await prisma.hrCandidateFile.findUnique(one)) !== null ||
+    (await prisma.hrCaseFile.findUnique(one)) !== null ||
+    (await prisma.hrPrivateCaseFile.findUnique(one)) !== null ||
+    (await prisma.hrExpenseReceipt.findUnique(one)) !== null ||
+    (await prisma.hrTrainingCertificate.findUnique(one)) !== null ||
+    (await prisma.hrServiceFile.findUnique(one)) !== null
+  );
 }
 
 /** A person's own uploads to their own record, purgedAt null, deleted included (D13). */
@@ -200,8 +220,7 @@ async function sweepDeadReservation(orgId: string, id: string, cutoff: Date): Pr
   try {
     const { count } = await prisma.hrStorageReservation.deleteMany({ where: { id, createdAt: { lt: cutoff } } });
     if (count === 0) return 0;
-    const stored = await prisma.hrDocument.findUnique({ where: { id }, select: { id: true } });
-    if (!stored) await removeHrDocumentFile(hrDocumentStorageKey(orgId, id), id);
+    if (!(await isStoredHrFile(id))) await removeHrDocumentFile(hrDocumentStorageKey(orgId, id), id);
     return count;
   } catch (error) {
     console.error(`[hr-documents] the storage reservation sweep skipped ${id}: ${errorCodeOf(error)}`);
@@ -230,9 +249,10 @@ export async function sweepDeadHrStorageReservations(now: Date = new Date()): Pr
   }
 }
 
-/** hr:view (403 HR_DOCUMENT_QUEUE_FORBIDDEN, the 3a code). No module gate (D8 reads). */
+/** hr:view (403 HR_DOCUMENT_QUEUE_FORBIDDEN, the 3a code). No module gate (D8 reads). In whole MB, rounded up: the files of private
+ *  reports count too, and exact bytes would show one arriving. */
 export async function getHrDocumentStorage(actor: HrActor): Promise<HrDocumentStorageView> {
   if (!actor.permissions.includes(permissions.HR_VIEW)) throw storageForbidden();
   const [status, usedBytes] = await Promise.all([getHrmsStatus(), hrDocumentUsageBytes(prisma)]);
-  return { usedBytes, quotaBytes: quotaBytesOf(status.documentStorageMb) };
+  return { usedBytes: Math.ceil(usedBytes / MB) * MB, quotaBytes: quotaBytesOf(status.documentStorageMb) };
 }

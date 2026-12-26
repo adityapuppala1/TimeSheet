@@ -12,9 +12,9 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SETTINGS_TABS, initialSettingsTab } from "../../src/utils/settings-tabs";
+import { HR_ADMIN_SETTINGS_TABS, SETTINGS_TABS, canOpenWorkspaceSettings, initialSettingsTab } from "../../src/utils/settings-tabs";
 
-const at = (search: string) => initialSettingsTab(new URLSearchParams(search));
+const at = (search: string, role = "SUPER_ADMIN") => initialSettingsTab(new URLSearchParams(search), role);
 
 /* Same lazy `read` helper the sibling pitch-export guard uses, at module scope for the same reason:
    `fileURLToPath(new URL(rel, import.meta.url))` and never a string edit on the href, because
@@ -79,6 +79,28 @@ describe("initialSettingsTab — what it refuses", () => {
 
   it("does not treat an unrelated parameter as a billing return", () => {
     expect(at("?billed=success")).toBe("reminders");
+  });
+});
+
+describe("an HR Admin", () => {
+  it("opens on Attendance & Leave, or on the one of their two tabs a link names", () => {
+    expect(at("", "HR_ADMIN")).toBe("attendance");
+    expect(at("?tab=people&section=pay", "HR_ADMIN")).toBe("people");
+  });
+
+  it("is never opened onto another tab, by a link or by a billing return", () => {
+    for (const tab of [...SETTINGS_TABS].filter((t) => !HR_ADMIN_SETTINGS_TABS.has(t))) expect(at(`?tab=${tab}`, "HR_ADMIN")).toBe("attendance");
+    expect(at("?billing=success", "HR_ADMIN")).toBe("attendance");
+  });
+
+  it("opens the page with hr:config; HR, Admin and everyone else do not", () => {
+    const may = (role: string, permissions: string[]) => canOpenWorkspaceSettings({ role, permissions });
+    expect(may("SUPER_ADMIN", [])).toBe(true);
+    expect(may("HR_ADMIN", ["hr:config"])).toBe(true);
+    expect(may("HR_ADMIN", [])).toBe(false);
+    expect(may("ADMIN", ["hr:config"])).toBe(false);
+    expect(may("HR", ["hr:view"])).toBe(false);
+    expect(canOpenWorkspaceSettings(null)).toBe(false);
   });
 });
 

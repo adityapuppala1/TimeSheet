@@ -104,7 +104,7 @@ import {
 } from "../components/ui/dropdown-menu";
 import { copyText } from "../lib/clipboard";
 import { useHrmsStatus } from "../lib/use-hrms";
-import { roles } from "@timesheet/shared";
+import { roles, type AccountType } from "@timesheet/shared";
 import {
   Dialog,
   DialogContent,
@@ -154,13 +154,15 @@ import { ProjectMark } from "../components/ProjectMark";
 import { IDENTITY_COLORS } from "../lib/identity-colors";
 import { cn } from "../lib/utils";
 import { exportStamp, saveBlob } from "../lib/download";
-import { userCsvColumns, userCsvDateProblem, userCsvHeaderKey, userCsvSample } from "../lib/user-csv";
+import { userCsvAccountTypeProblem, userCsvColumns, userCsvDateProblem, userCsvHeaderKey, userCsvSample } from "../lib/user-csv";
 import { ProfileCard, ProfileCardBadge } from "../components/ProfileCard";
+import { localDateKey } from "../lib/local-day";
+import { AccountTypeBadge, AccountTypeField, becomesEmployee } from "../components/users/AccountType";
 import { FormField, FormSection, PersonFormDialogContent } from "../components/PersonFormDialog";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
 import { refreshUserViews } from "../lib/user-views";
 import { runInBackground } from "../lib/run-in-background";
-import { assignableRoles, eligibleManagers as activeManagers, roleRefusalReason, rowActionLocks, usersTabFrom } from "../utils/user-admin";
+import { assignableRoles, eligibleManagers as activeManagers, roleRefusalReason, rowActionLocks, usersTabFrom, withheldRoles } from "../utils/user-admin";
 
 
 /* The user CSV's columns, sample sheet and header aliases live in lib/user-csv.ts (and the server's
@@ -392,6 +394,7 @@ function UsersPeopleTab() {
     designation: "",
     department: "",
     githubUsername: "",
+    accountType: "EMPLOYEE" as AccountType,
     faceVerificationRequired: false
   });
   // Extra roles to ALSO grant, beyond draft.role (the active one) — super-admin-only, see
@@ -436,7 +439,7 @@ function UsersPeopleTab() {
           duration: 10_000
         });
       }
-      setDraft({ name: "", email: "", role: "EMPLOYEE", password: "", managerId: "none", designation: "", department: "", githubUsername: "", faceVerificationRequired: false });
+      setDraft({ name: "", email: "", role: "EMPLOYEE", password: "", managerId: "none", designation: "", department: "", githubUsername: "", accountType: "EMPLOYEE", faceVerificationRequired: false });
       setCreateExtraRoles([]);
       runInBackground(refreshUserViews(queryClient, []));
     },
@@ -531,7 +534,9 @@ function UsersPeopleTab() {
       designation: draft.designation.trim() || null,
       department: draft.department.trim() || null,
       faceVerificationRequired: draft.faceVerificationRequired,
-      githubUsername: draft.githubUsername.trim() || null
+      githubUsername: draft.githubUsername.trim() || null,
+      // Left out for an employee, so an ADMIN's request never names the tag.
+      accountType: draft.accountType === "EMPLOYEE" ? undefined : draft.accountType
     }, { onSuccess: () => setInviteOpen(false) });
   }
 
@@ -589,7 +594,10 @@ function UsersPeopleTab() {
                 <AvatarFallback>{initialsFor(row.original.name)}</AvatarFallback>
               </Avatar>
               <span className="grid min-w-0">
-                <span className="truncate font-medium underline-offset-2 group-hover:text-primary group-hover:underline">{row.original.name}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium underline-offset-2 group-hover:text-primary group-hover:underline">{row.original.name}</span>
+                  <AccountTypeBadge type={row.original.accountType} />
+                </span>
                 {row.original.designation && <span className="truncate text-xs text-muted-foreground">{row.original.designation}</span>}
                 <span className="sr-only">, open profile</span>
               </span>
@@ -770,7 +778,12 @@ function UsersPeopleTab() {
                 department={draft.department.trim() || null}
                 githubUsername={draft.githubUsername}
                 accent="anniversary"
-                badges={<ProfileCardBadge icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>{draft.role.replace("_", " ")}</ProfileCardBadge>}
+                badges={
+                  <>
+                    <ProfileCardBadge icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>{draft.role.replace("_", " ")}</ProfileCardBadge>
+                    <AccountTypeBadge type={draft.accountType} card />
+                  </>
+                }
               />
             }
             asideLabel="Preview"
@@ -819,6 +832,7 @@ function UsersPeopleTab() {
                   </SelectContent>
                 </Select>
               </FormField>
+              {viewerIsSuperAdmin && <AccountTypeField id="invite-account-type" value={draft.accountType} onChange={(accountType) => setDraft({ ...draft, accountType })} canChange />}
             </FormSection>
 
             <FormSection icon={ShieldCheck} title="Access" description="Their role, how they first sign in, and identity checks.">
@@ -963,7 +977,7 @@ function UsersPeopleTab() {
               <span className="text-xs text-muted-foreground">
                 Fills in job title, employee ID, phone, employment type, work site, join date, manager, GitHub and face verification
                 {viewerRole === "SUPER_ADMIN" ? ", and the date of birth" : ""} from the file. Empty cells leave a field as it is; name, role,
-                status and password are only changed through Edit.
+                status, account type and password are only changed through Edit.
               </span>
             </span>
           </label>
@@ -975,7 +989,7 @@ function UsersPeopleTab() {
           if (!(pickableRoles as string[]).includes(role)) {
             return (roles as readonly string[]).includes(role) ? (roleRefusalReason(viewerRole, role, { hrmsCore }) ?? `Role ${role} can't be granted here`) : `Invalid role "${row.role}" — must be one of ${pickableRoles.join(", ")}`;
           }
-          return userCsvDateProblem(row);
+          return userCsvAccountTypeProblem(row, { isSuperAdmin: viewerIsSuperAdmin, updating: bulkUpdateExisting }) ?? userCsvDateProblem(row);
         }}
         onUpload={(rows) => userApi.bulkCreate(rows, { updateExisting: bulkUpdateExisting })}
         onUploaded={() => refreshUserViews(queryClient)}
@@ -1157,6 +1171,15 @@ export function UsersPage() {
   );
 }
 
+/** "Employed from" starts at the join date, or today. Going back to External drops a day that was only filled in for it. */
+function joinDateForType(current: string, saved: string | null | undefined, employee: { was: boolean; is: boolean }): string {
+  if (employee.is) return current || localDateKey(new Date());
+  return employee.was ? (saved ?? "") : current;
+}
+
+/** Sent in the same save as the new type. Any other change of the join date is saved with the birthday fields. */
+const employedFromPatch = (joinsNow: boolean, joinDate: string) => (joinsNow ? { joinDate } : {});
+
 export function UserEditDialog({
   user,
   onClose,
@@ -1170,7 +1193,8 @@ export function UserEditDialog({
 }) {
   const viewerRole = useAuthStore((s) => s.user?.role);
   // entitled, not enabled: the server's grant rule is "the plan includes HRMS core".
-  const hrmsCore = useHrmsStatus()?.entitled.core ?? false;
+  const hrmsStatus = useHrmsStatus();
+  const hrmsCore = hrmsStatus?.entitled.core ?? false;
   const viewerIsSuperAdmin = viewerRole === "SUPER_ADMIN";
   const [form, setForm] = useState({
     name: "",
@@ -1191,7 +1215,8 @@ export function UserEditDialog({
     workMode: "none",
     probationEndDate: "",
     lastWorkingDate: "",
-    gender: "none"
+    gender: "none",
+    accountType: "EMPLOYEE" as AccountType
   });
   // 7.0.0 celebrations: the join date, read on its own (the user list never carries it). The birthday
   // arrives in the same response ONLY for a super admin (the API omits it for everyone else), so its
@@ -1233,7 +1258,8 @@ export function UserEditDialog({
         workMode: user.workMode ?? "none",
         probationEndDate: user.probationEndDate?.slice(0, 10) ?? "",
         lastWorkingDate: user.lastWorkingDate?.slice(0, 10) ?? "",
-        gender: user.gender ?? "none"
+        gender: user.gender ?? "none",
+        accountType: user.accountType ?? "EMPLOYEE"
       });
       setExtraRoles(user.heldRoles.filter((r) => r !== user.role.name));
     }
@@ -1245,7 +1271,11 @@ export function UserEditDialog({
   const viewerId = useAuthStore((s) => s.user?.id);
   // An ADMIN may open a super admin's profile (from the name in the list) but not change it.
   const readOnly = user ? rowActionLocks({ id: viewerId, role: viewerRole }, user).edit : false;
+  // Not before the plan is known: the reason would be wrong.
+  const withheld = user && hrmsStatus ? withheldRoles(viewerRole, { hrmsCore, alreadyHeld: user.heldRoles }) : null;
   const leaveOn = useLeaveEnabled();
+  const savedJoinDate = celebrationFields.data?.joinDate;
+  const joinsNow = becomesEmployee(user?.accountType, form.accountType);
   const save = () =>
     onSubmit({
       name: form.name.trim(),
@@ -1278,6 +1308,8 @@ export function UserEditDialog({
       ...(form.probationEndDate !== (user?.probationEndDate?.slice(0, 10) ?? "") ? { probationEndDate: form.probationEndDate || null } : {}),
       ...(form.lastWorkingDate !== (user?.lastWorkingDate?.slice(0, 10) ?? "") ? { lastWorkingDate: form.lastWorkingDate || null } : {}),
       ...(form.gender !== (user?.gender ?? "none") ? { gender: form.gender === "none" ? null : (form.gender as "FEMALE" | "MALE" | "OTHER") } : {}),
+      ...changedAccountType(form.accountType, user?.accountType),
+      ...employedFromPatch(joinsNow, form.joinDate),
       // Only when it was shown AND changed: an unchanged save must not rewrite a private field.
       ...(celebrationFields.data && "dateOfBirth" in celebrationFields.data && form.dateOfBirth !== (celebrationFields.data.dateOfBirth ?? "")
         ? { dateOfBirth: form.dateOfBirth || null }
@@ -1304,7 +1336,7 @@ export function UserEditDialog({
             ) : (
               <>
                 <Button variant="outline" onClick={onClose}>Cancel</Button>
-                <Button onClick={save} disabled={!form.name.trim() || !form.email.trim()}>
+                <Button onClick={save} disabled={!form.name.trim() || !form.email.trim() || (joinsNow && !form.joinDate)}>
                   <Save className="h-4 w-4" aria-hidden="true" />
                   Save changes
                 </Button>
@@ -1372,7 +1404,7 @@ export function UserEditDialog({
                   </Select>
                 </FormField>
               )}
-              {celebrationFields.data && (
+              {celebrationFields.data && !joinsNow && (
                 <FormField label="Join date" htmlFor="ue-join-date" hint="Used for work anniversaries when celebrations are on.">
                   <Input id="ue-join-date" type="date" value={form.joinDate} onChange={(e) => setForm({ ...form, joinDate: e.target.value })} />
                 </FormField>
@@ -1408,6 +1440,16 @@ export function UserEditDialog({
               <FormField label="Employee ID" htmlFor="ue-employee-code" hint="Unique in the workspace. Also set by the CSV upload.">
                 <Input id="ue-employee-code" value={form.employeeCode} maxLength={64} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} placeholder="e.g. E-1042" />
               </FormField>
+              <AccountTypeField
+                id="ue-account-type"
+                value={form.accountType}
+                onChange={(accountType) => setForm({ ...form, accountType, joinDate: joinDateForType(form.joinDate, savedJoinDate, { was: joinsNow, is: becomesEmployee(user.accountType, accountType) }) })}
+                employedFrom={form.joinDate}
+                onEmployedFrom={(joinDate) => setForm({ ...form, joinDate })}
+                canChange={viewerIsSuperAdmin}
+                saved={user.accountType ?? "EMPLOYEE"}
+                userId={user.id}
+              />
             </FormSection>
 
             <FormSection icon={ShieldCheck} title="Access" description="What they can do, and whether they can sign in.">
@@ -1415,7 +1457,7 @@ export function UserEditDialog({
                 <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value })}>
                   <SelectTrigger id="ue-role"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles, self: user?.id === viewerId }).map((role) => <SelectItem key={role} value={role}>{role.replaceAll("_", " ")}</SelectItem>)}
+                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles }).map((role) => <SelectItem key={role} value={role}>{role.replaceAll("_", " ")}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </FormField>
@@ -1443,7 +1485,7 @@ export function UserEditDialog({
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label className="text-xs text-muted-foreground">Also grant (optional) — this account can switch between every role checked here</Label>
                   <div className="flex flex-wrap gap-4">
-                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles, self: user?.id === viewerId })
+                    {assignableRoles(viewerRole, { hrmsCore, alreadyHeld: user?.heldRoles })
                       .filter((role) => role !== form.role)
                       .map((role) => (
                         <label key={role} className="flex items-center gap-1.5 text-sm">
@@ -1454,7 +1496,14 @@ export function UserEditDialog({
                           {role.replace("_", " ")}
                         </label>
                       ))}
+                    {withheld?.roles.map((role) => (
+                      <label key={role} className="flex cursor-not-allowed items-center gap-1.5 text-sm text-muted-foreground">
+                        <Checkbox checked={false} disabled aria-describedby="ue-withheld-roles" />
+                        {role.replace("_", " ")}
+                      </label>
+                    ))}
                   </div>
+                  {withheld && <p id="ue-withheld-roles" className="text-xs text-muted-foreground">{withheld.reason}</p>}
                 </div>
               )}
             </FormSection>
@@ -1501,6 +1550,10 @@ export function UserEditDialog({
   );
 }
 
+function changedAccountType(next: AccountType, saved: AccountType = "EMPLOYEE"): { accountType?: AccountType } {
+  return next === saved ? {} : { accountType: next };
+}
+
 /** `{ [key]: value }` when the trimmed text differs from what was saved ("" clears → null), else {}. */
 function changedText<K extends string>(key: K, value: string, saved: string | null | undefined): Partial<Record<K, string | null>> {
   const next = value.trim();
@@ -1529,6 +1582,7 @@ function UserProfileCard({ user }: Readonly<{ user: UserRow }>) {
           <ProfileCardBadge icon={<span className={cn("block h-2 w-2 rounded-full", active ? "bg-success" : "bg-muted-foreground")} aria-hidden="true" />}>
             {STATUS_WORD[user.status] ?? user.status}
           </ProfileCardBadge>
+          <AccountTypeBadge type={user.accountType} card />
         </>
       }
       footer={

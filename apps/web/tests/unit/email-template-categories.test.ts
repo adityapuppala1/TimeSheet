@@ -49,7 +49,8 @@ describe("categoryOf", () => {
     expect(categoryOf("reminder.daily")).toBe("timesheets");
     expect(categoryOf("reminder.punch_in")).toBe("attendance");
     expect(categoryOf("goal.digest")).toBe("digests");
-    expect(categoryOf("hr.probation")).toBe("leave");
+    expect(categoryOf("hr.probation")).toBe("exits");
+    expect(categoryOf("hr.wfh_cancelled")).toBe("attendance");
     // The storage warning is a plan limit, read by the same super admins as the billing mail.
     expect(categoryOf("storage.warning")).toBe("billing");
   });
@@ -58,6 +59,18 @@ describe("categoryOf", () => {
     // "reset" is an exact key, not a prefix — "resetting.x" is not an account email.
     expect(categoryOf("reset")).toBe("account");
     expect(categoryOf("resetting.x")).toBe("other");
+  });
+});
+
+describe("the HR areas", () => {
+  it("splits HR mail into its own areas, with People & HR for the rest", () => {
+    expect(categoryOf("leave.decided")).toBe("leave");
+    expect(categoryOf("hr.candidate_offer")).toBe("hiring");
+    expect(categoryOf("hr.interview")).toBe("hiring");
+    expect(categoryOf("hr.joiner_link")).toBe("joining");
+    expect(categoryOf("hr.exit_handover")).toBe("exits");
+    expect(categoryOf("hr.expense_paid")).toBe("pay");
+    expect(categoryOf("hr.document_expiring")).toBe("people");
   });
 });
 

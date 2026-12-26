@@ -34,15 +34,18 @@ import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings, isoDate } from "./attendance-settings.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
 import { assertAttendanceOn, isAttendanceOn } from "./attendance-punch.service.js";
+import { rosterWorksInRange } from "./attendance-shift.service.js";
 import { assertTeamScope, loadHolidays, peopleWhere } from "./attendance-team.service.js";
 import { audit } from "./audit.service.js";
 import { dispatchNotification } from "./notify.service.js";
 import { decisionEmail, requestedEmail } from "./attendance-request-mail.js";
 import { templates } from "./mail-templates.js";
-import { NOT_DEACTIVATED } from "./people-visibility.service.js";
+import { NOT_DEACTIVATED, COUNTED_PEOPLE, assertEmployee, isEmployee } from "./people-visibility.service.js";
 import { addDaysKey, dayPortions } from "./leave-calc.js";
 import { delegatesOf } from "./approval-delegation.service.js";
-import { resolveDecisionRight, type Fallback } from "./leave.service.js";
+import { approverForNew, approverPoolRoles, queueOwnerWhere, queueRight, resolveDecisionRight, waitsOnActor, type Fallback } from "./leave.service.js";
+import { holderWhere } from "./hr-recipients.js";
+import { recordOwnDecision } from "./admin-notices.js";
 import { getPlanningSettings } from "./planning.service.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
 import {
@@ -187,15 +190,15 @@ async function fullLeaveDays(db: Prisma.TransactionClient | typeof prisma, userI
 async function personFacts(userId: string) {
   const person = await prisma.user.findFirst({
     where: { id: userId, ...NOT_DEACTIVATED },
-    select: { id: true, name: true, timezone: true, managerId: true, holidayCalendarId: true, workMode: true }
+    select: { id: true, name: true, timezone: true, managerId: true, holidayCalendarId: true, workMode: true, accountType: true }
   });
   if (!person) throw new AppError(404, "User not found");
   return person;
 }
 
 async function workingDaysFor(person: { id: string; holidayCalendarId: string | null }, from: string, to: string): Promise<string[]> {
-  const [planning, holidayOf] = await Promise.all([getPlanningSettings(), loadHolidays([person.holidayCalendarId], from, to)]);
-  return wfhWorkingDays(from, to, { workingDays: planning.workingDays, isHoliday: (d) => Boolean(holidayOf(person.holidayCalendarId, d, person.id)) });
+  const [planning, holidayOf, rosterWorks] = await Promise.all([getPlanningSettings(), loadHolidays([person.holidayCalendarId], from, to), rosterWorksInRange([person.id], from, to)]);
+  return wfhWorkingDays(from, to, { workingDays: planning.workingDays, worksOn: (d) => rosterWorks(person.id, d), isHoliday: (d) => Boolean(holidayOf(person.holidayCalendarId, d, person.id)) });
 }
 
 /* ------------------------------------------------------------------ *
@@ -210,7 +213,7 @@ export async function getMyWfh(userId: string, now: Date = new Date()) {
   const today = todayKeyFor(now, person.timezone, serverTimezone);
   const quarter = quarterOf(today);
   const modes = wfhModes(settings.wfhWorkModes);
-  const eligible = wfhEligible(person.workMode as WorkModeValue | null, modes);
+  const eligible = isEmployee(person) && wfhEligible(person.workMode as WorkModeValue | null, modes);
   const quota = Number(settings.wfhDaysPerQuarter ?? 6);
   const facts = await quarterFacts(prisma, userId, quarter);
   const rows = await prisma.workFromHomeRequest.findMany({
@@ -240,9 +243,9 @@ async function approverRecipients(request: { userId: string; approverId: string 
     const manager = await prisma.user.findFirst({ where: { id: request.approverId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } });
     if (manager) return [manager, ...(await delegatesOf(manager.id)).filter((d) => d.id !== request.userId && d.id !== manager.id)];
   }
-  const roles = fallback === "SUPER_ADMINS" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+  const roles = approverPoolRoles(fallback);
   return prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, id: { not: request.userId }, role: { name: { in: roles as never } } },
+    where: { ...holderWhere(roles), id: { not: request.userId } },
     select: { id: true, name: true },
     take: 25
   });
@@ -275,6 +278,7 @@ export async function requestWfh(input: WfhInput) {
   const now = input.now ?? new Date();
   const settings = await getAttendanceSettings();
   const person = await personFacts(input.userId);
+  assertEmployee(person);
   if (!wfhEligible(person.workMode as WorkModeValue | null, wfhModes(settings.wfhWorkModes))) {
     throw new AppError(422, "Work from home is for office-based people. Your work mode does not include a work-from-home allowance.", { code: "WFH_NOT_ELIGIBLE" });
   }
@@ -288,6 +292,7 @@ export async function requestWfh(input: WfhInput) {
   const autoApprove = settings.wfhRequiresApproval === false;
   const manager = person.managerId ? await prisma.user.findFirst({ where: { id: person.managerId, ...NOT_DEACTIVATED }, select: { id: true } }) : null;
 
+  const approverId = await approverForNew(person.id, manager?.id, "leave.wfh", settings.leaveApprovalFallback ?? "ADMINS");
   const created = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, person.id);
     const facts = await quarterFacts(tx, person.id, quarter);
@@ -308,7 +313,7 @@ export async function requestWfh(input: WfhInput) {
         reason: input.reason?.trim() || null,
         status: autoApprove ? "APPROVED" : "PENDING",
         overQuota: verdict.overQuota,
-        approverId: manager?.id ?? null,
+        approverId,
         decidedAt: autoApprove ? now : null,
         decisionNote: autoApprove ? "Approved automatically: this workspace does not ask for approval." : null
       },
@@ -369,7 +374,7 @@ export async function listWfhInbox(actor: { id: string; role: string }, now: Dat
   const settings = await getAttendanceSettings();
   const fallback: Fallback = settings.leaveApprovalFallback ?? "ADMINS";
   const rows = await prisma.workFromHomeRequest.findMany({
-    where: { status: "PENDING", userId: { not: actor.id } },
+    where: { status: "PENDING", ...queueOwnerWhere(actor) },
     orderBy: { startDate: "asc" },
     // Organisation-wide pending rows, filtered below by decision right: generous, so a manager's own
     // reports are not crowded out by other teams' requests.
@@ -382,10 +387,10 @@ export async function listWfhInbox(actor: { id: string; role: string }, now: Dat
   const quota = Number(settings.wfhDaysPerQuarter ?? 6);
   const out = [];
   for (const r of rows) {
-    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, now);
-    if (!right || right.right === "OVERRIDE") continue;
+    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, "leave.wfh", now);
+    if (!waitsOnActor(right)) continue;
     const facts = await quarterFacts(prisma, r.userId, r.quarter);
-    out.push({ ...publicWfh(r, { withReason: true }), onBehalfOf: right.onBehalfOfId, quarterUsed: facts.approved, quota });
+    out.push({ ...publicWfh(r, { withReason: true }), ...queueRight(right), quarterUsed: facts.approved, quota });
   }
   return { total: out.length, items: out };
 }
@@ -398,7 +403,7 @@ export async function decideWfh(input: { actor: { id: string; role: string; name
   const request = await prisma.workFromHomeRequest.findUnique({ where: { id: input.requestId } });
   // Same 403 for "no such request" and "not yours": the id is not a probe.
   if (!request) throw new AppError(403, OUT_OF_SCOPE);
-  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, now);
+  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, "leave.wfh", now);
   if (!right) throw new AppError(403, OUT_OF_SCOPE);
   if (request.status !== "PENDING") throw new AppError(409, `This request is already ${request.status.toLowerCase()}.`, { code: "WFH_ALREADY_DECIDED" });
   const approve = input.decision === "APPROVE";
@@ -421,6 +426,9 @@ export async function decideWfh(input: { actor: { id: string; role: string; name
     overriddenBySuperAdmin: right.right === "OVERRIDE",
     ...(right.onBehalfOfId ? { onBehalfOf: right.onBehalfOfId } : {})
   });
+  if (right.own) {
+    await recordOwnDecision(input.actor, { action: "attendance.wfh_self_decided", entity: "WorkFromHomeRequest", entityId: request.id, decision: approve ? "APPROVED" : "REJECTED", what: "work-from-home request" });
+  }
   const summary = rangeSummary(toKey(request.startDate), toKey(request.endDate), request.days);
   await dispatchNotification({
     userId: request.userId,
@@ -495,7 +503,7 @@ export async function listWfhRequests(actor: { id: string; role: string }, quart
   await assertWfhOn();
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") throw new AppError(403, "Only administrators can list work-from-home requests.");
   const rows = await prisma.workFromHomeRequest.findMany({
-    where: { quarter, status: { in: ["PENDING", "APPROVED"] }, ...(userId ? { userId } : {}), user: { ...NOT_DEACTIVATED } },
+    where: { quarter, status: { in: ["PENDING", "APPROVED"] }, ...(userId ? { userId } : {}), user: COUNTED_PEOPLE },
     include: { user: USER_SELECT },
     orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
     take: 2000
@@ -510,7 +518,7 @@ export async function wfhQuarterReport(quarter: string) {
   const modes = wfhModes(settings.wfhWorkModes);
   const quota = Number(settings.wfhDaysPerQuarter ?? 6);
   const [people, rows] = await Promise.all([
-    prisma.user.findMany({ where: { ...NOT_DEACTIVATED, isAgent: false }, select: { id: true, name: true, email: true, employeeCode: true, workMode: true, department: true }, orderBy: { name: "asc" } }),
+    prisma.user.findMany({ where: COUNTED_PEOPLE, select: { id: true, name: true, email: true, employeeCode: true, workMode: true, department: true }, orderBy: { name: "asc" } }),
     prisma.workFromHomeRequest.findMany({ where: { quarter, status: { in: ["PENDING", "APPROVED"] } }, select: { userId: true, status: true, days: true, overQuota: true } })
   ]);
   const byUser = new Map<string, { approved: number; pending: number; flagged: number }>();
@@ -557,6 +565,7 @@ export type ImportedWfhOutcome = "CREATED" | "DUPLICATE" | "NOT_WORKING_DAY";
  */
 export async function recordImportedWfh(input: { userId: string; date: string; note?: string | null; actorId: string; dryRun: boolean }): Promise<{ outcome: ImportedWfhOutcome; overQuota: boolean }> {
   const person = await personFacts(input.userId);
+  assertEmployee(person);
   const days = await workingDaysFor(person, input.date, input.date);
   if (days.length === 0) return { outcome: "NOT_WORKING_DAY", overQuota: false };
   const settings = await getAttendanceSettings();

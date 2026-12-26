@@ -40,6 +40,11 @@ describe("isMissedDayReasonRequired (pure)", () => {
     // ...but a Sunday IS a working day in a workspace that works Sundays.
     expect(isMissedDayReasonRequired({ ...base, workDateKey: "2026-11-15", workingDays: [0, 1, 2, 3, 4] })).toBe(true);
   });
+  it("goes by a published roster where there is one", () => {
+    expect(isMissedDayReasonRequired({ ...base, rosterWorks: false })).toBe(false);
+    expect(isMissedDayReasonRequired({ ...base, workDateKey: "2026-11-15", rosterWorks: true })).toBe(true);
+    expect(isMissedDayReasonRequired({ ...base, workDateKey: "2026-11-15", rosterWorks: null })).toBe(false);
+  });
   it("never for a holiday", () => {
     expect(isMissedDayReasonRequired({ ...base, isHoliday: true })).toBe(false);
   });
@@ -140,6 +145,7 @@ type State = {
   entriesOnDay: number;
   reasonExists: boolean;
   holidays: string[];
+  roster?: Array<{ userId: string; date: Date; kind: string; startMinute: number | null; endMinute: number | null }>;
 };
 let state: State;
 let client: PrismaClient;
@@ -156,6 +162,7 @@ function fakeClient(): PrismaClient {
     holiday: {
       findFirst: vi.fn(async ({ where }: any) => (state.holidays.includes(where.date.toISOString().slice(0, 10)) ? { name: "Founders day" } : null))
     },
+    attendanceRosterDay: { findMany: vi.fn(async () => state.roster ?? []) },
     missedReasonOption: { findMany: vi.fn(async () => enabledOptions) },
     payrollMonthLock: {
       findMany: vi.fn(async ({ where }: any) => (state.locked ?? []).filter((m) => where.month.in.includes(m)).map((month) => ({ month })))
@@ -284,6 +291,7 @@ describe("when the rule does not apply, nothing is asked and nothing is saved", 
   it.each([
     ["today", () => {}, "2026-11-18"],
     ["a weekend", () => {}, "2026-11-15"],
+    ["a rostered day off", () => (state.roster = [{ userId: AUTHOR.id, date: new Date("2026-11-17T00:00:00Z"), kind: "OFF", startMinute: null, endMinute: null }]), "2026-11-17"],
     ["a holiday", () => (state.holidays = ["2026-11-16"]), "2026-11-16"],
     ["a second entry on the day", () => (state.entriesOnDay = 1), "2026-11-17"],
     ["a day that already has a reason", () => (state.reasonExists = true), "2026-11-17"],
@@ -296,6 +304,12 @@ describe("when the rule does not apply, nothing is asked and nothing is saved", 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(savedReasons).toEqual([]);
   });
+});
+
+it("a rostered Sunday is a day of work, so its reason is asked for", async () => {
+  state.roster = [{ userId: AUTHOR.id, date: new Date("2026-11-15T00:00:00Z"), kind: "SHIFT", startMinute: 540, endMinute: 1020 }];
+  const res = await request(buildApp()).post("/api/timesheets/draft").send(entry("2026-11-15"));
+  expect(res.body.code).toBe("MISSED_DAY_REASON_REQUIRED");
 });
 
 describe("the MCP log_timesheet_entry tool", () => {

@@ -4,10 +4,12 @@
  * import (data-transfer.service.ts), so an imported policy passes exactly the checks a person
  * saving the same values on screen would. Moved here unchanged from the two controllers in 7.6.
  */
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { z } from "zod";
+import { SUPER_ADMIN_ONLY_SETTINGS, SUPER_ADMIN_ONLY_TO_SWITCH_OFF } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
+import { clearComingRoster, tellRosterEnded } from "./attendance-roster/switch-off.js";
 import { audit } from "./audit.service.js";
 import {
   ABSENCE_KEYS,
@@ -22,6 +24,7 @@ import {
 import { isHrmsModuleOn } from "./hrms-settings.service.js";
 import { payrollModuleSwitchedOn } from "./payroll-month-guard.service.js";
 import { lapseLeadProblem, type leaveSettingsBody } from "./leave.service.js";
+import { changedSettings, withoutReservedSettings, withoutReservedSwitchOffs, type SettingsActor } from "./super-admin-settings.js";
 
 /** The punch-out settings that are checked together (punchOutSettingsProblem). */
 export const PUNCH_OUT_KEYS = ["punchOutReminderEnabled", "punchOutReminderAfterMinutes", "autoPunchOutEnabled", "autoPunchOutAfterMinutes"] as const;
@@ -93,12 +96,29 @@ async function assertPlanAllowsSettings(body: AttendanceSettingsInput): Promise<
 }
 
 /**
+ * The body as this actor may save it. The AI switches of attendance, and what needs approval, are a super admin's: from an HR Admin
+ * a changed one is refused, and an unchanged one left out of the write. The payroll month lock is theirs to switch on, not off.
+ */
+export async function attendanceSettingsFor(actor: SettingsActor, body: AttendanceSettingsInput): Promise<AttendanceSettingsInput> {
+  if (actor.role === "SUPER_ADMIN") return body;
+  const current = await getAttendanceSettings();
+  return withoutReservedSwitchOffs(actor, withoutReservedSettings(actor, body, current, SUPER_ADMIN_ONLY_SETTINGS.attendance), current, SUPER_ADMIN_ONLY_TO_SWITCH_OFF.attendance);
+}
+
+/** The leave settings as this actor may save them: who approves without a manager, and whether another system's approval counts, are a super admin's. */
+export async function leaveSettingsFor(actor: SettingsActor, body: z.infer<typeof leaveSettingsBody>): Promise<z.infer<typeof leaveSettingsBody>> {
+  if (actor.role === "SUPER_ADMIN") return body;
+  return withoutReservedSettings(actor, body, await getAttendanceSettings(), SUPER_ADMIN_ONLY_SETTINGS.leave);
+}
+
+/**
  * The attendance settings PUT, as a function: Settings → Attendance & Leave and the policy import
  * (data-transfer.service.ts) save through exactly the same checks. The caller has already parsed the
  * body with attendanceSettingsBody and asserted the attendance entitlement.
  */
-export async function saveAttendanceSettings(actorId: string, body: AttendanceSettingsInput) {
+export async function saveAttendanceSettings(actorId: string, body: AttendanceSettingsInput, ip?: string) {
   const { lateMark, absence, anomaly } = await validateAttendanceSettings(body);
+  const changed = changedSettings(body, await getAttendanceSettings());
   const data = {
     ...body,
     ...lateMark,
@@ -109,22 +129,40 @@ export async function saveAttendanceSettings(actorId: string, body: AttendanceSe
     ...(body.streetMapAttribution === "" ? { streetMapAttribution: null } : {})
   };
 
-  const write: AttendanceSettingsWrite<Awaited<ReturnType<typeof prisma.globalAttendanceSettings.upsert>>> = (db) =>
+  const plain = (db: SettingsDb) =>
     db.globalAttendanceSettings.upsert({
       where: { id: "global" },
       update: { ...data, updatedById: actorId },
       create: { id: "global", ...data, updatedById: actorId }
     });
+  let ended: string[] = [];
+  const write: AttendanceSettingsWrite<Awaited<ReturnType<typeof plain>>> = body.rosterEnabled === false || body.attendanceEnabled === false ? (db) => switchRosterOff(db, actorId, plain, (ids) => (ended = ids)) : plain;
   if (!saveWrapper && body.probationMonths !== undefined && body.probationMonths !== null) {
     console.error("[settings-save] no probation-length freeze is registered: probationMonths saved without freezing current probation ends (app.ts must import hr-probation/probation-months-freeze.js)");
   }
   const updated = await (saveWrapper?.(actorId, body, write) ?? write(prisma));
-  await audit(actorId, "attendance.settings_updated", "GlobalAttendanceSettings", "global", body);
+  tellRosterEnded(ended);
+  await audit(actorId, "attendance.settings_updated", "GlobalAttendanceSettings", "global", { changed }, ...(ip ? [{ ipAddress: ip }] : []));
   return updated;
 }
 
+type SettingsDb = Pick<Prisma.TransactionClient, "globalAttendanceSettings">;
+
+/** Programme phase 9 D22, for the roster's own switch and for attendance, without which there is no roster: in one transaction with the settings write. The settings row is locked first, so a publish that runs now is
+ *  over before the days to come are taken away, and none can start after. */
+async function switchRosterOff<T>(db: Prisma.TransactionClient, actorId: string, save: (tx: SettingsDb) => Promise<T>, onEnded: (userIds: string[]) => void): Promise<T> {
+  const steps = async (tx: Prisma.TransactionClient) => {
+    const [row] = await tx.$queryRaw<Array<{ rosterEnabled: unknown }>>`SELECT rosterEnabled FROM \`GlobalAttendanceSettings\` WHERE id = 'global' FOR UPDATE`;
+    const saved = await save(tx);
+    if (row !== undefined && Number(row.rosterEnabled) === 1) onEnded(await clearComingRoster(tx, actorId));
+    return saved;
+  };
+  if (db !== prisma) return steps(db);
+  return prisma.$transaction(steps, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30_000 });
+}
+
 /** The settings write, run on the client given (the root client, or a wrapper's transaction). */
-export type AttendanceSettingsWrite<T> = (db: Pick<Prisma.TransactionClient, "globalAttendanceSettings">) => Promise<T>;
+export type AttendanceSettingsWrite<T> = (db: Prisma.TransactionClient) => Promise<T>;
 /** A wrapper around the write: null = not this save's business (the plain write runs). */
 export type AttendanceSettingsSaveWrapper = <T>(actorId: string, body: AttendanceSettingsInput, write: AttendanceSettingsWrite<T>) => Promise<T> | null;
 
@@ -213,12 +251,13 @@ export async function leaveYearLocked(): Promise<boolean> {
  */
 export async function saveLeaveSettings(actorId: string, body: z.infer<typeof leaveSettingsBody>) {
   await validateLeaveSettings(body);
+  const changed = changedSettings(body, await getAttendanceSettings());
   const updated = await prisma.globalAttendanceSettings.upsert({
     where: { id: "global" },
     update: { ...body, updatedById: actorId },
     create: { id: "global", ...body, updatedById: actorId }
   });
-  await audit(actorId, "leave.settings_updated", "GlobalAttendanceSettings", "global", body);
+  await audit(actorId, "leave.settings_updated", "GlobalAttendanceSettings", "global", { changed });
   return publicLeaveSettings(updated);
 }
 

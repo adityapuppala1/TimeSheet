@@ -55,6 +55,7 @@ vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     globalAttendanceSettings: { upsert: async () => ({ ...settingsRow }), findUnique: async () => ({ ...settingsRow }) },
     // Shift lookup: nobody here is on a shift, so everyone keeps the workspace day.
+    attendanceRosterDay: { findMany: async () => [] },
     attendanceShiftAssignment: { findMany: async () => [] },
     user: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => {

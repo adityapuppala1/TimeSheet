@@ -66,9 +66,9 @@ function dueCopy(person: Person, review: HrProbationScheduledReview, toManager: 
     ? { title: `${person.name}'s ${label} is due`, body: `${due} Write it from My team.`, link: "/app/team#probation-reviews", emailPath: "/app/team" }
     : {
         title: `${person.name}'s ${label} is due`,
-        body: `${due} Write it from Attendance > Organisation > Probation.`,
-        link: "/app/attendance/org?view=probation",
-        emailPath: "/app/attendance/org"
+        body: `${due} Write it from People > Probation.`,
+        link: "/app/people/probation",
+        emailPath: "/app/people/probation"
       };
 }
 

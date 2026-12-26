@@ -79,6 +79,17 @@ const lockRow = (month = MONTH) => world.payrollMonthLock!.find((l) => l.month =
 const pendingLeave = () =>
   world.leaveRequest.push({ id: "lr-p", userId: "emp", leaveTypeId: "type-PL", startDate: d("2026-11-10"), endDate: d("2026-11-10"), startHalf: "FULL", endHalf: "FULL", status: "PENDING", days: 1, leaveYear: 2026 });
 
+/** The month as the two-person flow leaves it: locked, its snapshot carrying who sent it. */
+const twoPersonLocked = (month = MONTH) => {
+  world.payrollMonthSnapshot!.push({ id: `snap-${month}`, month, version: 1, preparedById: "maker" });
+  world.payrollMonthLock!.push({ id: `lock-${month}`, month, status: "LOCKED", version: 1, snapshotId: `snap-${month}` });
+};
+/** HRMS is set up here, with payroll switched off again, and so is the month lock. */
+const payrollOffAgain = () => {
+  world.settings.payrollLockEnabled = false;
+  client.hrmsSettings = { findUnique: async () => ({ enabled: true, payrollEnabled: false }) };
+};
+
 /* ------------------------------------------------------------------ pure */
 
 describe("pure rules", () => {
@@ -123,6 +134,22 @@ describe("the guard helper", () => {
     client.payrollMonthLock = { findMany: async () => { throw new Error("must not be queried"); } };
     await expect(guard.assertMonthOpen("emp", "2026-11-10")).resolves.toBeUndefined();
     expect(await guard.lockedMonthsAmong(["2026-11"])).toEqual(new Set());
+  });
+
+  it("a month two people locked stays closed while payroll and the lock are switched off; one an admin locked alone opens, as before", async () => {
+    twoPersonLocked();
+    world.payrollMonthSnapshot!.push({ id: "alone", month: "2026-10", version: 1, preparedById: null });
+    world.payrollMonthLock!.push({ id: "l-10", month: "2026-10", status: "LOCKED", version: 1, snapshotId: "alone" });
+    // Two people are locking September right now; August was opened again.
+    world.payrollMonthLock!.push({ id: "l-09", month: "2026-09", status: "LOCKED", version: 1, snapshotId: null, lockRequestedById: "maker" });
+    world.payrollMonthLock!.push({ id: "l-08", month: "2026-08", status: "UNLOCKED", version: 2, snapshotId: null });
+    payrollOffAgain();
+    expect([...(await guard.lockedMonthsAmong(["2026-08", "2026-09", "2026-10", "2026-11"]))].sort()).toEqual(["2026-09", "2026-11"]);
+    await expect(guard.assertMonthOpen("emp", "2026-11-10")).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    await expect(guard.assertMonthOpen("emp", "2026-11-10", { payrollLockEnabled: false })).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
+    await expect(guard.assertMonthOpen("emp", "2026-10-10")).resolves.toBeUndefined();
+    world.settings.payrollLockEnabled = true;
+    await expect(guard.assertMonthOpen("emp", "2026-10-10")).rejects.toMatchObject({ code: "PAYROLL_MONTH_LOCKED" });
   });
 
   it("fails closed: a read that fails refuses the change", async () => {
@@ -291,6 +318,42 @@ describe("exporting a locked month", () => {
     expect(again.registerCsv).toBe(first.registerCsv);
     expect(JSON.stringify(again.report)).toBe(JSON.stringify(first.report));
     expect(again.report.rows.find((r) => r.userId === "emp")).toMatchObject({ present: 1, leaveDays: 0 });
+  });
+
+  it("keeps the saved figures of somebody whose account is no longer an employee's, and keeps them on the month when it is opened again and recounted", async () => {
+    await svc.lockMonth(ADMIN, MONTH, {}, NOW);
+    const first = await svc.payrollExport(MONTH, { now: NOW });
+    Object.assign(world.users.find((u) => u.id === "emp")!, { accountType: "EXTERNAL" });
+
+    const again = await svc.payrollExport(MONTH, { now: NOW });
+    expect(again.summaryCsv).toBe(first.summaryCsv);
+    expect(again.report.rows.find((r) => r.userId === "emp")).toMatchObject({ present: 1 });
+    expect((await svc.payrollExport(MONTH, { now: NOW, employee: "E1" })).report.rows.map((r) => r.userId)).toEqual(["emp"]);
+
+    await svc.unlockMonth(SUPER, MONTH, "A correction for November", NOW);
+    expect((await svc.payrollExport(MONTH, { now: NOW })).report.rows.find((r) => r.userId === "emp")).toMatchObject({ present: 1 });
+    expect(await exp.payrollLeftOut(MONTH)).toEqual([]);
+    const relock = await svc.lockMonth(SUPER, MONTH, {}, NOW);
+    expect(relock.state.history.map((h) => h.version)).toEqual([3, 1]);
+    expect((await svc.payrollExport(MONTH, { now: NOW })).report.rows.map((r) => r.userId)).toContain("emp");
+  });
+
+  it("an open month that was never locked leaves an External person out, and names them; so does one whose last version is without them", async () => {
+    Object.assign(world.users.find((u) => u.id === "emp")!, { accountType: "EXTERNAL" });
+    expect((await svc.payrollExport(MONTH, { now: NOW })).report.rows.map((r) => r.userId)).not.toContain("emp");
+    expect(await exp.payrollLeftOut(MONTH)).toEqual([{ userId: "emp", name: "Eve", wasLocked: false, external: true }]);
+
+    await svc.lockMonth(SUPER, MONTH, {}, NOW);
+    await svc.unlockMonth(SUPER, MONTH, "Another look at it", NOW);
+    expect((await svc.payrollExport(MONTH, { now: NOW })).report.rows.map((r) => r.userId)).not.toContain("emp");
+  });
+
+  it("somebody of the last locked version who is not in the month any more is named before it is locked again; a system account never stays", async () => {
+    await svc.lockMonth(ADMIN, MONTH, {}, NOW);
+    await svc.unlockMonth(SUPER, MONTH, "A correction for November", NOW);
+    Object.assign(world.users.find((u) => u.id === "emp")!, { accountType: "SYSTEM" });
+    expect((await svc.payrollExport(MONTH, { now: NOW })).report.rows.map((r) => r.userId)).not.toContain("emp");
+    expect(await exp.payrollLeftOut(MONTH)).toEqual([{ userId: "emp", name: "Eve", wasLocked: true, external: false }]);
   });
 
   it("a filtered export of a locked month is the snapshot's own rows, never live data", async () => {

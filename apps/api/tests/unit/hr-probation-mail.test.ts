@@ -143,7 +143,7 @@ describe("probation outcome notices (plan 5 D11)", () => {
     const n = toManager();
     expect(n.title).toBe("Asha Test's employment has been confirmed");
     expect(n.body).toContain("2026-09-10");
-    expect(n.link).toBe("/app/attendance/org?view=probation");
+    expect(n.link).toBe("/app/people/probation");
     expect(n.email.vars).toEqual({
       name: "Meera Test",
       subject: "An update about Asha Test's probation",

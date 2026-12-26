@@ -82,6 +82,7 @@ import {
 import { isPayrollLockOn, payrollMonthLabel } from "./payroll-month-guard.service.js";
 import { getPlanningSettings } from "./planning.service.js";
 import { parseReason, REVOKE_REASON_MAX, REVOKE_REASON_MIN } from "./revoke-reason.js";
+import { ACTIVE_PERSON_WHERE } from "./people-visibility.service.js";
 
 /** The role that owns payroll export, and therefore the lock. */
 const PAYROLL_ROLE_NAMES = ["ADMIN", "SUPER_ADMIN"] as const;
@@ -632,7 +633,8 @@ export async function lockMonth(
 export async function unlockMonth(actor: Actor, month: string, rawReason: unknown, now: Date = new Date()): Promise<PayrollLockState> {
   assertPayrollRole(actor);
   monthRange(month);
-  await assertLockFeature();
+  // With Attendance & Leave off (a plan change, say) nobody could switch the month lock on again, so a locked month still opens.
+  if (await attendanceOrLeaveOn()) await assertLockFeature();
   const reason = parseReason(rawReason);
   if (reason === null) {
     throw new AppError(422, `Give a reason between ${REVOKE_REASON_MIN} and ${REVOKE_REASON_MAX} characters for unlocking ${payrollMonthLabel(month)}.`, { code: "PAYROLL_UNLOCK_REASON_REQUIRED" });
@@ -662,7 +664,7 @@ export async function unlockMonth(actor: Actor, month: string, rawReason: unknow
 /** Active people in the payroll role, never an AI agent. */
 async function payrollAdmins() {
   return prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, role: { name: { in: [...PAYROLL_ROLE_NAMES] } } },
+    where: { ...ACTIVE_PERSON_WHERE, role: { name: { in: [...PAYROLL_ROLE_NAMES] } } },
     select: { id: true, name: true, timezone: true }
   });
 }

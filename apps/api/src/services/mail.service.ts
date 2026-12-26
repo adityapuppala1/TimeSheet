@@ -27,7 +27,10 @@ import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { decryptSecret } from "../utils/encryption.js";
+import { errorCodeOf } from "../utils/error-code.js";
 import { AGENT_MAIL_DOMAIN } from "./agent-identity.js";
+import { isMailHeldBack } from "./module-access.service.js";
+import { isPrivateMail } from "./private-mail.js";
 
 export { templates } from "./mail-templates.js";
 
@@ -219,6 +222,11 @@ async function getTransport(): Promise<MailTransportEntry> {
   return entry;
 }
 
+/** The address this workspace's mail comes from: the organiser of a calendar invitation. null when it cannot be read. */
+export async function workspaceMailAddress(): Promise<string | null> {
+  return extractEmail((await resolveMailConfig()).from).address;
+}
+
 /* ============================== From-address health ============================== */
 
 /** Reserved / non-deliverable TLDs per RFC 2606 + common dev placeholders. */
@@ -311,6 +319,13 @@ export async function getTransportStatus() {
   };
 }
 
+/** A small text file sent with a message (an interview's .ics). Kept with the queued body, so a retry carries it too. */
+export interface MailAttachment {
+  filename: string;
+  content: string;
+  contentType: string;
+}
+
 interface SendArgs {
   to: string;
   subject: string;
@@ -393,6 +408,7 @@ interface SendArgs {
    */
   headers?: Record<string, string>;
   messageId?: string;
+  attachments?: MailAttachment[];
 }
 
 export interface SendResult {
@@ -502,6 +518,33 @@ function requestedHeaders(meta: { headers?: Record<string, string>; requestedMes
 }
 
 /**
+ * How a log line names an email: its email log row, its template and, once sent, its Message-ID. Never an address or the subject:
+ * candidates and other people outside the workspace are written to as well, and the row holds both.
+ */
+const mailRef = (row: { id: string; template: string }) => `emailLogId=${row.id}, template=${row.template}`;
+
+/**
+ * The end of one message. The row of a private notice goes away with it: who got one and when is what would give a private report
+ * away, and a database copy would still hold it. While it waits for another try the row has to stay.
+ */
+async function settleLog(row: { id: string; template: string }, data: Prisma.EmailLogUpdateInput): Promise<void> {
+  if (isPrivateMail(row.template)) await prisma.emailLog.deleteMany({ where: { id: row.id } });
+  else await prisma.emailLog.update({ where: { id: row.id }, data });
+}
+
+/** One line about one mail. Nothing at all for a private notice: a line, even without a name, says that one went out and when. */
+function logMail(level: "info" | "warn" | "error", row: { template: string }, line: string): void {
+  if (!isPrivateMail(row.template)) console[level](line);
+}
+
+/** What a log line may say about a failed send. An SMTP reply usually repeats the recipient; the whole text is on the row. */
+function failureCodeOf(error: unknown): string {
+  const responseCode = (error as { responseCode?: unknown } | null)?.responseCode;
+  const code = errorCodeOf(error);
+  return typeof responseCode === "number" ? `${code} ${responseCode}` : code;
+}
+
+/**
  * Attempts ONE delivery of an EmailLog row and records the outcome.
  *
  * Shared verbatim by the first attempt (`sendMail`, below) and every retry
@@ -516,6 +559,7 @@ export async function attemptEmailDelivery(row: {
   id: string;
   to: string;
   subject: string;
+  template: string;
   attempts: number;
   metadata: unknown;
   payload: unknown;
@@ -524,7 +568,7 @@ export async function attemptEmailDelivery(row: {
   retryable?: boolean;
 }): Promise<SendResult> {
   const meta = (row.metadata ?? {}) as { bcc?: string[]; cc?: string[]; headers?: Record<string, string>; requestedMessageId?: string };
-  const body = (row.payload ?? {}) as { html?: string; text?: string };
+  const body = (row.payload ?? {}) as { html?: string; text?: string; attachments?: MailAttachment[] };
   const attempt = row.attempts + 1;
   const now = new Date();
 
@@ -534,8 +578,9 @@ export async function attemptEmailDelivery(row: {
   if (!transport) {
     const errorMessage =
       "No SMTP host configured. The email was NOT delivered. Configure one from Workspace Settings → Mail server, or set SMTP_HOST/PORT/USER/PASS in apps/api/.env and restart.";
-    console.warn(`[mail] (NOT DELIVERED) "${row.subject}" -> ${row.to} — ${errorMessage}`);
-    if (process.env.NODE_ENV !== "test") {
+    logMail("warn", row, `[mail] (NOT DELIVERED) (${mailRef(row)}) — ${errorMessage}`);
+    // An HR email names its candidate or employee in the body, so it has no preview.
+    if (process.env.NODE_ENV !== "test" && !row.template.startsWith("hr.")) {
       console.info("---- email body (preview only, not sent) ----");
       console.info(body.html ?? "");
       console.info("---- end preview ----");
@@ -543,12 +588,9 @@ export async function attemptEmailDelivery(row: {
     // Terminal, and deliberately NOT retried: an unconfigured transport does not become
     // configured in five minutes, and parking every notification in the queue meanwhile would
     // dump the backlog on the admin the moment they saved a host.
-    await prisma.emailLog.update({
-      where: { id: row.id },
-      // `Prisma.DbNull`, not `undefined` — `undefined` means "leave this column alone" to Prisma,
-      // which would keep the rendered body on a row nobody will ever send.
-      data: { status: "FAILED", errorMessage, attempts: attempt, lastAttemptAt: now, nextAttemptAt: null, payload: Prisma.DbNull }
-    });
+    // `Prisma.DbNull`, not `undefined` — `undefined` means "leave this column alone" to Prisma,
+    // which would keep the rendered body on a row nobody will ever send.
+    await settleLog(row, { status: "FAILED", errorMessage, attempts: attempt, lastAttemptAt: now, nextAttemptAt: null, payload: Prisma.DbNull });
     return { ok: false, status: "FAILED", errorMessage, emailLogId: row.id };
   }
 
@@ -562,27 +604,20 @@ export async function attemptEmailDelivery(row: {
       html: body.html ?? "",
       // Absent for every message that did not ask for a plain-text part; nodemailer ignores undefined.
       text: body.text,
+      ...(body.attachments?.length ? { attachments: body.attachments } : {}),
       ...requestedHeaders(meta)
     });
     const messageId = info.messageId;
-    console.info(
-      `[mail] SENT "${row.subject}" -> ${row.to}${meta.cc?.length ? ` (cc: ${meta.cc.join(", ")})` : ""}` +
-        `${attempt > 1 ? ` on attempt ${attempt}` : ""} (messageId=${messageId}${
-          info.response ? `, response=${info.response.toString().slice(0, 80)}` : ""
-        })`
-    );
-    await prisma.emailLog.update({
-      where: { id: row.id },
-      data: {
-        status: "SENT",
-        attempts: attempt,
-        lastAttemptAt: now,
-        nextAttemptAt: null,
-        // Cleared: the message is delivered, so the rendered body has no further job to do.
-        payload: Prisma.DbNull,
-        errorMessage: null,
-        metadata: { ...meta, messageId, response: info.response } as any
-      }
+    logMail("info", row, `[mail] SENT on attempt ${attempt} (${mailRef(row)}, messageId=${messageId})`);
+    await settleLog(row, {
+      status: "SENT",
+      attempts: attempt,
+      lastAttemptAt: now,
+      nextAttemptAt: null,
+      // Cleared: the message is delivered, so the rendered body has no further job to do.
+      payload: Prisma.DbNull,
+      errorMessage: null,
+      metadata: { ...meta, messageId, response: info.response } as any
     });
     return { ok: true, status: "SENT", emailLogId: row.id, messageId };
   } catch (error) {
@@ -595,20 +630,20 @@ export async function attemptEmailDelivery(row: {
     const exhausted = attempt >= MAX_SEND_ATTEMPTS;
 
     if (!retryable || exhausted) {
-      console.error(
-        `[mail] GAVE UP on "${row.subject}" -> ${row.to} after ${attempt} attempt(s)` +
-          `${retryable ? " (attempt limit reached)" : " (permanent failure)"}: ${reason}`
+      logMail(
+        "error",
+        row,
+        `[mail] GAVE UP after ${attempt} attempt(s), ${retryable ? "attempt limit reached" : "permanent failure"} (${mailRef(row)}): ${failureCodeOf(error)}`
       );
-      await prisma.emailLog.update({
-        where: { id: row.id },
-        data: { status: "FAILED", errorMessage: reason, attempts: attempt, lastAttemptAt: now, nextAttemptAt: null, payload: Prisma.DbNull }
-      });
+      await settleLog(row, { status: "FAILED", errorMessage: reason, attempts: attempt, lastAttemptAt: now, nextAttemptAt: null, payload: Prisma.DbNull });
       return { ok: false, status: "FAILED", errorMessage: reason, emailLogId: row.id };
     }
 
     const nextAttemptAt = nextSendAttemptAt(attempt);
-    console.warn(
-      `[mail] deferred "${row.subject}" -> ${row.to} (attempt ${attempt}/${MAX_SEND_ATTEMPTS}, retrying ${nextAttemptAt.toISOString()}): ${reason}`
+    logMail(
+      "warn",
+      row,
+      `[mail] deferred, attempt ${attempt}/${MAX_SEND_ATTEMPTS}, retrying ${nextAttemptAt.toISOString()} (${mailRef(row)}): ${failureCodeOf(error)}`
     );
     await prisma.emailLog.update({
       where: { id: row.id },
@@ -678,6 +713,12 @@ export async function sendMail(
     return { ok: false, status: "SKIPPED", errorMessage: "Recipient is an automation identity with no mailbox" };
   }
 
+  // Roles & access: mail that belongs only to modules every one of these colleagues has lost is not sent.
+  // Candidates, new joiners and guests are nobody's role and always get theirs (module-access.service.ts).
+  if (await isMailHeldBack(primaries, args.template)) {
+    return { ok: false, status: "SKIPPED", errorMessage: "The recipient's role can't use this module" };
+  }
+
   // A credential-bearing body is never written to the row — see SendArgs.sensitive. The row
   // itself still exists (who, what, when, and the outcome), it simply has nothing to retry with,
   // which is what `attemptEmailDelivery` reads as "terminal".
@@ -686,7 +727,7 @@ export async function sendMail(
   // Nor is it copied to the super-admin audit BCC: for a reset or set-password link that copy IS the
   // credential, usable by whoever opens it first, and the HR-grant re-key (user.controller.ts
   // #rekeyNewHrHolder) exists precisely so nobody in the granting chain holds one.
-  const computedBcc = args.skipBcc || sensitive ? [] : await getBccList(args.to, args.preferenceKey);
+  const computedBcc = args.skipBcc || sensitive || isPrivateMail(args.template) ? [] : await getBccList(args.to, args.preferenceKey);
   const recipients = new Set(args.to.split(",").map((a) => a.trim().toLowerCase()).filter(Boolean));
   const bcc = [...new Set([...computedBcc, ...(args.alwaysBcc ?? [])])].filter(
     (address) => address && !recipients.has(address.trim().toLowerCase())
@@ -699,6 +740,8 @@ export async function sendMail(
   const cc = Array.from(new Set(args.cc?.map((address) => address.trim()).filter(Boolean) ?? [])).filter(
     (address) => !toAddresses.has(address.toLowerCase())
   );
+
+  const payload = { html: args.html, ...(args.text ? { text: args.text } : {}), ...(args.attachments?.length ? { attachments: args.attachments } : {}) };
 
   // Written BEFORE the attempt, as it always was — a process that dies mid-send leaves a QUEUED
   // row the worker picks up, rather than an email nobody can account for.
@@ -716,7 +759,7 @@ export async function sendMail(
         ...(args.messageId ? { requestedMessageId: args.messageId } : {})
       } as any,
       status: "QUEUED",
-      payload: sensitive ? undefined : ({ html: args.html, ...(args.text ? { text: args.text } : {}) } as any)
+      payload: sensitive ? undefined : (payload as any)
     }
   });
 
@@ -725,9 +768,10 @@ export async function sendMail(
     id: log.id,
     to: log.to,
     subject: log.subject,
+    template: log.template,
     attempts: 0,
     metadata: log.metadata,
-    payload: { html: args.html, ...(args.text ? { text: args.text } : {}) },
+    payload,
     retryable: !sensitive
   });
 }

@@ -9,6 +9,7 @@ import { hrChecklistsApi, hrChecklistTemplatesKey } from "../../services/hr-api"
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Label } from "../ui/label";
+import { REQUIRED_LABEL_CLASS } from "../ui/form-section";
 import { toast } from "../ui/toaster";
 
 export interface HrChecklistStartDialogProps {
@@ -87,9 +88,10 @@ export function HrChecklistStartDialog({ open, subject, name, kind = "ONBOARDING
           {templates.data && startable.length === 0 && <p className="text-sm text-muted-foreground">There is no checklist template you can start.</p>}
           {startable.length > 0 && (
             <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor={`${base}-template`}>Checklist template</Label>
+              <Label htmlFor={`${base}-template`} className={REQUIRED_LABEL_CLASS}>Checklist template</Label>
               <select
                 id={`${base}-template`}
+                aria-required="true"
                 className="focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
                 value={templateId}
                 aria-describedby={problem ? errId : undefined}
@@ -110,7 +112,7 @@ export function HrChecklistStartDialog({ open, subject, name, kind = "ONBOARDING
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={close}>
-              Not yet
+              Cancel
             </Button>
             <Button type="submit" className="min-h-[44px]" disabled={sending || !templateId}>
               {sending ? "Starting..." : "Start checklist"}

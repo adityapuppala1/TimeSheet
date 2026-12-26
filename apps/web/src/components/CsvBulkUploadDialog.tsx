@@ -8,12 +8,13 @@
  * upload call differ, so those are the only things each caller passes in.
  */
 import Papa from "papaparse";
-import { Download, FileUp, Loader2, Upload } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { Download, Loader2, Upload } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
+import { CSV_ACCEPT, FileDropzone } from "./ui/file-dropzone";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
 export interface BulkUploadResult {
@@ -64,23 +65,21 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
   transformHeader,
   options
 }: CsvBulkUploadDialogProps<TRow>) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<TRow[]>([]);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const [results, setResults] = useState<BulkUploadResult[] | null>(null);
 
   function reset() {
     setRows([]);
     setRowErrors({});
-    setFileName(null);
+    setChosen([]);
     setResults(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
   function handleFile(file: File) {
-    setFileName(file.name);
+    setChosen([file]);
     setResults(null);
     Papa.parse<TRow>(file, {
       header: true,
@@ -151,18 +150,8 @@ export function CsvBulkUploadDialog<TRow extends Record<string, string>>({
             <Button type="button" variant="outline" size="sm" onClick={downloadSample}>
               <Download className="h-3.5 w-3.5" />Download sample CSV
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
-              <FileUp className="h-3.5 w-3.5" />Choose file
-            </Button>
-            {fileName && <span className="text-xs text-muted-foreground">{fileName}</span>}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              className="hidden"
-              onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
-            />
           </div>
+          <FileDropzone aria-label="CSV file" files={chosen} onChange={([file]) => (file ? handleFile(file) : reset())} maxFiles={1} accept={CSV_ACCEPT} disabled={uploading} hint="One CSV file" />
 
           {rows.length > 0 && !results && (
             <>

@@ -26,6 +26,7 @@ import { runInTenant } from "../helpers/tenant-context.js";
 vi.mock("../../src/config/control-prisma.js", () => ({
   controlPrisma: { orgAuthMethod: { findUnique: vi.fn().mockResolvedValue(null) } }
 }));
+vi.mock("../../src/services/workspace-switches.service.js", () => ({ readClosedModules: async () => [] }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ isMaintenanceActive: vi.fn().mockResolvedValue(false) }));
 vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: vi.fn().mockResolvedValue(100) }));
 

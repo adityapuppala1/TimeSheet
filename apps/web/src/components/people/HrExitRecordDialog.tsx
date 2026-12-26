@@ -4,7 +4,7 @@
  * Checks are the shared schemas', so the messages match the API's. The browser clock is never read: the day windows
  * are the server's, so the days start empty. A full-screen sheet below md.
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -15,19 +15,19 @@ import {
   hrExitRecordSchema,
   type HrExitInitiateType
 } from "@timesheet/shared";
-import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { HR_EXIT_NEEDS_APPROVAL, offboardingServerMessage } from "../../lib/hr-offboarding";
 import { runInBackground } from "../../lib/run-in-background";
-import { hrDirectoryKey, hrExitsApi, hrProfileApi } from "../../services/hr-api";
+import { hrExitsApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { DatePicker } from "../ui/date-picker";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
-import { Input } from "../ui/input";
+import { FORM_FIELD_FULL, FormSection, RequiredMark } from "../ui/form-section";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
-import { EXIT_SELECT, EXIT_SHEET, FieldError, REHIRE_OPTIONS, RadioField, rehireValue, type RadioChoice, type RehireChoice } from "./hr-exit-form";
+import { EXIT_SHEET, FieldError, REHIRE_OPTIONS, RadioField, rehireValue, type RadioChoice, type RehireChoice } from "./hr-exit-form";
 import { exitPath } from "./HrExitList";
+import { PersonPicker, type PickedPerson } from "./PersonPicker";
 
 type Kind = "RESIGNATION" | HrExitInitiateType;
 const KINDS: readonly RadioChoice<Kind>[] = [
@@ -40,7 +40,7 @@ const KINDS: readonly RadioChoice<Kind>[] = [
 export function HrExitRecordDialog({ open, onClose }: Readonly<{ open: boolean; onClose: () => void }>) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={EXIT_SHEET}>{open && <RecordForm onClose={onClose} />}</DialogContent>
+      <DialogContent className={`${EXIT_SHEET} sm:max-w-2xl`}>{open && <RecordForm onClose={onClose} />}</DialogContent>
     </Dialog>
   );
 }
@@ -53,8 +53,8 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
   const base = useId();
   const [step, setStep] = useState<1 | 2>(1);
   const [kind, setKind] = useState<Kind | null>(null);
-  const [search, setSearch] = useState("");
-  const [personId, setPersonId] = useState("");
+  const [person, setPerson] = useState<PickedPerson | null>(null);
+  const personId = person?.id ?? "";
   const [submittedOn, setSubmittedOn] = useState("");
   const [day, setDay] = useState("");
   const [rehire, setRehire] = useState<RehireChoice>("unset");
@@ -64,9 +64,6 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
 
-  const term = useDebouncedValue(search.trim().length >= 2 ? search.trim() : "", 300);
-  const people = useQuery({ queryKey: hrDirectoryKey(term, false), queryFn: () => hrProfileApi.directory({ search: term }), enabled: step === 2, retry: false });
-  const options = (people.data?.items ?? []).filter((p) => p.status === "ACTIVE");
   const resignation = kind === "RESIGNATION";
   const fail = (field: Field, message: string) => {
     setProblem({ field, message });
@@ -121,7 +118,7 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
   const stepText = step === 1 ? "Step 1 of 2. What kind of exit is it?" : `Step 2 of 2. ${kindLabel}`;
   const dayField: Field = resignation ? "proposedLastDay" : "lastWorkingDate";
   const reasonMax = resignation ? HR_EXIT_REASON_MAX : HR_EXIT_REQUEST_REASON_MAX;
-  const reasonLabel = resignation ? "Reason (optional; HR reads it)" : "Reason (for the approver) *";
+  const reasonLabel = resignation ? "Reason" : "Reason (for the approver)";
   return (
     <>
       <DialogHeader className="border-b border-border pb-3">
@@ -137,55 +134,39 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
           else runInBackground(submit());
         }}
       >
-        {step === 1 && <RadioField legend="Kind of exit *" name={`${base}-kind`} value={kind} options={KINDS} onChange={setKind} error={err("kind")} errorId={`${base}-kind-err`} />}
+        {step === 1 && <RadioField legend={<>Kind of exit<RequiredMark /></>} name={`${base}-kind`} value={kind} options={KINDS} onChange={setKind} error={err("kind")} errorId={`${base}-kind-err`} />}
         {step === 2 && (
           <>
-            <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor={`${base}-search`}>Find the person *</Label>
-              <Input id={`${base}-search`} type="search" autoComplete="off" placeholder="Type at least 2 letters of their name" value={search} onChange={(e) => setSearch(e.target.value)} />
-              <select
-                id={`${base}-person`}
-                aria-label="People matching your search"
-                aria-invalid={Boolean(err("person"))}
-                aria-describedby={err("person") ? `${base}-person-err` : undefined}
-                className={EXIT_SELECT}
-                value={personId}
-                onChange={(e) => setPersonId(e.target.value)}
-              >
-                <option value="">{people.isLoading ? "Loading people..." : "Choose a person"}</option>
-                {options.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {[p.name, p.department].filter(Boolean).join(" - ")}
-                  </option>
-                ))}
-              </select>
-              {people.isError && (
-                <p role="alert" className="text-sm text-destructive">
-                  {offboardingServerMessage(people.error)}
-                </p>
-              )}
-              <FieldError id={`${base}-person-err`} message={err("person")} />
-            </div>
+            <FormSection title="Person">
+              <div className={FORM_FIELD_FULL}>
+                <PersonPicker label="Person" required formatError={offboardingServerMessage} value={person} onChange={setPerson} inputId={`${base}-person`} errorId={`${base}-person-err`} error={err("person")} />
+                <FieldError id={`${base}-person-err`} message={err("person")} />
+              </div>
+            </FormSection>
+            <FormSection title="Dates">
             {resignation && (
               <div className="grid min-w-0 gap-1.5">
-                <Label htmlFor={`${base}-submittedOn`}>Day they handed in notice *</Label>
+                <Label htmlFor={`${base}-submittedOn`}>Day they handed in notice<RequiredMark /></Label>
                 <DatePicker id={`${base}-submittedOn`} value={submittedOn} onChange={setSubmittedOn} className="min-h-[44px] w-full" />
                 <p className="text-xs text-muted-foreground">Up to 30 days ago.</p>
                 <FieldError id={`${base}-submittedOn-err`} message={err("submittedOn")} />
               </div>
             )}
             <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor={`${base}-${dayField}`}>{resignation ? "Proposed last working day *" : "Last working day *"}</Label>
+              <Label htmlFor={`${base}-${dayField}`}>{resignation ? "Proposed last working day" : "Last working day"}<RequiredMark /></Label>
               <DatePicker id={`${base}-${dayField}`} value={day} onChange={setDay} className="min-h-[44px] w-full" />
               <p className="text-xs text-muted-foreground">From today to a year ahead.</p>
               <FieldError id={`${base}-day-err`} message={err("proposedLastDay") ?? err("lastWorkingDate")} />
             </div>
-            {!resignation && <RadioField legend="Can they be hired again?" name={`${base}-rehire`} value={rehire} options={REHIRE_OPTIONS} onChange={setRehire} columns />}
-            <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor={`${base}-reason`}>{reasonLabel}</Label>
-              <Textarea id={`${base}-reason`} rows={3} maxLength={reasonMax} aria-invalid={Boolean(err("reason"))} aria-describedby={err("reason") ? `${base}-reason-err` : undefined} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </FormSection>
+            <FormSection title="Details">
+            {!resignation && <div className={FORM_FIELD_FULL}><RadioField legend="Can they be hired again?" name={`${base}-rehire`} value={rehire} options={REHIRE_OPTIONS} onChange={setRehire} columns /></div>}
+            <div className={`grid min-w-0 gap-1.5 ${FORM_FIELD_FULL}`}>
+              <Label htmlFor={`${base}-reason`}>{reasonLabel}{!resignation && <RequiredMark />}</Label>
+              <Textarea id={`${base}-reason`} aria-required={resignation ? undefined : "true"} rows={3} maxLength={reasonMax} aria-invalid={Boolean(err("reason"))} aria-describedby={err("reason") ? `${base}-reason-err` : undefined} value={reason} onChange={(e) => setReason(e.target.value)} />
               <FieldError id={`${base}-reason-err`} message={err("reason")} />
             </div>
+            </FormSection>
           </>
         )}
         {serverProblem && (
@@ -200,7 +181,7 @@ function RecordForm({ onClose }: Readonly<{ onClose: () => void }>) {
             </Button>
           ) : (
             <Button type="button" variant="outline" className="min-h-[44px]" onClick={onClose}>
-              Not yet
+              Cancel
             </Button>
           )}
           <Button type="submit" className="min-h-[44px]" disabled={sending}>

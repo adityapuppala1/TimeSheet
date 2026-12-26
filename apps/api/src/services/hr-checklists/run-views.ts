@@ -40,6 +40,7 @@ import {
   hrStrictObject,
   isHealthHrDocumentType,
   permissions,
+  type HrChecklistAction,
   type HrChecklistDocumentState,
   type HrChecklistKind as SharedHrChecklistKind,
   type HrChecklistOwnerRole as SharedHrChecklistOwnerRole,
@@ -53,6 +54,8 @@ import {
   type HrChecklistTaskView,
   type HrDocumentCategory as SharedHrDocumentCategory,
   type HrMyChecklistTasksView,
+  type HrMyChecklistRun,
+  type HrMyChecklistRunsView,
   type HrmsStatus,
   type HrPersonRef,
   type HrUnassignedChecklistPage
@@ -64,6 +67,7 @@ import { AppError } from "../../middleware/error.js";
 import { todayKeyFor } from "../attendance-day-status.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import type { HrActor } from "../hr-change/registry.js";
+import { isHrAssetKeeper } from "../hr-assets/keepers.js";
 import { visibleHrSubject } from "../hr-profile/profile.service.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
 import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
@@ -93,6 +97,8 @@ const MY_TASKS_MAX = 200;
 const OPEN_TASK_STATUSES = ["TODO", "BLOCKED"] as const;
 /** On-file document statuses (D9): REJECTED counts for nothing, so it is never read. */
 const ON_FILE_STATUSES = ["PENDING", "VERIFIED", "NOT_REQUIRED"] as const;
+/** What opens the asset register. */
+const ASSET_ACTIONS: readonly (string | null)[] = ["ASSETS", "ASSETS_BACK"] satisfies HrChecklistAction[];
 const RUN_STATUS_OF = { open: "OPEN", done: "DONE", cancelled: "CANCELLED" } as const;
 
 const holds = (actor: HrActor, key: string) => actor.permissions.includes(key);
@@ -132,6 +138,7 @@ export const HR_CHECKLIST_TASK_SELECT = {
   dueDate: true,
   required: true,
   requiresDocumentTypeId: true,
+  action: true,
   sortOrder: true,
   status: true,
   note: true,
@@ -209,6 +216,8 @@ export interface HrChecklistLookups {
   documents: ReadonlyMap<string, HrChecklistDocumentState>;
   /** 4b D10: pre-joiner subjects by lower-cased id (name and active state only). Absent: none was read. */
   preJoiners?: ReadonlyMap<string, Person>;
+  /** Programme phase 5 D23: the viewer runs the asset register without an HR role. Read only when a task opens it. */
+  assetKeeper?: boolean;
 }
 
 export interface TaskViewContext extends HrChecklistLookups {
@@ -258,7 +267,7 @@ async function onFileDocuments(
   const byKey = new Map<string, { status: string }[]>();
   if (ownerIds.length === 0) return byKey;
   const rows = await db.hrDocument.findMany({
-    where: { [owner]: { in: [...ownerIds] }, typeId: { in: [...typeIds] }, deletedAt: null, purgedAt: null, status: { in: [...ON_FILE_STATUSES] } },
+    where: { [owner]: { in: [...ownerIds] }, typeId: { in: [...typeIds] }, deletedAt: null, purgedAt: null, isCurrent: { not: false }, status: { in: [...ON_FILE_STATUSES] } },
     select: { userId: true, preJoinerId: true, typeId: true, status: true }
   });
   for (const r of rows) {
@@ -286,7 +295,9 @@ export async function loadHrChecklistLookups(
   const typeIds = [...new Set(items.map((i) => i.task.requiresDocumentTypeId).filter((id): id is string => id !== null))];
   const personIds = [...items.flatMap((i) => [i.task.assigneeId, i.task.doneById, i.subjectUserId]), ...extraPeople];
   const preJoinerRuns = [...items, ...extraPreJoiners.map((preJoinerId) => ({ subjectUserId: null, preJoinerId }))];
-  const [people, preJoiners, typeRows] = await Promise.all([
+  const asksKeeper = !holds(actor, permissions.HR_VIEW) && items.some((i) => ASSET_ACTIONS.includes(i.task.action));
+  const [assetKeeper, people, preJoiners, typeRows] = await Promise.all([
+    asksKeeper ? isHrAssetKeeper(actor, db) : false,
     loadPeople(db, personIds),
     loadPreJoiners(db, preJoinerRuns),
     typeIds.length === 0 ? Promise.resolve([]) : db.hrDocumentType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true, category: true } })
@@ -304,7 +315,7 @@ export async function loadHrChecklistLookups(
   ]);
   const documents = new Map<string, HrChecklistDocumentState>();
   for (const [key, docs] of [...userDocs, ...preJoinerDocs]) documents.set(key, hrChecklistDocumentState(docs));
-  return { people, types, documents, preJoiners };
+  return { people, types, documents, preJoiners, assetKeeper };
 }
 
 /* ------------------------------------------------------------------ *
@@ -361,6 +372,14 @@ function documentRequirement(row: TaskRow, ctx: TaskViewContext): HrChecklistTas
   return { typeName, state };
 }
 
+/** Programme phase 5 D14: what the task opens. The register refuses whoever is neither HR nor a keeper, so they are not sent there; the
+ *  person themselves goes to their own equipment. */
+function actionFor(row: TaskRow, ctx: TaskViewContext): HrChecklistAction | null {
+  if (!ASSET_ACTIONS.includes(row.action)) return row.action as HrChecklistAction | null;
+  const own = ctx.run.subjectUserId !== null && sameUserId(ctx.actor.id, ctx.run.subjectUserId);
+  return own || ctx.assetKeeper === true || holds(ctx.actor, permissions.HR_VIEW) ? (row.action as HrChecklistAction) : null;
+}
+
 /** The one task view builder (D9, D13): dueState, documentRequirement words, `can` from D5/D7 for this actor. Exported for Task 4. */
 export function hrChecklistTaskView(row: TaskRow, ctx: TaskViewContext): HrChecklistTaskView {
   const status = row.status as SharedHrChecklistTaskStatus;
@@ -383,6 +402,7 @@ export function hrChecklistTaskView(row: TaskRow, ctx: TaskViewContext): HrCheck
     doneAt: row.doneAt?.toISOString() ?? null,
     doneBy: doneBy?.ref ?? null,
     documentRequirement: documentRequirement(row, ctx),
+    action: actionFor(row, ctx),
     can: taskPowers(row, ctx)
   };
 }
@@ -728,4 +748,49 @@ export async function listMyHrChecklistTasks(actor: HrActor): Promise<HrMyCheckl
     return { kind: run.kind as SharedHrChecklistKind, subject: { id: subject.id, name: subject.name, avatarUrl: subject.avatarUrl }, task: hrChecklistTaskView(task, ctx) };
   });
   return { items };
+}
+
+/* ------------------------------------------------------------------ *
+ * My checklists (HRMS round 3: My profile's Checklists card)
+ * ------------------------------------------------------------------ */
+
+/** The kinds a person sees about themselves: joining and exit, never payroll. */
+const MY_RUN_KINDS = ["ONBOARDING", "OFFBOARDING"] as const;
+
+/** Signed in (any active human). The caller's OWN joining/exit runs of ENABLED kinds, newest first, at most PERSON_RUNS_MAX.
+ *  Counts only (template name, kind, status, done/total, startedAt): no run id, no task, owner, note or other person. The
+ *  subject is actor.id, never a parameter. */
+export async function listMyHrChecklistRuns(actor: HrActor): Promise<HrMyChecklistRunsView> {
+  if (!validId(actor.id)) return { items: [] };
+  const status = await getHrmsStatus();
+  const kinds = liveHrChecklistKindSpecs()
+    .filter((spec) => (MY_RUN_KINDS as readonly string[]).includes(spec.kind) && moduleOnFor(spec, status.enabled))
+    .map((spec) => spec.kind);
+  if (kinds.length === 0) return { items: [] };
+  const me = await prisma.user.findFirst({ where: { id: actor.id, ...HR_CHECKLIST_ACTIVE_HUMAN_WHERE }, select: { id: true } });
+  if (!me) return { items: [] };
+  const rows = await prisma.hrChecklistRun.findMany({
+    where: { subjectUserId: me.id, kind: { in: kinds } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: PERSON_RUNS_MAX,
+    select: { id: true, kind: true, templateName: true, status: true, createdAt: true }
+  });
+  if (rows.length === 0) return { items: [] };
+  const tasks = await prisma.hrChecklistTask.findMany({ where: { runId: { in: rows.map((r) => r.id) } }, select: { runId: true, status: true, dueDate: true } });
+  const byRun = new Map<string, { status: string; dueDate: Date }[]>();
+  for (const t of tasks) byRun.set(lower(t.runId), [...(byRun.get(lower(t.runId)) ?? []), t]);
+  const today = hrChecklistToday();
+  return {
+    items: rows.map((r) => {
+      const p = progressOf(byRun.get(lower(r.id)) ?? [], today);
+      return {
+        templateName: r.templateName,
+        kind: r.kind as HrMyChecklistRun["kind"],
+        status: r.status as SharedHrChecklistRunStatus,
+        done: p.done,
+        total: p.total,
+        startedAt: r.createdAt.toISOString()
+      };
+    })
+  };
 }

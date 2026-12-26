@@ -22,12 +22,15 @@
  */
 import { permissions } from "@timesheet/shared";
 import { redactSecrets } from "./ai.service.js";
+import { isToolModuleOpen } from "./module-access-tools.js";
 
 /** Who is asking. The shape both the registry and the loop already carry. */
 export interface ChatActor {
   id: string;
   role: string;
   permissions: string[];
+  /** What the role has lost ("Roles & access"). */
+  deniedModules?: readonly string[];
   /** Request-level restriction; never grants permissions the actor does not have. */
   readOnly?: boolean;
 }
@@ -65,6 +68,7 @@ const PRIVILEGED_ROLES = new Set(["SUPER_ADMIN"]);
 /** The one predicate. Both the prompt filter and the execution gate call this and nothing else. */
 export function canUseTool(tool: AccessibleTool, actor: ChatActor): boolean {
   if (actor.readOnly && tool.acts) return false;
+  if (!isToolModuleOpen(tool.name, actor)) return false;
   const access = tool.access;
   if (!access) return true;
   if (access.superAdminOnly && !PRIVILEGED_ROLES.has(actor.role)) return false;

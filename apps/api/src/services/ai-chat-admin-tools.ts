@@ -27,6 +27,7 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { askAiAuditExclusion, hrAuditWhere } from "../utils/hr-audit-visibility.js";
 import type { AiChatToolContext } from "./ai-chat-tools.js";
 import type { ToolAccess } from "./ai-chat-guardrails.js";
+import { EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 const NL = String.fromCharCode(10);
 const SUPER: ToolAccess = { superAdminOnly: true };
@@ -413,16 +414,21 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
     group: "People",
     access: { permission: permissions.USERS_MANAGE },
     run: async () => {
-      const rows = await prisma.user.groupBy({ by: ["status"], where: { deletedAt: null, isAgent: false }, _count: true });
+      const people = { deletedAt: null, ...EMPLOYEE_WHERE };
+      const [rows, external] = await Promise.all([
+        prisma.user.groupBy({ by: ["status"], where: people, _count: true }),
+        prisma.user.count({ where: { deletedAt: null, accountType: "EXTERNAL" } })
+      ]);
       const byRole = await prisma.user.findMany({
-        where: { deletedAt: null, isAgent: false },
+        where: people,
         select: { role: { select: { name: true } } }
       });
       const roleCounts = new Map<string, number>();
       for (const u of byRole) roleCounts.set(u.role.name, (roleCounts.get(u.role.name) ?? 0) + 1);
       return (
         `By status: ${rows.map((r) => `${r.status}=${r._count}`).join(", ")}${NL}` +
-        `By role: ${[...roleCounts.entries()].map(([r, n]) => `${r}=${n}`).join(", ")}`
+        `By role: ${[...roleCounts.entries()].map(([r, n]) => `${r}=${n}`).join(", ")}${NL}` +
+        `Employees only. External accounts, not counted: ${external}`
       );
     }
   },
@@ -495,6 +501,8 @@ export const AI_CHAT_ADMIN_TOOLS: ReadonlyArray<AdminTool> = [
     access: { permission: permissions.REPORTS_VIEW },
     run: async () => {
       const rows = await prisma.reportSubscription.findMany({
+        // HR reports are no answer here (HRMS programme phase 9 D18).
+        where: { dashboardId: { not: null } },
         select: {
           name: true, reportKey: true, cadence: true, dayOfWeek: true, dayOfMonth: true, hourUtc: true,
           recipients: true, format: true, isActive: true, lastSentAt: true, lastSendError: true,

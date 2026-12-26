@@ -26,10 +26,11 @@
  * middleware/public-api-auth.ts's header for why req.user-based ticketProjectScope() doesn't
  * apply here.
  */
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { TicketStatus } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { assertInPlan } from "../services/module-access.service.js";
 import { AppError } from "../middleware/error.js";
 import { publicApiAuth, requireWriteScope, type PublicApiRequest } from "../middleware/public-api-auth.js";
 import { validate } from "../middleware/validate.js";
@@ -49,6 +50,13 @@ import { publicLeaveRouter } from "./public-leave.controller.js";
 
 export const publicApiRouter = Router();
 publicApiRouter.use(publicApiAuth);
+/** A part the plan leaves out is closed to a key as well. Attendance and leave are checked with their own switches (assertIngestAllowed). */
+const inPlan = (key: string): RequestHandler => async (_req, _res, next) => {
+  await assertInPlan(key);
+  next();
+};
+publicApiRouter.use("/tickets", inPlan("tickets.items"));
+publicApiRouter.use("/timesheets", inPlan("timesheets.log"));
 
 const PUBLIC_TICKET_SELECT = {
   id: true,

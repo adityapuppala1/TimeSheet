@@ -85,7 +85,7 @@ export function PageHeader({ title, description, icon: Icon, actions, breadcrumb
             <span key={`${c.label}-${i}`} className="flex min-w-0 items-center gap-1">
               {i > 0 && <ChevronRight className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />}
               {c.to ? (
-                <Link to={c.to} className="focus-ring truncate rounded-sm hover:text-foreground">
+                <Link to={c.to} className="focus-ring relative -my-[14px] truncate rounded-sm py-[14px] hover:text-foreground">
                   {c.label}
                 </Link>
               ) : (

@@ -29,8 +29,12 @@ process.env.UPLOAD_DIR = tempDir;
  * Stubbed rather than configured, because this file is about IMAGE PROCESSING. The scan has its own
  * spec (virus-scan.test.ts) that speaks the real clamd protocol to a real socket.
  */
+const scan = vi.hoisted(() => ({ refuses: false }));
 vi.mock("../../src/services/virus-scan.service.js", () => ({
-  assertUploadIsClean: async () => ({ scanned: false, clean: true })
+  assertUploadIsClean: async () => {
+    if (scan.refuses) throw new Error("refused by the scanner");
+    return { scanned: false, clean: true };
+  }
 }));
 
 /**
@@ -271,5 +275,22 @@ describe("categorize", () => {
     expect(categorize(".ts")).toBe("CODE");
     expect(categorize(".md")).toBe("TEXT");
     expect(categorize(".bin")).toBe("OTHER");
+  });
+});
+
+describe("a file the scanner refuses", () => {
+  it("leaves nothing on disk: neither the stored file nor multer's staged copy", async () => {
+    const staged = path.join(tempDir, "staged-upload.txt");
+    await fsp.writeFile(staged, "bad");
+    const before = fs.existsSync(path.join(tempDir, "documents")) ? fs.readdirSync(path.join(tempDir, "documents"), { recursive: true }) : [];
+    scan.refuses = true;
+    try {
+      const file = { originalname: "a.txt", path: staged, mimetype: "text/plain", size: 3 } as Express.Multer.File;
+      await expect(processUpload(file, { userName: "A", entityType: "ticket", entityId: "t1" })).rejects.toThrow("refused by the scanner");
+    } finally {
+      scan.refuses = false;
+    }
+    expect(fs.existsSync(staged)).toBe(false);
+    expect(fs.existsSync(path.join(tempDir, "documents")) ? fs.readdirSync(path.join(tempDir, "documents"), { recursive: true }) : []).toEqual(before);
   });
 });

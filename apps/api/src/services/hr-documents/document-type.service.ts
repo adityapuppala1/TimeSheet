@@ -100,6 +100,7 @@ export function hrDocumentTypeView(row: HrDocumentTypeRow): HrDocumentTypeView {
     hasExpiry: row.hasExpiry,
     maskedCopyOnly: row.maskedCopyOnly,
     sensitive: row.sensitive,
+    allowSeveral: row.allowSeveral,
     restricted: isRestrictedHrDocumentType({ sensitive: row.sensitive, category }),
     retentionYearsAfterExit: row.retentionYearsAfterExit,
     archived: row.archivedAt !== null
@@ -153,6 +154,8 @@ function typeData(input: HrDocumentTypeInput) {
     hasExpiry: input.hasExpiry,
     maskedCopyOnly: input.maskedCopyOnly,
     sensitive: input.sensitive,
+    // Off while someone has several: allowed, and nothing of theirs is removed (R1).
+    allowSeveral: input.allowSeveral,
     retentionYearsAfterExit: input.retentionYearsAfterExit
   } satisfies Prisma.HrDocumentTypeUncheckedUpdateInput;
 }

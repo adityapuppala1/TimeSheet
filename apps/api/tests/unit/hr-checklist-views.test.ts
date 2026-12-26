@@ -306,6 +306,23 @@ describe("a task that points at its own subject (D4, the digest's rule too)", ()
   });
 });
 
+describe("a task that opens the asset register (programme phase 5 D14)", () => {
+  const opens = async (who: string, title: string) => (await run(() => views.listMyHrChecklistTasks(actor(who, "EMPLOYEE")))).items.find((i) => i.task.title === title)!.task.action;
+
+  it("names it only to HR, a keeper and the person themselves; any other link is not touched", async () => {
+    for (const id of [T.laptop, T.pan]) world.hrChecklistTask.find((t) => t.id === id)!.action = "ASSETS";
+    expect([await opens("ivan", "Test laptop"), await opens("asha", "Test PAN")]).toEqual([null, "ASSETS"]);
+    world.hrAssetSettings.push({ id: "default", keepersEnabled: true, keeperIds: ["ivan"] });
+    expect(await opens("ivan", "Test laptop")).toBe("ASSETS");
+    world.hrAssetSettings[0].keepersEnabled = false;
+    expect(await opens("ivan", "Test laptop")).toBeNull();
+    const forHr = await run(() => views.getHrChecklistRun(HR(), R.a));
+    expect(forHr.tasks.find((t) => t.id === T.laptop)!.action).toBe("ASSETS");
+    world.hrChecklistTask.find((t) => t.id === T.laptop)!.action = "LETTERS";
+    expect(await opens("ivan", "Test laptop")).toBe("LETTERS");
+  });
+});
+
 describe("My tasks", () => {
   it("listMyHrChecklistTasks returns only the actor's open tasks of enabled kinds, without run ids, other tasks or the join date (D15, Review Focus 4)", async () => {
     const mine = await run(() => views.listMyHrChecklistTasks(actor("ivan", "EMPLOYEE")));
@@ -492,5 +509,25 @@ describe("an hr:view holder's own exit checklist (plan 6 D5, final review SF2)",
     expect((await run(() => views.getHrChecklistRun(hana, ownCancelled.runId))).cancelReason).toBe("Test hal cancel reason");
     expect((await run(() => views.listPersonHrChecklists(hana, "hal"))).map((r) => r.id)).toEqual([own.runId, halOnboarding.runId, ownCancelled.runId]);
     expect(JSON.stringify(await run(() => views.listUnassignedHrChecklistTasks(hana, {})))).toContain("Test hal exit access");
+  });
+});
+
+describe("My checklists (HRMS round 3)", () => {
+  it("listMyHrChecklistRuns returns only the caller's own runs, counts only", async () => {
+    const asha = await run(() => views.listMyHrChecklistRuns(actor("asha", "EMPLOYEE")));
+    expect(asha.items).toHaveLength(1);
+    expect(asha.items[0]).toEqual({ templateName: expect.any(String), kind: "ONBOARDING", status: "OPEN", done: expect.any(Number), total: 6, startedAt: "2026-12-10T09:00:00.000Z" });
+    expect(Object.keys(asha.items[0]).sort()).toEqual(["done", "kind", "startedAt", "status", "templateName", "total"]);
+    const json = JSON.stringify(asha);
+    for (const leak of [R.a, R.b, "Test welcome", "Test PAN", "Test waiting", "Test not needed", "ivan", "Bea", "runId", "assignee", "note"]) {
+      expect(json, leak).not.toContain(leak);
+    }
+    // Someone else's runs never; a person with none gets an empty list; re-cased ids are the same person.
+    expect((await run(() => views.listMyHrChecklistRuns(actor("ivan", "EMPLOYEE")))).items).toEqual([]);
+    expect((await run(() => views.listMyHrChecklistRuns(actor("BEA", "EMPLOYEE")))).items).toHaveLength(1);
+    // An agent or deleted account sees nothing; the module switched off hides it all.
+    expect((await run(() => views.listMyHrChecklistRuns(actor("bot", "EMPLOYEE")))).items).toEqual([]);
+    gate.onboardingOn = false;
+    expect((await run(() => views.listMyHrChecklistRuns(actor("asha", "EMPLOYEE")))).items).toEqual([]);
   });
 });

@@ -81,7 +81,7 @@ const USER_ID_MAX = 191;
 const REPORTS_MAX = 500;
 /** D3: the states a review may be written in. "missed" too: off the card and the reminders, still writable. */
 const WRITABLE: ReadonlySet<HrProbationCheckpointState> = new Set(["open", "overdue", "missed"]);
-const HR_PROBATION_LINK = "/app/attendance/org?view=probation";
+const HR_PROBATION_LINK = "/app/people/probation";
 
 const notFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 const exists = () => new AppError(409, "This review was already submitted.", { code: "HR_PROBATION_REVIEW_EXISTS" });
@@ -499,7 +499,7 @@ async function noticeReviewSubmitted(reviewer: { id: string; name: string }, sub
       title: `${reviewer.name} submitted ${subject.name}'s ${hrProbationReviewLabel(target.checkpointDays, target.final)}`,
       body: "Open Probation to decide what happens next.",
       link: HR_PROBATION_LINK,
-      emailPath: "/app/attendance/org"
+      emailPath: HR_PROBATION_LINK
     };
     await forEachInOrder(recipients, async (r) => {
       await sendProbationReviewNotice(r, copy, subject.id);

@@ -51,6 +51,7 @@ vi.mock("../../src/config/prisma.js", () => ({
     timesheet: { findMany: async () => [] },
     missedDayReason: { findMany: async () => [] },
     attendanceRegularizationRequest: { findMany: async () => [] },
+    attendanceRosterDay: { findMany: async () => [] },
     attendanceShiftAssignment: { findMany: async () => [] },
     auditLog: { findMany: async () => [] },
     attendanceSource: { findMany: async () => [] },

@@ -349,6 +349,8 @@ export async function assessProject(projectId: string): Promise<RiskAssessment &
       // any other currency is stated beside them, so the narrator never reads it as part of the burn.
       budgetCurrency: money?.currency ?? null,
       otherCurrencyBurn: money?.otherCurrencyBurn.length ? money.otherCurrencyBurn.map((c) => `${c.currency} ${c.amount}`).join(", ") : null,
+      // In the budget's currency, and counted in its percentage and forecast beside the burn.
+      billableExpenses: money?.expenses || null,
       scheduleEnd: planEnd ? dayKey(planEnd) : null,
       plannedEnd: project.plannedEndDate ? dayKey(project.plannedEndDate) : null
     }

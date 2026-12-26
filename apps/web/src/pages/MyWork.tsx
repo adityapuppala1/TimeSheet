@@ -15,6 +15,8 @@
  *
  * WHO renders this: `App.tsx` at `/app/my-work`.
  */
+import { useModuleAllowed } from "../lib/module-access";
+import { ForYouCard } from "../components/people/insights/PersonalCards";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CalendarClock, CheckCircle2, ChevronRight, Copy, Diamond, ListTodo, Lock, MessageSquare, RefreshCw, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router";
@@ -30,6 +32,7 @@ import { cn } from "../lib/utils";
 import { aiApi, planApi, type MyWorkItem } from "../services/api";
 import { QueryError } from "../components/QueryState";
 import { HrMyTasksCard } from "../components/people/HrMyTasksCard";
+import { HrMyReviewCard } from "../components/performance/HrPerfCards";
 
 const PRIORITY_VARIANT: Record<string, "secondary" | "info" | "warning" | "destructive"> = {
   LOW: "secondary",
@@ -163,6 +166,8 @@ export function MyWorkPage() {
 
       {/* HRMS 4a D18: the viewer's own checklist tasks, above the buckets. Renders nothing when there are none. */}
       <HrMyTasksCard />
+      <HrMyReviewCard />
+      <ForYouCard />
 
       {failed && <QueryError what="your work queue" onRetry={() => work.refetch()} />}
 
@@ -241,7 +246,8 @@ function StandupCard() {
   const [text, setText] = useState("");
   const [emptyWindow, setEmptyWindow] = useState(false);
   const [writtenAt, setWrittenAt] = useState<Date | null>(null);
-  const availability = useQuery({ queryKey: ["ai", "standup", "availability"], queryFn: () => aiApi.standupAvailability() });
+  const allowed = useModuleAllowed("ai.helpers");
+  const availability = useQuery({ queryKey: ["ai", "standup", "availability"], queryFn: () => aiApi.standupAvailability(), enabled: allowed });
   // Only fetched once the card is actually drawable — a workspace with AI status writing off has no
   // reason to be asked who its managers manage.
   const people = useQuery({

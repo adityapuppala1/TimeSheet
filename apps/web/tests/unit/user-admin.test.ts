@@ -8,7 +8,8 @@
  *  - `?tab=requests` drives the tab, so the bell's "asked to join" link works while already on Users.
  */
 import { describe, expect, it } from "vitest";
-import { assignableRoles, eligibleManagers, roleRefusalReason, rowActionLocks, usersTabFrom } from "../../src/utils/user-admin";
+import { roles } from "@timesheet/shared";
+import { assignableRoles, eligibleManagers, roleRefusalReason, rowActionLocks, usersTabFrom, withheldRoles } from "../../src/utils/user-admin";
 
 describe("assignableRoles", () => {
   it("offers a super admin every non-HR role, and the HR roles only with HRMS core", () => {
@@ -27,11 +28,8 @@ describe("assignableRoles", () => {
     expect(assignableRoles("HR_ADMIN", { hrmsCore: true })).not.toContain("HR");
   });
 
-  it("never offers a super admin an HR role on their own account unless they already hold it", () => {
-    expect(assignableRoles("SUPER_ADMIN", { hrmsCore: true, self: true })).not.toContain("HR");
-    expect(assignableRoles("SUPER_ADMIN", { hrmsCore: true, self: true })).not.toContain("HR_ADMIN");
-    expect(assignableRoles("SUPER_ADMIN", { hrmsCore: true, self: true, alreadyHeld: ["SUPER_ADMIN", "HR"] })).toContain("HR");
-    expect(assignableRoles("SUPER_ADMIN", { hrmsCore: true, self: true })).toContain("SUPER_ADMIN");
+  it("offers a super admin every role on their own account too", () => {
+    expect(assignableRoles("SUPER_ADMIN", { hrmsCore: true, alreadyHeld: ["SUPER_ADMIN"] })).toEqual([...roles]);
   });
 
   it("keeps a role the account already holds so the edit select still shows it", () => {
@@ -42,6 +40,20 @@ describe("assignableRoles", () => {
   it("never offers an ADMIN (or anyone else) SUPER_ADMIN, and keeps every other grant", () => {
     expect(assignableRoles("ADMIN")).toEqual(["ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"]);
     expect(assignableRoles(undefined)).not.toContain("SUPER_ADMIN");
+  });
+});
+
+describe("withheldRoles", () => {
+  it("holds nothing back while the plan has HRMS core, and blames the plan otherwise", () => {
+    expect(withheldRoles("SUPER_ADMIN", { hrmsCore: true })).toBeNull();
+    const held = withheldRoles("SUPER_ADMIN", { hrmsCore: false, alreadyHeld: ["SUPER_ADMIN", "MANAGER"] });
+    expect(held?.roles).toEqual(expect.arrayContaining(["HR", "HR_ADMIN", "RECRUITER"]));
+    expect(held?.roles).toHaveLength(3);
+    expect(held?.reason).toMatch(/plan/);
+  });
+
+  it("says nothing to anyone else: only super admins see the extra roles", () => {
+    expect(withheldRoles("ADMIN", { hrmsCore: true })).toBeNull();
   });
 });
 
@@ -76,6 +88,13 @@ describe("rowActionLocks", () => {
     expect(locks.reason).toBe("Only a super admin can change an HR account.");
     expect(locks.edit && locks.remove && locks.resetPassword && locks.resendWelcome).toBe(true);
     expect(rowActionLocks(superAdmin, { id: "hr", status: "ACTIVE", role: { name: "HR" }, heldRoles: ["HR"] }).reason).toBeNull();
+  });
+
+  it("locks an ADMIN out of a recruiter's row, whichever role they are switched into", () => {
+    const locks = rowActionLocks(admin, { id: "r", status: "ACTIVE", role: { name: "EMPLOYEE" }, heldRoles: ["EMPLOYEE", "RECRUITER"] });
+    expect(locks.reason).toBe("Only a super admin can change a recruiter's account.");
+    expect(locks.edit && locks.toggleStatus && locks.remove && locks.resetPassword && locks.signOut && locks.resendWelcome).toBe(true);
+    expect(rowActionLocks(superAdmin, { id: "r", status: "ACTIVE", heldRoles: ["RECRUITER"] }).reason).toBeNull();
   });
 
   it("counts someone who HOLDS super admin while switched into another role", () => {

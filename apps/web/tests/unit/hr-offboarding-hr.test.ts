@@ -16,7 +16,7 @@ import { daysToText, deactivationLine, exitRowDayLine, noExitDateLine, retention
 import { checklistKindOn } from "../../src/lib/hr-checklists";
 import { PeopleExitsPage } from "../../src/pages/PeopleExits";
 import { PeopleRetentionPage } from "../../src/pages/PeopleRetention";
-import { HrmsSettingsCard } from "../../src/pages/settings/HrmsSettingsCard";
+import { HrSettingsSections } from "../../src/components/people/HrSettingsSections";
 import { useAuthStore } from "../../src/store/auth";
 
 const get = vi.fn();
@@ -78,6 +78,13 @@ const submit = async (form: Element | null) => {
   await flush();
 };
 const text = () => document.body.textContent ?? "";
+/** Types into the person picker (search-as-you-type, debounced) and chooses the first match. */
+const pickPerson = async (query: string) => {
+  await setValue(document.querySelector("[role=dialog] input[type=search]"), query);
+  await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+  await flush();
+  await click(document.querySelector("[role=dialog] ul[aria-label=People] button") ?? undefined);
+};
 const dialog = () => document.querySelector("[role=dialog]");
 const radio = (name: string) => [...document.querySelectorAll<HTMLInputElement>("input[type=radio]")].find((r) => r.closest("label")?.textContent?.includes(name));
 const status = (over: { offboarding?: boolean; onboarding?: boolean; core?: boolean } = {}) => ({
@@ -93,7 +100,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
   lastWorkingDate: null, noticeDays: 60, managerAccepted: false, fnfStatus: "PENDING", daysToLastDay: null, pendingRequestKind: null, deactivationBlocked: false, ...over
 });
 const view = (over: Record<string, unknown> = {}) => ({
-  ...summary(), reason: "Moving cities", interview: null, interviewAt: null, rehireEligible: null, manager: ravi, timeline: [{ at: "2026-12-15T09:00:00.000Z", label: "Resignation submitted", by: asha }], checklistRunId: null,
+  ...summary(), reason: "Moving cities", interview: null, interviewAt: null, rehireEligible: null, manager: ravi, timeline: [{ at: "2026-12-15T09:00:00.000Z", day: "2026-12-15", label: "Resignation submitted", by: asha }], checklistRunId: null,
   can: { accept: true, withdraw: true, rescind: false, interview: true, requestNoticeWaiver: false, requestLastDayChange: false, handOffFnf: false, requestFnfSignoff: false }, ...over
 });
 const serve = (routes: Record<string, unknown>, st = status()) =>
@@ -176,11 +183,23 @@ describe("People > Exits", () => {
     await click(radio("Resignation") ?? undefined);
     await click(button("Next"));
     expect(text()).toContain("Step 2 of 2");
-    await setValue(document.querySelector("select[aria-label='People matching your search']"), "u-kiran");
+    await pickPerson("Kiran");
     await setValue(document.querySelector("[id$='-submittedOn']"), "2026-12-14");
     await setValue(document.querySelector("[id$='-proposedLastDay']"), "2027-02-14");
     await submit(document.querySelector("[role=dialog] form"));
     expect(post).toHaveBeenCalledWith("/hr/exits/people/u-kiran", { submittedOn: "2026-12-14", proposedLastDay: "2027-02-14", reason: null });
+  });
+  it("Record an exit: the person picker says when no one matches", async () => {
+    serve({ "/hr/exits?view=open": { items: [], nextCursor: null }, "/hr/people": { items: [], nextCursor: null } });
+    mount(createElement(PeopleExitsPage));
+    await flush();
+    await click(button("Record an exit"));
+    await click(radio("Resignation") ?? undefined);
+    await click(button("Next"));
+    await setValue(document.querySelector("[role=dialog] input[type=search]"), "wdfsd");
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+    await flush();
+    expect(dialog()?.textContent).toContain("No one called \u2018wdfsd\u2019.");
   });
   it("Record an exit: a Termination posts an initiate request and toasts 'Sent for approval'", async () => {
     serve({ "/hr/exits?view=open": { items: [], nextCursor: null }, "/hr/people": { items: [{ id: "u-kiran", name: "Kiran Test", status: "ACTIVE", department: null }], nextCursor: null } });
@@ -190,7 +209,7 @@ describe("People > Exits", () => {
     await click(button("Record an exit"));
     await click(radio("Termination") ?? undefined);
     await click(button("Next"));
-    await setValue(document.querySelector("select[aria-label='People matching your search']"), "u-kiran");
+    await pickPerson("Kiran");
     await setValue(document.querySelector("[id$='-lastWorkingDate']"), "2027-01-31");
     await setValue(document.querySelector("[id$='-reason']"), "Policy breach");
     await click(radio("Yes") ?? undefined);
@@ -205,6 +224,23 @@ describe("the exit page", () => {
     serve({}, st);
     mount(createElement(HrExitDetail, { exit: e as never }));
   };
+  // Radix picks a tab on mousedown.
+  const openTab = async (name: string) => {
+    const tab = [...document.querySelectorAll("[role=tab]")].find((t) => t.textContent?.trim() === name);
+    expect(tab).toBeTruthy();
+    await act(async () => { tab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
+    await flush();
+  };
+  it("one header carries the three tabs, the five steps and the handover list once accepted", async () => {
+    mountDetail(view({ status: "ACCEPTED", lastWorkingDate: "2027-02-14", can: { ...view().can, accept: false } }));
+    await flush();
+    expect(text()).toContain("Exit: Asha Test");
+    expect(text()).toContain("last working day Sunday 14 February 2027");
+    expect([...document.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(["This exit", "Exit interview", "Documents"]);
+    for (const step of ["Resigned", "Accepted", "Notice served", "Last working day", "Settlement"]) expect(document.querySelector("ol[aria-label='Exit progress']")?.textContent).toContain(step);
+    expect(document.querySelector("a[href='/app/exit-work/x1/handover']")).toBeTruthy();
+    expect(text()).not.toContain("Moving cities");
+  });
   it("accepting at the proposed day posts accept; the manager pending asks first and sends withoutManager true", async () => {
     post.mockResolvedValue({ data: view({ status: "ACCEPTED" }) });
     mountDetail(view({ managerAccepted: false }));
@@ -267,6 +303,7 @@ describe("the exit page", () => {
     post.mockResolvedValue({ data: view() });
     mountDetail(view());
     await flush();
+    await openTab("Exit interview");
     await click(button("Record interview"));
     await submit(dialog()?.querySelector("form") ?? null);
     expect(post).not.toHaveBeenCalled();
@@ -278,8 +315,9 @@ describe("the exit page", () => {
     expect(post).toHaveBeenCalledWith("/hr/exits/x1/interview", { mainReason: "CAREER_GROWTH", wentWell: null, improve: null, managerSupport: 4, wouldReturn: "MAYBE" });
   });
   it("shows saved interview answers, the reason under 'Confidential: HR only', and no id", async () => {
-    mountDetail(view({ interview: { mainReason: "PAY", wentWell: "The team", improve: null, managerSupport: 5, wouldReturn: "YES" }, interviewAt: "2027-02-01T10:00:00.000Z" }));
+    mountDetail(view({ interview: { mainReason: "PAY", wentWell: "The team", improve: null, managerSupport: 5, wouldReturn: "YES" }, interviewAt: "2027-02-01" }));
     await flush();
+    await openTab("Exit interview");
     expect(text()).toContain("Confidential: HR only");
     expect(text()).toContain("Moving cities");
     expect(text()).toContain("Pay");
@@ -468,11 +506,8 @@ describe("settings, export, templates and wiring", () => {
   it("HR settings saves hrRecordRetentionYears and refuses 0 and 51 with the fixed message", async () => {
     get.mockImplementation(async (url: string) => ({ data: url.endsWith("/hr/status") ? status() : settings() }));
     put.mockResolvedValue({ data: settings({ hrRecordRetentionYears: 10 }) });
-    mount(createElement(HrmsSettingsCard, { readOnly: false }));
+    mount(createElement(HrSettingsSections, { readOnly: false }), "/s?section=periods");
     await flush();
-    // Open the section that holds the field.
-    const header = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Notice, probation and retention"));
-    if (header && !document.getElementById("hrms-retention")) await click(header);
     const input = document.getElementById("hrms-retention") as HTMLInputElement;
     expect(input.value).toBe("8");
     for (const bad of ["0", "51"]) {
@@ -488,10 +523,8 @@ describe("settings, export, templates and wiring", () => {
   it("HR settings has the access log years field: default 7, refuses 0 and 51, saves accessLogRetentionYears", async () => {
     get.mockImplementation(async (url: string) => ({ data: url.endsWith("/hr/status") ? status() : settings({ accessLogRetentionYears: 7 }) }));
     put.mockResolvedValue({ data: settings({ accessLogRetentionYears: 9 }) });
-    mount(createElement(HrmsSettingsCard, { readOnly: false }));
+    mount(createElement(HrSettingsSections, { readOnly: false }), "/s?section=periods");
     await flush();
-    const header = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Notice, probation and retention"));
-    if (header && !document.getElementById("hrms-access-log-retention")) await click(header);
     const input = document.getElementById("hrms-access-log-retention") as HTMLInputElement;
     expect(input.value).toBe("7");
     expect(text()).toContain("Keep data access log rows for this many years");
@@ -542,8 +575,8 @@ describe("settings, export, templates and wiring", () => {
     });
     mount(createElement(HrChecklistTemplates));
     await flush();
-    expect(document.querySelector("[aria-label='Edit ONBOARDING template']")).toBeTruthy();
-    expect(document.querySelector("[aria-label='Edit OFFBOARDING template']")).toBeNull();
+    expect(document.querySelector("[aria-label='Actions for ONBOARDING template']")).toBeTruthy();
+    expect(document.querySelector("[aria-label='Actions for OFFBOARDING template']")).toBeNull();
     expect(text()).toContain("Offboarding is switched off, so exit checklists are read-only.");
     expect(text()).not.toContain("Onboarding is switched off");
   });

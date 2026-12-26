@@ -15,8 +15,12 @@
  * shows them (their own resignation reason; never the interview, rehireEligible or the F&F detail), probation status and days,
  * their linked pre-joiner record, and their HR history (subject-audit.ts: joined through HrPreJoiner.userId, minus every row
  * D5 hides from them; the actor is "You" or "HR team", never a name).
+ * It also lists the positions they hold, the requisitions they raised and the approval steps asked of them (programme phase 2 D13),
+ * and never that a position or a requisition replaces them: only the HR edition carries those rows. Of hiring (phase 3 D13) it
+ * lists the jobs they recruit or manage the hire for, their referrals and the entries they made, without the candidate: a note's
+ * text is about somebody else, so only the HR edition carries it.
  * EXCLUDED, ON PURPOSE: probation reviews (plan 5 D4: the subject never sees them in TimeSphere), the exit interview, checklist
- * notes, HR request reasons and decision notes, and every request kind but PROFILE_SENSITIVE (HR_EXPORT_SELF_REQUEST_KINDS, an
+ * notes, HR request reasons and decision notes, and every request kind but the ones a person makes themselves (HR_EXPORT_SELF_REQUEST_KINDS, an
  * allow-list, so a hidden kind (HR_SUBJECT_HIDDEN_KINDS) or a later one never shows).
  *
  * THE HR EDITION (GET /api/hr/exports/people/:userId): hr:view AND hr:manage, never about yourself (403 HR_EXPORT_USE_SELF). What
@@ -31,6 +35,12 @@
  *      the in-app masks (profile-fields.ts#maskSensitive), the IFSC, bank name and account holder as "XXXX". A file with a full
  *      PAN in a Downloads folder is a bigger risk than one click per field; the audited in-app reveal stays the way to see one.
  *   2. Reviews only in the HR edition (see above).
+ *
+ * PERFORMANCE (programme phase 6 D22): what the reader of the file could open on screen now, as derived keys
+ * (hr-performance/subject-export.ts): the person never gets an unpublished rating, and the author of anonymous feedback is in no edition.
+ *
+ * HELP REQUESTS AND EXPENSES (programme phase 7 D32): derived keys too. "Private reports" is the same fixed sentence in every file,
+ * whether or not there is one: this file never reads those tables, and never says more.
  *
  * PAYROLL DAYS (plan 7 D14): both editions carry "Payroll days", the person's own row from every payroll SNAPSHOT held
  * (hr-payroll/payroll-self.ts#payrollDaysOf: snapshot figures, never live ones, never another person's row, never a lock note
@@ -74,6 +84,7 @@ import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
 import { audit } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
+import { readDecisionNote } from "../hr-change/decision-note.js";
 import { hrChangeVisibilityWhere } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { readExitSealed, hrExitToday } from "../hr-offboarding/exit-views.js";
@@ -91,6 +102,17 @@ import {
   type HrHistoryRow,
   type HrSubjectAuditScope
 } from "./subject-audit.js";
+import { ROSTER_EXPORT_KEYS, rosterForExport, type RosterExport } from "../attendance-roster/subject-record.js";
+import { ANNOUNCEMENT_EXPORT_KEYS, announcementsForExport } from "../hr-announcements/subject-record.js";
+import { SURVEY_EXPORT_KEYS, surveysForExport } from "../hr-surveys/subject-record.js";
+import { TRAINING_EXPORT_KEYS, trainingForExport } from "../hr-training/subject-record.js";
+import { ASSET_EXPORT_KEYS, assetsForExport } from "../hr-assets/subject-record.js";
+import { BACKGROUND_EXPORT_KEYS, JOINING_EXPORT_KEYS, joiningForExport, type JoiningExport } from "../hr-joining/subject-record.js";
+import { CLEARANCE_EXPORT_KEYS, clearanceForExport, HANDOVER_EXPORT_KEYS, handoverNotesForExport } from "../hr-exit-work/subject-record.js";
+import { PAY_EXPORT_KEYS, payForExport, type PayExport } from "../hr-pay/subject-record.js";
+import { EXPENSE_EXPORT_KEYS, EXPENSE_LINE_EXPORT_KEYS, expensesForExport } from "../hr-expenses/subject-record.js";
+import { CASE_EXPORT_KEYS, casesForExport } from "../hr-helpdesk/subject-record.js";
+import { PERF_EXPORT_HR_KEYS, PERF_EXPORT_KEYS, perfSubjectExport, type PerfExport } from "../hr-performance/subject-export.js";
 
 type Cell = string | number | boolean | null;
 type Row = Record<string, unknown>;
@@ -142,11 +164,45 @@ export const HR_EXPORT_SECTIONS: readonly HrExportSectionDef[] = Object.freeze([
   { key: "checklistTasks", title: "Checklist tasks", model: "HrChecklistTask", derived: { self: ["checklist"], hr: ["checklist"] } },
   { key: "requests", title: "HR requests", model: "HrChangeRequest" },
   { key: "exits", title: "Exit", model: "HrExit", derived: { self: ["reason"], hr: ["reason", ...INTERVIEW_KEYS] } },
+  { key: "exitClearance", title: "Clearance before leaving", model: null, derived: CLEARANCE_EXPORT_KEYS },
+  { key: "exitHandoverNotes", title: "Handover notes they wrote", model: null, derived: { self: HANDOVER_EXPORT_KEYS, hr: HANDOVER_EXPORT_KEYS } },
+  { key: "pay", title: "Pay", model: null, derived: PAY_EXPORT_KEYS },
   { key: "probation", title: "Probation", model: null, derived: { self: ["status", "endDate", "confirmedOn"], hr: ["status", "endDate", "confirmedOn"] } },
   { key: "probationReviews", title: "Probation reviews", model: "HrProbationReview", hrOnly: true },
   { key: "preJoiner", title: "Before joining", model: "HrPreJoiner" },
   { key: "payroll", title: "Payroll days", model: null, derived: { self: PAYROLL_KEYS, hr: PAYROLL_KEYS } },
   { key: "payrollVersions", title: "Payroll versions", model: null, hrOnly: true, derived: { hr: PAYROLL_VERSION_KEYS } },
+  { key: "positions", title: "Positions", model: "HrPosition" },
+  { key: "requisitions", title: "Requisitions", model: "HrRequisition" },
+  { key: "approvalSteps", title: "Approvals asked of them", model: "HrApprovalStep" },
+  { key: "jobs", title: "Jobs they ran", model: "HrJob" },
+  { key: "referrals", title: "People they referred", model: "HrApplication" },
+  { key: "hiringEntries", title: "Entries on applications", model: "HrApplicationEvent" },
+  { key: "interviews", title: "Interviews they gave", model: "HrInterview" },
+  { key: "interviewFeedback", title: "Interview feedback they sent", model: "HrScorecard" },
+  { key: "offers", title: "Offers they prepared", model: "HrOffer" },
+  { key: "perfReviews", title: "Performance reviews", model: null, derived: { self: PERF_EXPORT_KEYS.perfReviews, hr: [...PERF_EXPORT_KEYS.perfReviews, ...PERF_EXPORT_HR_KEYS] } },
+  { key: "perfGoals", title: "Goals", model: null, derived: { self: PERF_EXPORT_KEYS.perfGoals, hr: PERF_EXPORT_KEYS.perfGoals } },
+  { key: "perfGoalChanges", title: "Changes to goals", model: null, derived: { self: PERF_EXPORT_KEYS.perfGoalChanges, hr: PERF_EXPORT_KEYS.perfGoalChanges } },
+  { key: "perfCheckIns", title: "Goal check-ins", model: null, derived: { self: PERF_EXPORT_KEYS.perfCheckIns, hr: PERF_EXPORT_KEYS.perfCheckIns } },
+  { key: "perfFeedback", title: "Feedback from colleagues", model: null, derived: { self: PERF_EXPORT_KEYS.perfFeedback, hr: PERF_EXPORT_KEYS.perfFeedback } },
+  { key: "perfFeedbackWritten", title: "Feedback they wrote", model: null, derived: { self: PERF_EXPORT_KEYS.perfFeedbackWritten, hr: PERF_EXPORT_KEYS.perfFeedbackWritten } },
+  { key: "improvementPlans", title: "Improvement plans", model: null, derived: { self: PERF_EXPORT_KEYS.improvementPlans, hr: PERF_EXPORT_KEYS.improvementPlans } },
+  { key: "hrCases", title: "HR help requests", model: null, derived: { self: CASE_EXPORT_KEYS, hr: CASE_EXPORT_KEYS } },
+  { key: "privateReports", title: "Private reports", model: null },
+  { key: "expenseClaims", title: "Expense claims", model: null, derived: { self: EXPENSE_EXPORT_KEYS, hr: EXPENSE_EXPORT_KEYS } },
+  { key: "expenseLines", title: "Expenses", model: null, derived: { self: EXPENSE_LINE_EXPORT_KEYS, hr: EXPENSE_LINE_EXPORT_KEYS } },
+  { key: "joiningDetails", title: "Given before joining", model: null, derived: { self: JOINING_EXPORT_KEYS.joiningDetails, hr: JOINING_EXPORT_KEYS.joiningDetails } },
+  { key: "joiningQuestions", title: "Questions before joining", model: null, derived: { self: JOINING_EXPORT_KEYS.joiningQuestions, hr: JOINING_EXPORT_KEYS.joiningQuestions } },
+  { key: "joiningPlan", title: "Joining plan", model: null, derived: { self: JOINING_EXPORT_KEYS.joiningPlan, hr: JOINING_EXPORT_KEYS.joiningPlan } },
+  { key: "backgroundCheck", title: "Background check", model: null, derived: { hr: BACKGROUND_EXPORT_KEYS } },
+  { key: "letters", title: "Letters", model: null, derived: { self: JOINING_EXPORT_KEYS.letters, hr: JOINING_EXPORT_KEYS.letters } },
+  { key: "assets", title: "Equipment", model: null, derived: { self: ASSET_EXPORT_KEYS, hr: ASSET_EXPORT_KEYS } },
+  { key: "announcements", title: "Announcements read", model: null, derived: { self: ANNOUNCEMENT_EXPORT_KEYS, hr: ANNOUNCEMENT_EXPORT_KEYS } },
+  { key: "surveys", title: "Surveys", model: null, derived: { self: SURVEY_EXPORT_KEYS, hr: SURVEY_EXPORT_KEYS } },
+  { key: "training", title: "Training", model: null, derived: { self: TRAINING_EXPORT_KEYS, hr: TRAINING_EXPORT_KEYS } },
+  { key: "rosterDays", title: "Roster", model: null, derived: { self: ROSTER_EXPORT_KEYS.rosterDays, hr: ROSTER_EXPORT_KEYS.rosterDays } },
+  { key: "rosterSwaps", title: "Roster swaps", model: null, derived: { self: ROSTER_EXPORT_KEYS.rosterSwaps, hr: ROSTER_EXPORT_KEYS.rosterSwaps } },
   { key: "history", title: "HR history", model: "AuditLog", derived: { self: ["actor"] } }
 ]);
 
@@ -186,7 +242,14 @@ const PERSON_COLUMNS = new Set([
   "interviewById",
   "fnfHandedOffById",
   "fnfSignedOffById",
+  "fnfPaidById",
   "reviewerId",
+  "holderId",
+  "replacementForId",
+  "requestedById",
+  "hiringManagerId",
+  "recruiterId",
+  "replacesId",
   "actorId"
 ]);
 
@@ -222,6 +285,7 @@ const MASKS: Record<string, (v: unknown) => Cell> = {
   "EmployeeProfile.aadhaarLast4": sensitive("aadhaarLast4"),
   "EmployeeProfile.panLast4": last4,
   "EmployeeProfile.uanLast4": last4,
+  "EmployeeProfile.esiLast4": last4,
   "EmployeeProfile.bankAccountLast4": last4,
   "EmployeeProfile.bankIfsc": hidden,
   "EmployeeProfile.bankName": hidden,
@@ -346,6 +410,32 @@ interface Loaded {
   preJoiner: Row | null;
   /** Plan 7 D14: null when the viewer may not see payroll figures (the HR edition without hr:payroll). */
   payroll: HrPayrollHeldMonth[] | null;
+  positions: Row[];
+  requisitions: Row[];
+  approvalSteps: Row[];
+  jobs: Row[];
+  referrals: Row[];
+  hiringEntries: Row[];
+  interviews: Row[];
+  interviewFeedback: Row[];
+  offers: Row[];
+  /** Programme phase 6 D22. */
+  performance: PerfExport;
+  /** Programme phase 7 D32. */
+  helpdesk: Awaited<ReturnType<typeof casesForExport>>;
+  expenses: Awaited<ReturnType<typeof expensesForExport>>;
+  /** Programme phase 5 D33. */
+  joining: JoiningExport;
+  assets: Awaited<ReturnType<typeof assetsForExport>>;
+  announcements: Awaited<ReturnType<typeof announcementsForExport>>;
+  surveys: Awaited<ReturnType<typeof surveysForExport>>;
+  training: Awaited<ReturnType<typeof trainingForExport>>;
+  /** Programme phase 9. */
+  roster: RosterExport;
+  /** Programme phase 8 D28. */
+  clearance: Awaited<ReturnType<typeof clearanceForExport>>;
+  handoverNotes: Awaited<ReturnType<typeof handoverNotesForExport>>;
+  pay: PayExport;
   payrollVersions: Array<{ month: string; version: number; lockedAt: Date; lockedById: string }>;
 }
 
@@ -356,14 +446,18 @@ const idsOf = (rows: readonly Row[], key = "id") => rows.map((r) => r[key]).filt
 /** The documents an edition lists: self = theirs, neither deleted nor purged; hr = theirs not purged, restricted types only with
  *  hr:documents:sensitive (the rest counted). */
 async function loadDocuments(subjectId: string, edition: HrExportEdition, viewer: HrActor, names: Names): Promise<{ rows: Row[]; restrictedHidden: number }> {
-  const where: Prisma.HrDocumentWhereInput = edition === "self" ? { userId: subjectId, purgedAt: null, deletedAt: null } : { userId: subjectId, purgedAt: null };
+  // A proposed copy waiting for a decision is not on their record yet (HR document changes, R6).
+  const onRecord = { userId: subjectId, purgedAt: null, proposedFor: null };
+  const where: Prisma.HrDocumentWhereInput = edition === "self" ? { ...onRecord, deletedAt: null } : onRecord;
   const rows = asRows(
     await prisma.hrDocument.findMany({ where, select: selectOf(hrExportColumns("HrDocument", edition), ["id", "typeId"]) as Prisma.HrDocumentSelect, orderBy: { createdAt: "asc" } })
   );
   const typeIds = [...new Set(idsOf(rows, "typeId"))];
-  const types = typeIds.length > 0 ? await prisma.hrDocumentType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true, sensitive: true, category: true } }) : [];
+  const types = typeIds.length > 0 ? await prisma.hrDocumentType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true, sensitive: true, category: true, hiddenFromPerson: true } }) : [];
+  // Programme phase 5 D16: the person asks HR for a type that is hidden from them (a background report).
+  const hidden = new Set(edition === "self" ? types.filter((t) => t.hiddenFromPerson).map((t) => t.id) : []);
   for (const t of types) names.types.set(t.id, { name: t.name, sensitive: t.sensitive, category: t.category as HrDocumentCategory });
-  if (edition === "self" || viewer.permissions.includes(permissions.HR_DOCUMENTS_SENSITIVE)) return { rows, restrictedHidden: 0 };
+  if (edition === "self" || viewer.permissions.includes(permissions.HR_DOCUMENTS_SENSITIVE)) return { rows: rows.filter((r) => !hidden.has(String(r.typeId))), restrictedHidden: 0 };
   const restricted = (r: Row) => {
     const type = names.types.get(String(r.typeId));
     return !type || isRestrictedHrDocumentType(type);
@@ -412,9 +506,10 @@ async function loadChecklists(subjectId: string, edition: HrExportEdition): Prom
   return { runs, tasks };
 }
 
-/** D12: the only request kinds the self edition lists, as My HR profile does (listSubjectHrChanges with PROFILE_SENSITIVE). An
+/** D12: the only request kinds the self edition lists, as My HR profile does (listSubjectHrChanges with PROFILE_SENSITIVE), and
+ *  the document changes they asked for. An
  *  ALLOW-list: a kind added later (an exit, retention or probation one, or any other) is out until someone decides it may show. */
-export const HR_EXPORT_SELF_REQUEST_KINDS: readonly HrChangeKind[] = ["PROFILE_SENSITIVE"];
+export const HR_EXPORT_SELF_REQUEST_KINDS: readonly HrChangeKind[] = ["PROFILE_SENSITIVE", "JOINING_DETAILS", "DOCUMENT_CHANGE"];
 
 /** D5, D12: the self edition lists only the allowed kinds; HR's lists every request about the person the viewer may read
  *  (hrChangeVisibilityWhere: a DOCUMENT_PURGE needs hr:documents:sensitive, as on the approvals queue). */
@@ -424,13 +519,45 @@ async function loadRequests(subjectId: string, edition: HrExportEdition, viewer:
     edition === "self"
       ? { subjectUserId: subjectId, kind: { in: [...HR_EXPORT_SELF_REQUEST_KINDS] } }
       : { AND: [{ subjectUserId: subjectId }, ...(visible ? [visible] : [])] };
-  return asRows(
-    await prisma.hrChangeRequest.findMany({
-      where,
-      select: selectOf(hrExportColumns("HrChangeRequest", edition), ["id"]) as Prisma.HrChangeRequestSelect,
+  const hr = edition === "hr";
+  const rows = await prisma.hrChangeRequest.findMany({
+    where,
+    // The sealed note of a pay decision, for the edition that shows the note at all.
+    select: selectOf(hrExportColumns("HrChangeRequest", edition), hr ? ["id", "decisionNoteEnc"] : ["id"]) as Prisma.HrChangeRequestSelect,
+    orderBy: { createdAt: "asc" }
+  });
+  if (!hr) return asRows(rows);
+  return asRows(rows.map(({ decisionNoteEnc, ...row }) => ({ ...row, decisionNote: readDecisionNote({ id: row.id, decisionNote: row.decisionNote, decisionNoteEnc }) })));
+}
+
+/** Programme phase 2 D13. Self: what they hold and raised. HR: every row naming them, so what is said about them too. */
+async function loadHiring(id: string, edition: HrExportEdition): Promise<Pick<Loaded, "positions" | "requisitions" | "approvalSteps" | "jobs" | "referrals" | "hiringEntries" | "interviews" | "interviewFeedback" | "offers">> {
+  const hr = edition === "hr";
+  const seats = await prisma.hrInterviewer.findMany({ where: { userId: id }, select: { interviewId: true } });
+  const [positions, requisitions, approvalSteps, jobs, referrals, hiringEntries, interviews, interviewFeedback, offers] = await Promise.all([
+    prisma.hrPosition.findMany({
+      where: { OR: [{ holderId: id }, ...(hr ? [{ replacementForId: id }] : [])] },
+      select: selectOf(hrExportColumns("HrPosition", edition)) as Prisma.HrPositionSelect,
       orderBy: { createdAt: "asc" }
-    })
-  );
+    }),
+    prisma.hrRequisition.findMany({
+      where: { OR: [{ requestedById: id }, ...(hr ? [{ hiringManagerId: id }, { replacesId: id }] : [])] },
+      select: selectOf(hrExportColumns("HrRequisition", edition)) as Prisma.HrRequisitionSelect,
+      orderBy: { createdAt: "asc" }
+    }),
+    prisma.hrApprovalStep.findMany({
+      where: { personId: id, askedAt: { not: null } },
+      select: selectOf(hrExportColumns("HrApprovalStep", edition)) as Prisma.HrApprovalStepSelect,
+      orderBy: { askedAt: "asc" }
+    }),
+    prisma.hrJob.findMany({ where: { OR: [{ recruiterId: id }, { hiringManagerId: id }] }, select: selectOf(hrExportColumns("HrJob", edition)) as Prisma.HrJobSelect, orderBy: { createdAt: "asc" } }),
+    prisma.hrApplication.findMany({ where: { referredById: id }, select: selectOf(hrExportColumns("HrApplication", edition)) as Prisma.HrApplicationSelect, orderBy: { appliedAt: "asc" } }),
+    prisma.hrApplicationEvent.findMany({ where: { byId: id }, select: selectOf(hrExportColumns("HrApplicationEvent", edition)) as Prisma.HrApplicationEventSelect, orderBy: { at: "asc" } }),
+    prisma.hrInterview.findMany({ where: { id: { in: seats.map((s) => s.interviewId) } }, select: selectOf(hrExportColumns("HrInterview", edition)) as Prisma.HrInterviewSelect, orderBy: { startsAt: "asc" } }),
+    prisma.hrScorecard.findMany({ where: { interviewerId: id, submittedAt: { not: null } }, select: selectOf(hrExportColumns("HrScorecard", edition)) as Prisma.HrScorecardSelect, orderBy: { submittedAt: "asc" } }),
+    prisma.hrOffer.findMany({ where: { preparedById: id }, select: selectOf(hrExportColumns("HrOffer", edition)) as Prisma.HrOfferSelect, orderBy: { createdAt: "asc" } })
+  ]);
+  return { positions: asRows(positions), requisitions: asRows(requisitions), approvalSteps: asRows(approvalSteps), jobs: asRows(jobs), referrals: asRows(referrals), hiringEntries: asRows(hiringEntries), interviews: asRows(interviews), interviewFeedback: asRows(interviewFeedback), offers: asRows(offers) };
 }
 
 /** Plan 7 D13, D14: the self edition always; the HR edition only for an hr:payroll holder. */
@@ -439,7 +566,7 @@ const showsPayroll = (edition: HrExportEdition, viewer: HrActor) => edition === 
 async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrActor, names: Names): Promise<Loaded> {
   const id = subject.id;
   const withPayroll = showsPayroll(edition, viewer);
-  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll] = await Promise.all([
+  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll, hiring, performance, helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training] = await Promise.all([
     prisma.employeeProfile.findUnique({ where: { userId: id }, select: selectOf(hrExportColumns("EmployeeProfile", edition)) as Prisma.EmployeeProfileSelect }),
     loadDocuments(id, edition, viewer, names),
     loadPolicies(id, edition, names),
@@ -454,7 +581,20 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
         })
       : [],
     prisma.hrPreJoiner.findFirst({ where: { userId: id }, select: selectOf(hrExportColumns("HrPreJoiner", edition), ["id"]) as Prisma.HrPreJoinerSelect }),
-    withPayroll ? payrollDaysOf(id) : null
+    withPayroll ? payrollDaysOf(id) : null,
+    loadHiring(id, edition),
+    perfSubjectExport(edition === "self" ? { ...viewer, id } : viewer, id),
+    casesForExport(edition, viewer, id),
+    expensesForExport(id),
+    prisma.hrPreJoiner.findMany({ where: { userId: id }, select: { id: true } }).then((all) => joiningForExport(edition, viewer, { userId: id, preJoinerIds: all.map((p) => p.id) })),
+    assetsForExport(id),
+    rosterForExport(id),
+    clearanceForExport(edition, id),
+    handoverNotesForExport(id),
+    payForExport(edition, viewer, id),
+    announcementsForExport(id),
+    surveysForExport(edition, id),
+    trainingForExport(id)
   ]);
   const payrollVersions = edition === "hr" && payroll ? await payrollVersionHistory([...new Set(payroll.map((m) => m.month))]) : [];
   return {
@@ -469,7 +609,20 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
     reviews: asRows(reviews),
     preJoiner: asRow(preJoiner),
     payroll,
-    payrollVersions
+    payrollVersions,
+    ...hiring,
+    performance,
+    helpdesk,
+    expenses,
+    joining,
+    assets,
+    roster,
+    clearance,
+    handoverNotes,
+    pay,
+    announcements,
+    surveys,
+    training
   };
 }
 
@@ -479,7 +632,7 @@ async function loadPeople(subject: Subject, loaded: Loaded, history: readonly Hr
   const collect = (rows: readonly Row[]) => {
     for (const row of rows) for (const [k, v] of Object.entries(row)) if (PERSON_COLUMNS.has(k) && typeof v === "string" && v !== "") ids.add(lower(v));
   };
-  collect([...loaded.requests, ...loaded.runs, ...loaded.tasks, ...loaded.exits, ...loaded.reviews]);
+  collect([...loaded.requests, ...loaded.runs, ...loaded.tasks, ...loaded.exits, ...loaded.reviews, ...loaded.positions, ...loaded.requisitions, ...loaded.jobs]);
   if (loaded.preJoiner) collect([loaded.preJoiner]);
   for (const h of history) if (h.actorId) ids.add(lower(h.actorId));
   for (const v of loaded.payrollVersions) if (v.lockedById) ids.add(lower(v.lockedById));
@@ -577,6 +730,39 @@ function payrollSections(loaded: Loaded, edition: HrExportEdition, names: Names)
   };
 }
 
+/** Programme phase 6 D22: hr-performance/subject-export.ts decides what this reader may have. */
+function performanceSections(performance: PerfExport, edition: HrExportEdition, names: Names): Record<string, HrExportSection> {
+  return Object.fromEntries(
+    Object.entries(performance).map(([key, { rows, note }]) => {
+      const def = defOf(key);
+      return [key, section(def, rows.map((r) => rowOf(def, edition, {}, names, r)), note)];
+    })
+  );
+}
+
+/** Programme phase 7 D16: in every file, word for word, so it says nothing about this person. */
+export const HR_EXPORT_PRIVATE_REPORTS_NOTE = "Private reports to the internal committee are never included in this file. The person who sent one can open it in HR help.";
+
+function supportSections({ helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training }: Pick<Loaded, "helpdesk" | "expenses" | "joining" | "assets" | "roster" | "clearance" | "handoverNotes" | "pay" | "announcements" | "surveys" | "training">, edition: HrExportEdition, names: Names): Record<string, HrExportSection> {
+  const built = (key: string, rows: readonly Record<string, Cell>[], note: string | null = null) => section(defOf(key), rows.map((r) => rowOf(defOf(key), edition, {}, names, r)), note);
+  return {
+    hrCases: built("hrCases", helpdesk.rows, helpdesk.note),
+    privateReports: section(defOf("privateReports"), [], HR_EXPORT_PRIVATE_REPORTS_NOTE),
+    expenseClaims: built("expenseClaims", expenses.claims),
+    expenseLines: built("expenseLines", expenses.lines),
+    ...Object.fromEntries(Object.entries(joining).map(([key, { rows, note }]) => [key, built(key, rows, note)])),
+    assets: built("assets", assets),
+    announcements: built("announcements", announcements),
+    surveys: built("surveys", surveys),
+    training: built("training", training),
+    exitClearance: built("exitClearance", clearance),
+    exitHandoverNotes: built("exitHandoverNotes", handoverNotes),
+    pay: built("pay", pay.rows, pay.note),
+    rosterDays: built("rosterDays", roster.rosterDays),
+    rosterSwaps: built("rosterSwaps", roster.rosterSwaps)
+  };
+}
+
 /** "hr.document_uploaded" -> "Document uploaded". */
 export function hrAuditActionText(action: string): string {
   const words = action.replace(/^hr\./, "").replace(/_/g, " ");
@@ -663,6 +849,17 @@ async function sectionsOf(subject: Subject, loaded: Loaded, history: readonly Hr
     probationReviews: section(defOf("probationReviews"), rows("probationReviews", loaded.reviews)),
     preJoiner: section(defOf("preJoiner"), rows("preJoiner", loaded.preJoiner ? [loaded.preJoiner] : [])),
     ...payrollSections(loaded, edition, names),
+    positions: section(defOf("positions"), rows("positions", loaded.positions)),
+    requisitions: section(defOf("requisitions"), rows("requisitions", loaded.requisitions)),
+    approvalSteps: section(defOf("approvalSteps"), rows("approvalSteps", loaded.approvalSteps)),
+    jobs: section(defOf("jobs"), rows("jobs", loaded.jobs)),
+    referrals: section(defOf("referrals"), rows("referrals", loaded.referrals)),
+    hiringEntries: section(defOf("hiringEntries"), rows("hiringEntries", loaded.hiringEntries)),
+    interviews: section(defOf("interviews"), rows("interviews", loaded.interviews)),
+    interviewFeedback: section(defOf("interviewFeedback"), rows("interviewFeedback", loaded.interviewFeedback)),
+    offers: section(defOf("offers"), rows("offers", loaded.offers)),
+    ...performanceSections(loaded.performance, edition, names),
+    ...supportSections(loaded, edition, names),
     history: historySection(defOf("history"), history, subject.id, edition, names)
   };
   return HR_EXPORT_SECTIONS.filter((d) => edition === "hr" || !d.hrOnly).map((d) => built[d.key]);

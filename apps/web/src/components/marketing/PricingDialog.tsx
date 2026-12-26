@@ -11,9 +11,9 @@
  * ahead of the build. A row nobody has implemented is a support ticket at best and a refund at
  * worst, so when in doubt it doesn't go in.
  */
-import { BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, type PlanTier } from "@timesheet/shared";
+import { isHrmsModuleReady, UNLIMITED_PLAN_ITEMS, BACKUP_FREQUENCY_LABEL, PLAN_TIER_LIMITS, formatStorageBytes, planTierPriceLabel, type HrmsModule, type PlanTier } from "@timesheet/shared";
 import { Check, Minus } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -24,8 +24,9 @@ import {
   DialogHeader,
   DialogTitle
 } from "../ui/dialog";
+import { NO_GAPS, STANDARD_GAPS, withGaps, type PlanGaps, type PlanRowGroup } from "./plan-gaps";
 
-type Cell = boolean | string;
+export type Cell = boolean | string;
 
 /* Small formatters so the rows below read as claims rather than as string plumbing. Each one
  * reads PLAN_TIER_LIMITS, which is the same constant the control-plane seed writes into
@@ -44,6 +45,8 @@ const TIER_LABEL: Record<string, string> = {
 
 const usd = (amount: number) => (amount === 0 ? "—" : `$${amount.toLocaleString("en-US")}/mo`);
 /** The backup cadence a tier permits, in the words the console and the scheduler use. */
+const openJobsCell = (limit: number) => (limit >= UNLIMITED_PLAN_ITEMS ? "unlimited open jobs" : `up to ${limit} open jobs`);
+
 const backupCadence = (tier: PlanTier): Cell => {
   const frequency = PLAN_TIER_LIMITS[tier].backupFrequency;
   return frequency === "NONE" ? false : BACKUP_FREQUENCY_LABEL[frequency];
@@ -55,7 +58,7 @@ const chatList = (tier: PlanTier) => {
   return platforms.length === 0 ? false : platforms.map((p) => TIER_LABEL[p] ?? p).join(", ");
 };
 
-interface Row {
+export interface Row {
   label: string;
   /** What this actually means, for rows whose name isn't self-explanatory. */
   hint?: string;
@@ -64,7 +67,19 @@ interface Row {
   enterprise: Cell;
 }
 
-const GROUPS: Array<{ group: string; rows: Row[] }> = [
+/** A row for an HR module, or nothing while the module is not built (HRMS_MODULES_NOT_READY in the shared package). */
+function hrModuleRow(module: HrmsModule, label: string, key: "hrmsPerformanceEnabled" | "hrmsPerformanceAdvancedEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsConnectorsEnabled"): Row[] {
+  if (!isHrmsModuleReady(module)) return [];
+  return [{ label, starter: PLAN_TIER_LIMITS.STARTER[key], team: PLAN_TIER_LIMITS.TEAM[key], enterprise: PLAN_TIER_LIMITS.ENTERPRISE[key] }];
+}
+
+/**
+ * THE ONE SOURCE OF PLAN CONTENTS. The landing page's pricing cards (landing/plan-lists.ts) read
+ * these exact rows for their short and expanded lists, so a plan is described in one place: this
+ * array, whose tier-varying cells come from PLAN_TIER_LIMITS. A cell is also off when the plan leaves out a module the row
+ * names (plan-gaps.ts).
+ */
+const EVERY_GROUP: PlanRowGroup[] = [
   {
     group: "Core",
     rows: [
@@ -80,6 +95,118 @@ const GROUPS: Array<{ group: string; rows: Row[] }> = [
         enterprise: true
       },
       { label: "CSV + PDF exports", starter: "CSV only", team: true, enterprise: true }
+    ]
+  },
+  {
+    group: "Planning",
+    rows: [
+      {
+        label: "Timelines, dependencies and the critical path",
+        starter: PLAN_TIER_LIMITS.STARTER.ganttEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.ganttEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.ganttEnabled
+      },
+      {
+        label: "Approval chains and proofing on attachments",
+        starter: PLAN_TIER_LIMITS.STARTER.approvalsEnabled && PLAN_TIER_LIMITS.STARTER.proofingEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.approvalsEnabled && PLAN_TIER_LIMITS.TEAM.proofingEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.approvalsEnabled && PLAN_TIER_LIMITS.ENTERPRISE.proofingEnabled
+      },
+      {
+        label: "Capacity and resource management",
+        starter: PLAN_TIER_LIMITS.STARTER.resourceMgmtEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.resourceMgmtEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.resourceMgmtEnabled
+      },
+      {
+        label: "Custom workflows",
+        starter: PLAN_TIER_LIMITS.STARTER.customWorkflowsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.customWorkflowsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.customWorkflowsEnabled
+      },
+      {
+        label: "AI project copilot",
+        hint: "Proposals you review, bounded by the monthly AI spend ceiling.",
+        starter: PLAN_TIER_LIMITS.STARTER.aiPmCopilotEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.aiPmCopilotEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.aiPmCopilotEnabled
+      }
+    ]
+  },
+  {
+    group: "Attendance & people",
+    rows: [
+      {
+        label: "Attendance: punch-in, holiday calendars, missed-day reasons",
+        starter: PLAN_TIER_LIMITS.STARTER.attendanceEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.attendanceEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.attendanceEnabled
+      },
+      {
+        label: "Employee profiles and HR documents",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsCoreEnabled && PLAN_TIER_LIMITS.STARTER.hrmsDocumentsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsCoreEnabled && PLAN_TIER_LIMITS.TEAM.hrmsDocumentsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsCoreEnabled && PLAN_TIER_LIMITS.ENTERPRISE.hrmsDocumentsEnabled
+      },
+      {
+        label: "Pre-joiners and onboarding checklists",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsOnboardingEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsOnboardingEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsOnboardingEnabled
+      },
+      {
+        label: "Leave management",
+        starter: PLAN_TIER_LIMITS.STARTER.leaveManagementEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.leaveManagementEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.leaveManagementEnabled
+      },
+      {
+        label: "HR policies: work from home, probation, leave encashment",
+        starter: PLAN_TIER_LIMITS.STARTER.hrPoliciesEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrPoliciesEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrPoliciesEnabled
+      },
+      {
+        label: "Positions and headcount plan",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsPositionsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsPositionsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsPositionsEnabled
+      },
+      {
+        label: "Hiring",
+        hint: "Requisitions with approvals, jobs, candidates, referrals and a careers page.",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsHiringEnabled,
+        team: `up to ${PLAN_TIER_LIMITS.TEAM.maxOpenJobs} open jobs`,
+        enterprise: openJobsCell(PLAN_TIER_LIMITS.ENTERPRISE.maxOpenJobs)
+      },
+      {
+        label: "Offboarding and exits",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsOffboardingEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsOffboardingEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsOffboardingEnabled
+      },
+      {
+        label: "Payroll hand-off",
+        starter: PLAN_TIER_LIMITS.STARTER.hrmsPayrollEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.hrmsPayrollEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.hrmsPayrollEnabled
+      },
+      ...hrModuleRow("performance", "Performance: goals, check-ins and review cycles", "hrmsPerformanceEnabled"),
+      ...hrModuleRow("performance", "Feedback from colleagues, calibration and improvement plans", "hrmsPerformanceAdvancedEnabled"),
+      ...hrModuleRow("helpdesk", "HR help: cases, policy answers and private reports", "hrmsHelpdeskEnabled"),
+      ...hrModuleRow("expenses", "Expense claims with approvals", "hrmsExpensesEnabled"),
+      ...hrModuleRow("assets", "Company assets", "hrmsAssetsEnabled"),
+      ...hrModuleRow("pay", "Pay records and pay reviews, encrypted", "hrmsPayEnabled"),
+      ...hrModuleRow("announcements", "HR announcements with read and confirmed counts", "hrmsAnnouncementsEnabled"),
+      ...hrModuleRow("surveys", "Short surveys, anonymous if you want", "hrmsSurveysEnabled"),
+      ...hrModuleRow("training", "Training register with certificates", "hrmsTrainingEnabled"),
+      ...hrModuleRow("connectors", "Job postings, background checks and signed letters", "hrmsConnectorsEnabled"),
+      {
+        label: "Attendance integrations and AI attendance insights",
+        starter: PLAN_TIER_LIMITS.STARTER.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.STARTER.attendanceAiInsightsEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.TEAM.attendanceAiInsightsEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.ENTERPRISE.attendanceAiInsightsEnabled
+      }
     ]
   },
   {
@@ -161,7 +288,7 @@ const GROUPS: Array<{ group: string; rows: Row[] }> = [
   {
     group: "Security & operations",
     rows: [
-      { label: "Role-based access + tamper-evident audit log", starter: true, team: true, enterprise: true },
+      { label: "Role-based access + audit log of who did what", starter: true, team: true, enterprise: true },
       { label: "Rotating httpOnly sessions + active-device list", starter: true, team: true, enterprise: true },
       {
         // Derived, and now includes LDAP on Enterprise — the hand-written version omitted it,
@@ -300,6 +427,8 @@ const GROUPS: Array<{ group: string; rows: Row[] }> = [
   }
 ];
 
+export const PLAN_COMPARISON_GROUPS: PlanRowGroup[] = withGaps(EVERY_GROUP, STANDARD_GAPS);
+
 function CellValue({ value }: { value: Cell }) {
   if (value === true) {
     return (
@@ -320,7 +449,8 @@ function CellValue({ value }: { value: Cell }) {
   return <span className="text-xs font-medium">{value}</span>;
 }
 
-export function PricingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function PricingDialog({ open, onOpenChange, gaps = NO_GAPS }: { open: boolean; onOpenChange: (open: boolean) => void; gaps?: PlanGaps }) {
+  const groups = useMemo(() => withGaps(PLAN_COMPARISON_GROUPS, gaps), [gaps]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* The dialog itself no longer scrolls — the table's own container does (below). Two scroll
@@ -353,20 +483,20 @@ export function PricingDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 </th>
                 <th scope="col" className="w-28 px-2 py-3 text-center font-semibold">
                   Starter
-                  <span className="block text-xs font-normal text-muted-foreground">$0</span>
+                  <span className="block text-xs font-normal text-muted-foreground">{planTierPriceLabel("STARTER")}</span>
                 </th>
                 <th scope="col" className="w-28 px-2 py-3 text-center font-semibold text-primary">
                   Team
-                  <span className="block text-xs font-normal text-muted-foreground">$8 / seat</span>
+                  <span className="block text-xs font-normal text-muted-foreground">{planTierPriceLabel("TEAM")} / seat</span>
                 </th>
                 <th scope="col" className="w-28 px-2 py-3 text-center font-semibold">
                   Enterprise
-                  <span className="block text-xs font-normal text-muted-foreground">Custom</span>
+                  <span className="block text-xs font-normal text-muted-foreground">{planTierPriceLabel("ENTERPRISE")}</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {GROUPS.map(({ group, rows }) => (
+              {groups.map(({ group, rows }) => (
                 <Fragment key={group}>
                   <tr>
                     <th

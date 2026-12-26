@@ -234,6 +234,32 @@ describe("resign (D2, D3)", () => {
     expect(world.hrExit).toHaveLength(0);
   });
 
+  it("round 3: HR and a super admin may record an exit for anyone active (managers, admins, HR), never for themselves", async () => {
+    const SAM = () => ({ id: "sam", role: "SUPER_ADMIN", permissions: ["hr:view", "hr:manage", "hr:approve", "hr:config"], ip: "10.0.0.7" });
+    addHrUser(world, { id: "sam", role: "SUPER_ADMIN", name: "Sam Test", managerId: null });
+    addHrUser(world, { id: "sue", role: "SUPER_ADMIN", name: "Sue Test", managerId: null });
+    const body = { submittedOn: TODAY, proposedLastDay: plus(50), reason: null };
+    for (const who of ["ravi", "adam", "heidi"]) await run(() => svc.recordResignation(HAL(), who, body, NOW));
+    await run(() => svc.recordResignation(SAM(), "hana", body, NOW));
+    await run(() => svc.recordResignation(SAM(), "sue", body, NOW));
+    for (const who of ["ravi", "adam", "heidi", "hana", "sue"]) expect(exitOf(who), who).toHaveLength(1);
+    await expect(run(() => svc.recordResignation(SAM(), "sam", body, NOW))).rejects.toMatchObject({ statusCode: 403, code: "HR_EXIT_SELF" });
+    // A manager without hr:manage still may not use the HR flow.
+    await expect(run(() => svc.recordResignation(RAVI(), "kiran", body, NOW))).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it("round 3: the workspace's only active super admin cannot have an exit recorded (409 HR_EXIT_LAST_SUPER_ADMIN)", async () => {
+    addHrUser(world, { id: "sam", role: "SUPER_ADMIN", name: "Sam Test", managerId: null });
+    addHrUser(world, { id: "old", role: "SUPER_ADMIN", name: "Old Test", managerId: null, status: "INACTIVE" });
+    const body = { submittedOn: TODAY, proposedLastDay: plus(50), reason: null };
+    await expect(run(() => svc.recordResignation(HAL(), "sam", body, NOW))).rejects.toMatchObject({ statusCode: 409, code: "HR_EXIT_LAST_SUPER_ADMIN" });
+    expect(exitOf("sam")).toHaveLength(0);
+    // A second active super admin (here through a held role) lifts it.
+    addHrUser(world, { id: "pat", role: "EMPLOYEE", name: "Pat Test", held: ["SUPER_ADMIN"], status: "ACTIVE" });
+    await run(() => svc.recordResignation(HAL(), "sam", body, NOW));
+    expect(exitOf("sam")).toHaveLength(1);
+  });
+
   it("HR records a resignation handed in on paper: submittedOn up to 30 days back is the notice start", async () => {
     const view = await run(() => svc.recordResignation(HAL(), "asha", { submittedOn: plus(-10), proposedLastDay: plus(50), reason: null }, NOW));
     expect(view).toMatchObject({ status: "SUBMITTED", policyLastDay: plus(50), submittedOn: plus(-10), reason: null });
@@ -376,6 +402,8 @@ describe("HR acceptance (D3, D4)", () => {
     expect(w.raw[0].values).toEqual(["asha", "hal"]);
     expect(sql[1]).toBe("SELECT id FROM `HrExit` WHERE id = ? FOR UPDATE");
     expect(w.raw[1].values).toEqual([id]);
+    // Programme phase 8 D7: clearance starts after the commit, in a transaction of its own that takes the exit row only.
+    await vi.waitFor(() => expect(w.raw.map((r) => r.sql).slice(2)).toEqual(["SELECT id FROM `HrExit` WHERE id = ? FOR UPDATE"]));
     // The resign takes the subject's row alone (actor and subject are one), before the insert.
     w.raw.length = 0;
     await resign(actor("meera", "EMPLOYEE"));
@@ -423,6 +451,17 @@ describe("withdraw and rescind (D4)", () => {
   it("a rescind after the last day has passed is 409 HR_EXIT_DECIDED", async () => {
     const id = seedExit({ userId: "asha", status: "ACCEPTED", lastWorkingDate: day(plus(-1)), acceptedAt: NOW, acceptedById: "hal" });
     await expect(run(() => svc.rescindExit(HAL(), id, NOW))).rejects.toMatchObject({ statusCode: 409, code: "HR_EXIT_DECIDED" });
+  });
+});
+
+describe("days of the timeline", () => {
+  it("are the workspace's, not those of UTC", async () => {
+    // Half an hour after midnight where the server is: east of Greenwich it is still the day before in UTC.
+    const at = new Date(2026, 11, 26, 0, 30);
+    const id = seedExit({ userId: "asha", status: "ACCEPTED", createdAt: at, lastWorkingDate: day(plus(20)), acceptedAt: at, acceptedById: "hal", interviewAt: at, interviewById: "hal" });
+    const view = await run(() => svc.getHrExit(HAL(), id, NOW));
+    expect(view.timeline.map((t) => t.day)).toEqual(["2026-12-26", "2026-12-26", "2026-12-26"]);
+    expect(view.interviewAt).toBe("2026-12-26");
   });
 });
 

@@ -72,16 +72,28 @@ describe("the D2 allowlist and the category filter", () => {
     const payroll = await list({ category: "PAYROLL" });
     expect(payroll.rows.map((r) => r.category)).toEqual(["PAYROLL", "PAYROLL"]);
     expect(payroll.rows.map((r) => r.sensitive)).toEqual([false, true]);
+    expect(payroll.rows.map((r) => r.holds)).toEqual([null, "BANK_PAN"]);
     expect(payroll.rows[1]).toMatchObject({ label: "Downloaded a payroll file with bank and PAN", subject: { kind: "workspace", rows: 12 }, detail: "November 2026 · Keka · version 1" });
     // The where narrows inside the allowlist: action IN (the payroll actions) only.
     const actionClause = JSON.stringify(w.state.reads.at(-1));
-    expect(actionClause).toContain('"in":["hr.payroll_exported","hr.payroll_sensitive_exported","hr.payroll_fnf_exported"]');
+    expect(actionClause).toContain('"in":["hr.payroll_exported","hr.payroll_sensitive_exported","hr.payroll_fnf_exported","hr.payroll_pay_exported"]');
     for (const bad of ["POLICY", "hr.policy_viewed", "reveal"]) {
       const error = await refusal({ category: bad });
       expect(error.statusCode, bad).toBe(422);
       expect(error.code, bad).toBe("HR_ACCESS_LOG_INVALID");
       expect(error.message).not.toContain(bad);
     }
+  });
+});
+
+describe("what a row shows was opened", () => {
+  it("pay has its own mark: it is neither bank nor PAN", async () => {
+    w.add({ action: "hr.pay_viewed", entity: "User", entityId: "asha", metadata: { subjectUserId: "asha" } });
+    w.add({ action: "hr.pay_review_viewed", entity: "HrPayRound", entityId: "r-1", metadata: { rows: 3 } });
+    w.add({ action: "hr.pay_review_exported", entity: "HrPayRound", entityId: "r-1", metadata: { rows: 3 } });
+    w.add({ action: "hr.payroll_pay_exported", entity: "PayrollReport", entityId: "2026-11", metadata: { month: "2026-11", version: 1, profile: "KEKA", rows: 12 } });
+    const { rows } = await list({}, caller([...HR_ADMIN_PERMS, permissions.HR_PAY]));
+    expect(rows.map((r) => [r.sensitive, r.holds])).toEqual(Array(4).fill([true, "PAY"]));
   });
 });
 
@@ -254,7 +266,7 @@ describe("visibility inside the log (D5)", () => {
     w.state.exits.push({ id: "exit-me", userId: ME });
     await list();
     const where = JSON.stringify(w.state.reads.at(-1));
-    expect(where).toContain(JSON.stringify(hrAuditWhere(HR_ADMIN_PERMS, ME, { exitIds: ["exit-me"], retentionCaseIds: [] })));
+    expect(where).toContain(JSON.stringify(hrAuditWhere(HR_ADMIN_PERMS, ME, { exitIds: ["exit-me"], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] })));
   });
 
   it("an HR_ADMIN never sees a reveal about a pending termination of themselves, and does see the same row about someone else", async () => {

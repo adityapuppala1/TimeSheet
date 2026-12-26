@@ -17,15 +17,14 @@
  *     request about the person, or null. Read through the caller's transaction client under the engine's locks.
  */
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import type { HrChangeKind, Prisma } from "@prisma/client";
 import {
   HR_EXIT_DAY_MESSAGE,
   HR_EXIT_SUBMITTED_ON_MESSAGE,
   hrExitLastDayInWindow,
   hrExitSubmittedOnInWindow,
   permissions,
-  type EmploymentTypeKey,
-  type HrChangeKind
+  type EmploymentTypeKey
 } from "@timesheet/shared";
 import { AppError } from "../../middleware/error.js";
 import { sameUserId } from "../hr-change/eligibility.js";

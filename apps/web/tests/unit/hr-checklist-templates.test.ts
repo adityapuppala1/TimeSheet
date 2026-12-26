@@ -70,7 +70,20 @@ const serve = (onboarding = true, list: HrChecklistTemplateView[] = [tpl()]) =>
     throw new Error(`unexpected ${url}`);
   });
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
-const click = async (label: string) => { await act(async () => { button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); await flush(); };
+/** "Edit X", "Archive X" and "Restore X" live in the card's "..." menu: open it by keyboard (jsdom has no PointerEvent), then pick the item. */
+const click = async (label: string) => {
+  const m = /^(Edit|Archive|Restore) (.+)$/.exec(label);
+  if (m) {
+    const trigger = button(`Actions for ${m[2]}`)!;
+    await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent === m[1])!;
+    await act(async () => { item.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    await flush();
+    return;
+  }
+  await act(async () => { button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await flush();
+};
 const text = () => document.body.textContent ?? "";
 const field = (label: string) => document.querySelector<HTMLInputElement>(`#${CSS.escape([...document.querySelectorAll("label")].find((l) => l.textContent === label)!.htmlFor)}`)!;
 const setValue = async (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) => {
@@ -199,6 +212,10 @@ describe("People > HR templates", () => {
     mount(createElement(PeopleTemplatesPage));
     await flush();
     await click("Archive Standard joining");
+    // Archive asks first (Cancel / Archive); nothing is posted until it is confirmed.
+    expect(post).not.toHaveBeenCalled();
+    expect(text()).toContain("Archive this template?");
+    await click("Archive");
     expect(post.mock.calls[0][1]).toEqual({ archived: true });
     await click("Restore Old joining");
     expect(post.mock.calls[1][1]).toEqual({ archived: false });
@@ -211,8 +228,7 @@ describe("People > HR templates", () => {
     expect(text()).toContain("Onboarding is switched off, so checklists are read-only.");
     expect(text()).toContain("Standard joining");
     expect(button("New template")).toBeUndefined();
-    expect(button("Edit Standard joining")).toBeUndefined();
-    expect(button("Archive Standard joining")).toBeUndefined();
+    expect(button("Actions for Standard joining")).toBeUndefined();
   });
 
   it("shows an error state with Try again when the list fails", async () => {

@@ -166,6 +166,7 @@ export function accessLogWorld() {
     hrPreJoiner: { findMany: async (args: { where?: Where }) => filterBy(state.preJoiners, args.where) },
     hrDocument: { findMany: async (args: { where?: Where }) => filterBy(state.documents, args.where) },
     hrDocumentType: { findMany: async (args: { where?: Where }) => filterBy(state.documentTypes, args.where) },
+    hrBackgroundCheck: { findMany: async () => [] },
     hrExit: { findMany: async (args: { where?: Where }) => filterBy(state.exits, args.where) },
     hrRetentionCase: { findMany: async (args: { where?: Where }) => filterBy(state.retentionCases, args.where) },
     hrmsSettings: { findUnique: async () => (state.settings ? { ...state.settings } : null) }

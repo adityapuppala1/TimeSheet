@@ -114,6 +114,11 @@ function personMatches(person: Person, where: Record<string, any> | undefined): 
         // (COUNTED_PEOPLE) selects exactly whom NOT_DEACTIVATED does.
         if (condition !== false) throw new Error(`unsupported isAgent condition: ${JSON.stringify(condition)}`);
         break;
+      case "accountType":
+        // Everybody here is an employee.
+        if (condition === "EXTERNAL") return false;
+        if (condition !== "EMPLOYEE") throw new Error(`unsupported accountType condition: ${JSON.stringify(condition)}`);
+        break;
       default:
         throw new Error(`the fake directory does not understand \`${key}\` — teach it or narrow the query`);
     }

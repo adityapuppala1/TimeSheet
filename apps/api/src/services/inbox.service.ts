@@ -24,6 +24,7 @@ import { computeMyWork } from "./my-work.service.js";
 import { awaitingReviewWhere, loadApprovalAuthority } from "./timesheet-approval-scope.service.js";
 import { userClock } from "./user-clock.service.js";
 import { activeSteps } from "./approval.service.js";
+import { hasModule } from "./module-access.service.js";
 
 export interface BriefSection {
   /** Stable machine key, so the UI can route a click without string-matching a label. */
@@ -47,6 +48,16 @@ export interface DailyBrief {
   sections: BriefSection[];
 }
 
+const SECTION_MODULE: Readonly<Record<string, string>> = {
+  overdue: "tickets.my_work",
+  today: "tickets.my_work",
+  blocked: "tickets.my_work",
+  unlogged: "timesheets.log",
+  timesheetApprovals: "timesheets.approvals",
+  deliverableApprovals: "tickets.signoffs",
+  atRisk: "planning.portfolio"
+};
+
 /**
  * The brief. Each section names its own source so a reader can go and check it:
  *
@@ -58,7 +69,7 @@ export interface DailyBrief {
  *  - unread             → unread rows the bell shows (`shownInBell`)
  */
 export async function buildDailyBrief(
-  user: { id: string; permissions: string[] },
+  user: { id: string; permissions: string[]; deniedModules?: readonly string[] },
   now: Date = new Date()
 ): Promise<DailyBrief> {
   const canApprove = user.permissions.includes(permissions.TIMESHEETS_APPROVE);
@@ -85,7 +96,7 @@ export async function buildDailyBrief(
     prisma.notification.count({ where: { ...shownInBell(user.id, now), readAt: null } })
   ]);
 
-  const sections: BriefSection[] = [
+  const allSections: BriefSection[] = [
     {
       key: "overdue",
       label: "Past their date",
@@ -126,7 +137,7 @@ export async function buildDailyBrief(
   ];
 
   if (canApprove) {
-    sections.push({
+    allSections.push({
       key: "timesheetApprovals",
       label: "Timesheets awaiting review",
       count: pendingTimesheets,
@@ -136,7 +147,7 @@ export async function buildDailyBrief(
     });
   }
 
-  sections.push({
+  allSections.push({
     key: "deliverableApprovals",
     label: "Sign-offs waiting on you",
     count: pendingApprovals.count,
@@ -148,7 +159,7 @@ export async function buildDailyBrief(
   });
 
   if (canSeeRisk) {
-    sections.push({
+    allSections.push({
       key: "atRisk",
       label: "Projects reading red",
       count: redProjects,
@@ -158,7 +169,7 @@ export async function buildDailyBrief(
     });
   }
 
-  sections.push({
+  allSections.push({
     key: "unread",
     label: "Unread notifications",
     count: unread,
@@ -166,6 +177,9 @@ export async function buildDailyBrief(
     detail: null,
     tone: "ok"
   });
+
+  // "Roles & access": a section of a module the role has lost is left out.
+  const sections = allSections.filter((s) => !(s.key in SECTION_MODULE) || hasModule(user, SECTION_MODULE[s.key]));
 
   // "All clear" ignores the informational rows (due today, unread, logged time): a person with
   // three things due today and nothing overdue has a normal day, not an alarm.

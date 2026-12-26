@@ -13,11 +13,10 @@
  *
  * "TODAY" is the server zone's day (D17): views carry `daysToLastDay`, so the web never reads the browser clock.
  */
-import type { Prisma } from "@prisma/client";
+import type { HrChangeKind, Prisma } from "@prisma/client";
 import {
   hrExitInterviewSchema,
   permissions,
-  type HrChangeKind,
   type HrExitFnfStatus,
   type HrExitInterviewAnswers,
   type HrExitStatus,
@@ -107,16 +106,29 @@ export function sealExitInterview(exitId: string, answers: HrExitInterviewAnswer
   return encryptHrField(JSON.stringify(answers), hrExitAad(exitId, "interview"));
 }
 
+function openInterview(exitId: string, sealed: string | null | undefined): HrExitInterviewAnswers | null {
+  if (!sealed) return null;
+  // Re-parsed with the strict schema: a stored value that no longer fits reads as no interview, never as raw JSON.
+  const parsed = hrExitInterviewSchema.safeParse(JSON.parse(decryptHrField(sealed, hrExitAad(exitId, "interview"))));
+  return parsed.success ? parsed.data : null;
+}
+
 async function readSealed(db: Prisma.TransactionClient, exitId: string): Promise<{ reason: string | null; interview: HrExitInterviewAnswers | null }> {
   const row = await db.hrExit.findUnique({ where: { id: exitId }, select: SEALED_SELECT });
   const reason = row?.reasonEnc ? decryptHrField(row.reasonEnc, hrExitAad(exitId, "reason")) : null;
-  let interview: HrExitInterviewAnswers | null = null;
-  if (row?.interviewEnc) {
-    // Re-parsed with the strict schema: a stored value that no longer fits reads as no interview, never as raw JSON.
-    const parsed = hrExitInterviewSchema.safeParse(JSON.parse(decryptHrField(row.interviewEnc, hrExitAad(exitId, "interview"))));
-    interview = parsed.success ? parsed.data : null;
-  }
-  return { reason, interview };
+  return { reason, interview: openInterview(exitId, row?.interviewEnc) };
+}
+
+/** The interviews of these exits, decrypted, in one read: for counts of the answers (hr-exit-work/numbers.ts). */
+export async function readExitInterviews(db: Prisma.TransactionClient, exitIds: readonly string[]): Promise<Map<string, HrExitInterviewAnswers>> {
+  if (exitIds.length === 0) return new Map();
+  const rows = await db.hrExit.findMany({ where: { id: { in: [...exitIds] } }, select: { id: true, interviewEnc: true } });
+  return new Map(
+    rows.flatMap((row) => {
+      const interview = openInterview(row.id, row.interviewEnc);
+      return interview === null ? [] : [[row.id, interview] as const];
+    })
+  );
 }
 
 /** Both sealed fields, decrypted: Download my data's builder (plan 6 Task 6, D12) writes the reason into both editions and
@@ -268,7 +280,7 @@ function timelineOf(row: ExitRow, refs: ReadonlyMap<string, HrPersonRef>): Timel
   return entries
     .filter((e): e is { at: Date; label: string; by: HrPersonRef | null } => e.at !== null)
     .sort((a, b) => a.at.getTime() - b.at.getTime())
-    .map((e) => ({ at: e.at.toISOString(), label: e.label, by: e.by }));
+    .map((e) => ({ at: e.at.toISOString(), day: hrExitToday(e.at), label: e.label, by: e.by }));
 }
 
 /** The actor's powers on this exit (D4, D7). The routes and services check again; this only drives the buttons. */
@@ -315,7 +327,7 @@ export async function hrExitViewOf(db: Prisma.TransactionClient, actor: HrActor,
     ...summary,
     reason: sealed.reason,
     interview: sealed.interview,
-    interviewAt: row.interviewAt?.toISOString() ?? null,
+    interviewAt: row.interviewAt ? hrExitToday(row.interviewAt) : null,
     rehireEligible: readsConfidential ? row.rehireEligible : null,
     manager: await currentManagerRef(db, row.userId),
     timeline: timelineOf(row, refs),

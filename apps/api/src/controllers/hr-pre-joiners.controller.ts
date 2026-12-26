@@ -6,6 +6,7 @@
  *     GET    /?status=&cursor=&take=                   hr:view                    listHrPreJoiners
  *     GET    /seats                                    hr:view                    getHrSeatHeadroom (before /:preJoinerId)
  *     GET    /:preJoinerId                             hr:view                    getHrPreJoiner (the only view with the personal email and phone, D2)
+ *     GET    /:preJoinerId/next-code?joinDate=         hr:manage                  getHrNextEmployeeCode (a preview; reserves nothing)
  *     POST   /                                         hr:manage, write limiter   createHrPreJoiner
  *     PATCH  /:preJoinerId                             hr:manage, write limiter   updateHrPreJoiner
  *     POST   /:preJoinerId/accept                      hr:manage, write limiter   acceptHrPreJoiner (no body)
@@ -56,6 +57,7 @@ import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { hrDocumentUpload } from "../middleware/upload.js";
 import { recordHrRecordView } from "../services/hr-access-report/record-views.js";
 import { listHrPreJoinerDocuments, uploadHrPreJoinerDocument } from "../services/hr-documents/document.service.js";
+import { getHrNextEmployeeCode } from "../services/hr-organisation/number-series.service.js";
 import { convertHrPreJoiner } from "../services/hr-pre-joiners/pre-joiner-convert.js";
 import { hrPreJoinerNotFound } from "../services/hr-pre-joiners/pre-joiner-lock.js";
 import { acceptHrPreJoiner, createHrPreJoiner, updateHrPreJoiner, withdrawHrPreJoiner } from "../services/hr-pre-joiners/pre-joiner.service.js";
@@ -77,6 +79,7 @@ const queryValue = z.string(QUERY_MESSAGE).max(ID_MAX, QUERY_MESSAGE).optional()
 const noQuery = hrStrictObject({});
 const noBody = hrStrictObject({});
 const listQuery = hrStrictObject({ status: queryValue, cursor: queryValue, take: queryValue });
+const nextCodeQuery = hrStrictObject({ joinDate: queryValue });
 const documentsQuery = hrStrictObject({ includeDeleted: z.enum(["true", "false"], "Choose whether to include deleted documents.").optional() });
 
 /** No body at all reads as {} (the strict schemas then say what is missing). */
@@ -114,6 +117,11 @@ hrPreJoinersRouter.get("/:preJoinerId", views, async (req, res) => {
   const view = await getHrPreJoiner(hrActorOf(req), preJoinerIdOf(req));
   await recordHrRecordView(hrActorOf(req), { area: "pre_joiner", preJoinerId: view.id });
   res.json(view);
+});
+
+hrPreJoinersRouter.get("/:preJoinerId/next-code", manages, async (req, res) => {
+  const { joinDate } = nextCodeQuery.parse(req.query);
+  res.json(await getHrNextEmployeeCode(hrActorOf(req), preJoinerIdOf(req), joinDate));
 });
 
 hrPreJoinersRouter.post("/", manages, writeLimiter, async (req, res) => {

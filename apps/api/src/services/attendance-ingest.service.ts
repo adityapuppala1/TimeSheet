@@ -25,6 +25,7 @@
 import crypto from "node:crypto";
 import { Prisma, type AttendanceEventStatus, type AttendanceMatchField, type AttendanceSourceKind } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { assertInPlan } from "./module-access.service.js";
 import { redactCoordinates } from "../utils/redact-coordinates.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { serverTimezone } from "../config/env.js";
@@ -34,6 +35,7 @@ import { currentWorkDay } from "./attendance-shift.service.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
 import { enabledSites, siteLabelFor } from "./attendance-site.service.js";
 import { lockedError, lockedMonthFor } from "./payroll-month-guard.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 /** Raw payloads above this are stored as a truncated preview — a device that posts megabytes must
  *  not turn the delivery log into the biggest table in the database. */
@@ -117,9 +119,11 @@ export async function assertIngestAllowed(kind: AttendanceSourceKind): Promise<v
   }
   // A correction is decided in the app by a manager, not an integration: it needs no integrations plan.
   // A kiosk punch is an in-app punch by a signed-in person: no integrations plan either.
-  if (kind !== "WEB" && kind !== "REGULARIZATION" && kind !== "KIOSK" && !(await isPlanningCapabilityAllowed(orgId, "attendanceIntegrationsEnabled"))) {
+  if (kind === "WEB" || kind === "REGULARIZATION" || kind === "KIOSK") return;
+  if (!(await isPlanningCapabilityAllowed(orgId, "attendanceIntegrationsEnabled"))) {
     throw new AppError(403, "Attendance integrations are not included in this plan. Upgrade to Enterprise to use them.");
   }
+  await assertInPlan("attendance.integrations");
 }
 
 /** Non-throwing form, for reads that should answer "off" rather than fail. */
@@ -209,7 +213,7 @@ type Person = { id: string; timezone: string | null };
 
 /** Active, not deleted. A deactivated leaver's badge still swiping must not mark them present. */
 async function resolvePerson(input: IngestInput, matchField: AttendanceMatchField): Promise<Person | null> {
-  const active = { status: "ACTIVE" as const, deletedAt: null };
+  const active = ACTIVE_EMPLOYEE_WHERE;
   if (input.userId) return prisma.user.findFirst({ where: { id: input.userId, ...active }, select: PERSON_SELECT });
   const raw = input.identifier?.trim();
   if (!raw) return null;
@@ -436,7 +440,7 @@ async function dedupeAndResolve(
   // Claims the dedupe key so a retry storm from a device is one row, not thousands; the admin's
   // replay releases it (replayUnmatchedEvent).
   const what = matchField.toLowerCase().replace("_", " ");
-  return { done: await recordClaiming(record, { status: "UNMATCHED", reason: `No active person with that ${what}.`, dedupeKey }) };
+  return { done: await recordClaiming(record, { status: "UNMATCHED", reason: `No active employee with that ${what}.`, dedupeKey }) };
 }
 
 export async function ingestPunch(input: IngestInput): Promise<IngestResult> {
@@ -497,9 +501,9 @@ export async function ingestPunch(input: IngestInput): Promise<IngestResult> {
 
   // 6. The person's own calendar day.
   // 7.0.0: a night shift's work date is the day it STARTED; no shift = the local day, as before.
-  const workDateKey = (await currentWorkDay(person.id, punchInAt, person.timezone, serverTimezone)).dateKey;
-  const workDate = new Date(workDateKey + "T00:00:00Z");
   const settings = (await getAttendanceSettings()) ?? {};
+  const workDateKey = (await currentWorkDay(person.id, punchInAt, person.timezone, serverTimezone, settings)).dateKey;
+  const workDate = new Date(workDateKey + "T00:00:00Z");
 
   // A locked payroll month is frozen (payroll-month-guard.service.ts): every source, an approved
   // correction included, is refused here as a REJECTED event (a bulk batch keeps going; the web and a

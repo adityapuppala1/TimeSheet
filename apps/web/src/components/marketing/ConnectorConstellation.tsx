@@ -47,6 +47,9 @@ const NODE_SPECS: NodeSpec[] = [
 
 const NODES = NODE_SPECS.map((spec) => ({ ...spec, members: connectorsIn(spec.group) }));
 
+/** The six families with their members, for a caption list that sits beside the diagram. */
+export const CONNECTOR_FAMILIES = NODES;
+
 function NodeCircle({ nodeRef, children, className = "" }: { nodeRef: RefObject<HTMLDivElement | null>; children: ReactNode; className?: string }) {
   return (
     <div
@@ -58,7 +61,7 @@ function NodeCircle({ nodeRef, children, className = "" }: { nodeRef: RefObject<
   );
 }
 
-export function ConnectorConstellation() {
+export function ConnectorConstellation({ paused = false, showMembers = true }: { paused?: boolean; showMembers?: boolean } = {}) {
   const container = useRef<HTMLDivElement>(null);
   const hub = useRef<HTMLDivElement>(null);
   // One ref per node, declared individually because hooks cannot be called in a loop.
@@ -100,7 +103,7 @@ export function ConnectorConstellation() {
                   Hidden below sm: at phone width these wrap into several lines per group and the
                   diagram stops being a diagram. The circles and the beams still carry the idea. */}
               <ul
-                className={`mt-1 hidden flex-wrap gap-x-3 gap-y-1 sm:flex ${side === "left" ? "justify-end" : ""}`}
+                className={`mt-1 hidden flex-wrap gap-x-3 gap-y-1 ${showMembers ? "sm:flex" : ""} ${side === "left" ? "justify-end" : ""}`}
               >
                 {node.members.map((member) => (
                   <li key={member.name} className="inline-flex items-center gap-1.5 text-xs leading-5 text-muted-foreground">
@@ -147,6 +150,7 @@ export function ConnectorConstellation() {
           reverse={node.direction === "out"}
           duration={3.4}
           delay={i * 0.45}
+          paused={paused}
         />
       ))}
     </div>

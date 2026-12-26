@@ -189,9 +189,12 @@ export interface AutonomyCatalogueEntry extends ResolvedAutonomy {
  *
  * Mirrors `mcp.service.ts#describeMcpCatalogue`, which exists for the same reason.
  */
-export async function describeAutonomyCatalogue(): Promise<{ autonomyEnabled: boolean; capabilities: AutonomyCatalogueEntry[] }> {
+export async function describeAutonomyCatalogue(
+  /** For a caller that has read them already (getGlobalAISettings is an upsert). */
+  known?: Awaited<ReturnType<typeof getGlobalAISettings>>
+): Promise<{ autonomyEnabled: boolean; capabilities: AutonomyCatalogueEntry[] }> {
   const [settings, rows, claims] = await Promise.all([
-    getGlobalAISettings(),
+    known ?? getGlobalAISettings(),
     prisma.aiCapabilityPolicy.findMany(),
     getCapabilityClaims()
   ]);

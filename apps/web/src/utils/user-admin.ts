@@ -7,31 +7,48 @@
  * reporting-line.service.ts). The server is what enforces them; this only keeps the screen from
  * offering what the API would refuse, and says why instead of letting a click fail.
  */
-import { HR_ROLES, isHrRole, roles, type RoleName } from "@timesheet/shared";
+import { isHrRole, roles, type RoleName } from "@timesheet/shared";
 
-/** Mirrors the server: SUPER_ADMIN, HR and HR_ADMIN are a super admin's to grant (HR roles only while
+/** RECRUITER reads candidates, so it is granted under the same rules as the HR roles (plan 2026-12-25, D2). It is not an
+ *  HR role: it opens no employee records. */
+export function needsHrAuthority(role: string): boolean {
+  return isHrRole(role) || role === "RECRUITER";
+}
+
+/** Mirrors the server: SUPER_ADMIN, HR, HR_ADMIN and RECRUITER are a super admin's to grant (HR roles only while
  *  the plan includes HRMS core). A role the account already holds stays listed so an edit select
- *  can still show its current value. `self`: the viewer is editing their own account, and nobody
- *  grants themselves an HR role (the server refuses it). */
+ *  can still show its current value. A super admin may give any role to anyone, themselves included. */
 export function assignableRoles(
   viewerRole: string | undefined,
-  opts: { hrmsCore?: boolean; alreadyHeld?: readonly string[]; self?: boolean } = {}
+  opts: { hrmsCore?: boolean; alreadyHeld?: readonly string[] } = {}
 ): RoleName[] {
   const isSuper = viewerRole === "SUPER_ADMIN";
   const held = new Set(opts.alreadyHeld ?? []);
   return roles.filter((role) => {
     if (held.has(role)) return true;
     if (role === "SUPER_ADMIN") return isSuper;
-    if (isHrRole(role)) return isSuper && Boolean(opts.hrmsCore) && !opts.self;
+    if (needsHrAuthority(role)) return isSuper && Boolean(opts.hrmsCore);
     return true;
   });
 }
 
+/** The roles a super admin's edit form shows locked, and the one reason. Null when nothing is held back. */
+export function withheldRoles(
+  viewerRole: string | undefined,
+  opts: { hrmsCore?: boolean; alreadyHeld?: readonly string[] } = {}
+): { roles: RoleName[]; reason: string } | null {
+  if (viewerRole !== "SUPER_ADMIN") return null;
+  const offered = new Set(assignableRoles(viewerRole, opts));
+  const withheld = roles.filter((role) => !offered.has(role));
+  if (withheld.length === 0) return null;
+  return { roles: withheld, reason: "HR roles need HRMS core in your plan." };
+}
+
 /** Why a role cannot be granted by this viewer, or null when it can (CSV rows and the pickers). */
 export function roleRefusalReason(viewerRole: string | undefined, role: string, opts: { hrmsCore?: boolean } = {}): string | null {
-  if (role !== "SUPER_ADMIN" && !isHrRole(role)) return null;
+  if (role !== "SUPER_ADMIN" && !needsHrAuthority(role)) return null;
   if (viewerRole !== "SUPER_ADMIN") return `Only a super admin can grant ${role}`;
-  if (isHrRole(role) && !opts.hrmsCore) return "HR roles need HRMS core in your plan";
+  if (needsHrAuthority(role) && !opts.hrmsCore) return "HR roles need HRMS core in your plan";
   return null;
 }
 
@@ -60,7 +77,7 @@ const UNLOCKED: RowActionLocks = { reason: null, edit: false, toggleStatus: fals
 /**
  * What the viewer may not do from this row.
  *  - A super admin's account (held, not only active: someone switched into another role can switch
- *    back) is a super admin's to change, and so is an HR holder's. Resend-welcome is locked there too:
+ *    back) is a super admin's to change, and so is an HR holder's or a recruiter's. Resend-welcome is locked there too:
  *    the server refuses it for accounts the viewer may not act on.
  *  - Your own row: no deactivating or deleting yourself. Editing stays open (the server refuses
  *    only a self-demotion), and so does signing yourself out everywhere.
@@ -78,9 +95,9 @@ export function rowActionLocks(viewer: { id?: string; role?: string }, target: R
       resendWelcome: true
     };
   }
-  if (held.some((r) => (HR_ROLES as readonly string[]).includes(r)) && viewer.role !== "SUPER_ADMIN") {
+  if (held.some(needsHrAuthority) && viewer.role !== "SUPER_ADMIN") {
     return {
-      reason: "Only a super admin can change an HR account.",
+      reason: held.some(isHrRole) ? "Only a super admin can change an HR account." : "Only a super admin can change a recruiter's account.",
       edit: true,
       toggleStatus: true,
       resetPassword: true,

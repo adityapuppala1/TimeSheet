@@ -28,6 +28,7 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "../config/prisma.js";
+import { isSubModuleAllowed } from "./module-access.service.js";
 import { env, serverTimezone } from "../config/env.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
@@ -36,6 +37,7 @@ import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { ingestPunch } from "./attendance-ingest.service.js";
 import { isAttendanceOn, resolveFace } from "./attendance-punch.service.js";
 import { currentWorkDay } from "./attendance-shift.service.js";
+import { assertEmployee } from "./people-visibility.service.js";
 
 export const KIOSK_WINDOW_MS = 30_000;
 const NONCE_TTL_MS = 10 * 60_000;
@@ -50,7 +52,7 @@ type KioskRow = { id: string; name: string; siteId: string | null; keySalt: stri
  * ------------------------------------------------------------------ */
 
 export async function isKioskOn(): Promise<boolean> {
-  if (!(await isAttendanceOn())) return false;
+  if (!(await isAttendanceOn()) || !(await isSubModuleAllowed("attendance.kiosks"))) return false;
   return Boolean((await getAttendanceSettings())?.kioskEnabled);
 }
 
@@ -87,7 +89,7 @@ export async function createKiosk(input: { name: string; siteId?: string | null 
   await assertSite(input.siteId);
   const t = newToken();
   const row = await prisma.attendanceKiosk.create({ data: { name: input.name, siteId: input.siteId ?? null, tokenHash: t.tokenHash, tokenHint: t.tokenHint, keySalt: t.keySalt, createdById: actorId }, include });
-  await audit(actorId, "attendance.kiosk_created", "AttendanceKiosk", row.id, { name: row.name, siteId: row.siteId });
+  await audit(actorId, "attendance.kiosk_created", "AttendanceKiosk", row.id, { siteId: row.siteId });
   return { kiosk: publicKiosk(row), token: t.token };
 }
 
@@ -95,7 +97,7 @@ export async function updateKiosk(id: string, input: { name?: string; siteId?: s
   await assertSite(input.siteId);
   if (!(await prisma.attendanceKiosk.findUnique({ where: { id }, select: { id: true } }))) throw new AppError(404, "Kiosk not found");
   const row = await prisma.attendanceKiosk.update({ where: { id }, data: { ...(input.name === undefined ? {} : { name: input.name }), ...(input.siteId === undefined ? {} : { siteId: input.siteId }) }, include });
-  await audit(actorId, "attendance.kiosk_updated", "AttendanceKiosk", id, input);
+  await audit(actorId, "attendance.kiosk_updated", "AttendanceKiosk", id, { fields: Object.keys(input) });
   return publicKiosk(row);
 }
 
@@ -213,6 +215,10 @@ export async function kioskPunch(input: KioskPunchInput) {
   const now = input.now ?? new Date();
   const { kiosk, nonce } = await verifyKioskCode(input.code, now);
 
+  const user = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, timezone: true, accountType: true } });
+  if (!user) throw new AppError(404, "User not found");
+  assertEmployee(user);
+
   // Single use across everyone: the nonce row is unique on (kiosk, nonce), so a forwarded code
   // cannot punch a second person in.
   await prisma.attendanceKioskNonce.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - NONCE_TTL_MS) } } });
@@ -223,15 +229,13 @@ export async function kioskPunch(input: KioskPunchInput) {
     throw error;
   }
 
-  const user = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, timezone: true } });
-  if (!user) throw new AppError(404, "User not found");
-  const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone);
+  const settings = await getAttendanceSettings();
+  const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone, settings);
   const workDate = new Date(`${dateKey}T00:00:00Z`);
   const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate }, voidedAt: null }, select: { id: true, punchInAt: true, source: true } });
   // Already in today: nothing to do, and no face verification is burnt.
   if (existing) return { created: false, workDate: dateKey, punchInAt: existing.punchInAt, kioskName: kiosk.name, siteName: kiosk.site?.name ?? null };
 
-  const settings = await getAttendanceSettings();
   const { faceAttemptId, flagged } = await resolveFace(settings, { userId: input.userId, verificationId: input.verificationId ?? null });
   const siteLabel = kiosk.site?.name ?? null;
   const result = await ingestPunch({

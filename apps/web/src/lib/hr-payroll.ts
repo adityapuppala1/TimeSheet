@@ -192,7 +192,7 @@ export function isAttendanceOffError(error: unknown): boolean {
 }
 export const HR_PAYROLL_ATTENDANCE_OFF_TITLE = "Turn on Attendance to run payroll";
 export const HR_PAYROLL_ATTENDANCE_OFF_BODY = "Payroll figures come from attendance and leave records, and Attendance & Leave is switched off for this workspace. Nothing is wrong with your data.";
-export const HR_PAYROLL_ATTENDANCE_OFF_ADMIN_ONLY = "Ask a super admin to switch on Attendance & Leave in Workspace settings.";
+export const HR_PAYROLL_ATTENDANCE_OFF_ADMIN_ONLY = "Ask a super admin or an HR Admin to switch on Attendance & Leave in Workspace settings.";
 
 export function payrollServerMessage(error: unknown): string {
   if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;

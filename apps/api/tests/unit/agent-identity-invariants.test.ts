@@ -107,7 +107,8 @@ describe("an agent can never authenticate", () => {
     firstLoginAt: null
   };
 
-  it("refuses a password login for an agent identity, with 403 rather than 401", async () => {
+  // The first import loads most of the server, which alone can take 10 seconds on a busy machine.
+  it("refuses a password login for an agent identity, with 403 rather than 401", { timeout: 60_000 }, async () => {
     const auth = await loadAuth(agentRow);
     // 403, not 401: the credential is not the problem and retrying will never help.
     await expect(auth.login("triage@agents.invalid", "anything")).rejects.toMatchObject({

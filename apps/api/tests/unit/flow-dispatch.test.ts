@@ -29,6 +29,12 @@ const ticketUpdate = vi.fn().mockResolvedValue({});
 const ticketLabelFindFirst = vi.fn().mockResolvedValue(null);
 const ticketLabelCreate = vi.fn().mockResolvedValue({});
 
+/** Modules a person has lost, by id, and approvers no role of whom keeps workflows. */
+const lost = new Map<string, string[]>();
+const withoutModule = new Set<string>();
+vi.mock("../../src/services/module-access.service.js", async (original) => ({ ...(await original<object>()), approverWithModule: async (id: string) => (withoutModule.has(id) ? null : id),
+  moduleLostForRun: async (id: string, keys: string[]) => (keys.some((key) => lost.get(id)?.includes(key)) ? `Skipped: Person ${id} can't use it.` : null) }));
+
 const getFlow = vi.fn();
 const queueAgentRun = vi.fn().mockResolvedValue({ runId: "run-1", created: true });
 const createProposal = vi.fn().mockResolvedValue({ id: "prop-1234abcd" });
@@ -48,7 +54,7 @@ vi.mock("../../src/config/prisma.js", () => ({
     label: { findUnique: vi.fn().mockResolvedValue({ name: "Urgent" }) },
     agentProfile: { findUnique: vi.fn().mockResolvedValue(null) },
     // The gate reads the approver to address the email to them by name.
-    user: { findUnique: vi.fn().mockResolvedValue({ name: "Boss Person" }) },
+    user: { findUnique: vi.fn().mockResolvedValue({ name: "Boss Person" }), findFirst: vi.fn(async () => ({ id: "super-1" })) },
     automationFlow: { findMany: vi.fn().mockResolvedValue([]) }
   }
 }));
@@ -58,7 +64,7 @@ vi.mock("../../src/services/ai-proposal.service.js", () => ({ createProposal: (.
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchNotification: (...a: unknown[]) => dispatchNotification(...a) }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 
-const { startFlowRun } = await import("../../src/services/automation-dispatch.service.js");
+const { ACTION_MODULE, startFlowRun } = await import("../../src/services/automation-dispatch.service.js");
 const { cronMatches } = await import("../../src/workers/flow-schedule.worker.js");
 
 type Step = { id: string; order: number; kind: string; capability: string | null; title: string | null; summary: string | null; config: Record<string, unknown> };
@@ -100,6 +106,8 @@ const outcomes = () => stepCreate.mock.calls.map((c) => [c[0].data.order, c[0].d
 
 beforeEach(() => {
   vi.clearAllMocks();
+  lost.clear();
+  withoutModule.clear();
   flowRunFindUnique.mockResolvedValue(null);
   flowRunCreate.mockResolvedValue({ id: "fr-1" });
   flowRunUpdate.mockResolvedValue({});
@@ -353,5 +361,46 @@ describe("a run that could not do something does not call itself Done", () => {
     const settled = flowRunUpdate.mock.calls.at(-1)?.[0].data;
     expect(settled.status).toBe("FAILED");
     expect(settled.summary).toMatch(/1 could not be done/);
+  });
+});
+
+describe('"Roles & access" for the people behind a workflow', () => {
+  const run = () => startFlowRun({ flowId: "flow-1", trigger: "manual", subject, triggerKey: "k-access" });
+
+  it("stops before the first step, with the reason, when whoever built it lost workflows", async () => {
+    lost.set("author-1", ["ai.workflows"]);
+    getFlow.mockResolvedValue(flow([{ config: { action: "set_priority", priority: "HIGH" } }, { config: { action: "notify" } }]));
+    await run();
+    expect(outcomes()).toEqual([[1, "not-reached"], [2, "not-reached"]]);
+    expect(stepCreate.mock.calls[0][0].data.detail).toContain("Skipped: Person author-1 can't use");
+    expect(flowRunUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "STOPPED" }) }));
+    expect(ticketUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["changes.requests", { config: { action: "change_transition", toState: "SCHEDULED" } }],
+    ["changes.requests", { config: { action: "change_comment", commentBody: "Hello" } }],
+    ["changes.requests", { config: { action: "change_collaborator", collaboratorId: "u-1" } }],
+    ["tickets.items", { config: { action: "assign", assigneeId: "u-1" } }],
+    ["tickets.items", { config: { action: "label", labelId: "l-1" } }],
+    ["tickets.items", { kind: "BRANCH", config: { field: "priority", op: "is", value: "HIGH" } }]
+  ])("stops at a step that needs %s when its author has lost it: %j", async (key, step) => {
+    lost.set("author-1", [key]);
+    getFlow.mockResolvedValue(flow([{ config: { action: "notify", notifyUserId: "u-9" } }, step, { config: { action: "notify", notifyUserId: "u-9" } }]));
+    await run();
+    expect(outcomes()).toEqual([[1, "ran"], [2, "failed"], [3, "not-reached"]]);
+    expect(ticketUpdate).not.toHaveBeenCalled();
+    expect(flowRunUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "STOPPED", summary: expect.stringContaining("Skipped:") }) }));
+  });
+
+  it("knows the module of every action a step can take, except a notice", () => {
+    expect(Object.keys(ACTION_MODULE).sort()).toEqual(["assign", "change_collaborator", "change_comment", "change_transition", "label"]);
+  });
+
+  it("asks a super admin when the person named in an approval step lost workflows", async () => {
+    withoutModule.add("boss-1");
+    getFlow.mockResolvedValue(flow([{ kind: "HUMAN_GATE", config: { approverId: "boss-1" } }]));
+    await run();
+    expect(flowRunUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "WAITING", awaitingUserId: "super-1" }) }));
   });
 });

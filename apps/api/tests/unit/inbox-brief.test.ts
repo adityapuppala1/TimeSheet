@@ -304,3 +304,15 @@ describe("unread notifications", () => {
     expect(where.OR).toEqual([{ snoozedUntil: null }, { snoozedUntil: { lte: NOW } }]);
   });
 });
+
+describe("modules the role has lost", () => {
+  it("leaves their sections out, and they raise no alarm", async () => {
+    computeMyWork.mockResolvedValue({ ...emptyWork, overdue: [item("WEB-1")] });
+    timesheetCount.mockResolvedValue(0);
+    approvalStepFindMany.mockResolvedValue([]);
+    notificationCount.mockResolvedValue(0);
+    const brief = await buildDailyBrief({ id: "u1", permissions: [], deniedModules: ["tickets.my_work", "timesheets.log", "tickets.signoffs"] }, NOW);
+    expect(brief.sections.map((s) => s.key)).toEqual(["unread"]);
+    expect(brief.allClear).toBe(true);
+  });
+});

@@ -21,7 +21,9 @@ import { HR_STATUS_KEY, hrApi } from "./services/hr-api";
 import { platformAdminAuthApi } from "./services/platform-admin-api";
 import { useAuthStore } from "./store/auth";
 import { loginUrlFor, safeReturnTo } from "./utils/return-to";
+import { canOpenWorkspaceSettings } from "./utils/settings-tabs";
 import { initializeTheme } from "./lib/theme";
+import { hrSettingsHref } from "./lib/hr-settings-section";
 import { hasSeenPlatformAdminSession, usePlatformAdminAuthStore } from "./store/platform-admin-auth";
 import { Toaster } from "./components/ui/toaster";
 import { CloseReasonPrompt } from "./components/CloseReasonPrompt";
@@ -48,7 +50,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default:
 const Timesheet = lazy(() => import("./pages/Timesheet").then((m) => ({ default: m.Timesheet })));
 const Tickets = lazy(() => import("./pages/Tickets").then((m) => ({ default: m.Tickets })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
-const MyHrProfilePage = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfilePage })));
+const MyHrProfileRedirect = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfileRedirect })));
 const WhatsNewPage = lazy(() => import("./pages/WhatsNew").then((m) => ({ default: m.WhatsNewPage })));
 const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 const TimelinePage = lazy(() => import("./pages/Timeline").then((m) => ({ default: m.TimelinePage })));
@@ -99,12 +101,89 @@ const peopleExitPages = () => import("./pages/PeopleExits");
 const PeopleExitsPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitsPage })));
 const PeopleExitPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitPage })));
 const peoplePayrollPages = () => import("./pages/PeoplePayroll");
+const ExitLettersPage = lazy(() => import("./pages/ExitLetters").then((m) => ({ default: m.ExitLettersPage })));
+const ExitHandoverPage = lazy(() => import("./pages/ExitHandover").then((m) => ({ default: m.ExitHandoverPage })));
+const exitWorkPages = () => import("./pages/ExitWork");
+const ExitWorkListPage = lazy(() => exitWorkPages().then((m) => ({ default: m.ExitWorkListPage })));
+const ExitWorkPage = lazy(() => exitWorkPages().then((m) => ({ default: m.ExitWorkPage })));
+const PeoplePayPage = lazy(() => import("./pages/PeoplePay").then((m) => ({ default: m.PeoplePayPage })));
+const TeamPayPage = lazy(() => import("./pages/PeoplePay").then((m) => ({ default: m.TeamPayPage })));
+const payPersonPages = () => import("./pages/PeoplePayPerson");
+const PeoplePayPersonPage = lazy(() => payPersonPages().then((m) => ({ default: m.PeoplePayPersonPage })));
+const PeoplePayChangePage = lazy(() => payPersonPages().then((m) => ({ default: m.PeoplePayChangePage })));
+const payReviewNewPages = () => import("./pages/PeoplePayReviewNew");
+const PeoplePayReviewNewPage = lazy(() => payReviewNewPages().then((m) => ({ default: m.PeoplePayReviewNewPage })));
+const PeoplePayLoadPage = lazy(() => payReviewNewPages().then((m) => ({ default: m.PeoplePayLoadPage })));
+const PeoplePayReviewPage = lazy(() => import("./pages/PeoplePayReview").then((m) => ({ default: m.PeoplePayReviewPage })));
+const MyPayPage = lazy(() => import("./pages/MyPay").then((m) => ({ default: m.MyPayPage })));
 const PeoplePayrollPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollPage })));
 const PeoplePayrollMonthPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollMonthPage })));
 const PeopleAccessLogPage = lazy(() => import("./pages/PeopleAccessLog").then((m) => ({ default: m.PeopleAccessLogPage })));
 const PeopleRetentionPage = lazy(() => import("./pages/PeopleRetention").then((m) => ({ default: m.PeopleRetentionPage })));
 const PeopleTemplatesPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleTemplatesPage })));
-const PeopleSettingsPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleSettingsPage })));
+const PeopleProbationPage = lazy(() => peoplePages().then((m) => ({ default: m.PeopleProbationPage })));
+const PeopleOrganisationPage = lazy(() => import("./pages/PeopleOrganisation").then((m) => ({ default: m.PeopleOrganisationPage })));
+const PeopleHeadcountPlanPage = lazy(() => import("./pages/PeopleHeadcountPlan").then((m) => ({ default: m.PeopleHeadcountPlanPage })));
+const PeopleOrgChartPage = lazy(() => import("./pages/PeopleOrgChart").then((m) => ({ default: m.PeopleOrgChartPage })));
+const HiringRequisitionsPage = lazy(() => import("./pages/HiringRequisitions").then((m) => ({ default: m.HiringRequisitionsPage })));
+const HiringRequisitionFormPage = lazy(() => import("./pages/HiringRequisitionForm").then((m) => ({ default: m.HiringRequisitionFormPage })));
+const HiringRequisitionDetailPage = lazy(() => import("./pages/HiringRequisitionDetail").then((m) => ({ default: m.HiringRequisitionDetailPage })));
+const HiringDashboardPage = lazy(() => import("./pages/HiringDashboard").then((m) => ({ default: m.HiringDashboardPage })));
+const HiringJobsPage = lazy(() => import("./pages/HiringJobs").then((m) => ({ default: m.HiringJobsPage })));
+const HiringJobFormPage = lazy(() => import("./pages/HiringJobForm").then((m) => ({ default: m.HiringJobFormPage })));
+const HiringJobPage = lazy(() => import("./pages/HiringJob").then((m) => ({ default: m.HiringJobPage })));
+const HiringResumeUploadPage = lazy(() => import("./pages/HiringResumeUpload").then((m) => ({ default: m.HiringResumeUploadPage })));
+const HiringCandidatesPage = lazy(() => import("./pages/HiringCandidates").then((m) => ({ default: m.HiringCandidatesPage })));
+const HiringCandidatePage = lazy(() => import("./pages/HiringCandidate").then((m) => ({ default: m.HiringCandidatePage })));
+const HrHelpPage = lazy(() => import("./pages/HrHelp").then((m) => ({ default: m.HrHelpPage })));
+const HrCasePage = lazy(() => import("./pages/HrCase").then((m) => ({ default: m.HrCasePage })));
+const PeopleCasesPage = lazy(() => import("./pages/PeopleCases").then((m) => ({ default: m.PeopleCasesPage })));
+const hrPrivatePages = () => import("./pages/HrPrivate");
+const HrPrivateHomePage = lazy(() => hrPrivatePages().then((m) => ({ default: m.HrPrivateHomePage })));
+const HrPrivateNewPage = lazy(() => hrPrivatePages().then((m) => ({ default: m.HrPrivateNewPage })));
+const HrPrivateReportPage = lazy(() => import("./pages/HrPrivateReport").then((m) => ({ default: m.HrPrivateReportPage })));
+const expensePages = () => import("./pages/Expenses");
+const ExpensesPage = lazy(() => expensePages().then((m) => ({ default: m.ExpensesPage })));
+const ExpensesPayPage = lazy(() => expensePages().then((m) => ({ default: m.ExpensesPayPage })));
+const ExpenseClaimPage = lazy(() => import("./pages/ExpenseClaim").then((m) => ({ default: m.ExpenseClaimPage })));
+const HiringReferralsPage = lazy(() => import("./pages/HiringReferrals").then((m) => ({ default: m.HiringReferralsPage })));
+const PerfMyGoalsPage = lazy(() => import("./pages/PerfMyGoals").then((m) => ({ default: m.PerfMyGoalsPage })));
+const PerfMyReviewsPage = lazy(() => import("./pages/PerfMyReviews").then((m) => ({ default: m.PerfMyReviewsPage })));
+const PerfTeamReviewsPage = lazy(() => import("./pages/PerfTeamReviews").then((m) => ({ default: m.PerfTeamReviewsPage })));
+const PerfEntryPage = lazy(() => import("./pages/PerfEntry").then((m) => ({ default: m.PerfEntryPage })));
+const PerfFeedbackPage = lazy(() => import("./pages/PerfFeedback").then((m) => ({ default: m.PerfFeedbackPage })));
+const PerfCyclesPage = lazy(() => import("./pages/PerfCycles").then((m) => ({ default: m.PerfCyclesPage })));
+const PerfCycleNewPage = lazy(() => import("./pages/PerfCycle").then((m) => ({ default: m.PerfCycleNewPage })));
+const PerfCyclePage = lazy(() => import("./pages/PerfCycle").then((m) => ({ default: m.PerfCyclePage })));
+const PerfPlansPage = lazy(() => import("./pages/PerfPlans").then((m) => ({ default: m.PerfPlansPage })));
+const PerfPlanPage = lazy(() => import("./pages/PerfPlans").then((m) => ({ default: m.PerfPlanPage })));
+const HiringInterviewsPage = lazy(() => import("./pages/HiringInterviews").then((m) => ({ default: m.HiringInterviewsPage })));
+const MyInterviewsPage = lazy(() => import("./pages/MyInterviews").then((m) => ({ default: m.MyInterviewsPage })));
+const InterviewKitPage = lazy(() => import("./pages/InterviewKit").then((m) => ({ default: m.InterviewKitPage })));
+const HiringOffersPage = lazy(() => import("./pages/HiringOffers").then((m) => ({ default: m.HiringOffersPage })));
+const HiringOfferPage = lazy(() => import("./pages/HiringOffer").then((m) => ({ default: m.HiringOfferPage })));
+const HiringOfferFormPage = lazy(() => import("./pages/HiringOfferForm").then((m) => ({ default: m.HiringOfferFormPage })));
+const JoiningLinkPage = lazy(() => import("./pages/JoiningLink").then((m) => ({ default: m.JoiningLinkPage })));
+const AnnouncementsPage = lazy(() => import("./pages/Announcements").then((m) => ({ default: m.AnnouncementsPage })));
+const PeopleAnnouncementsPage = lazy(() => import("./pages/PeopleAnnouncements").then((m) => ({ default: m.PeopleAnnouncementsPage })));
+const SurveysPage = lazy(() => import("./pages/Surveys").then((m) => ({ default: m.SurveysPage })));
+const PeopleSurveysPage = lazy(() => import("./pages/PeopleSurveys").then((m) => ({ default: m.PeopleSurveysPage })));
+const MyTrainingPage = lazy(() => import("./pages/MyTraining").then((m) => ({ default: m.MyTrainingPage })));
+const TeamTrainingPage = lazy(() => import("./pages/TeamTraining").then((m) => ({ default: m.TeamTrainingPage })));
+const PeopleTrainingPage = lazy(() => import("./pages/PeopleTraining").then((m) => ({ default: m.PeopleTrainingPage })));
+const MyAssetsPage = lazy(() => import("./pages/MyAssets").then((m) => ({ default: m.MyAssetsPage })));
+const MyJoinersPage = lazy(() => import("./pages/MyJoiners").then((m) => ({ default: m.MyJoinersPage })));
+const PeopleDashboardPage = lazy(() => import("./pages/PeopleDashboard").then((m) => ({ default: m.PeopleDashboardPage })));
+const peopleReportPages = () => import("./pages/PeopleReports");
+const PeopleReportsPage = lazy(() => peopleReportPages().then((m) => ({ default: m.PeopleReportsPage })));
+const PeopleReportPage = lazy(() => peopleReportPages().then((m) => ({ default: m.PeopleReportPage })));
+const peopleAssetPages = () => import("./pages/PeopleAssets");
+const PeopleAssetsPage = lazy(() => peopleAssetPages().then((m) => ({ default: m.PeopleAssetsPage })));
+const PeopleAssetPage = lazy(() => peopleAssetPages().then((m) => ({ default: m.PeopleAssetPage })));
+const OfferLinkPage = lazy(() => import("./pages/OfferLink").then((m) => ({ default: m.OfferLinkPage })));
+const CareersPage = lazy(() => import("./pages/Careers").then((m) => ({ default: m.CareersPage })));
+const CareersJobPage = lazy(() => import("./pages/Careers").then((m) => ({ default: m.CareersJobPage })));
+const MyApprovalsPage = lazy(() => import("./pages/MyApprovals").then((m) => ({ default: m.MyApprovalsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
 const WorkspaceSettingsPage = lazy(() =>
   import("./pages/WorkspaceSettings").then((m) => ({ default: m.WorkspaceSettingsPage }))
@@ -189,8 +268,14 @@ const router = createBrowserRouter([
   { path: "/shared/attestation/:token", element: <PageShell><SharedAttestation /></PageShell> },
   // 7.0.0 kiosk screen: PUBLIC, authenticated by its own device token (components/attendance/Kiosk.tsx).
   { path: "/kiosk", element: <PageShell><KioskDisplayPage /></PageShell> },
-  // Two more unauthenticated surfaces, same rule as the attestation viewer above: the people who
+  // More unauthenticated surfaces, same rule as the attestation viewer above: the people who
   // open these have no account, so they must never touch AppLayout or redirect to /login.
+  { path: "/careers", element: <PageShell><CareersPage /></PageShell> },
+  { path: "/careers/:slug", element: <PageShell><CareersJobPage /></PageShell> },
+  // The candidate's private offer link: the token is after the "#".
+  { path: "/offer", element: <PageShell><OfferLinkPage /></PageShell> },
+  // The joiner's private page: the token is after the "#".
+  { path: "/joining", element: <PageShell><JoiningLinkPage /></PageShell> },
   { path: "/request/:token", element: <PageShell><PublicRequestFormPage /></PageShell> },
   { path: "/shared/approval/:token", element: <PageShell><GuestApprovalPage /></PageShell> },
   // Public lockout screen for maintenance mode. Same outside-/app rule as the attestation
@@ -269,7 +354,7 @@ const router = createBrowserRouter([
       { path: "my-work", element: <PageShell><MyWorkPage /></PageShell> },
       { path: "profile", element: <PageShell><Profile /></PageShell> },
       // No permission gate (S8): every signed-in person has an HR record. Reads stay open when People (HR) is off.
-      { path: "profile/hr", element: <PageShell><MyHrProfilePage /></PageShell> },
+      { path: "profile/hr", element: <PageShell><MyHrProfileRedirect /></PageShell> },
       // Version details + release notes. No permission gate: notes describe features people use,
       // and the page itself hides the admin-only update card from non-admins.
       { path: "whats-new", element: <PageShell><WhatsNewPage /></PageShell> },
@@ -315,11 +400,95 @@ const router = createBrowserRouter([
       { path: "people/retention", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleRetentionPage /></PageShell></RequirePermission> },
       // Needs hr:config AND hr:view (the API requires both). Reads stay available with core off, so no RequireHrms. Declared before people/:userId.
       { path: "people/access-log", element: <RequirePermission permission={permissions.HR_CONFIG}><RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleAccessLogPage /></PageShell></RequirePermission></RequirePermission> },
+      // Organisation (hr:view). Reads stay open with the module off, so not behind RequireHrms. Before :userId.
+      { path: "people/organisation", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleOrganisationPage /></PageShell></RequirePermission> },
+      { path: "people/organisation/headcount-plan", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleHeadcountPlanPage /></PageShell></RequirePermission> },
+      { path: "people/organisation/chart", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleOrgChartPage /></PageShell></RequirePermission> },
+      // Hiring (phase 2) needs no hr:* key: the server decides who sees what.
+      { path: "hiring", element: <PageShell><HiringDashboardPage /></PageShell> },
+      { path: "hiring/jobs", element: <PageShell><HiringJobsPage /></PageShell> },
+      { path: "hiring/jobs/new", element: <PageShell><HiringJobFormPage /></PageShell> },
+      { path: "hiring/jobs/:id", element: <PageShell><HiringJobPage /></PageShell> },
+      { path: "hiring/jobs/:id/edit", element: <PageShell><HiringJobFormPage /></PageShell> },
+      { path: "hiring/candidates", element: <PageShell><HiringCandidatesPage /></PageShell> },
+      { path: "hiring/candidates/upload/:batchId", element: <PageShell><HiringResumeUploadPage /></PageShell> },
+      { path: "hiring/candidates/:applicationId", element: <PageShell><HiringCandidatePage /></PageShell> },
+      { path: "referrals", element: <PageShell><HiringReferralsPage /></PageShell> },
+      // Performance (phase 6). Pages about one person need no hr:* key: the server decides. Declared before people/:userId.
+      { path: "my-goals", element: <PageShell><PerfMyGoalsPage /></PageShell> },
+      { path: "my-reviews", element: <PageShell><PerfMyReviewsPage /></PageShell> },
+      { path: "team/reviews", element: <PageShell><PerfTeamReviewsPage /></PageShell> },
+      { path: "reviews/:entryId", element: <PageShell><PerfEntryPage /></PageShell> },
+      { path: "feedback/:requestId", element: <PageShell><PerfFeedbackPage /></PageShell> },
+      { path: "people/performance", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PerfCyclesPage /></PageShell></RequirePermission> },
+      { path: "people/performance/new", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PerfCycleNewPage /></PageShell></RequirePermission> },
+      { path: "people/performance/plans", element: <PageShell><PerfPlansPage /></PageShell> },
+      { path: "people/performance/plans/:planId", element: <PageShell><PerfPlanPage /></PageShell> },
+      { path: "people/performance/:cycleId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PerfCyclePage /></PageShell></RequirePermission> },
+      // Interviews and offers (phase 4). Interviewers need no HR key; the server decides.
+      { path: "hiring/interviews", element: <PageShell><HiringInterviewsPage /></PageShell> },
+      { path: "my-interviews", element: <PageShell><MyInterviewsPage /></PageShell> },
+      { path: "my-interviews/:id", element: <PageShell><InterviewKitPage /></PageShell> },
+      { path: "hiring/offers", element: <PageShell><HiringOffersPage /></PageShell> },
+      { path: "hiring/offers/new", element: <PageShell><HiringOfferFormPage /></PageShell> },
+      { path: "hiring/offers/:id", element: <PageShell><HiringOfferPage /></PageShell> },
+      { path: "hiring/offers/:id/edit", element: <PageShell><HiringOfferFormPage /></PageShell> },
+      { path: "hiring/requisitions", element: <PageShell><HiringRequisitionsPage /></PageShell> },
+      { path: "hiring/requisitions/new", element: <PageShell><HiringRequisitionFormPage /></PageShell> },
+      { path: "hiring/requisitions/:id", element: <PageShell><HiringRequisitionDetailPage /></PageShell> },
+      { path: "hiring/requisitions/:id/edit", element: <PageShell><HiringRequisitionFormPage /></PageShell> },
+      // HR help, private reports and expenses (phase 7). No hr:* key: the server decides who sees what. Declared before people/:userId.
+      { path: "hr-help", element: <PageShell><HrHelpPage /></PageShell> },
+      { path: "hr-help/cases/:id", element: <PageShell><HrCasePage /></PageShell> },
+      { path: "hr-help/private", element: <PageShell><HrPrivateHomePage /></PageShell> },
+      { path: "hr-help/private/new", element: <PageShell><HrPrivateNewPage /></PageShell> },
+      { path: "hr-help/private/:id", element: <PageShell><HrPrivateReportPage /></PageShell> },
+      { path: "people/cases", element: <PageShell><PeopleCasesPage /></PageShell> },
+      { path: "people/cases/:id", element: <PageShell><HrCasePage /></PageShell> },
+      { path: "expenses", element: <PageShell><ExpensesPage /></PageShell> },
+      { path: "expenses/pay", element: <PageShell><ExpensesPayPage /></PageShell> },
+      { path: "expenses/new", element: <PageShell><ExpenseClaimPage /></PageShell> },
+      { path: "expenses/:id", element: <PageShell><ExpenseClaimPage /></PageShell> },
+      // Joining and assets (phase 5). Asset keepers may hold no hr:* key, so the server decides. Declared before people/:userId.
+      { path: "people/assets", element: <PageShell><PeopleAssetsPage /></PageShell> },
+      { path: "people/assets/:id", element: <PageShell><PeopleAssetPage /></PageShell> },
+      // Announcements, surveys and training: everybody's own page needs no hr:* key. Declared before people/:userId.
+      { path: "announcements", element: <PageShell><AnnouncementsPage /></PageShell> },
+      { path: "people/announcements", element: <RequirePermission permission={permissions.HR_MANAGE}><PageShell><PeopleAnnouncementsPage /></PageShell></RequirePermission> },
+      { path: "surveys", element: <PageShell><SurveysPage /></PageShell> },
+      { path: "people/surveys", element: <RequirePermission permission={permissions.HR_MANAGE}><PageShell><PeopleSurveysPage /></PageShell></RequirePermission> },
+      { path: "training", element: <PageShell><MyTrainingPage /></PageShell> },
+      { path: "team/training", element: <PageShell><TeamTrainingPage /></PageShell> },
+      { path: "people/training", element: <RequirePermission permission={permissions.HR_MANAGE}><PageShell><PeopleTrainingPage /></PageShell></RequirePermission> },
+      { path: "my-assets", element: <PageShell><MyAssetsPage /></PageShell> },
+      { path: "my-joiners", element: <PageShell><MyJoinersPage /></PageShell> },
+      // Insights (phase 9). Reports need no hr:* key: the server decides what each person may open. Before :userId.
+      { path: "people/dashboard", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleDashboardPage /></PageShell></RequirePermission> },
+      { path: "people/reports", element: <PageShell><PeopleReportsPage /></PageShell> },
+      { path: "people/reports/:key", element: <PageShell><PeopleReportPage /></PageShell> },
+      // Exit work and pay records (phase 8). No hr:* key beyond the letters: the server decides who sees what. Declared before people/:userId.
+      { path: "people/exits/:exitId/letters", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><ExitLettersPage /></PageShell></RequirePermission> },
+      { path: "exit-work", element: <PageShell><ExitWorkListPage /></PageShell> },
+      { path: "exit-work/:exitId", element: <PageShell><ExitWorkPage /></PageShell> },
+      { path: "exit-work/:exitId/handover", element: <PageShell><ExitHandoverPage /></PageShell> },
+      { path: "people/pay", element: <PageShell><PeoplePayPage /></PageShell> },
+      { path: "people/pay/reviews/new", element: <PageShell><PeoplePayReviewNewPage /></PageShell> },
+      { path: "people/pay/reviews/:id", element: <PageShell><PeoplePayReviewPage /></PageShell> },
+      { path: "people/pay/load/:id", element: <PageShell><PeoplePayLoadPage /></PageShell> },
+      { path: "people/pay/:userId", element: <PageShell><PeoplePayPersonPage /></PageShell> },
+      { path: "people/pay/:userId/change", element: <PageShell><PeoplePayChangePage /></PageShell> },
+      { path: "my-pay", element: <PageShell><MyPayPage /></PageShell> },
+      { path: "team-pay", element: <PageShell><TeamPayPage /></PageShell> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
       { path: "people/approvals", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeopleApprovalsPage /></PageShell></RequirePermission> },
       // Templates: reads stay available when onboarding is off (D12), so no RequireHrms; the page hides writes.
       { path: "people/templates", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleTemplatesPage /></PageShell></RequirePermission> },
-      { path: "people/settings", element: <RequirePermission permission={permissions.HR_CONFIG}><PageShell><PeopleSettingsPage /></PageShell></RequirePermission> },
+      // HR settings are in Workspace settings (super admin and HR Admin). Old links keep their section.
+      { path: "people/settings", element: <PeopleSettingsRedirect /> },
+      // No permission gate: the page applies the probation rule itself. It works with People (HR) off.
+      { path: "people/probation", element: <PageShell><PeopleProbationPage /></PageShell> },
+      // Open to everyone signed in: the page only calls the inboxes this person may use, and the API scopes each one.
+      { path: "my-approvals", element: <PageShell><MyApprovalsPage /></PageShell> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },
       { path: "users", element: <RequirePermission permission={permissions.USERS_MANAGE}><PageShell><UsersPage /></PageShell></RequirePermission> },
       { path: "projects", element: <RequirePermission permission={permissions.PROJECTS_MANAGE}><PageShell><ProjectsPage /></PageShell></RequirePermission> },
@@ -330,7 +499,7 @@ const router = createBrowserRouter([
       { path: "security-insights", element: <PageShell><SecurityInsightsPage /></PageShell> },
       { path: "audit", element: <RequirePermission permission={permissions.AUDIT_VIEW}><PageShell><AuditLog /></PageShell></RequirePermission> },
       { path: "ai-activity", element: <RequirePermission permission={permissions.TICKETS_ASSIGN}><PageShell><AIActivityLog /></PageShell></RequirePermission> },
-      { path: "settings", element: <RequireRole role="SUPER_ADMIN"><PageShell><WorkspaceSettingsPage /></PageShell></RequireRole> },
+      { path: "settings", element: <RequireSettingsAccess><PageShell><WorkspaceSettingsPage /></PageShell></RequireSettingsAccess> },
       { path: "email-templates", element: <RequireRole role="SUPER_ADMIN"><PageShell><EmailTemplatesPage /></PageShell></RequireRole> },
       { path: "practice-update", element: <RequireRole role="SUPER_ADMIN"><PageShell><PracticeUpdatePage /></PageShell></RequireRole> },
       /* No permission gate: the page filters its own articles by role, and the manual for what you
@@ -510,10 +679,13 @@ function RequirePermission({ permission, anyOf, children }: { permission: Permis
   return children;
 }
 
+function PeopleSettingsRedirect() {
+  const [params] = useSearchParams();
+  return <Navigate to={hrSettingsHref(params.get("section"))} replace />;
+}
+
 /**
- * The People pages that need the HR module live (entitled by the plan AND switched on). The
- * settings page is deliberately outside this gate: it is where an entitled-but-off module is
- * switched on. Waits on the status query, so a direct link never flashes the page first.
+ * The People pages that need the HR module live (entitled by the plan AND switched on). Waits on the status query, so a direct link never flashes the page first.
  */
 function RequireHrms({ children }: { children: ReactNode }) {
   const signedIn = useAuthStore((s) => Boolean(s.user));
@@ -536,6 +708,17 @@ function RequireRole({ role, children }: { role: string; children: ReactNode }) 
   if (!hydrated) return null;
   if (!user) return <Navigate to={loginUrlFor(location)} replace />;
   if (user.role !== role) return <Navigate to="/app" replace />;
+  return children;
+}
+
+/** Workspace settings: a super admin, or an HR Admin for their two tabs (the page shows only those). */
+function RequireSettingsAccess({ children }: { children: ReactNode }) {
+  const user = useAuthStore((s) => s.user);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  const location = useLocation();
+  if (!hydrated) return null;
+  if (!user) return <Navigate to={loginUrlFor(location)} replace />;
+  if (!canOpenWorkspaceSettings(user)) return <Navigate to="/app" replace />;
   return children;
 }
 

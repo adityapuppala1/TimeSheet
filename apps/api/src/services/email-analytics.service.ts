@@ -12,10 +12,12 @@
  * leave the server through these functions — the per-template "Recent sends" list in
  * `email-templates.controller.ts` is a separate, deliberately capped view.
  * WHO calls this: `controllers/email-templates.controller.ts`.
+ * Every query here leaves out the mails of `private-mail.ts`, from the totals as well.
  */
 import { prisma } from "../config/prisma.js";
 import { platformUtcOffset } from "../utils/date-window.js";
 import { platformDayStart, shiftDayKey } from "../utils/platform-time.js";
+import { NOT_PRIVATE_MAIL, notPrivateMailSql } from "./private-mail.js";
 import { TEMPLATE_KEYS } from "./template-store.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +45,17 @@ const LOG_ALIASES: Record<string, string[]> = {
   // manager under the same `reminder.escalation` category, so a log row on its own cannot say
   // which of the two templates produced it. Attributed to both cards and flagged `shared`, so the
   // UI can label the number instead of quietly showing each card the pair's combined total.
-  "reminder.escalation": ["reminder.escalation.employee", "reminder.escalation.manager"]
+  "reminder.escalation": ["reminder.escalation.employee", "reminder.escalation.manager"],
+  // Attendance requests (comp-off, correction, overtime, work from home) ride the leave categories
+  // for their toggles (attendance-request-mail.ts), and so does the cancelled work-from-home notice.
+  // The log keeps the category only, so these numbers are shared and labelled as such.
+  "leave.requested": ["leave.requested", "attendance.requested"],
+  "leave.decided": ["leave.decided", "attendance.decided", "hr.wfh_cancelled"],
+  // HR categories whose template is spelled differently: one card each, nothing shared.
+  "hr.probation_reminder": ["hr.probation"],
+  "hr.exit_action": ["hr.exit"],
+  "attendance.roster": ["roster.notice"],
+  "attendance.roster_action": ["roster.notice"]
 };
 
 export interface ResolvedLogTemplate {
@@ -57,10 +69,18 @@ export interface ResolvedLogTemplate {
 export function resolveLogTemplate(logTemplate: string): ResolvedLogTemplate {
   const isTest = logTemplate.endsWith(TEST_SUFFIX);
   const base = isTest ? logTemplate.slice(0, -TEST_SUFFIX.length) : logTemplate;
-  const aliased = LOG_ALIASES[base];
+  // A test send is logged under the template key it was sent from, never under a category.
+  const aliased = isTest && TEMPLATE_KEYS.includes(base) ? undefined : LOG_ALIASES[base];
   if (aliased) return { cards: aliased, isTest };
   if (TEMPLATE_KEYS.includes(base)) return { cards: [base], isTest };
   return { cards: [], isTest };
+}
+
+/** Every `EmailLog.template` value a card's sends are stored under, tests included: what its "recent sends" list reads,
+ *  so the list and the counts can never disagree about which rows are the card's. */
+export function logNamesOf(key: string): string[] {
+  const aliases = Object.keys(LOG_ALIASES).filter((name) => LOG_ALIASES[name].includes(key));
+  return [...new Set([key, ...aliases, key + TEST_SUFFIX])];
 }
 
 interface Counts {
@@ -150,7 +170,7 @@ export async function getEmailAnalytics(): Promise<EmailAnalytics> {
   const seriesSince = new Date(todayStart.getFullYear(), todayStart.getMonth() - 11, 1);
 
   const [allTime, [todayGroups, yesterdayGroups], daily] = await Promise.all([
-    prisma.emailLog.groupBy({ by: ["template", "status"], _count: { _all: true } }),
+    prisma.emailLog.groupBy({ by: ["template", "status"], where: NOT_PRIVATE_MAIL, _count: { _all: true } }),
     dayGroups(todayStart, yesterdayStart),
     // Prisma's groupBy cannot bucket a DateTime. `createdAt` is a zone-less DATETIME that Prisma
     // writes in UTC, so the session time_zone does NOT apply to it and DATE(createdAt) was UTC's
@@ -159,7 +179,7 @@ export async function getEmailAnalytics(): Promise<EmailAnalytics> {
     prisma.$queryRaw<Array<{ day: Date | string; status: string; n: bigint | number }>>`
       SELECT DATE(CONVERT_TZ(createdAt, '+00:00', ${platformUtcOffset()})) AS day, status, COUNT(*) AS n
       FROM EmailLog
-      WHERE createdAt >= ${seriesSince}
+      WHERE createdAt >= ${seriesSince} AND ${notPrivateMailSql()}
       GROUP BY day, status
     `
   ]);
@@ -190,10 +210,10 @@ function toLogGroups(groups: Array<{ template: string; status: string; _count: {
  *  per-template view, whatever window the main counts cover. */
 async function dayGroups(todayStart: Date, yesterdayStart: Date): Promise<[LogGroup[], LogGroup[]]> {
   const [today, yesterday] = await Promise.all([
-    prisma.emailLog.groupBy({ by: ["template", "status"], where: { createdAt: { gte: todayStart } }, _count: { _all: true } }),
+    prisma.emailLog.groupBy({ by: ["template", "status"], where: { ...NOT_PRIVATE_MAIL, createdAt: { gte: todayStart } }, _count: { _all: true } }),
     prisma.emailLog.groupBy({
       by: ["template", "status"],
-      where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
+      where: { ...NOT_PRIVATE_MAIL, createdAt: { gte: yesterdayStart, lt: todayStart } },
       _count: { _all: true }
     })
   ]);
@@ -324,7 +344,7 @@ export async function getEmailTemplateBreakdown(fromKey?: string, toKey?: string
   const [windowed, [todayGroups, yesterdayGroups]] = await Promise.all([
     prisma.emailLog.groupBy({
       by: ["template", "status"],
-      where: fromKey || toKey ? { createdAt } : undefined,
+      where: { ...NOT_PRIVATE_MAIL, createdAt },
       _count: { _all: true }
     }),
     dayGroups(todayStart, yesterdayStart)
@@ -444,7 +464,7 @@ export async function getEmailHourlyBreakdown(dayKey: string): Promise<EmailHour
   const rows = await prisma.$queryRaw<Array<{ hour: number | bigint; template: string; status: string; n: bigint | number }>>`
     SELECT HOUR(CONVERT_TZ(createdAt, '+00:00', ${platformUtcOffset()})) AS hour, template, status, COUNT(*) AS n
     FROM EmailLog
-    WHERE createdAt >= ${start} AND createdAt < ${end}
+    WHERE createdAt >= ${start} AND createdAt < ${end} AND ${notPrivateMailSql()}
     GROUP BY hour, template, status
   `;
   return buildHourlyBreakdown(
@@ -589,13 +609,15 @@ export interface EmailFailureBreakdown {
   reasons: FailureReason[];
 }
 
+
 export async function getEmailFailureBreakdown(windowDays: number): Promise<EmailFailureBreakdown> {
-  const since = new Date(startOfLocalDay().getTime() - (windowDays - 1) * DAY_MS);
+  const todayStart = startOfLocalDay();
+  const since = new Date(todayStart.getTime() - (windowDays - 1) * DAY_MS);
 
   const [totalFailures, rows] = await Promise.all([
-    prisma.emailLog.count({ where: { status: "FAILED", createdAt: { gte: since } } }),
+    prisma.emailLog.count({ where: { ...NOT_PRIVATE_MAIL, status: "FAILED", createdAt: { gte: since } } }),
     prisma.emailLog.findMany({
-      where: { status: "FAILED", createdAt: { gte: since } },
+      where: { ...NOT_PRIVATE_MAIL, status: "FAILED", createdAt: { gte: since } },
       // Only the four columns the breakdown needs — no subject, no metadata, no body-adjacent data.
       select: { to: true, template: true, errorMessage: true, createdAt: true },
       orderBy: { createdAt: "desc" },
@@ -748,20 +770,20 @@ export async function getEmailDomainStats(fromIso?: string, toIso?: string): Pro
     prisma.$queryRaw<Array<{ domain: string | null; status: string; n: bigint | number }>>`
       SELECT LOWER(SUBSTRING_INDEX(\`to\`, '@', -1)) AS domain, status, COUNT(*) AS n
       FROM EmailLog
-      WHERE createdAt >= ${since} AND createdAt < ${untilExclusive}
+      WHERE createdAt >= ${since} AND createdAt < ${untilExclusive} AND ${notPrivateMailSql()}
       GROUP BY domain, status
     `,
     // The platform's day, not UTC's — see getEmailAnalytics for why DATE(createdAt) alone is wrong.
     prisma.$queryRaw<Array<{ day: Date | string; status: string; n: bigint | number }>>`
       SELECT DATE(CONVERT_TZ(createdAt, '+00:00', ${platformUtcOffset()})) AS day, status, COUNT(*) AS n
       FROM EmailLog
-      WHERE createdAt >= ${since} AND createdAt < ${untilExclusive}
+      WHERE createdAt >= ${since} AND createdAt < ${untilExclusive} AND ${notPrivateMailSql()}
       GROUP BY day, status
     `,
     // Same normalise-in-JS reasoning (and the same sample cap) as getEmailFailureBreakdown: SQL
     // cannot strip volatile ids out of an SMTP string, so grouping happens here.
     prisma.emailLog.findMany({
-      where: { status: "FAILED", createdAt: { gte: since, lt: untilExclusive } },
+      where: { ...NOT_PRIVATE_MAIL, status: "FAILED", createdAt: { gte: since, lt: untilExclusive } },
       select: { to: true, errorMessage: true },
       orderBy: { createdAt: "desc" },
       take: FAILURE_SAMPLE_CAP
@@ -770,7 +792,7 @@ export async function getEmailDomainStats(fromIso?: string, toIso?: string): Pro
     prisma.$queryRaw<Array<{ domain: string | null; oldest: Date | string }>>`
       SELECT LOWER(SUBSTRING_INDEX(\`to\`, '@', -1)) AS domain, MIN(createdAt) AS oldest
       FROM EmailLog
-      WHERE status NOT IN ('SENT', 'FAILED') AND createdAt >= ${since} AND createdAt < ${untilExclusive}
+      WHERE status NOT IN ('SENT', 'FAILED') AND createdAt >= ${since} AND createdAt < ${untilExclusive} AND ${notPrivateMailSql()}
       GROUP BY domain
     `
   ]);

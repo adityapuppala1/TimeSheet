@@ -77,14 +77,15 @@ const payloadSchema: z.ZodType<HrDocumentPurgePayload> = z.strictObject({ docume
 
 /** The subject's un-purged document with that id, under the engine's User locks; else 404 (at create and again at approve). */
 async function readBefore(tx: Prisma.TransactionClient, subjectUserId: string, payload: HrDocumentPurgePayload): Promise<string> {
-  const row = await tx.hrDocument.findFirst({ where: { id: payload.documentId, userId: subjectUserId, purgedAt: null }, select: { id: true } });
+  const row = await tx.hrDocument.findFirst({ where: { id: payload.documentId, userId: subjectUserId, purgedAt: null, proposedFor: null }, select: { id: true } });
   if (!row) throw documentNotFound();
   return `${BEFORE_PREFIX}${row.id}`;
 }
 
 /**
- * D10, THE CRYPTO-SHRED, shared by this handler's apply and the plan 6 retention erase (hr-retention/anonymiser.ts, D11):
- * the wrapped data key and the hash set to NULL, the free-text reject reason cleared, purgedAt / purgedById set, and
+ * D10, THE CRYPTO-SHRED, shared by this handler's apply, the plan 6 retention erase (hr-retention/anonymiser.ts, D11) and a proposed
+ * file whose request closed without an approval (document-change.handler.ts; `actorId` null when nobody did it):
+ * the wrapped data key and the hash set to NULL, the free-text reject reason and the label cleared, purgedAt / purgedById set, and
  * deletedAt / deletedById set only when the document was not deleted already (COALESCE: an earlier delete keeps who and
  * when). Only an un-purged row moves; `owner`, when given, must match too. True when this call purged the row; false when
  * it was already purged (or is not the owner's). The caller holds its path's locks (the subject's User row for a purge,
@@ -94,18 +95,37 @@ async function readBefore(tx: Prisma.TransactionClient, subjectUserId: string, p
 export async function purgeHrDocumentTx(
   tx: Prisma.TransactionClient,
   documentId: string,
-  actorId: string,
+  actorId: string | null,
   owner?: { userId: string } | { preJoinerId: string }
 ): Promise<boolean> {
   const now = new Date();
   const { count } = await tx.hrDocument.updateMany({
     where: { id: documentId, ...owner, purgedAt: null },
     // The reject reason is free text HR may have typed an ID number into: "Deleted for good" clears it too.
-    data: { dataKeyEnc: null, sha256: null, rejectReason: null, purgedAt: now, purgedById: actorId }
+    data: { dataKeyEnc: null, sha256: null, rejectReason: null, label: null, purgedAt: now, purgedById: actorId }
   });
   if (count !== 1) return false;
+  // Programme phase 5 D9: what the photo check said of it goes too.
+  await tx.hrDocumentHint.deleteMany({ where: { documentId } });
   // deletedAt = COALESCE(deletedAt, now): a document deleted before keeps who deleted it and when.
   await tx.hrDocument.updateMany({ where: { id: documentId, ...owner, deletedAt: null }, data: { deletedAt: now, deletedById: actorId } });
+  // Round 3: every other version of the document goes with it (same group, same owner, not yet purged).
+  const row = await tx.hrDocument.findUnique({ where: { id: documentId }, select: { versionGroupId: true, userId: true, preJoinerId: true } });
+  const versionIds = [documentId];
+  if (row?.versionGroupId && (row.userId || row.preJoinerId)) {
+    const siblings = { versionGroupId: row.versionGroupId, id: { not: documentId }, userId: row.userId, preJoinerId: row.preJoinerId };
+    const others = await tx.hrDocument.findMany({ where: siblings, select: { id: true } });
+    versionIds.push(...others.map((o) => o.id));
+    await tx.hrDocumentHint.deleteMany({ where: { documentId: { in: others.map((o) => o.id) } } });
+    await tx.hrDocument.updateMany({ where: { ...siblings, purgedAt: null }, data: { dataKeyEnc: null, sha256: null, rejectReason: null, label: null, purgedAt: now, purgedById: actorId } });
+    await tx.hrDocument.updateMany({ where: { ...siblings, deletedAt: null }, data: { deletedAt: now, deletedById: actorId } });
+  }
+  // A new copy that was still only proposed for it goes too. Its request stays (its row is never locked here, a document row being the
+  // last lock): approving it answers HR_BEFORE_CHANGED, and closing it finds nothing left to shred.
+  const proposals = await tx.hrDocument.findMany({ where: { proposedFor: { in: versionIds }, purgedAt: null }, select: { id: true } });
+  for (const { id } of proposals) {
+    await tx.hrDocument.updateMany({ where: { id, purgedAt: null }, data: { dataKeyEnc: null, sha256: null, rejectReason: null, label: null, purgedAt: now, purgedById: actorId, deletedAt: now, deletedById: actorId } });
+  }
   return true;
 }
 

@@ -42,7 +42,11 @@ import { generateTempPassword, hashPassword } from "../utils/security.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { resolvePlatformMailConfig, sendPlatformTemplate } from "../services/platform-mail.service.js";
 import { audit } from "../services/audit.service.js";
+import { signInResetBy } from "../services/sign-in-reset.js";
 import { storageSummaryFor } from "../services/storage-quota.service.js";
+import { clearAllModuleRules } from "../services/module-access.service.js";
+import { clearPlanGaps } from "../services/plan-access.service.js";
+import { versionOf } from "../utils/feature-overrides.js";
 
 export const platformAdminRouter = Router();
 
@@ -608,7 +612,7 @@ platformAdminRouter.post(
       const password = generateTempPassword();
       await client.user.update({
         where: { id: user.id },
-        data: { passwordHash: await hashPassword(password), mustChangePassword: true }
+        data: { passwordHash: await hashPassword(password), mustChangePassword: true, ...signInResetBy(null, user.id) }
       });
       // The same rule the tenant's own reset applies (user.controller.ts): a new hash evicts
       // nobody by itself, so whoever holds the old sessions is signed out everywhere.
@@ -810,7 +814,7 @@ platformAdminRouter.post("/organizations/:id/provision", requirePlatformAdmin, o
 
 platformAdminRouter.get("/plan-tier-limits", requirePlatformAdmin, readOnly, async (_req, res) => {
   const limits = await controlPrisma.planTierLimit.findMany({ orderBy: { tier: "asc" } });
-  res.json(limits);
+  res.json(limits.map(withTierVersion));
 });
 
 /**
@@ -827,27 +831,15 @@ platformAdminRouter.get("/plan-tier-limits", requirePlatformAdmin, readOnly, asy
  * is a footgun. Zero is a REAL value on every quota here — it means the tier cannot use that
  * resource at all — so `nonnegative`, never `positive`.
  */
+// Whole modules and the parts with a column are saved by "Modules by plan" only (PUT /plan-access/:tier): two writers would undo
+// each other, so those keys (PLAN_REPLACED_COLUMNS in the shared package) are refused here like any unknown one.
 const capabilityKeys = [
   "faceVerificationEnabled",
-  "ganttEnabled",
-  "resourceMgmtEnabled",
-  "approvalsEnabled",
-  "proofingEnabled",
   "customWorkflowsEnabled",
-  "aiPmCopilotEnabled",
-  "goalsEnabled",
-  "changeManagementEnabled",
   "practiceUpdateEnabled",
-  "attendanceEnabled",
-  "leaveManagementEnabled",
-  "attendanceIntegrationsEnabled",
   "attendanceAiInsightsEnabled",
   "hrPoliciesEnabled",
-  "hrmsCoreEnabled",
-  "hrmsDocumentsEnabled",
-  "hrmsOnboardingEnabled",
-  "hrmsOffboardingEnabled",
-  "hrmsPayrollEnabled"
+  "hrmsPerformanceAdvancedEnabled"
 ] as const;
 
 const quotaKeys = [
@@ -858,14 +850,24 @@ const quotaKeys = [
   "maxDashboards",
   "maxGoals",
   "maxChangePolicies",
+  "maxOpenJobs",
   "hrDocumentStorageMb",
   "storageLimitMb"
 ] as const;
+
+/** What this screen saves, and nothing the Modules table saves: a save there must not outdate a save here. */
+const TIER_FIELDS = ["seatLimit", "aiMonthlyBudgetCeilingUsd", "allowedSsoProviders", "allowedChatPlatforms", ...capabilityKeys, ...quotaKeys, "backupFrequency", "maxBackupDestinations", "backupPitrEnabled", "listPricePerSeatMinor", "listPriceCurrency"];
+function withTierVersion<T extends object>(row: T): T & { version: string } {
+  const values = row as Record<string, unknown>;
+  return { ...row, version: versionOf(TIER_FIELDS.map((key) => (key === "aiMonthlyBudgetCeilingUsd" ? Number(values[key]) : (values[key] ?? null)))) };
+}
 
 const planTierLimitSchema = z.object({
   params: z.object({ tier: z.enum(["STARTER", "TEAM", "ENTERPRISE"]) }),
   body: z
     .object({
+      // From GET: 409 PLAN_TIER_CHANGED when somebody saved since.
+      version: z.string().min(1).max(64),
       seatLimit: z.number().int().positive().optional(),
       aiMonthlyBudgetCeilingUsd: z.number().nonnegative().optional(),
       allowedSsoProviders: z.array(z.enum(["GOOGLE", "MICROSOFT", "SAML", "LDAP"])).optional(),
@@ -899,15 +901,23 @@ const planTierLimitSchema = z.object({
 
 platformAdminRouter.patch("/plan-tier-limits/:tier", requirePlatformAdmin, billing, validate(planTierLimitSchema), async (req, res) => {
   const tier = req.params.tier as "STARTER" | "TEAM" | "ENTERPRISE";
-  const before = await controlPrisma.planTierLimit.findUnique({ where: { tier } });
-  const updated = await controlPrisma.planTierLimit.update({ where: { tier }, data: req.body });
+  const { version, ...data } = req.body as Record<string, unknown> & { version: string };
+  const { before, updated } = await controlPrisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT tier FROM PlanTierLimit WHERE tier = ${tier} FOR UPDATE`;
+    const row = await tx.planTierLimit.findUnique({ where: { tier } });
+    if (!row) throw new AppError(404, `This deployment has no plan called ${tier}.`);
+    if (withTierVersion(row).version !== version) throw new AppError(409, "Somebody else changed this while you were working. Reload to see their changes.", { code: "PLAN_TIER_CHANGED" });
+    return { before: row, updated: await tx.planTierLimit.update({ where: { tier }, data }) };
+  });
+  clearAllModuleRules();
+  clearPlanGaps();
   // Retuning what a whole plan tier is entitled to wrote nothing to the audit trail until 5.0.0 —
   // it changes what every customer on that tier can do, and nothing recorded that it happened.
-  await platformAuditFor(req)("plan_tier.updated", "PlanTierLimit", tier, { fields: Object.keys(req.body as Record<string, unknown>) }, {
-    before: before ? asJson(before) : undefined,
+  await platformAuditFor(req)("plan_tier.updated", "PlanTierLimit", tier, { fields: Object.keys(data) }, {
+    before: asJson(before),
     after: asJson(updated)
   });
-  res.json(updated);
+  res.json(withTierVersion(updated));
 });
 
 /* ============================== Billing (Stripe) ================================== */

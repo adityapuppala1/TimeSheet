@@ -23,7 +23,7 @@ import { todayKeyFor } from "./attendance-day-status.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { isAttendanceOn } from "./attendance-punch.service.js";
 import { loadPersonFacts } from "./attendance-analytics.service.js";
-import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, ACTIVE_PERSON_WHERE } from "./people-visibility.service.js";
 import { dispatchNotification } from "./notify.service.js";
 import { templates } from "./mail-templates.js";
 import { addDaysKey } from "./attendance-ai-summary.js";
@@ -172,7 +172,7 @@ export async function runAnomalySweep(now: Date = new Date()): Promise<{ notifie
   const baseline = state === "first";
   const admins = baseline
     ? []
-    : await prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE", role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } }, select: { id: true, name: true }, take: 200 });
+    : await prisma.user.findMany({ where: { ...ACTIVE_PERSON_WHERE, role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } }, select: { id: true, name: true }, take: 200 });
   let notified = 0;
   let claimed = 0;
   let cursor: string | undefined;

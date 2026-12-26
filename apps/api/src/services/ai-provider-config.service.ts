@@ -14,6 +14,7 @@ import { nativeProviderBaseUrl } from "../config/native-ai.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { audit } from "./audit.service.js";
+import { assertNotHrDataProvider } from "./hr-ai-provider.js";
 import { encryptSecret } from "../utils/encryption.js";
 
 const SELECT_PUBLIC = {
@@ -194,6 +195,7 @@ export async function updateProviderConfig(id: string, input: Partial<ProviderCo
 export async function deleteProviderConfig(id: string, actorId: string) {
   const existing = await prisma.aIProviderConfig.findUnique({ where: { id } });
   if (!existing) throw new AppError(404, "That provider configuration no longer exists — refresh and retry.");
+  await assertNotHrDataProvider(id);
   // Not "the last enabled one" — a workspace with zero configured rows still works via the
   // implicit ANTHROPIC/env-key default (see ai.service.ts#getEnabledProviderConfigs), so refusing
   // to delete the last row would be protecting against a state that was never actually unsafe.

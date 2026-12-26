@@ -39,6 +39,7 @@ import { claimDomainInTransaction, DomainAlreadyClaimedError, findClaimForEmail 
 import { countJoinRequestsSince, createJoinRequest } from "../services/join-request.service.js";
 import { templates } from "../services/mail-templates.js";
 import { dispatchTransactional } from "../services/notify.service.js";
+import { getPlanGaps } from "../services/plan-access.service.js";
 import { platformAudit } from "../services/platform-audit.service.js";
 import { sendPlatformTemplate } from "../services/platform-mail.service.js";
 import { getSignupAvailability, getSignupSettings, notifySignupOutcome, signupRefusalFor } from "../services/platform-signup.service.js";
@@ -100,7 +101,9 @@ async function refuseIfNotACompany(email: string): Promise<void> {
  */
 export async function signupStatusHandler(_req: Request, res: Response): Promise<void> {
   const availability = await getSignupAvailability();
-  res.json({ open: availability.open, trialDays: TRIAL_DAYS, trialTier: SELF_SERVE_TRIAL_TIER, rootDomain: env.ROOT_DOMAIN || null });
+  // The price list strikes what a plan leaves out here. Unreadable = no answer, and the page shows the standard list.
+  const planGaps = await getPlanGaps().catch(() => ({}));
+  res.json({ open: availability.open, trialDays: TRIAL_DAYS, trialTier: SELF_SERVE_TRIAL_TIER, rootDomain: env.ROOT_DOMAIN || null, planGaps });
 }
 
 /* The list of "this address is a person, not an organisation" domains moved to

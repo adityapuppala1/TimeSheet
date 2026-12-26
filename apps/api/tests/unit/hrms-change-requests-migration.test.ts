@@ -25,8 +25,8 @@ const MIGRATIONS_DIR = path.join(PRISMA_DIR, "migrations");
 
 /** Model fields and indexes a later migration adds with its own guarded DDL (and pins in its own
  *  test): `flag`, `matchIdx` and the matchIdx index by 20261214130000_hrms_employee_profile (plan 2 D10);
- *  `erasedAt` by 20261215160000_hrms_offboarding (plan 6 D11). */
-const ADDED_LATER = new Set(["flag", "matchIdx", "erasedAt"]);
+ *  `erasedAt` by 20261215160000_hrms_offboarding (plan 6 D11); `decisionNoteEnc` by 20270103100000_hrms_followup. */
+const ADDED_LATER = new Set(["flag", "matchIdx", "erasedAt", "decisionNoteEnc"]);
 /** The kinds this migration created; 20261215160000_hrms_offboarding appends EXIT_INITIATE and RETENTION_ERASE
  *  (hrms-offboarding-migration.test.ts pins that MODIFY). */
 const KINDS_CREATED_HERE = 8;

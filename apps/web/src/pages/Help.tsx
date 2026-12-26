@@ -28,6 +28,7 @@ import {
 } from "@timesheet/shared";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
+import { moduleOpen } from "../lib/module-access";
 import { useAuthStore } from "../store/auth";
 import { PageHeader } from "../components/PageHeader";
 
@@ -86,6 +87,7 @@ function ArticleCard({ article }: { readonly article: HelpArticle }) {
 
 export function HelpPage() {
   const user = useAuthStore((s) => s.user);
+  const canAsk = moduleOpen(user, "ai.ask");
   const role = (user?.role ?? "EMPLOYEE") as RoleName;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<HelpCategory | "all">("all");
@@ -159,11 +161,11 @@ export function HelpPage() {
         <div className="grid gap-2 rounded-xl border border-border bg-muted/30 p-6 text-center">
           <p className="font-semibold">Nothing matched “{query}”</p>
           <p className="text-sm text-muted-foreground">
-            Try a different word — or ask the assistant, which searches the same articles and can also read your actual data.
+            {canAsk ? "Try a different word — or ask the assistant, which searches the same articles and can also read your actual data." : "Try a different word."}
           </p>
-          <Link to="/app/ask-ai" className="focus-ring mx-auto inline-flex items-center gap-1.5 rounded font-semibold text-primary hover:underline">
+          {canAsk && <Link to="/app/ask-ai" className="focus-ring mx-auto inline-flex items-center gap-1.5 rounded font-semibold text-primary hover:underline">
             <Sparkles className="h-4 w-4" aria-hidden /> Ask AI instead <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-          </Link>
+          </Link>}
         </div>
       )}
 

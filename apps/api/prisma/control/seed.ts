@@ -6,7 +6,7 @@
  * one Organization, its OrgDatabase DSN is the same database the app already talks to today,
  * so nothing behaves differently until a second, real organization is provisioned.
  */
-import { PLAN_TIER_LIMITS, PLAN_TIER_LIST_PRICES, planTiers } from "@timesheet/shared";
+import { PLAN_TIER_LIMITS, PLAN_TIER_LIST_PRICES, PLAN_TIER_SUB_MODULE_DENIES, planTiers } from "@timesheet/shared";
 import { PrismaClient } from "../../src/generated/control-client/index.js";
 import { encryptSecret } from "../../src/utils/encryption.js";
 import { hashPassword } from "../../src/utils/security.js";
@@ -66,6 +66,8 @@ async function main() {
       create: {
         tier,
         ...limits,
+        // Parts a plan leaves out by name: none on a fresh install, and an empty list is stored as nothing.
+        ...(PLAN_TIER_SUB_MODULE_DENIES[tier].length > 0 ? { subModuleDenies: [...PLAN_TIER_SUB_MODULE_DENIES[tier]] } : {}),
         listPricePerSeatMinor: PLAN_TIER_LIST_PRICES[tier].perSeatMinor,
         listPriceCurrency: PLAN_TIER_LIST_PRICES[tier].currency
       }

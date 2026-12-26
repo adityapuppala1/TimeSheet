@@ -52,7 +52,7 @@ function SheetContent({ title, description, children, footer, className }: Reado
           <DialogPrimitive.Title className="min-w-0 break-words text-base font-semibold leading-tight">{title}</DialogPrimitive.Title>
           {description ? <DialogPrimitive.Description className="min-w-0 break-words text-sm text-muted-foreground">{description}</DialogPrimitive.Description> : null}
         </div>
-        <DialogPrimitive.Close className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+        <DialogPrimitive.Close className="focus-ring grid h-[44px] w-[44px] shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
           <X className="h-4 w-4" aria-hidden="true" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

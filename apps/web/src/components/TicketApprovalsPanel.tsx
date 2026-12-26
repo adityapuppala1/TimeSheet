@@ -264,6 +264,8 @@ function StepRow({
   );
 }
 
+const isRefusedApprover = (error: unknown) => (error as { response?: { data?: { code?: string } } } | null)?.response?.data?.code === "APPROVER_WITHOUT_MODULE";
+
 function NewApprovalForm({ ticketId, onDone }: { ticketId: string; onDone: () => void }) {
   const queryClient = useQueryClient();
   const users = useQuery({ queryKey: ["users"], queryFn: () => userApi.list() });
@@ -284,8 +286,16 @@ function NewApprovalForm({ ticketId, onDone }: { ticketId: string; onDone: () =>
       runInBackground(queryClient.invalidateQueries({ queryKey: ["approvals", ticketId] }));
       onDone();
     },
-    onError: (err: any) => toast.error("Could not request approval", { description: serverMessage(err, "Try again.") })
+    // A refused approver is said beside the approvers, where it can be put right; anything else is a toast.
+    onError: (err: any) => {
+      if (!isRefusedApprover(err)) toast.error("Could not request approval", { description: serverMessage(err, "Try again.") });
+    }
   });
+  const approverProblem = isRefusedApprover(create.error) ? serverMessage(create.error, "Choose somebody else.") : null;
+  const changeSteps = (next: typeof steps) => {
+    create.reset();
+    setSteps(next);
+  };
 
   // Mirrors the server rule: exactly one approver per step, never both and never neither.
   const invalid = !title.trim() || steps.some((s) => Boolean(s.approverId) === Boolean(s.guestEmail?.trim()));
@@ -308,10 +318,10 @@ function NewApprovalForm({ ticketId, onDone }: { ticketId: string; onDone: () =>
             <Select
               value={step.approverId ?? "__none__"}
               onValueChange={(v) =>
-                setSteps((current) => current.map((s, i) => (i === index ? { approverId: v === "__none__" ? undefined : v } : s)))
+                changeSteps(steps.map((s, i) => (i === index ? { approverId: v === "__none__" ? undefined : v } : s)))
               }
             >
-              <SelectTrigger className="h-8 text-xs">
+              <SelectTrigger className="h-8 text-xs" aria-invalid={Boolean(approverProblem && step.approverId)} aria-describedby={approverProblem ? "approver-problem" : undefined}>
                 <SelectValue placeholder="A colleague" />
               </SelectTrigger>
               <SelectContent>
@@ -327,14 +337,14 @@ function NewApprovalForm({ ticketId, onDone }: { ticketId: string; onDone: () =>
               className="h-8 text-xs"
               placeholder="…or an external email"
               value={step.guestEmail ?? ""}
-              onChange={(e) => setSteps((current) => current.map((s, i) => (i === index ? { guestEmail: e.target.value } : s)))}
+              onChange={(e) => changeSteps(steps.map((s, i) => (i === index ? { guestEmail: e.target.value } : s)))}
             />
             <Button
               size="sm"
               variant="ghost"
               className="h-8 px-1.5"
               disabled={steps.length === 1}
-              onClick={() => setSteps((current) => current.filter((_, i) => i !== index))}
+              onClick={() => changeSteps(steps.filter((_, i) => i !== index))}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
@@ -344,6 +354,11 @@ function NewApprovalForm({ ticketId, onDone }: { ticketId: string; onDone: () =>
           <Plus className="mr-1.5 h-3.5 w-3.5" />
           Add approver
         </Button>
+        {approverProblem && (
+          <p id="approver-problem" role="alert" className="text-xs text-destructive">
+            {approverProblem}
+          </p>
+        )}
       </div>
 
       <p className="text-[11px] text-muted-foreground">

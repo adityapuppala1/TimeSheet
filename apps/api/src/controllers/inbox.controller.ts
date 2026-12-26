@@ -33,7 +33,7 @@ inboxRouter.get("/", async (req, res) => {
 });
 
 inboxRouter.get("/brief", async (req, res) => {
-  res.json(await buildDailyBrief({ id: req.user!.id, permissions: req.user!.permissions }));
+  res.json(await buildDailyBrief({ id: req.user!.id, permissions: req.user!.permissions, deniedModules: req.user!.deniedModules }));
 });
 
 const patchSchema = z.object({

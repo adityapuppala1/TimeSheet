@@ -20,9 +20,9 @@ const findUnique = vi.fn();
 vi.mock("../../src/config/prisma.js", () => ({ prisma: { emailTemplate: { findUnique: (...a: unknown[]) => findUnique(...a) } } }));
 vi.mock("../../src/services/mail.service.js", () => ({ sendMail: vi.fn(() => Promise.reject(new Error("no mail in this test"))) }));
 
-const { renderEmailTemplate, TRUSTED_HTML_VARIABLES, TEMPLATE_VARIABLES } = await import("../../src/services/template-store.service.js");
+const { renderEmailTemplate, TEMPLATE_DEFAULTS, TRUSTED_HTML_VARIABLES, TEMPLATE_VARIABLES } = await import("../../src/services/template-store.service.js");
 const { SEED_TEMPLATES } = await import("../../prisma/email-templates-seed.js");
-const { summaryListHtml, unexplainedDigestRows } = await import("../../src/services/mail-templates.js");
+const { hrCandidateEmail, summaryListHtml, unexplainedDigestRows } = await import("../../src/services/mail-templates.js");
 
 const EVIL_NAME = '<a href="https://evil">x</a>';
 const EVIL_REASON = "Payroll fix <script>alert(1)</script>";
@@ -117,6 +117,35 @@ describe("the pre-built HTML variables still render as HTML", () => {
   it("the trusted set is exactly the registry's `…Html` variables, nothing else", () => {
     const htmlNamed = new Set(Object.values(TEMPLATE_VARIABLES).flat().filter((name) => name.endsWith("Html")));
     expect([...TRUSTED_HTML_VARIABLES].sort()).toEqual([...htmlNamed].sort());
+  });
+});
+
+describe("the emails to candidates, whose names strangers type on the careers page", () => {
+  const EVIL = "<img/src=x> & Co";
+  const vars = { name: EVIL, jobTitle: EVIL, companyName: EVIL, privacyNotice: EVIL, subject: EVIL, message: EVIL, hiringContact: EVIL };
+  const KEYS = ["hr.candidate_received", "hr.candidate_referred", "hr.candidate_board", "hr.candidate_rejected", "hr.candidate_message"] as const;
+
+  it.each(KEYS)("%s: escaped once, as compiled and as stored", async (key) => {
+    const compiled = hrCandidateEmail(key, vars);
+    // Not seeded: a row exists once an administrator saves the default from the Email templates screen.
+    findUnique.mockResolvedValueOnce({ key, subject: TEMPLATE_DEFAULTS[key].subject, bodyHtml: TEMPLATE_DEFAULTS[key].html, enabled: true });
+    const stored = await renderEmailTemplate(key, vars, FALLBACK);
+    for (const html of [compiled.html, stored.html]) {
+      expect(html).not.toContain("<img");
+      expect(html).toContain("Hi &lt;img/src=x&gt;");
+      expect(html).toContain("&lt;img/src=x&gt; &amp; Co");
+      expect(html).not.toContain("&amp;lt;");
+      expect(html).not.toContain("&amp;amp;");
+    }
+  });
+
+  it("a name with a space keeps its first word only, still escaped", () => {
+    expect(hrCandidateEmail("hr.candidate_received", { ...vars, name: "<img src=x>" }).html).toContain("Hi &lt;img</h1>");
+  });
+
+  it("the referral says whom to tell, and nothing it cannot keep", () => {
+    const { html } = hrCandidateEmail("hr.candidate_referred", { ...vars, name: "Priya", companyName: "Acme", hiringContact: "jobs@example.com" });
+    expect(html).toContain("tell the person who referred you, or contact jobs@example.com, and we will delete");
   });
 });
 

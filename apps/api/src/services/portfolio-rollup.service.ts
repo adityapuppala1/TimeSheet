@@ -122,6 +122,9 @@ export async function buildPortfolioRollup(req: { user: { id: string; role: stri
       // Burn billed in a currency other than the budget's — beside `burn`, never in it, and counted
       // in that currency's own totals below (budget.service.ts#burnTotalsByCurrency).
       otherCurrencyBurn: money?.otherCurrencyBurn ?? [],
+      // Billable expense claims, apart in the same way (HRMS programme phase 7 D29).
+      expenses: money?.expenses ?? 0,
+      otherCurrencyExpenses: money?.otherCurrencyExpenses ?? [],
       burnPct: money?.burnPct ?? null,
       forecastAtCompletion: money?.forecastAtCompletion ?? null,
       overBudgetRisk: money?.overBudgetRisk ?? false,

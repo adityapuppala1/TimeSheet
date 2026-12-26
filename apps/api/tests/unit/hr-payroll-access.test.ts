@@ -189,7 +189,7 @@ describe("assertPayrollAccess (D2)", () => {
 
 describe("the payroll switch and the month lock (D2)", () => {
   it("saving HR settings with payroll turned on turns the payroll month lock on, audited; turning payroll off leaves it on", async () => {
-    const view = await saveHrmsSettings({ id: "hra-1", ip: "10.0.0.9" }, input({ payrollEnabled: true }));
+    const view = await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN", ip: "10.0.0.9" }, input({ payrollEnabled: true }));
     expect(view.payrollEnabled).toBe(true);
     expect(attendanceRow).toEqual({ id: "global", payrollLockEnabled: true });
     expect(attendanceUpserts).toHaveBeenCalledWith({ where: { id: "global" }, update: { payrollLockEnabled: true }, create: { id: "global", payrollLockEnabled: true } });
@@ -197,49 +197,47 @@ describe("the payroll switch and the month lock (D2)", () => {
     const [actorId, action, , , metadata] = auditFn.mock.calls[0];
     expect([actorId, action]).toEqual(["hra-1", "hr.settings_updated"]);
     expect(metadata).toEqual({
-      changed: ["payrollEnabled"],
-      switches: { payrollEnabled: { from: false, to: true }, payrollLockEnabled: { from: false, to: true } }
+      changed: ["payrollEnabled", "payrollLockEnabled"]
     });
 
     // Off again: the lock stays on, and nothing about it is audited.
     attendanceUpserts.mockClear();
     auditFn.mockClear();
-    await saveHrmsSettings({ id: "hra-1" }, input({ payrollEnabled: false }));
+    await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollEnabled: false }));
     expect(attendanceRow).toEqual({ id: "global", payrollLockEnabled: true });
     expect(attendanceUpserts).not.toHaveBeenCalled();
-    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollEnabled"], switches: { payrollEnabled: { from: true, to: false } } });
+    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollEnabled"] });
 
     // On again with the lock already on: no write, no lock switch in the audit.
     auditFn.mockClear();
-    await saveHrmsSettings({ id: "hra-1" }, input({ payrollEnabled: true }));
+    await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollEnabled: true }));
     expect(attendanceUpserts).not.toHaveBeenCalled();
-    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollEnabled"], switches: { payrollEnabled: { from: false, to: true } } });
+    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollEnabled"] });
   });
 
   it("SF1: the MODULE turning on locks, not the raw switch: core switched on with payroll already on turns the lock on", async () => {
     hrRow = { ...hrRow, enabled: false, payrollEnabled: true };
-    await saveHrmsSettings({ id: "hra-1" }, input({ enabled: true }));
+    await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ enabled: true }));
     expect(attendanceRow).toEqual({ id: "global", payrollLockEnabled: true });
     expect(auditFn.mock.calls[0][4]).toEqual({
-      changed: ["enabled"],
-      switches: { enabled: { from: false, to: true }, payrollLockEnabled: { from: false, to: true } }
+      changed: ["enabled", "payrollLockEnabled"]
     });
   });
 
   it("SF1: core switched on while the plan has no payroll leaves the lock alone (the module stays off)", async () => {
     plan = { ...ENTERPRISE, hrmsPayrollEnabled: false };
     hrRow = { ...hrRow, enabled: false, payrollEnabled: true };
-    await saveHrmsSettings({ id: "hra-1" }, input({ enabled: true }));
+    await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ enabled: true }));
     expect(attendanceUpserts).not.toHaveBeenCalled();
     expect(attendanceRow).toEqual({ id: "global", payrollLockEnabled: false });
   });
 
   it("SF2: a failed lock write after the HR settings commit is still audited, then rethrown", async () => {
     lockWriteFails = true;
-    await expect(saveHrmsSettings({ id: "hra-1" }, input({ payrollEnabled: true }))).rejects.toThrow("connection lost");
+    await expect(saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollEnabled: true }))).rejects.toThrow("connection lost");
     expect(hrRow.payrollEnabled).toBe(true);
     expect(auditFn).toHaveBeenCalledTimes(1);
-    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollEnabled"], switches: { payrollEnabled: { from: false, to: true } } });
+    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollEnabled"] });
   });
 
   it("SF1: the attendance settings save refuses turning the month lock off while HR payroll is on (409)", async () => {
@@ -263,21 +261,21 @@ describe("the payroll switch and the month lock (D2)", () => {
 
   it("with no attendance settings row yet, switching payroll on creates it with the lock on", async () => {
     attendanceRow = null;
-    await saveHrmsSettings({ id: "hra-1" }, input({ payrollEnabled: true }));
+    await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollEnabled: true }));
     expect(attendanceRow).toEqual({ id: "global", payrollLockEnabled: true });
   });
 
   it("the export profile: parsed, saved, served, kept when absent, and read as GENERIC when stored wrong", async () => {
     expect((await getHrmsSettings()).payrollExportProfile).toBe("GENERIC");
-    const saved = await saveHrmsSettings({ id: "hra-1" }, input({ payrollExportProfile: "KEKA" }));
+    const saved = await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollExportProfile: "KEKA" }));
     expect(saved.payrollExportProfile).toBe("KEKA");
-    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollExportProfile"], switches: {} });
+    expect(auditFn.mock.calls[0][4]).toEqual({ changed: ["payrollExportProfile"] });
     // A save without it keeps the stored one.
     auditFn.mockClear();
-    const kept = await saveHrmsSettings({ id: "hra-1" }, input({ checkerFallbackToSuperAdmin: true }));
+    const kept = await saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ checkerFallbackToSuperAdmin: true }));
     expect(kept.payrollExportProfile).toBe("KEKA");
-    await expect(saveHrmsSettings({ id: "hra-1" }, input({ payrollExportProfile: "SAP" }))).rejects.toMatchObject({ name: "ZodError" });
-    await expect(saveHrmsSettings({ id: "hra-1" }, input({ payrollExportProfile: "keka" }))).rejects.toMatchObject({ name: "ZodError" });
+    await expect(saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollExportProfile: "SAP" }))).rejects.toMatchObject({ name: "ZodError" });
+    await expect(saveHrmsSettings({ id: "hra-1", role: "SUPER_ADMIN" }, input({ payrollExportProfile: "keka" }))).rejects.toMatchObject({ name: "ZodError" });
     hrRow = { ...hrRow, payrollExportProfile: "SOMETHING" };
     expect((await getHrmsSettings()).payrollExportProfile).toBe("GENERIC");
   });

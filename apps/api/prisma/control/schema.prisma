@@ -81,7 +81,10 @@ model Organization {
   /// AN OVERRIDE THAT GRANTS BEYOND THE PLAN IS A DECISION, NOT A SETTING. The route that writes
   /// this refuses a body that grants a capability the tier forbids unless the operator explicitly
   /// acknowledges that is what they are doing, and the `platformAudit` row names every granting key.
-  featureOverrides Json?
+  featureOverrides   Json?
+  /// Per-workspace exceptions to PlanTierLimit.subModuleDenies: `{ "leave.wfh": true }`, true = included whatever the tier says,
+  /// false = left out. Null = the tier decides.
+  subModuleOverrides Json?
 
   /// Self-serve billing (see docs/ROADMAP.md's "Monetization readiness" theme and
   /// billing.controller.ts) — set once the org's own SUPER_ADMIN completes a Stripe Checkout
@@ -156,12 +159,12 @@ model Organization {
   /// run, and a customer gets seven copies of "your trial ends in 7 days".
   trialNoticesSent Json?
 
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  suspendedAt     DateTime?
-  suspendedReason String?   @db.Text
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+  suspendedAt              DateTime?
+  suspendedReason          String?   @db.Text
   /// When the workspace entered GRACE — the clock the suspension deadline is measured from.
-  graceStartedAt  DateTime?
+  graceStartedAt           DateTime?
   /// The Stripe subscription whose failed renewal put this workspace into GRACE — and, if the grace
   /// window ran out, SUSPENDED. Null for every other reason a workspace is lapsed or suspended.
   ///
@@ -171,7 +174,7 @@ model Organization {
   /// lift an operator's deliberate suspension. This is set only by the webhook, kept by the lifecycle
   /// worker's GRACE → SUSPENDED step, and cleared whenever an operator moves the status: it is what
   /// lets `invoice.paid` for exactly this subscription restore a workspace suspended for not paying it.
-  nonPaymentSubscriptionId String? @db.VarChar(255)
+  nonPaymentSubscriptionId String?   @db.VarChar(255)
 
   /// --- Trial retention programme (3.12.0) ---------------------------------------------------
   /// The address the workspace was signed up (or provisioned) with. Kept HERE, in the control
@@ -213,14 +216,14 @@ model Organization {
   storageUsage       OrgStorageUsage?
 
   /// Short-lived SSO handoff codes — see SsoHandoffCode for why they are not in memory.
-  ssoHandoffCodes SsoHandoffCode[]
+  ssoHandoffCodes          SsoHandoffCode[]
   /// SAML AuthnRequest ids awaiting their answer — see SamlRequestId.
-  samlRequestIds  SamlRequestId[]
+  samlRequestIds           SamlRequestId[]
   /// Microsoft directories people have signed in from — see OrgSsoObservedTenant.
   observedMicrosoftTenants OrgSsoObservedTenant[]
   /// The company email domains this workspace holds (signup Phase 1) — NOT custom hostnames, which
   /// are `domains` above.
-  emailDomains    OrgEmailDomain[]
+  emailDomains             OrgEmailDomain[]
 
   @@index([status])
   /// Declared because control migration 20260827230000_trial_lifecycle creates it (the trial worker
@@ -854,14 +857,37 @@ model PlanTierLimit {
   /// under-entitles rather than over-entitles. The migration that adds these
   /// (20261214100000_hrms_entitlements) runs the guarded UPDATE with the real Team/Enterprise values
   /// from PLAN_TIER_LIMITS; a fresh install gets them from the control seed's `...limits` spread.
-  hrmsCoreEnabled        Boolean @default(false)
-  hrmsDocumentsEnabled   Boolean @default(false)
-  hrmsOnboardingEnabled  Boolean @default(false)
-  hrmsOffboardingEnabled Boolean @default(false)
+  hrmsCoreEnabled                Boolean @default(false)
+  hrmsDocumentsEnabled           Boolean @default(false)
+  hrmsOnboardingEnabled          Boolean @default(false)
+  hrmsOffboardingEnabled         Boolean @default(false)
   /// Also needs attendanceEnabled: the payroll hand-off exports attendance.
-  hrmsPayrollEnabled     Boolean @default(false)
+  hrmsPayrollEnabled             Boolean @default(false)
+  /// Programme phase 2 (20261226100000_hrms_positions_entitlements). Each needs the core, neither the other.
+  hrmsPositionsEnabled           Boolean @default(false)
+  hrmsHiringEnabled              Boolean @default(false)
+  /// Programme phases 5 to 7 (20261227200000_hrms_modules_wiring_entitlements). Each needs the core.
+  hrmsPerformanceEnabled         Boolean @default(false)
+  /// Peer feedback, calibration and improvement plans. Needs hrmsPerformanceEnabled.
+  hrmsPerformanceAdvancedEnabled Boolean @default(false)
+  hrmsHelpdeskEnabled            Boolean @default(false)
+  hrmsExpensesEnabled            Boolean @default(false)
+  hrmsAssetsEnabled              Boolean @default(false)
+  /// Programme phase 8 (20270101100000_hrms_pay_entitlements): pay records. Needs the core.
+  hrmsPayEnabled                 Boolean @default(false)
+  /// HR announcements, short surveys and the training register (20270107100000_hr_culture_entitlements). Each needs the core.
+  hrmsAnnouncementsEnabled       Boolean @default(false)
+  hrmsSurveysEnabled             Boolean @default(false)
+  hrmsTrainingEnabled            Boolean @default(false)
+  /// Job boards, background checks and e-signature (20270108100000_hr_outside_services_entitlement). Needs the core and hiring.
+  hrmsConnectorsEnabled          Boolean @default(false)
+  /// Sub-modules (keys of the shared access catalogue) this tier leaves out, as a list of strings. Null = none. A whole module is
+  /// decided by its own column above. Migration 20270105100000_sub_module_access.
+  subModuleDenies                Json?
+  /// Programme phase 3 (20261227100000_hrms_hiring_entitlements): jobs open or on hold at once. 0 = none.
+  maxOpenJobs                    Int     @default(0)
   /// Megabytes of encrypted HR document storage per workspace. 0 = no HR documents at all.
-  hrDocumentStorageMb    Int     @default(0)
+  hrDocumentStorageMb            Int     @default(0)
 
   /// --- Managed backups (3.14.0) --------------------------------------------------------------
   /// The most frequent AUTOMATIC backup this tier may schedule. `NONE` means the tier cannot use
@@ -885,7 +911,7 @@ model PlanTierLimit {
   /// restrictive-default rule as every block above; the migration that adds it
   /// (20261217100000_workspace_storage_limit) runs a guarded UPDATE for ALL THREE tiers, since Starter's
   /// value is not 0, and a fresh install gets it from the control seed's `...limits` spread.
-  storageLimitMb        Int             @default(0)
+  storageLimitMb Int @default(0)
 
   /// --- Weekly AI/ML Practice Update (3.5.0)-------------------------------------------------
   /// Same restrictive-default rule as every block above. Gated for what the artefact CONTAINS —

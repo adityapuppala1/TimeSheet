@@ -24,6 +24,7 @@ import {
   hrDocumentStatuses,
   hrDocumentTypeEditableCategories,
   hrDocumentTypeInputSchema,
+  hrDocumentReplaceFieldsSchema,
   hrDocumentUploadFieldsSchema,
   isHealthHrDocumentType,
   isRestrictedHrDocumentType
@@ -40,6 +41,7 @@ const VALID_TYPE = {
   requiresVerification: true,
   hasExpiry: true,
   maskedCopyOnly: false,
+  allowSeveral: false,
   sensitive: true,
   retentionYearsAfterExit: 8
 };
@@ -144,6 +146,27 @@ describe("hrDocumentUploadFieldsSchema", () => {
     // Strict: the uploader's file name, an owner id or anything else is refused.
     refused(hrDocumentUploadFieldsSchema, { typeId: TYPE_ID, fileName: "scan.pdf" });
     refused(hrDocumentUploadFieldsSchema, { typeId: TYPE_ID, userId: "someone-else" });
+  });
+
+  it("a label is trimmed and has 2 to 60 characters", () => {
+    expect(hrDocumentUploadFieldsSchema.parse({ typeId: TYPE_ID, label: "  Test masters " }).label).toBe("Test masters");
+    expect(hrDocumentUploadFieldsSchema.parse({ typeId: TYPE_ID, label: "x".repeat(60) }).label).toHaveLength(60);
+    for (const label of ["", " a ", "x".repeat(61)]) expect(refused(hrDocumentUploadFieldsSchema, { typeId: TYPE_ID, label })).toHaveLength(1);
+  });
+
+  it("the replacement form needs a reason and takes no type and no label", () => {
+    expect(hrDocumentReplaceFieldsSchema.parse({ reason: " A clearer copy ", expiresOn: "2031-02-28" })).toEqual({ reason: "A clearer copy", expiresOn: "2031-02-28" });
+    refused(hrDocumentReplaceFieldsSchema, {});
+    refused(hrDocumentReplaceFieldsSchema, { reason: "ab" });
+    refused(hrDocumentReplaceFieldsSchema, { reason: "A clearer copy", typeId: TYPE_ID });
+    refused(hrDocumentReplaceFieldsSchema, { reason: "A clearer copy", label: "Test masters" });
+  });
+
+  it("a document type must say whether it allows several", () => {
+    const { allowSeveral, ...rest } = VALID_TYPE;
+    expect(allowSeveral).toBe(false);
+    refused(hrDocumentTypeInputSchema, rest);
+    expect(hrDocumentTypeInputSchema.parse({ ...VALID_TYPE, allowSeveral: true }).allowSeveral).toBe(true);
   });
 });
 

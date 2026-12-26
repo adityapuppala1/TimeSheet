@@ -167,3 +167,18 @@ describe("buildHourlyBreakdown", () => {
     expect(day.totals.total).toBe(4);
   });
 });
+
+describe("HRMS mail that is logged under another category", () => {
+  it("counts a probation reminder, a blocked exit and a roster notice on their own cards", () => {
+    expect(resolveLogTemplate("hr.probation_reminder").cards).toEqual(["hr.probation"]);
+    expect(resolveLogTemplate("hr.exit_action").cards).toEqual(["hr.exit"]);
+    expect(resolveLogTemplate("attendance.roster").cards).toEqual(["roster.notice"]);
+    expect(resolveLogTemplate("attendance.roster_action").cards).toEqual(["roster.notice"]);
+  });
+
+  it("shares the leave categories with the attendance requests, but never a test send", () => {
+    expect(resolveLogTemplate("leave.requested").cards).toContain("attendance.requested");
+    expect(resolveLogTemplate("leave.decided").cards).toContain("hr.wfh_cancelled");
+    expect(resolveLogTemplate("leave.decided.test").cards).toEqual(["leave.decided"]);
+  });
+});

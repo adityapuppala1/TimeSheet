@@ -24,32 +24,70 @@ interface ShellOptions {
   title: string;
   preheader?: string;
   accentColor?: string;
+  /** Mail to someone outside the workspace: the company's name on top, and why they get it. */
+  outside?: { from: string; why: string };
 }
 
-function shell({ title, preheader, accentColor = PRIMARY }: ShellOptions, body: string): string {
+/**
+ * Dark mode and narrow screens. Colours are set inline (Outlook drops <style>), so these rules override them with `!important` in the
+ * clients that read them; everywhere else the light design stands. In the head, so the editor's preview (which keeps the body only)
+ * cannot leak them into the app. The digests build their own HTML with inline colours and no class, so those are matched by the colour;
+ * links, buttons and anything on its own background keep theirs.
+ */
+const SHELL_STYLE = `<style>
+      @media (prefers-color-scheme: dark) {
+        body, .ts-page { background:#0B1120 !important; }
+        .ts-card, .ts-box { background:#111827 !important; }
+        .ts-text { color:#E2E8F0 !important; }
+        .ts-muted { color:#94A3B8 !important; }
+        .ts-line { border-top-color:#334155 !important; border-bottom-color:#334155 !important; border-right-color:#334155 !important; }
+        .ts-edge { border-color:#334155 !important; }
+        .ts-main [style*="color:${FG}"]:not(a):not([style*="background"]) { color:#E2E8F0 !important; }
+        .ts-main [style*="color:${MUTED}"]:not(a):not([style*="background"]) { color:#94A3B8 !important; }
+        .ts-main [style*="color:#0F766E"]:not(a):not([style*="background"]) { color:#5EEAD4 !important; }
+        .ts-main [style*="color:#B45309"]:not(a):not([style*="background"]) { color:#FCD34D !important; }
+        .ts-main [style*="color:#B91C1C"]:not(a):not([style*="background"]) { color:#FCA5A5 !important; }
+        .ts-main [style*="background:#F8FAFC"] { background:#1E293B !important; }
+      }
+      @media (max-width:480px) {
+        .ts-page { padding:16px 8px !important; }
+        .ts-head { padding:16px 18px !important; }
+        .ts-main { padding:22px 18px !important; }
+      }
+    </style>`;
+
+/** White on the amber accent is unreadable, so amber takes dark text. */
+const onColor = (color: string) => (color === ACCENT ? FG : "#ffffff");
+
+const WORKSPACE_FOOTER = `You're receiving this because of activity on your ${BRAND} workspace.<br />
+                  Manage notification preferences inside the app.`;
+
+function shell({ title, preheader, accentColor = PRIMARY, outside }: ShellOptions, body: string): string {
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
     <title>${escape(title)}</title>
+    ${SHELL_STYLE}
   </head>
-  <body style="margin:0;background:${SURFACE};font-family:Inter,Segoe UI,-apple-system,BlinkMacSystemFont,sans-serif;color:${FG};">
+  <body style="margin:0;overflow-wrap:break-word;background:${SURFACE};font-family:Inter,Segoe UI,-apple-system,BlinkMacSystemFont,sans-serif;color:${FG};">
     ${preheader ? `<div style="display:none;font-size:1px;color:${SURFACE};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">${escape(preheader)}</div>` : ""}
-    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:${SURFACE};padding:32px 12px;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="ts-page" style="background:${SURFACE};padding:32px 12px;">
       <tr>
         <td align="center">
-          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 14px 40px rgba(15,23,42,0.08);">
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="ts-card" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 14px 40px rgba(15,23,42,0.08);">
             <tr>
-              <td style="background:${accentColor};padding:20px 28px;color:#ffffff;font-weight:800;font-size:18px;letter-spacing:.3px;">${BRAND}</td>
+              <td class="ts-head" style="background:${accentColor};padding:20px 28px;color:${onColor(accentColor)};font-weight:800;font-size:18px;letter-spacing:.3px;">${outside ? escape(outside.from) : BRAND}</td>
             </tr>
             <tr>
-              <td style="padding:28px;">
+              <td class="ts-main" style="padding:28px;">
                 ${body}
-                <hr style="border:none;border-top:1px solid #E2E8F0;margin:28px 0;" />
-                <p style="margin:0;color:${MUTED};font-size:12px;line-height:18px;">
-                  You're receiving this because of activity on your ${BRAND} workspace.<br />
-                  Manage notification preferences inside the app.
+                <hr class="ts-line" style="border:none;border-top:1px solid #E2E8F0;margin:28px 0;" />
+                <p class="ts-muted" style="margin:0;color:${MUTED};font-size:12px;line-height:18px;">
+                  ${outside ? escape(outside.why) : WORKSPACE_FOOTER}
                 </p>
               </td>
             </tr>
@@ -62,23 +100,23 @@ function shell({ title, preheader, accentColor = PRIMARY }: ShellOptions, body: 
 }
 
 function button(label: string, href: string, color = PRIMARY): string {
-  return `<a href="${href}" style="display:inline-block;background:${color};color:#ffffff;font-weight:700;padding:12px 22px;border-radius:10px;text-decoration:none;font-size:14px;">${escape(label)}</a>`;
+  return `<a href="${href}" style="display:inline-block;background:${color};color:${onColor(color)};font-weight:700;padding:12px 22px;border-radius:10px;text-decoration:none;font-size:14px;">${escape(label)}</a>`;
 }
 
 function paragraph(text: string): string {
-  return `<p style="margin:0 0 12px;color:${FG};font-size:14px;line-height:22px;">${text}</p>`;
+  return `<p class="ts-text" style="margin:0 0 12px;color:${FG};font-size:14px;line-height:22px;">${text}</p>`;
 }
 
 function heading(text: string): string {
-  return `<h1 style="margin:0 0 16px;font-size:22px;line-height:30px;letter-spacing:-0.2px;color:${FG};">${escape(text)}</h1>`;
+  return `<h1 class="ts-text" style="margin:0 0 16px;font-size:22px;line-height:30px;letter-spacing:-0.2px;color:${FG};">${escape(text)}</h1>`;
 }
 
 function infoCard(rows: Array<[string, string]>, color = PRIMARY): string {
-  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border:1px solid #E2E8F0;border-left:4px solid ${color};border-radius:10px;margin:16px 0;">
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="ts-edge" style="border:1px solid #E2E8F0;border-left:4px solid ${color};border-radius:10px;margin:16px 0;">
     ${rows
       .map(
         ([label, value]) =>
-          `<tr><td style="padding:8px 14px;font-size:12px;color:${MUTED};width:38%;text-transform:uppercase;letter-spacing:.6px;font-weight:600;">${escape(label)}</td><td style="padding:8px 14px;font-size:14px;color:${FG};font-weight:600;">${value}</td></tr>`
+          `<tr><td class="ts-muted" style="padding:8px 14px;font-size:12px;color:${MUTED};width:38%;text-transform:uppercase;letter-spacing:.6px;font-weight:600;">${escape(label)}</td><td class="ts-text" style="padding:8px 14px;font-size:14px;color:${FG};font-weight:600;">${value}</td></tr>`
       )
       .join("")}
   </table>`;
@@ -94,10 +132,23 @@ function escape(input: string | number | undefined | null): string {
     .replace(/'/g, "&#39;");
 }
 
+/** Typed text, its line breaks kept. */
+const lines = (text: string) => escape(text).replaceAll(/\r?\n/g, "<br />");
+
+/** The inbox preview line: the start of the message on one line. Never the link, which travels only in the button. */
+const preview = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 120);
+
 const appUrl = (path = "") => `${tenantBaseUrl()}${path}`;
-/** An in-app path for an HR notice button: /app, then segments of letters, digits, "_" and "-"
- *  (no query, no "..", no host). The same shape the HR change registry accepts for a subjectLink. */
-const HR_NOTICE_PATH = /^\/app(?:\/[A-Za-z0-9_-]+)*$/;
+/** An in-app path for an HR notice button: /app, then segments of letters, digits, "_" and "-" (no "..", no host), and at most
+ *  "?open=" with one id, which opens that announcement or survey. Any other query is refused. */
+const HR_NOTICE_PATH = /^\/app(?:\/[\w-]+)*(?:\?open=[\w-]{1,64})?$/;
+/** `query`: a report's filters (programme phase 9), encoded here. */
+function hrNoticeUrl(path?: string, query: Record<string, string> = {}): string {
+  if (!path || !HR_NOTICE_PATH.test(path)) return appUrl("/app");
+  const search = new URLSearchParams(query).toString();
+  if (search === "") return appUrl(path);
+  return appUrl(`${path}${path.includes("?") ? "&amp;" : "?"}${search.replaceAll("&", "&amp;")}`);
+}
 
 /**
  * A numeric field that may arrive as a `{{placeholder}}`.
@@ -173,22 +224,22 @@ function dataTable(params: {
 }): string {
   const align = params.align ?? params.head.map((_, i) => (i === 0 ? "l" : "r"));
   const cell = (content: string, i: number, header: boolean) =>
-    `<td style="padding:7px 10px;font-size:${header ? "11px" : "13px"};${
+    `<td class="${header ? "ts-muted" : "ts-text"} ts-line" style="padding:7px 10px;font-size:${header ? "11px" : "13px"};${
       header ? `color:${MUTED};text-transform:uppercase;letter-spacing:.5px;font-weight:700;` : `color:${FG};`
     }text-align:${align[i] === "r" ? "right" : "left"};${align[i] === "r" && !header ? "font-variant-numeric:tabular-nums;" : ""}border-bottom:1px solid #EEF2F7;">${content}</td>`;
 
   const caption = params.caption
-    ? `<div style="margin:18px 0 6px;font-size:13px;font-weight:700;color:${FG};">${escape(params.caption)}</div>`
+    ? `<div class="ts-text" style="margin:18px 0 6px;font-size:13px;font-weight:700;color:${FG};">${escape(params.caption)}</div>`
     : "";
 
   if (params.rows.length === 0) {
-    return `${caption}<div style="padding:10px 12px;border:1px dashed #E2E8F0;border-radius:8px;font-size:13px;color:${MUTED};">${escape(
+    return `${caption}<div class="ts-muted ts-edge" style="padding:10px 12px;border:1px dashed #E2E8F0;border-radius:8px;font-size:13px;color:${MUTED};">${escape(
       params.empty ?? "Nothing in this period."
     )}</div>`;
   }
 
-  return `${caption}<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border:1px solid #E2E8F0;border-radius:10px;border-collapse:separate;border-spacing:0;overflow:hidden;margin:0 0 6px;">
-    <tr style="background:${SURFACE};">${params.head.map((h, i) => cell(escape(h), i, true)).join("")}</tr>
+  return `${caption}<table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="ts-edge" style="border:1px solid #E2E8F0;border-radius:10px;border-collapse:separate;border-spacing:0;overflow:hidden;margin:0 0 16px;">
+    <tr class="ts-box" style="background:${SURFACE};">${params.head.map((h, i) => cell(escape(h), i, true)).join("")}</tr>
     ${params.rows.map((r) => `<tr>${r.map((c, i) => cell(c, i, false)).join("")}</tr>`).join("")}
   </table>`;
 }
@@ -205,7 +256,7 @@ function periodStrip(cells: Array<{ label: string; value: string; sub?: string }
     <tr>${cells
       .map(
         (c) =>
-          `<td width="33%" style="background:${SURFACE};border:1px solid #E2E8F0;border-radius:10px;padding:12px 10px;text-align:center;">
+          `<td width="33%" class="ts-box ts-edge" style="background:${SURFACE};border:1px solid #E2E8F0;border-radius:10px;padding:12px 10px;text-align:center;">
             <div style="font-size:10px;letter-spacing:.7px;text-transform:uppercase;color:${MUTED};font-weight:700;">${escape(c.label)}</div>
             <div style="font-size:20px;font-weight:800;color:${FG};margin-top:3px;font-variant-numeric:tabular-nums;">${escape(c.value)}</div>
             ${c.sub ? `<div style="font-size:11px;color:${MUTED};margin-top:2px;">${escape(c.sub)}</div>` : ""}
@@ -223,7 +274,7 @@ function share(part: number, whole: number): string {
 function quoted(text: string, limit = 1200): string {
   const clipped = text.length > limit ? `${text.slice(0, limit)}…` : text;
   const body = escape(clipped).replace(/\r?\n/g, "<br />");
-  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:14px 0;"><tr><td style="border-left:3px solid #CBD5E1;padding:2px 0 2px 14px;font-size:14px;line-height:1.6;color:${FG};">${body}${
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:14px 0;"><tr><td class="ts-text" style="border-left:3px solid #CBD5E1;padding:2px 0 2px 14px;font-size:14px;line-height:1.6;color:${FG};">${body}${
     text.length > limit ? `<div style="margin-top:8px;font-size:12px;color:${MUTED};">Clipped — open it in TimeSphere to read the rest.</div>` : ""
   }</td></tr></table>`;
 }
@@ -314,7 +365,7 @@ export const templates = {
       heading("Your verification code") +
         paragraph("Enter this code to see the workspaces this address can sign in to. It expires in 10 minutes.") +
         `<p style="margin:0 0 20px;font-size:32px;font-weight:700;letter-spacing:8px;text-align:center;color:${ACCENT};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${code}</p>` +
-        paragraph(`<span style="color:${MUTED};">If you didn't ask to find your workspaces, you can safely ignore this email — nobody can use this code without your inbox.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">If you didn't ask to find your workspaces, you can safely ignore this email — nobody can use this code without your inbox.</span>`)
     ),
 
   reset: (resetUrl: string) =>
@@ -323,7 +374,7 @@ export const templates = {
       heading("Reset your password") +
         paragraph("Click the button below to set a new password. The link expires in 30 minutes for your security.") +
         paragraph(button("Reset password", resetUrl, ACCENT)) +
-        paragraph(`<span style="color:${MUTED};">If you didn't request a reset, you can safely ignore this email.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">If you didn't request a reset, you can safely ignore this email.</span>`)
     ),
 
   /**
@@ -553,12 +604,27 @@ export const templates = {
   /** HRMS notices. `path` (plan 2 D7: a handler's subjectLink, or the approvals inbox) is where the
    *  button opens; anything that is not a plain in-app path under /app falls back to /app, so the
    *  button can never point off the workspace. */
-  hrNotice: (params: { name: string; subject: string; message: string; path?: string }) =>
+  hrNotice: (params: { name: string; subject: string; message: string; path?: string; query?: Record<string, string> }) =>
     shell(
       { title: params.subject, preheader: params.message, accentColor: ACCENT },
-      heading(`Hi ${escape(params.name.split(" ")[0])}`) +
-        paragraph(escape(params.message)) +
-        paragraph(button("Open TimeSphere", appUrl(params.path && HR_NOTICE_PATH.test(params.path) ? params.path : "/app"), ACCENT))
+      heading(params.subject) +
+        paragraph(`Hi ${escape(params.name.split(" ")[0])},`) +
+        paragraph(lines(params.message)) +
+        paragraph(button("Open TimeSphere", hrNoticeUrl(params.path, params.query), ACCENT))
+    ),
+
+  /** Programme phase 3 D12: to a candidate, who has no account here: the company's name, no button and no link. `notice` is the
+   *  privacy notice, for someone who was referred by somebody else. Plain text in: heading(), lines(), shell() and paragraph(escape())
+   *  escape it here, and renderEmailTemplate escapes the values of a stored template. `link`: the offer (phase 4 D24), made by the
+   *  service from a workspace address and a base64url token. */
+  hrCandidate: (params: { name: string; subject: string; message: string; companyName: string; notice?: string; link?: { label: string; href: string } }) =>
+    shell(
+      { title: params.subject, preheader: preview(params.message), outside: { from: params.companyName, why: `You are receiving this because of a job at ${params.companyName}.` } },
+      heading(`Hi ${params.name.split(" ")[0]}`) +
+        paragraph(lines(params.message)) +
+        (params.link ? paragraph(button(params.link.label, params.link.href, ACCENT)) : "") +
+        (params.notice ? paragraph("<strong>How we use your details</strong>") + paragraph(lines(params.notice)) : "") +
+        paragraph(escape(params.companyName))
     ),
 
   /** V17 A4: the punch-in reminder — sent only on a working day with no punch from ANY source yet. */
@@ -568,7 +634,7 @@ export const templates = {
       heading(`Hi ${escape(params.name.split(" ")[0])}, you haven't punched in yet`) +
         paragraph(`We haven't recorded a punch-in for you on <strong>${escape(params.date)}</strong>. Log in and punch in so your attendance for today is recorded.`) +
         paragraph(button("Open TimeSphere and punch in", appUrl("/app"), ACCENT)) +
-        paragraph(`<span style="color:${MUTED};">Already punched in through a badge reader or another system? It can take a few minutes to arrive — you can ignore this.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Already punched in through a badge reader or another system? It can take a few minutes to arrive — you can ignore this.</span>`)
     ),
 
   /**
@@ -1045,7 +1111,7 @@ export const templates = {
         paragraph(`${escape(params.assigneeName.split(" ")[0])}, "<strong>${escape(params.title)}</strong>" (${escape(params.ticketKey)}) just missed its SLA — here's one concrete idea:`) +
         infoCard([["Suggestion", escape(params.suggestion)]], ACCENT) +
         paragraph(button("Review ticket", appUrl("/app/tickets"), ACCENT)) +
-        paragraph(`<span style="color:${MUTED};">AI-generated from the ticket's own stats (priority, comment count, whether a branch is linked) — turn it off anytime in Workspace Settings → AI.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">AI-generated from the ticket's own stats (priority, comment count, whether a branch is linked) — turn it off anytime in Workspace Settings → AI.</span>`)
     ),
 
   ticketReceivedViaEmail: (params: { senderName: string; ticketKey: string; title: string; priority: string }) =>
@@ -1058,7 +1124,7 @@ export const templates = {
           ["Summary", escape(params.title)],
           ["Priority", escape(params.priority)]
         ]) +
-        paragraph(`<span style="color:${MUTED};">This is an automated confirmation — no need to reply unless you have more details to add.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">This is an automated confirmation — no need to reply unless you have more details to add.</span>`)
     ),
 
   /**
@@ -1082,7 +1148,7 @@ export const templates = {
         params.tablesHtml +
         paragraph(button("Open your dashboard", appUrl("/app"))) +
         paragraph(
-          `<span style="color:${MUTED};">Every figure above is counted from this workspace's own records for the stated period. ${
+          `<span class="ts-muted" style="color:${MUTED};">Every figure above is counted from this workspace's own records for the stated period. ${
             params.summary ? "The opening paragraph is AI-written from those same numbers. " : ""
           }Turn this digest off anytime in your notification preferences.</span>`
         )
@@ -1108,8 +1174,23 @@ export const templates = {
         params.sectionsHtml +
         paragraph(button("Open TimeSphere", appUrl("/app"))) +
         paragraph(
-          `<span style="color:${MUTED};">Every figure above is counted from this workspace's own records for the stated period. Status colours are computed from overdue and SLA counts, not chosen. Narrative sections are drafted from those same numbers and reviewed before sending.</span>`
+          `<span class="ts-muted" style="color:${MUTED};">Every figure above is counted from this workspace's own records for the stated period. Status colours are computed from overdue and SLA counts, not chosen. Narrative sections are drafted from those same numbers and reviewed before sending.</span>`
         )
+    ),
+
+  /** A dashboard as somebody scheduled it (workers/report-subscription.worker.ts). `tablesHtml` is built and escaped there: its tables
+   *  depend on the tiles. The reader may have no account, so the footer says who can stop it. */
+  scheduledReport: (params: { reportName: string; dashboardName: string; tablesHtml: string }) =>
+    shell(
+      {
+        title: `${params.reportName} — ${params.dashboardName}`,
+        preheader: `The figures of ${params.dashboardName}.`,
+        outside: { from: BRAND, why: "Somebody in this workspace has this report sent to you. To stop it, ask the person who set it up." }
+      },
+      heading(params.reportName) +
+        paragraph(`Here are the figures of the dashboard ${escape(params.dashboardName)}.`) +
+        params.tablesHtml +
+        paragraph(button("Open the dashboard", appUrl("/app/dashboards")))
     ),
 
   /** One email per PERSON listing their goals, never one per goal — a send per goal is the send
@@ -1121,7 +1202,7 @@ export const templates = {
         paragraph(escape(params.summary)) +
         infoCard(params.lines.map((line) => [escape(line.split(" — ")[0] ?? line), escape(line.split(" — ")[1] ?? "")])) +
         paragraph(button("Open Goals", appUrl("/app/goals"))) +
-        paragraph(`<span style="color:${MUTED};">Progress is measured from what this workspace already records. Where nothing comparable exists, a goal says so rather than showing a zero.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Progress is measured from what this workspace already records. Where nothing comparable exists, a goal says so rather than showing a zero.</span>`)
     ),
 
   /** The only workflow email. It exists because a gate BLOCKS — everything after it waits until this
@@ -1137,7 +1218,7 @@ export const templates = {
           ["Working on", escape(params.subject)]
         ]) +
         paragraph(button("Review it", appUrl("/app/studio"), ACCENT)) +
-        paragraph(`<span style="color:${MUTED};">Nothing after that step happens until you decide. Declining stops the run; it changes nothing that already happened.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Nothing after that step happens until you decide. Declining stops the run; it changes nothing that already happened.</span>`)
     ),
 
   /** `tablesHtml` is the counted report; `summary` is an optional paragraph on top of it. The
@@ -1151,7 +1232,7 @@ export const templates = {
         (params.summary ? paragraph(escape(params.summary)) : "") +
         (params.tablesHtml ?? "") +
         paragraph(button("Open Security insights", appUrl("/app/security-insights"))) +
-        paragraph(`<span style="color:${MUTED};">Figures are counted from this workspace's ingested findings. The opening paragraph, when present, is AI-generated — turn it off anytime in Workspace Settings → AI.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Figures are counted from this workspace's ingested findings. The opening paragraph, when present, is AI-generated — turn it off anytime in Workspace Settings → AI.</span>`)
     ),
 
   bugPatternDigest: (params: { periodLabel: string; summary: string }) =>
@@ -1160,7 +1241,7 @@ export const templates = {
       heading(`What kept breaking — ${escape(params.periodLabel)}`) +
         paragraph(escape(params.summary)) +
         paragraph(button("Open Tickets", appUrl("/app/tickets"))) +
-        paragraph(`<span style="color:${MUTED};">AI-generated from this period's recurring test-run failures and security findings — turn it off anytime in Workspace Settings → AI.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">AI-generated from this period's recurring test-run failures and security findings — turn it off anytime in Workspace Settings → AI.</span>`)
     ),
 
   ticketNeedsReview: (params: {
@@ -1231,7 +1312,7 @@ export const templates = {
               : "Your workspace now requires a quick face identity check for some of your actions (like submitting a timesheet). Enrolling takes under a minute — you'll review and agree to a consent notice first."
         ) +
         paragraph(button(params.thin ? "Retrain in your profile" : "Enroll in your profile", appUrl("/app/profile"))) +
-        paragraph(`<span style="color:${MUTED};">Why this exists: it confirms the person submitting is the account owner. Your face data is encrypted, never shared, and you can delete it from your profile at any time.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Why this exists: it confirms the person submitting is the account owner. Your face data is encrypted, never shared, and you can delete it from your profile at any time.</span>`)
     ),
 
   faceVerificationFlagged: (params: { targetName: string; employeeName: string; failureCount: number | string; context: string }) =>
@@ -1259,7 +1340,7 @@ export const templates = {
           `${escape(params.name.split(" ")[0])}, ${params.byAdmin ? "an administrator has deleted" : "you deleted"} your face verification enrollment. The stored face template and any retained captures have been permanently removed.`
         ) +
         paragraph("If face verification is still required for your actions, you'll be asked to enroll again (with fresh consent) before your next covered submission.") +
-        paragraph(`<span style="color:${MUTED};">This confirmation is part of your workspace's biometric-data record keeping. No action is needed.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">This confirmation is part of your workspace's biometric-data record keeping. No action is needed.</span>`)
     ),
 
   faceEntitlementLost: (params: { targetName: string; graceDays: number | string }) =>
@@ -1286,7 +1367,7 @@ export const templates = {
         ) +
         (params.notes ? paragraph(escape(params.notes)) : "") +
         paragraph(button("Open the review log", appUrl("/app/settings?tab=face-verification"))) +
-        paragraph(`<span style="color:${MUTED};">Computed directly from this week's verification attempts — no AI involved. Turn it off in Workspace Settings → Email channels.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Computed directly from this week's verification attempts — no AI involved. Turn it off in Workspace Settings → Email channels.</span>`)
     ),
 
   /** The "wrap up, maintenance is coming" warning a SUPER_ADMIN sends from the Maintenance tab
@@ -1307,7 +1388,7 @@ export const templates = {
         ) +
         (params.message ? paragraph(escape(params.message)) : "") +
         paragraph(button("Open your workspace", appUrl("/app"), ACCENT)) +
-        paragraph(`<span style="color:${MUTED};">Super admins stay signed in to run the maintenance. You'll be able to sign back in the moment the window ends.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Super admins stay signed in to run the maintenance. You'll be able to sign back in the moment the window ends.</span>`)
     ),
 
   /** To a workspace's super admins: somebody from the company's email domain asked to join instead of
@@ -1325,7 +1406,7 @@ export const templates = {
         (params.message ? infoCard([["Their message", escape(params.message)]], ACCENT) : "") +
         paragraph(button("Review the request", params.reviewUrl, ACCENT)) +
         paragraph(
-          `<span style="color:${MUTED};">Nothing happens until someone approves. Approving adds them as an Employee unless you choose a different role, and uses one seat on your plan. Unanswered requests expire on their own.</span>`
+          `<span class="ts-muted" style="color:${MUTED};">Nothing happens until someone approves. Approving adds them as an Employee unless you choose a different role, and uses one seat on your plan. Unanswered requests expire on their own.</span>`
         )
     ),
 
@@ -1337,7 +1418,7 @@ export const templates = {
       heading(`Welcome to ${params.workspaceName}`) +
         paragraph(`Hi ${escape(params.name.split(" ")[0])}, your request to join <strong>${escape(params.workspaceName)}</strong> was approved.`) +
         paragraph(button(params.actionLabel, params.actionUrl)) +
-        paragraph(`<span style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
     ),
 
   /** To a person whose account somebody else made for them (an HR conversion, HRMS plan 4b D7). `actionUrl` is
@@ -1349,7 +1430,7 @@ export const templates = {
       heading(`Your ${params.workspaceName} account is ready`) +
         paragraph(`Hi ${escape(params.name.split(" ")[0])}, your account is ready. ${escape(params.actionLabel)} to get started.`) +
         paragraph(button(params.actionLabel, params.actionUrl)) +
-        paragraph(`<span style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">If you are choosing a password, the link works once and expires in 72 hours. If it has expired, use "Forgot password" on the sign-in page.</span>`)
     ),
 
   /** To the requester, when a workspace declined. `note` is the decider's own words, if they left any. */
@@ -1359,7 +1440,7 @@ export const templates = {
       heading(`Your request to join ${params.workspaceName}`) +
         paragraph(`Hi ${escape(params.name.split(" ")[0])}, an administrator of <strong>${escape(params.workspaceName)}</strong> reviewed your request and did not add you.`) +
         (params.note ? infoCard([["Their note", escape(params.note)]], MUTED) : "") +
-        paragraph(`<span style="color:${MUTED};">If you think this is a mistake, ask your manager or the workspace's administrator directly.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">If you think this is a mistake, ask your manager or the workspace's administrator directly.</span>`)
     ),
 
   /** To the account holder, after their password changed — from Profile, or through a reset or
@@ -1372,7 +1453,19 @@ export const templates = {
         paragraph(`Hi ${escape(params.name.split(" ")[0])}, the password for your account was changed ${escape(params.how)} on ${escape(params.changedAt)}. Your other devices were signed out.`) +
         paragraph("If this was you, there is nothing to do.") +
         paragraph(button("It wasn't me — reset my password", params.forgotUrl, ACCENT)) +
-        paragraph(`<span style="color:${MUTED};">Then tell your workspace administrator, so they can check the account's recent sign-ins.</span>`)
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Then tell your workspace administrator, so they can check the account's recent sign-ins.</span>`)
+    ),
+
+  /** To the other super admins after a save in "Roles & access" (role-access.service.ts). `summaryHtml` is pre-rendered and
+   *  escaped by the caller (summaryListHtml): role and module names only. */
+  roleAccessChanged: (params: { name: string; actorName: string; summaryHtml: string }) =>
+    shell(
+      { title: "Role access was changed", preheader: "What some roles can use has changed.", accentColor: ACCENT },
+      heading("Role access was changed") +
+        paragraph(`Hi ${escape(params.name.split(" ")[0])}, ${escape(params.actorName)} changed what some roles can use in your workspace.`) +
+        params.summaryHtml +
+        paragraph("It applies at once. Nothing was deleted, and it can be switched back at any time.") +
+        paragraph(button("Open Roles & access", appUrl("/app/settings?tab=access"), ACCENT))
     )
 };
 
@@ -1392,7 +1485,7 @@ export function unexplainedDigestRows(people: ReadonlyArray<{ name: string; days
   const rest = people.length - shown.length;
   return (
     dataTable({ head: ["Person", "Unexplained days"], rows: shown.map((p) => [escape(p.name), escape(p.days)]) }) +
-    (rest > 0 ? paragraph(`<span style="color:${MUTED};">And ${rest} more in Team insights.</span>`) : "")
+    (rest > 0 ? paragraph(`<span class="ts-muted" style="color:${MUTED};">And ${rest} more in Team insights.</span>`) : "")
   );
 }
 
@@ -1405,7 +1498,7 @@ export function leaveLapseDigestRows(people: ReadonlyArray<{ name: string; detai
   const rest = people.length - shown.length;
   return (
     dataTable({ head: ["Person", "Will lapse", "Days"], rows: shown.map((p) => [escape(p.name), escape(p.detail), escape(p.days)]) }) +
-    (rest > 0 ? paragraph(`<span style="color:${MUTED};">And ${rest} more in Team insights.</span>`) : "")
+    (rest > 0 ? paragraph(`<span class="ts-muted" style="color:${MUTED};">And ${rest} more in Team insights.</span>`) : "")
   );
 }
 
@@ -1416,7 +1509,7 @@ export function leaveLapseDigestRows(people: ReadonlyArray<{ name: string; detai
  */
 export function summaryListHtml(lines: readonly string[]): string {
   const items = lines.map((l) => `<li style="margin:0 0 6px;">${escape(l)}</li>`).join("");
-  return `<ul style="margin:0 0 12px;padding-left:20px;color:${FG};font-size:14px;line-height:22px;">${items}</ul>`;
+  return `<ul class="ts-text" style="margin:0 0 12px;padding-left:20px;color:${FG};font-size:14px;line-height:22px;">${items}</ul>`;
 }
 
 /** Shared with `weekly-digest-data.service.ts`, which assembles the digest's tables: the layout
@@ -1430,3 +1523,102 @@ export const emailBlocks = { dataTable, periodStrip, share, escape };
  * came from the same product — they did.
  */
 export const emailShell = { shell, heading, paragraph, button, escape, ACCENT, PRIMARY, MUTED };
+
+export type HrCandidateEmailKey =
+  | "hr.candidate_received"
+  | "hr.candidate_referred"
+  | "hr.candidate_board"
+  | "hr.candidate_rejected"
+  | "hr.candidate_message"
+  | "hr.candidate_interview"
+  | "hr.candidate_interview_changed"
+  | "hr.candidate_interview_cancelled"
+  | "hr.candidate_offer"
+  | "hr.candidate_offer_withdrawn"
+  | "hr.candidate_offer_accepted";
+
+/** The emails to candidates (programme phase 3 D12). None says why somebody was not selected, or promises a result. */
+export function hrCandidateEmail(key: HrCandidateEmailKey, v: Record<string, string>): { subject: string; html: string } {
+  // `hiringContact`: the address from Hiring settings, or "the hiring team at Acme".
+  const texts: Record<HrCandidateEmailKey, { subject: string; message: string }> = {
+    "hr.candidate_received": {
+      subject: `We received your application for ${v.jobTitle}`,
+      message: `Thank you for applying for ${v.jobTitle} at ${v.companyName}. We have your application, and a person will read it. We will write to this address.`
+    },
+    "hr.candidate_referred": {
+      subject: `You were referred for ${v.jobTitle} at ${v.companyName}`,
+      message: `Someone who works at ${v.companyName} referred you for ${v.jobTitle}, and sent us your contact details and résumé. If you did not agree to this, tell the person who referred you, or contact ${v.hiringContact}, and we will delete your details.`
+    },
+    "hr.candidate_board": {
+      subject: `Your application for ${v.jobTitle} at ${v.companyName}`,
+      message: `We received your application for ${v.jobTitle} at ${v.companyName} from a job board, with your contact details and your résumé if you added one. Below you can read how we use them. If you did not apply, or want us to delete your details, contact ${v.hiringContact}.`
+    },
+    "hr.candidate_rejected": {
+      subject: `Your application for ${v.jobTitle}`,
+      message: `Thank you for your interest in ${v.jobTitle} at ${v.companyName}, and for the time you gave it. We will not be taking your application further this time. We wish you well in your search.`
+    },
+    "hr.candidate_message": { subject: v.subject, message: v.message },
+    "hr.candidate_interview": {
+      subject: `Your interview for ${v.jobTitle} at ${v.companyName}`,
+      message: `We would like to meet you about ${v.jobTitle}. The invitation is attached, so that you can add it to your calendar.\n\n${v.details}`
+    },
+    "hr.candidate_interview_changed": {
+      subject: `Changed: your interview for ${v.jobTitle} at ${v.companyName}`,
+      message: `Your interview for ${v.jobTitle} has changed. The new invitation is attached. It replaces the earlier one.\n\n${v.details}`
+    },
+    "hr.candidate_interview_cancelled": {
+      subject: `Cancelled: your interview for ${v.jobTitle} at ${v.companyName}`,
+      message: `Your interview for ${v.jobTitle} on ${v.when} will not take place. We are sorry for the change.`
+    },
+    "hr.candidate_offer": {
+      subject: `Your offer from ${v.companyName}`,
+      message: `We are pleased to offer you a job at ${v.companyName}. Open the letter to read it and to answer. Please answer by ${v.lastDay}.\n\nThis link is private: whoever has it can read your letter and answer it. Do not forward this email.`
+    },
+    "hr.candidate_offer_withdrawn": {
+      subject: `About your offer from ${v.companyName}`,
+      message: `The offer we sent you is no longer open, and its link has stopped working. Please contact ${v.hiringContact} if you have a question.`
+    },
+    "hr.candidate_offer_accepted": {
+      subject: `Thank you for accepting, from ${v.companyName}`,
+      message: `We have your answer: you accepted our offer. Your joining date is ${v.joiningDate}. We will write to you about the next steps. Your letter stays available for 30 days at the link we sent you.`
+    }
+  };
+  const { subject, message } = texts[key];
+  return { subject, html: templates.hrCandidate({ name: v.name, subject, message, companyName: v.companyName, notice: v.privacyNotice, link: v.offerLink ? { label: "Read your offer", href: v.offerLink } : undefined }) };
+}
+
+export type HrJoinerEmailKey = "hr.joiner_link" | "hr.joiner_reminder" | "hr.joiner_again" | "hr.joiner_answer" | "hr.joiner_bank_changed" | "hr.asset_return";
+
+/** The emails to a personal address (programme phase 5 D5, D28): a joiner, or somebody who has left with equipment. None names a
+ *  document, a reason or a detail: an address may be read by somebody else. */
+export function hrJoinerEmail(key: HrJoinerEmailKey, v: Record<string, string>): { subject: string; html: string } {
+  const isPrivate = "This link is private: whoever has it can fill in your details. Do not forward this email.";
+  const texts: Record<HrJoinerEmailKey, { subject: string; message: string }> = {
+    "hr.joiner_link": {
+      subject: `Before you join ${v.companyName}`,
+      message: `We are glad that you are joining us. Please open your joining page to give us your details and documents before your first day. The link works until ${v.lastDay}.\n\n${isPrivate}`
+    },
+    "hr.joiner_reminder": {
+      subject: `A few things are still open before you join ${v.companyName}`,
+      message: `You join us on ${v.joiningDate}, and your joining page still has open steps. Please open it to finish them. The link works until ${v.lastDay}.\n\n${isPrivate}`
+    },
+    "hr.joiner_again": {
+      subject: `Please check your joining page at ${v.companyName}`,
+      message: `We need something from you again. Open your joining page to see what, and why. The link works until ${v.lastDay}.\n\n${isPrivate}`
+    },
+    "hr.joiner_answer": {
+      subject: `Your question to ${v.companyName} has an answer`,
+      message: `Open your joining page to read it. The link works until ${v.lastDay}.\n\n${isPrivate}`
+    },
+    "hr.joiner_bank_changed": {
+      subject: `Your bank details at ${v.companyName} were changed`,
+      message: `The bank account on your joining page was changed. If you did this, you have nothing to do. If you did not, tell the person at ${v.companyName} who wrote to you about your joining, at once. Do not use a link from an email that you did not expect.`
+    },
+    "hr.asset_return": {
+      subject: `Equipment to return to ${v.companyName}`,
+      message: `Our records show that you still have equipment that belongs to ${v.companyName}: ${v.asset}. Please return it, or tell us if you have already done so.`
+    }
+  };
+  const { subject, message } = texts[key];
+  return { subject, html: templates.hrCandidate({ name: v.name, subject, message, companyName: v.companyName, link: v.joiningLink ? { label: "Open your joining page", href: v.joiningLink } : undefined }) };
+}

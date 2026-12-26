@@ -26,6 +26,7 @@ import { HrChecklistDueDialog } from "./HrChecklistDueDialog";
 import { HrChecklistNoteDialog } from "./HrChecklistNoteDialog";
 import { HrChecklistSubject } from "./HrChecklistSubject";
 import { HrChecklistTaskRow } from "./HrChecklistTaskRow";
+import { ChecklistActionLink } from "../joining/ChecklistActionLink";
 import { HrProgressBar } from "./HrProgressRing";
 
 const NOTE_ACTION = { done: "complete", block: "block", skip: "skip" } as const;
@@ -89,7 +90,7 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
       </section>
       <ul className="grid min-w-0 gap-2" aria-label="Tasks">
         {run.tasks.map((t) => (
-          <HrChecklistTaskRow key={t.id} task={t} mode="hr" busy={busyTaskId !== null} readOnly={!writable} onAction={onAction} documentLink={t.documentRequirement ? docsLink : undefined} />
+          <HrChecklistTaskRow key={t.id} task={t} mode="hr" busy={busyTaskId !== null} readOnly={!writable} onAction={onAction} documentLink={t.documentRequirement ? docsLink : undefined} actionLink={t.action ? <ChecklistActionLink action={t.action} subject={run.subject} mode="hr" /> : undefined} />
         ))}
       </ul>
       <HrChecklistNoteDialog mode={note?.mode ?? null} taskTitle={note?.task.title ?? ""} onClose={() => setNote(null)} onSubmit={submitNote} />

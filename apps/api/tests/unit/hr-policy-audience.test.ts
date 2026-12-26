@@ -53,7 +53,7 @@ describe("ackStatusFor", () => {
 });
 
 describe("loadAudience", () => {
-  it("returns active humans only: never a deactivated, deleted, AI agent or system account", async () => {
+  it("returns active employees only: never a deactivated, deleted, AI agent, external or system account", async () => {
     const world = emptyHrWorld();
     seedHrRoles(world);
     addHrUser(world, { id: "asha", role: "EMPLOYEE", employmentType: "FULL_TIME", siteId: SITE_A });
@@ -61,9 +61,10 @@ describe("loadAudience", () => {
     addHrUser(world, { id: "deleted", role: "EMPLOYEE", deletedAt: new Date() });
     addHrUser(world, { id: "agent", role: "EMPLOYEE", isAgent: true });
     addHrUser(world, { id: "hal", role: "HR" });
-    // Intake and integration identities: ACTIVE and not flagged isAgent, but not people (the "0 of 7" bug).
-    addHrUser(world, { id: "chat", role: "EMPLOYEE", email: "chat-intake@system.local" });
-    addHrUser(world, { id: "git", role: "EMPLOYEE", email: "git-integration@system.local" });
+    // Intake and integration identities: ACTIVE and not flagged isAgent, but tagged SYSTEM (the "0 of 7" bug).
+    addHrUser(world, { id: "chat", role: "EMPLOYEE", accountType: "SYSTEM", email: "chat-intake@system.local" });
+    addHrUser(world, { id: "git", role: "EMPLOYEE", accountType: "SYSTEM", email: "git-integration@system.local" });
+    addHrUser(world, { id: "auditor", role: "EMPLOYEE", accountType: "EXTERNAL" });
     const { client } = hrWorldClient(world);
     const audience = await loadAudience(client as never);
     expect(audience).toEqual([

@@ -43,6 +43,7 @@ import { chatWebhookRouter } from "./controllers/chat-webhook.controller.js";
 import { devopsWebhookRouter } from "./controllers/devops-webhook.controller.js";
 import { gitConnectionRouter } from "./controllers/git-connection.controller.js";
 import { gitWebhookRouter } from "./controllers/git-webhook.controller.js";
+import { hrServicesPublicRouter } from "./controllers/hr-services-public.controller.js";
 import { mcpRouter } from "./controllers/mcp.controller.js";
 import { publicApiRouter } from "./controllers/public-api.controller.js";
 import { scimRouter } from "./controllers/scim.controller.js";
@@ -68,12 +69,13 @@ import { agentRouter } from "./controllers/agent.controller.js";
 import { automationFlowRouter } from "./controllers/automation-flow.controller.js";
 import { changeRouter } from "./controllers/change.controller.js";
 import { attendanceSettingsRouter } from "./controllers/attendance-settings.controller.js";
+import { attendanceRosterRouter } from "./controllers/attendance-roster.controller.js";
 import { attendanceRouter } from "./controllers/attendance.controller.js";
 import { lateMarkRouter } from "./controllers/attendance-late-mark.controller.js";
 import { kioskAdminRouter, kioskRouter } from "./controllers/attendance-kiosk.controller.js";
 import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
-import { redactUrlForLog } from "./utils/log-redact.js";
+import { leftOutOfAccessLog, redactUrlForLog } from "./utils/log-redact.js";
 import { attendanceSourcesRouter } from "./controllers/attendance-sources.controller.js";
 import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-policies.controller.js";
 import { hrmsRouter } from "./controllers/hrms.controller.js";
@@ -88,6 +90,9 @@ import { goalRouter } from "./controllers/goal.controller.js";
 import { inboxRouter } from "./controllers/inbox.controller.js";
 import { portfolioRouter } from "./controllers/portfolio.controller.js";
 import { proofRouter } from "./controllers/proof.controller.js";
+import { hrCareersPublicRouter } from "./controllers/hr-careers-public.controller.js";
+import { hrJoiningPublicRouter } from "./controllers/hr-joining-public.controller.js";
+import { hrOffersPublicRouter } from "./controllers/hr-offers-public.controller.js";
 import { requestFormPublicRouter } from "./controllers/request-form-public.controller.js";
 import { requestFormRouter } from "./controllers/request-form.controller.js";
 import { resourceRouter } from "./controllers/resource.controller.js";
@@ -97,6 +102,7 @@ import { attestationRouter } from "./controllers/attestation.controller.js";
 import { attestationPublicRouter } from "./controllers/attestation-public.controller.js";
 import { settingsRouter } from "./controllers/settings.controller.js";
 import { companyDomainsRouter } from "./controllers/company-domains.controller.js";
+import { roleAccessRouter } from "./controllers/role-access.controller.js";
 import { maintenanceRouter } from "./controllers/maintenance.controller.js";
 import { ssoRouter } from "./controllers/sso.controller.js";
 import { teamRouter } from "./controllers/team.controller.js";
@@ -112,6 +118,7 @@ import { recordApiRequest } from "./middleware/request-telemetry.js";
 import { resolveTenant } from "./middleware/tenant.js";
 import { signupRouter, signupStatusHandler } from "./controllers/signup.controller.js";
 import { mountSignupRoutes } from "./middleware/signup-limits.js";
+import { HR_CAREERS_REQUESTS_PER_MINUTE } from "./middleware/hr-careers-rate-limit.js";
 import { mountMailRouteLimiters } from "./middleware/auth-limits.js";
 import { clearRefreshCookieUpFront } from "./utils/refresh-cookie.js";
 import { salesLeadRouter } from "./controllers/sales-lead.controller.js";
@@ -227,6 +234,10 @@ app.use("/api/chat", chatWebhookLimiter, chatWebhookRouter);
 // reasoning as chatWebhookRouter immediately above.
 const gitWebhookLimiter = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true });
 app.use("/api/git", gitWebhookLimiter, gitWebhookRouter);
+
+// Messages of connected HR services: signed over the raw bytes and naming the workspace in the path, as above.
+const hrServiceMessageLimiter = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true });
+app.use("/api/hr-services", hrServiceMessageLimiter, hrServicesPublicRouter);
 
 // Stripe webhook — same "signature computed over raw bytes, must precede express.json()"
 // reasoning as gitWebhookRouter above. Control-plane only (Organization.planTier), never
@@ -440,7 +451,7 @@ for (const dir of documentReadDirs()) {
 // patched console still calls the original first.
 // 7.0.0: a calendar feed URL carries its only credential in the path; the access log never sees it.
 morgan.token("url", (req) => redactUrlForLog((req as { originalUrl?: string; url?: string }).originalUrl ?? (req as { url?: string }).url ?? ""));
-app.use(morgan("tiny", { stream: { write: (message) => console.info(message.trimEnd()) } }));
+app.use(morgan("tiny", { skip: (req) => leftOutOfAccessLog((req as { originalUrl?: string }).originalUrl ?? ""), stream: { write: (message) => console.info(message.trimEnd()) } }));
 
 /**
  * Liveness probes. Both mounted here, BEFORE `app.use("/api", resolveTenant)` and before every
@@ -642,6 +653,8 @@ app.use("/api/attendance/hr", hrStatusRouter);
 app.use("/api/attendance/wfh", wfhRouter);
 app.use("/api/attendance/probation", probationRouter);
 app.use("/api/attendance/transfer", dataTransferRouter);
+// HRMS programme phase 9: the weekly roster, before the attendance router, whose prefix is shorter.
+app.use("/api/attendance/roster", attendanceRosterRouter);
 app.use("/api/attendance", attendanceRouter);
 // V17 Phase B leave: employee, approver and super-admin routes, all behind the leave gate.
 app.use("/api/leave", leaveRouter);
@@ -677,6 +690,15 @@ app.use("/api/shared/attestations", rateLimit({ windowMs: 60_000, limit: 30, sta
 // own author sets (see request-form-public.controller.ts), because per-IP alone is useless
 // against a distributed flood and punishes a genuine office behind one NAT.
 app.use("/api/shared/request-forms", rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true }), requestFormPublicRouter);
+// The careers page: a stranger reads, and sends a file (hr-careers-public.controller.ts; its own, tighter limits are in
+// middleware/hr-careers-rate-limit.ts).
+app.use("/api/shared/careers", rateLimit({ windowMs: 60_000, limit: HR_CAREERS_REQUESTS_PER_MINUTE, standardHeaders: true }), hrCareersPublicRouter);
+// The candidate's offer page: the holder of a link reads and answers an offer (hr-offers-public.controller.ts). Its limits are its own
+// (middleware/hr-offer-rate-limit.ts): shared between replicas, and they refuse when they cannot be read.
+app.use("/api/shared/offers", hrOffersPublicRouter);
+// The joiner's page: the holder of a link gives details and documents before the first day (hr-joining-public.controller.ts; its limits
+// are in middleware/hr-joining-rate-limit.ts).
+app.use("/api/shared/joining", hrJoiningPublicRouter);
 // Unauthenticated guest approvals. Tighter still: a reviewer loads one page and clicks once, so
 // anything beyond a handful a minute from one address is not a person reviewing a deliverable.
 app.use("/api/shared/approvals", rateLimit({ windowMs: 60_000, limit: 15, standardHeaders: true }), approvalPublicRouter);
@@ -685,6 +707,8 @@ app.use("/api/audit", auditRouter);
 app.use("/api/team", teamRouter);
 // Ahead of settingsRouter, which would otherwise answer the path first (company-domains.controller.ts).
 app.use("/api/settings/company-domains", companyDomainsRouter);
+// Roles & access (role-access.controller.ts), ahead of settingsRouter for the same reason.
+app.use("/api/settings/role-access", roleAccessRouter);
 app.use("/api/settings", settingsRouter);
 // Carries an unauthenticated read surface (GET /status — the lockout page's poll), but unlike
 // the attestation links its availability IS the feature: during a real window, every locked-out

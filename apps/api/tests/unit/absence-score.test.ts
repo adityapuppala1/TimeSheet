@@ -322,6 +322,23 @@ describe("computing a person's score from the tenant", () => {
     expect(without.person.bradford).toMatchObject({ spells: 1, days: 1 });
   });
 
+  it("a roster published over booked leave neither adds a day to the spell nor takes one away", async () => {
+    const bradford = async () => ((await svc.getPersonAbsence(ADMIN, "emp", NOW)) as any).person.bradford;
+    const rostered = (date: string, kind: "SHIFT" | "OFF") => {
+      const at = kind === "SHIFT" ? { startMinute: 540, endMinute: 1080 } : { startMinute: null, endMinute: null };
+      return { userId: "emp", date: day(date), kind, shiftId: null, shiftName: null, ...at, breakMinutes: 0, graceMinutes: 0, shiftWeekdays: [1, 2, 3, 4, 5] };
+    };
+    world.settings.rosterEnabled = true;
+    // Friday to Monday, counted as two days when it was asked for.
+    leave("emp", "SICK", "2026-11-27", "2026-11-30", { countedDays: { days: ["2026-11-27", "2026-11-30"], extra: [], roster: [] } });
+    const before = await bradford();
+    expect(before).toMatchObject({ spells: 1, days: 2, score: 2 });
+    for (const row of [rostered("2026-11-28", "SHIFT"), rostered("2026-11-30", "OFF")]) {
+      client.attendanceRosterDay = { findMany: async () => [row] };
+      expect(await bradford()).toMatchObject({ spells: 1, days: 2, score: 2 });
+    }
+  });
+
   it("unapproved absence counts from the first punch, and never a day that is explained", async () => {
     reset({ bradfordCountUnapproved: true });
     const absent = new Set(["2026-12-07", "2026-12-08", "2026-12-02", "2026-11-25"]);

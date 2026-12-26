@@ -35,6 +35,8 @@ vi.mock("../../src/utils/hr-crypto.js", async (importOriginal) => {
   return { ...real, getHrKeyRing: () => (gate.ring as ReturnType<typeof real.getHrKeyRing> | null) ?? real.getHrKeyRing() };
 });
 
+// Programme phase 7: its own sweeps, and the modules they load, are tested with it.
+vi.mock("../../src/services/hr-support/ticks.js", () => ({ runHrSupportDaily: async () => undefined }));
 vi.mock("../../src/services/hr-change/notices.js", () => ({
   noticeChangeRequested: vi.fn(async () => undefined),
   noticeChangeDecided: vi.fn(async () => undefined),
@@ -228,8 +230,9 @@ describe("flag (D10)", () => {
     expect((await run(() => svc.getHrChangeRequestView(HANA(), shared.id))).flag).toBe("SHARED_BANK_ACCOUNT");
     // Nor does the subject's own list carry it.
     expect(JSON.stringify(await run(() => svc.listSubjectHrChanges(ASHA(), "asha", ["PROFILE_SENSITIVE"])))).not.toMatch(/SHARED|flag/i);
+    // (The sealed payload is random text, which may spell any three letters.)
     // Never who: the flag is a code, and nothing about Eve is on the row or in the audit.
-    expect(JSON.stringify({ row: rowOf(shared.id), audit: world.auditLog })).not.toMatch(/eve/i);
+    expect(JSON.stringify({ row: { ...rowOf(shared.id), payloadEnc: "sealed" }, audit: world.auditLog })).not.toMatch(/eve/i);
 
     // Eve's own record holding the same account: no flag on her own (new IFSC) request (once Asha's
     // pending request for that account is out of the way: a pending one would flag it, below).
@@ -497,7 +500,8 @@ describe("the work-email swap (D8, S1)", () => {
     expect(await run(() => swap.forgetExpiredWorkEmailSwaps(now))).toBe(0);
   });
 
-  it("the daily worker runs the swap tidy, logs a count and never an address, and a failure never throws", async () => {
+  // The first import loads most of the server, which alone can take 10 seconds on a busy machine.
+  it("the daily worker runs the swap tidy, logs a count and never an address, and a failure never throws", { timeout: 60_000 }, async () => {
     const { forgetWorkEmailSwaps } = await import("../../src/workers/hr-change-expiry.worker.js");
     const now = new Date();
     seedProfile("asha", { previousWorkEmail: "asha.old@example.test", workEmailChangedAt: new Date(now.getTime() - 40 * DAY_MS) });
@@ -594,7 +598,8 @@ describe("guards and registration", () => {
     expect(calls).toContain("hrChangeRequest.findMany");
   });
 
-  it("handlers/index.ts registers PROFILE_SENSITIVE exactly once", async () => {
+  // The first import loads most of the server, which alone can take 10 seconds on a busy machine.
+  it("handlers/index.ts registers PROFILE_SENSITIVE exactly once", { timeout: 60_000 }, async () => {
     const index = readFileSync(join(__dirname, "../../src/services/hr-change/handlers/index.ts"), "utf8");
     expect(index.match(/import "\.\.\/\.\.\/hr-profile\/profile-change\.handler\.js";/g)).toHaveLength(1);
     // A fresh module graph: importing the index twice registers one handler and never throws.

@@ -30,7 +30,10 @@ const h = vi.hoisted(() => ({
   userWheres: [] as any[],
   extraPeople: [] as Person[],
   // V17 Phase B: approved leave rows, read only when leaveEnabled is on.
-  leave: [] as Array<{ userId: string; date: string; half: string }>
+  leave: [] as Array<{ userId: string; date: string; half: string }>,
+  assignments: [] as unknown[],
+  // Published roster days (programme phase 9).
+  roster: [] as Array<{ userId: string; date: string; kind: string; startMinute: number | null; endMinute: number | null }>
 }));
 
 vi.mock("../../src/config/prisma.js", () => {
@@ -79,6 +82,15 @@ vi.mock("../../src/config/prisma.js", () => {
             }))
         )
       },
+      attendanceRosterDay: {
+        findMany: counted(({ where }: any) => {
+          const from = where.date.gte ?? where.date;
+          const to = where.date.lte ?? where.date;
+          return h.roster.map((r) => ({ ...r, date: new Date(`${r.date}T00:00:00Z`) })).filter((r) => where.userId.in.includes(r.userId) && r.date >= from && r.date <= to);
+        })
+      },
+      attendanceShiftAssignment: { findMany: counted(() => h.assignments) },
+      globalAttendanceSettings: { findUnique: counted(() => ({ expectedStartMinute: 600 })) },
       holidayCalendar: { findMany: async () => [], findFirst: counted(() => ({ id: "cal" })) },
       holiday: {
         findMany: counted(({ where }: any) =>
@@ -120,6 +132,8 @@ beforeEach(() => {
   h.userWheres = [];
   h.extraPeople = [];
   h.leave = [];
+  h.roster = [];
+  h.assignments = [];
   h.attendance = { attendanceEnabled: true, punchInReminderEnabled: true, punchInMode: "OPTIONAL", punchInReminderHour: 11 };
 });
 
@@ -285,10 +299,10 @@ describe("the punch-in reminder reaches every role", () => {
     expect(h.userWheres[0].role).toBeUndefined();
   });
 
-  it("the 17:00 timesheet population is EMPLOYEE, TEAM_LEAD and the HR roles (never MANAGER, ADMIN or SUPER_ADMIN)", async () => {
+  it("the 17:00 timesheet population is EMPLOYEE, TEAM_LEAD, the HR roles and RECRUITER (never MANAGER, ADMIN or SUPER_ADMIN)", async () => {
     h.extraPeople = ROLES.map((r) => personIn(`p-${r}`, r));
     await inTenant(() => runDailyReminders(new Date("2026-11-18T11:30:00.000Z")));
-    expect(h.userWheres[0].role).toEqual({ name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] } });
+    expect(h.userWheres[0].role).toEqual({ name: { in: ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN", "RECRUITER"] } });
     expect(h.sent.map((n) => n.userId)).toEqual(["asha", "p-EMPLOYEE", "p-TEAM_LEAD"]);
   });
 });
@@ -329,3 +343,42 @@ describe("V17 Phase B: approved leave", () => {
   });
 });
 
+describe("a published roster day decides for itself", () => {
+  const rostered = (date: string, kind: "SHIFT" | "OFF", startMinute = 540, endMinute = 1020) => {
+    h.roster.push({ userId: "asha", date, kind, startMinute: kind === "OFF" ? null : startMinute, endMinute: kind === "OFF" ? null : endMinute });
+  };
+  const IST_17 = new Date("2026-11-18T11:30:00.000Z");
+  const IST_THU_9 = new Date("2026-11-19T03:30:00.000Z");
+  const IST_SAT_17 = new Date("2026-11-21T11:30:00.000Z");
+
+  it("the punch-in reminder is silent on a day off and before the shift, and goes out on a rostered Saturday", async () => {
+    rostered("2026-11-18", "OFF");
+    await inTenant(() => runPunchInReminders(IST_11));
+    expect(punchRecipients()).toEqual([]);
+
+    h.roster = [];
+    rostered("2026-11-18", "SHIFT", 840, 1320);
+    await inTenant(() => runPunchInReminders(IST_11));
+    expect(punchRecipients()).toEqual([]);
+
+    rostered("2026-11-21", "SHIFT");
+    await inTenant(() => runPunchInReminders(IST_SAT_11));
+    expect(punchRecipients()).toEqual(["asha"]);
+  });
+
+  it("an assigned Tuesday-to-Saturday shift changes nothing here, as before", async () => {
+    h.assignments = [{ userId: "asha", managerId: null, effectiveFrom: new Date("2026-01-01T00:00:00Z"), effectiveTo: null, shift: { id: "s", name: "S", startMinute: 540, endMinute: 1020, breakMinutes: 0, graceMinutes: 0, workingDays: [2, 3, 4, 5, 6] } }];
+    await inTenant(() => runPunchInReminders(IST_SAT_11));
+    expect(punchRecipients()).toEqual([]);
+  });
+
+  it("the timesheet reminder and its escalation follow it too", async () => {
+    rostered("2026-11-18", "OFF");
+    await inTenant(() => runDailyReminders(IST_17));
+    await inTenant(() => runEscalationReminders(IST_THU_9));
+    expect(h.sent).toEqual([]);
+    rostered("2026-11-21", "SHIFT");
+    await inTenant(() => runDailyReminders(IST_SAT_17));
+    expect(h.sent.map((n) => n.userId)).toEqual(["asha"]);
+  });
+});

@@ -67,6 +67,7 @@ function addType(id: string, over: Record<string, unknown> = {}) {
     requiresVerification: true,
     hasExpiry: false,
     maskedCopyOnly: false,
+    allowSeveral: false,
     sensitive: false,
     retentionYearsAfterExit: 8,
     sortOrder: 0,
@@ -117,6 +118,7 @@ const INPUT = {
   requiresVerification: true,
   hasExpiry: false,
   maskedCopyOnly: false,
+  allowSeveral: false,
   sensitive: false,
   retentionYearsAfterExit: 8
 };
@@ -133,6 +135,7 @@ function inputOf(id: string, over: Record<string, unknown> = {}) {
     requiresVerification: t.requiresVerification,
     hasExpiry: t.hasExpiry,
     maskedCopyOnly: t.maskedCopyOnly,
+    allowSeveral: t.allowSeveral,
     sensitive: t.sensitive,
     retentionYearsAfterExit: t.retentionYearsAfterExit,
     ...over
@@ -188,6 +191,7 @@ describe("listHrDocumentTypes", () => {
       requiresVerification: true,
       hasExpiry: false,
       maskedCopyOnly: false,
+      allowSeveral: false,
       sensitive: true,
       restricted: true,
       retentionYearsAfterExit: 8,

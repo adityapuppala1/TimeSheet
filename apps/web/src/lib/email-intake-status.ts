@@ -11,6 +11,10 @@ export interface EmailIntakeAutomatedDrops {
   lastAt: string | null;
 }
 
+/** Shown while the plan leaves tickets out: nothing on the page can switch intake on then. */
+export const INTAKE_NOT_IN_PLAN =
+  "Tickets are not in your plan, so no mail is read from this mailbox. It stays there unread. If tickets are added to your plan, only mail that arrives from then on becomes a ticket.";
+
 /**
  * The one line the Mailbox connection card prints, or null when there is nothing to say.
  *

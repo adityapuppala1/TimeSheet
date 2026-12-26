@@ -36,6 +36,8 @@ import { audit } from "./audit.service.js";
 import { getFlow, type DecoratedFlow } from "./automation-flow.service.js";
 import { createProposal } from "./ai-proposal.service.js";
 import { queueAgentRun } from "./agent-run.service.js";
+import { holderWhere } from "./hr-recipients.js";
+import { approverWithModule, moduleLostForRun } from "./module-access.service.js";
 import { DOMAIN_EVENTS, registerDomainSubscriber, type DomainEvent } from "./domain-events.js";
 import { templates } from "./mail-templates.js";
 import { dispatchNotification } from "./notify.service.js";
@@ -341,6 +343,40 @@ async function actorFor(flow: DecoratedFlow): Promise<string | null> {
   return flow.createdBy?.id ?? null;
 }
 
+/**
+ * "Roles & access": why this workflow may not run now, or null. Asked for the person who built it and for whom it acts as, before
+ * the first step and again after every approval. A teammate's own account ignores role choices, so the person who built the workflow
+ * answers for it, by any role they hold.
+ */
+async function flowRefusal(flow: DecoratedFlow, actorId: string): Promise<string | null> {
+  const keys = flow.agentProfile ? ["ai.workflows", "ai.agents"] : ["ai.workflows"];
+  const ids = [...new Set([flow.createdBy?.id, actorId])].filter((id): id is string => Boolean(id));
+  const reasons = await Promise.all(ids.map((id) => moduleLostForRun(id, keys)));
+  return reasons.find((reason) => reason !== null) ?? null;
+}
+
+/** What an ACTION step writes to. A notice belongs to no module. What an AI step needs is checked where its run is queued. */
+export const ACTION_MODULE: Readonly<Record<string, string>> = {
+  assign: "tickets.items",
+  label: "tickets.items",
+  change_transition: "changes.requests",
+  change_comment: "changes.requests",
+  change_collaborator: "changes.requests"
+};
+
+/** Why the author may not do this one step themselves, or null. A condition reads the ticket, so it needs tickets too. */
+async function stepRefusal(flow: DecoratedFlow, step: FlowStep): Promise<string | null> {
+  const key = step.kind === "BRANCH" ? "tickets.items" : ACTION_MODULE[String(step.config.action ?? "")];
+  return key && flow.createdBy && step.kind !== "HUMAN_GATE" && step.kind !== "CAPABILITY" ? moduleLostForRun(flow.createdBy.id, [key]) : null;
+}
+
+/** Whom an approval step waits for. A named person whose roles have all lost workflows could not answer, so a super admin is asked. */
+async function gateApprover(namedId: string): Promise<string> {
+  if (!namedId || (await approverWithModule(namedId, "ai.workflows"))) return namedId;
+  const other = await prisma.user.findFirst({ where: holderWhere(["SUPER_ADMIN"]), select: { id: true }, orderBy: { createdAt: "asc" } });
+  return other?.id ?? namedId;
+}
+
 async function recordStep(runId: string, step: StepRecord): Promise<void> {
   await prisma.automationFlowRunStep.create({
     data: {
@@ -353,6 +389,126 @@ async function recordStep(runId: string, step: StepRecord): Promise<void> {
       proposalId: step.proposalId ?? null
     }
   });
+}
+
+type FlowStep = DecoratedFlow["steps"][number];
+
+/** Everything a step needs to know about the run it is part of. */
+interface FlowWalk {
+  runId: string;
+  flow: DecoratedFlow;
+  subject: FlowSubject;
+  actorId: string;
+  remaining: readonly FlowStep[];
+}
+
+async function markNotReached(walk: FlowWalk, afterOrder: number, detail: string): Promise<void> {
+  for (const later of walk.remaining.filter((s) => s.order > afterOrder)) {
+    await recordStep(walk.runId, { order: later.order, kind: later.kind, outcome: "not-reached", detail });
+  }
+}
+
+/** Stops at an approval step: the run waits, and the approver is told. */
+async function waitForApproval(walk: FlowWalk, step: FlowStep): Promise<void> {
+  const { runId, flow, subject } = walk;
+  const approverId = await gateApprover(String(step.config.approverId ?? ""));
+  await recordStep(runId, { order: step.order, kind: step.kind, outcome: "waiting", detail: "Waiting for approval." });
+  await markNotReached(walk, step.order, "Behind the approval above.");
+  await prisma.automationFlowRun.update({
+    where: { id: runId },
+    data: { status: "WAITING", awaitingOrder: step.order, awaitingUserId: approverId || null }
+  });
+  if (!approverId) return;
+  // The one workflow message that also emails. A gate blocks everything after it, possibly for
+  // days, so an in-app-only request is a workflow that looks broken rather than blocked. The
+  // approver's own preference still gates the send; the in-app row is raised either way.
+  const approver = await prisma.user.findUnique({ where: { id: approverId }, select: { name: true } });
+  const vars = { name: approver?.name ?? "there", flowName: flow.name, subject: subject.label, stepOrder: step.order };
+  await dispatchNotification({
+    userId: approverId,
+    category: "workflow.approval",
+    title: `${flow.emoji} ${flow.name} needs your approval`,
+    body: `${subject.label} is waiting at step ${step.order}. Nothing after it happens until you decide.`,
+    link: "/app/studio",
+    email: {
+      templateKey: "workflow.approval",
+      vars,
+      fallback: { subject: `${flow.name} needs your approval`, html: templates.workflowApproval(vars) }
+    }
+  });
+}
+
+/** The record of a condition that matched, or null: the run is settled and nothing after it happens. */
+async function takeBranch(walk: FlowWalk, step: FlowStep): Promise<StepRecord | null> {
+  const verdict = await evaluateBranch(step.config, walk.subject);
+  if (!verdict) {
+    await recordStep(walk.runId, {
+      order: step.order,
+      kind: step.kind,
+      outcome: "failed",
+      detail: "The condition could not be evaluated against what triggered this run."
+    });
+    await settle(walk.runId, "FAILED", "A condition could not be evaluated, so the flow stopped rather than guessing.");
+    return null;
+  }
+  const record: StepRecord = { order: step.order, kind: step.kind, outcome: verdict.passed ? "ran" : "skipped", detail: verdict.detail };
+  await recordStep(walk.runId, record);
+  if (verdict.passed) return record;
+  await markNotReached(walk, step.order, "The condition above did not match.");
+  await settle(walk.runId, "STOPPED", `Stopped at step ${step.order}: ${verdict.detail}`);
+  return null;
+}
+
+/** The record of a queued AI step, or null: it was refused and the run is settled. */
+async function queueStep({ runId, flow, subject, actorId }: FlowWalk, step: FlowStep, capability: string): Promise<StepRecord | null> {
+  try {
+    const queued = await queueAgentRun({
+      capability,
+      scopeProjectId: subject.projectId ?? null,
+      trigger: `flow:${flow.id}`,
+      // Per RUN and per STEP: two capability steps in one flow are two runs, and re-dispatching
+      // the same subject must find them rather than make more.
+      triggerKey: `flowrun:${runId}:step:${step.order}`,
+      onBehalfOfId: actorId,
+      flowId: flow.id
+    });
+    const record: StepRecord = {
+      order: step.order,
+      kind: step.kind,
+      outcome: "queued",
+      detail: queued.created ? "Queued for the agent worker." : "Already queued.",
+      agentRunId: queued.runId
+    };
+    await recordStep(runId, record);
+    return record;
+  } catch (error) {
+    // A refused run is an outcome, not a crash: a daily ceiling reached mid-flow is exactly the
+    // guardrail working, and the run should say so rather than disappearing.
+    const detail = error instanceof AppError ? error.message : "Could not queue that step.";
+    await recordStep(runId, { order: step.order, kind: step.kind, outcome: "failed", detail });
+    await settle(runId, "FAILED", detail);
+    return null;
+  }
+}
+
+/** One step. null = the walk ends here, and the run is already settled or WAITING. */
+async function takeStep(walk: FlowWalk, step: FlowStep): Promise<StepRecord | null> {
+  const refusal = await stepRefusal(walk.flow, step);
+  if (refusal) {
+    await recordStep(walk.runId, { order: step.order, kind: step.kind, outcome: "failed", detail: refusal });
+    await markNotReached(walk, step.order, "The step above could not be done.");
+    await settle(walk.runId, "STOPPED", refusal);
+    return null;
+  }
+  if (step.kind === "HUMAN_GATE") {
+    await waitForApproval(walk, step);
+    return null;
+  }
+  if (step.kind === "BRANCH") return takeBranch(walk, step);
+  if (step.kind === "CAPABILITY" && step.capability) return queueStep(walk, step, step.capability);
+  const result = await performAction({ config: step.config, subject: walk.subject, flow: walk.flow, actorId: walk.actorId, order: step.order });
+  await recordStep(walk.runId, result);
+  return result;
 }
 
 /**
@@ -369,113 +525,19 @@ async function advance(runId: string, flow: DecoratedFlow, subject: FlowSubject,
     return;
   }
 
-  const remaining = flow.steps.filter((s) => s.order > fromOrder);
+  const walk: FlowWalk = { runId, flow, subject, actorId, remaining: flow.steps.filter((s) => s.order > fromOrder) };
+  const refusal = await flowRefusal(flow, actorId);
+  if (refusal) {
+    await markNotReached(walk, fromOrder, refusal);
+    await settle(runId, "STOPPED", refusal);
+    return;
+  }
+
   const done: StepRecord[] = [];
-
-  for (const step of remaining) {
-    if (step.kind === "HUMAN_GATE") {
-      const approverId = String(step.config.approverId ?? "");
-      await recordStep(runId, { order: step.order, kind: step.kind, outcome: "waiting", detail: "Waiting for approval." });
-      for (const later of remaining.filter((s) => s.order > step.order)) {
-        await recordStep(runId, { order: later.order, kind: later.kind, outcome: "not-reached", detail: "Behind the approval above." });
-      }
-      await prisma.automationFlowRun.update({
-        where: { id: runId },
-        data: { status: "WAITING", awaitingOrder: step.order, awaitingUserId: approverId || null }
-      });
-      if (approverId) {
-        // The one workflow message that also emails. A gate blocks everything after it, possibly for
-        // days, so an in-app-only request is a workflow that looks broken rather than blocked. The
-        // approver's own preference still gates the send; the in-app row is raised either way.
-        const approver = await prisma.user.findUnique({ where: { id: approverId }, select: { name: true } });
-        await dispatchNotification({
-          userId: approverId,
-          category: "workflow.approval",
-          title: `${flow.emoji} ${flow.name} needs your approval`,
-          body: `${subject.label} is waiting at step ${step.order}. Nothing after it happens until you decide.`,
-          link: "/app/studio",
-          email: {
-            templateKey: "workflow.approval",
-            vars: {
-              name: approver?.name ?? "there",
-              flowName: flow.name,
-              subject: subject.label,
-              stepOrder: step.order
-            },
-            fallback: {
-              subject: `${flow.name} needs your approval`,
-              html: templates.workflowApproval({
-                name: approver?.name ?? "there",
-                flowName: flow.name,
-                subject: subject.label,
-                stepOrder: step.order
-              })
-            }
-          }
-        });
-      }
-      return;
-    }
-
-    if (step.kind === "BRANCH") {
-      const verdict = await evaluateBranch(step.config, subject);
-      if (!verdict) {
-        await recordStep(runId, {
-          order: step.order,
-          kind: step.kind,
-          outcome: "failed",
-          detail: "The condition could not be evaluated against what triggered this run."
-        });
-        await settle(runId, "FAILED", "A condition could not be evaluated, so the flow stopped rather than guessing.");
-        return;
-      }
-      await recordStep(runId, { order: step.order, kind: step.kind, outcome: verdict.passed ? "ran" : "skipped", detail: verdict.detail });
-      if (!verdict.passed) {
-        for (const later of remaining.filter((s) => s.order > step.order)) {
-          await recordStep(runId, { order: later.order, kind: later.kind, outcome: "not-reached", detail: "The condition above did not match." });
-        }
-        await settle(runId, "STOPPED", `Stopped at step ${step.order}: ${verdict.detail}`);
-        return;
-      }
-      done.push({ order: step.order, kind: step.kind, outcome: "ran", detail: verdict.detail });
-      continue;
-    }
-
-    if (step.kind === "CAPABILITY" && step.capability) {
-      try {
-        const queued = await queueAgentRun({
-          capability: step.capability,
-          scopeProjectId: subject.projectId ?? null,
-          trigger: `flow:${flow.id}`,
-          // Per RUN and per STEP: two capability steps in one flow are two runs, and re-dispatching
-          // the same subject must find them rather than make more.
-          triggerKey: `flowrun:${runId}:step:${step.order}`,
-          onBehalfOfId: actorId,
-          flowId: flow.id
-        });
-        const record: StepRecord = {
-          order: step.order,
-          kind: step.kind,
-          outcome: "queued",
-          detail: queued.created ? "Queued for the agent worker." : "Already queued.",
-          agentRunId: queued.runId
-        };
-        await recordStep(runId, record);
-        done.push(record);
-      } catch (error) {
-        // A refused run is an outcome, not a crash: a daily ceiling reached mid-flow is exactly the
-        // guardrail working, and the run should say so rather than disappearing.
-        const detail = error instanceof AppError ? error.message : "Could not queue that step.";
-        await recordStep(runId, { order: step.order, kind: step.kind, outcome: "failed", detail });
-        await settle(runId, "FAILED", detail);
-        return;
-      }
-      continue;
-    }
-
-    const result = await performAction({ config: step.config, subject, flow, actorId, order: step.order });
-    await recordStep(runId, result);
-    done.push(result);
+  for (const step of walk.remaining) {
+    const record = await takeStep(walk, step);
+    if (!record) return;
+    done.push(record);
   }
 
   // A run with a failed step is not "Done". Settling it as COMPLETED would put a green badge on a

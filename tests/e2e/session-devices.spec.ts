@@ -121,7 +121,7 @@ test.describe("session device identity", () => {
 
   test("the Profile page shows one readable device row per device", async ({ page }) => {
     await signIn(page, "manager");
-    await page.goto("/app/profile");
+    await page.goto("/app/profile?tab=account");
     await expect(page.getByRole("heading", { name: /active sessions/i })).toBeVisible({ timeout: 15_000 });
 
     // "This device" is the anchor the whole list hangs off; without it a reader cannot tell which

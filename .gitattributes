@@ -11,3 +11,6 @@ graphify-out/graph.json merge=graphify
 # breaks both, so migrations always check out with LF.
 apps/api/prisma/migrations/**/*.sql text eol=lf
 apps/api/prisma/control/migrations/**/*.sql text eol=lf
+
+# Sample files for the upload checks: never touch their bytes.
+apps/api/tests/fixtures/locked-files/* binary

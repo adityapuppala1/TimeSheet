@@ -154,8 +154,8 @@ describe("allowDeletedSubject (D10)", () => {
 });
 
 describe("hrOwnHiddenWhere (D5)", () => {
-  it("HR_SUBJECT_HIDDEN_KINDS is the two probation kinds and the five phase 6 kinds, defined once", () => {
-    expect([...HR_SUBJECT_HIDDEN_KINDS]).toEqual([...HR_PROBATION_CHANGE_KINDS, ...PHASE6_HIDDEN]);
+  it("HR_SUBJECT_HIDDEN_KINDS is the two probation kinds the five phase 6 kinds and a change of pay, defined once", () => {
+    expect([...HR_SUBJECT_HIDDEN_KINDS]).toEqual([...HR_PROBATION_CHANGE_KINDS, ...PHASE6_HIDDEN, "PAY_RECORD"]);
     expect(HR_SUBJECT_HIDDEN_KINDS).not.toContain("PROFILE_SENSITIVE");
     expect(HR_SUBJECT_HIDDEN_KINDS).not.toContain("DOCUMENT_PURGE");
     expect(svc.hrOwnHiddenWhere("hr-asha")).toEqual({
@@ -248,7 +248,7 @@ describe("erased requests (D11)", () => {
 });
 
 describe("the kinds", () => {
-  it("the kinds list, labels and Prisma enum agree (two migrations)", () => {
+  it("the kinds list, labels and Prisma enum agree (each migration appends its own)", () => {
     expect([...hrChangeKinds]).toEqual([
       "PROFILE_SENSITIVE",
       "PROBATION_EXTEND",
@@ -259,7 +259,11 @@ describe("the kinds", () => {
       "DOCUMENT_PURGE",
       "FNF_SIGNOFF",
       "EXIT_INITIATE",
-      "RETENTION_ERASE"
+      "RETENTION_ERASE",
+      "JOINING_DETAILS",
+      "PAY_RECORD",
+      "PAY_ROUND",
+      "DOCUMENT_CHANGE"
     ]);
     expect(HR_CHANGE_KIND_LABELS.EXIT_INITIATE).toBe("Exit started by HR");
     expect(HR_CHANGE_KIND_LABELS.RETENTION_ERASE).toBe("HR record erasure");
@@ -269,8 +273,8 @@ describe("the kinds", () => {
     const schema = readFileSync(path.join(prismaDir, "schema.prisma"), "utf8").replace(/\r\n/g, "\n");
     const start = schema.indexOf("\nenum HrChangeKind {");
     const body = schema.slice(start + "\nenum HrChangeKind {".length, schema.indexOf("\n}", start));
-    expect(body.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//"))).toEqual([...hrChangeKinds]);
-    // 1b created the first eight; phase 6 appends the two (hrms-change-requests-migration and hrms-offboarding-migration pin each SQL).
+    expect(body.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//"))).toEqual(hrChangeKinds);
+    // 1b created the first eight, phase 6 appends two, programme phase 5 one, phase 8 two, the document changes the last (each migration's own test pins its SQL).
     const sqlOf = (name: string) => readFileSync(path.join(prismaDir, "migrations", name, "migration.sql"), "utf8");
     const kindsIn = (sql: string, from: RegExp) => {
       const m = sql.match(from);
@@ -278,6 +282,9 @@ describe("the kinds", () => {
       return [...m![1].matchAll(/'+([A-Z_]+)'+/g)].map((x) => x[1]);
     };
     expect(kindsIn(sqlOf("20261214120000_hrms_change_requests"), /`kind`\s+ENUM\(([^)]*)\)/)).toEqual(hrChangeKinds.slice(0, 8));
-    expect(kindsIn(sqlOf("20261215160000_hrms_offboarding"), /MODIFY `kind` ENUM\(([^)]*)\)/)).toEqual([...hrChangeKinds]);
+    expect(kindsIn(sqlOf("20261215160000_hrms_offboarding"), /MODIFY `kind` ENUM\(([^)]*)\)/)).toEqual(hrChangeKinds.slice(0, 10));
+    expect(kindsIn(sqlOf("20261229100000_hrms_joining"), /MODIFY `kind` ENUM\(([^)]*)\)/)).toEqual(hrChangeKinds.slice(0, 11));
+    expect(kindsIn(sqlOf("20270101100000_hrms_exits_pay"), /MODIFY `kind` ENUM\(([^)]*)\)/)).toEqual(hrChangeKinds.slice(0, 13));
+    expect(kindsIn(sqlOf("20270110100000_hr_document_changes"), /MODIFY `kind` ENUM\(([^)]*)\)/)).toEqual(hrChangeKinds);
   });
 });

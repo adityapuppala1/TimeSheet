@@ -307,6 +307,8 @@ describe("captureOrgUsageSnapshots", () => {
     expect(tenantClient.ticket.groupBy).toHaveBeenCalled();
     expect(tenantClient.aIUsageLog.aggregate).toHaveBeenCalled();
     expect(tenantClient.emailLog.groupBy).toHaveBeenCalled();
+    // The mails of private reports are not in any count a console shows.
+    for (const [q] of tenantClient.emailLog.groupBy.mock.calls as unknown as Array<[{ where: object }]>) expect(q.where).toMatchObject({ template: { notIn: ["hr.help_update", "hr.survey"] } });
     expect(tenantClient).not.toHaveProperty("timeEntry");
     // `groupBy` on tickets selects `status` only — never a title — and never counts a deleted ticket.
     expect(tenantClient.ticket.groupBy.mock.calls[0][0]).toEqual({ by: ["status"], where: { deletedAt: null }, _count: { _all: true } });

@@ -254,6 +254,34 @@ export function automatedSenderReason(email: ParsedInboundEmail): string | null 
  * has no column for a count, and every drop is already worth an audit row of its own, so the rows
  * ARE the count rather than a second tally that could drift from them.
  */
+/**
+ * Intake that was off (its switch, AI, or the plan) must not turn the mail of that time into tickets when it comes back. No column
+ * says when it was off, so the worker keeps the settings row current while it is: `lastPolledAt` is then the last moment intake
+ * was KNOWN to be off, and `lastPollError` holds this mark. A server that was only down leaves neither, so its mail is not skipped.
+ */
+export const INTAKE_PAUSED = "INTAKE_PAUSED";
+const RESUMED_ACTION = "email_intake.resumed";
+
+/** Notes that intake is off, every minute while it is, so the moment it comes back is known to the minute. */
+export async function markIntakePaused(settings: { lastPollError: string | null }): Promise<void> {
+  await prisma.emailIntakeSettings.update({ where: { id: "global" }, data: { lastPolledAt: new Date(), lastPollError: INTAKE_PAUSED } });
+  if (settings.lastPollError !== INTAKE_PAUSED) console.info("[email-intake] intake is off for this workspace: new mail stays unread in the mailbox.");
+}
+
+/** Mail that arrived before this moment is left unread and never becomes a ticket; null = no limit. Kept as an audit row, which
+ *  is never pruned: the mail stays unread, so every later poll finds it again. */
+export async function intakeResumedAt(settings: { lastPolledAt: Date | null; lastPollError: string | null }): Promise<Date | null> {
+  if (settings.lastPollError === INTAKE_PAUSED && settings.lastPolledAt) {
+    const from = settings.lastPolledAt;
+    // Written before the first mail is read: if this fails, the mark is still there for the next minute.
+    await audit(undefined, RESUMED_ACTION, "EmailIntakeSettings", "global", { from: from.toISOString() }, { actorType: "INTEGRATION", actorLabel: "email-intake" });
+    return from;
+  }
+  const last = await prisma.auditLog.findFirst({ where: { action: RESUMED_ACTION, actorType: "INTEGRATION" }, orderBy: { createdAt: "desc" }, select: { metadata: true } });
+  const from = new Date(String((last?.metadata as { from?: unknown } | null)?.from ?? ""));
+  return Number.isNaN(from.getTime()) ? null : from;
+}
+
 export async function automatedDropSummary(): Promise<{ count: number; lastReason: string | null; lastFrom: string | null; lastAt: Date | null }> {
   const where = { action: AUTOMATED_DROP_ACTION, actorType: "INTEGRATION" as const };
   const [count, last] = await Promise.all([

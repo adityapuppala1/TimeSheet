@@ -10,10 +10,11 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Pencil, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { runInBackground } from "../../lib/run-in-background";
 import { assignmentRangeProblem, minuteText, SHIFT_BREAK_MAX, SHIFT_GRACE_MAX, shiftBodyOf, shiftFormProblem, shiftFormValuesOf, type ShiftFormValues } from "../../lib/shift-form";
-import { api, userApi } from "../../services/api";
+import { api } from "../../services/api";
+import { attendanceAdminApi } from "../../services/attendance-api";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { Input } from "../ui/input";
@@ -135,8 +136,8 @@ function ShiftFields({ idPrefix, values, onChange }: Readonly<{ idPrefix: string
 export function ShiftsSettingsSection({ readOnly }: Readonly<{ readOnly: boolean }>) {
   const qc = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: shiftsApi.list });
-  const people = useQuery({ queryKey: ["leave-admin", "people"], queryFn: () => userApi.list(), staleTime: 5 * 60_000 });
-  const options = useMemo(() => (people.data ?? []).map((u) => ({ id: u.id, name: u.name })), [people.data]);
+  const people = useQuery({ queryKey: ["leave-admin", "people"], queryFn: attendanceAdminApi.people, staleTime: 5 * 60_000 });
+  const options = people.data ?? [];
   const refresh = () => qc.invalidateQueries({ queryKey: KEY });
 
   const [draft, setDraft] = useState<ShiftFormValues>(NEW_SHIFT);

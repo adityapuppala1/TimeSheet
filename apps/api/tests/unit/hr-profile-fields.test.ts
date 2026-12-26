@@ -25,6 +25,7 @@ const SAMPLES: HrSensitiveChange[] = [
   { field: "pan", value: "ABCDE1234F" },
   { field: "aadhaarLast4", value: "1234" },
   { field: "uan", value: "100200300400" },
+  { field: "esiNumber", value: "1234567890" },
   { field: "bank", value: BANK },
   { field: "bank", value: { ...BANK, accountNumber: "123456789" } }
 ].map((c) => hrSensitiveChangeSchema.parse(c));

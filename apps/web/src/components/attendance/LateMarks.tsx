@@ -35,13 +35,15 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, SectionCard } from "./attendance-ui";
+import { useModuleAllowed } from "../../lib/module-access";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 export const LATE_MARKS_KEY = ["attendance", "late-marks"] as const;
 const MINE_KEY = [...LATE_MARKS_KEY, "me"] as const;
 
 function useMyLateMarks() {
-  return useQuery({ queryKey: MINE_KEY, queryFn: lateMarksApi.mine, staleTime: 60_000, retry: false });
+  const allowed = useModuleAllowed("attendance.late_marks");
+  return useQuery({ queryKey: MINE_KEY, queryFn: lateMarksApi.mine, enabled: allowed, staleTime: 60_000, retry: false });
 }
 
 /** Is the late-mark rule on, as the signed-in person sees it? */

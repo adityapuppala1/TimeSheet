@@ -28,6 +28,8 @@ import {
   Gauge,
   Inbox,
   Mailbox,
+  CheckCheck,
+  Network,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -38,6 +40,7 @@ import {
   Shield,
   ShieldAlert,
   Sparkles,
+  Star,
   Target,
   Sun,
   Ticket,
@@ -48,11 +51,40 @@ import {
   Users,
   Users2,
   CircleHelp,
+  ClipboardList,
+  GraduationCap,
   Keyboard,
-  BookOpen } from "lucide-react";
+  BookOpen,
+  BriefcaseBusiness,
+  Contact,
+  HeartHandshake,
+  CalendarClock,
+  ClipboardCheck,
+  FileSignature,
+  LifeBuoy,
+  Receipt,
+  Laptop,
+  Megaphone,
+  DoorOpen,
+  IndianRupee,
+  UserCheck
+} from "lucide-react";
 import { ticketsHref } from "../lib/project-tree";
 import { comboForRoute, formatCombo, SHORTCUTS } from "../lib/shortcuts";
-import { permissions } from "@timesheet/shared";
+import { permissions, type HrmsViewer } from "@timesheet/shared";
+import { canOpenWorkspaceSettings } from "../utils/settings-tabs";
+import { useHrmsStatus } from "../lib/use-hrms";
+import { useSupportMenus } from "../lib/use-support";
+import { useExitPayMenus, type ExitPayMenus } from "../lib/use-hr-exit-pay-menus";
+import { servesApprovals } from "../lib/my-approvals";
+import { probationHidden } from "../lib/attendance-analytics";
+import { useProbationEnabled } from "./attendance/WorkFromHome";
+import { hiringMenus, type HiringMenus } from "../lib/hr-hiring";
+import { interviewMenus } from "../lib/hr-interviews";
+import { useHiringAccess } from "../lib/use-hiring";
+import { useInsightsLibrary, useInsightsThere } from "../lib/hr-insights-api";
+import { perfMenus, type PerfMenus } from "../lib/hr-perf";
+import { usePerfAccess } from "../lib/use-perf";
 import {
   CommandDialog,
   CommandEmpty,
@@ -76,6 +108,7 @@ import { toast } from "./ui/toaster";
 import { toggleTheme as switchTheme } from "../lib/theme";
 import { rememberTheme } from "../lib/remember-theme";
 import { SIGN_OUT_UNCONFIRMED, signOut } from "../lib/sign-out";
+import { moduleOpen, pageAllowed } from "../lib/module-access";
 
 function serverMessage(err: any, fallback: string) {
   return err?.response?.data?.message ?? fallback;
@@ -87,11 +120,40 @@ interface NavRoute {
   icon: React.ComponentType<{ className?: string }>;
   permission?: string;
   role?: "SUPER_ADMIN";
+  /** A rule of its own, instead of `role` or `permission`. */
+  allowed?: (user: HrmsViewer) => boolean;
   hint?: string;
   /** Planning capability this route needs, matching the sidebar's  key. Kept in sync
    *  with Sidebar.tsx by hand — gating only the sidebar would leave the page reachable here,
    *  which is the same bug the Workspace settings comment below warns about. */
   feature?: keyof PlanningEffective;
+  /** Matches the sidebar: shown to the people the approval inboxes serve. */
+  approver?: boolean;
+  /** Matches the sidebar: probation tracking is on and this person manages it. */
+  probation?: boolean;
+  /** People (HR) pages also need the plan to include HRMS core, as in the sidebar. */
+  hrms?: boolean;
+  /** Needs company assets in the plan. */
+  /** Needs this module switched on. */
+  on?: "announcements" | "surveys" | "training";
+  assets?: boolean;
+  /** Also shown to a named asset keeper, who holds no hr:* permission. */
+  assetKeeper?: boolean;
+  /** Phase 9: shown once the insights routes answer. */
+  insights?: "dashboard" | "reports";
+  /** Matches the sidebar's performance entries. */
+  perf?: keyof PerfMenus;
+  /** Phase 7: matches the sidebar's support entries. The committee page is left out of search on purpose. */
+  support?: "help" | "desk" | "expenses";
+  /** Phase 8: matches the sidebar's pay and Leavers entries. */
+  menu?: keyof ExitPayMenus;
+  /** Matches the sidebar's "hiring" gate. */
+  gate?: keyof HiringMenus | "mine" | "offers";
+}
+
+/** The Hiring pages follow the hiring access answer. */
+function gateOpen(gate: NonNullable<NavRoute["gate"]>, access: ReturnType<typeof useHiringAccess>["data"]): boolean {
+  return gate === "mine" || gate === "offers" ? interviewMenus(access)[gate] : hiringMenus(access)[gate];
 }
 
 const navRoutes: NavRoute[] = [
@@ -112,6 +174,39 @@ const navRoutes: NavRoute[] = [
   { label: "Workflows", to: "/app/studio", icon: Workflow, permission: permissions.TICKETS_VIEW, hint: "Triggers, steps, and what they may do" },
   { label: "AI overview", to: "/app/ai", icon: Sparkles, hint: "How the AI surfaces relate, and what they cost" },
   { label: "AI suggestions", to: "/app/proposals", icon: Sparkles, permission: permissions.TICKETS_VIEW, feature: "planning", hint: "Review before anything applies" },
+  { label: "My approvals", to: "/app/my-approvals", icon: CheckCheck, approver: true, hint: "Everything waiting for your decision" },
+  { label: "Pay records", to: "/app/people/pay", icon: IndianRupee, menu: "payPeople", hint: "Pay history and pay reviews" },
+  { label: "My pay", to: "/app/my-pay", icon: IndianRupee, menu: "payOwn", hint: "Your pay records" },
+  { label: "Team pay review", to: "/app/team-pay", icon: IndianRupee, menu: "payTeam", hint: "Propose raises for your team" },
+  { label: "Leavers", to: "/app/exit-work", icon: DoorOpen, menu: "leavers", hint: "Clearance and handover waiting for you" },
+  { label: "Announcements", to: "/app/announcements", icon: Megaphone, on: "announcements", hint: "News from HR" },
+  { label: "HR announcements", to: "/app/people/announcements", icon: Megaphone, permission: permissions.HR_MANAGE, on: "announcements", hint: "Write news and see who has read it" },
+  { label: "Surveys", to: "/app/surveys", icon: ClipboardList, on: "surveys", hint: "Answer what HR asks" },
+  { label: "HR surveys", to: "/app/people/surveys", icon: ClipboardList, permission: permissions.HR_MANAGE, on: "surveys", hint: "Ask people something and read the results" },
+  { label: "My training", to: "/app/training", icon: GraduationCap, on: "training", hint: "Your courses and certificates" },
+  { label: "Team training", to: "/app/team/training", icon: GraduationCap, approver: true, on: "training", hint: "Who is late with a course" },
+  { label: "Training register", to: "/app/people/training", icon: GraduationCap, permission: permissions.HR_MANAGE, on: "training", hint: "Courses, sessions and certificates" },
+  { label: "My assets", to: "/app/my-assets", icon: Laptop, assets: true, hint: "Company equipment you have" },
+  { label: "Assets", to: "/app/people/assets", icon: Laptop, permission: permissions.HR_VIEW, assets: true, assetKeeper: true, hint: "Equipment register" },
+  { label: "Probation", to: "/app/people/probation", icon: UserCheck, probation: true, hint: "Who is on probation and when it ends" },
+  { label: "Organisation", to: "/app/people/organisation", icon: Network, permission: permissions.HR_VIEW, hrms: true, hint: "Departments, designations and grades" },
+  { label: "HR dashboard", to: "/app/people/dashboard", icon: LayoutDashboard, permission: permissions.HR_VIEW, hrms: true, insights: "dashboard", hint: "What needs HR today" },
+  { label: "HR reports", to: "/app/people/reports", icon: BarChart3, hrms: true, insights: "reports", hint: "Counts from HR records" },
+  { label: "Hiring dashboard", to: "/app/hiring", icon: Gauge, gate: "dashboard", hint: "Open jobs and who is waiting" },
+  { label: "Requisitions", to: "/app/hiring/requisitions", icon: ClipboardList, gate: "requisitions", hint: "Hiring requests" },
+  { label: "Jobs", to: "/app/hiring/jobs", icon: BriefcaseBusiness, gate: "jobs", hint: "Jobs and their boards" },
+  { label: "Candidates", to: "/app/hiring/candidates", icon: Contact, gate: "jobs", hint: "Applications and the talent pool" },
+  { label: "Interviews", to: "/app/hiring/interviews", icon: CalendarClock, gate: "jobs", hint: "Coming up and missing feedback" },
+  { label: "My interviews", to: "/app/my-interviews", icon: ClipboardCheck, gate: "mine", hint: "Interviews you are on" },
+  { label: "Offers", to: "/app/hiring/offers", icon: FileSignature, gate: "offers", hint: "Offers and their answers" },
+  { label: "HR help", to: "/app/hr-help", icon: LifeBuoy, support: "help", hint: "Ask a question or raise a request" },
+  { label: "My expenses", to: "/app/expenses", icon: Receipt, support: "expenses", hint: "Claims and receipts" },
+  { label: "HR cases", to: "/app/people/cases", icon: Inbox, support: "desk", hint: "Requests you work on" },
+  { label: "Refer someone", to: "/app/referrals", icon: HeartHandshake, gate: "refer", hint: "Refer a person for an open job" },
+  { label: "My goals", to: "/app/my-goals", icon: Target, perf: "mine", hint: "Your goal sheet" },
+  { label: "My reviews", to: "/app/my-reviews", icon: Star, perf: "mine", hint: "Results and feedback asked of you" },
+  { label: "Team reviews", to: "/app/team/reviews", icon: Star, perf: "reviews", hint: "Goal sheets and reviews of your team" },
+  { label: "Performance", to: "/app/people/performance", icon: TrendingUp, perf: "cycles", hint: "Review cycles" },
   { label: "Approvals", to: "/app/approvals", icon: Shield, permission: permissions.TIMESHEETS_APPROVE },
   { label: "My team", to: "/app/team", icon: Users2, permission: permissions.TIMESHEETS_APPROVE, hint: "SLA & reports" },
   { label: "Users", to: "/app/users", icon: Users, permission: permissions.USERS_MANAGE },
@@ -124,9 +219,8 @@ const navRoutes: NavRoute[] = [
   { label: "AI Activity Log", to: "/app/ai-activity", icon: Sparkles, permission: permissions.TICKETS_ASSIGN, hint: "AI-created tickets" },
   { label: "Email templates", to: "/app/email-templates", icon: Mail, role: "SUPER_ADMIN", hint: "Edit & test" },
   { label: "Practice update", to: "/app/practice-update", icon: Mail, role: "SUPER_ADMIN", hint: "Weekly AI/ML leadership digest" },
-  // SUPER_ADMIN-only — must stay in sync with the same entry in Sidebar.tsx and the RequireRole
-  // gate on the route in App.tsx. Gating only the sidebar would still leave it reachable here.
-  { label: "Workspace settings", to: "/app/settings", icon: Settings, role: "SUPER_ADMIN" }
+  // The same rule as the entry in Sidebar.tsx and the route in App.tsx.
+  { label: "Workspace settings", to: "/app/settings", icon: Settings, allowed: canOpenWorkspaceSettings }
 ];
 
 interface Props {
@@ -147,8 +241,20 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
   const [, force] = useState(0);
   const [askOpen, setAskOpen] = useState(false);
   const [askSeed, setAskSeed] = useState("");
-  const canAskAI = Boolean(user?.permissions.includes(permissions.TICKETS_VIEW));
+  const canAskAI = Boolean(user?.permissions.includes(permissions.TICKETS_VIEW)) && moduleOpen(user, "ai.ask");
   const { features } = usePlanningFeatures();
+  const hrmsEntitled = Boolean(useHrmsStatus()?.entitled.core);
+  const assetsEntitled = Boolean(useHrmsStatus()?.entitled.assets);
+  const assetKeeper = useHrmsStatus()?.assetKeeper === true;
+  const modulesOn = useHrmsStatus()?.enabled;
+  const access = useHiringAccess().data;
+  const library = useInsightsLibrary().data;
+  const insightsThere = useInsightsThere();
+  const own = useSupportMenus();
+  const exitPay = useExitPayMenus();
+  const probationOn = useProbationEnabled();
+  const performance = usePerfAccess().data;
+  const waiting = (access?.waiting ?? 0) + (performance?.waiting ?? 0) > 0;
 
   // Record search. The input is controlled so the query can be read; it is DEBOUNCED so a person
   // typing "PropTech" costs one request, not eight. Below two characters nothing is asked — the
@@ -174,22 +280,28 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
     // not blink empty between letters.
     placeholderData: (prev) => prev
   });
-  const ticketHits = records.data?.tickets ?? [];
-  const projectHits = records.data?.projects ?? [];
-  const peopleHits = records.data?.people ?? [];
-  const changeHits = records.data?.changes ?? [];
+  /** Ticket and project hits both open the Tickets page. */
+  const ticketsOpen = pageAllowed(user, "/app/tickets");
+  const ticketHits = ticketsOpen ? (records.data?.tickets ?? []) : [];
+  const projectHits = ticketsOpen ? (records.data?.projects ?? []) : [];
+  const peopleHits = pageAllowed(user, "/app/users") ? (records.data?.people ?? []) : [];
+  const changeHits = pageAllowed(user, "/app/changes") ? (records.data?.changes ?? []) : [];
   const docHits = records.data?.docs ?? [];
   const anyHit = ticketHits.length + projectHits.length + peopleHits.length + changeHits.length + docHits.length > 0;
 
   const visibleRoutes = useMemo(
     () =>
-      navRoutes.filter((route) => {
+      navRoutes.filter((route) => pageAllowed(user, route.to)).filter((route) => !probationHidden(route, probationOn, user ?? undefined)).filter((route) => {
         if (route.role && user?.role !== route.role) return false;
-        if (route.permission && !user?.permissions.includes(route.permission as any)) return false;
+        if (route.allowed && !route.allowed(user)) return false;
+        if (route.permission && !user?.permissions.includes(route.permission as any) && !(route.assetKeeper && assetKeeper)) return false;
         if (route.feature && !features[route.feature]) return false;
-        return true;
-      }),
-    [user, features]
+        if (route.approver && !servesApprovals(user) && !waiting) return false;
+        if (route.perf && !perfMenus(performance)[route.perf]) return false;
+        if (route.gate && !gateOpen(route.gate, access)) return false;
+        return !route.hrms || hrmsEntitled;
+      }).filter((route) => !route.insights || (route.insights === "dashboard" ? insightsThere : library !== undefined && library.items.length > 0)).filter((route) => !route.support || own[route.support]).filter((route) => !route.assets || assetsEntitled).filter((route) => !route.on || modulesOn?.[route.on] === true).filter((route) => !route.menu || exitPay[route.menu]),
+    [user, features, hrmsEntitled, assetsEntitled, modulesOn, assetKeeper, access, waiting, performance, own, library, exitPay, probationOn, insightsThere]
   );
 
   function jump(to: string) {
@@ -328,16 +440,20 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
         <CommandGroup heading="Quick actions">
           {/* "⌘ N" used to be printed here with nothing listening — and Chrome reserves Ctrl/⌘+N
               regardless. The hint now comes from lib/shortcuts.ts, where a listener exists for it. */}
+          {pageAllowed(user, "/app/timesheet") && (
           <CommandItem value="new timesheet entry log time" onSelect={() => jump("/app/timesheet")}>
             <CalendarPlus2 className="text-muted-foreground" />
             <span>New timesheet entry</span>
             {combo("new-timesheet") && <CommandShortcut>{combo("new-timesheet")}</CommandShortcut>}
           </CommandItem>
+          )}
+          {pageAllowed(user, "/app/tickets") && (
           <CommandItem value="new ticket bug task create" onSelect={() => jump("/app/tickets?new=1")}>
             <TicketPlus className="text-muted-foreground" />
             <span>New ticket</span>
             {combo("new-ticket") && <CommandShortcut>{combo("new-ticket")}</CommandShortcut>}
           </CommandItem>
+          )}
           {canAskAI && (
             <CommandItem
               value="ask ai search tickets question chat"

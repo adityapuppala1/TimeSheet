@@ -82,6 +82,13 @@ function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   });
 }
 const library = () => createElement(HrPolicyLibrary);
+/** New policy wizard: Blank start, to the review step. */
+const startBlank = async () => {
+  await click("New policy");
+  const blank = [...document.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Blank"))!;
+  await act(async () => { blank.querySelector("input")!.click(); });
+  await click("Next");
+};
 const setup = (over: { notice?: unknown; list?: HrPolicyAdminView[]; st?: ReturnType<typeof status> } = {}) => {
   routes = {
     "/hr/status": over.st ?? status(),
@@ -243,11 +250,14 @@ describe("config-only role and dialog errors", () => {
     delete routes["/hr/policies/scope-options"];
     mount(library());
     await flush();
-    await click("New policy");
+    await startBlank();
+    type(document.querySelector<HTMLInputElement>('input[aria-required="true"]')!, "Rules");
+    await click("Next");
     expect(document.body.textContent).toContain("Could not load the work sites.");
     expect(button("Try again")).toBeDefined();
+    await click("Back");
     type(document.querySelector<HTMLInputElement>('input[aria-required="true"]')!, "Rules\u202E");
-    await click("Save");
+    await click("Next");
     expect(post).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Remove hidden formatting characters from the text.");
   });
@@ -258,11 +268,12 @@ describe("the policy dialogs", () => {
     setup();
     mount(library());
     await flush();
-    await click("New policy");
-    await flush();
+    await startBlank();
+    type(document.querySelector<HTMLInputElement>('input[aria-required="true"]')!, "Rules");
+    await click("Next");
     expect(document.body.textContent).toContain("Head office");
     expect(get.mock.calls.map((c) => c[0])).not.toContain("/attendance/admin/sites");
-    expect(document.body.textContent).toContain("Nobody is asked to accept it until you upload its first version.");
+    expect(document.body.textContent).toContain("Nobody is asked to accept it until you save.");
   });
 
   it("creating sends lower-cased site ids from the server's list", async () => {
@@ -270,8 +281,9 @@ describe("the policy dialogs", () => {
     post.mockResolvedValue({ data: policy() });
     mount(library());
     await flush();
-    await click("New policy");
+    await startBlank();
     type(document.querySelector<HTMLInputElement>('input[aria-required="true"]')!, "Travel rules");
+    await click("Next");
     const label = [...document.querySelectorAll("label")].find((l) => l.textContent === "Head office")!;
     await act(async () => { label.querySelector<HTMLElement>('button[role="checkbox"]')!.click(); });
     await click("Save");

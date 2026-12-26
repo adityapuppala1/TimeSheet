@@ -34,6 +34,7 @@ vi.mock("../../src/config/prisma.js", () => ({
     },
     globalTicketSettings: { findUnique: vi.fn(async () => ({ defaultCurrency: "INR" })) },
     agentWorkEntry: { groupBy: vi.fn(async () => []) },
+    hrExpenseClaim: { groupBy: vi.fn(async () => []) },
     ticketLink: { findMany: vi.fn(async () => []) },
     ticket: {
       groupBy: vi.fn(async () => []),

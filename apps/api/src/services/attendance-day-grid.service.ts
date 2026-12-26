@@ -49,6 +49,7 @@ import {
   type TeamFilters,
   type TeamListOptions
 } from "./attendance-team-filters.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 export const MAX_GRID_DAYS = 93;
 const DAY_MS = 86_400_000;
@@ -348,7 +349,7 @@ export async function getDayGrid(
 
   const where = teamScope
     ? withTeamFilters({ ...peopleWhere(teamScope, actor.id), status: "ACTIVE" }, options.team!.filters)
-    : { id: await teamScopeUserIds(actor), deletedAt: null, status: "ACTIVE" as const, isAgent: false };
+    : { id: await teamScopeUserIds(actor), ...ACTIVE_EMPLOYEE_WHERE };
   const people = await prisma.user.findMany({
     where,
     select: { id: true, name: true, timezone: true, holidayCalendarId: true, avatarUrl: true, managerId: true, weeklyCapacityHours: true, ...ORG_SELECT },

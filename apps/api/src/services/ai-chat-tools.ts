@@ -25,6 +25,7 @@
  */
 import { permissions, searchHelpArticles, type RoleName } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { PERSON_WHERE } from "./people-visibility.service.js";
 import { ticketProjectScope } from "./ticket.service.js";
 import { assertGoalsEnabled } from "./planning.service.js";
 import { clip } from "./ai-chat-clip.js";
@@ -76,7 +77,9 @@ export interface AiChatToolResult {
 
 /** The request-shaped context every executor needs — who is asking, with which permissions. */
 export interface AiChatToolContext {
-  req: { user: { id: string; role: string; permissions: string[] } };
+  req: { user: { id: string; role: string; permissions: string[]; deniedModules?: readonly string[] } };
+  /** HR data is in the conversation: what a tool sends to a model must follow hr-ai-provider.ts. */
+  hrData?: boolean;
 }
 
 const CLOSED_TICKET = new Set(["RESOLVED", "CLOSED"]);
@@ -515,10 +518,10 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
       // the org chart shows everyone else their own subtree. A chat tool must not out-see the pages.
       const privileged = ctx.req.user.permissions.includes(permissions.USERS_MANAGE);
       const where = privileged
-        ? { deletedAt: null, isAgent: false, ...(query ? { name: { contains: query } } : {}) }
+        ? { deletedAt: null, ...PERSON_WHERE, ...(query ? { name: { contains: query } } : {}) }
         : {
             deletedAt: null,
-            isAgent: false,
+            ...PERSON_WHERE,
             OR: [{ id: ctx.req.user.id }, { managerId: ctx.req.user.id }, { reports: { some: { id: ctx.req.user.id } } }],
             ...(query ? { name: { contains: query } } : {})
           };

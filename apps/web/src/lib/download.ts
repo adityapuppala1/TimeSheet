@@ -23,3 +23,26 @@ export function saveBlob(blob: Blob, filename: string): void {
 export function exportStamp(): string {
   return new Date().toISOString().slice(0, 10);
 }
+
+/**
+ * A refused download answers with JSON inside a Blob, so its message and code are lost. Returns the error with the body
+ * read; anything else comes back as it was.
+ */
+export async function readBlobRefusal(error: unknown): Promise<unknown> {
+  const response = (error as { response?: { status?: number; data?: unknown } } | null)?.response;
+  if (!(response?.data instanceof Blob)) return error;
+  try {
+    return { response: { status: response.status, data: JSON.parse(await blobText(response.data)) as unknown } };
+  } catch {
+    return error;
+  }
+}
+
+/** FileReader, not Blob.text(): older Safari and the test DOM have no text(). */
+const blobText = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });

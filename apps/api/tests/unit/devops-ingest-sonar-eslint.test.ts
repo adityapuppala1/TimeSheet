@@ -57,6 +57,7 @@ function matches(row: FindingRow, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => (row[key] ?? null) === (value ?? null));
 }
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/config/prisma.js", () => ({
   getTenantClient: vi.fn().mockResolvedValue({}),
   prisma: {

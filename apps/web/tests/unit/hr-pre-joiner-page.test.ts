@@ -64,7 +64,7 @@ const serve = (opts: { pj?: HrPreJoinerView; onboarding?: boolean; docs?: HrDocu
     if (url.endsWith("/hr/status")) return { data: status(opts.onboarding ?? true) };
     if (url.endsWith(`/hr/pre-joiners/${ID.pj}/documents`)) return { data: opts.docs ?? [] };
     if (url.endsWith(`/hr/pre-joiners/${ID.pj}`)) return { data: opts.pj ?? view() };
-    if (url.endsWith("/hr/documents/types")) return { data: [dtype()] };
+    if (url.endsWith("/hr/documents/types")) return { data: [dtype(), { ...dtype(), id: "t2", code: null, name: "Passport" }] };
     if (url.endsWith("/hr/checklist-templates")) return { data: [tpl()] };
     throw new Error(`unexpected ${url}`);
   });
@@ -83,6 +83,18 @@ const typeInto = async (labelText: string, value: string) => {
 const fillConvert = async () => {
   await typeInto("Work email", "asha.test@example.com");
   await typeInto("Employee ID", "E-1001");
+};
+
+/** The names in a card's "More actions" menu, opened by keyboard (jsdom has no PointerEvent). */
+const menuNames = async (name: string) => {
+  await act(async () => {
+    button(`More actions for ${name}`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  const names = [...document.querySelectorAll('[role="menuitem"]')].map((i) => i.getAttribute("aria-label"));
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  return names;
 };
 
 describe("the pre-joiner page", () => {
@@ -157,6 +169,8 @@ describe("the pre-joiner page", () => {
     mount(page());
     await flush();
     expect(text()).toContain("Joined on 19 Jan 2027.");
+    // The status says it once; the date badge would say "Joined" again.
+    expect([...document.querySelectorAll("*")].filter((e) => e.childElementCount === 0 && e.textContent === "Joined")).toHaveLength(1);
     expect(document.querySelector(`a[href="/app/people/${ID.user}"]`)?.textContent).toBe("Open their person page");
     for (const l of ["Edit", "Mark offer accepted", "Withdraw", "Convert to employee", "Start joining checklist", "Upload a document"]) expect(button(l)).toBeUndefined();
     // The run moved to the account at conversion: never "No joining checklist was started." (final review NIT 3).
@@ -172,8 +186,9 @@ describe("the pre-joiner page", () => {
     expect(text()).toContain("PAN card");
     expect(button("Upload a document")).toBeDefined();
     expect(button("Verify PAN card")).toBeDefined();
-    expect(button("Don't accept PAN card")).toBeDefined();
-    expect(button("Request deletion for good of PAN card")).toBeUndefined();
+    const more = await menuNames("PAN card");
+    expect(more).toContain("Don't accept PAN card");
+    expect(more).not.toContain("Request deletion for good of PAN card");
     post.mockResolvedValue({ data: ddoc({ status: "VERIFIED" }) });
     await click("Verify PAN card");
     expect(post).toHaveBeenCalledWith(`/hr/documents/${ID.doc}/verify`, {});
@@ -184,7 +199,7 @@ describe("the pre-joiner page", () => {
     await flush();
     expect(button("Upload a document")).toBeUndefined();
     expect(button("Verify PAN card")).toBeUndefined();
-    expect(button("Download PAN card")).toBeDefined();
+    expect(await menuNames("PAN card")).toEqual(["Download PAN card"]);
   });
 
   it("Start joining checklist sends { templateId, preJoinerId } and shows the Unassigned line", async () => {

@@ -35,6 +35,7 @@ import {
   type ApprovalStepState
 } from "../services/approval.service.js";
 import { audit } from "../services/audit.service.js";
+import { isSubModuleAllowed, keepWithModule } from "../services/module-access.service.js";
 import { dispatchNotification } from "../services/notify.service.js";
 import { assertPlanningCapability } from "../services/planning.service.js";
 import { assertTicketVisible } from "../services/ticket.service.js";
@@ -117,6 +118,16 @@ const createSchema = z.object({
     .strict()
 });
 
+/** Refused before it is made: somebody whose roles have all lost sign-offs could never answer, and would not be told. */
+async function assertCanSignOff(steps: ReadonlyArray<{ approverId?: string | null }>): Promise<void> {
+  const asked = steps.flatMap((s) => (s.approverId ? [s.approverId] : []));
+  const able = new Set(await keepWithModule(asked, "tickets.signoffs"));
+  const lost = asked.find((id) => !able.has(id));
+  if (!lost) return;
+  const person = await prisma.user.findUnique({ where: { id: lost }, select: { name: true } });
+  throw new AppError(422, `${person?.name ?? "This person"} can't use sign-offs in any of their roles. Choose somebody else.`, { code: "APPROVER_WITHOUT_MODULE" });
+}
+
 approvalRouter.post("/", requirePermission(permissions.APPROVALS_MANAGE), validate(createSchema), async (req, res) => {
   await assertApprovalsEnabled();
   validateChain(req.body.steps);
@@ -127,6 +138,8 @@ approvalRouter.post("/", requirePermission(permissions.APPROVALS_MANAGE), valida
   });
   if (!ticket) throw new AppError(404, "Ticket not found");
   await assertTicketVisible(req, ticket.projectId);
+
+  await assertCanSignOff(req.body.steps);
 
   const created = await prisma.approvalRequest.create({
     data: {
@@ -358,7 +371,7 @@ approvalRouter.post(
  * ================================================================== */
 
 async function loadByToken(token: string) {
-  if (!token || token.length < 20 || token.length > 200) throw new AppError(404, "This approval link isn't available.");
+  if (!token || token.length < 20 || token.length > 200 || !(await isSubModuleAllowed("tickets.signoffs"))) throw new AppError(404, "This approval link isn't available.");
   const step = await prisma.approvalStep.findFirst({
     // Digest first; `guestToken` is the transitional fallback for links minted before hashing
     // and is dropped with that column (see prisma/schema.prisma). Both arms return the SAME 404

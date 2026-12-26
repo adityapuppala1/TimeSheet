@@ -23,6 +23,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Banknote,
   Brain,
@@ -42,6 +43,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { platformCapabilities, platformRoleHas } from "@timesheet/shared";
+import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/skeleton";
@@ -56,6 +59,7 @@ import {
   platformOpsExtrasApi,
   platformRevenueApi,
   type FeatureOverrideEffect,
+  type OrgOverrideView,
   type TimelineEntry
 } from "../../services/platform-admin-api";
 import {
@@ -76,6 +80,9 @@ import {
 } from "./console-ui";
 import { HealthBandPill, HealthSignals } from "./health-ui";
 import { MicrosoftSignInFlag } from "./MicrosoftSignInFlag";
+import { orgPlanAccessKey } from "./plan-access-ui";
+import { WorkspaceModules } from "./WorkspaceModules";
+import { usePlatformAdminAuthStore } from "../../store/platform-admin-auth";
 import { runInBackground } from "../../lib/run-in-background";
 import { formatMinor } from "../../lib/console-format";
 
@@ -102,6 +109,7 @@ function revenueStateHint(state: "paying" | "free" | "trialing" | "not-active" |
   }
 }
 
+const errorCodeOf = (error: unknown) => (error as { response?: { data?: { code?: string } } })?.response?.data?.code;
 const errorMessageOf = (error: unknown) => (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
 
 /** The forecast's own confidence, as a pill. `none` is `muted` rather than `destructive`: refusing
@@ -153,6 +161,8 @@ const TIMELINE_TONE: Record<TimelineEntry["severity"], string> = {
 
 export function PlatformAdminOrgProfile() {
   const { orgId = "" } = useParams();
+  const role = usePlatformAdminAuthStore((s) => s.admin?.role);
+  const canOperate = role ? platformRoleHas(role, platformCapabilities.PLATFORM_OPERATE) : false;
 
   /* Six independent queries rather than one composite endpoint. That is the point of composing:
      each panel fails, loads and refetches on its own, so an unreachable database does not blank the
@@ -484,6 +494,7 @@ export function PlatformAdminOrgProfile() {
         )}
       </ConsoleSection>
 
+      <WorkspaceModules orgId={orgId} canEdit={canOperate} />
       <FeatureOverridesCard orgId={orgId} />
 
       <ConsoleSection title="What operators did to this workspace" description="The control-plane audit trail, filtered to this workspace." flush>
@@ -561,13 +572,19 @@ export function PlatformAdminOrgProfile() {
  * rather than as careful, so the quotas are inputs now, and they go through the same grant
  * classification, the same acknowledgement and the same audit row the switches do.
  */
-function FeatureOverridesCard({ orgId }: { orgId: string }) {
+export function FeatureOverridesCard({ orgId }: { orgId: string }) {
   const queryClient = useQueryClient();
   const overrides = useQuery({ queryKey: ["platform-admin", "org-overrides", orgId], queryFn: () => platformAlertsApi.featureOverrides(orgId), enabled: Boolean(orgId) });
   const [draft, setDraft] = useState<Record<string, boolean | number> | null>(null);
+  /** The state the draft was made from, which a reload in the background must not replace. */
+  const [version, setVersion] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
+  const [outdated, setOutdated] = useState(false);
 
   const view = overrides.data;
+  // What the Modules card holds is neither sent by the server here nor touched by a save.
+  const listed = view?.classified ?? [];
+  const offered = view?.available ?? [];
   const editing = draft !== null;
   /* Judged against the tier as it stands, using the same classification the server will apply — so
      the warning the operator reads and the refusal they would get cannot disagree. */
@@ -582,23 +599,37 @@ function FeatureOverridesCard({ orgId }: { orgId: string }) {
     : [];
 
   const save = useMutation({
-    mutationFn: () => platformAlertsApi.saveFeatureOverrides(orgId, draft ?? {}, acknowledged),
+    mutationFn: () => platformAlertsApi.saveFeatureOverrides(orgId, draft ?? {}, version, acknowledged),
     onSuccess: () => {
       toast.success("Overrides saved");
-      setDraft(null);
-      setAcknowledged(false);
+      stopEditing();
       runInBackground(queryClient.invalidateQueries({ queryKey: ["platform-admin", "org-overrides", orgId] }));
       runInBackground(queryClient.invalidateQueries({ queryKey: ["platform-admin", "org-timeline", orgId] }));
+      runInBackground(queryClient.invalidateQueries({ queryKey: orgPlanAccessKey(orgId) }));
     },
-    onError: (error) => toast.error("Could not save overrides", { description: errorMessageOf(error) })
+    onError: (error) => {
+      if (errorCodeOf(error) === "FEATURE_OVERRIDES_CHANGED") setOutdated(true);
+      else toast.error("Could not save overrides", { description: errorMessageOf(error) });
+    }
   });
+  const stopEditing = () => {
+    setDraft(null);
+    setAcknowledged(false);
+    setOutdated(false);
+  };
+  const startEditing = (from: OrgOverrideView) => {
+    setVersion(from.version);
+    setDraft({ ...from.overrides });
+    setAcknowledged(false);
+    setOutdated(false);
+  };
 
   return (
     <ConsoleSection
       title="Feature overrides"
       description={
         view
-          ? `Per-workspace exceptions to the ${view.effectiveTier} plan. An override that grants something the plan does not include is recorded in the audit trail against your name.`
+          ? `Limits and features that are not modules, where this workspace differs from the ${view.effectiveTier} plan. Modules and their parts are in the card above. An override that grants something the plan does not include is recorded in the audit trail against your name.`
           : "Per-workspace exceptions to the plan defaults."
       }
       actions={
@@ -609,19 +640,16 @@ function FeatureOverridesCard({ orgId }: { orgId: string }) {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setDraft(null);
-                    setAcknowledged(false);
-                  }}
+                  onClick={stopEditing}
                 >
                   Cancel
                 </Button>
-                <Button size="sm" className={PRIMARY_BTN} onClick={() => save.mutate()} disabled={save.isPending || (draftGrants.length > 0 && !acknowledged)}>
+                <Button size="sm" className={PRIMARY_BTN} onClick={() => save.mutate()} disabled={save.isPending || outdated || (draftGrants.length > 0 && !acknowledged)}>
                   {save.isPending ? "Saving…" : "Save overrides"}
                 </Button>
               </>
             ) : (
-              <Button variant="outline" size="sm" onClick={() => setDraft({ ...view.overrides })}>
+              <Button variant="outline" size="sm" onClick={() => startEditing(view)}>
                 Edit overrides
               </Button>
             )}
@@ -632,17 +660,17 @@ function FeatureOverridesCard({ orgId }: { orgId: string }) {
     >
       {overrides.isLoading && <Skeleton className="h-24 w-full rounded-lg" />}
 
-      {view && !editing && view.classified.length === 0 && (
+      {view && !editing && listed.length === 0 && (
         <EmptyState
           icon={KeyRound}
-          title="No overrides — this workspace gets exactly what its plan includes."
+          title="No overrides here — these follow the plan."
           description="Use one to switch a single beta on for a design partner without moving their whole tier and handing them nine other features nobody agreed to."
         />
       )}
 
-      {view && !editing && view.classified.length > 0 && (
+      {view && !editing && listed.length > 0 && (
         <ul className="grid gap-2">
-          {view.classified.map((entry) => (
+          {listed.map((entry) => (
             <li key={entry.key} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-sm">
               <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.key}</span>
               <span className="tabular-nums text-muted-foreground">
@@ -656,11 +684,23 @@ function FeatureOverridesCard({ orgId }: { orgId: string }) {
 
       {view && editing && (
         <>
+          {outdated && (
+            <Alert variant="warning">
+              <AlertTriangle />
+              <AlertTitle>Somebody else saved while you were working</AlertTitle>
+              <AlertDescription>
+                <p>Nothing was saved. Load the latest to start again from it.</p>
+                <Button variant="outline" className="mt-2 min-h-[44px]" onClick={() => runInBackground(overrides.refetch().then((r) => r.data && startEditing(r.data)))}>
+                  Load the latest
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           {/* The capability switches. Offered from the SERVER'S allowlist (`available`), not from
               the keys this workspace happens to have set — otherwise a workspace with no overrides
               would present an editor with nothing in it, which is the common case. */}
           <div className="grid gap-2 sm:grid-cols-2">
-            {view.available
+            {offered
               .filter((entry) => entry.kind === "boolean")
               .map((entry) => {
                 const current = draft?.[entry.key];
@@ -704,7 +744,7 @@ function FeatureOverridesCard({ orgId }: { orgId: string }) {
               blank means "no override, use the plan", and a value above the plan's goes through the
               same acknowledgement gate a capability grant does. */}
           <ul className="grid gap-2">
-            {view.available
+            {offered
               .filter((entry) => entry.kind === "quota")
               .map((entry) => {
                 const current = draft?.[entry.key];

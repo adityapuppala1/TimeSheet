@@ -19,10 +19,14 @@ import {
   HR_PROFILE_FIELD_LABELS,
   hrChangeKinds,
   hrPayrollProfiles,
+  HR_REPORTS,
+  hrReportKeys,
   hrProfileSensitiveFields,
   type HrAccessLogCategory,
+  type HrAccessLogHolds,
   type HrChangeKind,
   type HrPayrollProfile,
+  type HrReportKey,
   type HrProfileSensitiveField
 } from "@timesheet/shared";
 import { HR_ACCESS_LOG_ACTIONS, type HrAccessLogAction } from "../../utils/hr-audit-visibility.js";
@@ -45,8 +49,9 @@ export interface HrAccessLogActionInfo {
   category: HrAccessLogCategory;
   label: string;
   subjectFrom: HrAccessLogSubjectFrom;
-  /** D3: a payroll file with bank and PAN, badged on the page. */
+  /** D3: pay, bank or PAN was shown or given out, badged on the page with what it was. */
   sensitive: boolean;
+  holds?: HrAccessLogHolds;
 }
 
 const REGISTRY: Record<HrAccessLogAction, HrAccessLogActionInfo> = {
@@ -58,7 +63,7 @@ const REGISTRY: Record<HrAccessLogAction, HrAccessLogActionInfo> = {
   "hr.data_exported": { category: "EXPORT", label: "Downloaded HR data", subjectFrom: "documentOwner", sensitive: false },
   "hr.transfer_exported": { category: "EXPORT", label: "Exported a data-transfer file", subjectFrom: "workspace", sensitive: false },
   "hr.payroll_exported": { category: "PAYROLL", label: "Downloaded a payroll file", subjectFrom: "workspace", sensitive: false },
-  "hr.payroll_sensitive_exported": { category: "PAYROLL", label: "Downloaded a payroll file with bank and PAN", subjectFrom: "workspace", sensitive: true },
+  "hr.payroll_sensitive_exported": { category: "PAYROLL", label: "Downloaded a payroll file with bank and PAN", subjectFrom: "workspace", sensitive: true, holds: "BANK_PAN" },
   "hr.payroll_fnf_exported": { category: "PAYROLL", label: "Downloaded full and final inputs", subjectFrom: "workspace", sensitive: false },
   "hr.access_log_viewed": { category: "LOG", label: "Looked at this log", subjectFrom: "none", sensitive: false },
   "hr.access_log_exported": { category: "LOG", label: "Downloaded this log", subjectFrom: "none", sensitive: false },
@@ -66,12 +71,33 @@ const REGISTRY: Record<HrAccessLogAction, HrAccessLogActionInfo> = {
   "hr.profile_viewed": { category: "VIEW", label: "Opened a person's HR profile", subjectFrom: "subjectUserId", sensitive: false },
   "hr.pre_joiner_viewed": { category: "VIEW", label: "Opened a candidate's details", subjectFrom: "documentOwner", sensitive: false },
   "hr.exit_viewed": { category: "VIEW", label: "Opened an exit record", subjectFrom: "subjectUserId", sensitive: false },
+  // Programme phase 6 (D18, D23).
+  "hr.performance_review_viewed": { category: "VIEW", label: "Opened a performance review", subjectFrom: "subjectUserId", sensitive: false },
+  "hr.performance_exported": { category: "EXPORT", label: "Downloaded a review cycle", subjectFrom: "workspace", sensitive: false },
+  // Programme phase 7 D5. Private reports have no action here: their openings are in the report's own log, which only its readers see.
+  "hr.case_file_opened": { category: "DOCUMENT", label: "Opened a file of an HR help request", subjectFrom: "subjectUserId", sensitive: false },
+  "hr.expense_receipt_opened": { category: "DOCUMENT", label: "Opened an expense receipt", subjectFrom: "subjectUserId", sensitive: false },
+  "hr.expense_batch_downloaded": { category: "EXPORT", label: "Downloaded a payment list", subjectFrom: "workspace", sensitive: false },
+  // Programme phase 5 (D10, D16, D20). A letter is recorded when its pay was shown, and at every download.
+  "hr.joining_details_viewed": { category: "VIEW", label: "Opened what a joiner filled in", subjectFrom: "documentOwner", sensitive: false },
+  "hr.background_check_viewed": { category: "VIEW", label: "Opened a background check", subjectFrom: "documentOwner", sensitive: false },
+  "hr.letter_viewed": { category: "VIEW", label: "Opened a letter with pay", subjectFrom: "documentOwner", sensitive: false },
+  "hr.letter_downloaded": { category: "DOCUMENT", label: "Downloaded a letter", subjectFrom: "documentOwner", sensitive: false },
+  "hr.assets_exported": { category: "EXPORT", label: "Downloaded the equipment list", subjectFrom: "workspace", sensitive: false },
+  // Programme phase 8 D17. A reveal of a waiting change writes hr.pay_viewed too.
+  "hr.pay_viewed": { category: "VIEW", label: "Opened a pay record", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.pay_review_viewed": { category: "VIEW", label: "Opened the lines of a pay review", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  "hr.pay_review_exported": { category: "EXPORT", label: "Downloaded a pay review", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  "hr.payroll_pay_exported": { category: "PAYROLL", label: "Downloaded a payroll file with pay", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  // Programme phase 9 D14.
+  "hr.report_downloaded": { category: "EXPORT", label: "Downloaded an HR report", subjectFrom: "workspace", sensitive: false },
+  "hr.report_opened": { category: "VIEW", label: "Opened a sensitive HR report", subjectFrom: "workspace", sensitive: false },
   // Gap fix A5 (services/hr-access-report/access-log-retention.ts).
   "hr.access_log_pruned": { category: "LOG", label: "Removed rows past the keep period", subjectFrom: "none", sensitive: false }
 };
 
 /** The actions whose subject may be a candidate record (metadata.preJoinerId). */
-export const HR_ACCESS_LOG_CANDIDATE_ACTIONS: readonly HrAccessLogAction[] = ["hr.document_viewed", "hr.pre_joiner_viewed", "hr.data_exported"];
+export const HR_ACCESS_LOG_CANDIDATE_ACTIONS: readonly HrAccessLogAction[] = ["hr.document_viewed", "hr.pre_joiner_viewed", "hr.data_exported", "hr.joining_details_viewed", "hr.background_check_viewed", "hr.letter_viewed", "hr.letter_downloaded"];
 
 /** The registry entry, or null for any action outside the D2 allowlist. */
 export function accessLogActionOf(action: string): HrAccessLogActionInfo | null {
@@ -215,6 +241,18 @@ function logExportDetail(meta: AuditMetadata): string | null {
   return joined([rangeDetail(meta), rows === null ? null : rowsText]);
 }
 
+/** Programme phase 9: "Headcount · 12 rows". */
+function reportDetail(meta: AuditMetadata): string | null {
+  const report = textOf(meta, "report");
+  const key = inList<HrReportKey>(hrReportKeys, report);
+  const rows = countOf(meta, "rows");
+  const rowsText = rows === 1 ? "1 row" : `${rows} rows`;
+  const name = report === "DASHBOARD" ? "HR dashboard" : null;
+  return joined([key ? HR_REPORTS[key].label : name, rows === null ? null : rowsText]);
+}
+const codeDetail = (meta: AuditMetadata) => textOf(meta, "code");
+const PERFORMANCE_FILES: Partial<Record<string, string>> = { progress: "Progress", ratings: "Ratings" };
+
 /** One builder per action; tsc refuses an action without one. */
 const DETAIL_BUILDERS: Record<HrAccessLogAction, (meta: AuditMetadata, documentTypeName: string | null) => string | null> = {
   "hr.profile_revealed": fieldLabel,
@@ -230,6 +268,22 @@ const DETAIL_BUILDERS: Record<HrAccessLogAction, (meta: AuditMetadata, documentT
   "hr.profile_viewed": () => null,
   "hr.pre_joiner_viewed": () => null,
   "hr.exit_viewed": exitViewDetail,
+  "hr.performance_review_viewed": () => null,
+  "hr.performance_exported": (meta) => PERFORMANCE_FILES[textOf(meta, "kind") ?? ""] ?? null,
+  "hr.case_file_opened": codeDetail,
+  "hr.expense_receipt_opened": codeDetail,
+  "hr.expense_batch_downloaded": codeDetail,
+  "hr.joining_details_viewed": () => null,
+  "hr.background_check_viewed": () => null,
+  "hr.letter_viewed": codeDetail,
+  "hr.letter_downloaded": codeDetail,
+  "hr.assets_exported": () => null,
+  "hr.pay_viewed": () => null,
+  "hr.pay_review_viewed": () => null,
+  "hr.pay_review_exported": () => null,
+  "hr.payroll_pay_exported": (meta) => payrollDetail(meta, false),
+  "hr.report_downloaded": reportDetail,
+  "hr.report_opened": reportDetail,
   "hr.access_log_pruned": pruneDetail
 };
 

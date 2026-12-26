@@ -1,21 +1,23 @@
 /**
  * /api/attendance/admin — workspace configuration for Attendance & Leave (V17 A1).
  *
- * Super admin only, like every other workspace switch. Reads are allowed without the plan
+ * A super admin or an HR Admin with hr:config (requireAttendanceSettings): this router is what Workspace settings > Attendance & Leave
+ * uses, and nothing else. The AI switches inside it stay a super admin's (attendanceSettingsFor). Reads are allowed without the plan
  * entitlement so the settings tab can render its locked/upgrade state from real data; every WRITE
  * refuses with 403 when the plan lacks `attendanceEnabled`, and the AI-insight toggles additionally
  * need `attendanceAiInsightsEnabled`. Server-side, because a hidden button is not a gate.
  *
- * Everything here is audited under `attendance.*`, the same as sibling settings.
+ * Everything here is audited under `attendance.*`: ids and the names of what changed, never a value.
  */
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
-import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
+import { requireAuth } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { requireAttendanceSettings } from "../middleware/hr-access.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
-import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
+import { COUNTED_PEOPLE, NOT_DEACTIVATED } from "../services/people-visibility.service.js";
 import {
   assertAttendanceEntitled,
   attendanceSettingsBody,
@@ -30,10 +32,11 @@ import { shiftAssignmentBody, shiftBody } from "../services/attendance-shift.ser
 import { scopeColumns } from "../utils/scope-columns.js";
 import { assertKnownScopeSites, deleteSiteAndScopes } from "../services/policy-scope-sites.service.js";
 import { publicSite, siteBody } from "../services/attendance-site.service.js";
-import { saveAttendanceSettings } from "../services/settings-save.service.js";
+import { deleteShiftOffRoster, rosterImpact } from "../services/attendance-roster/switch-off.js";
+import { attendanceSettingsFor, saveAttendanceSettings } from "../services/settings-save.service.js";
 
 export const attendanceSettingsRouter = Router();
-attendanceSettingsRouter.use(requireAuth, requireSuperAdmin);
+attendanceSettingsRouter.use(requireAuth, requireAttendanceSettings);
 
 const idParams = z.object({ id: z.string().min(1).max(64) });
 
@@ -65,11 +68,22 @@ attendanceSettingsRouter.get("/impact", async (_req, res) => {
   res.json({ people: await prisma.user.count({ where: COUNTED_PEOPLE }) });
 });
 
+/** For the person pickers of the tab (shift assignments, balance adjustments): an HR Admin may not list accounts through /api/users. */
+attendanceSettingsRouter.get("/people", async (_req, res) => {
+  res.json({ items: await prisma.user.findMany({ where: COUNTED_PEOPLE, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 5000 }) });
+});
+
+/** What switching the roster off would take away (programme phase 9 D22): the settings page says it before it asks. */
+attendanceSettingsRouter.get("/roster-impact", async (_req, res) => {
+  res.json(await rosterImpact());
+});
+
 
 attendanceSettingsRouter.put("/settings", validate(z.object({ body: attendanceSettingsBody })), async (req, res) => {
   await assertAttendanceEntitled();
   // validate() checks but does not replace req.body, so parse again for the typed, trimmed value.
-  res.json(await saveAttendanceSettings(req.user!.id, attendanceSettingsBody.parse(req.body)));
+  const body = await attendanceSettingsFor(req.user!, attendanceSettingsBody.parse(req.body));
+  res.json(await saveAttendanceSettings(req.user!.id, body));
 });
 
 /* ------------------------------------------------------------------ *
@@ -106,7 +120,7 @@ attendanceSettingsRouter.post("/calendars", validate(z.object({ body: calendarBo
       if (isDefault) await tx.holidayCalendar.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
       return tx.holidayCalendar.create({ data: scopeColumns({ name: body.name, description: body.description ?? null, isDefault, maxOptionalPerYear: body.maxOptionalPerYear ?? null, scopeEmploymentTypes: body.scopeEmploymentTypes, scopeSiteIds: body.scopeSiteIds }) });
     });
-    await audit(req.user!.id, "attendance.calendar_created", "HolidayCalendar", created.id, body);
+    await audit(req.user!.id, "attendance.calendar_created", "HolidayCalendar", created.id, { fields: Object.keys(body) });
     res.status(201).json(created);
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(409, "A calendar with that name already exists.");
@@ -129,7 +143,7 @@ attendanceSettingsRouter.put(
         }
         return tx.holidayCalendar.update({ where: { id }, data: scopeColumns(body) });
       });
-      await audit(req.user!.id, "attendance.calendar_updated", "HolidayCalendar", id, body);
+      await audit(req.user!.id, "attendance.calendar_updated", "HolidayCalendar", id, { fields: Object.keys(body) });
       res.json(updated);
     } catch (error) {
       if (isUniqueViolation(error)) throw new AppError(409, "A calendar with that name already exists.");
@@ -142,13 +156,13 @@ attendanceSettingsRouter.put(
 attendanceSettingsRouter.delete("/calendars/:id", validate(z.object({ params: idParams })), async (req, res) => {
   await assertAttendanceEntitled();
   const id = String(req.params.id);
-  const calendar = await prisma.holidayCalendar.findUnique({ where: { id }, select: { isDefault: true, name: true } });
+  const calendar = await prisma.holidayCalendar.findUnique({ where: { id }, select: { isDefault: true } });
   if (!calendar) throw new AppError(404, "Calendar not found");
   // Deleting the default would leave every unassigned person with no holidays and no warning.
   if (calendar.isDefault) throw new AppError(409, "Make another calendar the default before deleting this one.");
   // Holidays cascade; assigned people fall back to the default (onDelete: SetNull).
   await prisma.holidayCalendar.delete({ where: { id } });
-  await audit(req.user!.id, "attendance.calendar_deleted", "HolidayCalendar", id, { name: calendar.name });
+  await audit(req.user!.id, "attendance.calendar_deleted", "HolidayCalendar", id);
   res.status(204).end();
 });
 
@@ -172,7 +186,7 @@ attendanceSettingsRouter.post(
       const created = await prisma.holiday.create({
         data: { calendarId, date: new Date(`${body.date}T00:00:00Z`), name: body.name, isOptional: Boolean(body.isOptional) }
       });
-      await audit(req.user!.id, "attendance.holiday_created", "Holiday", created.id, { calendarId, ...body });
+      await audit(req.user!.id, "attendance.holiday_created", "Holiday", created.id, { calendarId, fields: Object.keys(body) });
       res.status(201).json({ ...created, date: toDateOnly(created.date) });
     } catch (error) {
       if (isUniqueViolation(error)) throw new AppError(409, "This calendar already has a holiday on that date.");
@@ -201,7 +215,7 @@ attendanceSettingsRouter.put(
           ...(body.date !== undefined ? { date: new Date(`${body.date}T00:00:00Z`) } : {})
         }
       });
-      await audit(req.user!.id, "attendance.holiday_updated", "Holiday", holidayId, { calendarId, ...body });
+      await audit(req.user!.id, "attendance.holiday_updated", "Holiday", holidayId, { calendarId, fields: Object.keys(body) });
       res.json({ ...updated, date: toDateOnly(updated.date) });
     } catch (error) {
       if (isUniqueViolation(error)) throw new AppError(409, "This calendar already has a holiday on that date.");
@@ -237,7 +251,7 @@ attendanceSettingsRouter.post("/missed-reasons", validate(z.object({ body: reaso
   const body = reasonOptionBody.parse(req.body);
   try {
     const created = await prisma.missedReasonOption.create({ data: body });
-    await audit(req.user!.id, "attendance.reason_created", "MissedReasonOption", created.id, body);
+    await audit(req.user!.id, "attendance.reason_created", "MissedReasonOption", created.id, { fields: Object.keys(body) });
     res.status(201).json(created);
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(409, "A reason with that code already exists.");
@@ -274,7 +288,7 @@ attendanceSettingsRouter.put(
     if (body.enabled === false) await assertNotLastEnabledReason(id);
     try {
       const updated = await prisma.missedReasonOption.update({ where: { id }, data: body });
-      await audit(req.user!.id, "attendance.reason_updated", "MissedReasonOption", id, body);
+      await audit(req.user!.id, "attendance.reason_updated", "MissedReasonOption", id, { fields: Object.keys(body) });
       res.json(updated);
     } catch (error) {
       if (isNotFound(error)) throw new AppError(404, "Reason not found");
@@ -297,7 +311,7 @@ attendanceSettingsRouter.delete("/missed-reasons/:id", validate(z.object({ param
  * Shifts / rosters (7.0.0)
  *
  * With no shift assigned, everyone keeps the workspace day — so an empty list is the old
- * behaviour. Reads are open to the super admin like the rest of this router; writes need the plan.
+ * behaviour. Reads are open like the rest of this router; writes need the plan.
  * ------------------------------------------------------------------ */
 
 /**
@@ -319,9 +333,7 @@ attendanceSettingsRouter.post("/sites", validate(z.object({ body: siteBody })), 
   const body = siteBody.parse(req.body);
   try {
     const created = await prisma.attendanceSite.create({ data: body });
-    // The site's own centre is admin configuration, not anyone's location; still, the audit row
-    // only needs the name and size.
-    await audit(req.user!.id, "attendance.site_created", "AttendanceSite", created.id, { name: body.name, radiusM: body.radiusM });
+    await audit(req.user!.id, "attendance.site_created", "AttendanceSite", created.id, { fields: Object.keys(body) });
     res.status(201).json(publicSite(created));
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(409, "A site with that name already exists.");
@@ -335,7 +347,7 @@ attendanceSettingsRouter.put("/sites/:id", validate(z.object({ params: idParams,
   const body = siteBody.parse(req.body);
   try {
     const updated = await prisma.attendanceSite.update({ where: { id }, data: body });
-    await audit(req.user!.id, "attendance.site_updated", "AttendanceSite", id, { name: body.name, radiusM: body.radiusM, enabled: body.enabled });
+    await audit(req.user!.id, "attendance.site_updated", "AttendanceSite", id, { fields: Object.keys(body) });
     res.json(publicSite(updated));
   } catch (error) {
     if (isNotFound(error)) throw new AppError(404, "Site not found");
@@ -387,7 +399,7 @@ attendanceSettingsRouter.post("/shifts", validate(z.object({ body: shiftBody }))
   const body = shiftBody.parse(req.body);
   try {
     const created = await prisma.attendanceShift.create({ data: body });
-    await audit(req.user!.id, "attendance.shift_created", "AttendanceShift", created.id, body);
+    await audit(req.user!.id, "attendance.shift_created", "AttendanceShift", created.id, { fields: Object.keys(body) });
     res.status(201).json(created);
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(409, "A shift with that name already exists.");
@@ -401,7 +413,7 @@ attendanceSettingsRouter.put("/shifts/:id", validate(z.object({ params: idParams
   const body = shiftBody.parse(req.body);
   try {
     const updated = await prisma.attendanceShift.update({ where: { id }, data: body });
-    await audit(req.user!.id, "attendance.shift_updated", "AttendanceShift", id, body);
+    await audit(req.user!.id, "attendance.shift_updated", "AttendanceShift", id, { fields: Object.keys(body) });
     res.json(updated);
   } catch (error) {
     if (isNotFound(error)) throw new AppError(404, "Shift not found");
@@ -413,9 +425,9 @@ attendanceSettingsRouter.put("/shifts/:id", validate(z.object({ params: idParams
 attendanceSettingsRouter.delete("/shifts/:id", validate(z.object({ params: idParams })), async (req, res) => {
   await assertAttendanceEntitled();
   const id = String(req.params.id);
-  const result = await prisma.attendanceShift.deleteMany({ where: { id } });
-  if (result.count === 0) throw new AppError(404, "Shift not found");
-  await audit(req.user!.id, "attendance.shift_deleted", "AttendanceShift", id);
+  const taken = await deleteShiftOffRoster(id);
+  if (taken === null) throw new AppError(404, "Shift not found");
+  await audit(req.user!.id, "attendance.shift_deleted", "AttendanceShift", id, taken);
   res.status(204).end();
 });
 
@@ -424,7 +436,8 @@ attendanceSettingsRouter.post("/shift-assignments", validate(z.object({ body: sh
   const body = shiftAssignmentBody.parse(req.body);
   const [shift, person] = await Promise.all([
     prisma.attendanceShift.findUnique({ where: { id: body.shiftId }, select: { id: true } }),
-    prisma.user.findFirst({ where: { id: body.userId ?? body.managerId, ...COUNTED_PEOPLE }, select: { id: true } })
+    // A shift is worked by an employee; the manager whose team works it may be external.
+    prisma.user.findFirst({ where: body.userId ? { id: body.userId, ...COUNTED_PEOPLE } : { id: body.managerId, ...NOT_DEACTIVATED, isAgent: false }, select: { id: true } })
   ]);
   if (!shift) throw new AppError(404, "Shift not found");
   if (!person) throw new AppError(404, body.userId ? "Person not found" : "Manager not found");
@@ -437,7 +450,7 @@ attendanceSettingsRouter.post("/shift-assignments", validate(z.object({ body: sh
       effectiveTo: body.effectiveTo ? new Date(`${body.effectiveTo}T00:00:00Z`) : null
     }
   });
-  await audit(req.user!.id, "attendance.shift_assigned", "AttendanceShiftAssignment", created.id, body);
+  await audit(req.user!.id, "attendance.shift_assigned", "AttendanceShiftAssignment", created.id, { shiftId: body.shiftId, userId: body.userId ?? null, managerId: body.managerId ?? null });
   res.status(201).json(created);
 });
 

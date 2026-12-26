@@ -33,7 +33,12 @@
  *      refusal names the granting keys. Nobody arrives at a grant by accident.
  *   3. Every write lands in `platformAudit` with the before, the after, and the granting keys — so
  *      "who gave Acme the AI copilot, and when" is one query rather than an archaeology project.
+ *
+ * THE MODULE TABLE HOLDS THE REST. Whole modules and their parts are answered under "Modules" (plan-access.service.ts), in the
+ * same JSON column. Those keys are not shown here, are refused when they are sent, and a save carries the stored ones along. A
+ * save is made from a `version` and under a lock, so neither card can write over the other or over a colleague.
  */
+import { columnsHeldByModules } from "@timesheet/shared";
 import { Prisma } from "../generated/control-client/index.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { AppError } from "../middleware/error.js";
@@ -42,8 +47,10 @@ import {
   FEATURE_OVERRIDE_KEYS,
   grantingKeys,
   OVERRIDABLE_FEATURES,
+  planExceptionsOf,
   readFeatureOverrides,
   validateOverrideInput,
+  versionOf,
   type ClassifiedOverride,
   type FeatureOverrideKey,
   type FeatureOverrides
@@ -57,11 +64,13 @@ export interface OrgOverrideView {
   /** The tier the workspace is entitled to RIGHT NOW, trial included — the same answer
    *  `plan-limits.service.ts` resolves, so the console's judgement and the enforcement agree. */
   effectiveTier: string;
+  /** Send it back with a save. Another value on the server means somebody saved in between. */
+  version: string;
   overrides: FeatureOverrides;
   classified: ClassifiedOverride[];
   grants: FeatureOverrideKey[];
   /**
-   * Every key that MAY be overridden, with what this workspace's tier gives it.
+   * Every key that MAY be overridden HERE (not the ones the module table holds), with what this workspace's tier gives it.
    *
    * Sent to the console rather than hard-coded there: the allowlist in `utils/feature-overrides.ts`
    * is the authority, and a second copy in a React component is a list of switches that silently
@@ -71,25 +80,51 @@ export interface OrgOverrideView {
   available: Array<{ key: FeatureOverrideKey; kind: "boolean" | "quota"; tierValue: boolean | number }>;
 }
 
-/** The allowlist, resolved against one tier's row. */
-const availableFor = (tierLimit: Record<string, unknown>) =>
-  FEATURE_OVERRIDE_KEYS.map((key) => ({ key, kind: OVERRIDABLE_FEATURES[key], tierValue: tierLimit[key] as boolean | number }));
+type Db = Pick<Prisma.TransactionClient, "organization" | "planTierLimit">;
+interface Loaded {
+  org: { id: string; slug: string; featureOverrides: unknown };
+  tier: string;
+  tierLimit: Record<string, unknown>;
+  /** Keys of the module table: stored in the same column, changed there. */
+  held: string[];
+  /** This card's own overrides. */
+  own: FeatureOverrides;
+}
 
-async function loadOrgAndTier(orgId: string) {
-  const org = await controlPrisma.organization.findUnique({ where: { id: orgId } });
+async function loadOrgAndTier(db: Db, orgId: string): Promise<Loaded> {
+  const org = await db.organization.findUnique({ where: { id: orgId } });
   if (!org) throw new AppError(404, "Organization not found");
   const tier = effectiveTier(org);
-  const tierLimit = await controlPrisma.planTierLimit.findUnique({ where: { tier } });
+  const tierLimit = await db.planTierLimit.findUnique({ where: { tier } });
   if (!tierLimit) throw new AppError(409, `This deployment has no plan-tier row for ${tier}, so an override cannot be judged against it.`);
-  return { org, tier, tierLimit };
+  const held = columnsHeldByModules(planExceptionsOf(org).parts);
+  return { org, tier, tierLimit: tierLimit as unknown as Record<string, unknown>, held, own: split(org.featureOverrides, held).own };
+}
+
+function split(stored: unknown, held: readonly string[]): { own: FeatureOverrides; kept: FeatureOverrides } {
+  const entries = Object.entries(readFeatureOverrides(stored));
+  return { own: Object.fromEntries(entries.filter(([key]) => !held.includes(key))), kept: Object.fromEntries(entries.filter(([key]) => held.includes(key))) };
+}
+
+const versionFor = ({ tier, held, own }: Pick<Loaded, "tier" | "held" | "own">) => versionOf([tier, [...held].sort((a, b) => a.localeCompare(b)), Object.entries(own).sort(([a], [b]) => a.localeCompare(b))]);
+
+function viewOf(loaded: Loaded): OrgOverrideView {
+  const { org, tier, tierLimit, held, own } = loaded;
+  const classified = classifyOverrides(tierLimit, own);
+  return {
+    organizationId: org.id,
+    slug: org.slug,
+    effectiveTier: tier,
+    version: versionFor(loaded),
+    overrides: own,
+    classified,
+    grants: grantingKeys(classified),
+    available: FEATURE_OVERRIDE_KEYS.filter((key) => !held.includes(key)).map((key) => ({ key, kind: OVERRIDABLE_FEATURES[key], tierValue: tierLimit[key] as boolean | number }))
+  };
 }
 
 export async function getOrgFeatureOverrides(orgId: string): Promise<OrgOverrideView> {
-  const { org, tier, tierLimit } = await loadOrgAndTier(orgId);
-  const overrides = readFeatureOverrides(org.featureOverrides);
-  const limit = tierLimit as unknown as Record<string, unknown>;
-  const classified = classifyOverrides(limit, overrides);
-  return { organizationId: org.id, slug: org.slug, effectiveTier: tier, overrides, classified, grants: grantingKeys(classified), available: availableFor(limit) };
+  return viewOf(await loadOrgAndTier(controlPrisma, orgId));
 }
 
 /**
@@ -98,7 +133,8 @@ export async function getOrgFeatureOverrides(orgId: string): Promise<OrgOverride
  * REPLACE, NOT MERGE, and that is the safer of the two. A merge means there is no way to remove an
  * override except by knowing it is there — so a key set by somebody who has since left stays set
  * forever, invisibly, because nobody thought to unset what they could not see. `{}` clears
- * everything, which is a sentence an operator can say out loud.
+ * everything, which is a sentence an operator can say out loud. "Everything" is this card's own keys: what the module table
+ * holds is kept.
  *
  * THE GRANT GATE. Any key that hands out something the tier forbids requires `acknowledgeGrants`.
  * Without it this refuses with a 422 that NAMES those keys.
@@ -106,13 +142,13 @@ export async function getOrgFeatureOverrides(orgId: string): Promise<OrgOverride
 export async function setOrgFeatureOverrides(input: {
   orgId: string;
   overrides: FeatureOverrides;
+  /** The state the save was made from (OrgOverrideView.version). */
+  version: string;
   acknowledgeGrants: boolean;
   actorLabel: string;
   reason?: string;
   ipAddress?: string;
 }): Promise<OrgOverrideView> {
-  const { org, tier, tierLimit } = await loadOrgAndTier(input.orgId);
-
   // VALIDATED, then sanitised, before anything is classified.
   //
   // The order matters twice over. An unknown key can never reach the stored column and so can never
@@ -126,32 +162,28 @@ export async function setOrgFeatureOverrides(input: {
   if (errors.length > 0) {
     throw new AppError(422, `That override could not be saved: ${errors.join(" ")}`, { code: "OVERRIDE_INVALID" });
   }
-  const classified = classifyOverrides(tierLimit as unknown as Record<string, unknown>, clean);
-  const grants = grantingKeys(classified);
-
-  if (grants.length > 0 && !input.acknowledgeGrants) {
-    throw new AppError(
-      422,
-      // The granting keys are NAMED in the message rather than carried in a structured field:
-      // `AppError` takes a code and nothing else, and the console already knows which keys grant
-      // because `GET` hands it the same classification this refusal was computed from. The message
-      // is the backstop for anything calling the API directly, and it has to be readable.
-      `This would grant ${grants.join(", ")} beyond what the ${tier} plan includes. That is allowed, but it has to be deliberate — confirm the grant and it will be recorded against your name in the audit trail.`,
-      { code: "OVERRIDE_GRANTS_BEYOND_PLAN" }
-    );
-  }
-
-  const before = readFeatureOverrides(org.featureOverrides);
-  await controlPrisma.organization.update({
-    where: { id: org.id },
-    data: {
-      // SQL NULL rather than `{}` when empty, so "no override" is ONE state in the database rather
-      // than two every reader would have to treat alike. `Prisma.DbNull` and not a bare `null`: on
-      // a nullable Json column Prisma cannot tell a bare null from the JSON value `null`, which
-      // would be a third state and the worst of the three.
-      featureOverrides: Object.keys(clean).length ? (clean as Prisma.InputJsonValue) : Prisma.DbNull
+  const { loaded, before, after } = await controlPrisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM Organization WHERE id = ${input.orgId} FOR UPDATE`;
+    const current = await loadOrgAndTier(tx, input.orgId);
+    if (versionFor(current) !== input.version) {
+      throw new AppError(409, "Somebody else changed this workspace while you were working. Reload to see their changes.", { code: "FEATURE_OVERRIDES_CHANGED" });
     }
+    refuseHeldKeys(clean, current.held);
+    refuseUnconfirmedGrants(classifyOverrides(current.tierLimit, clean), current.tier, input.acknowledgeGrants);
+    const stored = { ...split(current.org.featureOverrides, current.held).kept, ...clean };
+    await tx.organization.update({
+      where: { id: current.org.id },
+      data: {
+        // SQL NULL rather than `{}` when empty, so "no override" is ONE state in the database rather
+        // than two every reader would have to treat alike. `Prisma.DbNull` and not a bare `null`: on
+        // a nullable Json column Prisma cannot tell a bare null from the JSON value `null`, which
+        // would be a third state and the worst of the three.
+        featureOverrides: Object.keys(stored).length ? (stored as Prisma.InputJsonValue) : Prisma.DbNull
+      }
+    });
+    return { loaded: { ...current, own: clean }, before: readFeatureOverrides(current.org.featureOverrides), after: stored };
   });
+  const view = viewOf(loaded);
 
   // AWAITED, not detached. The whole promise of this feature is that a grant cannot happen
   // unrecorded, and a fire-and-forget audit write is a recording that may or may not exist.
@@ -160,10 +192,27 @@ export async function setOrgFeatureOverrides(input: {
     input.actorLabel,
     "organization.feature_overrides_set",
     "Organization",
-    org.id,
-    { slug: org.slug, tier, keys: Object.keys(clean), grants },
-    { reason: input.reason, ipAddress: input.ipAddress, before, after: clean as Prisma.InputJsonValue }
+    view.organizationId,
+    { slug: view.slug, tier: view.effectiveTier, keys: Object.keys(clean), grants: view.grants },
+    { reason: input.reason, ipAddress: input.ipAddress, before, after: after as Prisma.InputJsonValue }
   );
 
-  return { organizationId: org.id, slug: org.slug, effectiveTier: tier, overrides: clean, classified, grants, available: availableFor(tierLimit as unknown as Record<string, unknown>) };
+  return view;
+}
+
+function refuseHeldKeys(sent: FeatureOverrides, held: readonly string[]): void {
+  const wrong = Object.keys(sent).filter((key) => held.includes(key));
+  if (wrong.length > 0) throw new AppError(422, `${wrong.join(", ")} is changed under Modules, not here. Nothing was saved.`, { code: "OVERRIDE_IN_MODULES" });
+}
+
+/** The granting keys are NAMED in the message as well: the console works out the same list, and anything calling the API
+ *  directly has only the message to go by. */
+function refuseUnconfirmedGrants(classified: ClassifiedOverride[], tier: string, acknowledged: boolean): void {
+  const grants = grantingKeys(classified);
+  if (grants.length === 0 || acknowledged) return;
+  throw new AppError(
+    422,
+    `This would grant ${grants.join(", ")} beyond what the ${tier} plan includes. That is allowed, but it has to be deliberate — confirm the grant and it will be recorded against your name in the audit trail.`,
+    { code: "OVERRIDE_GRANTS_BEYOND_PLAN" }
+  );
 }

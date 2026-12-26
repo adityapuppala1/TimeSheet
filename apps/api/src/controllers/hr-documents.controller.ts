@@ -16,7 +16,15 @@
  *     POST   /:documentId/verify              hr:manage            verifyHrDocument
  *     POST   /:documentId/reject              hr:manage            rejectHrDocument
  *     POST   /:documentId/purge               hr:manage            requestHrDocumentPurge
- *     DELETE /:documentId                     signed in            deleteHrDocument (the service decides)
+ *     POST   /:documentId/change-requests/replace   signed in, upload limiter, multipart   requestHrDocumentReplace (the owner only;
+ *                                                                    the service decides)
+ *     POST   /:documentId/change-requests/remove    signed in      requestHrDocumentRemoval (the same)
+ *     DELETE /:documentId                     signed in            deleteHrDocument (the service decides: HR only since round 3)
+ *     POST   /:documentId/versions            signed in, upload limiter, multipart   uploadHrDocumentVersion (owner or hr:manage;
+ *                                                                    the service decides)
+ *     GET    /:documentId/versions            hr:manage            listHrDocumentVersions (round 3; never the owner)
+ *     POST   /:documentId/restore-version     hr:manage            restoreHrDocumentVersion (:documentId = the older version)
+ *     POST   /:documentId/undelete            hr:manage            undeleteHrDocument
  *   hrMyDocumentsRouter at /profile/me/documents
  *     GET    /                                signed in            listHrDocuments(actor, actor.id, "self", {})
  *     POST   /                                signed in, upload limiter, multipart   uploadHrDocument(actor, actor.id, "self", ...)
@@ -76,6 +84,7 @@ import {
   HR_DOCUMENT_MAX_BYTES,
   HR_UNKNOWN_KEY_MESSAGE,
   hrDocumentReasonSchema,
+  hrDocumentReplaceFieldsSchema,
   hrDocumentTypeInputSchema,
   hrDocumentUploadFieldsSchema,
   hrStrictObject,
@@ -90,11 +99,13 @@ import {
   hrDocumentDownloadRateLimit,
   hrDocumentUploadAdmission,
   hrDocumentUploadRateLimit,
+  hrWriteRateLimit,
   hrDocumentUploadSlot
 } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
-import { hrDocumentUpload, preserveTenantContext } from "../middleware/upload.js";
+import { hrDocumentReplaceUpload, hrDocumentUpload, preserveTenantContext } from "../middleware/upload.js";
 import type { HrActor } from "../services/hr-change/registry.js";
+import { requestHrDocumentRemoval, requestHrDocumentReplace } from "../services/hr-documents/document-change.handler.js";
 import { listExpiringHrDocuments } from "../services/hr-documents/document-expiry.js";
 import { requestHrDocumentPurge } from "../services/hr-documents/document-purge.handler.js";
 import { getHrDocumentStorage } from "../services/hr-documents/document-quota.js";
@@ -109,8 +120,12 @@ import {
   downloadHrDocument,
   listHrDocumentQueue,
   listHrDocuments,
+  listHrDocumentVersions,
   rejectHrDocument,
+  restoreHrDocumentVersion,
+  undeleteHrDocument,
   uploadHrDocument,
+  uploadHrDocumentVersion,
   verifyHrDocument,
   type HrDocumentUpload,
   type HrDocumentVia
@@ -143,6 +158,11 @@ const noBody = hrStrictObject({});
 const noQuery = hrStrictObject({});
 const typesQuery = hrStrictObject({ includeArchived: z.enum(["true", "false"], "Choose whether to include archived types.").optional() });
 const personListQuery = hrStrictObject({ includeDeleted: z.enum(["true", "false"], "Choose whether to include deleted documents.").optional() });
+/** A new version's fields: the upload's, minus the type (the document's own is used). */
+const versionFieldsSchema = hrStrictObject({
+  expiresOn: z.string("Enter a valid date (YYYY-MM-DD).").regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date (YYYY-MM-DD).").optional(),
+  maskedCopyConfirmed: z.literal("true", "Confirm that the copy is masked.").optional()
+});
 const archiveBody = hrStrictObject({ archived: z.boolean("Choose whether the type is archived.") });
 const TAKE_MESSAGE = `Enter a page size of 1 to ${QUEUE_TAKE_MAX}.`;
 const queueQuery = hrStrictObject({
@@ -161,7 +181,7 @@ const queueQuery = hrStrictObject({
 /** The service actor: the signed-in user's id, role and resolved keys, and req.ip. Shared with hr-policy-library.controller.ts. */
 export function hrActorOf(req: Request): HrActor {
   const user = req.user!;
-  return { id: user.id, role: user.role, permissions: user.permissions ?? [], ip: req.ip };
+  return { id: user.id, role: user.role, permissions: user.permissions ?? [], deniedModules: user.deniedModules, ip: req.ip };
 }
 const actorOf = hrActorOf;
 
@@ -259,6 +279,7 @@ export function hrUploadChain(parser: multer.Multer): RequestHandler[] {
   return [hrDocumentUploadRateLimit, requireMultipart, refuseDeclaredOversize, requireDocumentsModule, hrDocumentUploadAdmission, parseUploadForm];
 }
 const uploadChain = hrUploadChain(hrDocumentUpload);
+const replaceChain = hrUploadChain(hrDocumentReplaceUpload);
 
 /** The client hung up (while the upload waited for a slot, say): nobody is left to answer. */
 const clientGone = (req: Request, res: Response) => req.socket.destroyed || res.destroyed;
@@ -404,11 +425,52 @@ hrDocumentsRouter.post("/:documentId/purge", requireHrAccess(permissions.HR_MANA
   res.json(await requestHrDocumentPurge(actorOf(req), documentIdOf(req), body));
 });
 
+// HR document changes R10: the owner asks, HR decides through /hr/approvals. Signed in only: the service judges the owner.
+hrDocumentsRouter.post("/:documentId/change-requests/replace", ...replaceChain, async (req, res) => {
+  await runHrUpload(
+    req,
+    res,
+    (raw) => hrDocumentReplaceFieldsSchema.parse(raw),
+    (upload) => requestHrDocumentReplace(actorOf(req), documentIdOf(req), upload)
+  );
+});
+
+hrDocumentsRouter.post("/:documentId/change-requests/remove", hrWriteRateLimit("documentRequests"), async (req, res) => {
+  const body = hrDocumentReasonSchema.parse(bodyOf(req));
+  res.json(await requestHrDocumentRemoval(actorOf(req), documentIdOf(req), body));
+});
+
 // Signed in only: the service answers the owner (self rules), hr:manage (hr rules), 403 or the 404 of a hidden document.
 hrDocumentsRouter.delete("/:documentId", async (req, res) => {
   noBody.parse(bodyOf(req));
   await deleteHrDocument(actorOf(req), documentIdOf(req));
   res.status(204).end();
+});
+
+// Round 3: a new version. Signed in only: the service answers the owner (self rules), hr:manage (hr rules), 403 or the 404 of a
+// hidden document. The type comes from the document, never the form.
+hrDocumentsRouter.post("/:documentId/versions", ...uploadChain, async (req, res) => {
+  await runHrUpload(
+    req,
+    res,
+    (raw) => versionFieldsSchema.parse(raw),
+    (upload) => uploadHrDocumentVersion(actorOf(req), documentIdOf(req), upload)
+  );
+});
+
+hrDocumentsRouter.get("/:documentId/versions", requireHrAccess(permissions.HR_MANAGE), async (req, res) => {
+  noQuery.parse(req.query);
+  res.json(await listHrDocumentVersions(actorOf(req), documentIdOf(req)));
+});
+
+hrDocumentsRouter.post("/:documentId/restore-version", requireHrAccess(permissions.HR_MANAGE), async (req, res) => {
+  noBody.parse(bodyOf(req));
+  res.json(await restoreHrDocumentVersion(actorOf(req), documentIdOf(req)));
+});
+
+hrDocumentsRouter.post("/:documentId/undelete", requireHrAccess(permissions.HR_MANAGE), async (req, res) => {
+  noBody.parse(bodyOf(req));
+  res.json(await undeleteHrDocument(actorOf(req), documentIdOf(req)));
 });
 
 hrDocumentsRouter.use(documentErrors, hrRouteErrors(ROUTE_TAG));

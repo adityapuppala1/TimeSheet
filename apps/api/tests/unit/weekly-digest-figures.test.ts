@@ -81,3 +81,18 @@ describe("digest period bounds", () => {
     expect(periods.week.toInstant).toEqual(weekTo);
   });
 });
+
+describe("modules the reader's role has lost", () => {
+  it("leaves the hours out, and sends nothing to somebody left with nothing", async () => {
+    const { loadRequestUser } = await import("../../src/services/principal.service.js");
+    state.hoursByStatus = [{ status: "APPROVED", hours: 3 }];
+    const hours = ["timesheets.log", "timesheets.approvals", "reports.timesheets"];
+    vi.mocked(loadRequestUser).mockResolvedValueOnce({ permissions: [], deniedModules: hours } as never);
+    await runWeeklyDigest(new Date("2026-10-05T04:30:00.000Z"));
+    expect(vi.mocked(dispatchNotification).mock.calls[0][0].body).toBe("Last week's figures are in the email.");
+    vi.mocked(dispatchNotification).mockClear();
+    vi.mocked(loadRequestUser).mockResolvedValueOnce({ permissions: [], deniedModules: [...hours, "tickets.items", "changes.requests"] } as never);
+    await runWeeklyDigest(new Date("2026-10-05T04:30:00.000Z"));
+    expect(dispatchNotification).not.toHaveBeenCalled();
+  });
+});

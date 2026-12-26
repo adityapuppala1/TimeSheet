@@ -65,7 +65,7 @@ describe("extra headers and a fixed Message-ID", () => {
 
     // The queue worker re-drives a row from what was persisted, nothing else.
     await runInTenant(client, () =>
-      attemptEmailDelivery({ id: "log-1", to: "casey@example.com", subject: "x", attempts: 1, metadata: row.data.metadata, payload: { html: "<p>hi</p>" } }),
+      attemptEmailDelivery({ id: "log-1", to: "casey@example.com", subject: "x", template: "t", attempts: 1, metadata: row.data.metadata, payload: { html: "<p>hi</p>" } }),
       `org-headers-retry-${Date.now()}`
     );
     expect(hoisted.sent[0]).toMatchObject({ headers: HEADERS, messageId: MESSAGE_ID });

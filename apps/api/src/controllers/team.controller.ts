@@ -11,7 +11,11 @@ import { prisma } from "../config/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { countApprovalSlaBreaches, countApprovalSlaBreachesBy } from "../services/approval-sla-breaches.service.js";
-import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
+import { COUNTED_PEOPLE, EXTERNAL_PEOPLE, isEmployee } from "../services/people-visibility.service.js";
+import { hasModule } from "../services/module-access.service.js";
+import { searchPeople } from "../services/people-search.service.js";
+import { ACTIVE_AUDIENCE_WHERE, AUDIENCE_MAX } from "../services/hr-policy-library/policy-audience.js";
+import { hrSharedRateLimit } from "../middleware/hr-shared-rate-limit.js";
 import { LOGGED_HOURS_WHERE } from "../services/workspace-metrics.js";
 import { platformDayStart, platformMonth, platformToday, platformWeekStart } from "../utils/date-window.js";
 import { CHAT_INTAKE_SYSTEM_EMAIL } from "../services/chat-intake.service.js";
@@ -65,7 +69,10 @@ teamRouter.get("/reports", async (req, res) => {
 
   // Aggregated in the database, over a stated window. This used to load every timesheet each
   // report had ever logged and count them in Node — the page got slower every week anybody worked.
-  const [byStatus, pendingNow, breachesByPerson] = ids.length
+  // Hours and counts of other people's entries belong to "Approve time", like the hours trend below. Without it only the people
+  // are shown, and nothing is counted.
+  const withFigures = hasModule(req.user, "timesheets.approvals");
+  const [byStatus, pendingNow, breachesByPerson] = ids.length && withFigures
     ? await Promise.all([
         prisma.timesheet.groupBy({
           by: ["userId", "status"],
@@ -81,6 +88,7 @@ teamRouter.get("/reports", async (req, res) => {
     : [[], [], new Map<string, number>()];
 
   const enriched = reports.map((person) => {
+    if (!withFigures) return { ...person, role: person.role.name, stats: null };
     const mine = byStatus.filter((g) => g.userId === person.id);
     const countOf = (status: string) => mine.find((g) => g.status === status)?._count._all ?? 0;
     const approvedHours = Number(mine.find((g) => g.status === "APPROVED")?._sum.totalHours ?? 0);
@@ -245,17 +253,17 @@ teamRouter.get("/escalations", async (req, res) => {
  * High-level approval SLA snapshot for the manager dashboard.
  */
 teamRouter.get("/sla-summary", async (req, res) => {
-  const myReportIds = (
-    await prisma.user.findMany({
-      // Same roster as `/reports` renders, so the card and the list beside it cannot disagree
-      // about who is on this team.
-      where: { managerId: req.user!.id, ...COUNTED_PEOPLE },
-      select: { id: true }
-    })
-  ).map((u) => u.id);
+  // Everybody whose entries wait for this manager, employee or not: an External person's submission has to be decided as well.
+  // The list beside the cards holds employees only, so the page says how many people it leaves out (`notEmployees`).
+  const myReports = await prisma.user.findMany({
+    where: { managerId: req.user!.id, OR: [COUNTED_PEOPLE, EXTERNAL_PEOPLE] },
+    select: { id: true, accountType: true }
+  });
+  const myReportIds = myReports.map((u) => u.id);
+  const notEmployees = myReports.filter((u) => !isEmployee(u)).length;
 
   if (myReportIds.length === 0) {
-    return res.json({ submitted: 0, breached: 0, breachedLastWeek: 0, approvedThisWeek: 0, approvedLastWeek: 0, openEscalations: 0 });
+    return res.json({ notEmployees, submitted: 0, breached: 0, breachedLastWeek: 0, approvedThisWeek: 0, approvedLastWeek: 0, openEscalations: 0 });
   }
 
   // "Now" figures (pending, open escalations) carry no comparison: their old "vs yesterday" was the
@@ -284,6 +292,7 @@ teamRouter.get("/sla-summary", async (req, res) => {
   ]);
 
   res.json({
+    notEmployees,
     submitted,
     /** Approval deadlines that fell today (IST) and passed before a decision, and the same day last week. */
     breached,
@@ -299,11 +308,8 @@ teamRouter.get("/sla-summary", async (req, res) => {
  * GET /api/team/org-chart
  * Reporting-line tree built from the existing User.managerId self-relation — no new schema,
  * just a new read over data that already exists (see docs/ROADMAP.md's "TL/Manager mapping —
- * new surfaces on existing data"). Privileged roles (SUPER_ADMIN/ADMIN) see the whole company
- * tree (every user with no manager, and their descendants); everyone else sees only their own
- * subtree (themselves + direct + indirect reports) — the same privileged-vs-scoped split
- * `ticketProjectScope` already uses elsewhere, just applied to the manager chain instead of
- * project assignments.
+ * new surfaces on existing data"). Every signed-in person sees the whole company tree, public
+ * fields only (see orgChartRoots).
  */
 interface OrgChartUser {
   id: string;
@@ -316,31 +322,22 @@ interface OrgChartUser {
 }
 
 /**
- * WHOSE TREE a person sees.
+ * WHOSE TREE a person sees: the WHOLE company, for everyone signed in (HRMS round 3: the user decided every employee may
+ * see the full org chart; before, a non-admin saw only their manager's subtree). The fields are the same public set
+ * people search exposes (id, name, work email, photo, designation, role badge) and no HR field, so widening WHO is safe.
  *
- * THE BUG THIS REPLACED: a non-privileged caller was rooted at THEMSELVES, so the chart showed
- * them their own reports and nothing else — an employee with no reports saw a diagram containing
- * one box, themselves, which answers no question anybody has. It could not show you your own
- * manager, and it could not show you the people you sit next to.
- *
- * Now a non-privileged caller is rooted at their MANAGER, which is the smallest tree that answers
- * the two questions actually asked of an org chart: who do I report to, and who else is on my
- * team. Their own subtree still hangs off it, so a team lead keeps seeing their reports. Somebody
- * with no manager set is rooted at themselves, as before — there is nothing above them to show.
+ * Roots are every person with no manager, plus anyone whose manager is not in the list (deactivated or filtered out):
+ * otherwise those people, and everyone under them, would silently vanish from a chart that claims to be the whole company.
  *
  * Pure, and exported, so the rule is testable without standing up a request.
  */
-export function orgChartRoots<T extends { id: string; managerId: string | null }>(
-  users: T[],
-  viewerId: string,
-  privileged: boolean
-): T[] {
-  if (privileged) return users.filter((u) => u.managerId === null);
-  const self = users.find((u) => u.id === viewerId);
-  if (!self) return [];
-  const manager = self.managerId ? users.find((u) => u.id === self.managerId) : undefined;
-  return [manager ?? self];
+export function orgChartRoots<T extends { id: string; managerId: string | null }>(users: T[]): T[] {
+  const ids = new Set(users.map((u) => u.id));
+  return users.filter((u) => u.managerId === null || !ids.has(u.managerId));
 }
+
+/** The most people one org-chart read returns (the whole company, bounded; matches the policy audience cap). */
+export const ORG_CHART_MAX = AUDIENCE_MAX;
 
 export interface OrgChartNode {
   id: string;
@@ -391,11 +388,35 @@ export function buildOrgChart(users: OrgChartUser[], roots: OrgChartUser[]): Org
   return roots.filter((root) => !drawn.has(root.id)).map(buildNode);
 }
 
+/**
+ * GET /api/team/people-search?q=  (HRMS round 3, phase 5)
+ * Every signed-in person may search everyone in the workspace by name, work email, designation or department. Public
+ * fields only (services/people-search.service.ts holds the allowlist); active humans only; 2+ characters; at most 20.
+ * 60 searches a minute per person per workspace (the shared HR counter; fails open: it reads no personal data).
+ */
+export const PEOPLE_SEARCH_PER_MINUTE = 60;
+const peopleSearchLimit = hrSharedRateLimit({
+  bucket: "people-search",
+  windowMs: 60_000,
+  limit: PEOPLE_SEARCH_PER_MINUTE,
+  failMode: "open",
+  handler: (_req, _res, next) => {
+    next(new AppError(429, "Too many searches. Wait a minute and try again.", { code: "PEOPLE_SEARCH_RATE_LIMITED" }));
+  }
+});
+
+teamRouter.get("/people-search", peopleSearchLimit, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const q = req.query.q;
+  res.json({ items: await searchPeople(typeof q === "string" ? q : "") });
+});
+
 teamRouter.get("/org-chart", async (req, res) => {
   const allUsers: OrgChartUser[] = await prisma.user.findMany({
-    // People only: an AI agent identity is an ACTIVE user row and would otherwise sit on the chart as
-    // a colleague with no manager.
-    where: { deletedAt: null, status: "ACTIVE", isAgent: false },
+    // Active humans only (ACTIVE_AUDIENCE_WHERE: no inactive, deleted, agent or "@system.local" accounts), the same
+    // filter people search uses. An AI agent identity would otherwise sit on the chart as a colleague with no manager.
+    where: ACTIVE_AUDIENCE_WHERE,
+    take: ORG_CHART_MAX,
     select: {
       id: true,
       name: true,
@@ -409,8 +430,8 @@ teamRouter.get("/org-chart", async (req, res) => {
   });
   const users = allUsers.filter((u) => !SYSTEM_ACCOUNT_EMAILS.has(u.email));
 
-  const privileged = ["SUPER_ADMIN", "ADMIN"].includes(req.user!.role);
-  res.json(buildOrgChart(users, orgChartRoots(users, req.user!.id, privileged)));
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(buildOrgChart(users, orgChartRoots(users)));
 });
 
 /**

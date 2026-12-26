@@ -12,6 +12,7 @@
  * WHO CALLS THIS: `controllers/plan.controller.ts`, `controllers/portfolio.controller.ts`, and
  * from later phases the resource, intake and approval controllers.
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
@@ -50,8 +51,8 @@ const ALL_OFF: PlanningSettingsRow = {
  * ones. Falls back to all-off rather than throwing if a database somehow predates both: the
  * honest answer to "is planning on?" without a row is "no", which is also the safe one.
  */
-export async function getPlanningSettings(): Promise<PlanningSettingsRow> {
-  const row = await prisma.globalPlanningSettings.findUnique({ where: { id: PLANNING_SETTINGS_ID } });
+export async function getPlanningSettings(db: Pick<Prisma.TransactionClient, "globalPlanningSettings"> = prisma): Promise<PlanningSettingsRow> {
+  const row = await db.globalPlanningSettings.findUnique({ where: { id: PLANNING_SETTINGS_ID } });
   if (!row) return ALL_OFF;
   return {
     enablePlanning: row.enablePlanning,

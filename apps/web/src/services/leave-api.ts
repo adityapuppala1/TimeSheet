@@ -149,6 +149,8 @@ export interface LeaveRequestRow {
   balanceAfter?: number | null;
   /** Inbox only: on how many of these days the person already has a punch. */
   punchDays?: number;
+  /** Inbox only: your own request, and nobody else could decide it. */
+  soleDecider?: boolean;
   /** Inbox only, while the coverage warning is on: how many of the group would be off. */
   coverage?: CoverageResult;
 }
@@ -246,6 +248,8 @@ export interface CompOffRow {
   decisionNote: string | null;
   onBehalfOfId?: string | null;
   onBehalfOf?: string | null;
+  /** Your own request, and nobody else could decide it. */
+  soleDecider?: boolean;
   expiresOn: string | null;
   expiredAt: string | null;
   createdAt: string;

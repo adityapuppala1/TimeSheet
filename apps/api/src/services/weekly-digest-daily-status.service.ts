@@ -31,9 +31,11 @@
  */
 import { PLANNED_HOURS_PER_WORKING_DAY, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { rosterWorksInRange, type RosterWorks } from "./attendance-shift.service.js";
 import { emailBlocks } from "./mail-templates.js";
 import { getPlanningSettings } from "./planning.service.js";
 import type { Period } from "./weekly-digest-data.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 const { dataTable, periodStrip, share, escape } = emailBlocks;
 
@@ -119,22 +121,24 @@ export function weekDays(from: Date, to: Date, workingDays: readonly number[]): 
   return days;
 }
 
-function statusOf(person: RosterPerson, days: DayInfo[], figures: ReadonlyMap<string, DayFigure> | undefined): PersonStatus {
+function statusOf(person: RosterPerson, days: DayInfo[], figures: ReadonlyMap<string, DayFigure> | undefined, rosterWorks: RosterWorks): PersonStatus {
   const status: PersonStatus = { ...person, cells: [], filledDays: 0, dueDays: 0, gapDays: 0, hours: 0 };
   for (const day of days) {
     const figure = figures?.get(day.key);
+    // A published roster decides its own days; everybody else goes by the workspace's week.
+    const due = rosterWorks(person.id, day.key) ?? day.due;
     const filled = (figure?.entries ?? 0) > 0;
     if (filled) {
       status.filledDays += 1;
       status.hours += figure?.hours ?? 0;
     }
-    if (day.due) {
+    if (due) {
       status.dueDays += 1;
       if (!filled) status.gapDays += 1;
     }
     let state: CellState = "off";
     if (filled) state = "filled";
-    else if (day.due) state = "missing";
+    else if (due) state = "missing";
     status.cells.push({ state, entries: figure?.entries ?? 0 });
   }
   return status;
@@ -168,9 +172,11 @@ export function buildDailyStatus(params: {
   roster: RosterPerson[];
   /** userId -> (day key -> figure). A person absent from the map simply logged nothing. */
   figures: ReadonlyMap<string, ReadonlyMap<string, DayFigure>>;
+  /** What a published roster says of a person's day; null or omitted = the workspace's week. */
+  rosterWorks?: RosterWorks;
 }): DailyStatus {
   const people = params.roster
-    .map((person) => statusOf(person, params.days, params.figures.get(person.id)))
+    .map((person) => statusOf(person, params.days, params.figures.get(person.id), params.rosterWorks ?? (() => null)))
     .sort((a, b) => b.gapDays - a.gapDays || a.name.localeCompare(b.name));
   return { days: params.days, people, teams: teamsOf(people) };
 }
@@ -312,9 +318,9 @@ export function renderDailyStatus(
 const ROSTER_SELECT = { id: true, name: true, managerId: true, manager: { select: { name: true } } } as const;
 
 async function loadRoster(userId: string, scope: FillScope): Promise<RosterPerson[]> {
-  // Active people only; an agent identity has no timesheet to fill and a deactivated account is not
+  // Active employees only; an agent identity or an external account has no timesheet to fill and a deactivated account is not
   // expected to log. The recipient is always active — the worker only iterates ACTIVE users.
-  const base = { status: "ACTIVE" as const, deletedAt: null, isAgent: false };
+  const base = ACTIVE_EMPLOYEE_WHERE;
   let where: object = { ...base, id: userId };
   if (scope === "ALL") where = base;
   else if (scope === "TEAM") where = { ...base, OR: [{ id: userId }, { managerId: userId }] };
@@ -343,6 +349,8 @@ export async function dailyStatusTables(params: { userId: string; period: Period
     _count: { _all: true }
   });
 
+  const rosterWorks = days.length === 0 ? undefined : await rosterWorksInRange(roster.map((p) => p.id), days[0].key, days.at(-1)!.key);
+
   const figures = new Map<string, Map<string, DayFigure>>();
   for (const row of grouped) {
     const byDay = figures.get(row.userId) ?? new Map<string, DayFigure>();
@@ -350,7 +358,7 @@ export async function dailyStatusTables(params: { userId: string; period: Period
     figures.set(row.userId, byDay);
   }
 
-  return renderDailyStatus(buildDailyStatus({ days, roster, figures }), {
+  return renderDailyStatus(buildDailyStatus({ days, roster, figures, rosterWorks }), {
     scope: params.scope,
     weekLabel: params.period.label,
     recipientId: params.userId

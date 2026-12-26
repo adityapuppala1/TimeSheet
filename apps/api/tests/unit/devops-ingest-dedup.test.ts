@@ -18,6 +18,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
+import { leftOutOfPlan } from "../helpers/open-modules.js";
 
 interface FindingRow {
   id: string;
@@ -59,6 +60,7 @@ function matches(row: FindingRow, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => (row[key] ?? null) === (value ?? null));
 }
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/config/prisma.js", () => ({
   getTenantClient: vi.fn().mockResolvedValue({}),
   prisma: {
@@ -179,6 +181,14 @@ beforeEach(() => {
 });
 
 describe("the same finding, reported by two scans", () => {
+  it("takes nothing in once the plan leaves tickets out", async () => {
+    leftOutOfPlan.add("tickets.items");
+    const res = await request(app()).post("/devops/acme/findings").set("Authorization", "Bearer token").send({ findings: [identifiableFinding()] });
+    leftOutOfPlan.clear();
+    expect([res.status, res.body.code]).toEqual([403, "MODULE_NOT_IN_PLAN"]);
+    expect(findings).toHaveLength(0);
+  });
+
   it("produces one row, with the occurrence count raised and the sighting moved forward", async () => {
     const first = await post({ findings: [identifiableFinding()] });
     expect(first.body).toEqual({ ingested: 1, created: 1, updated: 0 });

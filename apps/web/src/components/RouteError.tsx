@@ -45,9 +45,20 @@ function errorMessage(error: unknown): string {
   return "Unknown error";
 }
 
+const WORDS = {
+  chunk: { title: "This page couldn't load", text: "Part of the app couldn't be downloaded. Check your connection, then reload. Your data hasn't been touched." },
+  missing: { title: "This page doesn't exist", text: "The address may be incomplete, or the page has moved. Your data hasn't been touched." },
+  broken: { title: "Something broke on this screen", text: "This is a bug in the app, not something you did. Your data hasn't been touched." }
+};
+export function routeErrorWords(error: unknown): { title: string; text: string } {
+  if (isChunkLoadError(error)) return WORDS.chunk;
+  return isRouteErrorResponse(error) && error.status === 404 ? WORDS.missing : WORDS.broken;
+}
+
 export function RouteError() {
   const error = useRouteError();
   const chunk = isChunkLoadError(error);
+  const { title, text } = routeErrorWords(error);
   const willReload = chunk && typeof window !== "undefined" && claimChunkReload();
 
   useEffect(() => {
@@ -67,12 +78,8 @@ export function RouteError() {
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-base font-bold tracking-tight">{chunk ? "This page couldn't load" : "Something broke on this screen"}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {chunk
-                ? "Part of the app couldn't be downloaded. Check your connection, then reload. Your data hasn't been touched."
-                : "This is a bug in the app, not something you did. Your data hasn't been touched."}
-            </p>
+            <h1 className="text-base font-bold tracking-tight">{title}</h1>
+            <p className="mt-1 text-sm text-muted-foreground">{text}</p>
             <p className="mt-3 wrap-break-word rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
               {errorMessage(error)}
             </p>

@@ -19,15 +19,16 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
-import { resolveDayStatus, todayKeyFor } from "./attendance-day-status.js";
+import { resolveDayStatus, todayKeyFor, weekdayOfDateKey } from "./attendance-day-status.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { shiftsForUsersInRange, workWindowLookup } from "./attendance-shift.service.js";
 import { withTeamFilters, type TeamFilters } from "./attendance-team-filters.service.js";
 import { loadHolidays, peopleWhere, teamScopeFor } from "./attendance-team.service.js";
 import { dayPortions } from "./leave-calc.js";
+import { countedPortion, countingOf, leaveDayVerdicts, parseCountedDays, type LeaveDayVerdict } from "./leave-counted-days.js";
 import { templates } from "./mail-templates.js";
 import { dispatchNotification } from "./notify.service.js";
-import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, ACTIVE_PERSON_WHERE } from "./people-visibility.service.js";
 import { getPlanningSettings } from "./planning.service.js";
 import {
   absencePatternOf,
@@ -146,14 +147,25 @@ interface LeaveDay {
 
 type Half = "FULL" | "FIRST_HALF" | "SECOND_HALF";
 type SpanRow = { userId: string; startDate: Date; endDate: Date; startHalf: Half; endHalf: Half };
+type LeaveRow = SpanRow & { countedDays?: unknown; leaveType: { name: string; countsTowardAbsenceScore: boolean } };
 const personDayKey = (userId: string, date: string) => `${userId}|${date}`;
-const portionsOf = (r: SpanRow) => dayPortions({ startDate: toKey(r.startDate), endDate: toKey(r.endDate), startHalf: r.startHalf, endHalf: r.endHalf });
+const spanOf = (r: SpanRow) => ({ startDate: toKey(r.startDate), endDate: toKey(r.endDate), startHalf: r.startHalf, endHalf: r.endHalf });
+const portionsOf = (r: SpanRow) => dayPortions(spanOf(r));
+
+/** A roster published over booked leave neither adds a day to an absence nor takes one away: the days the request was counted on decide, as in payroll. */
+function countLeave(rows: readonly LeaveRow[], rosterDecides: (userId: string, date: string) => boolean) {
+  return rows.map((row) => {
+    const leave = { userId: row.userId, span: spanOf(row), counted: parseCountedDays(row.countedDays) };
+    return { row, leave, counting: countingOf(leave, (d) => rosterDecides(row.userId, d)) };
+  });
+}
 
 /** Approved leave per person-day, split into flagged types and every other type (each 0..1). Pure. */
-function leaveDaysOf(rows: ReadonlyArray<SpanRow & { leaveType: { name: string; countsTowardAbsenceScore: boolean } }>): Map<string, LeaveDay> {
+function leaveDaysOf(counted: ReturnType<typeof countLeave>): Map<string, LeaveDay> {
   const out = new Map<string, LeaveDay>();
-  for (const r of rows) {
+  for (const { row: r, counting } of counted) {
     for (const [date, half] of portionsOf(r)) {
+      if (countedPortion(counting, date, half) === null) continue;
       const amount = half === "FULL" ? 1 : 0.5;
       const key = personDayKey(r.userId, date);
       const cur = out.get(key) ?? { flagged: 0, other: 0, flaggedType: null };
@@ -188,7 +200,7 @@ async function loadAbsenceFacts(people: readonly AbsencePerson[], cfg: AbsenceCo
     loadHolidays(people.map((p) => p.holidayCalendarId), from, to),
     shiftsForUsersInRange(people, from, to),
     cfg.leaveOn
-      ? prisma.leaveRequest.findMany({ where: { ...spanWhere, status: "APPROVED" }, select: { ...spanSelect, leaveType: { select: { name: true, countsTowardAbsenceScore: true } } } })
+      ? prisma.leaveRequest.findMany({ where: { ...spanWhere, status: "APPROVED" }, select: { ...spanSelect, countedDays: true, leaveType: { select: { name: true, countsTowardAbsenceScore: true } } } })
       : Promise.resolve([]),
     // A day with a punch is a worked day. Only the day: never a time, a place or a device.
     prisma.attendanceRecord.findMany({ where: { userId: { in: ids }, workDate: range, voidedAt: null }, select: { userId: true, workDate: true } }),
@@ -205,10 +217,12 @@ async function loadAbsenceFacts(people: readonly AbsencePerson[], cfg: AbsenceCo
       ? prisma.timesheet.groupBy({ by: ["userId", "workDate"], where: { userId: { in: ids }, workDate: range } })
       : Promise.resolve([] as Array<{ userId: string; workDate: Date }>)
   ]);
+  const counted = countLeave(leaveRows as LeaveRow[], (id, d) => shiftOf.get(id)?.(d)?.roster !== undefined);
   return {
     planning,
     holidayOf,
-    leaveOf: leaveDaysOf(leaveRows as Array<SpanRow & { leaveType: { name: string; countsTowardAbsenceScore: boolean } }>),
+    leaveOf: leaveDaysOf(counted),
+    verdicts: leaveDayVerdicts(counted),
     punched: new Set(records.map((r) => personDayKey(r.userId, toKey(r.workDate)))),
     trackedFrom: new Map(firstRecords.map((r) => [r.userId, r._min.workDate ? toKey(r._min.workDate) : null])),
     explained: explainedDaysOf([...corrections, ...logged], pendingLeave as SpanRow[]),
@@ -229,6 +243,12 @@ function dayLeaveOf(leave: LeaveDay): { type: string; half: "FULL" | "FIRST_HALF
   return total > 0 ? { type: "LEAVE", half: "FIRST_HALF" } : null;
 }
 
+/** The working days that make the stored answer of a request the answer for this day; null: the ordinary rule. Pure. */
+function settledDay(verdict: LeaveDayVerdict | undefined, date: string): { workingDays: number[] } | null {
+  if (verdict === undefined || verdict.works === null) return null;
+  return { workingDays: verdict.works ? [weekdayOfDateKey(date)] : [] };
+}
+
 /** One person's days from `start` to `today` (their own calendar), classified. */
 function classifyPersonDays(p: AbsencePerson, start: string, today: string, facts: AbsenceFacts, unapproved: boolean, now: Date): ClassifiedDay[] {
   const joinKey = p.joinDate ? toKey(p.joinDate) : null;
@@ -239,16 +259,21 @@ function classifyPersonDays(p: AbsencePerson, start: string, today: string, fact
     const window = facts.windowOf(p.id, date);
     const key = personDayKey(p.id, date);
     const leave = facts.leaveOf.get(key) ?? { flagged: 0, other: 0, flaggedType: null };
+    const verdict = facts.verdicts.get(key);
+    const settled = settledDay(verdict, date);
+    // Half a day of leave on a day the roster has taken away: nobody was to work the other half.
+    const restOff = verdict !== undefined && (verdict.restOff || !window.workingDays.includes(weekdayOfDateKey(date)));
     const status = resolveDayStatus({
       dateKey: date,
       workingDays: facts.planning.workingDays,
+      ...settled,
       holiday: facts.holidayOf(p.holidayCalendarId, date, p.id),
       leave: dayLeaveOf(leave),
       punchedIn: facts.punched.has(key),
       now,
       timeZone: p.timezone,
       fallbackZone: serverTimezone,
-      shift: window.source === "SHIFT" ? window : null
+      shift: window.source === "SHIFT" ? { ...window, ...settled } : null
     }).status;
     days.push(
       classifyAbsenceDay({
@@ -258,7 +283,7 @@ function classifyPersonDays(p: AbsencePerson, start: string, today: string, fact
         otherLeave: leave.other,
         flaggedLeaveType: leave.flaggedType,
         countUnapproved: unapproved && tracked !== null && date >= tracked,
-        explained: facts.explained.has(key)
+        explained: restOff || facts.explained.has(key)
       })
     );
   }
@@ -559,7 +584,7 @@ export async function runAbsenceScoreAlerts(now: Date = new Date()): Promise<{ n
   const baseline = state === "first";
   const admins = baseline
     ? []
-    : await prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE", role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } }, select: { id: true, name: true }, take: 200 });
+    : await prisma.user.findMany({ where: { ...ACTIVE_PERSON_WHERE, role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } }, select: { id: true, name: true }, take: 200 });
   let notified = 0;
   let claimed = 0;
   let cursor: string | undefined;

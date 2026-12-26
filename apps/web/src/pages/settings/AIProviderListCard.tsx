@@ -45,6 +45,7 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { Switch } from "../../components/ui/switch";
 import { toast } from "../../components/ui/toaster";
 import { cn } from "../../lib/utils";
+import { HrDataProviderField } from "../../components/ai-settings/HrDataProviderField";
 import { NativeRuntimeTuningControls } from "./NativeModelRunnerCard";
 import { nativeProviderRowPlan } from "../../utils/native-model-panel";
 
@@ -178,8 +179,8 @@ export function AIProviderListCard({ readOnly }: { readOnly: boolean }) {
             <AlertTriangle className="h-4 w-4" />
             <AlertTitle>Provider configuration could not be loaded</AlertTitle>
             <AlertDescription className="flex flex-wrap items-center gap-2">
-              <span>Retry before adding or changing a provider.</span>
-              <Button size="sm" variant="outline" onClick={() => providers.refetch()}>Retry</Button>
+              <span>Load the list again before adding or changing a provider.</span>
+              <Button size="sm" variant="outline" onClick={() => providers.refetch()}>Try again</Button>
             </AlertDescription>
           </Alert>
         )}
@@ -321,6 +322,10 @@ export function AIProviderListCard({ readOnly }: { readOnly: boolean }) {
             Suggest order
           </Button>
         </div>}
+
+        {globalSettings.data && providers.data && (
+          <HrDataProviderField rows={rows} chosenId={globalSettings.data.hrDataProviderId ?? null} readOnly={readOnly} />
+        )}
 
         {globalSettings.data && (
           <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">

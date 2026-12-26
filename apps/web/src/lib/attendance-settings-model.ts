@@ -133,6 +133,8 @@ export const FIELD_LABELS: Partial<Record<keyof AttendanceSettings, string>> = {
   attendanceAnomalyAlertsEnabled: "Anomaly alerts",
   anomalyLocationKm: "Anomaly alerts: distance from usual location",
   anomalyPunchShiftMinutes: "Anomaly alerts: punch-in time change",
+  rosterEnabled: "Weekly roster",
+  rosterSwapsEnabled: "Shift swaps",
   wfhEnabled: "Work from home",
   wfhDaysPerQuarter: "Work from home: days a quarter",
   wfhWorkModes: "Work from home: eligible work modes",
@@ -330,17 +332,26 @@ export function changesPayload(saved: AttendanceSettings, draft: SettingsDraft):
   return cleanDraft(saved, draft);
 }
 
+const attendanceOffText = (hasRoster: boolean | undefined) =>
+  hasRoster ? "Switching attendance off hides it for everyone and takes away the published roster days to come." : "Switching attendance off hides it for everyone.";
+
 /** Changes that reach everyone in the workspace, in words, for the confirm dialog. */
 export function impactReasons(saved: AttendanceSettings, draft: SettingsDraft): string[] {
   const next = { ...saved, ...draft };
   const out: string[] = [];
   if (!saved.attendanceEnabled && next.attendanceEnabled) out.push("Switching attendance on starts the module for everyone.");
-  if (saved.attendanceEnabled && !next.attendanceEnabled) out.push("Switching attendance off hides it for everyone.");
+  if (saved.attendanceEnabled && !next.attendanceEnabled) out.push(attendanceOffText(saved.rosterEnabled));
   if (saved.punchInMode !== "MANDATORY" && next.punchInMode === "MANDATORY") out.push("Mandatory punch-in blocks the app until each person punches in.");
   if (saved.locationMode !== "REQUIRED" && next.locationMode === "REQUIRED") out.push("Required location means a punch-in without location access is refused.");
   if (!saved.punchInFaceRequired && next.punchInFaceRequired) out.push("A face check is added to every punch-in.");
   if (!saved.punchInReminderEnabled && next.punchInReminderEnabled) out.push("People who have not punched in start getting a reminder email.");
+  if (saved.rosterEnabled && next.rosterEnabled === false) out.push("Switching the roster off removes published days from tomorrow and ends waiting swaps.");
   return out;
+}
+
+/** What switching the roster off ends, in numbers. */
+export function rosterOffText({ days, swaps }: { days: number; swaps: number }): string {
+  return `Now: ${days} published ${days === 1 ? "day" : "days"} from tomorrow, and ${swaps} waiting ${swaps === 1 ? "swap" : "swaps"}.`;
 }
 
 function locationClause(mode: AttendanceSettings["locationMode"]): string {
@@ -371,14 +382,45 @@ export function settingsSummary(s: AttendanceSettings): string {
   return parts.join(" ");
 }
 
-/** Section ids for the left nav; leave sections are listed only when the plan includes leave. */
+/** The settings keys each section holds. Probation, encashment and celebrations are on the People (HR) tab. */
+const KEYS_BY_SECTION: Record<string, ReadonlyArray<keyof AttendanceSettings>> = {
+  overview: ["attendanceEnabled"],
+  roster: ["rosterEnabled", "rosterSwapsEnabled"],
+  "punch-in": ["punchInMode", "locationMode", "punchInFaceRequired", "faceFailureRule"],
+  reminders: ["punchInReminderEnabled", "punchInReminderHour", "unexplainedDayNudgeEnabled", "unexplainedDayNudgeNotifyEnabled", "unexplainedDayDigestEnabled"],
+  reasons: ["missedDayReasonEnabled"],
+  analytics: ["aiInsightsSelf", "aiInsightsManager", "aiInsightsOrg", "minGroupSize", "aiInsightsFrequency", "latenessEnabled", "expectedStartMinute"],
+  privacy: ["locationConsentText", "locationRetentionDays"],
+  corrections: ["regularizationEnabled", "regularizationMaxDaysBack", "regularizationMonthlyCap"],
+  sites: ["requireSite", "streetMapEnabled", "streetMapTileUrl", "streetMapAttribution"],
+  kiosk: ["kioskEnabled"],
+  overtime: ["overtimeEnabled", "overtimeDailyThresholdHours", "overtimeWeeklyThresholdHours", "overtimeRequireApproval", "workHoursEnabled", "workHoursOvertimeAfterMinutes", "workHoursShortAfterMinutes", "workHoursDayOffAsOvertime"],
+  "punch-out": ["punchOutReminderEnabled", "punchOutReminderAfterMinutes", "autoPunchOutEnabled", "autoPunchOutAfterMinutes"],
+  "late-marks": ["lateMarkEnabled", "lateMarkThreshold", "lateMarkDeductionDays", "lateMarkRepeat", "lateMarkLeaveTypeId"],
+  payroll: ["payrollAbsentIsUnpaid", "payrollLockEnabled"],
+  absence: [
+    "bradfordEnabled", "bradfordCountUnapproved", "bradfordVisibleToEmployee", "bradfordReviewThreshold", "bradfordConcernThreshold", "bradfordSeriousThreshold", "bradfordReviewLabel", "bradfordConcernLabel", "bradfordSeriousLabel",
+    "absencePatternEnabled", "absencePatternWindowDays", "absencePatternSharePercent", "absencePatternMinDays", "coverageWarningEnabled", "coverageThresholdPercent", "coverageThresholdPeople", "coverageGroupBy", "coverageMinGroupSize",
+    "aiAttendanceSummaryEnabled", "attendanceAnomalyAlertsEnabled", "anomalyLocationKm", "anomalyPunchShiftMinutes"
+  ],
+  wfh: ["wfhEnabled", "wfhDaysPerQuarter", "wfhWorkModes", "wfhRequiresApproval", "wfhOverQuotaRule"],
+  probation: ["probationEnabled", "probationMonths", "probationReminderDays"],
+  encashment: ["exitEncashmentMaxDays"],
+  celebrations: ["celebrationsEnabled"]
+};
+
+export function sectionOfSetting(key: keyof AttendanceSettings): string | undefined {
+  return Object.keys(KEYS_BY_SECTION).find((section) => KEYS_BY_SECTION[section].includes(key));
+}
+
+/** Section ids for the settings board; leave sections are listed only when the plan includes leave. */
 export interface NavSection {
   id: string;
   label: string;
   group: "Attendance" | "Leave" | "Workspace";
 }
 
-export function settingsSections(leaveEntitled: boolean, includeTransfer = false): NavSection[] {
+export function settingsSections(leaveEntitled: boolean, includeTransfer = false, roster = false, includeSources = true): NavSection[] {
   const base: NavSection[] = [
     { id: "overview", label: "Overview", group: "Attendance" },
     { id: "punch-in", label: "Punch-in", group: "Attendance" },
@@ -386,16 +428,15 @@ export function settingsSections(leaveEntitled: boolean, includeTransfer = false
     { id: "punch-out", label: "Punch-out", group: "Attendance" },
     { id: "holidays", label: "Working days & holidays", group: "Attendance" },
     { id: "shifts", label: "Shifts", group: "Attendance" },
+    ...(roster ? [{ id: "roster", label: "Roster", group: "Attendance" } as NavSection] : []),
     { id: "reasons", label: "Missed-day reasons", group: "Attendance" },
     { id: "corrections", label: "Corrections", group: "Attendance" },
     { id: "sites", label: "Work sites", group: "Attendance" },
     { id: "kiosk", label: "Kiosk / QR punch", group: "Attendance" },
-    { id: "celebrations", label: "Birthdays & anniversaries", group: "Attendance" },
     { id: "overtime", label: "Overtime", group: "Attendance" },
     { id: "late-marks", label: "Late marks", group: "Attendance" },
     { id: "absence", label: "Absence insights", group: "Attendance" },
     { id: "wfh", label: "Work from home", group: "Attendance" },
-    { id: "probation", label: "Probation", group: "Attendance" },
     { id: "payroll", label: "Payroll", group: "Attendance" }
   ];
   const leave: NavSection[] = [
@@ -404,8 +445,9 @@ export function settingsSections(leaveEntitled: boolean, includeTransfer = false
     { id: "leave-balances", label: "Balance adjustments", group: "Leave" }
   ];
   const rest: NavSection[] = [
-    { id: "sources", label: "Sources & integrations", group: "Workspace" },
-    { id: "analytics", label: "Analytics & AI", group: "Workspace" },
+    // Also a super admin's: a source holds a secret and lets another system write punches.
+    ...(includeSources ? [{ id: "sources", label: "Sources & integrations", group: "Workspace" } as NavSection] : []),
+    { id: "analytics", label: "Analytics", group: "Workspace" },
     { id: "privacy", label: "Privacy & retention", group: "Workspace" },
     // Super admins only: moving the workspace's HR policy and records between installations.
     ...(includeTransfer ? [{ id: "import-export", label: "Import & export", group: "Workspace" } as NavSection] : [])

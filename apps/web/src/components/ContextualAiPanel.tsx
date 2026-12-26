@@ -77,7 +77,8 @@ export function ContextualAiPanel() {
 
   // Ask AI is itself the assistant: its composer sits at the bottom, and the floating button
   // would cover the Send button there (and a second entry point to the same thing is noise).
-  if (location.pathname.startsWith("/app/ask-ai")) return null;
+  // Nor on private report pages: Ask AI is given no page context there and is not offered at all.
+  if (location.pathname.startsWith("/app/ask-ai") || location.pathname.startsWith("/app/hr-help/private")) return null;
 
   return (
     <>

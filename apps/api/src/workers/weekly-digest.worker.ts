@@ -29,13 +29,16 @@ import { prisma } from "../config/prisma.js";
 import { permissions } from "@timesheet/shared";
 import { generateWeeklyDigest, getGlobalAISettings } from "../services/ai.service.js";
 import { templates } from "../services/mail-templates.js";
-import { buildDigestTables, buildPeriods, type DigestScope } from "../services/weekly-digest-data.service.js";
+import { buildDigestTables, buildPeriods, type DigestParts, type DigestScope } from "../services/weekly-digest-data.service.js";
 import { fillScopeFor } from "../services/weekly-digest-daily-status.service.js";
 import { digestExpectedHoursHtml } from "../services/weekly-digest-expected.service.js";
+import type { RequestUser } from "../middleware/auth.js";
 import { loadRequestUser } from "../services/principal.service.js";
 import { dispatchNotification } from "../services/notify.service.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
+import { ACTIVE_PERSON_WHERE } from "../services/people-visibility.service.js";
+import { hasModule } from "../services/module-access.service.js";
 
 let started = false;
 // See workers/escalation.worker.ts's comment on the equivalent flag — same overlap hazard,
@@ -69,6 +72,28 @@ function digestScopeFor(perms: string[], reportCount: number): DigestScope {
   if (perms.includes(permissions.REPORTS_VIEW)) return "WORKSPACE";
   if (reportCount > 0) return "TEAM";
   return "SELF";
+}
+
+/** Hours show for anybody who logs, approves or reports on them. */
+function digestPartsFor(actor: RequestUser | null): DigestParts {
+  return {
+    hours: ["timesheets.log", "timesheets.approvals", "reports.timesheets"].some((key) => hasModule(actor, key)),
+    tickets: hasModule(actor, "tickets.items"),
+    changes: hasModule(actor, "changes.requests")
+  };
+}
+
+/**
+ * The opening paragraph, when a model can write one. A failure here is logged and the digest goes
+ * anyway: the numbers below it are the report, and this is the sentence on top of them.
+ */
+async function digestSummaryFor(input: Parameters<typeof generateWeeklyDigest>[0]): Promise<string> {
+  try {
+    return (await generateWeeklyDigest(input)).summary ?? "";
+  } catch (error) {
+    console.warn(`[weekly-digest] no AI summary for ${input.userName} (sending the figures anyway):`, (error as Error).message);
+    return "";
+  }
 }
 
 /**
@@ -112,9 +137,10 @@ export async function runWeeklyDigest(now: Date = new Date()): Promise<{ sent: n
   const periods = buildPeriods(now, weekStart, weekEnd, weekLabel);
 
   // Agent identities are excluded: an identity with no mailbox cannot read a digest, and its work is
-  // reported on the agent ledger rather than as a colleague's week.
+  // reported on the agent ledger rather than as a colleague's week. The same for an intake or integration account. An external person
+  // keeps their digest: what it lists about others is employees only.
   const users = await prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false },
+    where: { ...ACTIVE_PERSON_WHERE, accountType: { not: "SYSTEM" } },
     // `_count.reports` is what promotes somebody to the TEAM scope below. Counting it here is one
     // query for everybody rather than one per candidate inside the loop.
     select: { id: true, name: true, _count: { select: { reports: true } } }
@@ -159,6 +185,10 @@ export async function runWeeklyDigest(now: Date = new Date()): Promise<{ sent: n
     // actually having reports rather than by being called one.
     const actor = await loadRequestUser(user.id);
     const scope = digestScopeFor(actor?.permissions ?? [], user._count.reports);
+    // "Roles & access": the digest leaves out what the reader's role has lost, and does not go to somebody left with nothing.
+    const parts = digestPartsFor(actor);
+    const whole = parts.hours && parts.tickets;
+    const nothingLeft = !Object.values(parts).some(Boolean);
 
     /**
      * THE GATE THAT WAS EXCLUDING THE PEOPLE WHO MOST NEEDED THIS.
@@ -173,41 +203,34 @@ export async function runWeeklyDigest(now: Date = new Date()): Promise<{ sent: n
      * So the gate now applies only at SELF scope. Anyone with people or a workspace to report on
      * gets the report, because for them the personal figures were never the point.
      */
-    if (scope === "SELF" && ticketsCreated === 0 && resolvedTickets.length === 0 && openAssigned === 0 && hoursLogged === 0) {
+    const activity = [ticketsCreated, resolvedTickets.length, openAssigned, hoursLogged];
+    if (nothingLeft || (scope === "SELF" && activity.every((n) => n === 0))) {
       skipped += 1;
       continue;
     }
 
     const notableTickets = resolvedTickets.length > 0 ? resolvedTickets : openAssignedTickets.slice(0, 3);
 
-    /**
-     * The opening paragraph, when a model can write one. A failure here is logged and the digest goes
-     * anyway — the numbers below it are the report, and this is the sentence on top of them.
-     */
-    let summary = "";
-    if (aiAvailable) {
-      try {
-        const result = await generateWeeklyDigest({
-          userName: user.name,
-          weekLabel,
-          ticketsCreated,
-          ticketsResolved: resolvedTickets.length,
-          openAssigned,
-          hoursLogged: Number(hoursLogged.toFixed(1)),
-          notableTickets,
-          userId: user.id
-        });
-        summary = result.summary ?? "";
-      } catch (error) {
-        console.warn(`[weekly-digest] no AI summary for ${user.name} (sending the figures anyway):`, (error as Error).message);
-      }
-    }
+    // The sentence and the line in the app speak of hours and tickets together, so both need both.
+    const summary =
+      aiAvailable && whole
+        ? await digestSummaryFor({
+            userName: user.name,
+            weekLabel,
+            ticketsCreated,
+            ticketsResolved: resolvedTickets.length,
+            openAssigned,
+            hoursLogged: Number(hoursLogged.toFixed(1)),
+            notableTickets,
+            userId: user.id
+          })
+        : "";
 
     // Whose daily logging status the email carries: themselves, their team, or everyone. Keyed on
     // `users:manage` and the reporting line — NOT on `scope` above, which `reports:view` (also held by
     // managers) would turn into "everyone" for a manager.
     const fillScope = fillScopeFor(actor?.permissions ?? [], user._count.reports);
-    const tablesHtml = await buildDigestTables({ userId: user.id, periods, scope, fillScope });
+    const tablesHtml = await buildDigestTables({ userId: user.id, periods, scope, fillScope, parts });
     // 7.0.0: "" unless Attendance & Leave is on — the digest is unchanged with the module off.
     // A failure here costs the line, never the digest.
     const expectedHoursHtml = await digestExpectedHoursHtml(
@@ -228,7 +251,7 @@ export async function runWeeklyDigest(now: Date = new Date()): Promise<{ sent: n
       // there is not — a notification reading "Your week in review" and nothing else is not a summary.
       // A manager whose own week is empty must not be told "0.0h approved, 0 resolved" as though
       // that were their report — theirs is the team and workspace tables underneath.
-      body: summary || digestBodyFor(scope, { approvedHours, resolved: resolvedTickets.length, openAssigned }),
+      body: summary || (whole ? digestBodyFor(scope, { approvedHours, resolved: resolvedTickets.length, openAssigned }) : "Last week's figures are in the email."),
       link: "/app",
       email: {
         templateKey: "digest.weekly",

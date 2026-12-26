@@ -46,6 +46,7 @@ const REASON_ROUTES: { method: string; pattern: RegExp; label: string; snapshotO
     // is stated before it is recorded against their name.
     label: "Give this workspace an entitlement its plan does not include, or take one away"
   },
+  { method: "PUT", pattern: /^\/organizations\/[^/]+\/plan-access$/, label: "Change which modules this workspace has, apart from its plan" },
   { method: "GET", pattern: /^\/backups\/[^/]+\/download$/, label: "Download an entire copy of this workspace's database", snapshotOnly: true },
   { method: "POST", pattern: /^\/backups\/[^/]+\/restore$/, label: "Restore this snapshot over a workspace", snapshotOnly: true },
   { method: "DELETE", pattern: /^\/backups\/[^/]+$/, label: "Delete this snapshot", snapshotOnly: true },

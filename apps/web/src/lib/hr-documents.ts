@@ -1,5 +1,5 @@
 /** Pure helpers for the HR Documents tab (phase 3a Task 9). Every message here is fixed text: never the server's, never the input's. */
-import { HR_DOCUMENT_EXTENSIONS, HR_DOCUMENT_MAX_BYTES, HR_DOCUMENT_STATUS_LABELS, type HrDocumentStatus, type HrDocumentTypeView } from "@timesheet/shared";
+import { HR_DOCUMENT_EXTENSIONS, HR_DOCUMENT_LABEL_MIN, HR_DOCUMENT_MAX_BYTES, HR_DOCUMENT_STATUS_LABELS, type HrDocumentStatus, type HrDocumentTypeView } from "@timesheet/shared";
 import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 export const HR_DOCUMENT_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp";
@@ -23,7 +23,8 @@ export function uploadFileProblem(file: { name: string; size: number }): string 
   return null;
 }
 
-export function uploadFieldsProblem(type: Pick<HrDocumentTypeView, "hasExpiry" | "maskedCopyOnly">, f: { expiresOn: string; maskedCopyConfirmed: boolean }): string | null {
+export function uploadFieldsProblem(type: Pick<HrDocumentTypeView, "hasExpiry" | "maskedCopyOnly">, f: { expiresOn: string; maskedCopyConfirmed: boolean; /** Only when the type takes several. */ label?: string }): string | null {
+  if (f.label !== undefined && f.label.trim().length < HR_DOCUMENT_LABEL_MIN) return `Say which one it is, in at least ${HR_DOCUMENT_LABEL_MIN} characters.`;
   if (type.hasExpiry && f.expiresOn.trim() === "") return "Enter the date this document expires.";
   if (type.maskedCopyOnly && !f.maskedCopyConfirmed) return "Confirm this is a masked copy that shows only the last 4 digits.";
   return null;
@@ -72,6 +73,13 @@ const MESSAGES: Record<string, string> = {
   HR_DOCUMENT_MASK_CONFIRM: "Confirm this is a masked copy that shows only the last 4 digits.",
   HR_DOCUMENT_TYPE_UNAVAILABLE: "This document type isn't available. Choose another.",
   HR_DOCUMENT_DUPLICATE: "This file is already on file for this person.",
+  HR_DOCUMENT_TYPE_ON_FILE: "This type of document is already on file. Replace the one on file instead of adding another.",
+  HR_DOCUMENT_LABEL_TAKEN: "Another document of this type already has this label. Choose a different one.",
+  HR_DOCUMENT_LABEL_REQUIRED: "Add a label, so this document can be told apart from others of its type.",
+  HR_DOCUMENT_LABEL_NOT_USED: "This document doesn't take a label. Clear it and try again.",
+  HR_REQUEST_PENDING: "A change to this document is already waiting for HR.",
+  HR_NO_CHECKER: "Nobody can approve this yet. Ask HR to change the document for you.",
+  HR_BEFORE_CHANGED: "This document changed in the meantime. Reload the page and check it again.",
   HRMS_MODULE_OFF: "HR documents is switched off.",
   HRMS_NOT_IN_PLAN: "HR documents isn't part of your plan.",
   HR_DOCUMENT_FORBIDDEN: "You don't have access to do that.",
@@ -98,8 +106,10 @@ const MESSAGES: Record<string, string> = {
 /** A friendly FIXED message for an API failure: by `code`, then by status, never the server's own text. */
 export function documentErrorMessage(error: unknown, fallback: string): string {
   if (isRateLimitUnavailable(error)) return HR_RATE_LIMIT_UNAVAILABLE_MESSAGE;
-  const r = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response;
+  const r = (error as { response?: { status?: number; data?: { code?: unknown; message?: string } } } | null)?.response;
   const code = r?.data?.code;
+  // The HR write allowance is shared by several areas and words its own refusal (fixed text, naming the area).
+  if (code === "HR_CHECKLIST_RATE_LIMITED") return r?.data?.message || "Too many changes in a minute. Wait a moment, then try again.";
   if (typeof code === "string" && MESSAGES[code]) return MESSAGES[code];
   if (r?.status === 413) return MESSAGES.HR_DOCUMENT_TOO_LARGE;
   if (r?.status === 429) return MESSAGES.HR_DOCUMENT_RATE_LIMITED;

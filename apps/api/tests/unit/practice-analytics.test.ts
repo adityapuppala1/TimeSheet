@@ -453,6 +453,6 @@ describe("people — the shared definitions (M10, M11)", () => {
     vi.mocked(prisma.ticket.findMany).mockClear();
     await run();
     const distinctAssignees = vi.mocked(prisma.ticket.findMany).mock.calls.map((c) => c[0] as any).find((args) => args?.distinct);
-    expect(distinctAssignees.where.assignee).toEqual({ isAgent: false });
+    expect(distinctAssignees.where.assignee).toEqual({ accountType: "EMPLOYEE", isAgent: false });
   });
 });

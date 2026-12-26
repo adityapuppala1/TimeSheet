@@ -54,6 +54,7 @@ import {
   type VerifiedReading
 } from "./hr-policy-ai-draft.js";
 import { extractRequirementsImportText } from "./requirements-doc-import.service.js";
+import { assertUploadIsClean } from "./virus-scan.service.js";
 
 export const POLICY_DRAFT_MODES = ["quick", "careful"] as const;
 export type PolicyDraftMode = (typeof POLICY_DRAFT_MODES)[number];
@@ -138,6 +139,8 @@ export async function draftPolicyFromDocument(
     if (options.signal?.aborted) throw new AppError(499, CANCELLED_MESSAGE);
   };
 
+  // Scanned before a parser reads it, even though it is not stored here.
+  await assertUploadIsClean(file.buffer, file.originalname);
   const { text } = await extractRequirementsImportText(file);
   const clean = text.replace(/\r\n?/g, "\n");
   if (clean.replace(/\s/g, "").length < MIN_READABLE_CHARS) throw new AppError(422, SCANNED_MESSAGE);

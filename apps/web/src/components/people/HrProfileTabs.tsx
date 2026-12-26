@@ -6,7 +6,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   HR_EMERGENCY_CONTACTS_MAX,
@@ -40,6 +40,8 @@ export interface HrProfileTabsProps {
   userId: "me" | string;
   view: HrProfileView;
   mode: "self" | "hr";
+  /** Extra tabs after the HR ones (My profile: Team and Account). Rendered as given; they change no HR rule. */
+  extraTabs?: ReadonlyArray<{ id: string; label: string; content: ReactNode }>;
 }
 
 const NONE = "none";
@@ -115,13 +117,16 @@ let contactSeq = 0;
 const withRid = (c: HrEmergencyContact): ContactRow => ({ ...c, rid: `c${++contactSeq}` });
 const stripRid = ({ rid: _rid, ...c }: ContactRow): HrEmergencyContact => c;
 
-export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProps>) {
+export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<HrProfileTabsProps>) {
   const qc = useQueryClient();
   const hrStatus = useHrmsStatus();
   const documentsEntitled = hrStatus?.entitled.documents === true;
   const policiesEntitled = hrStatus?.entitled.core === true;
   const [params] = useSearchParams();
-  const visibleTabs = HR_PROFILE_TABS.filter((t) => (t.id !== "documents" || documentsEntitled) && (t.id !== "policies" || policiesEntitled));
+  const visibleTabs: ReadonlyArray<{ id: string; label: string }> = [
+    ...HR_PROFILE_TABS.filter((t) => (t.id !== "documents" || documentsEntitled) && (t.id !== "policies" || policiesEntitled)),
+    ...extraTabs
+  ];
   const wanted = params.get("tab");
   // ?tab= opens a tab only while that tab is shown (the entitlement may load a moment later).
   const [picked, setTab] = useState<string | null>(null);
@@ -255,19 +260,22 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
         className="min-w-0"
       >
         <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
-          {visibleTabs.map((t) => (
-            <TabsTrigger key={t.id} value={t.id} className="min-h-[44px]">
-              {t.label}
-              {pendingTabs[t.id] ? (
-                <>
-                  <span aria-hidden="true" className="ml-1.5 inline-grid h-5 min-w-5 place-items-center rounded-full bg-warning/20 px-1 text-xs font-semibold text-foreground">
-                    {pendingTabs[t.id]}
-                  </span>
-                  <span className="sr-only">{` (${pendingTabs[t.id]} waiting for approval)`}</span>
-                </>
-              ) : null}
-            </TabsTrigger>
-          ))}
+          {visibleTabs.map((t) => {
+            const pending = pendingTabs[t.id as keyof typeof pendingTabs];
+            return (
+              <TabsTrigger key={t.id} value={t.id} className="min-h-[44px]">
+                {t.label}
+                {pending ? (
+                  <>
+                    <span aria-hidden="true" className="ml-1.5 inline-grid h-5 min-w-5 place-items-center rounded-full bg-warning/20 px-1 text-xs font-semibold text-foreground">
+                      {pending}
+                    </span>
+                    <span className="sr-only">{` (${pending} waiting for approval)`}</span>
+                  </>
+                ) : null}
+              </TabsTrigger>
+            );
+          })}
         </HrTabsList>
 
         <TabsContent value="personal" className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:p-4">
@@ -335,9 +343,9 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
             </div>
           )}
           <ReadOnly label="Work phone" value={view.phoneNumber ?? "Not added"} />
-          {mode === "self" && (
-            <Link to="/app/profile" className="focus-ring inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
-              Change it on My profile
+          {mode === "self" && extraTabs.some((t) => t.id === "account") && (
+            <Link to="/app/profile?tab=account" onClick={() => setTab("account")} className="focus-ring inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
+              Change it under Account
             </Link>
           )}
           {err}
@@ -362,6 +370,11 @@ export function HrProfileTabs({ userId, view, mode }: Readonly<HrProfileTabsProp
             <HrPoliciesTab key={userId} userId={userId} mode={mode} />
           </TabsContent>
         )}
+        {extraTabs.map((t) => (
+          <TabsContent key={t.id} value={t.id} className="min-w-0">
+            {t.content}
+          </TabsContent>
+        ))}
       </Tabs>
 
       <HrProfileChangeDialog

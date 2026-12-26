@@ -1,5 +1,6 @@
 /**
- * The People directory list: debounced search (from 2 characters), an include-deactivated toggle, people as ProfileCards
+ * The People directory list: debounced search (from 2 characters), an include-deactivated toggle, employees unless external and
+ * system accounts are asked for (then each carries its tag), people as ProfileCards
  * (the card User management and Celebrations use) or, from md, as a table, and "Load more" by cursor. Names and codes
  * only: no sensitive value is on this payload.
  */
@@ -15,6 +16,7 @@ import { hrDirectoryKey, hrProfileApi } from "../../services/hr-api";
 import { cn } from "../../lib/utils";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { ProfileCard, ProfileCardBadge } from "../ProfileCard";
+import { AccountTypeBadge } from "../users/AccountType";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -71,6 +73,7 @@ function PersonCard({ p }: Readonly<{ p: HrDirectoryEntry }>) {
       badges={
         <>
           <ProfileCardBadge icon={<span className={cn("block h-2 w-2 rounded-full", active ? "bg-success" : "bg-muted-foreground")} aria-hidden="true" />}>{STATUS_TEXT[p.status]}</ProfileCardBadge>
+          <AccountTypeBadge type={p.accountType} card />
           {p.employeeCode && <ProfileCardBadge icon={<IdCard className="h-3.5 w-3.5" aria-hidden="true" />}>{p.employeeCode}</ProfileCardBadge>}
         </>
       }
@@ -89,14 +92,16 @@ function PersonCard({ p }: Readonly<{ p: HrDirectoryEntry }>) {
 export function HrDirectory() {
   const [text, setText] = useState("");
   const [includeInactive, setIncludeInactive] = useState(false);
+  const [others, setOthers] = useState(false);
   const [view, setView] = useState(savedView);
   const table = view === "table";
   const searchId = useId();
   const inactiveId = useId();
+  const othersId = useId();
   const search = effectiveSearch(useDebouncedValue(text, 300));
   const list = useInfiniteQuery({
-    queryKey: hrDirectoryKey(search, includeInactive),
-    queryFn: ({ pageParam }) => hrProfileApi.directory({ search, includeInactive, cursor: pageParam }),
+    queryKey: hrDirectoryKey(search, includeInactive, others),
+    queryFn: ({ pageParam }) => hrProfileApi.directory({ search, includeInactive, includeNonEmployees: others, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
@@ -116,9 +121,15 @@ export function HrDirectory() {
             <Input id={searchId} type="search" className="min-h-[44px] pl-9" placeholder="Name, email or employee code" value={text} autoComplete="off" onChange={(e) => setText(e.target.value)} />
           </div>
         </div>
-        <div className="flex min-h-[44px] items-center gap-2">
-          <Checkbox id={inactiveId} checked={includeInactive} onCheckedChange={(v) => setIncludeInactive(v === true)} />
-          <Label htmlFor={inactiveId}>Include deactivated people</Label>
+        <div className="grid min-w-0 sm:grid-cols-[auto] lg:flex lg:gap-4">
+          <div className="flex min-h-[44px] items-center gap-2">
+            <Checkbox id={inactiveId} checked={includeInactive} onCheckedChange={(v) => setIncludeInactive(v === true)} />
+            <Label htmlFor={inactiveId}>Include deactivated people</Label>
+          </div>
+          <div className="flex min-h-[44px] items-center gap-2">
+            <Checkbox id={othersId} checked={others} onCheckedChange={(v) => setOthers(v === true)} />
+            <Label htmlFor={othersId}>Show external and system accounts</Label>
+          </div>
         </div>
         {/* A phone always gets cards, so the choice only appears where the table fits. */}
         <div role="group" aria-label="View" className="hidden items-center gap-1 rounded-lg border border-border p-1 md:flex">
@@ -167,7 +178,7 @@ export function HrDirectory() {
         </div>
       )}
 
-      {!list.isLoading && !list.isError && items.length === 0 && <HrEmptyState icon={searching ? SearchX : Users} title={searching ? "No people match your search." : "No people yet."} />}
+      {!list.isLoading && !list.isError && items.length === 0 && <HrEmptyState icon={searching ? SearchX : Users} title={searching ? "No people match your search." : "No people yet."} description={others ? undefined : "Only employees are listed. External and system accounts have their own choice above."} />}
 
       {items.length > 0 && (
         <>
@@ -197,6 +208,7 @@ export function HrDirectory() {
                       <Link to={personPath(p.id)} className="focus-ring flex min-h-[44px] min-w-0 items-center gap-2 rounded font-medium hover:underline">
                         <PersonAvatar name={p.name} avatarUrl={p.avatarUrl} className="ring-2 ring-transparent transition-shadow group-hover:ring-primary/30" />
                         <span className="truncate">{p.name}</span>
+                        <AccountTypeBadge type={p.accountType} />
                       </Link>
                     </TableCell>
                     <TableCell>{p.employeeCode ?? "-"}</TableCell>

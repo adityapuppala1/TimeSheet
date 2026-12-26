@@ -12,7 +12,7 @@ import { HrExitDetail } from "../../src/components/people/HrExitDetail";
 import { HrMyPayrollCard } from "../../src/components/people/HrMyPayrollCard";
 import { HrPayrollPeopleCheck } from "../../src/components/people/HrPayrollPeopleCheck";
 import { HR_PAYROLL_BANK_OPEN_HINT, checklistRunMonth, fnfMonthOf, myPayrollRowLine, workspaceRequestMonth } from "../../src/lib/hr-payroll";
-import { HrmsSettingsCard } from "../../src/pages/settings/HrmsSettingsCard";
+import { HrSettingsSections } from "../../src/components/people/HrSettingsSections";
 import { useAuthStore } from "../../src/store/auth";
 
 const get = vi.fn();
@@ -35,12 +35,12 @@ afterEach(() => {
   root = undefined;
   document.body.innerHTML = "";
 });
-function mount(node: ReactElement) {
+function mount(node: ReactElement, path = "/") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, { initialEntries: ["/"] }, node))));
+  act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, { initialEntries: [path] }, node))));
 }
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
@@ -211,9 +211,8 @@ describe("HR settings", () => {
     asUser(["hr:view", "hr:config"], "SUPER_ADMIN");
     get.mockImplementation(async (url: string) => ({ data: url.endsWith("/hr/status") ? hrStatus(true) : settings() }));
     put.mockResolvedValue({ data: settings({ payrollExportProfile: "KEKA" }) });
-    mount(createElement(HrmsSettingsCard, { readOnly: false }));
+    mount(createElement(HrSettingsSections, { readOnly: false }), "/s?section=policies");
     await flush();
-    for (const h of [...document.querySelectorAll("button")].filter((b) => b.getAttribute("aria-expanded") === "false")) await click(h);
     expect(text()).toContain("Turning on Payroll also turns on the payroll month lock.");
     expect(text()).toContain("Only people who can reveal sensitive fields will see the option.");
     const select = document.getElementById("hrms-payroll-profile") as HTMLSelectElement;

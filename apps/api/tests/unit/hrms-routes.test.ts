@@ -6,9 +6,9 @@
  *   GET /status   - any signed-in user (booleans for the nav; the storage quota and
  *                   hasChangeRequests only for hr:view, plan 2 D6)
  *   GET /settings - hr:view
- *   PUT /settings - hr:config
+ *   PUT /settings - hr:config AND an active super admin (the last block walks every settings write)
  * Plus the mounts of the later phases' routers (3a documents, 3b policies, 4a checklists): routing alone.
- * Permission keys only: SUPER_ADMIN passes through its seeded hr:* grants, never its role name.
+ * SUPER_ADMIN passes through its seeded hr:* grants: the role name alone opens nothing.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -63,12 +63,16 @@ vi.mock("../../src/services/hr-access-report/record-views.js", () => ({ recordHr
 vi.mock("../../src/services/hrms-settings.service.js", () => ({
   getHrmsStatusCached: () => getHrmsStatusCached(),
   getHrmsSettings: () => getHrmsSettings(),
+  isHrmsModuleOn: async () => false,
+  assertHrmsModuleEnabled: async () => undefined,
   saveHrmsSettings: (actor: unknown, body: unknown) => saveHrmsSettings(actor, body)
 }));
 
 /** Plan 8 R5: every other read through the tenant client is RECORDED (then refused), so a route that reads before its gate
  *  shows up in `prismaReads`. Only /status's hrChangeRequest.findFirst answers. */
 const prismaReads: string[] = [];
+/** True: the people-only check some routers make before their gate finds a person, and is no recorded read. */
+let callerIsPerson = false;
 vi.mock("../../src/config/prisma.js", () => {
   const recorder = (model: string) =>
     new Proxy(
@@ -77,7 +81,10 @@ vi.mock("../../src/config/prisma.js", () => {
         get: (_t, op) => {
           if (typeof op !== "string" || op === "then") return undefined;
           return (..._args: unknown[]) => {
+            if (callerIsPerson && model === "user" && op === "count") return Promise.resolve(1);
             prismaReads.push(`${model}.${op}`);
+            // As Prisma does past the gate: a rejection, so reads started together are all awaited.
+            if (callerIsPerson) return Promise.reject(new Error(`unexpected read ${model}.${op}`));
             throw new Error(`unexpected read ${model}.${op}`);
           };
         }
@@ -177,13 +184,15 @@ vi.mock("../../src/services/hr-checklists/template.service.js", () => ({
   updateHrChecklistTemplate: vi.fn(),
   setHrChecklistTemplateArchived: vi.fn()
 }));
-vi.mock("../../src/services/hr-checklists/run-views.js", () => ({
+vi.mock("../../src/services/hr-checklists/run-views.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   hrChecklistRunNotFound: vi.fn(),
   listHrChecklistRuns: () => listHrChecklistRuns(),
   listUnassignedHrChecklistTasks: () => listUnassignedHrChecklistTasks(),
   getHrChecklistRun: vi.fn(),
   listPersonHrChecklists: (a: unknown, id: string) => listPersonHrChecklists(a, id),
-  listMyHrChecklistTasks: (a: { id: string }) => listMyHrChecklistTasks(a)
+  listMyHrChecklistTasks: (a: { id: string }) => listMyHrChecklistTasks(a),
+  listMyHrChecklistRuns: async (a: { id: string }) => ({ items: [], owner: a.id })
 }));
 vi.mock("../../src/services/hr-checklists/run.service.js", () => ({ startHrChecklistRun: vi.fn(), cancelHrChecklistRun: vi.fn() }));
 vi.mock("../../src/services/hr-checklists/task.service.js", () => ({
@@ -243,6 +252,7 @@ vi.mock("../../src/services/hr-payroll/payroll-self.js", async (orig) => ({
 }));
 
 const { hrmsRouter } = await import("../../src/controllers/hrms.controller.js");
+const { hrInterviewsOffersRouter } = await import("../../src/controllers/hr-interviews-offers.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 
 function app() {
@@ -268,6 +278,7 @@ function as(role: string, perms: string[]) {
 
 beforeEach(() => {
   signedIn = true;
+  callerIsPerson = false;
   as("EMPLOYEE", EMPLOYEE_BASELINE);
   getHrmsStatusCached.mockClear();
   getHrmsSettings.mockClear();
@@ -357,7 +368,7 @@ describe("/api/hr", () => {
     expect((await request(app()).get("/api/hr/settings")).status).toBe(200);
   });
 
-  it("PUT /api/hr/settings: 403 for HR (no hr:config), 200 for HR_ADMIN and for SUPER_ADMIN", async () => {
+  it("PUT /api/hr/settings: 403 for HR (no hr:config) and for HR_ADMIN, 200 for SUPER_ADMIN", async () => {
     const body = { ...VIEW, updatedAt: undefined };
 
     for (const [role, perms] of [
@@ -370,17 +381,20 @@ describe("/api/hr", () => {
     }
     expect(saveHrmsSettings).not.toHaveBeenCalled();
 
-    as("HR_ADMIN", HR_ADMIN);
-    const res = await request(app()).put("/api/hr/settings").send(body);
-    expect(res.status).toBe(200);
-    expect(saveHrmsSettings).toHaveBeenCalledTimes(1);
-    expect((saveHrmsSettings.mock.calls[0][0] as { id: string }).id).toBe("u-1");
+    as("HR", HR_ADMIN);
+    const refused = await request(app()).put("/api/hr/settings").send(body);
+    expect([refused.status, refused.body.message]).toEqual([403, "Only a super admin or an HR Admin can change HR settings."]);
+    expect(saveHrmsSettings).not.toHaveBeenCalled();
 
-    as("SUPER_ADMIN", SUPER_ADMIN);
-    expect((await request(app()).put("/api/hr/settings").send(body)).status).toBe(200);
+    // The service is told the active role: some fields are a super admin's only.
+    for (const [role, keys] of [["HR_ADMIN", HR_ADMIN], ["SUPER_ADMIN", SUPER_ADMIN]] as const) {
+      as(role, keys);
+      expect((await request(app()).put("/api/hr/settings").send(body)).status).toBe(200);
+      expect(saveHrmsSettings.mock.calls.at(-1)![0]).toMatchObject({ id: "u-1", role });
+    }
   });
 
-  it("a SUPER_ADMIN principal WITHOUT the hr key is refused: the role name is never a gate", async () => {
+  it("a SUPER_ADMIN principal WITHOUT the hr key is refused: the role name alone opens nothing", async () => {
     const body = { ...VIEW, updatedAt: undefined };
     for (const perms of [[], ADMIN, SUPER_ADMIN.filter((p) => p !== "hr:config")]) {
       as("SUPER_ADMIN", perms);
@@ -400,7 +414,7 @@ describe("/api/hr", () => {
 
   it("passes the service's refusals through with their code", async () => {
     const { AppError } = await import("../../src/middleware/error.js");
-    as("HR_ADMIN", HR_ADMIN);
+    as("SUPER_ADMIN", SUPER_ADMIN);
     saveHrmsSettings.mockRejectedValueOnce(new AppError(403, "People (HR) is not included in this plan.", { code: "HRMS_NOT_IN_PLAN" }));
     const res = await request(app()).put("/api/hr/settings").send({});
     expect(res.status).toBe(403);
@@ -719,7 +733,7 @@ type RouteLayer = { route?: { path: string; methods: Record<string, boolean> } }
 
 /** Every route the real hrmsRouter mounts, as METHOD /api/hr/<prefix><path>. The mount prefixes are read from
  *  hrms.controller.ts (Express 5's router keeps no mount path), the routes from each mounted router's own stack. */
-async function mountedHrRoutes(): Promise<MountedRoute[]> {
+async function mountedHrRoutes(nested = false): Promise<MountedRoute[]> {
   const source = readFileSync(path.join(CONTROLLERS, "hrms.controller.ts"), "utf8");
   const modules = [...new Set([...source.matchAll(/from "\.\/(hr-[\w-]+\.controller)\.js"/g)].map((m) => m[1]))];
   const exported: Record<string, unknown> = {};
@@ -744,6 +758,8 @@ async function mountedHrRoutes(): Promise<MountedRoute[]> {
     const router = exported[name] as { stack?: RouteLayer[] } | undefined;
     expect(router?.stack, name).toBeTruthy();
     out.push(...routesOf(router as never, prefix));
+    // Mounted inside the hiring router, not by hrmsRouter.
+    if (nested && name === "hrHiringRouter") out.push(...routesOf(hrInterviewsOffersRouter as never, prefix));
   }
   return out;
 }
@@ -772,6 +788,12 @@ const SIGNED_IN_ROUTES: readonly string[] = [
   "GET /api/hr/documents/types",
   "GET /api/hr/documents/:documentId/download",
   "DELETE /api/hr/documents/:documentId",
+  // Round 3: a new version, the owner or hr:manage (the service decides, as on DELETE).
+  "POST /api/hr/documents/:documentId/versions",
+  // The owner asks for a document to be replaced or removed (the service decides); the two files behind a request, for whoever may see it.
+  "POST /api/hr/documents/:documentId/change-requests/replace",
+  "POST /api/hr/documents/:documentId/change-requests/remove",
+  "GET /api/hr/approvals/:id/document",
   "GET /api/hr/policies/:policyId/versions/:versionId/download",
   "POST /api/hr/policies/:policyId/acknowledge",
   // Checklist tasks: the assignee or hr:manage (the service decides; skip and edit are hr:manage's and gated).
@@ -788,12 +810,373 @@ const SIGNED_IN_ROUTES: readonly string[] = [
   "POST /api/hr/exits/me/withdraw",
   "GET /api/hr/exits/team",
   "POST /api/hr/exits/:exitId/manager-accept",
+  // Programme phase 2: a position answers the people its approval asked or belongs to; requisitions and approval requests are
+  // decided by relation (hr-positions-routes.test.ts).
+  "GET /api/hr/positions/:id",
+  "GET /api/hr/requisitions/access",
+  "GET /api/hr/requisitions/options",
+  "GET /api/hr/requisitions/people",
+  "POST /api/hr/requisitions/path",
+  "POST /api/hr/requisitions/draft-description",
+  "GET /api/hr/requisitions",
+  "POST /api/hr/requisitions",
+  "GET /api/hr/requisitions/:id",
+  "PUT /api/hr/requisitions/:id",
+  "POST /api/hr/requisitions/:id/submit",
+  "POST /api/hr/requisitions/:id/withdraw",
+  "POST /api/hr/requisitions/:id/cancel",
+  "GET /api/hr/approval-requests/inbox",
+  "POST /api/hr/approval-requests/:id/decision",
+  // Phase 3: by relation to the job, or any active person for referrals (hr-hiring-routes.test.ts).
+  "GET /api/hr/hiring/dashboard",
+  "GET /api/hr/hiring/jobs",
+  "GET /api/hr/hiring/jobs/options",
+  "GET /api/hr/hiring/jobs/:id",
+  "GET /api/hr/hiring/jobs/:id/board",
+  "PUT /api/hr/hiring/jobs/:id",
+  "POST /api/hr/hiring/jobs/:id/open",
+  "POST /api/hr/hiring/jobs/:id/hold",
+  "POST /api/hr/hiring/jobs/:id/resume",
+  "POST /api/hr/hiring/jobs/:id/close",
+  "GET /api/hr/hiring/applications",
+  "POST /api/hr/hiring/applications",
+  "POST /api/hr/hiring/applications/read-resume",
+  "POST /api/hr/hiring/applications/import",
+  "GET /api/hr/hiring/applications/:id",
+  "POST /api/hr/hiring/applications/:id/move",
+  "POST /api/hr/hiring/applications/:id/reject",
+  "POST /api/hr/hiring/applications/:id/withdraw",
+  "POST /api/hr/hiring/applications/:id/reopen",
+  "POST /api/hr/hiring/applications/:id/notes",
+  "POST /api/hr/hiring/applications/:id/email",
+  "POST /api/hr/hiring/applications/:id/update-draft",
+  "POST /api/hr/hiring/applications/:id/evidence",
+  "PUT /api/hr/hiring/applications/:id/details",
+  "PUT /api/hr/hiring/applications/:id/resume",
+  "GET /api/hr/hiring/applications/:id/resume",
+  "GET /api/hr/hiring/referrals",
+  "POST /api/hr/hiring/referrals",
+  // Phase 5: by relation to the asset, the joiner or the letter, after one read of who the caller is (hr-joining-routes.test.ts).
+  "GET /api/hr/assets",
+  "POST /api/hr/assets",
+  "POST /api/hr/assets/import",
+  "GET /api/hr/assets/export.csv",
+  "GET /api/hr/assets/holders",
+  "GET /api/hr/assets/settings",
+  "PUT /api/hr/assets/settings",
+  "POST /api/hr/assets/types",
+  "PUT /api/hr/assets/types/:id",
+  "POST /api/hr/assets/types/:id/archive",
+  "GET /api/hr/assets/mine",
+  "POST /api/hr/assets/mine/:issueId/confirm",
+  "GET /api/hr/assets/people/:userId",
+  "GET /api/hr/assets/joiners/:joinerId",
+  "GET /api/hr/assets/:id",
+  "PUT /api/hr/assets/:id",
+  "DELETE /api/hr/assets/:id",
+  "POST /api/hr/assets/:id/reserve",
+  "POST /api/hr/assets/:id/issue",
+  "POST /api/hr/assets/:id/return",
+  "POST /api/hr/assets/:id/remind",
+  "POST /api/hr/assets/:id/release",
+  "POST /api/hr/assets/:id/repair",
+  "POST /api/hr/assets/:id/restock",
+  "POST /api/hr/assets/:id/lose",
+  "POST /api/hr/assets/:id/retire",
+  "GET /api/hr/joining/settings",
+  "PUT /api/hr/joining/settings",
+  "GET /api/hr/joining/numbers",
+  "GET /api/hr/joining/questions",
+  "POST /api/hr/joining/questions/:id/answer",
+  "GET /api/hr/joining/my-joiners",
+  "GET /api/hr/joining/my-plan",
+  "GET /api/hr/joining/letters/:id",
+  "PUT /api/hr/joining/letters/:id",
+  "DELETE /api/hr/joining/letters/:id",
+  "POST /api/hr/joining/letters/:id/issue",
+  "POST /api/hr/joining/letters/:id/revise",
+  "GET /api/hr/joining/letters/:id/letter.pdf",
+  "GET /api/hr/joining/joiners/:id/portal",
+  "POST /api/hr/joining/joiners/:id/link",
+  "POST /api/hr/joining/joiners/:id/end-access",
+  "POST /api/hr/joining/joiners/:id/send-back",
+  "GET /api/hr/joining/:who/:id/plan",
+  "PUT /api/hr/joining/:who/:id/plan",
+  "GET /api/hr/joining/:who/:id/plan/colleagues",
+  "POST /api/hr/joining/:who/:id/plan/goals/:goalId",
+  "GET /api/hr/joining/:who/:id/background-check",
+  "PUT /api/hr/joining/:who/:id/background-check",
+  "POST /api/hr/joining/:who/:id/background-check/report",
+  "GET /api/hr/joining/:who/:id/letters",
+  "POST /api/hr/joining/:who/:id/letters",
+  // Phase 8: by relation to the exit, the person or the review, after one read of who the caller is (hr-exits-pay-routes.test.ts). The
+  // gated ones among them (/pay/settings, /pay/export-check) read that too, before their 403.
+  "GET /api/hr/exits/work",
+  "GET /api/hr/exits/me/leaving",
+  "GET /api/hr/exits/:exitId/work",
+  "POST /api/hr/exits/:exitId/clearance",
+  "PUT /api/hr/exits/:exitId/settlement-paid",
+  "POST /api/hr/exits/:exitId/clearance/:area/clear",
+  "POST /api/hr/exits/:exitId/clearance/:area/reopen",
+  "POST /api/hr/exits/:exitId/clearance/:area/remind",
+  "GET /api/hr/exits/:exitId/handover",
+  "PUT /api/hr/exits/:exitId/handover",
+  "GET /api/hr/exits/:exitId/handover/people",
+  "POST /api/hr/exits/:exitId/handover/apply",
+  "POST /api/hr/exits/:exitId/handover/draft",
+  "GET /api/hr/pay/access",
+  "GET /api/hr/pay/me",
+  "GET /api/hr/pay/settings",
+  "PUT /api/hr/pay/settings",
+  "GET /api/hr/pay/export-check",
+  "GET /api/hr/pay/people",
+  "GET /api/hr/pay/people/:id",
+  "POST /api/hr/pay/people/:id/changes",
+  "POST /api/hr/pay/people/:id/removals",
+  "GET /api/hr/pay/rounds",
+  "POST /api/hr/pay/rounds",
+  "GET /api/hr/pay/rounds/:id",
+  "PUT /api/hr/pay/rounds/:id",
+  "POST /api/hr/pay/rounds/:id/ask",
+  "POST /api/hr/pay/rounds/:id/cancel",
+  "POST /api/hr/pay/rounds/:id/submit",
+  "POST /api/hr/pay/rounds/:id/load",
+  "POST /api/hr/pay/rounds/:id/lines/bulk",
+  "GET /api/hr/pay/rounds/:id/lines",
+  "GET /api/hr/pay/rounds/:id/lines.csv",
+  "PUT /api/hr/pay/rounds/:id/lines/:lineId",
+  "POST /api/hr/pay/rounds/:id/lines/:lineId/refresh",
+  // Phase 7: by relation to the case, the report or the claim (hr-support-routes.test.ts).
+  "GET /api/hr/help/access",
+  "GET /api/hr/help/options",
+  "GET /api/hr/help/committee",
+  "POST /api/hr/help/ask",
+  "POST /api/hr/help/suggest-category",
+  "GET /api/hr/help/my-cases",
+  "GET /api/hr/help/cases",
+  "GET /api/hr/help/numbers",
+  "POST /api/hr/help/cases",
+  "POST /api/hr/help/cases/:id/replies",
+  "GET /api/hr/help/cases/:id",
+  "GET /api/hr/help/cases/:id/files/:fileId",
+  "PATCH /api/hr/help/cases/:id",
+  "POST /api/hr/help/cases/:id/resolve",
+  "POST /api/hr/help/cases/:id/close",
+  "POST /api/hr/help/cases/:id/reopen",
+  "PUT /api/hr/help/cases/:id/rating",
+  "POST /api/hr/help/cases/:id/draft-reply",
+  "GET /api/hr/private-cases",
+  "POST /api/hr/private-cases",
+  "POST /api/hr/private-cases/people",
+  "POST /api/hr/private-cases/unlock",
+  "GET /api/hr/private-cases/:id",
+  "GET /api/hr/private-cases/:id/files/:fileId",
+  "POST /api/hr/private-cases/:id/replies",
+  "POST /api/hr/private-cases/:id/start",
+  "POST /api/hr/private-cases/:id/close",
+  "POST /api/hr/private-cases/:id/reopen",
+  "POST /api/hr/private-cases/:id/let-in",
+  "POST /api/hr/private-cases/:id/resend",
+  "PUT /api/hr/private-cases/:id/about",
+  "PUT /api/hr/private-cases/:id/progress",
+  "GET /api/hr/expenses/access",
+  "GET /api/hr/expenses/options",
+  "GET /api/hr/expenses/batches",
+  "GET /api/hr/expenses/numbers",
+  "GET /api/hr/expenses",
+  "POST /api/hr/expenses",
+  "POST /api/hr/expenses/batches",
+  "GET /api/hr/expenses/batches/:id.csv",
+  "GET /api/hr/expenses/batches/:id",
+  "POST /api/hr/expenses/batches/:id/paid",
+  "POST /api/hr/expenses/batches/:id/cancel",
+  "GET /api/hr/expenses/:id",
+  "PUT /api/hr/expenses/:id",
+  "DELETE /api/hr/expenses/:id",
+  "POST /api/hr/expenses/:id/submit",
+  "POST /api/hr/expenses/:id/withdraw",
+  "POST /api/hr/expenses/:id/return",
+  "POST /api/hr/expenses/:id/read-receipt",
+  "POST /api/hr/expenses/:id/path",
+  "POST /api/hr/expenses/:id/read-file",
+  "POST /api/hr/expenses/:id/lines/:lineId/receipts",
+  "DELETE /api/hr/expenses/:id/receipts/:receiptId",
+  "GET /api/hr/expenses/:id/receipts/:receiptId",
+  // Programme phase 6: the service decides by relation to the entry (the person, the reviewer) or by key; hr-performance-routes.test.ts
+  // and hr-performance.integration.test.ts pin who gets a 404 and who a 403. Its settings are behind hr:config, and are walked here.
+  "GET /api/hr/performance/access",
+  "GET /api/hr/performance/mine",
+  "GET /api/hr/performance/inbox",
+  "GET /api/hr/performance/cycles/options",
+  "GET /api/hr/performance/team",
+  "GET /api/hr/performance/link-options",
+  "GET /api/hr/performance/people",
+  "GET /api/hr/performance/cycles",
+  "POST /api/hr/performance/cycles",
+  "POST /api/hr/performance/cycles/preview",
+  "GET /api/hr/performance/cycles/:id",
+  "GET /api/hr/performance/cycles/:id/calibration",
+  "GET /api/hr/performance/cycles/:id/spread",
+  "GET /api/hr/performance/cycles/:id/entries",
+  "GET /api/hr/performance/cycles/:id/export.csv",
+  "DELETE /api/hr/performance/cycles/:id",
+  "PUT /api/hr/performance/cycles/:id",
+  "PUT /api/hr/performance/cycles/:id/dates",
+  "POST /api/hr/performance/cycles/:id/open",
+  "POST /api/hr/performance/cycles/:id/people",
+  "POST /api/hr/performance/cycles/:id/hand-over",
+  "POST /api/hr/performance/cycles/:id/publish",
+  "POST /api/hr/performance/cycles/:id/close",
+  "POST /api/hr/performance/cycles/:id/remind",
+  "POST /api/hr/performance/cycles/:id/calibration/finish",
+  "POST /api/hr/performance/cycles/:id/calibration/reopen",
+  "GET /api/hr/performance/entries/:id",
+  "PUT /api/hr/performance/entries/:id/goals",
+  "PUT /api/hr/performance/entries/:id/self",
+  "PUT /api/hr/performance/entries/:id/review",
+  "POST /api/hr/performance/entries/:id/final-rating",
+  "POST /api/hr/performance/entries/:id/ai/goal-wording",
+  "POST /api/hr/performance/entries/:id/ai/comment",
+  "POST /api/hr/performance/entries/:id/ai/gaps",
+  "POST /api/hr/performance/entries/:id/goals/submit",
+  "POST /api/hr/performance/entries/:id/goals/withdraw",
+  "POST /api/hr/performance/entries/:id/goals/decision",
+  "POST /api/hr/performance/entries/:id/goals/changes",
+  "POST /api/hr/performance/entries/:id/check-ins",
+  "POST /api/hr/performance/entries/:id/self/submit",
+  "POST /api/hr/performance/entries/:id/review/submit",
+  "POST /api/hr/performance/entries/:id/acknowledge",
+  "PUT /api/hr/performance/entries/:id/peers",
+  "POST /api/hr/performance/entries/:id/reopen",
+  "POST /api/hr/performance/entries/:id/leave-out",
+  "POST /api/hr/performance/entries/:id/leave-goals-out",
+  "POST /api/hr/performance/entries/:id/withdraw-result",
+  "POST /api/hr/performance/entries/:id/goals/changes/:changeId/withdraw",
+  "POST /api/hr/performance/entries/:id/goals/changes/:changeId/decision",
+  "GET /api/hr/performance/peer-requests/:id",
+  "PUT /api/hr/performance/peer-requests/:id",
+  "POST /api/hr/performance/peer-requests/:id/submit",
+  "POST /api/hr/performance/peer-requests/:id/decline",
+  "GET /api/hr/performance/plans",
+  "POST /api/hr/performance/plans",
+  "GET /api/hr/performance/plans/:id",
+  "DELETE /api/hr/performance/plans/:id",
+  "PUT /api/hr/performance/plans/:id",
+  "POST /api/hr/performance/plans/:id/start",
+  "POST /api/hr/performance/plans/:id/extend",
+  "POST /api/hr/performance/plans/:id/notes",
+  "POST /api/hr/performance/plans/:id/close",
+  "POST /api/hr/performance/plans/:id/read",
+  // Programme phase 9 D2: one's own cards, one's own scheduled mail, and reports, whose services answer 404 to whoever may not open them.
+  "GET /api/hr/insights/me",
+  "GET /api/hr/insights/my-team",
+  "GET /api/hr/insights/reports",
+  "GET /api/hr/insights/reports/:key",
+  "GET /api/hr/insights/reports/:key/options",
+  "GET /api/hr/insights/reports/:key/csv",
+  "GET /api/hr/insights/deliveries",
+  "GET /api/hr/insights/deliveries/people",
+  "POST /api/hr/insights/deliveries",
+  "PUT /api/hr/insights/deliveries/:id",
+  "POST /api/hr/insights/deliveries/:id/active",
+  "DELETE /api/hr/insights/deliveries/:id",
+  "POST /api/hr/insights/ask",
+  // Announcements, surveys and training: one's own, and HR's pages, whose services check the keys.
+  "GET /api/hr/announcements/mine",
+  "POST /api/hr/announcements/mine/:id/read",
+  "POST /api/hr/announcements/mine/:id/confirm",
+  "GET /api/hr/announcements",
+  "GET /api/hr/announcements/options",
+  "POST /api/hr/announcements/count",
+  "POST /api/hr/announcements/wording",
+  "POST /api/hr/announcements",
+  "GET /api/hr/announcements/:id",
+  "GET /api/hr/announcements/:id/people",
+  "PUT /api/hr/announcements/:id",
+  "DELETE /api/hr/announcements/:id",
+  "POST /api/hr/announcements/:id/publish",
+  "POST /api/hr/announcements/:id/withdraw",
+  "POST /api/hr/announcements/:id/remind",
+  "GET /api/hr/surveys/mine",
+  "POST /api/hr/surveys/mine/:id/answers",
+  "GET /api/hr/surveys",
+  "GET /api/hr/surveys/options",
+  "POST /api/hr/surveys/count",
+  "POST /api/hr/surveys",
+  "GET /api/hr/surveys/:id",
+  "GET /api/hr/surveys/:id/results",
+  "PUT /api/hr/surveys/:id",
+  "DELETE /api/hr/surveys/:id",
+  "POST /api/hr/surveys/:id/publish",
+  "POST /api/hr/surveys/:id/extend",
+  "POST /api/hr/surveys/:id/close",
+  "POST /api/hr/surveys/:id/remind",
+  "POST /api/hr/surveys/:id/themes",
+  "GET /api/hr/training/mine",
+  "POST /api/hr/training/mine/:id/certificate",
+  "GET /api/hr/training/team",
+  "GET /api/hr/training/entries/:id",
+  "GET /api/hr/training/certificates/:id",
+  "GET /api/hr/training",
+  "GET /api/hr/training/options",
+  "GET /api/hr/training/records",
+  "GET /api/hr/training/records/export",
+  "GET /api/hr/training/courses/:id",
+  "POST /api/hr/training/courses",
+  "POST /api/hr/training/mine/:id/finish",
+  "POST /api/hr/training/mine/:id/session",
+  "POST /api/hr/training/mine/:id/goal",
+  "PUT /api/hr/training/courses/:id",
+  "POST /api/hr/training/courses/:id/archive",
+  "POST /api/hr/training/courses/:id/sessions",
+  "POST /api/hr/training/courses/:id/assign",
+  "PUT /api/hr/training/sessions/:id",
+  "POST /api/hr/training/sessions/:id/cancel",
+  "POST /api/hr/training/rules/:id/end",
+  "POST /api/hr/training/records/:id/finish",
+  "POST /api/hr/training/records/:id/session",
+  "POST /api/hr/training/records/:id/check",
+  "POST /api/hr/training/records/:id/take-back",
+  // Part F item 7: the service decides by the right to the job, the application or the offer (hr-connectors.test.ts).
+  "GET /api/hr/services/postings/of/:id",
+  "POST /api/hr/services/postings/of/:id",
+  "POST /api/hr/services/postings/:id/again",
+  "POST /api/hr/services/postings/:id/changes",
+  "POST /api/hr/services/postings/:id/close",
+  "POST /api/hr/services/postings/:id/cancel",
+  "POST /api/hr/services/postings/:id/refresh",
+  "POST /api/hr/services/postings/:id/declined",
+  "POST /api/hr/services/postings/:id/withdrawn",
+  "GET /api/hr/services/checks/of/:id",
+  "POST /api/hr/services/checks/of/:id",
+  "POST /api/hr/services/checks/:id/again",
+  "POST /api/hr/services/checks/:id/changes",
+  "POST /api/hr/services/checks/:id/close",
+  "POST /api/hr/services/checks/:id/cancel",
+  "POST /api/hr/services/checks/:id/refresh",
+  "POST /api/hr/services/checks/:id/declined",
+  "POST /api/hr/services/checks/:id/withdrawn",
+  "POST /api/hr/services/checks/:id/file",
+  "GET /api/hr/services/checks/:id/file",
+  "GET /api/hr/services/signatures/of/:id",
+  "POST /api/hr/services/signatures/of/:id",
+  "POST /api/hr/services/signatures/:id/again",
+  "POST /api/hr/services/signatures/:id/changes",
+  "POST /api/hr/services/signatures/:id/close",
+  "POST /api/hr/services/signatures/:id/cancel",
+  "POST /api/hr/services/signatures/:id/refresh",
+  "POST /api/hr/services/signatures/:id/declined",
+  "POST /api/hr/services/signatures/:id/withdrawn",
+  "POST /api/hr/services/signatures/:id/file",
+  "GET /api/hr/services/signatures/:id/file",
+  "POST /api/hr/services/checks/:id/finish",
   // The caller's own data.
   "GET /api/hr/exports/me",
   "GET /api/hr/profile/me/documents",
   "POST /api/hr/profile/me/documents",
   "GET /api/hr/profile/me/policies",
   "GET /api/hr/profile/me/checklist-tasks",
+  "GET /api/hr/profile/me/checklists",
   "GET /api/hr/profile/me/payroll",
   "GET /api/hr/profile/me",
   "PATCH /api/hr/profile/me",
@@ -860,5 +1243,124 @@ describe("plan 8 R6: Cache-Control: no-store on every /api/hr response", () => {
     }
     // /status answers 200, also no-store now.
     expect((await request(app()).get("/api/hr/status")).headers["cache-control"]).toBe("no-store");
+  });
+});
+
+/**
+ * Correction round, 26 Dec 2026: module settings are a super admin's, the daily HR work with hr:config stays HR's. EVERY mutating
+ * route is walked and the list below is exact, so a settings write that loses its gate fails here, and so does an operational
+ * route that gains it.
+ */
+const SETTINGS_WRITES: readonly string[] = [
+  "PUT /api/hr/settings",
+  "PUT /api/hr/number-series/:scope",
+  "PUT /api/hr/approval-chains/:kind",
+  "POST /api/hr/approval-chains/:kind/test",
+  "PUT /api/hr/hiring/settings",
+  "PUT /api/hr/hiring/interview-offer-settings",
+  "PUT /api/hr/joining/settings",
+  "PUT /api/hr/performance/settings",
+  "PUT /api/hr/help/settings",
+  "POST /api/hr/help/committee",
+  "PUT /api/hr/help/committee/settings",
+  "PATCH /api/hr/help/committee/:memberId",
+  "DELETE /api/hr/help/committee/:memberId",
+  "PUT /api/hr/assets/settings",
+  "POST /api/hr/assets/types",
+  "PUT /api/hr/assets/types/:id",
+  "POST /api/hr/assets/types/:id/archive",
+  "PUT /api/hr/expenses/settings",
+  "PUT /api/hr/exits/settings",
+  "PUT /api/hr/pay/settings",
+  "PUT /api/hr/announcements/settings",
+  "PUT /api/hr/surveys/settings",
+  "PUT /api/hr/training/settings",
+  "PUT /api/hr/services/setup/:kind",
+  "POST /api/hr/services/setup/:kind/test",
+  "POST /api/hr/services/setup/:kind/new-secret",
+  "POST /api/hr/services/setup/:kind/disconnect"
+];
+
+/** Of those, a super admin's only: who may read private reports, and the keys of outside services. */
+const SUPER_ADMIN_WRITES: ReadonlySet<string> = new Set([
+  "POST /api/hr/help/committee",
+  "PATCH /api/hr/help/committee/:memberId",
+  "DELETE /api/hr/help/committee/:memberId",
+  "PUT /api/hr/services/setup/:kind",
+  "POST /api/hr/services/setup/:kind/test",
+  "POST /api/hr/services/setup/:kind/new-secret",
+  "POST /api/hr/services/setup/:kind/disconnect"
+]);
+
+/** HR's own work that needs hr:config, and must keep working without a super admin. (That settings stay readable: each module's own routes test.) */
+const OPERATIONAL_CONFIG: readonly string[] = [
+  "POST /api/hr/documents/types",
+  "PATCH /api/hr/documents/types/:typeId",
+  "POST /api/hr/documents/types/:typeId/archive",
+  "POST /api/hr/policies",
+  "PATCH /api/hr/policies/:policyId",
+  "POST /api/hr/policies/:policyId/archive",
+  "POST /api/hr/policies/:policyId/versions",
+  "POST /api/hr/privacy-notice/versions",
+  "POST /api/hr/checklist-templates",
+  "GET /api/hr/access-report",
+  "GET /api/hr/retention/cases",
+  "POST /api/hr/retention/cases/:caseId/hold",
+  "PUT /api/hr/headcount-plan",
+  "POST /api/hr/hiring/candidates/:id/merge",
+  "POST /api/hr/hiring/candidates/:id/erase",
+  "GET /api/hr/hiring/candidates/:id/export",
+  "POST /api/hr/hiring/interviews/:id/scorecard/reopen",
+  "POST /api/hr/approval-requests/:id/reassign"
+];
+
+describe("module settings are changed by a super admin or an HR Admin", () => {
+  beforeEach(() => {
+    callerIsPerson = true;
+  });
+  const call = (key: string) => {
+    const [method, route] = key.split(" ");
+    const pending = request(app())[method.toLowerCase() as Method](withIds(route, "real"));
+    return method === "GET" ? pending : pending.send({});
+  };
+  const refusedByGate = (res: { status: number; body?: { message?: string; code?: string } }) =>
+    res.status === 403 && (res.body?.code === "HR_SETTINGS_ROLE" || res.body?.code === "SETTING_SUPER_ADMIN_ONLY" || (res.body?.message === "Forbidden" && res.body?.code === undefined));
+
+  it("somebody with every key who acts as HR is refused on exactly these routes, with the reason, before any read", async () => {
+    const routes = (await mountedHrRoutes(true)).filter((r) => r.method !== "get").map((r) => `${r.method.toUpperCase()} ${r.path}`);
+    as("HR", HR_ADMIN);
+    const refused: string[] = [];
+    for (const key of routes) {
+      prismaReads.length = 0;
+      const res = await call(key);
+      if (res.body?.code !== "HR_SETTINGS_ROLE") continue;
+      expect([key, res.status, res.body.message, prismaReads]).toEqual([key, 403, "Only a super admin or an HR Admin can change HR settings.", []]);
+      refused.push(key);
+    }
+    expect(refused.sort()).toEqual([...SETTINGS_WRITES].sort());
+    // A settings save that a later module adds may not forget the gate.
+    expect(routes.filter((key) => key.endsWith("settings") && !SETTINGS_WRITES.includes(key))).toEqual([]);
+  }, 60_000);
+
+  it.each(SETTINGS_WRITES)("%s lets a super admin past the gate, an HR Admin where it is not the committee, and nobody who works in another role", async (key) => {
+    // The same person, switched into another role: the active role decides, whatever keys that role was given.
+    for (const role of ["HR", "ADMIN", "MANAGER", "EMPLOYEE"]) {
+      as(role, SUPER_ADMIN);
+      expect((await call(key)).body.code, role).toBe("HR_SETTINGS_ROLE");
+    }
+    as("HR_ADMIN", HR_ADMIN);
+    if (SUPER_ADMIN_WRITES.has(key)) expect((await call(key)).body.code).toBe("SETTING_SUPER_ADMIN_ONLY");
+    else expect(refusedByGate(await call(key))).toBe(false);
+    as("SUPER_ADMIN", SUPER_ADMIN.filter((k) => k !== "hr:config"));
+    expect(refusedByGate(await call(key))).toBe(true);
+    as("SUPER_ADMIN", SUPER_ADMIN);
+    expect(refusedByGate(await call(key))).toBe(false);
+  });
+
+  it.each(OPERATIONAL_CONFIG)("%s stays open to HR_ADMIN, and still needs hr:config", async (key) => {
+    as("HR_ADMIN", HR_ADMIN.filter((k) => k !== "hr:config"));
+    expect(refusedByGate(await call(key))).toBe(true);
+    as("HR_ADMIN", HR_ADMIN);
+    expect(refusedByGate(await call(key))).toBe(false);
   });
 });

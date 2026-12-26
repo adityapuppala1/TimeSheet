@@ -80,7 +80,7 @@ function Form({ month, version, onClose }: Readonly<{ month: string; version: nu
         <p className="text-xs text-muted-foreground">{HR_PAYROLL_REOPEN_WARNING}</p>
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={ask.isPending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={ask.isPending}>
             {ask.isPending ? "Sending..." : "Send for approval"}

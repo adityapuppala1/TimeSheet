@@ -11,7 +11,7 @@ import type { PrismaClient } from "@prisma/client";
 import { permissions } from "@timesheet/shared";
 import { runInTenant } from "../helpers/tenant-context.js";
 
-const actor = { id: "user-1", name: "Emp", email: "e@x.io", role: "EMPLOYEE", permissions: [permissions.TICKETS_VIEW] as string[] };
+const actor = { id: "user-1", name: "Emp", email: "e@x.io", role: "EMPLOYEE", permissions: [permissions.TICKETS_VIEW] as string[], deniedModules: [] as string[] };
 
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
@@ -42,6 +42,7 @@ const TICKET = { id: "t1", key: "WEB-12", title: "Login loop", status: "OPEN", p
 
 beforeEach(() => {
   actor.role = "EMPLOYEE";
+  actor.deniedModules = [];
   actor.permissions = [permissions.TICKETS_VIEW];
   client = {
     ticket: { findMany: vi.fn().mockResolvedValue([TICKET]) },
@@ -147,5 +148,17 @@ describe("changes and documents", () => {
     expect(without.status).toBe(200);
     expect(without.body.docs).toEqual([]);
     expect((client as any).requirementsDocument.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("modules the role has lost", () => {
+  it("leaves out their results, and keeps the rest", async () => {
+    actor.deniedModules = ["tickets.items"];
+    const one = (await request(buildApp()).get("/api/search?q=web")).body;
+    expect([one.tickets.length, one.changes.length, one.docs.length, one.projects.length]).toEqual([0, 1, 1, 1]);
+    expect(client.ticket.findMany).not.toHaveBeenCalled();
+    actor.deniedModules = ["changes.requests", "planning.requirements"];
+    const two = (await request(buildApp()).get("/api/search?q=web")).body;
+    expect([two.tickets.length, two.changes.length, two.docs.length, two.projects.length]).toEqual([1, 0, 0, 1]);
   });
 });

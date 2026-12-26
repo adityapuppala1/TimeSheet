@@ -1,6 +1,6 @@
 /** Task 8: the People (HR) module switch rows, as the settings card renders them. */
 import { describe, expect, it } from "vitest";
-import type { HrmsSettingsView, HrmsStatus } from "@timesheet/shared";
+import { HRMS_MODULES_NOT_READY, hrmsModules, type HrmsSettingsView, type HrmsStatus } from "@timesheet/shared";
 import { hrmsSwitchRows, parseCheckpoints } from "../../src/lib/hrms-settings-rows";
 
 const settings: HrmsSettingsView = {
@@ -9,6 +9,19 @@ const settings: HrmsSettingsView = {
   onboardingEnabled: false,
   offboardingEnabled: false,
   payrollEnabled: false,
+  positionsEnabled: false,
+  hiringEnabled: false,
+  performanceEnabled: false,
+  helpdeskEnabled: false,
+  expensesEnabled: false,
+  assetsEnabled: false,
+  payEnabled: false,
+  announcementsEnabled: false,
+  surveysEnabled: false,
+  trainingEnabled: false,
+  connectorsEnabled: false,
+  positionRequired: false,
+  overBudgetRule: "ANYONE",
   noticeDaysByType: {},
   probationReviewCheckpoints: [30, 60, 90],
   includeBankInPayrollExport: false,
@@ -16,13 +29,19 @@ const settings: HrmsSettingsView = {
   updatedAt: null
 };
 const status = (entitled: Partial<HrmsStatus["entitled"]>, enabled: Partial<HrmsStatus["enabled"]> = {}): HrmsStatus => ({
-  entitled: { core: true, documents: true, onboarding: true, offboarding: false, payroll: false, ...entitled },
-  enabled: { core: false, documents: false, onboarding: false, offboarding: false, payroll: false, ...enabled },
+  entitled: { core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: false, performance: true, helpdesk: true, expenses: true, assets: true, pay: false, announcements: true, surveys: false, training: false, connectors: false, ...entitled },
+  enabled: { core: false, documents: false, onboarding: false, offboarding: false, payroll: false, positions: false, hiring: false, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false, ...enabled },
   documentStorageMb: 0
 });
 const row = (rows: ReturnType<typeof hrmsSwitchRows>, key: string) => rows.find((r) => r.key === key)!;
 
 describe("hrmsSwitchRows", () => {
+  it("shows no switch for a module that is not built yet, even when the plan includes it", () => {
+    const rows = hrmsSwitchRows(status({}), { ...settings, enabled: true });
+    expect(rows).toHaveLength(hrmsModules.length - HRMS_MODULES_NOT_READY.length);
+    for (const module of HRMS_MODULES_NOT_READY) expect(rows.map((r) => r.key)).not.toContain(`${module}Enabled`);
+  });
+
   it("marks a module the plan lacks 'Not in your plan' and disabled", () => {
     const r = row(hrmsSwitchRows(status({}), { ...settings, enabled: true }), "payrollEnabled");
     expect(r.entitled).toBe(false);

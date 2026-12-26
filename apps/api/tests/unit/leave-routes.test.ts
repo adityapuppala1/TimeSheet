@@ -9,6 +9,7 @@ import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addType, addUser, credit, emptyWorld, fakePrisma, type LeaveWorld } from "../helpers/leave-world.js";
+import { leftOutOfPlan } from "../helpers/open-modules.js";
 
 let world: LeaveWorld = emptyWorld();
 let client: Record<string, unknown> = fakePrisma(world);
@@ -16,6 +17,7 @@ let me = { id: "emp", name: "emp", email: "emp@x.io", role: "EMPLOYEE", permissi
 let grants: string[] = [];
 const entitlements: Record<string, boolean> = {};
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/config/prisma.js", () => ({ prisma: new Proxy({}, { get: (_t, key: string) => client[key] }) }));
 vi.mock("../../src/config/tenant-context.js", async () => ({
   ...(await vi.importActual<typeof import("../../src/config/tenant-context.js")>("../../src/config/tenant-context.js")),
@@ -36,7 +38,8 @@ vi.mock("../../src/services/plan-limits.service.js", () => ({
   getPlanningEntitlements: async () => ({ ...entitlements })
 }));
 vi.mock("../../src/services/planning.service.js", () => ({ getPlanningSettings: async () => ({ workingDays: [1, 2, 3, 4, 5], defaultWeeklyCapacityHours: 40 }) }));
-vi.mock("../../src/services/audit.service.js", () => ({ audit: async () => undefined }));
+const audits: unknown[][] = [];
+vi.mock("../../src/services/audit.service.js", () => ({ audit: async (...a: unknown[]) => void audits.push(a) }));
 vi.mock("../../src/services/domain-events.js", () => ({ emitDomainEvent: () => undefined }));
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchNotification: async () => undefined }));
 vi.mock("../../src/services/attendance-ingest.service.js", async () => {
@@ -108,6 +111,124 @@ describe("/api/leave gates", () => {
     const res = await request(app()).post("/leave/me/requests").send(future);
     expect(res.status).toBe(403);
     expect(res.body.message).toMatch(/plan/);
+  });
+});
+
+describe("/api/leave/admin: what needs approval is a super admin's", () => {
+  const TYPE = { code: "NEW", name: "New leave", colour: "primary", annualQuota: 5, accrual: "YEARLY_UPFRONT", carryForwardMax: 0, allowHalfDay: true, isPaid: true, requiresApproval: true, requiresDocumentAfterDays: null, allowNegative: false, enabled: true, sortOrder: 1 };
+  const asHr = () => {
+    addUser(world, { id: "hra", role: "HR_ADMIN" });
+    as("hra");
+    me.permissions = ["hr:config"];
+  };
+  const refused = async (call: request.Test) => {
+    const res = await call;
+    return [res.status, res.body.code];
+  };
+  const ONLY = [403, "SETTING_SUPER_ADMIN_ONLY"];
+
+  it("an HR Admin adds types that need approval and changes quotas, and the audit names only what changed", async () => {
+    asHr();
+    expect(await refused(request(app()).post("/leave/admin/types").send({ ...TYPE, requiresApproval: false }))).toEqual(ONLY);
+    expect((await request(app()).post("/leave/admin/types").send(TYPE)).status).toBe(201);
+    const stored = world.leaveType.find((t) => t.code === "NEW")!;
+    audits.length = 0;
+    expect((await request(app()).put(`/leave/admin/types/${stored.id}`).send({ ...TYPE, annualQuota: 6 })).status).toBe(200);
+    expect(audits.map((a) => [a[1], a[4]])).toEqual([["leave.type_updated", { fields: ["annualQuota"] }]]);
+    expect(await refused(request(app()).put(`/leave/admin/types/${stored.id}`).send({ requiresApproval: false }))).toEqual(ONLY);
+    expect(stored.requiresApproval).toBe(true);
+  });
+
+  it("nor switches on a type that needs no approval; a super admin does all of it", async () => {
+    addType(world, { code: "AUTO", requiresApproval: false, enabled: false });
+    asHr();
+    expect(await refused(request(app()).put("/leave/admin/types/type-AUTO").send({ enabled: true }))).toEqual(ONLY);
+    expect((await request(app()).put("/leave/admin/types/type-AUTO").send({ enabled: true, requiresApproval: true })).status).toBe(200);
+    as("super");
+    expect((await request(app()).put("/leave/admin/types/type-AUTO").send({ requiresApproval: false })).status).toBe(200);
+    expect((await request(app()).post("/leave/admin/types").send({ ...TYPE, requiresApproval: false })).status).toBe(201);
+  });
+
+  it("and while a type needs no approval, an HR Admin changes only its name, colour, order, and switches it off or approval on", async () => {
+    addType(world, { code: "AUTO", requiresApproval: false, enabled: true });
+    const put = (body: object) => request(app()).put("/leave/admin/types/type-AUTO").send(body);
+    as("super");
+    const { id: _id, ...stored } = (await request(app()).get("/leave/admin/types")).body.items.find((t: { code: string }) => t.code === "AUTO");
+    asHr();
+    for (const change of [{ annualQuota: stored.annualQuota + 5 }, { accrual: stored.accrual === "MONTHLY_PRORATA" ? "YEARLY_UPFRONT" : "MONTHLY_PRORATA" }, { allowNegative: !stored.allowNegative }, { isPaid: !stored.isPaid }, { carryForwardMax: stored.carryForwardMax + 1 }, { grantedPerEvent: true }, { scopeEmploymentTypes: ["FULL_TIME"] }]) {
+      const res = await put({ ...stored, ...change });
+      expect([res.status, res.body.code, res.body.message]).toEqual([...ONLY, "Only a super admin can change this while the leave type needs no approval. Switch approval on first."]);
+    }
+    // The whole form with nothing reserved changed is accepted.
+    expect((await put({ ...stored, name: "Renamed", colour: "amber", sortOrder: 9 })).status).toBe(200);
+    expect((await put({ ...stored, enabled: false })).status).toBe(200);
+    expect(world.leaveType.find((t) => t.code === "AUTO")).toMatchObject({ enabled: false, requiresApproval: false, annualQuota: stored.annualQuota });
+    // With approval on, it is a type like any other.
+    expect((await put({ ...stored, requiresApproval: true, annualQuota: 9 })).status).toBe(200);
+  });
+
+  it("nor who approves without a manager, nor whether another system's approval counts", async () => {
+    asHr();
+    for (const change of [{ trustExternalApprovals: true }, { leaveApprovalFallback: "SUPER_ADMINS" }]) {
+      expect(await refused(request(app()).put("/leave/admin/settings").send(change))).toEqual(ONLY);
+    }
+    expect((await request(app()).put("/leave/admin/settings").send({ leaveLiabilityEnabled: true, trustExternalApprovals: false, leaveApprovalFallback: "ADMINS" })).status).toBe(200);
+    as("super");
+    expect((await request(app()).put("/leave/admin/settings").send({ leaveApprovalFallback: "SUPER_ADMINS" })).status).toBe(200);
+  });
+});
+
+describe("/api/leave/payroll: the old lock beside the two-person one", () => {
+  const lock = () => request(app()).post("/leave/payroll/lock").send({ month: "2025-05", force: true });
+  const unlock = (month: string) => request(app()).post("/leave/payroll/unlock").send({ month, reason: "A correction is needed" });
+  beforeEach(() => {
+    // Payroll was on, two people locked March, and an admin locked April alone before that; then payroll was switched off.
+    client.hrmsSettings = { findUnique: async () => HR_OFF, upsert: async () => HR_OFF };
+    Object.assign(world.settings, { payrollLockEnabled: true, attendanceEnabled: true });
+    Object.assign(entitlements, { hrmsCoreEnabled: true, hrmsPayrollEnabled: true });
+    world.payrollMonthSnapshot!.push({ id: "s-03", month: "2025-03", version: 1, preparedById: "maker", lockedById: "super", lockedAt: new Date(), contentHash: "x", rowCount: 0, forced: false, pendingItems: 0 });
+    world.payrollMonthSnapshot!.push({ id: "s-04", month: "2025-04", version: 1, preparedById: null, lockedById: "super", lockedAt: new Date(), contentHash: "x", rowCount: 0, forced: false, pendingItems: 0 });
+    for (const m of ["03", "04"]) world.payrollMonthLock!.push({ id: `l-${m}`, month: `2025-${m}`, status: "LOCKED", version: 1, snapshotId: `s-${m}`, lockedById: "super", lockedAt: new Date() });
+    as("super");
+  });
+  const HR_OFF = { id: "global", enabled: true, payrollEnabled: false, documentsEnabled: false, onboardingEnabled: false, offboardingEnabled: false, noticeDaysByType: {}, probationReviewCheckpoints: [], updatedAt: new Date() };
+
+  it("cannot open a month two people locked, nor lock one single-handedly, while the plan has HR payroll", async () => {
+    const opened = await unlock("2025-03");
+    expect([opened.status, opened.body.code]).toEqual([409, "PAYROLL_REOPEN_NEEDS_REQUEST"]);
+    const locked = await lock();
+    expect([locked.status, locked.body.code]).toEqual([409, "PAYROLL_LOCK_NEEDS_APPROVAL"]);
+    expect(world.payrollMonthLock!.find((l) => l.month === "2025-03")).toMatchObject({ status: "LOCKED", version: 1 });
+    // The month one admin locked alone opens as it always did.
+    expect((await unlock("2025-04")).status).toBe(200);
+  });
+
+  it("a sent or a refused lock request closes the one-person lock too, before any month was locked by two", async () => {
+    world.payrollMonthSnapshot!.find((s) => s.id === "s-03")!.preparedById = null;
+    const row: Record<string, unknown> = { id: "l-06", month: "2025-06", status: "OPEN", version: 0, snapshotId: null };
+    world.payrollMonthLock!.push(row as never);
+    for (const trace of [{ lockRequestedById: "maker", lockSentBackById: null }, { lockRequestedById: null, lockSentBackById: "checker" }]) {
+      Object.assign(row, trace);
+      const locked = await lock();
+      expect([locked.status, locked.body.code]).toEqual([409, "PAYROLL_LOCK_NEEDS_APPROVAL"]);
+    }
+  });
+
+  it("a locked month still opens after the plan lost attendance and leave, and the refusal says who has to approve", async () => {
+    expect((await unlock("2025-03")).body.message).toBe("Two people locked March 2025. A super admin can switch HR payroll on, then ask to re-open the month in People > Payroll. Another HR admin has to approve it.");
+    Object.assign(entitlements, { attendanceEnabled: false, leaveManagementEnabled: false, hrmsPayrollEnabled: false });
+    world.settings.payrollLockEnabled = false;
+    expect((await unlock("2025-03")).status).toBe(200);
+    expect((await lock()).status).toBe(403);
+  });
+
+  it("works as it always did where two people never locked a month, or the plan has no HR payroll", async () => {
+    world.payrollMonthSnapshot!.find((s) => s.id === "s-03")!.preparedById = null;
+    expect((await unlock("2025-03")).status).toBe(200);
+    expect((await lock()).status).toBe(200);
+    world.payrollMonthSnapshot!.find((s) => s.id === "s-04")!.preparedById = "maker";
+    entitlements.hrmsPayrollEnabled = false;
+    expect((await unlock("2025-04")).status).toBe(200);
   });
 });
 
@@ -313,6 +434,14 @@ describe("public API /leave-requests", () => {
     expect(res.status).toBe(200);
     expect(res.body.items[0]).toMatchObject({ days: 2, status: "PENDING", leaveType: { code: "PL" } });
     expect(JSON.stringify(res.body)).not.toContain("surgery");
+  });
+
+  it.each(["leave.requests", "attendance.integrations"])("is refused once the plan leaves %s out", async (part) => {
+    grants = ["leave:write"];
+    leftOutOfPlan.add(part);
+    const res = await request(app()).post("/public/leave-requests").send(item);
+    leftOutOfPlan.clear();
+    expect([res.status, res.body.code]).toEqual([403, "MODULE_NOT_IN_PLAN"]);
   });
 
   it("is refused without the integrations entitlement", async () => {

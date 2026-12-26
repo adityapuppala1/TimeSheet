@@ -15,6 +15,7 @@
  * a toolbar. Typing the number is a deliberate re-reading of it.
  */
 import { useState } from "react";
+import { accountTypeLabels, accountTypes } from "@timesheet/shared";
 import { AlertTriangle, ChevronDown, Download, Loader2, X } from "lucide-react";
 
 import { Button } from "./ui/button";
@@ -32,10 +33,11 @@ export interface UserFilters {
   roleId: string;
   designation: string;
   status: string;
+  accountType: string;
   online: string;
 }
 
-export const EMPTY_FILTERS: UserFilters = { search: "", roleId: ANY, designation: ANY, status: ANY, online: ANY };
+export const EMPTY_FILTERS: UserFilters = { search: "", roleId: ANY, designation: ANY, status: ANY, accountType: ANY, online: ANY };
 
 /** Strips the "any" sentinels so the query string carries only real constraints. */
 export function toQuery(f: UserFilters): UserPageQuery {
@@ -44,12 +46,14 @@ export function toQuery(f: UserFilters): UserPageQuery {
     roleId: f.roleId === ANY ? undefined : f.roleId,
     designation: f.designation === ANY ? undefined : f.designation,
     status: f.status === ANY ? undefined : (f.status as UserPageQuery["status"]),
+    accountType: f.accountType === ANY ? undefined : (f.accountType as UserPageQuery["accountType"]),
     online: f.online === ANY ? undefined : (f.online as UserPageQuery["online"])
   };
 }
 
 export function hasAnyFilter(f: UserFilters): boolean {
-  return f.search.trim() !== "" || f.roleId !== ANY || f.designation !== ANY || f.status !== ANY || f.online !== ANY;
+  const { search, ...choices } = f;
+  return search.trim() !== "" || Object.values(choices).some((choice) => choice !== ANY);
 }
 
 const ACTION_LABEL: Record<UserBulkAction, string> = {
@@ -124,6 +128,16 @@ export function UserFilterBar({
           <SelectItem value="ACTIVE">Active</SelectItem>
           <SelectItem value="INACTIVE">Inactive</SelectItem>
           <SelectItem value="PENDING_VERIFICATION">Pending</SelectItem>
+        </SelectContent>
+      </Select>
+
+      <Select value={filters.accountType} onValueChange={(v) => set("accountType", v)}>
+        <SelectTrigger className="h-9 w-42" aria-label="Account type"><SelectValue placeholder="Any account type" /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ANY}>Any account type</SelectItem>
+          {accountTypes.map((type) => (
+            <SelectItem key={type} value={type}>{accountTypeLabels[type]}</SelectItem>
+          ))}
         </SelectContent>
       </Select>
 

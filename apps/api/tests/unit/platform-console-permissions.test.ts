@@ -93,7 +93,9 @@ const control = {
   platformMaintenanceBroadcast: table(),
   trialFeedback: table(),
   salesLead: table(),
-  orgEmailDomain: table()
+  orgEmailDomain: table(),
+  $queryRaw: vi.fn().mockResolvedValue([]),
+  $transaction: async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(control)
 };
 vi.mock("../../src/config/control-prisma.js", () => ({ controlPrisma: control }));
 
@@ -174,6 +176,7 @@ vi.mock("../../src/services/platform-alerts.service.js", () => ({
 }));
 vi.mock("../../src/services/tenant-schema-check.service.js", () => ({ getFleetSchemaDrift: vi.fn().mockResolvedValue({ rows: [], behind: 0 }) }));
 vi.mock("../../src/services/platform-org-timeline.service.js", () => ({ getOrgTimeline: vi.fn().mockResolvedValue({ entries: [] }) }));
+vi.mock("../../src/services/plan-access.service.js", () => stub("getPlanAccess", "previewPlanAccess", "savePlanAccess", "getOrgPlanAccess", "previewOrgPlanAccess", "saveOrgPlanAccess", "getPlanGaps", "clearPlanGaps"));
 vi.mock("../../src/services/platform-feature-overrides.service.js", () => ({
   getOrgFeatureOverrides: vi.fn().mockResolvedValue({ overrides: {}, classified: [], grants: [] }),
   setOrgFeatureOverrides: vi.fn().mockResolvedValue({ overrides: {}, classified: [], grants: [] })
@@ -346,6 +349,10 @@ const ROUTES: Route[] = [
   { method: "get", path: "/fleet/schema-drift", cap: READ, note: "read-only on purpose — the fix is a fan-out that needs a terminal and a human watching" },
   { method: "get", path: `/organizations/${ORG}/timeline`, cap: READ },
   { method: "get", path: `/organizations/${ORG}/feature-overrides`, cap: READ },
+  { method: "get", path: "/plan-access", cap: READ },
+  { method: "post", path: "/plan-access/TEAM/preview", cap: READ, body: { capabilities: {}, denies: [] }, note: "changes nothing: it says what a save would do" },
+  { method: "get", path: `/organizations/${ORG}/plan-access`, cap: READ },
+  { method: "post", path: `/organizations/${ORG}/plan-access/preview`, cap: READ, body: { capabilities: {}, parts: {} }, note: "changes nothing" },
 
   /* ---- support: act on a customer without changing the platform ---- */
   { method: "post", path: `/organizations/${ORG}/restore-password-login`, cap: SUPPORT },
@@ -360,7 +367,8 @@ const ROUTES: Route[] = [
   { method: "post", path: "/ai/advice/a-1/decision", cap: SUPPORT, body: { status: "DISMISSED", note: "no" } },
 
   /* ---- billing: money, and nothing that touches a customer's users ---- */
-  { method: "patch", path: "/plan-tier-limits/TEAM", cap: BILLING, body: { seatLimit: 20 } },
+  { method: "patch", path: "/plan-tier-limits/TEAM", cap: BILLING, body: { seatLimit: 20, version: "x" } },
+  { method: "put", path: "/plan-access/TEAM", cap: BILLING, body: { capabilities: {}, denies: [], version: "x" } },
   { method: "get", path: "/billing-settings", cap: BILLING },
   { method: "patch", path: "/billing-settings", cap: BILLING, body: { priceIdTeam: "price_x" } },
   { method: "put", path: `/backups/policy/${ORG}`, cap: BILLING, body: { enabled: false } },
@@ -405,11 +413,12 @@ const ROUTES: Route[] = [
   // The daily signup summary's Run now: a real run claims the day and mails people.
   { method: "post", path: "/signups/digest/run", cap: OPERATE, body: { dryRun: true } },
   { method: "post", path: "/alerts/webhook/test", cap: OPERATE },
+  { method: "put", path: `/organizations/${ORG}/plan-access`, cap: OPERATE, body: { capabilities: {}, parts: {}, version: "x" } },
   {
     method: "put",
     path: `/organizations/${ORG}/feature-overrides`,
     cap: OPERATE,
-    body: { overrides: {}, acknowledgeGrants: false },
+    body: { overrides: {}, acknowledgeGrants: false, version: "x" },
     note: "can hand a workspace a capability its plan forbids — an operator decision, not a commercial one"
   },
   { method: "put", path: "/ai/settings", cap: OPERATE, body: { enabled: false, provider: "ANTHROPIC", model: "m", dailyCallLimit: 5 } },
@@ -529,6 +538,41 @@ describe("every console route is in the matrix", () => {
   it("lists no exemption for a route that no longer exists — a stale exemption hides nothing but reads as if it did", async () => {
     const keys = new Set((await registered()).map(({ method, path }) => `${method} ${path}`));
     expect(Object.keys(NOT_IN_THE_MATRIX).filter((key) => !keys.has(key))).toEqual([]);
+  });
+});
+
+describe("PATCH /plan-tier-limits leaves the modules to the Modules table", () => {
+  const patch = (body: object) => request(app).patch("/api/platform-admin/plan-tier-limits/TEAM").set("Authorization", `Bearer ${tokenFor.OWNER}`).send(body);
+
+  it("refuses every column the Modules table saves, and nothing is written", async () => {
+    const { PLAN_REPLACED_COLUMNS } = await import("@timesheet/shared");
+    expect(PLAN_REPLACED_COLUMNS.length).toBeGreaterThan(15);
+    control.planTierLimit.update.mockClear();
+    for (const column of PLAN_REPLACED_COLUMNS) expect((await patch({ version: "x", seatLimit: 20, [column]: true })).status, column).toBe(422);
+    expect(control.planTierLimit.update).not.toHaveBeenCalled();
+  });
+
+  it("writes only what was sent, and only on the values it was made from", async () => {
+    const stored = { tier: "TEAM", seatLimit: 10, faceVerificationEnabled: true, ganttEnabled: true };
+    control.planTierLimit.findMany.mockResolvedValue([stored]);
+    control.planTierLimit.findUnique.mockResolvedValue(stored);
+    const list = await request(app).get("/api/platform-admin/plan-tier-limits").set("Authorization", `Bearer ${tokenFor.OWNER}`);
+    const version = list.body[0].version as string;
+    control.planTierLimit.update.mockClear();
+    expect((await patch({ seatLimit: 20 })).status).toBe(422);
+    control.planTierLimit.findUnique.mockResolvedValue({ ...stored, faceVerificationEnabled: false });
+    const late = await patch({ version, seatLimit: 20 });
+    expect([late.status, late.body.code]).toEqual([409, "PLAN_TIER_CHANGED"]);
+    expect(control.planTierLimit.update).not.toHaveBeenCalled();
+    // A save in the Modules table does not get in the way.
+    control.planTierLimit.findUnique.mockResolvedValue({ ...stored, ganttEnabled: false });
+    const res = await patch({ version, seatLimit: 20 });
+    control.planTierLimit.findUnique.mockResolvedValue(null);
+    control.planTierLimit.findMany.mockResolvedValue([]);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(control.planTierLimit.update).toHaveBeenCalledWith({ where: { tier: "TEAM" }, data: { seatLimit: 20 } });
+    // The public price list may read the change at once.
+    expect((await import("../../src/services/plan-access.service.js")).clearPlanGaps).toHaveBeenCalled();
   });
 });
 

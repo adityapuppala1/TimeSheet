@@ -60,6 +60,7 @@ import {
   DialogTitle
 } from "./ui/dialog";
 import { DatePicker, TimeField } from "./ui/date-picker";
+import { DocumentViewer, linkedDocument, type ViewableDocument } from "./ui/document-viewer";
 import { FileDropzone } from "./ui/file-dropzone";
 import { Label } from "./ui/label";
 import { RichTextEditor } from "./ui/rich-text-editor";
@@ -443,6 +444,7 @@ function AttachmentList({
 }) {
   const [pending, setPending] = useState<File[]>([]);
   const [adding, setAdding] = useState(false);
+  const [viewing, setViewing] = useState<ViewableDocument | null>(null);
 
   const upload = useMutation({
     mutationFn: () => timesheetApi.attachments.upload(entry.id, pending),
@@ -470,6 +472,15 @@ function AttachmentList({
       {entry.attachments.map((file) => (
         <div key={file.id} className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
           <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <button
+            type="button"
+            onClick={() => setViewing(linkedDocument(file.fileName, fileUrl(file.url) ?? ""))}
+            title={`View ${file.fileName}`}
+            className="focus-ring min-h-9 min-w-0 flex-1 truncate rounded-sm text-left font-medium text-primary hover:underline"
+          >
+            {file.fileName}
+          </button>
+          <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">{formatBytes(file.sizeBytes)}</span>
           <a
             href={fileUrl(file.url)}
             // The API serves every attachment with `Content-Disposition: attachment`, so this
@@ -478,13 +489,12 @@ function AttachmentList({
             target="_blank"
             rel="noreferrer"
             download={file.fileName}
-            className="min-w-0 flex-1 truncate font-medium text-primary hover:underline"
-            title={`Download ${file.fileName}`}
+            className="focus-ring grid h-9 w-9 shrink-0 place-items-center rounded-sm text-muted-foreground hover:text-foreground"
+            aria-label={`Download ${file.fileName}`}
+            title="Download"
           >
-            {file.fileName}
+            <Download className="h-3.5 w-3.5" aria-hidden />
           </a>
-          <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">{formatBytes(file.sizeBytes)}</span>
-          <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
           {canEdit && (
             <Button
               variant="ghost"
@@ -500,6 +510,7 @@ function AttachmentList({
         </div>
       ))}
 
+      <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
       {canEdit && !adding && (
         <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => setAdding(true)}>
           <Paperclip className="h-3.5 w-3.5" />Add a file
@@ -507,7 +518,7 @@ function AttachmentList({
       )}
       {canEdit && adding && (
         <div className="grid gap-2">
-          <FileDropzone files={pending} onChange={setPending} maxFiles={8} maxSizeMb={25} />
+          <FileDropzone files={pending} onChange={setPending} maxFiles={8} maxSizeMb={25} disabled={upload.isPending} onRetry={() => upload.mutate()} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={pending.length === 0 || upload.isPending} onClick={() => upload.mutate()}>
               {upload.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}

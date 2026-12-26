@@ -142,7 +142,7 @@ function mockClient(status: string) {
     projectModule: { findFirst: vi.fn().mockResolvedValue({ id: entry.moduleId, projectId: entry.projectId }) },
     projectSubmodule: { findFirst: vi.fn().mockResolvedValue(null) },
     ticket: { findFirst: vi.fn().mockResolvedValue(null) },
-    user: { findUnique: vi.fn().mockResolvedValue({ managerId: MANAGER.id }), findMany: vi.fn().mockResolvedValue([]) },
+    user: { findUnique: vi.fn().mockResolvedValue({ managerId: MANAGER.id, manager: { id: MANAGER.id, name: MANAGER.name } }), findMany: vi.fn().mockResolvedValue([]) },
     globalAttendanceSettings: {
       upsert: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled })),
       findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled }))

@@ -25,6 +25,7 @@ const KEY_LABELS: Record<string, string> = {
   dateOfBirth: "Date of birth",
   panLast4: "PAN",
   uanLast4: "UAN",
+  esiLast4: "ESI number",
   aadhaarLast4: "Aadhaar",
   bankAccountLast4: "Bank account",
   bankIfsc: "IFSC",

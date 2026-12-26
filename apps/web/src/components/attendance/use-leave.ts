@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../../store/auth";
 import { attendanceApi } from "../../services/attendance-api";
 import { LEAVE_STATUS_KEY, leaveApi } from "../../services/leave-api";
+import { useModuleAllowed } from "../../lib/module-access";
 
 export function useLeaveEnabled(): boolean {
   const user = useAuthStore((s) => s.user);
@@ -16,9 +17,10 @@ export function useLeaveEnabled(): boolean {
 
 /** 7.0.0: comp-off on (leave on AND the comp-off toggle). Same cached status read. */
 export function useCompOffEnabled(): boolean {
+  const allowed = useModuleAllowed("leave.comp_off");
   const user = useAuthStore((s) => s.user);
   const status = useQuery({ queryKey: LEAVE_STATUS_KEY, queryFn: leaveApi.status, enabled: Boolean(user), staleTime: 60_000, retry: false });
-  return Boolean(status.data?.enabled && status.data?.compOffEnabled);
+  return Boolean(status.data?.enabled && status.data?.compOffEnabled) && allowed;
 }
 
 export function useLeaveBalances(enabled: boolean) {

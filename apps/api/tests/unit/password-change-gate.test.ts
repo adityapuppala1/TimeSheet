@@ -23,6 +23,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createFakeTenantClient } from "../helpers/fake-prisma-client.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+vi.mock("../../src/services/module-access.service.js", async (original) => (await import("../helpers/open-modules.js")).openModules(await original()));
 vi.mock("../../src/config/control-prisma.js", () => ({ controlPrisma: { orgAuthMethod: { findUnique: vi.fn().mockResolvedValue(null) } } }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ isMaintenanceActive: vi.fn().mockResolvedValue(false) }));
 vi.mock("../../src/services/org-status.service.js", () => ({ getOrgStatus: vi.fn().mockResolvedValue("ACTIVE") }));

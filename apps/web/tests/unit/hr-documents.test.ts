@@ -10,6 +10,9 @@ import type { HrDocumentTypeView, HrDocumentView } from "@timesheet/shared";
 import { HrDocumentReasonDialog } from "../../src/components/people/HrDocumentReasonDialog";
 import { HrDocumentUploadDialog } from "../../src/components/people/HrDocumentUploadDialog";
 import { HrDocumentsTab } from "../../src/components/people/HrDocumentsTab";
+import { HrSubjectChanges } from "../../src/components/people/HrSubjectChanges";
+import { toast } from "../../src/components/ui/toaster";
+import { documentsChanged } from "../../src/lib/hr-documents-changed";
 import { hrDocumentsApi } from "../../src/services/hr-api";
 import { HR_DOCUMENT_ACCEPT, documentErrorMessage, formatDocumentSize, hrExpiryDay, uploadFieldsProblem, uploadFileProblem } from "../../src/lib/hr-documents";
 import { HR_PROFILE_TABS } from "../../src/lib/hr-profile";
@@ -77,6 +80,21 @@ const button = (label: string) => [...document.querySelectorAll("button")].find(
 const click = async (label: string) => act(async () => {
     button(label)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
+/** Opens a card's "More actions" menu by keyboard (jsdom has no PointerEvent) and returns the item names. */
+const openMenu = async (name: string) => {
+  await act(async () => {
+    button(`More actions for ${name}`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+};
+const menuNames = async (name: string) => (await openMenu(name)).map((i) => i.getAttribute("aria-label"));
+/** Picks an item from a card's menu. */
+const choose = async (name: string, item: string) => {
+  const found = (await openMenu(name)).find((i) => i.getAttribute("aria-label") === item)!;
+  await act(async () => {
+    found.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+};
 const tab = (mode: "self" | "hr" = "self", userId = "me") => createElement(HrDocumentsTab, { owner: { kind: "user", userId }, mode });
 
 describe("pure helpers", () => {
@@ -107,7 +125,7 @@ describe("pure helpers", () => {
 
 describe("source rules", () => {
   it("download is never wrapped in useQuery or useMutation, and nothing opens or navigates to a blob", () => {
-    for (const file of ["components/people/HrDocumentsTab.tsx", "components/people/HrDocumentUploadDialog.tsx", "components/people/HrDocumentReasonDialog.tsx"]) {
+    for (const file of ["components/people/HrDocumentsTab.tsx", "components/people/HrDocumentCard.tsx", "components/people/useHrDocumentCalls.ts", "components/people/HrDocumentUploadDialog.tsx", "components/people/HrDocumentRequestDialog.tsx", "components/people/HrDocumentReasonDialog.tsx"]) {
       const text = src(file).replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((l) => !l.trimStart().startsWith("//")).join("\n");
       expect(text, file).not.toMatch(/useMutation/);
       expect(text, file).not.toMatch(/window\.open|createObjectURL|location\.href/);
@@ -123,7 +141,7 @@ describe("source rules", () => {
 
 describe("Documents tab: policy types and expiry badges", () => {
   it("HR's upload type list never offers a POLICY_ACK type, and badges follow the server's expiry state", async () => {
-    const types = [dtype({ id: "t1", name: "Passport" }), dtype({ id: "t9", code: "COMPANY_POLICY", name: "Company policy", category: "POLICY_ACK", employeeCanUpload: false })];
+    const types = [dtype({ id: "t1", name: "Passport" }), dtype({ id: "t3", name: "PAN card" }), dtype({ id: "t9", code: "COMPANY_POLICY", name: "Company policy", category: "POLICY_ACK", employeeCanUpload: false })];
     route([
       ddoc({ id: "old", expiresOn: "2026-12-20", expiryState: "soon", expiryDaysLeft: 5 }),
       ddoc({ id: "new", expiresOn: "2036-12-20", expiryState: "ok", expiryDaysLeft: 3652 }),
@@ -138,6 +156,36 @@ describe("Documents tab: policy types and expiry badges", () => {
     await click("Upload a document");
     await flush();
     expect(document.body.textContent).not.toContain("Company policy");
+  });
+});
+
+describe("one document per type", () => {
+  const offered = () => [...document.querySelectorAll("select option")].map((o) => o.textContent);
+  it("the list leaves out a type that is on file, even a rejected one, and keeps one that takes several", async () => {
+    route([ddoc({ status: "REJECTED" }), ddoc({ id: "d2", label: "B.Tech", type: { ...ddoc().type, id: "t4", name: "Degree certificate" } })], true, [
+      dtype(),
+      dtype({ id: "t3", name: "PAN card" }),
+      dtype({ id: "t4", name: "Degree certificate", allowSeveral: true })
+    ]);
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).toContain("Degree certificate: B.Tech");
+    await click("Upload a document");
+    await flush();
+    expect(offered()).toEqual(["Choose a type", "PAN card", "Degree certificate"]);
+  });
+  it("a deleted document frees its type for HR, and nothing left to add means no button", async () => {
+    route([ddoc({ deleted: true })]);
+    mount(tab("hr", "u2"));
+    await flush();
+    expect(button("Upload a document")).toBeTruthy();
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+    route([ddoc()]);
+    mount(tab());
+    await flush();
+    expect(button("Upload a document")).toBeUndefined();
   });
 });
 
@@ -165,14 +213,15 @@ describe("Documents tab", () => {
     ]);
     mount(tab("hr"));
     await flush();
-    expect(button("Download Passport")).toBeTruthy();
+    // View and one main action on the card; the rest sit in the "⋯" menu.
     expect(button("Verify Passport")).toBeTruthy();
-    expect(button("Request deletion for good of Passport")).toBeTruthy();
-    expect(button("Delete Passport")).toBeTruthy();
-    expect(button("Download Visa")).toBeTruthy();
+    expect(button("View Passport")).toBeTruthy();
+    expect(button("Download Passport")).toBeUndefined();
     expect(button("Verify Visa")).toBeUndefined();
-    expect(button("Delete Visa")).toBeUndefined();
+    expect(await menuNames("Visa")).toEqual(["Download Visa"]);
     expect(button("Download Medical")).toBeUndefined();
+    expect(button("View Medical")).toBeUndefined();
+    expect(button("More actions for Medical")).toBeUndefined();
     expect(button("Verify Medical")).toBeUndefined();
     expect(document.body.textContent).toContain("Restricted: you can't open this type");
     expect(document.body.textContent).toContain("Deletion requested");
@@ -195,7 +244,7 @@ describe("Documents tab", () => {
     act(() => root?.unmount());
     root = undefined;
     document.body.innerHTML = "";
-    route([ddoc({})]);
+    route([ddoc({})], true, [dtype({ id: "t3", name: "PAN card" })]);
     mount(tab("hr", "u2"));
     await flush();
     expect(button("Upload a document")).toBeTruthy();
@@ -210,9 +259,8 @@ describe("Documents tab", () => {
     expect(button("Upload a document")).toBeUndefined();
     expect(button("Verify Passport")).toBeUndefined();
     expect(button("Don't accept Passport")).toBeUndefined();
-    expect(button("Request deletion for good of Passport")).toBeUndefined();
-    expect(button("Download Passport")).toBeTruthy();
-    expect(button("Delete Passport")).toBeTruthy();
+    // Request purge and New version need the module on.
+    expect(await menuNames("Passport")).toEqual(["Download Passport", "Delete Passport"]);
   });
 
   it("download goes to saveBlob and leaves no bytes in any cache", async () => {
@@ -224,14 +272,20 @@ describe("Documents tab", () => {
     );
     const qc = mount(tab());
     await flush();
-    await click("Download Passport");
+    await choose("Passport", "Download Passport");
     await flush();
     expect(saveBlob).toHaveBeenCalledTimes(1);
     expect(saveBlob.mock.calls[0][1]).toBe("passport-2026-12-01.pdf");
-    const dump = JSON.stringify([qc.getMutationCache().getAll().map((m) => m.state), qc.getQueryCache().getAll().map((q) => q.state.data)]);
-    expect(dump).not.toContain(bytes);
     expect(qc.getQueryCache().getAll().some((q) => q.queryKey.includes("download"))).toBe(false);
-    expect(qc.getQueryCache().getAll().some((q) => q.state.data instanceof Blob)).toBe(false);
+    // Looked for all the way down: a Blob or the text itself, in either cache.
+    const holdsBytes = (value: unknown): boolean => {
+      if (value instanceof Blob || value instanceof ArrayBuffer) return true;
+      if (typeof value === "string") return value.includes(bytes);
+      return typeof value === "object" && value !== null && Object.values(value).some(holdsBytes);
+    };
+    expect(holdsBytes({ nested: [new Blob(["x"])] })).toBe(true);
+    expect(holdsBytes(qc.getQueryCache().getAll().map((q) => q.state.data))).toBe(false);
+    expect(holdsBytes(qc.getMutationCache().getAll().map((m) => m.state))).toBe(false);
   });
 
   it("a 503 download failure shows the busy message", async () => {
@@ -241,33 +295,34 @@ describe("Documents tab", () => {
       if (url.endsWith("/download")) throw { response: { status: 503 } };
       return orig(url, ...rest);
     });
+    const said = vi.spyOn(toast, "error");
     mount(tab());
     await flush();
-    await click("Download Passport");
+    await choose("Passport", "Download Passport");
     await flush();
     expect(saveBlob).not.toHaveBeenCalled();
+    expect(said).toHaveBeenCalledWith("The document store is busy. Try again in a few seconds.");
+    said.mockRestore();
   });
 
   it("starting an action on row B does not re-enable row A's in-flight button", async () => {
-    const a = ddoc({ id: "dA", type: { id: "t1", name: "Alpha", category: "IDENTITY", restricted: false, maskedCopyOnly: false } });
-    const b = ddoc({ id: "dB", type: { id: "t2", name: "Beta", category: "IDENTITY", restricted: false, maskedCopyOnly: false } });
+    const can = { download: true, verify: true, reject: false, delete: false, requestPurge: false };
+    const a = ddoc({ id: "dA", can, type: { id: "t1", name: "Alpha", category: "IDENTITY", restricted: false, maskedCopyOnly: false } });
+    const b = ddoc({ id: "dB", can, type: { id: "t2", name: "Beta", category: "IDENTITY", restricted: false, maskedCopyOnly: false } });
     route([a, b]);
-    const orig = get.getMockImplementation()!;
     const releases: Record<string, () => void> = {};
-    get.mockImplementation((url: string, ...rest: unknown[]) =>
-      url.endsWith("/download") ? new Promise((r) => { releases[url] = () => r({ data: new Blob(["x"]), headers: {} }); }) : orig(url, ...rest)
-    );
-    mount(tab());
+    post.mockImplementation((url: string) => new Promise((r) => { releases[url] = () => r({ data: {} }); }));
+    mount(tab("hr", "u2"));
     await flush();
-    await click("Download Alpha");
-    await click("Download Beta");
-    expect((button("Download Alpha") as HTMLButtonElement).disabled).toBe(true);
-    expect((button("Download Beta") as HTMLButtonElement).disabled).toBe(true);
-    await act(async () => releases["/hr/documents/dB/download"]());
+    await click("Verify Alpha");
+    await click("Verify Beta");
+    expect((button("Verify Alpha") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Verify Beta") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => releases["/hr/documents/dB/verify"]());
     await flush();
-    expect((button("Download Alpha") as HTMLButtonElement).disabled).toBe(true);
-    expect((button("Download Beta") as HTMLButtonElement).disabled).toBe(false);
-    await act(async () => releases["/hr/documents/dA/download"]());
+    expect((button("Verify Alpha") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Verify Beta") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => releases["/hr/documents/dA/verify"]());
     await flush();
   });
 
@@ -280,7 +335,7 @@ describe("Documents tab", () => {
     const render = (id: string) => act(() => root!.render(createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, createElement(HrDocumentsTab, { key: id, owner: { kind: "user", userId: id }, mode: "hr" })))));
     render("A");
     await flush();
-    await click("Don't accept Passport");
+    await choose("Passport", "Don't accept Passport");
     await flush();
     const ta = document.querySelector("textarea")!;
     expect(ta).toBeTruthy();
@@ -333,6 +388,27 @@ describe("upload dialog", () => {
     expect(form.get("maskedCopyConfirmed")).toBe("true");
     expect(JSON.stringify([...form.entries()].filter(([k]) => k !== "file"))).not.toContain("my-private-name");
     expect((form.get("file") as File).name).toBe("upload.pdf");
+  });
+
+  it("asks which one it is only for a type that takes several, and sends the label", async () => {
+    post.mockResolvedValue({ data: ddoc() });
+    mount(dlg([dtype(), dtype({ id: "t4", name: "Degree certificate", allowSeveral: true })]));
+    await flush();
+    await setSelect("t1");
+    expect(document.body.textContent).not.toContain("Which one is it?");
+    await setSelect("t4");
+    await setFile(new File(["x"], "a.pdf", { type: "application/pdf" }));
+    await submit();
+    expect(post).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Say which one it is");
+    await act(async () => {
+      const input = document.querySelector<HTMLInputElement>('input[id$="-label"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " B.Tech ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await submit();
+    await flush();
+    expect((post.mock.calls[0][1] as FormData).get("label")).toBe("B.Tech");
   });
 
   it("sends a neutral file name that keeps only the lower-cased extension", async () => {
@@ -436,11 +512,491 @@ describe("sizes and expiry dates (3b review nits)", () => {
   it("an expiry date (a calendar day) is formatted in UTC, so it never shows a day early west of UTC; the document views use it", () => {
     expect(hrExpiryDay("2026-12-01")).toBe("1 Dec 2026");
     expect(hrExpiryDay("2026-12-01T00:00:00.000Z")).toBe("1 Dec 2026");
-    for (const file of ["components/people/HrDocumentsTab.tsx", "components/people/HrDocumentExpiring.tsx"]) {
+    for (const file of ["components/people/HrDocumentCard.tsx", "components/people/HrDocumentExpiring.tsx"]) {
       const text = src(file);
       expect(text, file).toMatch(/hrExpiryDay\(\w+\.expiresOn\)/);
       expect(text, file).not.toMatch(/(?<!hrExpiryDay)\(\w+\.expiresOn\)\}/);
     }
     expect(src("lib/hr-documents.ts")).toMatch(/timeZone: "UTC"/);
+  });
+});
+
+describe("Round 3: the document viewer", () => {
+  const FULL = { download: true, verify: false, reject: false, delete: false, requestPurge: false, newVersion: true, history: false, restoreVersion: false, undelete: false };
+
+  it("source rule: the viewer's blob never goes into a query cache and its object URL is revoked", () => {
+    const text = src("components/people/HrDocumentPreview.tsx");
+    expect(text).toMatch(/revokeObjectURL/);
+    expect(text).not.toMatch(/queryFn: *\(\) => *hrDocumentsApi\.fetchBlob/);
+    expect(text).not.toMatch(/window\.open|location\.href/);
+    // Re-typed to one of the stored types before it reaches the iframe.
+    expect(text).toMatch(/hrDocumentMimes/);
+  });
+
+  it("View opens the panel with the PDF inline; the owner sees Download and New version, never Delete or the history", async () => {
+    const created: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => (created.push(b), "blob:test-1"), revokeObjectURL: vi.fn() }));
+    route([ddoc({ version: 2, isCurrent: true, sizeBytes: 556 * 1024, originalSizeBytes: Math.round(3.4 * MB), can: FULL } as Partial<HrDocumentView>)]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => (url.endsWith("/download") ? { data: new Blob(["%PDF-1.4"]) } : orig(url, ...rest)));
+    mount(tab());
+    await flush();
+    await click("View Passport");
+    await flush();
+    expect(get.mock.calls.some((c) => String(c[0]).endsWith("/hr/documents/d1/download"))).toBe(true);
+    expect(created[0]?.type).toBe("application/pdf");
+    const frame = document.querySelector("iframe");
+    expect(frame?.getAttribute("src")).toBe("blob:test-1");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Compressed 3.4 MB → 556 KB");
+    expect(text).toContain("New version");
+    expect(text).not.toContain("Version history");
+    expect(get.mock.calls.some((c) => String(c[0]).endsWith("/versions"))).toBe(false);
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Delete")).toBe(false);
+  });
+
+  it("HR with history sees the versions with View and Restore on an older one", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test-2", revokeObjectURL: vi.fn() }));
+    const hrCan = { ...FULL, delete: true, history: true, restoreVersion: true };
+    route([ddoc({ id: "d2", version: 2, isCurrent: true, originalSizeBytes: null, can: hrCan } as Partial<HrDocumentView>)]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url.endsWith("/download")) return { data: new Blob(["%PDF-1.4"]) };
+      if (url.endsWith("/versions"))
+        return {
+          data: [
+            { id: "d2", version: 2, isCurrent: true, status: "PENDING", mime: "application/pdf", sizeBytes: 10, originalSizeBytes: null, uploadedAt: "2026-12-02T00:00:00Z", uploadedBy: { id: "u1", name: "Asha Test" }, decidedAt: null, decidedBy: null, rejectReason: null, deleted: false, purged: false },
+            { id: "d1", version: 1, isCurrent: false, status: "REJECTED", mime: "application/pdf", sizeBytes: 10, originalSizeBytes: null, uploadedAt: "2026-12-01T00:00:00Z", uploadedBy: { id: "u1", name: "Asha Test" }, decidedAt: "2026-12-01T10:00:00Z", decidedBy: { id: "h1", name: "Hal Test" }, rejectReason: "Blurry", deleted: false, purged: false }
+          ]
+        };
+      return orig(url, ...rest);
+    });
+    mount(tab("hr", "u2"));
+    await flush();
+    await click("View Passport");
+    await flush();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Version history");
+    expect(text).toContain("Why: Blurry");
+    expect(button("View version 1")).toBeTruthy();
+    expect(button("Restore version 1")).toBeTruthy();
+    expect(button("Restore version 2")).toBeUndefined();
+    post.mockResolvedValue({ data: {} });
+    await click("Restore version 1");
+    await flush();
+    await click("Make current");
+    await flush();
+    expect(post.mock.calls[0][0]).toBe("/hr/documents/d1/restore-version");
+  });
+});
+
+describe("the owner's requests (HR decides)", () => {
+  const NONE = { download: false, verify: false, reject: false, delete: false, requestPurge: false, newVersion: false, requestReplace: false, requestRemoval: false, history: false, restoreVersion: false, undelete: false };
+  const asking = { ...NONE, requestReplace: true, requestRemoval: true };
+  const pan = dtype({ id: "t1", name: "Passport", hasExpiry: true, maskedCopyOnly: true });
+  const waiting = { id: "r9", action: "REPLACE" as const, requestedAt: "2026-12-20T10:00:00Z", proposedDocumentId: "p1", canCancel: true };
+
+  async function type(selector: string, value: string) {
+    await act(async () => {
+      const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  async function send() {
+    await act(async () => {
+      document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+  }
+  const names = () => [...document.querySelectorAll("li button")].map((b) => b.getAttribute("aria-label"));
+
+  it.each([
+    ["download", ["View Passport", "More actions for Passport"]],
+    ["verify", ["Verify Passport"]],
+    ["reject", ["More actions for Passport"]],
+    ["newVersion", ["More actions for Passport"]],
+    ["requestReplace", ["Ask to replace Passport"]],
+    ["requestRemoval", ["More actions for Passport"]],
+    ["requestPurge", ["More actions for Passport"]],
+    ["delete", ["More actions for Passport"]],
+    ["undelete", ["More actions for Passport"]]
+  ] as const)("can.%s alone shows only its own button", async (flag, expected) => {
+    route([ddoc({ can: { ...NONE, [flag]: true } })]);
+    mount(tab());
+    await flush();
+    expect(names()).toEqual(expected);
+    if (expected.at(-1) === "More actions for Passport") expect(await menuNames("Passport")).toHaveLength(1);
+  });
+
+  it("no flags means no buttons, and a locked row keeps none", async () => {
+    route([ddoc({ can: NONE }), ddoc({ id: "l", locked: true, can: asking, changeRequest: waiting })]);
+    mount(tab());
+    await flush();
+    expect(names()).toEqual([]);
+  });
+
+  it("switched off hides the requests", async () => {
+    route([ddoc({ can: asking })], false);
+    mount(tab());
+    await flush();
+    expect(names()).toEqual([]);
+  });
+
+  it("a rejected document shows HR's reason and Upload a new copy", async () => {
+    route([ddoc({ status: "REJECTED", rejectReason: "Blurry scan", can: { ...NONE, newVersion: true } })]);
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).toContain("Why: Blurry scan");
+    expect(names()).toEqual(["Upload a new copy of Passport"]);
+  });
+
+  it("asking to replace sends the file, the reason, the expiry and the masked-copy confirmation", async () => {
+    post.mockResolvedValue({ data: {} });
+    route([ddoc({ can: asking })], true, [pan]);
+    mount(tab());
+    await flush();
+    await click("Ask to replace Passport");
+    await flush();
+    expect(document.body.textContent).toContain("HR decides. Your current document stays on file until they do.");
+    await send();
+    expect(document.body.textContent).toContain("Choose a file to upload.");
+    await act(async () => {
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [new File(["x"], "PAN_SECRET.pdf")], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await type('input[type="date"]', "2030-01-01");
+    await act(async () => {
+      document.querySelector<HTMLElement>('button[role="checkbox"]')!.click();
+    });
+    await send();
+    expect(document.body.textContent).toContain("Give a reason of 3 to 500 characters.");
+    expect(post).not.toHaveBeenCalled();
+    await type("textarea", "  Renewed  ");
+    await send();
+    expect(post.mock.calls[0][0]).toBe("/hr/documents/d1/change-requests/replace");
+    const form = post.mock.calls[0][1] as FormData;
+    expect([...form.keys()].sort()).toEqual(["expiresOn", "file", "maskedCopyConfirmed", "reason"]);
+    expect([form.get("reason"), form.get("expiresOn"), form.get("maskedCopyConfirmed")]).toEqual(["Renewed", "2030-01-01", "true"]);
+    expect((form.get("file") as File).name).toBe("upload.pdf");
+  });
+
+  it("asking to remove sends only the reason", async () => {
+    post.mockResolvedValue({ data: {} });
+    route([ddoc({ can: asking })]);
+    mount(tab());
+    await flush();
+    await choose("Passport", "Ask to remove Passport");
+    await flush();
+    await type("textarea", "Added by mistake");
+    await send();
+    expect(post).toHaveBeenCalledWith("/hr/documents/d1/change-requests/remove", { reason: "Added by mistake" });
+  });
+
+  it("a refused request shows a plain message, never the server's", async () => {
+    post.mockRejectedValue({ response: { status: 409, data: { code: "HR_REQUEST_PENDING", message: "RAW" } } });
+    route([ddoc({ can: asking })]);
+    mount(tab());
+    await flush();
+    await choose("Passport", "Ask to remove Passport");
+    await flush();
+    await type("textarea", "Added by mistake");
+    await send();
+    expect(document.body.textContent).toContain("A change to this document is already waiting for HR.");
+    expect(document.body.textContent).not.toContain("RAW");
+  });
+
+  it("an open request says what was asked and when, and Cancel request cancels it after a confirm", async () => {
+    post.mockResolvedValue({ data: {} });
+    route([ddoc({ can: NONE, changeRequest: waiting })]);
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).toContain("You asked HR to replace this document with a new copy on 20 Dec 2026.");
+    await click("Cancel request for Passport");
+    await flush();
+    expect(post).not.toHaveBeenCalled();
+    // The card's own button reads "Cancel request" too: click the one in the confirm.
+    await act(async () => {
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((b) => b.textContent === "Cancel request")!.click();
+    });
+    await flush();
+    expect(post).toHaveBeenCalledWith("/hr/approvals/r9/cancel", {});
+  });
+
+  it("no Cancel when the request is not this viewer's", async () => {
+    route([ddoc({ can: NONE, changeRequest: { ...waiting, action: "REMOVE", canCancel: false } })]);
+    mount(tab("hr", "u2"));
+    await flush();
+    expect(document.body.textContent).toContain("They asked HR to remove this document");
+    expect(names()).toEqual([]);
+  });
+
+  it("the viewer offers the same requests", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:v", revokeObjectURL: vi.fn() }));
+    route([ddoc({ can: { ...asking, download: true } })]);
+    mount(tab());
+    await flush();
+    await click("View Passport");
+    await flush();
+    const labels = [...document.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim());
+    expect(labels).toEqual(expect.arrayContaining(["Download", "Ask to replace", "Ask to remove"]));
+    expect(labels).not.toContain("Delete");
+  });
+});
+
+describe("summary, categories, not uploaded yet", () => {
+  const types = [dtype(), dtype({ id: "t3", name: "PAN card" }), dtype({ id: "t4", name: "Degree certificate", category: "EDUCATION", allowSeveral: true })];
+
+  it("groups by category, counts statuses and offers Upload with the type chosen", async () => {
+    route([ddoc({ status: "VERIFIED" })], true, types);
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).toContain("1 document · 1 verified · 2 not uploaded yet");
+    expect([...document.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Identity", "Not uploaded yet"]);
+    expect(button("Upload Passport")).toBeUndefined();
+    await click("Upload PAN card");
+    await flush();
+    expect(document.querySelector("select")!.value).toBe("t3");
+  });
+
+  it("two of a one-per-person type get a notice and nothing else changes", async () => {
+    route([ddoc(), ddoc({ id: "d2" })], true, types);
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).toContain('There are 2 documents of the type "Passport", which allows one per person. Nothing has been deleted.');
+    expect(del).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["HR_DOCUMENT_TYPE_ON_FILE", "select", "already on file"],
+    ["HR_DOCUMENT_LABEL_TAKEN", 'input[id$="-label"]', "already has this label"]
+  ])("shows %s beside its field", async (code, field, words) => {
+    post.mockRejectedValue({ response: { status: 409, data: { code, message: "RAW" } } });
+    mount(createElement(HrDocumentUploadDialog, { open: true, owner: { kind: "user", userId: "me" }, mode: "self", types, initialTypeId: "t4", onClose: () => undefined, onCloseFocus: () => undefined }));
+    await flush();
+    await act(async () => {
+      const label = document.querySelector<HTMLInputElement>('input[id$="-label"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(label, "B.Tech");
+      label.dispatchEvent(new Event("input", { bubbles: true }));
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [new File(["x"], "a.pdf")], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    const el = document.querySelector(field)!;
+    expect(el.getAttribute("aria-invalid")).toBe("true");
+    const described = el.getAttribute("aria-describedby")!.split(" ")[0];
+    expect(document.getElementById(described)!.textContent).toContain(words);
+    expect(document.body.textContent).not.toContain("RAW");
+  });
+});
+
+describe("labels and cancelling from the requests card", () => {
+  it("documents with different labels do not replace each other", async () => {
+    route([ddoc({ id: "a", label: "B.Tech", expiresOn: "2027-01-01" }), ddoc({ id: "b", label: "M.Tech", expiresOn: "2030-01-01" })]);
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).not.toContain("Replaced by a newer copy");
+  });
+
+  it("cancelling in HrSubjectChanges refreshes the documents list", async () => {
+    get.mockResolvedValue({ data: [{ id: "r9", fieldLabel: "HR document", status: "PENDING", beforeMasked: "Document on file", afterMasked: "Removed", createdAt: "2026-12-20T10:00:00Z", decidedAt: null, canCancel: true, madeByMe: true, decisionNote: null }] });
+    post.mockResolvedValue({ data: {} });
+    const qc = mount(createElement(HrSubjectChanges, { userId: "me" }));
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    await flush();
+    expect(document.body.textContent).toContain("Asked for it to be removed");
+    await click("Cancel");
+    await flush();
+    await click("Cancel request");
+    await flush();
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["hr", "documents"] });
+  });
+});
+
+describe("fix round: card, dialogs, viewer", () => {
+  const NONE = { download: false, verify: false, reject: false, delete: false, requestPurge: false, newVersion: false, requestReplace: false, requestRemoval: false, history: false, restoreVersion: false, undelete: false };
+  const owner = { ...NONE, download: true, requestReplace: true, requestRemoval: true };
+  const asked = { id: "r9", action: "REPLACE" as const, requestedAt: "2026-12-20T10:00:00Z", proposedDocumentId: "p1", canCancel: true };
+  const row = () => [...document.querySelectorAll("li button")].map((b) => b.getAttribute("aria-label"));
+  const inDialog = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === text);
+  const press = async (el: HTMLElement) => act(async () => {
+    el.focus();
+    el.click();
+  });
+  const fakeUrls = () => {
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:f", revokeObjectURL: revoke }));
+    return revoke;
+  };
+
+  it.each([
+    ["a waiting request", { can: owner, changeRequest: asked }, "Cancel request for Passport"],
+    ["a rejected document", { status: "REJECTED" as const, can: { ...owner, newVersion: true } }, "Upload a new copy of Passport"],
+    ["one to check", { can: { ...owner, verify: true } }, "Verify Passport"],
+    ["the owner's own", { can: owner }, "Ask to replace Passport"]
+  ])("shows View, one main action and the menu for %s", async (_name, over, main) => {
+    route([ddoc(over)]);
+    mount(tab());
+    await flush();
+    expect(row()).toEqual(["View Passport", main, "More actions for Passport"]);
+  });
+
+  it("puts every other allowed action in the menu", async () => {
+    route([ddoc({ can: owner })]);
+    mount(tab());
+    await flush();
+    expect(await menuNames("Passport")).toEqual(["Download Passport", "Ask to remove Passport"]);
+  });
+
+  it("the request dialog's X does nothing while the request is being sent", async () => {
+    route([ddoc({ can: owner })]);
+    post.mockReturnValue(new Promise(() => {}));
+    mount(tab());
+    await flush();
+    await choose("Passport", "Ask to remove Passport");
+    await flush();
+    await act(async () => {
+      const el = document.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "Added by mistake");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await press(inDialog("Close")!);
+    await flush();
+    expect(document.querySelector("textarea")).not.toBeNull();
+  });
+
+  it("a request on a document that moved on says so and refreshes the list", async () => {
+    route([ddoc({ can: owner })]);
+    post.mockRejectedValue({ response: { status: 409, data: { code: "HR_DOCUMENT_DECIDED", message: "RAW" } } });
+    mount(tab());
+    await flush();
+    await choose("Passport", "Ask to remove Passport");
+    await flush();
+    await act(async () => {
+      const el = document.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "Added by mistake");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const lists = () => get.mock.calls.filter((c) => c[0] === "/hr/profile/me/documents").length;
+    const before = lists();
+    await act(async () => {
+      document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(document.body.textContent).toContain("This document has changed since you opened it. Check it and ask again.");
+    expect(lists()).toBeGreaterThan(before);
+  });
+
+  it("closing the viewer revokes the file's address and puts focus back on View", async () => {
+    const revoke = fakeUrls();
+    route([ddoc({ can: owner })]);
+    mount(tab());
+    await flush();
+    await press(button("View Passport")!);
+    await flush();
+    expect(revoke).not.toHaveBeenCalled();
+    await press(inDialog("Close")!);
+    await flush();
+    expect(revoke).toHaveBeenCalledWith("blob:f");
+    expect(document.activeElement).toBe(button("View Passport"));
+  });
+
+  it("cancelling New version keeps the viewer open; a successful upload closes it", async () => {
+    fakeUrls();
+    route([ddoc({ can: { ...NONE, download: true, newVersion: true } })]);
+    post.mockResolvedValue({ data: ddoc() });
+    mount(tab());
+    await flush();
+    await press(button("View Passport")!);
+    await flush();
+    await press(inDialog("New version")!);
+    await flush();
+    await press(inDialog("Cancel")!);
+    await flush();
+    expect(document.querySelector("iframe")).not.toBeNull();
+    await press(inDialog("New version")!);
+    await flush();
+    await act(async () => {
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [new File(["x"], "a.pdf")], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("an older version keeps only its Download, and says which one is open", async () => {
+    fakeUrls();
+    route([ddoc({ version: 2, can: { ...owner, history: true, delete: true } })]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url.endsWith("/versions")) return { data: [{ id: "old1", version: 1, isCurrent: false, status: "VERIFIED", mime: "application/pdf", sizeBytes: 10, originalSizeBytes: null, uploadedAt: "2026-12-01T00:00:00Z", uploadedBy: null, decidedAt: null, decidedBy: null, rejectReason: null, deleted: false, purged: false }] };
+      if (url.endsWith("/download")) return { data: new Blob(["%PDF"]), headers: {} };
+      return orig(url, ...rest);
+    });
+    mount(tab("hr", "u2"));
+    await flush();
+    await press(button("View Passport")!);
+    await flush();
+    await press(button("View version 1")!);
+    await flush();
+    expect(document.body.textContent).toContain("Version 1 is open");
+    expect(inDialog("Delete")).toBeUndefined();
+    expect(inDialog("Ask to replace")).toBeUndefined();
+    await press(inDialog("Download")!);
+    await flush();
+    expect(get.mock.calls.filter((c) => c[0] === "/hr/documents/old1/download")).toHaveLength(2);
+    await press(inDialog("Back to current")!);
+    expect(inDialog("Delete")).toBeDefined();
+  });
+
+  it("HR's view lists only what the person can upload under Not uploaded yet", async () => {
+    route([ddoc()], true, [dtype(), dtype({ id: "t3", name: "PAN card" }), dtype({ id: "t8", name: "Accepted offer letter", employeeCanUpload: false })]);
+    mount(tab("hr", "u2"));
+    await flush();
+    expect(button("Upload PAN card")).toBeDefined();
+    expect(button("Upload Accepted offer letter")).toBeUndefined();
+    expect(document.body.textContent).toContain("1 not uploaded yet");
+    await click("Upload a document");
+    await flush();
+    expect(document.body.textContent).toContain("Accepted offer letter");
+  });
+
+  it("types that fail to load show Try again, and uploading and replacing wait for them", async () => {
+    route([ddoc({ can: owner })]);
+    const orig = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url === "/hr/documents/types") throw { response: { status: 500 } };
+      return orig(url, ...rest);
+    });
+    mount(tab());
+    await flush();
+    expect(document.body.textContent).toContain("Could not load the document types");
+    expect(button("Try again")).toBeDefined();
+    expect((button("Upload a document") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Ask to replace Passport") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("one helper invalidates every view a document change can make stale", async () => {
+    const invalidateQueries = vi.fn(async () => undefined);
+    await documentsChanged({ invalidateQueries } as never);
+    expect(invalidateQueries.mock.calls.map((c) => (c as unknown as [{ queryKey: string[] }])[0].queryKey[1])).toEqual(["documents", "document-storage", "documents-expiring", "approvals", "profile", "pre-joiners", "checklists", "checklist-tasks"]);
+  });
+
+  it("shows the server's own words for the shared write allowance", () => {
+    const refused = { response: { status: 429, data: { code: "HR_CHECKLIST_RATE_LIMITED", message: "Too many document requests in a minute." } } };
+    expect(documentErrorMessage(refused, "fallback")).toBe("Too many document requests in a minute.");
   });
 });

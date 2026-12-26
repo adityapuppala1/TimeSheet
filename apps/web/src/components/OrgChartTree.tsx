@@ -19,7 +19,7 @@ import { select } from "d3-selection";
 // patch `.transition()` itself relies on.
 import "d3-transition";
 import { zoom, zoomIdentity, type D3ZoomEvent } from "d3-zoom";
-import { ChevronsDownUp, ChevronsUpDown, Crown, HeartHandshake, Maximize2, Minus, Plus, Shield, ShieldCheck, User, UserCog, UsersRound } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Crown, HeartHandshake, Maximize2, Minus, Plus, Shield, ShieldCheck, User, UserCog, UserSearch, UsersRound } from "lucide-react";
 import { roles } from "@timesheet/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { OrgChartNode } from "../services/api";
@@ -46,6 +46,7 @@ const ROLE_STYLES: Record<string, { icon: typeof Crown; badge: string; ring: str
   HR: { icon: HeartHandshake, badge: "bg-teal-500/15 text-teal-600 dark:text-teal-400", ring: "border-teal-500/40" },
   MANAGER: { icon: Shield, badge: "bg-amber-500/15 text-amber-600 dark:text-amber-400", ring: "border-amber-500/40" },
   TEAM_LEAD: { icon: UserCog, badge: "bg-sky-500/15 text-sky-600 dark:text-sky-400", ring: "border-sky-500/40" },
+  RECRUITER: { icon: UserSearch, badge: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400", ring: "border-indigo-500/40" },
   EMPLOYEE: { icon: User, badge: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400", ring: "border-emerald-500/40" }
 };
 const DEFAULT_ROLE_STYLE = { icon: User, badge: "bg-muted text-muted-foreground", ring: "border-border" };
@@ -62,7 +63,19 @@ function pruneForCollapse(node: OrgChartNode, collapsedIds: Set<string>): OrgCha
   return { ...node, reports: pruned };
 }
 
-export function OrgChartTree({ roots }: { roots: OrgChartNode[] }) {
+/** The ids from a root down to `id` (inclusive), or null when `id` is not in the tree. Exported for "View in org chart". */
+export function orgChartPathTo(roots: readonly OrgChartNode[], id: string): string[] | null {
+  for (const root of roots) {
+    if (root.id === id) return [root.id];
+    const below = orgChartPathTo(root.reports, id);
+    if (below) return [root.id, ...below];
+  }
+  return null;
+}
+
+/** `focus`: a person to bring into view ("View in org chart"): their ancestors are expanded, the view pans to them and
+ *  their box is highlighted. `focus.seq` changes on every request, so asking for the same person twice pans again. */
+export function OrgChartTree({ roots, focus }: { roots: OrgChartNode[]; focus?: { id: string; seq: number } | null }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomGroupRef = useRef<SVGGElement>(null);
@@ -161,6 +174,33 @@ export function OrgChartTree({ roots }: { roots: OrgChartNode[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roots]);
 
+  // "View in org chart": expand every ancestor of the focused person, so their box is laid out.
+  useEffect(() => {
+    if (!focus) return;
+    const path = orgChartPathTo(roots, focus.id);
+    if (!path) return;
+    setCollapsedIds((prev) => {
+      if (!path.slice(0, -1).some((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of path.slice(0, -1)) next.delete(id);
+      return next;
+    });
+  }, [focus, roots]);
+
+  // Then pan to the box once it is in the layout.
+  const focusedNode = focus ? nodes.find((n) => n.id === focus.id) : undefined;
+  useEffect(() => {
+    if (!focus || !focusedNode || !svgRef.current || !zoomBehavior.current) return;
+    const width = containerRef.current?.clientWidth ?? 800;
+    const height = containerRef.current?.clientHeight ?? 520;
+    containerRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    select(svgRef.current)
+      .transition()
+      .duration(300)
+      .call(zoomBehavior.current.transform, zoomIdentity.translate(width / 2 - focusedNode.x, height / 2 - focusedNode.y));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.seq, focusedNode?.x, focusedNode?.y]);
+
   function zoomBy(factor: number) {
     if (!svgRef.current || !zoomBehavior.current) return;
     select(svgRef.current).transition().duration(200).call(zoomBehavior.current.scaleBy, factor);
@@ -253,6 +293,7 @@ export function OrgChartTree({ roots }: { roots: OrgChartNode[] }) {
               const avatarSrc = fileUrl(node.data.avatarUrl);
               const childCount = originalChildCount.get(node.id) ?? 0;
               const collapsed = collapsedIds.has(node.id);
+              const focused = focus?.id === node.id;
               const roleStyle = ROLE_STYLES[node.data.role] ?? DEFAULT_ROLE_STYLE;
               const RoleIcon = roleStyle.icon;
               const designation = node.data.designation;
@@ -267,9 +308,10 @@ export function OrgChartTree({ roots }: { roots: OrgChartNode[] }) {
                   <button
                     type="button"
                     onClick={() => childCount > 0 && toggleCollapse(node.id)}
+                    aria-current={focused ? "true" : undefined}
                     className={`grid h-full w-full grid-cols-[auto_1fr] items-center gap-2 rounded-lg border-2 bg-card p-2.5 text-left shadow-xs transition hover:shadow-md ${
                       childCount > 0 ? "cursor-pointer" : "cursor-default"
-                    } ${collapsed ? "ring-1 ring-primary/30" : ""} ${roleStyle.ring}`}
+                    } ${collapsed ? "ring-1 ring-primary/30" : ""} ${focused ? "ring-4 ring-primary" : ""} ${roleStyle.ring}`}
                   >
                     <div className="relative shrink-0">
                       <Avatar className="h-9 w-9">

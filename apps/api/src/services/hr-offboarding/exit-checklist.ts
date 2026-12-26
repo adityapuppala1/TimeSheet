@@ -23,6 +23,8 @@ import { auditTx } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import { HR_TX_OPTIONS } from "../hr-change/hr-change.service.js";
 import { noticeHrChecklistAssigned } from "../hr-checklists/checklist-notices.js";
+import { runInBackground } from "../../utils/run-in-background.js";
+import { catchUpHrChecklist } from "../hr-checklists/checklist-catch-up.js";
 import { HR_CHECKLIST_RUN_ENTITY, startHrChecklistRunTx } from "../hr-checklists/run.service.js";
 import { exitDayKey } from "./exit-views.js";
 
@@ -65,6 +67,8 @@ export async function ensureExitChecklist(exitId: string): Promise<void> {
       (tx) => startHrChecklistRunTx(tx, { templateId, kind: KIND, subjectUserId: exit.userId, anchorDate, actorId: exit.acceptedById! }),
       HR_TX_OPTIONS
     );
+    // Phase 5 D14: what was finished before this start. Not waited for: the clearance that follows must not.
+    runInBackground(catchUpHrChecklist({ userId: exit.userId }), "hr-checklist-catch-up");
     await noticeHrChecklistAssigned(KIND, started.assigneeIds);
   } catch (error) {
     if (isOpenRunCollision(error)) return;

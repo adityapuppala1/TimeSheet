@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui
 import { Skeleton } from "../ui/skeleton";
 import { toast } from "../ui/toaster";
 import { HrExitConfirmDialog } from "./HrExitConfirmDialog";
+import { ExitReturnList } from "../assets/ExitReturnList";
 import { HrResignDialog } from "./HrResignDialog";
 
 export function HrMyExitCard() {
@@ -94,6 +95,7 @@ export function HrMyExitCard() {
             )}
           </div>
         )}
+        {exit?.status === "ACCEPTED" && <ExitReturnList />}
         <div className="flex min-w-0 flex-wrap gap-2">
           {exit?.can.withdraw && (
             <Button variant="outline" className="min-h-[44px]" onClick={() => setWithdrawing(true)}>

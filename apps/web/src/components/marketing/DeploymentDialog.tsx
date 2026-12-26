@@ -25,7 +25,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 type Cell = boolean | string;
 
-interface Model {
+export interface DeploymentModel {
   id: "saas" | "your-cloud" | "on-prem";
   name: string;
   icon: typeof Cloud;
@@ -36,7 +36,7 @@ interface Model {
   highlight?: boolean;
 }
 
-const MODELS: Model[] = [
+const MODELS: DeploymentModel[] = [
   {
     id: "saas",
     name: "TimeSphere Cloud",
@@ -63,6 +63,14 @@ const MODELS: Model[] = [
     billed: "Annual · unlimited seats, support tiered separately"
   }
 ];
+
+/** Counted from `MODELS`, so the landing page's "ways to run it" fact cannot disagree with the
+ *  comparison this dialog renders. */
+export const DEPLOYMENT_MODEL_COUNT = MODELS.length;
+/** The three models themselves (name, icon, tagline, pricing shape), for the landing page's "Three ways to
+ *  run it" cards, so those cards and this dialog are one list. */
+export const DEPLOYMENT_MODELS: readonly DeploymentModel[] = MODELS;
+export const DEPLOYMENT_MODEL_NAMES = MODELS.map((model) => model.name);
 
 interface Row {
   label: string;

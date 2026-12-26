@@ -18,6 +18,12 @@ import { permissions } from "@timesheet/shared";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 const auditSpy = vi.fn().mockResolvedValue(undefined);
+/** Modules the credential owner's role has lost ("Roles & access"). */
+const lost = vi.hoisted(() => ({ keys: [] as string[] }));
+vi.mock("../../src/services/module-access.service.js", async (original) => ({
+  ...(await original<object>()),
+  accessOf: async (_role: string, held: string[]) => ({ permissions: held, deniedModules: lost.keys })
+}));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: auditSpy }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ isMaintenanceActive: vi.fn().mockResolvedValue(false) }));
 // Only the network call is stubbed. WEBHOOK_EVENTS stays real, because services/domain-events.ts
@@ -586,5 +592,23 @@ describe("a retried write happens at most once", () => {
 
     expect(client.mcpToolInvocation.create).not.toHaveBeenCalled();
     expect(client.ticketComment.create).toHaveBeenCalled();
+  });
+});
+
+describe("a module the person's role has lost", () => {
+  it("offers no tool of it, and refuses one called by name", async () => {
+    lost.keys = ["tickets.items"];
+    try {
+      const listed = await rpc(buildApp(), "tools/list");
+      const text = listed.text;
+      expect(text).not.toContain("search_tickets");
+      expect(text).toContain("whoami");
+      const { invokeMcpTool } = await import("../../src/services/mcp-tools.js");
+      const user = { id: "user-1", name: "Priya", email: "p@x.io", role: "EMPLOYEE", permissions: ["tickets:view"], deniedModules: lost.keys };
+      const ctx = { user, req: { user }, caller: { kind: "CREDENTIAL", id: "cred-1" } } as never;
+      await expect(runInTenant(client, () => invokeMcpTool(ctx, "search_tickets", {}, mcpSettings as never))).rejects.toMatchObject({ statusCode: 403, code: "MODULE_OFF_FOR_ROLE" });
+    } finally {
+      lost.keys = [];
+    }
   });
 });

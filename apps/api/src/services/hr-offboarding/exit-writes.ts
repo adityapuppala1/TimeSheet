@@ -10,6 +10,7 @@
  * open exit per person, D2): a P2002 on it is 409 HR_EXIT_OPEN.
  *
  * D3: every accepted day is mirrored to User.lastWorkingDate in the SAME transaction (leave encashment already reads it).
+ * Programme phase 8 D9: they also write when the final settlement is due, in the same transaction.
  * Days are "YYYY-MM-DD" keys in, DATE columns out (UTC midnight, dateKeyToUtc). The callers validate the day window; these
  * writers do not re-check it.
  */
@@ -18,6 +19,7 @@ import type { HrExitType } from "@timesheet/shared";
 import { AppError } from "../../middleware/error.js";
 import { dateKeyToUtc } from "../../utils/recipient-time.js";
 import { sameUserId } from "../hr-change/eligibility.js";
+import { movedSettlementColumns, newSettlementColumns } from "../hr-exit-work/due-date.js";
 import { hrExitNotFound, hrExitOpenKey } from "./exit-access.js";
 
 /** D2: one open exit per person. */
@@ -38,9 +40,9 @@ async function lockExit(
   tx: Prisma.TransactionClient,
   exitId: string,
   expectUserId?: string
-): Promise<{ id: string; userId: string; status: string; lastWorkingDate: Date | null }> {
+): Promise<{ id: string; userId: string; status: string; lastWorkingDate: Date | null; fnfDays: number | null; fnfDayKind: string | null }> {
   await tx.$queryRaw`SELECT id FROM \`HrExit\` WHERE id = ${exitId} FOR UPDATE`;
-  const row = await tx.hrExit.findUnique({ where: { id: exitId }, select: { id: true, userId: true, status: true, lastWorkingDate: true } });
+  const row = await tx.hrExit.findUnique({ where: { id: exitId }, select: { id: true, userId: true, status: true, lastWorkingDate: true, fnfDays: true, fnfDayKind: true } });
   if (!row) throw hrExitNotFound();
   if (expectUserId !== undefined && !sameUserId(row.userId, expectUserId)) throw hrExitNotFound();
   return row;
@@ -66,6 +68,7 @@ export async function createAcceptedExitTx(
   }
 ): Promise<{ exitId: string }> {
   const lastDay = dateKeyToUtc(input.lastWorkingDate);
+  const settlement = await newSettlementColumns(tx, lastDay);
   let exitId: string;
   try {
     const row = await tx.hrExit.create({
@@ -84,7 +87,8 @@ export async function createAcceptedExitTx(
         acceptedById: input.checkerId,
         requestId: input.requestId,
         makerId: input.makerId,
-        rehireEligible: input.rehireEligible
+        rehireEligible: input.rehireEligible,
+        ...settlement
       },
       select: { id: true }
     });
@@ -119,7 +123,8 @@ export async function acceptSubmittedExitTx(
       acceptedAt: new Date(),
       acceptedById: input.acceptedById,
       ...(input.requestId === null ? {} : { requestId: input.requestId }),
-      ...(input.rehireEligible === undefined ? {} : { rehireEligible: input.rehireEligible })
+      ...(input.rehireEligible === undefined ? {} : { rehireEligible: input.rehireEligible }),
+      ...(await newSettlementColumns(tx, lastDay))
     }
   });
   await tx.user.update({ where: { id: exit.userId }, data: { lastWorkingDate: lastDay } });
@@ -134,7 +139,8 @@ export async function setExitLastDayTx(tx: Prisma.TransactionClient, exitId: str
   const exit = await lockExit(tx, exitId, expectUserId);
   if (exit.status !== "ACCEPTED" || exit.lastWorkingDate === null) throw hrExitDecided();
   const lastDay = dateKeyToUtc(lastWorkingDate);
-  await tx.hrExit.update({ where: { id: exit.id }, data: { lastWorkingDate: lastDay } });
+  const settlement = await movedSettlementColumns(tx, exit, lastDay);
+  await tx.hrExit.update({ where: { id: exit.id }, data: { lastWorkingDate: lastDay, ...settlement, settlementVersion: { increment: 1 } } });
   await tx.user.update({ where: { id: exit.userId }, data: { lastWorkingDate: lastDay } });
   return { from: dayKey(exit.lastWorkingDate) };
 }

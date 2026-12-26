@@ -121,6 +121,15 @@ describe("the F&F inputs file (D11)", () => {
     expect(forecastCalls.map((c) => c.asOf).sort()).toEqual(["2026-11-18", "2026-11-27"]);
   });
 
+  it("keeps the line of a leaver who is no longer tagged as an employee, and says so on it", async () => {
+    Object.assign(world.users.find((u) => u.id === "u-asha")!, { accountType: "EXTERNAL" });
+    const out = await fnf.renderFnfCsv(MONTH, NOW);
+    expect(out.rows).toBe(2);
+    const asha = l(lines(out.body), "E1").split(",");
+    expect([asha[1], asha.at(-1)]).toEqual(["Asha Test", "Handed off (not tagged as an employee)"]);
+    expect(l(lines(out.body), "E2").split(",").at(-1)).toBe("");
+  });
+
   it("offboarding off: exit columns blank, leavers from D8 only; audited hr.payroll_fnf_exported", async () => {
     gate.offboardingOn = false;
     const out = await fnf.exportFnfCsv({ id: "u-hr", role: "HR", permissions: ["hr:payroll"] }, MONTH, NOW);

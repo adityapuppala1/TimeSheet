@@ -28,6 +28,7 @@ import { usePlanningFeatures } from "../lib/use-planning";
 import { summarizeSetup } from "../lib/setup-checklist";
 import { aiOverviewApi, goalApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
+import { pageAllowed } from "../lib/module-access";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
 
@@ -149,7 +150,7 @@ function UserSetupChecklist() {
       label: "Add a profile photo",
       description: "Helps teammates recognise you across tickets and approvals.",
       done: Boolean(user.avatarUrl),
-      to: "/app/profile",
+      to: "/app/profile?tab=account",
       icon: <Camera className="h-4 w-4" />
     },
     {
@@ -157,7 +158,7 @@ function UserSetupChecklist() {
       label: "Add your phone number",
       description: "So your manager can reach you about urgent approvals.",
       done: Boolean(user.phoneNumber),
-      to: "/app/profile",
+      to: "/app/profile?tab=account",
       icon: <Phone className="h-4 w-4" />
     }
   ];
@@ -170,13 +171,13 @@ function UserSetupChecklist() {
         ? "Your enrollment was made with an older model and needs to be redone — until then, covered submissions will be held."
         : "Your workspace requires an identity check for some of your actions. Until you enroll, those submissions will be held.",
       done: !faceMissing,
-      to: "/app/profile",
+      to: "/app/profile?tab=account",
       icon: <ScanFace className="h-4 w-4" />,
       blocking: true
     });
   }
 
-  const { ordered, total, completed, hasBlockingOpen } = summarizeSetup([...items, ...setupItems]);
+  const { ordered, total, completed, hasBlockingOpen } = summarizeSetup([...items, ...setupItems].filter((item) => pageAllowed(user, item.to)));
 
   // Nothing left to do — or dismissed and nothing workflow-blocking remains.
   if (completed === total) return null;

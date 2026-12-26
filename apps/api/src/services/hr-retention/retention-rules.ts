@@ -34,7 +34,18 @@ export const HR_RETENTION_CATEGORIES = [
   "probation_reviews",
   "change_requests",
   "pre_joiner",
-  "acknowledgements"
+  "acknowledgements",
+  "hiring",
+  "performance",
+  "helpdesk",
+  "expenses",
+  "joining",
+  "assets",
+  "roster",
+  "pay",
+  "announcements",
+  "surveys",
+  "training"
 ] as const;
 export type HrRetentionCategory = (typeof HR_RETENTION_CATEGORIES)[number];
 /** Every category but documents: governed by the record period (or the candidate day). */
@@ -43,12 +54,23 @@ export type HrRecordCategory = Exclude<HrRetentionCategory, "documents">;
 export const HR_RETENTION_CATEGORY_LABELS: Readonly<Record<HrRetentionCategory, string>> = Object.freeze({
   profile: "HR profile and personal details",
   documents: "Documents",
-  exits: "Exit reason and interview",
+  exits: "Exit reason, interview, and notes of the clearance and handover",
   checklists: "Checklist notes",
   probation_reviews: "Probation reviews",
   change_requests: "HR request details",
   pre_joiner: "Candidate record",
-  acknowledgements: "Where policies were accepted from"
+  acknowledgements: "Where policies were accepted from",
+  hiring: "Reasons and notes on positions, requisitions and candidates",
+  performance: "Goals, reviews and improvement plans",
+  helpdesk: "HR help requests",
+  expenses: "Texts and receipts of expense claims",
+  joining: "Joining details, questions and plan, background check and letters",
+  assets: "Notes on their equipment",
+  roster: "Notes on roster swaps",
+  pay: "Pay records and proposals",
+  announcements: "When they read announcements",
+  surveys: "Their answers to surveys that are not anonymous",
+  training: "Training and certificates"
 });
 
 /** What a restricted document type is called in a plan (never its name). */

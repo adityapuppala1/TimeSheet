@@ -70,12 +70,14 @@ import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { isUnexplainedDay, resolveDayStatus, todayKeyFor, type AttendanceDayStatus } from "./attendance-day-status.js";
 import { loadHolidays, workspaceBaseOf } from "./attendance-team.service.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
-import { addDaysKey, dayPortions, leaveYearBounds, leaveYearOf, mergePortions, sandwichedDays, type LeaveHalf } from "./leave-calc.js";
+import { addDaysKey, dayPortions, leaveYearBounds, leaveYearOf, type LeaveHalf } from "./leave-calc.js";
 import { overtimeHoursForPeriod } from "./attendance-overtime.service.js";
 import { getPlanningSettings } from "./planning.service.js";
-import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, EMPLOYEE_WHERE, NOT_DEACTIVATED } from "./people-visibility.service.js";
 import { CSV_EOL, UTF8_BOM, csvCell } from "../utils/csv.js";
 import { shiftsForUsersInRange, workWindowLookup } from "./attendance-shift.service.js";
+import type { LeaveDayVerdict } from "./leave-counted-days.js";
+import { leaveTotals, loadMonthLeave, spanOf, type MonthLeave } from "./payroll-leave.js";
 import { expectedMinutesOn } from "./attendance-work-window.js";
 import { workDayOf, workHoursRulesOf, workTotals } from "./attendance-work-hours.js";
 import { lateMarkMonthSummary, type LateMarkMonthSummary } from "./attendance-late-mark.service.js";
@@ -316,6 +318,8 @@ export interface DayClassInput {
   leave: { type: string; half: LeaveHalf } | null;
   punched: boolean;
   autoClosed: boolean;
+  /** The rest of a half day of leave is off, not absent: the roster took the day away, or another request covers it without counting it. */
+  restOff?: boolean;
   /** Attendance is on: an unpunched working day that is over is ABSENT; off, it is not tracked. */
   attendanceOn: boolean;
 }
@@ -323,8 +327,9 @@ export interface DayClassInput {
 const ZERO_DAY = { present: 0, absent: 0, leave: 0, holiday: 0, weeklyOff: 0, notApplicable: 0, notYetDue: 0, untracked: 0, half: false, workedOnDayOff: false };
 
 /** The non-leave part of a working day (all of it, or the half not on leave): its bucket and code. */
-function restOfDay(a: DayClassInput): { field: "present" | "absent" | "notYetDue" | "untracked"; code: string } {
+function restOfDay(a: DayClassInput): { field: "present" | "absent" | "notYetDue" | "untracked" | "weeklyOff"; code: string } {
   if (a.status === "PRESENT") return { field: "present", code: a.autoClosed ? "P*" : "P" };
+  if (a.restOff) return { field: "weeklyOff", code: "WO" };
   if (a.status === "ABSENT" && a.attendanceOn) return { field: "absent", code: "A" };
   if (a.status === "PENDING") return { field: "notYetDue", code: "NY" };
   return { field: "untracked", code: "NT" };
@@ -426,8 +431,8 @@ const LINK_APPROVALS = "/app/attendance/team";
 
 const dayStart = (key: string) => new Date(`${key}T00:00:00Z`);
 
-/** D8: a human who has left (deactivated, not deleted) with a last working day on or after `from`. */
-const leftSince = (from: string) => ({ status: "INACTIVE" as const, deletedAt: null, isAgent: false, lastWorkingDate: { gte: dayStart(from) } });
+/** D8: an employee who has left (deactivated, not deleted) with a last working day on or after `from`. */
+const leftSince = (from: string) => ({ status: "INACTIVE" as const, deletedAt: null, ...EMPLOYEE_WHERE, lastWorkingDate: { gte: dayStart(from) } });
 
 /** The one-person filter of the public API: an email or an employee code. */
 function employeeMatch(opts: PayrollOptions): { OR: Array<{ email: string } | { employeeCode: string }> } | null {
@@ -435,21 +440,88 @@ function employeeMatch(opts: PayrollOptions): { OR: Array<{ email: string } | { 
   return employee ? { OR: [{ email: employee.toLowerCase() }, { employeeCode: employee }] } : null;
 }
 
-/** Who the month is about, before the join-date cut: the counted people, plus (D8) the people who left. */
-function peopleWhere(from: string, opts: PayrollOptions): Prisma.UserWhereInput {
+/** Everybody in the month's last locked version, whatever is locked now. Empty: the month was never locked. */
+export async function snapshotUserIds(month: string): Promise<Set<string>> {
+  return new Set((await lastSnapshotPeople(month)).map((r) => r.userId));
+}
+export async function lastSnapshotPeople(month: string): Promise<Array<{ userId: string; name: string }>> {
+  const last = await prisma.payrollMonthSnapshot.findFirst({ where: { month }, orderBy: { version: "desc" }, select: { report: true } });
+  if (!last) return [];
+  const { report } = JSON.parse(last.report) as { report: PayrollReport };
+  return report.rows.map(({ userId, name }) => ({ userId, name }));
+}
+
+/**
+ * External people who were employees when the month was locked: a recount keeps them, so re-tagging somebody later never takes them out of
+ * a month that was already settled with them in it. A SYSTEM account is no person and is not kept.
+ */
+async function keptFromSnapshot(from: string): Promise<string[]> {
+  const external = await prisma.user.findMany({ where: { accountType: "EXTERNAL" }, select: { id: true } });
+  if (external.length === 0) return [];
+  const held = await snapshotUserIds(from.slice(0, 7));
+  return external.filter((u) => held.has(u.id)).map((u) => u.id);
+}
+
+/** Who the month is about, before the join-date cut: the counted people, plus (D8) the people who left, plus `kept`. */
+function peopleWhere(from: string, opts: PayrollOptions, kept: readonly string[]): Prisma.UserWhereInput {
   const match = employeeMatch(opts);
-  // Without leavers: the where clause exactly as before HRMS.
-  if (!opts.leavers) return { ...COUNTED_PEOPLE, ...(match ?? {}) };
-  const who: Prisma.UserWhereInput = { OR: [{ ...COUNTED_PEOPLE }, leftSince(from)] };
-  return match ? { AND: [who, match] } : who;
+  const who: Prisma.UserWhereInput[] = [{ ...COUNTED_PEOPLE }];
+  if (kept.length) who.push({ ...NOT_DEACTIVATED, id: { in: [...kept] } });
+  if (opts.leavers) {
+    who.push(leftSince(from));
+    if (kept.length) who.push({ status: "INACTIVE", deletedAt: null, id: { in: [...kept] }, lastWorkingDate: { gte: dayStart(from) } });
+  }
+  // One kind of person only: the where clause exactly as before HRMS.
+  if (who.length === 1) return { ...COUNTED_PEOPLE, ...(match ?? {}) };
+  return match ? { AND: [{ OR: who }, match] } : { OR: who };
 }
 
 /** Counted people (filters ANDed on), and with `leavers` the people who left (D8), minus anyone whose joining date is
  *  after the month. */
 async function loadPeople(from: string, to: string, opts: PayrollOptions) {
-  const people = await prisma.user.findMany({ where: withTeamFilters(peopleWhere(from, opts), opts.filters), select: PERSON_SELECT, orderBy: { name: "asc" }, take: 10_000 });
+  const kept = await keptFromSnapshot(from);
+  const people = await prisma.user.findMany({ where: withTeamFilters(peopleWhere(from, opts, kept), opts.filters), select: PERSON_SELECT, orderBy: { name: "asc" }, take: 10_000 });
   // Not employed yet: not in this month's payroll.
   return people.filter((p) => !p.joinDate || toKey(p.joinDate) <= to);
+}
+
+export interface PayrollLeftOut {
+  userId: string;
+  name: string;
+  /** In the month's last locked version and not in it now. */
+  wasLocked: boolean;
+  /** Tagged External, with attendance, leave or hours in the month. */
+  external: boolean;
+}
+
+/**
+ * Who a reader may miss in an open month: people of its last locked version who are not in it any more, and External people with
+ * attendance, leave or hours in it. Whatever the filters: this is about the whole month, which is what a lock keeps.
+ */
+export async function payrollLeftOut(month: string, opts: Pick<PayrollOptions, "leavers"> = {}): Promise<PayrollLeftOut[]> {
+  const { from, to } = monthRange(month);
+  const days = { gte: dayStart(from), lte: dayStart(to) };
+  const [people, before, external] = await Promise.all([
+    loadPeople(from, to, { leavers: opts.leavers }),
+    lastSnapshotPeople(month),
+    prisma.user.findMany({
+      where: {
+        accountType: "EXTERNAL",
+        deletedAt: null,
+        OR: [
+          { attendanceRecords: { some: { workDate: days } } },
+          { leaveRequests: { some: { status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: days.lte }, endDate: { gte: days.gte } } } },
+          { timesheets: { some: { deletedAt: null, workDate: days } } }
+        ]
+      },
+      select: { id: true, name: true }
+    })
+  ]);
+  const counted = new Set(people.map((p) => p.id));
+  const out = new Map<string, PayrollLeftOut>();
+  for (const p of before) if (!counted.has(p.userId)) out.set(p.userId, { ...p, wasLocked: true, external: false });
+  for (const p of external) if (!counted.has(p.id)) out.set(p.id, { userId: p.id, name: p.name, wasLocked: out.has(p.id), external: true });
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -462,7 +534,7 @@ async function countInactiveWithoutLastDay(from: string, to: string, opts: Payro
   const base: Prisma.UserWhereInput = {
     status: "INACTIVE",
     deletedAt: null,
-    isAgent: false,
+    ...EMPLOYEE_WHERE,
     lastWorkingDate: null,
     updatedAt: { gte: dayStart(from) },
     OR: [{ joinDate: null }, { joinDate: { lte: dayStart(to) } }]
@@ -523,7 +595,7 @@ async function loadMonthFacts(people: readonly MonthPerson[], from: string, to: 
     leaveOn
       ? prisma.leaveRequest.findMany({
           where: { userId: { in: ids }, status: "APPROVED", ...overlaps },
-          select: { userId: true, startDate: true, endDate: true, startHalf: true, endHalf: true, days: true, leaveType: { select: { code: true, isPaid: true } } }
+          select: { userId: true, startDate: true, endDate: true, startHalf: true, endHalf: true, days: true, countedDays: true, leaveType: { select: { code: true, isPaid: true, sandwichRule: true, countCalendarDays: true } } }
         })
       : [],
     none ? [] : prisma.timesheet.findMany({ where: { userId: { in: ids }, workDate: inMonth, status: { not: "REJECTED" }, deletedAt: null }, select: { userId: true, totalHours: true } }),
@@ -555,7 +627,7 @@ interface MonthContext {
   workingDays: number[];
   holidayOf: Awaited<ReturnType<typeof loadHolidays>>;
   recordBy: ReadonlyMap<string, MonthRecord>;
-  leaveDay: ReturnType<typeof leaveLookup>;
+  leave: MonthLeave;
   windowOf: ReturnType<typeof workWindowLookup>;
   reasonDays: ReadonlySet<string>;
   correctionDays: ReadonlySet<string>;
@@ -574,6 +646,21 @@ interface PersonDay {
   notEmployed: boolean;
 }
 
+type DayStatus = ReturnType<typeof resolveDayStatus>;
+
+/**
+ * The status of a day some request decides by its stored days (leave-counted-days.ts); without one, the ordinary answer. Not counted then: a
+ * weekly off, never a day to be absent on. Counted then: a day of work with its leave, also when the roster has taken the day away since,
+ * and then nobody was to work the other half of a half day.
+ */
+function statusByLeave(verdict: LeaveDayVerdict | undefined, dateKey: string, ask: (workingDays: number[] | null) => DayStatus): { status: DayStatus; restOff: boolean } {
+  const usual = ask(null);
+  if (verdict === undefined) return { status: usual, restOff: false };
+  if (verdict.works === false) return { status: usual.status === "HOLIDAY" ? usual : ask([]), restOff: false };
+  const status = verdict.works ? ask([weekday(dateKey)]) : usual;
+  return { status, restOff: Boolean(status.leaveHalf) && (verdict.restOff || usual.status === "WEEKEND") };
+}
+
 /** Each calendar day of the month for one person: its status (shift-aware) and its bucket. */
 function personDays(p: MonthPerson, ctx: MonthContext): PersonDay[] {
   const joinKey = p.joinDate ? toKey(p.joinDate) : null;
@@ -583,21 +670,24 @@ function personDays(p: MonthPerson, ctx: MonthContext): PersonDay[] {
     const key = `${p.id}|${d}`;
     const record = ctx.recordBy.get(key);
     const window = ctx.windowOf(p.id, d);
-    const leave = ctx.leaveDay(p.id, d);
-    const status = resolveDayStatus({
-      dateKey: d,
-      workingDays: ctx.workingDays,
-      holiday: ctx.holidayOf(p.holidayCalendarId, d, p.id),
-      leave,
-      punchedIn: Boolean(record),
-      now: ctx.now,
-      timeZone: p.timezone,
-      fallbackZone: serverTimezone,
-      shift: window.source === "SHIFT" ? window : null
-    });
+    const leave = ctx.leave.leaveDay(p.id, d);
+    const { status, restOff } = statusByLeave(ctx.leave.verdicts.get(key), d, (workingDays) =>
+      resolveDayStatus({
+        dateKey: d,
+        workingDays: workingDays ?? ctx.workingDays,
+        holiday: ctx.holidayOf(p.holidayCalendarId, d, p.id),
+        leave,
+        punchedIn: Boolean(record),
+        now: ctx.now,
+        timeZone: p.timezone,
+        fallbackZone: serverTimezone,
+        shift: window.source === "SHIFT" ? { ...window, workingDays: workingDays ?? window.workingDays } : null
+      })
+    );
     const notEmployed = Boolean(joinKey && d < joinKey) || Boolean(lastKey && d > lastKey);
-    const c = classifyDay({ status: status.status, beforeJoin: notEmployed, leave, punched: Boolean(record), autoClosed: Boolean(record?.autoClosedAt), attendanceOn: ctx.attendanceOn });
-    return { d, key, record, status, window, c, notEmployed };
+    const c = classifyDay({ status: status.status, beforeJoin: notEmployed, leave, restOff, punched: Boolean(record), autoClosed: Boolean(record?.autoClosedAt), attendanceOn: ctx.attendanceOn });
+    // The half nobody was to work needs no explanation and no hours either.
+    return { d, key, record, status: restOff && !record ? { ...status, status: "WEEKEND" as const } : status, window, c, notEmployed };
   });
 }
 
@@ -625,7 +715,8 @@ function dayFacts(list: readonly PersonDay[], p: MonthPerson, ctx: MonthContext)
   const rules = ctx.rules;
   return {
     calendarDays: list.length,
-    workingDays: countDays(list, (x) => x.c.working),
+    // Less the half of a day on half a day of leave that nobody was to work (DayClassInput.restOff).
+    workingDays: r2(countDays(list, (x) => x.c.working) - sumDays(list, (x) => (x.c.working ? x.c.weeklyOff : 0))),
     present: sumDays(list, (x) => x.c.present),
     absent: sumDays(list, (x) => x.c.absent),
     leaveDays: sumDays(list, (x) => x.c.leave),
@@ -639,6 +730,7 @@ function dayFacts(list: readonly PersonDay[], p: MonthPerson, ctx: MonthContext)
     unexplainedDays: ctx.attendanceOn ? countDays(employed, unexplained) : 0,
     autoClosedDays: countDays(employed, (x) => Boolean(x.record?.autoClosedAt)),
     counted: new Set(list.filter((x) => x.c.working).map((x) => x.d)),
+    notEmployed: new Set(list.filter((x) => x.notEmployed).map((x) => x.d)),
     work: rules ? workTotals(employed.map((x) => workDayOf(workInputOf(x, p), rules))) : null
   };
 }
@@ -676,7 +768,9 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
   const earned = new Map<string, number>();
   for (const c of f.compOffs) earned.set(c.userId, (earned.get(c.userId) ?? 0) + Number(c.days));
   const pendingLeaveDays = new Set<string>();
-  for (const r of f.pendingLeave) for (const d of dayPortions(span(r)).keys()) pendingLeaveDays.add(`${r.userId}|${d}`);
+  for (const r of f.pendingLeave) for (const d of dayPortions(spanOf(r)).keys()) pendingLeaveDays.add(`${r.userId}|${d}`);
+  const calendarOf = new Map(people.map((p) => [p.id, p.holidayCalendarId]));
+  const plainDays = { workingDays: planning.workingDays, isHoliday: (id: string, d: string) => Boolean(f.holidayOf(calendarOf.get(id) ?? null, d, id)) };
   const days: string[] = [];
   for (let d = from; d <= to; d = addDaysKey(d, 1)) days.push(d);
   const ctx: MonthContext = {
@@ -687,7 +781,7 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
     workingDays: planning.workingDays,
     holidayOf: f.holidayOf,
     recordBy: new Map(f.records.map((r) => [`${r.userId}|${toKey(r.workDate)}`, r])),
-    leaveDay: leaveLookup(f.leaves, from, to),
+    leave: await loadMonthLeave(f.leaves, from, to, plainDays, { settings, now }),
     windowOf: workWindowLookup(people, (id, d) => f.shiftOf.get(id)?.(d) ?? null, workspaceBaseOf(settings, planning)),
     reasonDays: new Set(f.reasons.map((r) => `${r.userId}|${toKey(r.workDate)}`)),
     correctionDays: new Set(f.corrections.map((c) => `${c.userId}|${toKey(c.workDate)}`)),
@@ -705,13 +799,10 @@ export async function computePayrollMonth(month: string, opts: PayrollOptions = 
     const list = personDays(p, ctx);
     const facts = dayFacts(list, p, ctx);
     const isHoliday = (d: string) => Boolean(f.holidayOf(p.holidayCalendarId, d, p.id));
-    const planned = (d: string) => planning.workingDays.includes(weekday(d)) && !isHoliday(d);
     const totals = leaveTotals(
-      f.leaves.filter((l) => l.userId === p.id),
-      from,
-      to,
-      (d) => facts.counted.has(d),
-      { isPlannedWorking: planned, workingDays: planning.workingDays, isHoliday }
+      ctx.leave.of(p.id),
+      { from, to, counted: (d) => facts.counted.has(d), notEmployed: (d) => facts.notEmployed.has(d) },
+      { workingDays: planning.workingDays, worksOn: (d) => ctx.leave.rosterWorks(p.id, d), isHoliday }
     );
     const lateRow = late.byUser.get(p.id);
     const extra = optionalColumns(lateRow, late, facts.work);
@@ -817,22 +908,6 @@ export function publicPayrollReport(report: PayrollReport): PayrollReport {
   return out as PayrollReport;
 }
 
-const span = (r: { startDate: Date; endDate: Date; startHalf: LeaveHalf; endHalf: LeaveHalf }) => ({ startDate: toKey(r.startDate), endDate: toKey(r.endDate), startHalf: r.startHalf, endHalf: r.endHalf });
-
-/** Approved leave per (person, day) inside [from, to]: the first type's code and the merged half. */
-function leaveLookup(leaves: ReadonlyArray<LeaveRow & { userId: string }>, from: string, to: string) {
-  const map = new Map<string, { type: string; half: LeaveHalf }>();
-  for (const l of leaves) {
-    for (const [d, half] of dayPortions(span(l))) {
-      if (d < from || d > to) continue;
-      const key = `${l.userId}|${d}`;
-      const prior = map.get(key);
-      map.set(key, { type: prior?.type ?? l.leaveType.code, half: mergePortions(prior?.half, half) });
-    }
-  }
-  return (userId: string, d: string) => map.get(`${userId}|${d}`) ?? null;
-}
-
 interface LateFacts {
   /** Show the late count (lateness or late marks on). */
   lateness: boolean;
@@ -892,56 +967,6 @@ function pendingSummary(rows: readonly PayrollRow[], items: PendingItem[]): Payr
   const sum = (k: keyof PendingCounts) => rows.reduce((s, r) => s + r.pending[k], 0);
   const counts = { leave: sum("leave"), corrections: sum("corrections"), lateMarks: sum("lateMarks"), openPunches: sum("openPunches") };
   return { ...counts, total: counts.leave + counts.corrections + counts.lateMarks + counts.openPunches, items };
-}
-
-type LeaveRow = { startDate: Date; endDate: Date; startHalf: LeaveHalf; endHalf: LeaveHalf; days?: unknown; leaveType: { code: string; isPaid: boolean } };
-
-/** How a sandwich debit was worked out when the request was made: the WORKSPACE working days. */
-interface SandwichRules {
-  isPlannedWorking: (d: string) => boolean;
-  workingDays: readonly number[];
-  isHoliday: (d: string) => boolean;
-}
-
-/**
- * Weekends / holidays a request DEBITED by the sandwich rule that fall in [from, to]. The stored
- * day count is the truth: whatever it holds above the span's working days was sandwiched (so a type
- * whose rule was switched off later still pays what it debited). Inside the month that surplus is
- * the answer; a straddling request counts its in-month enclosed days, capped by the surplus.
- */
-function sandwichInRange(l: LeaveRow, from: string, to: string, rules: SandwichRules): number {
-  const leaveSpan = span(l);
-  const working = [...dayPortions(leaveSpan)].filter(([d]) => rules.isPlannedWorking(d)).reduce((sum, [, half]) => sum + (half === "FULL" ? 1 : 0.5), 0);
-  const stored = Number(l.days);
-  // An enclosed day is a whole day, and only a day the rule could have enclosed counts.
-  const enclosed = sandwichedDays(leaveSpan, { workingDays: rules.workingDays, isHoliday: rules.isHoliday, sandwich: true });
-  const surplus = Number.isFinite(stored) ? Math.min(Math.floor(r2(stored - working)), enclosed.length) : 0;
-  if (surplus <= 0) return 0;
-  if (leaveSpan.startDate >= from && leaveSpan.endDate <= to) return surplus;
-  return Math.min(surplus, enclosed.filter((d) => d >= from && d <= to).length);
-}
-
-/**
- * One person's approved leave inside [from, to]: by type (the person's working days, shift-aware,
- * plus debited sandwich days), and paid / unpaid. `counted` is the day bucket's working days, so the
- * type columns (less sandwich days) add up to leaveDays exactly.
- */
-function leaveTotals(leaves: readonly LeaveRow[], from: string, to: string, counted: (d: string) => boolean, rules: SandwichRules) {
-  const byType: Record<string, number> = {};
-  let paid = 0;
-  let unpaid = 0;
-  let sandwich = 0;
-  for (const l of leaves) {
-    const portions = [...dayPortions(span(l))].filter(([d]) => d >= from && d <= to && counted(d));
-    const enclosed = sandwichInRange(l, from, to, rules);
-    sandwich += enclosed;
-    const days = portions.reduce((sum, [, half]) => sum + (half === "FULL" ? 1 : 0.5), 0) + enclosed;
-    if (days === 0) continue;
-    byType[l.leaveType.code] = r2((byType[l.leaveType.code] ?? 0) + days);
-    if (l.leaveType.isPaid) paid += days;
-    else unpaid += days;
-  }
-  return { byType, paid, unpaid, sandwich: r2(sandwich) };
 }
 
 /* ------------------------------------------------------------------ *

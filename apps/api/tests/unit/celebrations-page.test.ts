@@ -30,7 +30,7 @@ function matches(row: Row, where: unknown): boolean {
 }
 
 const d = (k: string) => new Date(`${k}T00:00:00Z`);
-const base = { status: "ACTIVE", deletedAt: null, isAgent: false, celebrationsOptOut: false, avatarUrl: null, dateOfBirth: null, joinDate: null, managerId: null };
+const base = { status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EMPLOYEE", celebrationsOptOut: false, avatarUrl: null, dateOfBirth: null, joinDate: null, managerId: null };
 let users: Row[] = [];
 let wishes: Array<{ id: string; celebrantId: string; kind: string; date: Date; authorId: string; body: string; createdAt: Date }> = [];
 let messages: Array<{ id: string; userId: string; kind: string; date: Date; short: string | null; special: string | null; source: string | null; model: string | null; lockedUntil: Date | null }> = [];
@@ -113,6 +113,7 @@ const dispatch = vi.fn(async (a: { userId: string; category: string; title: stri
 });
 const generate = vi.fn(async (_a: Record<string, unknown>) => ({ text: "SHORT: Happy birthday, Asha!\nMESSAGE: Wishing you a lovely day, Asha. Thank you for everything.", model: "test-model" }));
 let aiEnabled = false;
+let messagesEnabled = true;
 let on = true;
 
 vi.mock("../../src/config/prisma.js", () => ({ prisma: prismaMock }));
@@ -122,7 +123,7 @@ vi.mock("../../src/services/attendance-settings.service.js", () => ({ getAttenda
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchNotification: (a: never) => dispatch(a) }));
 vi.mock("../../src/services/ai.service.js", () => ({
   generateCelebrationMessage: (a: Record<string, unknown>) => generate(a),
-  getGlobalAISettings: async () => ({ aiEnabled })
+  getGlobalAISettings: async () => ({ aiEnabled, celebrationMessagesEnabled: messagesEnabled })
 }));
 
 const svc = await import("../../src/services/celebrations.service.js");
@@ -138,6 +139,7 @@ const emp = { id: "emp", role: "EMPLOYEE" };
 beforeEach(() => {
   on = true;
   aiEnabled = false;
+  messagesEnabled = true;
   seq = 0;
   wishes = [];
   messages = [];
@@ -238,6 +240,14 @@ describe("getCelebrationsPage", () => {
     expect(args[1]).toMatchObject({ firstName: "Ben", occasion: "work anniversary: 5 years with the company", years: 5 });
     expect(JSON.stringify(args)).not.toMatch(/1990|12-09|dateOfBirth|Rao/);
     expect(messages.find((m) => m.userId === "emp")).toMatchObject({ source: "AI", model: "test-model", lockedUntil: null });
+  });
+
+  it("with AI on but AI messages switched off, uses the templates and calls no model", async () => {
+    aiEnabled = true;
+    messagesEnabled = false;
+    const res = await page.getCelebrationsPage(mgr, NOW);
+    expect(res.items.find((i) => i.userId === "emp")!.message).toMatchObject({ source: "TEMPLATE" });
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it("a concurrent load finds the lease and does not write a second note; an expired lease is taken over", async () => {

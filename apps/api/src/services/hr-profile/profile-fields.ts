@@ -25,7 +25,7 @@ import { maskLast4 } from "../hr-change/registry.js";
 export const EMPLOYEE_PROFILE_ENTITY = "EmployeeProfile";
 
 /** The EmployeeProfile columns stored encrypted, by their AAD field name. */
-export type HrProfileCipherField = "pan" | "uan" | "bankAccount";
+export type HrProfileCipherField = "pan" | "uan" | "esi" | "bankAccount";
 
 /** The blind-index purpose of the bank account number (D10): hrBlindIndex(BANK_INDEX_PURPOSE, digitsOnly(account), orgId). */
 export const BANK_INDEX_PURPOSE = "bankAccount";

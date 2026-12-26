@@ -10,9 +10,10 @@
  * Server messages (quota exceeded, overlap, on leave) are shown verbatim.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Home, Inbox } from "lucide-react";
+import { Home, Inbox, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { addDayKeys } from "../../lib/attendance-calendar";
+import { decidesAsLine } from "../../lib/decides-as";
 import { quotaLine, recentQuarters, WFH_STATUS_TEXT, WFH_STATUS_TONE, wfhCancellable, wfhRangeLine } from "../../lib/hr-ui";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrPolicyApi } from "../../services/attendance-api";
@@ -28,6 +29,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, PersonAvatar, SectionCard, Segmented, todayKey } from "./attendance-ui";
+import { useModuleAllowed } from "../../lib/module-access";
 
 const HR_STATUS_KEY = ["attendance", "hr", "status"] as const;
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -37,12 +39,23 @@ export function useHrStatus() {
   return useQuery({ queryKey: HR_STATUS_KEY, queryFn: hrPolicyApi.status, enabled: Boolean(user), staleTime: 60_000, retry: false });
 }
 
+/** Own attendance, leave and work from home are for people tagged Employee (accountType). True until the server says otherwise. */
+export function useIsEmployee(): boolean {
+  return useHrStatus().data?.employee !== false;
+}
+
+export function NotAnEmployeeNotice() {
+  return <EmptyState icon={UserX} title="Not for this account" description="Attendance and leave are for employees. Your account is tagged as external. Ask a super admin if that is wrong." />;
+}
+
 export function useWfhEnabled(): boolean {
-  return Boolean(useHrStatus().data?.wfhEnabled);
+  const allowed = useModuleAllowed("leave.wfh");
+  return Boolean(useHrStatus().data?.wfhEnabled) && allowed;
 }
 
 export function useProbationEnabled(): boolean {
-  return Boolean(useHrStatus().data?.probationEnabled);
+  const allowed = useModuleAllowed("probation");
+  return Boolean(useHrStatus().data?.probationEnabled) && allowed;
 }
 
 /** Approved and pending WFH days for the calendar window (status only). Empty while WFH is off. */
@@ -313,7 +326,7 @@ export function WfhInbox() {
                   <p className="text-xs text-muted-foreground">
                     {r.quarter}: {r.quarterUsed} of {r.quota} approved days used
                   </p>
-                  {r.onBehalfOf && <p className="text-xs text-muted-foreground">You are deciding on behalf of their approver.</p>}
+                  {decidesAsLine(r) && <p className="text-xs text-muted-foreground">{decidesAsLine(r)}</p>}
                   {r.reason && <p className="mt-1 text-xs">“{r.reason}”</p>}
                 </div>
               </div>

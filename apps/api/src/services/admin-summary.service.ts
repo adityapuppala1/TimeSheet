@@ -35,7 +35,7 @@ import {
 } from "../utils/date-window.js";
 import { countApprovalSlaBreaches } from "./approval-sla-breaches.service.js";
 import { isChangeManagementOn } from "./change.service.js";
-import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, ACTIVE_EMPLOYEE_WHERE, EMPLOYEE_SQL } from "./people-visibility.service.js";
 import { workingDaysBetween } from "./plan-schedule.service.js";
 import { defaultHolidayWorkingDays } from "./workforce-holidays.service.js";
 import { getPlanningSettings } from "./planning.service.js";
@@ -43,17 +43,15 @@ import { awaitingReviewWhere, loadApprovalAuthority } from "./timesheet-approval
 import { CLOSED_TICKET_STATUSES, LOGGED_TIMESHEET_STATUSES, percentOf } from "./workspace-metrics.js";
 
 /**
- * The people expected to fill a timesheet every working day: active employees, team leads and HR staff who
- * are people. Exactly the daily reminder worker's population (workers/daily-reminder.worker.ts),
+ * The people expected to fill a timesheet every working day: active employees, team leads, HR staff and recruiters who
+ * are employees (accountType, people-visibility.service.ts). Exactly the daily reminder worker's population (workers/daily-reminder.worker.ts),
  * which excludes AI agent identities too. BOTH sides of the workforce card are this set — that is
  * the whole fix. The raw person-day COUNT (countPersonDays) binds the same WORKFORCE_ROLES list.
  */
-export const WORKFORCE_ROLES = ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN"] as const;
+export const WORKFORCE_ROLES = ["EMPLOYEE", "TEAM_LEAD", "HR", "HR_ADMIN", "RECRUITER"] as const;
 
 export const WORKFORCE_WHERE = {
-  status: "ACTIVE",
-  deletedAt: null,
-  isAgent: false,
+  ...ACTIVE_EMPLOYEE_WHERE,
   role: { name: { in: [...WORKFORCE_ROLES] } }
 } satisfies Prisma.UserWhereInput;
 
@@ -80,7 +78,7 @@ async function countPersonDays(from: Date, to: Date, workingDays: number[]): Pro
     WHERE t.deletedAt IS NULL
       AND t.workDate >= ${from} AND t.workDate <= ${to}
       AND DAYOFWEEK(t.workDate) IN (${Prisma.join(mysqlDays)})
-      AND u.status = 'ACTIVE' AND u.deletedAt IS NULL AND u.isAgent = false
+      AND u.status = 'ACTIVE' AND u.deletedAt IS NULL AND ${EMPLOYEE_SQL}
       AND r.name IN (${Prisma.join([...WORKFORCE_ROLES])})
   `;
   return Number(rows[0]?.n ?? 0);

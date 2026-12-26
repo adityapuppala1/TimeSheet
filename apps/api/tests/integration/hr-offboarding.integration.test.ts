@@ -383,7 +383,7 @@ describe("the phase 6 migrations on real MySQL", () => {
         ).toBe(1);
       }
       expect(await count("SELECT COUNT(*) AS n FROM `HrChecklistTemplate` WHERE code = ?", ["STANDARD_EXIT"])).toBe(1);
-      expect(await count("SELECT COUNT(*) AS n FROM `HrChecklistTemplateTask` WHERE templateId = ?", [STANDARD_EXIT_ID])).toBe(9);
+      expect(await count("SELECT COUNT(*) AS n FROM `HrChecklistTemplateTask` WHERE templateId = ?", [STANDARD_EXIT_ID])).toBe(10); // phase 5 added the equipment
       const indexes = (await conn.query(
         "SELECT DISTINCT INDEX_NAME AS i FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'HrRetentionCase' ORDER BY INDEX_NAME"
       )) as Array<{ i: string }>;
@@ -694,10 +694,10 @@ describe("the Ask AI exclusion and the Audit log page's own-exit rule as real SQ
 
     // The Audit log page: the caller's own exit, retention and hidden-kind rows are out; another person's stay.
     const full = ["audit:view", "hr:view", "hr:approve", "hr:documents:sensitive"];
-    expect(await kept(hrAuditWhere(full, me, { exitIds: [myExit], retentionCaseIds: [myCase] }))).toEqual(
+    expect(await kept(hrAuditWhere(full, me, { exitIds: [myExit], retentionCaseIds: [myCase], hiddenDocumentIds: [], backgroundCheckIds: [] }))).toEqual(
       ["myExport", "myProfileRequest", "otherExitAccepted", "otherLastDayRequest", "plain"].sort()
     );
-    expect(await kept(hrAuditWhere(full, other, { exitIds: [otherExit], retentionCaseIds: [] }))).toEqual(
+    expect(await kept(hrAuditWhere(full, other, { exitIds: [otherExit], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] }))).toEqual(
       ["myEraseDecision", "myExitAccepted", "myExitCompleted", "myExport", "myInitiateRequest", "myProfileRequest", "myRetentionErased", "plain"].sort()
     );
     // Without the caller's ids (fails closed): no exit or retention row at all.

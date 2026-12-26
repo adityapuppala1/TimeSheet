@@ -25,7 +25,9 @@ import { CardError } from "../../components/attendance/attendance-ui";
 import { leaveColour } from "../../components/attendance/use-leave";
 import { runInBackground } from "../../lib/run-in-background";
 import { defaultSecondLead, firstLeadPatch } from "../../lib/attendance-settings-model";
-import { userApi } from "../../services/api";
+import { attendanceAdminApi } from "../../services/attendance-api";
+import { useAuthStore } from "../../store/auth";
+import { HrReadOnlyNote } from "../../components/people/hr-org-ui";
 import { leaveAdminApi, type LeavePurpose, type LeaveSettings, type LeaveTypeRow } from "../../services/leave-api";
 import { StagedNumber, StagedSegment, StagedSelect, StagedToggle } from "./attendance-fields";
 
@@ -133,7 +135,8 @@ function quotaText(t: LeaveTypeRow): string {
 export function LeaveTypesSection({ readOnly, hrEntitled = true }: Readonly<{ readOnly: boolean; hrEntitled?: boolean }>) {
   const queryClient = useQueryClient();
   const q = useQuery({ queryKey: LEAVE_TYPES_KEY, queryFn: leaveAdminApi.types });
-  const [editing, setEditing] = useState<{ id: string | null; form: TypeForm } | null>(null);
+  const [editing, setEditing] = useState<EditingType | null>(null);
+  const superAdmin = useSuperAdmin();
   const refresh = () => {
     runInBackground(queryClient.invalidateQueries({ queryKey: ["leave-admin"] }));
     // The apply form reads its own copy; a new purpose list or notice rule must reach it.
@@ -188,9 +191,9 @@ export function LeaveTypesSection({ readOnly, hrEntitled = true }: Readonly<{ re
               <span className="w-7 text-right text-xs font-semibold text-muted-foreground" aria-hidden="true">
                 {t.enabled ? "On" : "Off"}
               </span>
-              <Switch checked={t.enabled} disabled={readOnly || toggle.isPending} onCheckedChange={(enabled) => toggle.mutate({ id: t.id, enabled })} aria-label={`${t.name}: ${t.enabled ? "on" : "off"}`} />
+              <Switch checked={t.enabled} disabled={readOnly || toggle.isPending || (!superAdmin && !t.enabled && !t.requiresApproval)} onCheckedChange={(enabled) => toggle.mutate({ id: t.id, enabled })} aria-label={`${t.name}: ${t.enabled ? "on" : "off"}`} />
               {!readOnly && (
-                <Button variant="ghost" size="icon" aria-label={`Edit ${t.name}`} onClick={() => setEditing({ id: t.id, form: formFrom(t) })}>
+                <Button variant="ghost" size="icon" aria-label={`Edit ${t.name}`} onClick={() => setEditing({ id: t.id, form: formFrom(t), noApproval: !t.requiresApproval })}>
                   <Pencil className="h-4 w-4" aria-hidden="true" />
                 </Button>
               )}
@@ -209,6 +212,13 @@ export function LeaveTypesSection({ readOnly, hrEntitled = true }: Readonly<{ re
   );
 }
 
+/** The type being edited; `noApproval` is how it is saved, whatever the form says now. */
+interface EditingType {
+  id: string | null;
+  form: TypeForm;
+  noApproval?: boolean;
+}
+
 function TypeDialog({
   hrEntitled,
   editing,
@@ -216,8 +226,11 @@ function TypeDialog({
   onChange,
   onSave,
   saving
-}: Readonly<{ hrEntitled: boolean; editing: { id: string | null; form: TypeForm } | null; onClose: () => void; onChange: (f: TypeForm) => void; onSave: () => void; saving: boolean }>) {
+}: Readonly<{ hrEntitled: boolean; editing: EditingType | null; onClose: () => void; onChange: (f: TypeForm) => void; onSave: () => void; saving: boolean }>) {
   const f = editing?.form;
+  const superAdmin = useSuperAdmin();
+  // While the saved type needs no approval, what it gives is a super admin's to change; switching approval on frees it.
+  const kept = !superAdmin && Boolean(editing?.noApproval) && !f?.requiresApproval;
   const set = (patch: Partial<TypeForm>) => f && onChange({ ...f, ...patch });
   const purposeLabels = (f?.purposes ?? []).map((p) => p.label.trim().toLowerCase()).filter(Boolean);
   const purposesOk = new Set(purposeLabels).size === purposeLabels.length;
@@ -231,6 +244,7 @@ function TypeDialog({
         </DialogHeader>
         {f && (
           <div className="grid gap-4">
+            {kept && <HrReadOnlyNote>This leave type needs no approval, so only a super admin can change the locked settings. Switch approval on first.</HrReadOnlyNote>}
             <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
               <div className="grid gap-1.5">
                 <Label htmlFor="lt-name">Name</Label>
@@ -242,26 +256,26 @@ function TypeDialog({
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <StagedNumber id="lt-quota" label="Days a year" hint="Whole days. Zero for unlimited-by-approval types." value={f.annualQuota} min={0} max={366} disabled={false} onChange={(v) => set({ annualQuota: v })} />
-              <StagedNumber id="lt-carry" label="Carry forward up to" hint="Days that roll into next year." value={f.carryForwardMax} min={0} max={366} disabled={false} onChange={(v) => set({ carryForwardMax: v })} />
+              <StagedNumber id="lt-quota" label="Days a year" hint="Whole days. Zero for unlimited-by-approval types." value={f.annualQuota} min={0} max={366} disabled={kept} onChange={(v) => set({ annualQuota: v })} />
+              <StagedNumber id="lt-carry" label="Carry forward up to" hint="Days that roll into next year." value={f.carryForwardMax} min={0} max={366} disabled={kept} onChange={(v) => set({ carryForwardMax: v })} />
             </div>
             <StagedSegment
               label="Accrual"
               value={f.accrual}
-              disabled={false}
+              disabled={kept}
               onChange={(v) => set({ accrual: v })}
               options={[
                 { value: "MONTHLY_PRORATA", label: "Monthly" },
                 { value: "YEARLY_UPFRONT", label: "All at once" }
               ]}
             />
-            <ScopePicker id="lt-scope" what="leave type" value={{ scopeEmploymentTypes: f.scopeEmploymentTypes, scopeSiteIds: f.scopeSiteIds }} onChange={(v) => set(v)} />
+            <ScopePicker id="lt-scope" what="leave type" value={{ scopeEmploymentTypes: f.scopeEmploymentTypes, scopeSiteIds: f.scopeSiteIds }} disabled={kept} onChange={(v) => set(v)} />
             <StagedSelect
               id="lt-gender"
               label="Who can take it"
               hint="For maternity or paternity leave. People whose gender is not recorded (People → Edit) cannot take a women-only or men-only type."
               value={genderScopeValue(f.scopeGenders)}
-              disabled={false}
+              disabled={kept}
               onChange={(v) => {
                 if (v !== "CUSTOM") set({ scopeGenders: v === "ALL" ? [] : [v] });
               }}
@@ -272,14 +286,22 @@ function TypeDialog({
             />
             <StagedSelect id="lt-colour" label="Colour" value={f.colour} disabled={false} onChange={(v) => set({ colour: v })} options={COLOURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)] as [string, string])} />
             <div className="grid gap-2">
-              <FlagRow id="lt-half" label="Allow half days" checked={f.allowHalfDay} onChange={(v) => set({ allowHalfDay: v })} />
-              <FlagRow id="lt-paid" label="Paid leave" checked={f.isPaid} onChange={(v) => set({ isPaid: v })} />
-              <FlagRow id="lt-approval" label="Needs approval" hint="Off means requests are approved automatically." checked={f.requiresApproval} onChange={(v) => set({ requiresApproval: v })} />
+              <FlagRow id="lt-half" label="Allow half days" checked={f.allowHalfDay} disabled={kept} onChange={(v) => set({ allowHalfDay: v })} />
+              <FlagRow id="lt-paid" label="Paid leave" checked={f.isPaid} disabled={kept} onChange={(v) => set({ isPaid: v })} />
+              <FlagRow
+                id="lt-approval"
+                label="Needs approval"
+                hint={superAdmin ? "Off means requests are approved automatically." : "Off means requests are approved automatically. Only a super admin can let requests through without approval."}
+                checked={f.requiresApproval}
+                disabled={!superAdmin && f.requiresApproval}
+                onChange={(v) => set({ requiresApproval: v })}
+              />
               <FlagRow
                 id="lt-per-event"
                 label="Granted per event"
                 hint="For maternity, paternity or bereavement leave: not a yearly allowance to use up. Unused days are never shown as lapsing or counted in the leave liability, and no lapse reminders are sent for them."
                 checked={f.grantedPerEvent}
+                disabled={kept}
                 onChange={(v) => set({ grantedPerEvent: v })}
               />
               <FlagRow
@@ -287,6 +309,7 @@ function TypeDialog({
                 label="Sandwich rule"
                 hint="Weekends and holidays fully between leave days of one request count as leave (Friday to Monday costs 4 days, not 2). Only new requests are affected."
                 checked={f.sandwichRule}
+                disabled={kept}
                 onChange={(v) => set({ sandwichRule: v })}
               />
               <FlagRow
@@ -294,19 +317,21 @@ function TypeDialog({
                 label="Counts toward absence score"
                 hint="Approved leave of this type counts in the absence score (Bradford factor) and absence pattern, when those are on under Absence insights. Usually only unplanned sick leave. Leave this off for planned, parental, bereavement, disability- or pregnancy-related leave."
                 checked={f.countsTowardAbsenceScore}
+                disabled={kept}
                 onChange={(v) => set({ countsTowardAbsenceScore: v })}
               />
-              <FlagRow id="lt-neg" label="Allow a negative balance" hint="Otherwise a request that would go below zero is declined." checked={f.allowNegative} onChange={(v) => set({ allowNegative: v })} />
+              <FlagRow id="lt-neg" label="Allow a negative balance" hint="Otherwise a request that would go below zero is declined." checked={f.allowNegative} disabled={kept} onChange={(v) => set({ allowNegative: v })} />
               <FlagRow
                 id="lt-doc"
                 label="Ask for a document on long requests"
                 checked={f.requiresDocumentAfterDays != null}
+                disabled={kept}
                 onChange={(v) => set({ requiresDocumentAfterDays: v ? 2 : null })}
               >
-                <StagedNumber id="lt-doc-days" label="Longer than (days)" hint="A request over this length needs a supporting document." value={f.requiresDocumentAfterDays ?? 2} min={0} max={366} disabled={false} onChange={(v) => set({ requiresDocumentAfterDays: v })} />
+                <StagedNumber id="lt-doc-days" label="Longer than (days)" hint="A request over this length needs a supporting document." value={f.requiresDocumentAfterDays ?? 2} min={0} max={366} disabled={kept} onChange={(v) => set({ requiresDocumentAfterDays: v })} />
               </FlagRow>
             </div>
-            <HrTypeFields form={f} entitled={hrEntitled} purposesOk={purposesOk} onChange={set} />
+            <HrTypeFields form={f} entitled={hrEntitled} disabled={kept} purposesOk={purposesOk} onChange={set} />
           </div>
         )}
         <DialogFooter className="gap-2">
@@ -323,10 +348,10 @@ function TypeDialog({
 }
 
 /** 7.6 HR policies on a leave type: calendar days, the notice rule, purposes and exit encashment. */
-function HrTypeFields({ form: f, entitled, purposesOk, onChange }: Readonly<{ form: TypeForm; entitled: boolean; purposesOk: boolean; onChange: (patch: Partial<TypeForm>) => void }>) {
+function HrTypeFields({ form: f, entitled, disabled, purposesOk, onChange }: Readonly<{ form: TypeForm; entitled: boolean; disabled: boolean; purposesOk: boolean; onChange: (patch: Partial<TypeForm>) => void }>) {
   const setPurpose = (i: number, patch: Partial<LeavePurpose>) => onChange({ purposes: f.purposes.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   return (
-    <fieldset className="grid gap-2 rounded-md border border-border p-3" disabled={!entitled}>
+    <fieldset className="grid gap-2 rounded-md border border-border p-3" disabled={!entitled || disabled}>
       <legend className="px-1 text-sm font-semibold">HR policies</legend>
       {!entitled && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="lt-hr-locked">
@@ -410,7 +435,10 @@ function HrTypeFields({ form: f, entitled, purposesOk, onChange }: Readonly<{ fo
   );
 }
 
-function FlagRow({ id, label, hint, checked, onChange, children }: Readonly<{ id: string; label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode }>) {
+/** The server refuses these from anybody but a super admin: they decide whether a request is checked, and by whom. */
+const useSuperAdmin = () => useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
+
+function FlagRow({ id, label, hint, checked, disabled = false, onChange, children }: Readonly<{ id: string; label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void; children?: React.ReactNode }>) {
   return (
     <div className="grid gap-2 rounded-md border border-border p-3">
       <div className="flex items-center justify-between gap-3">
@@ -422,7 +450,7 @@ function FlagRow({ id, label, hint, checked, onChange, children }: Readonly<{ id
           <span className="w-7 text-right text-xs font-semibold text-muted-foreground" aria-hidden="true">
             {checked ? "On" : "Off"}
           </span>
-          <Switch id={id} checked={checked} onCheckedChange={onChange} />
+          <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
         </div>
       </div>
       {checked && children}
@@ -448,6 +476,7 @@ export function LeaveSettingsFields({
   yearLockedMessage?: string | null;
   onChange: (patch: Partial<LeaveSettings>) => void;
 }>) {
+  const superAdmin = useSuperAdmin();
   return (
     <div className="grid min-w-0 gap-3">
       <StagedToggle
@@ -469,11 +498,12 @@ export function LeaveSettingsFields({
           onChange={(v) => onChange({ leaveYearStartMonth: Number(v) })}
           options={MONTHS.map((m, i) => [String(i + 1), m] as [string, string])}
         />
+        {!superAdmin && !readOnly && <HrReadOnlyNote>Only a super admin can change who decides when there is no manager, and whether outside approvals count.</HrReadOnlyNote>}
         <StagedSegment
           label="When a person has no manager"
           hint="Who may decide their requests. A super admin can always decide any request."
           value={values.leaveApprovalFallback}
-          disabled={readOnly}
+          disabled={readOnly || !superAdmin}
           onChange={(v) => onChange({ leaveApprovalFallback: v })}
           options={[
             { value: "ADMINS", label: "Any admin" },
@@ -485,6 +515,7 @@ export function LeaveSettingsFields({
           label="Trust approvals from external systems"
           hint="An HRMS that says a request is approved is recorded as approved, with the days debited. Off, it lands as pending for a manager."
           checked={values.trustExternalApprovals}
+          disabled={readOnly || !superAdmin}
           onChange={(v) => !readOnly && onChange({ trustExternalApprovals: v })}
         />
         <FlagRow
@@ -531,12 +562,14 @@ export function LeaveSettingsFields({
 
 export function BalanceAdjustments({ readOnly }: Readonly<{ readOnly: boolean }>) {
   const types = useQuery({ queryKey: LEAVE_TYPES_KEY, queryFn: leaveAdminApi.types });
-  const people = useQuery({ queryKey: ["leave-admin", "people"], queryFn: () => userApi.list(), staleTime: 5 * 60_000 });
+  const people = useQuery({ queryKey: ["leave-admin", "people"], queryFn: attendanceAdminApi.people, staleTime: 5 * 60_000 });
   const [userId, setUserId] = useState("");
   const [typeId, setTypeId] = useState("");
   const [delta, setDelta] = useState("");
   const [reason, setReason] = useState("");
-  const options = useMemo(() => (people.data ?? []).map((u) => ({ id: u.id, name: u.name })), [people.data]);
+  // Only a super admin adjusts their own balance (the server refuses it too), so an HR Admin is not offered themselves.
+  const leftOut = useAuthStore((s) => (s.user?.role === "SUPER_ADMIN" ? undefined : s.user?.id));
+  const options = useMemo(() => (people.data ?? []).filter((u) => u.id !== leftOut), [people.data, leftOut]);
   const amount = Number(delta);
   const valid = Boolean(userId && typeId && Number.isFinite(amount) && amount !== 0 && Math.abs(amount) <= 366 && reason.trim());
 

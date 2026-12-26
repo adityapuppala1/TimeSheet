@@ -41,6 +41,8 @@ import {
   verifyRefreshToken,
   verifyTokenHash
 } from "../utils/security.js";
+import { accessOf, planDeniedModules } from "./module-access.service.js";
+import { readClosedModules } from "./workspace-switches.service.js";
 
 const PROFILE_INCLUDE = {
   role: { include: { permissions: { include: { permission: true } } } },
@@ -60,6 +62,12 @@ export type ProfilePayload = {
    *  from SSO results, which are never gated. */
   passwordChangeRequired?: boolean;
   permissions: string[];
+  /** Modules the active role has lost, for hiding menus, pages and tiles. */
+  deniedModules: string[];
+  /** Of those, what the workspace's plan leaves out for everybody. */
+  planModules: string[];
+  /** Modules the workspace has switched off, whatever the role. Hides menus and pages; the services keep their own checks. */
+  closedModules: string[];
   avatarUrl: string | null;
   bio: string | null;
   phoneNumber: string | null;
@@ -91,11 +99,23 @@ function readAiPreferences(raw: unknown): AiPreferences | null {
   return isAiAnswerStyle(answerStyle) && answerStyle !== "default" ? { answerStyle } : null;
 }
 
+/** What the web may show. Unreadable choices must not end a sign-in: the guard on every request still decides. */
+async function profileAccess(role: { name: string; permissions: { permission: { key: string } }[] }) {
+  const held = role.permissions.map((p) => p.permission.key);
+  const [access, planModules, closedModules] = await Promise.all([
+    accessOf(role.name, held).catch(() => ({ permissions: held, deniedModules: [] as string[] })),
+    planDeniedModules().catch((): string[] => []),
+    readClosedModules().catch((): string[] => [])
+  ]);
+  return { ...access, planModules, closedModules };
+}
+
 export async function buildProfilePayload(userId: string): Promise<ProfilePayload> {
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: userId },
     include: PROFILE_INCLUDE
   });
+  const access = await profileAccess(user.role);
   return {
     id: user.id,
     name: user.name,
@@ -105,7 +125,7 @@ export async function buildProfilePayload(userId: string): Promise<ProfilePayloa
     // An admin created or reset the account, so the admin knows the password. For a PASSWORD
     // session this is a gate (middleware/auth.ts); for SSO it only drives the banner.
     mustChangePassword: user.mustChangePassword,
-    permissions: user.role.permissions.map((p) => p.permission.key),
+    ...access,
     avatarUrl: user.avatarUrl,
     bio: user.bio,
     phoneNumber: user.phoneNumber,
@@ -568,7 +588,7 @@ export async function login(
   // The workspace requires two-factor and this person has none yet: the SPA goes straight to setup
   // (requireAuth holds the session there anyway — this only saves a refused request first).
   const mfaSetupRequired = await workspaceRequiresMfaCached(orgId);
-  return { ...session, user: { ...passwordLoginUser(user), mfaSetupRequired } };
+  return { ...session, user: { ...(await passwordLoginUser(user)), mfaSetupRequired } };
 }
 
 /**
@@ -594,13 +614,14 @@ export async function completeMfaLogin(mfaToken: string, code: string, userAgent
   clearFailedLogins(orgId, user.email);
   const session = await establishSession(user, orgId, { rememberMe: challenge.rememberMe, authMethod: "PASSWORD", userAgent, ipAddress, deviceId });
   await auditAuthEvent(user.id, "auth.login_succeeded", user.id, { method: "PASSWORD", rememberMe: challenge.rememberMe, secondFactor: method }, { ipAddress });
-  return { ...session, user: passwordLoginUser(user) };
+  return { ...session, user: await passwordLoginUser(user) };
 }
 
 type LoginUserRow = NonNullable<Awaited<ReturnType<typeof prisma.user.findUnique<{ where: { id: string }; include: typeof PROFILE_INCLUDE }>>>>;
 
 /** What a password sign-in returns about the person — shared by `login` and `completeMfaLogin`. */
-function passwordLoginUser(user: LoginUserRow) {
+async function passwordLoginUser(user: LoginUserRow) {
+  const access = await profileAccess(user.role);
   return {
       id: user.id,
       name: user.name,
@@ -610,7 +631,7 @@ function passwordLoginUser(user: LoginUserRow) {
       mustChangePassword: user.mustChangePassword,
       // This IS a password session, so the flag is the gate — see middleware/auth.ts.
       passwordChangeRequired: user.mustChangePassword,
-      permissions: user.role.permissions.map((p) => p.permission.key),
+      ...access,
       avatarUrl: user.avatarUrl,
       bio: user.bio,
       phoneNumber: user.phoneNumber,
@@ -769,6 +790,7 @@ export async function completeSsoLogin(
 
   const session = await establishSession(user, orgId, { userAgent, ipAddress, deviceId });
   await recordSsoSignIn(user.id, identity);
+  const access = await profileAccess(user.role);
 
   return {
     ...session,
@@ -779,7 +801,7 @@ export async function completeSsoLogin(
       role: user.role.name,
       heldRoles: resolveHeldRoles(user.role.name as RoleName, user.userRoles.map((ur) => ur.role.name as RoleName)),
       mustChangePassword: user.mustChangePassword,
-      permissions: user.role.permissions.map((p) => p.permission.key),
+      ...access,
       avatarUrl: user.avatarUrl,
       bio: user.bio,
       phoneNumber: user.phoneNumber,

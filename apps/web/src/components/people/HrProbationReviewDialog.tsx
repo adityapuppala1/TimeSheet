@@ -131,7 +131,7 @@ function ReviewForm({ target, onClose }: Readonly<{ target: HrProbationReviewTar
         {serverProblem && <p role="alert" className="text-sm text-destructive">{serverProblem}</p>}
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={sending} onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           <Button type="submit" className="min-h-[44px]" disabled={sending}>
             {sending ? "Sending..." : "Submit review"}

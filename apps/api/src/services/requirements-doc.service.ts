@@ -31,6 +31,7 @@ import {
   type RequirementsInterviewTurn
 } from "./ai.service.js";
 import { extractRequirementsImportText } from "./requirements-doc-import.service.js";
+import { assertUploadIsClean } from "./virus-scan.service.js";
 import { buildSourceViewerPayload, deleteSourceFile, newSourceFileName, writeSourceFile } from "./requirements-doc-viewer.service.js";
 import type { DraftChange } from "./ai-proposal.service.js";
 
@@ -154,6 +155,8 @@ export async function analyzeImportedDocument(
   const doc = await getRequirementsDocument(id);
   if (doc.status === "ARCHIVED") throw new AppError(422, "This document is archived.");
 
+  // Scanned before a parser reads it, even though it is not stored here.
+  await assertUploadIsClean(file.buffer, file.originalname);
   const extracted = await extractRequirementsImportText(file);
   if (extracted.text.trim().length < MIN_IMPORT_DOC_CHARS) {
     throw new AppError(

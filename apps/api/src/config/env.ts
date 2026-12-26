@@ -90,6 +90,10 @@ function optionalSetting() {
     .transform((value) => value.trim());
 }
 
+/** Short names of workspaces, with commas. A yes or no is no name. */
+export const workspaceNamesOf = (value: string): string[] =>
+  value.split(",").map((slug) => slug.trim().toLowerCase()).filter((slug) => slug !== "" && !["true", "false", "0", "1"].includes(slug));
+
 const schema = z.object({
   NODE_ENV: z.string().default("development"),
   TZ: z.string().default("Asia/Kolkata"),
@@ -260,6 +264,17 @@ const schema = z.object({
     .string()
     .default("false")
     .transform((value) => value === "true" || value === "1"),
+
+  /**
+   * The workspaces (their short names, with commas) that are offered "Test connection (no real service)" under Outside services (job
+   * boards, background checks, e-signature). It answers from this server and asks nobody anything, so no customer may get it by accident:
+   * EMPTY in every environment, NODE_ENV included, because an install that faces people can still run as "development". There is no value
+   * for "every workspace": `true` names none.
+   */
+  HR_TEST_CONNECTIONS: z
+    .string()
+    .default("")
+    .transform((value) => workspaceNamesOf(value)),
 
   /**
    * The blanket per-IP request budget, requests per minute. The default is the number the code

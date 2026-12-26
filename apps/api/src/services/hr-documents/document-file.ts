@@ -33,8 +33,10 @@ import { HR_DOCUMENT_EXTENSIONS, HR_DOCUMENT_MAX_BYTES, type HrDocumentMime } fr
 import { AppError } from "../../middleware/error.js";
 
 /** D3: decompression-bomb guard, checked by sharp from the image header before decoding. */
-const HR_IMAGE_MAX_PIXELS = 40_000_000;
-const IMAGE_QUALITY = 90;
+export const HR_IMAGE_MAX_PIXELS = 40_000_000;
+/** Round 3 compression: the long edge at most this many pixels (never enlarged), lossy formats at this quality. */
+export const HR_IMAGE_MAX_EDGE = 2000;
+const IMAGE_QUALITY = 80;
 const SLUG_MAX = 60;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -131,11 +133,13 @@ export function checkHrUpload(buffer: Buffer, originalName: string): { mime: HrD
   return { mime };
 }
 
-/** Images: sharp(buffer, { limitInputPixels: 40_000_000 }).rotate() re-encoded in the same format (JPEG quality 90, PNG (paletted
- *  when the input is), WebP quality 90),
- *  metadata dropped (no withMetadata); a header over 40 M pixels is 422 HR_DOCUMENT_IMAGE_TOO_BIG; a result over
- *  HR_DOCUMENT_MAX_BYTES is 413 HR_DOCUMENT_TOO_LARGE; at most 2 re-encodes run at once per process; any other sharp failure is
- *  422 HR_DOCUMENT_IMAGE_INVALID "This image can't be read. Save it again as PNG or JPEG and upload that." PDFs are returned unchanged. */
+/** Images (round 3 compression): sharp(buffer, { limitInputPixels: 40_000_000 }).rotate(), resized to fit HR_IMAGE_MAX_EDGE on
+ *  the long edge (never enlarged), re-encoded in the same format (JPEG and WebP at quality 80, PNG at compression level 9, paletted
+ *  when the input is), metadata dropped (no withMetadata). The re-encode is never skipped (D3: it strips EXIF/GPS and breaks
+ *  polyglots), so "never larger" is kept by choosing: when the compressed result is not smaller than the upload, the plain
+ *  re-encode at the original size is tried too and the smaller of the two is stored. A header over 40 M pixels is 422
+ *  HR_DOCUMENT_IMAGE_TOO_BIG; a result over HR_DOCUMENT_MAX_BYTES is 413 HR_DOCUMENT_TOO_LARGE; at most 2 re-encodes run at once per
+ *  process; any other sharp failure is 422 HR_DOCUMENT_IMAGE_INVALID. PDFs are returned unchanged (no PDF optimiser in the stack). */
 export async function normaliseHrUpload(buffer: Buffer, mime: HrDocumentMime): Promise<Buffer> {
   if (mime === "application/pdf") return buffer;
   const output = await withImageSlot(() => reencodeImage(buffer, mime));
@@ -143,25 +147,41 @@ export async function normaliseHrUpload(buffer: Buffer, mime: HrDocumentMime): P
   return output;
 }
 
+/** From the header only (no pixel decode), so it runs without a pixel limit: a photo over ours gets the clear "too many pixels"
+ *  answer instead of the generic decode failure. Before ANY decode of an upload, a measuring one included. */
+export async function readHrImageHeader(buffer: Buffer): Promise<{ format?: string; isPalette?: boolean }> {
+  const { format, isPalette, width = 0, height = 0 } = await sharp(buffer, { limitInputPixels: false }).metadata().catch(() => {
+    throw imageInvalid();
+  });
+  if (width * height > HR_IMAGE_MAX_PIXELS) throw imageTooManyPixels();
+  return { format, isPalette };
+}
+
 async function reencodeImage(buffer: Buffer, mime: Exclude<HrDocumentMime, "application/pdf">): Promise<Buffer> {
   try {
-    // metadata() reads the header only (no pixel decode), so it runs without the pixel limit: a photo over the
-    // limit gets the clear "too many pixels" answer instead of the generic decode failure.
-    const { format, isPalette, width, height } = await sharp(buffer).metadata();
+    const { format, isPalette } = await readHrImageHeader(buffer);
     // The sniffed type and what libvips actually decodes must agree: a file that starts like one
     // format and decodes as another is refused rather than silently re-labelled.
     if (format !== SHARP_FORMAT[mime]) throw imageInvalid();
-    if ((width ?? 0) * (height ?? 0) > HR_IMAGE_MAX_PIXELS) throw imageTooManyPixels();
-    // The decode itself keeps sharp's own limit as the backstop.
-    const upright = sharp(buffer, { limitInputPixels: HR_IMAGE_MAX_PIXELS }).rotate();
-    if (mime === "image/jpeg") return await upright.jpeg({ quality: IMAGE_QUALITY }).toBuffer();
-    if (mime === "image/png") return await upright.png({ palette: isPalette === true }).toBuffer();
-    return await upright.webp({ quality: IMAGE_QUALITY }).toBuffer();
+    const compressed = await encode(buffer, mime, isPalette === true, true);
+    if (compressed.length < buffer.length) return compressed;
+    // Not smaller: the plain re-encode (no resize) may be; keep whichever is smaller. Never the raw upload (D3).
+    const plain = await encode(buffer, mime, isPalette === true, false);
+    return plain.length < compressed.length ? plain : compressed;
   } catch (error) {
     // Our own fixed answers pass through; never sharp's own text (it can quote input details).
     if (error instanceof AppError) throw error;
     throw imageInvalid();
   }
+}
+
+async function encode(buffer: Buffer, mime: Exclude<HrDocumentMime, "application/pdf">, palette: boolean, resize: boolean): Promise<Buffer> {
+  // The decode itself keeps sharp's own limit as the backstop.
+  let image = sharp(buffer, { limitInputPixels: HR_IMAGE_MAX_PIXELS }).rotate();
+  if (resize) image = image.resize({ width: HR_IMAGE_MAX_EDGE, height: HR_IMAGE_MAX_EDGE, fit: "inside", withoutEnlargement: true });
+  if (mime === "image/jpeg") return image.jpeg({ quality: IMAGE_QUALITY, mozjpeg: true }).toBuffer();
+  if (mime === "image/png") return image.png({ palette, compressionLevel: 9 }).toBuffer();
+  return image.webp({ quality: IMAGE_QUALITY }).toBuffer();
 }
 
 /** D4: "<slug>-<YYYY-MM-DD><canonical ext>"; slug = the type name lower-cased, ASCII letters/digits, runs of anything else -> "-",

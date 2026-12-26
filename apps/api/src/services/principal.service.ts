@@ -28,6 +28,7 @@
  */
 import type { RequestUser } from "../middleware/auth.js";
 import { prisma } from "../config/prisma.js";
+import { accessOf } from "./module-access.service.js";
 
 /**
  * Reporter/author of record for rows an AI agent creates.
@@ -62,12 +63,15 @@ export async function loadRequestUser(userId: string): Promise<RequestUser | nul
   });
   if (!user || user.deletedAt || user.status !== "ACTIVE") return null;
 
+  // "Roles & access": the same lost modules and permission keys as the guard in requireAuth works out.
+  const access = await accessOf(user.role.name, user.role.permissions.map((p) => p.permission.key), user.isAgent);
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role.name,
-    permissions: user.role.permissions.map((p) => p.permission.key),
+    permissions: access.permissions,
+    deniedModules: access.deniedModules,
     isAgent: user.isAgent
   };
 }

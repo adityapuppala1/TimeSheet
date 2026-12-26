@@ -39,6 +39,7 @@ import {
   type McpEnablementSettings,
   type McpToolContext
 } from "../services/mcp-tools.js";
+import { isToolModuleOpen } from "../services/module-access-tools.js";
 
 export const mcpRouter = Router();
 
@@ -75,7 +76,7 @@ function buildServer(ctx: McpToolContext, settings: McpEnablementSettings): McpS
     // name fails at the protocol layer as well as inside invokeMcpTool. Both, deliberately: the
     // registry gate can be reasoned about locally, the dispatcher gate holds even if this loop is
     // ever changed.
-    if (!isToolEnabled(spec, settings)) continue;
+    if (!isToolEnabled(spec, settings) || !isToolModuleOpen(spec.name, ctx.user)) continue;
 
     server.registerTool(
       spec.name,

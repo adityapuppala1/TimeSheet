@@ -3,8 +3,8 @@
  * (/api/attendance/probation). The status read (`hrPolicyApi.status`) lives in attendance-api.ts.
  * Shapes mirror apps/api/src/services/work-from-home.service.ts and probation.service.ts.
  */
-import type { HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumentsView, HrMyPoliciesView, HrMyPolicyItem, HrPolicyAdminView, HrPolicyDetailView, HrPolicyInput, HrPolicyPeoplePage, HrPolicyScopeOptions, HrPolicyVersionView, HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
-import type { HrChecklistKind, HrChecklistRunStatus, HrChecklistRunSummary, HrChecklistRunView, HrChecklistRunsPage, HrChecklistTaskView, HrChecklistTemplateDetailView, HrChecklistTemplateInput, HrChecklistTemplateView, HrMyChecklistTasksView, HrUnassignedChecklistPage } from "@timesheet/shared";
+import type { HrDocumentChangeView, HrDocumentExpiringWithin, HrDocumentStorageView, HrExpiringDocumentsView, HrMyPoliciesView, HrMyPolicyItem, HrPolicyAdminView, HrPolicyDetailView, HrPolicyInput, HrPolicyPeoplePage, HrPolicyScopeOptions, HrPolicyVersionView, HrDocumentQueuePage, HrDocumentTypeInput, HrDocumentTypeView, HrDocumentView, HrDocumentVersionView, HrApprovalScope, HrApprovalsList, HrChangeRequestView, HrDirectoryPage, HrProfileRevealed, HrProfileSensitiveField, HrProfileUpdate, HrProfileView, HrRevealedValues, HrSensitiveChange, HrSubjectChangeView, HrmsSettingsInput, HrmsSettingsView, HrmsStatusView } from "@timesheet/shared";
+import type { HrChecklistKind, HrChecklistRunStatus, HrChecklistRunSummary, HrChecklistRunView, HrChecklistRunsPage, HrChecklistTaskView, HrChecklistTemplateDetailView, HrChecklistTemplateInput, HrChecklistTemplateView, HrMyChecklistRunsView, HrMyChecklistTasksView, HrUnassignedChecklistPage } from "@timesheet/shared";
 import type { HrPreJoinerConvertInput, HrPreJoinerConvertResult, HrPreJoinerInput, HrPreJoinerListStatus, HrPreJoinerView, HrPreJoinerWithdrawReason, HrPreJoinersPage, HrSeatHeadroomView } from "@timesheet/shared";
 import type { HrMyProbationReviews, HrProbationExtensionInput, HrProbationListExtras, HrProbationPersonView, HrProbationReviewInput } from "@timesheet/shared";
 import type {
@@ -31,9 +31,11 @@ import type {
   HrTeamExitItem
 } from "@timesheet/shared";
 import type { HrAccessLogCategory, HrAccessLogPage } from "@timesheet/shared";
+import type { HrPolicyDraftResult, HrPolicyDraftSections } from "@timesheet/shared";
 import type { HrMyPayrollView, HrPayrollChangesView, HrPayrollLockRequestInput, HrPayrollMonthSummary, HrPayrollMonthView, HrPayrollProfile } from "@timesheet/shared";
 import type { PayrollReportDto } from "../lib/payroll";
 import { saveBlob } from "../lib/download";
+import { onlyReads } from "../lib/upload-progress";
 import { api } from "./api";
 
 export type WfhStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
@@ -76,6 +78,8 @@ export interface MyWfh {
 
 export interface WfhInboxItem extends WfhRequest {
   onBehalfOf: string | null;
+  /** Your own request, and nobody else could decide it. */
+  soleDecider?: boolean;
   quarterUsed: number;
   quota: number;
 }
@@ -175,6 +179,8 @@ export const hrApi = {
 export const hrApprovalsKey = (scope: HrApprovalScope) => ["hr", "approvals", scope] as const;
 /** One request (deep link). Stays under the ["hr","approvals"] prefix so a refresh invalidates it too. */
 export const hrApprovalKey = (id: string | null) => ["hr", "approvals", "one", id] as const;
+/** The two documents of a DOCUMENT_CHANGE; the status is in the key because deciding changes what is served. */
+export const hrApprovalDocumentKey = (id: string, status: string) => ["hr", "approvals", "document", id, status] as const;
 
 /** HR maker-checker inbox. Responses are no-store. Revealed values are returned to a component handler and held in its useState only: never a query or mutation (both caches retain data). */
 export const hrApprovalsApi = {
@@ -183,12 +189,14 @@ export const hrApprovalsApi = {
   approve: async (id: string, payloadHash: string, note?: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/approve`, { payloadHash, ...(note ? { note } : {}) })).data,
   reject: async (id: string, note: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/reject`, { note })).data,
   cancel: async (id: string, reason?: string) => (await api.post<HrChangeRequestView>(`/hr/approvals/${id}/cancel`, reason ? { reason } : {})).data,
-  reveal: async (id: string) => (await api.post<HrRevealedValues>(`/hr/approvals/${id}/reveal`, {})).data
+  reveal: async (id: string) => (await api.post<HrRevealedValues>(`/hr/approvals/${id}/reveal`, {})).data,
+  /** A DOCUMENT_CHANGE request's current and proposed documents (metadata only). */
+  document: async (id: string) => (await api.get<HrDocumentChangeView>(`/hr/approvals/${encodeURIComponent(id)}/document`)).data
 };
 
 export const hrProfileKey = (userId: "me" | string) => ["hr", "profile", userId] as const;
 export const hrProfileChangesKey = (userId: "me" | string) => ["hr", "profile", userId, "changes"] as const;
-export const hrDirectoryKey = (search: string, includeInactive: boolean) => ["hr", "people", search, includeInactive] as const;
+export const hrDirectoryKey = (search: string, includeInactive: boolean, includeNonEmployees = false) => ["hr", "people", search, includeInactive, includeNonEmployees] as const;
 
 const profileBase = (userId: "me" | string) => (userId === "me" ? "/hr/profile/me" : `/hr/people/${encodeURIComponent(userId)}/profile`);
 
@@ -204,11 +212,13 @@ export const hrProfileApi = {
   requestChange: async (userId: "me" | string, change: HrSensitiveChange, reason: string) =>
     (await api.post<HrSubjectChangeView>(`${profileBase(userId)}/requests`, { ...change, reason })).data,
   changes: async (userId: "me" | string) => (await api.get<HrSubjectChangeView[]>(`${profileBase(userId)}/requests`)).data,
-  directory: async (q: { search?: string; cursor?: string; includeInactive?: boolean }) =>
-    (await api.get<HrDirectoryPage>("/hr/people", { params: { ...(q.search ? { search: q.search } : {}), ...(q.cursor ? { cursor: q.cursor } : {}), ...(q.includeInactive ? { includeInactive: true } : {}) } })).data
+  /** Employees; `includeNonEmployees` adds external and system accounts. */
+  directory: async (q: { search?: string; cursor?: string; includeInactive?: boolean; includeNonEmployees?: boolean }) =>
+    (await api.get<HrDirectoryPage>("/hr/people", { params: { ...(q.search ? { search: q.search } : {}), ...(q.cursor ? { cursor: q.cursor } : {}), ...(q.includeInactive ? { includeInactive: true } : {}), ...(q.includeNonEmployees ? { includeNonEmployees: true } : {}) } })).data
 };
 
 export const hrDocumentsKey = (userId: "me" | string, includeDeleted: boolean) => ["hr", "documents", userId, includeDeleted] as const;
+export const hrDocumentVersionsKey = (documentId: string) => ["hr", "documents", "versions", documentId] as const;
 export const hrDocumentTypesKey = (includeArchived: boolean) => ["hr", "document-types", includeArchived] as const;
 
 export const hrDocumentQueueKey = ["hr", "documents", "queue"] as const;
@@ -239,9 +249,10 @@ export const hrDocumentsApi = {
   createType: async (body: HrDocumentTypeInput) => (await api.post<HrDocumentTypeView>("/hr/documents/types", body)).data,
   updateType: async (id: string, body: HrDocumentTypeInput) => (await api.patch<HrDocumentTypeView>(`/hr/documents/types/${encodeURIComponent(id)}`, body)).data,
   archiveType: async (id: string, archived: boolean) => (await api.post<HrDocumentTypeView>(`/hr/documents/types/${encodeURIComponent(id)}/archive`, { archived })).data,
-  upload: async (userId: "me" | string, file: File, fields: { typeId: string; expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
+  upload: async (userId: "me" | string, file: File, fields: { typeId: string; label?: string; expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
     const body = new FormData();
     body.append("typeId", fields.typeId);
+    if (fields.label) body.append("label", fields.label);
     if (fields.expiresOn) body.append("expiresOn", fields.expiresOn);
     if (fields.maskedCopyConfirmed) body.append("maskedCopyConfirmed", "true");
     // A neutral name: the user's disk name (often "PAN_ABCDE1234F.pdf") must not leave the browser. The server
@@ -254,6 +265,38 @@ export const hrDocumentsApi = {
     const res = await api.get<Blob>(`/hr/documents/${encodeURIComponent(doc.id)}/download`, { responseType: "blob" }).catch(unwrapBlobError);
     saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? doc.fileName);
   },
+  /** Round 3, the in-page viewer: the bytes as a Blob for an object URL (never a cache, never navigated to). The served type is
+   *  the server's sniffed one. Same route, audit and rate limit as a download. */
+  fetchBlob: async (id: string): Promise<Blob> => {
+    const res = await api.get<Blob>(`/hr/documents/${encodeURIComponent(id)}/download`, { responseType: "blob" }).catch(unwrapBlobError);
+    return res.data;
+  },
+  /** Round 3: a new version of a document (the type is the document's own; never sent). */
+  uploadVersion: async (id: string, file: File, fields: { expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
+    const body = new FormData();
+    if (fields.expiresOn) body.append("expiresOn", fields.expiresOn);
+    if (fields.maskedCopyConfirmed) body.append("maskedCopyConfirmed", "true");
+    const dot = file.name.lastIndexOf(".");
+    body.append("file", file, `upload${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
+    return (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/versions`, body, { headers: { "Content-Type": "multipart/form-data" } })).data;
+  },
+  /** The owner asks HR to replace a document; it stays as it is until HR decides. */
+  requestReplace: async (id: string, file: File, fields: { reason: string; expiresOn?: string; maskedCopyConfirmed?: boolean }): Promise<void> => {
+    const body = new FormData();
+    body.append("reason", fields.reason);
+    if (fields.expiresOn) body.append("expiresOn", fields.expiresOn);
+    if (fields.maskedCopyConfirmed) body.append("maskedCopyConfirmed", "true");
+    // A neutral name, as every upload: the disk name must not leave the browser.
+    const dot = file.name.lastIndexOf(".");
+    body.append("file", file, `upload${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
+    await api.post(`/hr/documents/${encodeURIComponent(id)}/change-requests/replace`, body, { headers: { "Content-Type": "multipart/form-data" } });
+  },
+  requestRemoval: async (id: string, reason: string): Promise<void> => {
+    await api.post(`/hr/documents/${encodeURIComponent(id)}/change-requests/remove`, { reason });
+  },
+  versions: async (id: string) => (await api.get<HrDocumentVersionView[]>(`/hr/documents/${encodeURIComponent(id)}/versions`)).data,
+  restoreVersion: async (versionId: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(versionId)}/restore-version`, {})).data,
+  undelete: async (id: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/undelete`, {})).data,
   verify: async (id: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/verify`, {})).data,
   reject: async (id: string, reason: string) => (await api.post<HrDocumentView>(`/hr/documents/${encodeURIComponent(id)}/reject`, { reason })).data,
   remove: async (id: string): Promise<void> => {
@@ -297,6 +340,16 @@ export const hrPoliciesApi = {
     body.append("file", file, `policy${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
     return (await api.post<HrPolicyDetailView>(`${policyBase(policyId)}/versions`, body, { headers: { "Content-Type": "multipart/form-data" } })).data;
   },
+  /** New policy > Draft with AI: one PDF or .docx; the server reads its text and never stores it. */
+  draftFromFile: async (file: File) => {
+    const body = new FormData();
+    const dot = file.name.lastIndexOf(".");
+    body.append("file", file, `policy${dot < 0 ? "" : file.name.slice(dot).toLowerCase()}`);
+    return (await api.post<HrPolicyDraftResult>("/hr/policies/draft", onlyReads(body), { headers: { "Content-Type": "multipart/form-data" } })).data;
+  },
+  /** A reviewed draft becomes the next version (rendered to a PDF server side). */
+  publishDraftVersion: async (policyId: string, sections: HrPolicyDraftSections, changeNote?: string) =>
+    (await api.post<HrPolicyDetailView>(`${policyBase(policyId)}/versions/draft`, changeNote ? { sections, changeNote } : { sections })).data,
   people: async (policyId: string, status: "pending" | "acknowledged", cursor?: string) =>
     (await api.get<HrPolicyPeoplePage>(`${policyBase(policyId)}/people`, { params: cursor ? { status, cursor } : { status } })).data,
   scopeOptions: async () => (await api.get<HrPolicyScopeOptions>("/hr/policies/scope-options")).data,
@@ -308,6 +361,7 @@ export const hrPoliciesApi = {
 // HR checklists (phase 4a). Text and metadata only: a task carries the document STATE in words, never a link.
 // ---------------------------------------------------------------------------------------------
 export const hrMyChecklistTasksKey = ["hr", "checklist-tasks", "me"] as const;
+export const hrMyChecklistRunsKey = ["hr", "checklists", "me"] as const;
 export const hrChecklistTemplatesKey = (kind: HrChecklistKind | "all", includeArchived: boolean) => ["hr", "checklist-templates", kind, includeArchived] as const;
 export const hrChecklistTemplateKey = (id: string) => ["hr", "checklist-templates", "detail", id] as const;
 export const hrChecklistRunsKey = (status: "open" | "done" | "cancelled") => ["hr", "checklists", "list", status] as const;
@@ -326,6 +380,8 @@ const templateBase = (id: string) => `/hr/checklist-templates/${encodeURICompone
 
 export const hrChecklistsApi = {
   myTasks: async () => (await api.get<HrMyChecklistTasksView>("/hr/profile/me/checklist-tasks")).data,
+  /** My profile: the caller's own joining/exit checklists, counts only. */
+  myRuns: async () => (await api.get<HrMyChecklistRunsView>("/hr/profile/me/checklists")).data,
   complete: async (taskId: string, note?: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/complete`, note ? { note } : {})).data,
   block: async (taskId: string, note: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/block`, { note })).data,
   reopen: async (taskId: string) => (await api.post<HrChecklistTaskResult>(`${taskBase(taskId)}/reopen`, {})).data,
@@ -368,9 +424,10 @@ export const hrPreJoinersApi = {
   convert: async (id: string, body: HrPreJoinerConvertInput) => (await api.post<HrPreJoinerConvertResult>(`${preJoinerBase(id)}/convert`, body)).data,
   documents: async (id: string, includeDeleted = false) =>
     (await api.get<HrDocumentView[]>(`${preJoinerBase(id)}/documents`, { params: includeDeleted ? { includeDeleted: true } : {} })).data,
-  upload: async (id: string, file: File, fields: { typeId: string; expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
+  upload: async (id: string, file: File, fields: { typeId: string; label?: string; expiresOn?: string; maskedCopyConfirmed?: boolean }) => {
     const body = new FormData();
     body.append("typeId", fields.typeId);
+    if (fields.label) body.append("label", fields.label);
     if (fields.expiresOn) body.append("expiresOn", fields.expiresOn);
     if (fields.maskedCopyConfirmed) body.append("maskedCopyConfirmed", "true");
     // A neutral name, as the 3a upload does: the disk name must not leave the browser.
@@ -493,9 +550,11 @@ export interface HrPayrollFileOptions {
   bank: boolean;
   corrections: boolean;
   version: number | null;
+  /** Phase 8: pay columns. Left out unless asked, so the file without pay is unchanged. */
+  pay?: boolean;
 }
 
-async function saveFile(url: string, params: Record<string, string> | undefined, fallbackName: string): Promise<void> {
+export async function saveFile(url: string, params: Record<string, string> | undefined, fallbackName: string): Promise<void> {
   const res = await api.get<Blob>(url, { params, responseType: "blob" }).catch(unwrapBlobError);
   saveBlob(res.data, dispositionName((res.headers as Record<string, unknown> | undefined)?.["content-disposition"]) ?? fallbackName);
 }
@@ -515,6 +574,7 @@ export const hrPayrollApi = {
   downloadExport: async (month: string, o: HrPayrollFileOptions): Promise<void> => {
     const params: Record<string, string> = { profile: o.profile.toLowerCase(), bank: o.bank ? "1" : "0", corrections: o.corrections ? "1" : "0" };
     if (o.version !== null) params.version = String(o.version);
+    if (o.pay) params.pay = "1";
     await saveFile(`${payrollBase(month)}/export.csv`, params, `payroll-${month}.csv`);
   },
   downloadFnf: (month: string) => saveFile(`${payrollBase(month)}/fnf.csv`, undefined, `payroll-${month}-fnf.csv`),

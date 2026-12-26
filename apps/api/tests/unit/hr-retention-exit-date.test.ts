@@ -198,12 +198,12 @@ describe("HR records the exit day (C2)", () => {
   });
 
   it("the subject never sees the row: it is out of their own Download my data history", () => {
-    const where = JSON.stringify(hrSelfHistoryWhere({ userId: "noor", preJoinerIds: [], ownRowIds: {}, own: { exitIds: [], retentionCaseIds: [] } }));
+    const where = JSON.stringify(hrSelfHistoryWhere({ userId: "noor", preJoinerIds: [], ownRowIds: {}, own: { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] } }));
     expect(where).toContain("hr.former_employee_exit_date_set");
   });
 
   it("final review fix: one rule for both places, hrOwnSubjectRows (the Audit log page and Download my data) hides it from the subject", () => {
-    const own = JSON.stringify(hrOwnSubjectRows("noor", { exitIds: [], retentionCaseIds: [] }));
+    const own = JSON.stringify(hrOwnSubjectRows("noor", { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] }));
     expect(own).toContain('"action":"hr.former_employee_exit_date_set"');
     expect(own).toContain('"equals":"noor"');
     expect(exitDate.HR_FORMER_EXIT_DATE_AUDIT_ACTION).toBe(HR_FORMER_EMPLOYEE_EXIT_DATE_AUDIT_ACTION);

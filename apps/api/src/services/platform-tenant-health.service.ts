@@ -208,9 +208,17 @@ export async function getDatabaseMetrics(orgId: string): Promise<DatabaseMetrics
   return withMonitoringClient(decryptSecret(database.encryptedDsn), (client) => readDatabaseMetrics(client, database));
 }
 
+/**
+ * The tables of the private reports to the internal committee. How many rows they hold says how many reports there are, so nothing on this
+ * page counts them: not the lists, not the totals, not a statement running on them. Some servers keep table names in lower case.
+ */
+const PRIVATE_TABLE = /^hrprivate/i;
+const NAMES_PRIVATE_TABLE = /hrprivate/i;
+export const isPrivateTable = (name: string): boolean => PRIVATE_TABLE.test(name);
+
 async function readDatabaseMetrics(client: PrismaClient, database: { databaseName: string; host: string }): Promise<DatabaseMetrics> {
   const started = Date.now();
-  const [tables, status, variables, indexes, processes] = await Promise.all([
+  const [allTables, status, variables, indexColumns, allProcesses] = await Promise.all([
     client.$queryRawUnsafe<
       Array<{
         TABLE_NAME: string;
@@ -276,6 +284,10 @@ async function readDatabaseMetrics(client: PrismaClient, database: { databaseNam
       )
       .catch(() => [])
   ]);
+
+  const tables = allTables.filter((t) => !isPrivateTable(t.TABLE_NAME));
+  const indexes = indexColumns.filter((i) => !isPrivateTable(i.TABLE_NAME));
+  const processes = allProcesses.filter((p) => !NAMES_PRIVATE_TABLE.test(p.INFO ?? ""));
 
   const statusOf = (name: string) => {
     const row = status.find((r) => r.Variable_name === name);

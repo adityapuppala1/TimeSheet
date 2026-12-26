@@ -16,10 +16,10 @@
  * an empty line. The wording and that decision both live in `describeHiddenPeople`, where they can
  * be tested; everything left here is a paragraph.
  */
-import { describeHiddenPeople } from "../utils/inactive-people";
+import { describeHiddenPeople, describeNotEmployees } from "../utils/inactive-people";
 
-export function InactivePeopleNote({ count, className = "" }: Readonly<{ count?: number; className?: string }>) {
-  const note = describeHiddenPeople(count);
+export function InactivePeopleNote({ count, notEmployees, className = "" }: Readonly<{ count?: number; notEmployees?: number; className?: string }>) {
+  const note = [describeHiddenPeople(count), describeNotEmployees(notEmployees)].filter(Boolean).join(" ");
   if (!note) return null;
   return <p className={`px-4 pb-3 pt-1 text-xs text-muted-foreground ${className}`.trim()}>{note}</p>;
 }

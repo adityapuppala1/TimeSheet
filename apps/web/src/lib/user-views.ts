@@ -25,7 +25,8 @@ export const OTHER_USER_VIEW_KEYS = [
   ["leave", "liability"]
 ] as const;
 
-async function refreshSignedInUser() {
+/** What the signed-in person may open, read again: after a change to themselves or to what the workspace has switched on. */
+export async function refreshSignedInUser() {
   try {
     useAuthStore.getState().setUser(await authApi.me());
   } catch {

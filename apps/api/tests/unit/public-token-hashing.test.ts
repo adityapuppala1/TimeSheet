@@ -15,6 +15,7 @@ import express from "express";
 import request from "supertest";
 import type { PrismaClient } from "@prisma/client";
 import { runInTenant } from "../helpers/tenant-context.js";
+import { leftOutOfPlan } from "../helpers/open-modules.js";
 
 const actor = { id: "user-1", name: "Mgr", email: "m@x.io", role: "MANAGER", permissions: ["approvals:manage"] };
 const STEP_ID = "33333333-3333-4333-8333-333333333333";
@@ -22,6 +23,7 @@ const HIDDEN_PROJECT = "44444444-4444-4444-4444-444444444444";
 
 let ticketVisible: boolean;
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
@@ -223,5 +225,24 @@ describe("GET /request/:token — the public form", () => {
     const response = await request(buildApp()).get(`/api/request/${crypto.randomBytes(32).toString("base64url")}`);
     expect(response.status).toBe(404);
     expect(JSON.stringify(response.body)).toContain("isn't available");
+  });
+});
+
+describe("a part the plan leaves out", () => {
+  it("answers like a link nobody has, and does not even look it up", async () => {
+    vi.mocked(client.requestForm.findFirst).mockResolvedValue(FORM as any);
+    vi.mocked(client.approvalStep.findFirst).mockResolvedValue(APPROVAL_STEP as any);
+    const token = crypto.randomBytes(32).toString("base64url");
+    const paths = [`/api/request/${token}`, `/api/shared/approvals/${token}`];
+    for (const path of paths) expect((await request(buildApp()).get(path)).status, path).toBe(200);
+    vi.clearAllMocks();
+    leftOutOfPlan.add("tickets.requests").add("tickets.signoffs");
+    const answers = await Promise.all(paths.map((path) => request(buildApp()).get(path)));
+    const post = await request(buildApp()).post(paths[0]).send({ answers: { q: "Hello" } });
+    leftOutOfPlan.clear();
+    const unknown = await Promise.all(paths.map((path) => request(buildApp()).get(path.replace(token, "short"))));
+    expect(answers.map((r) => [r.status, r.body])).toEqual(unknown.map((r) => [r.status, r.body]));
+    expect(post.status).toBe(404);
+    expect(client.requestForm.findFirst).not.toHaveBeenCalled();
   });
 });

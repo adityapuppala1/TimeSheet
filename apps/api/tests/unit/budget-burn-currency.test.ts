@@ -16,7 +16,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Project = { id: string; budgetAmount: number | null; budgetCurrency: string | null; billingCurrency: string | null; budgetAlertPct: number | null };
 type Entry = { projectId: string; status: string; billable: boolean; deletedAt: Date | null; billedAmount: number | null; billedCurrency: string | null; totalHours: number };
 
-const state = vi.hoisted(() => ({ projects: [] as Project[], entries: [] as Entry[] }));
+interface ClaimSum {
+  projectId: string;
+  currency: string;
+  _sum: { billableTotal: string | null };
+}
+const state = vi.hoisted(() => ({ projects: [] as Project[], entries: [] as Entry[], claims: [] as ClaimSum[], claimWhere: null as unknown }));
 
 function matches(e: Entry, where: Record<string, any>): boolean {
   for (const [key, cond] of Object.entries(where)) {
@@ -51,7 +56,13 @@ vi.mock("../../src/config/prisma.js", () => ({
       })
     },
     globalTicketSettings: { findUnique: vi.fn(async () => ({ defaultCurrency: "INR" })) },
-    agentWorkEntry: { groupBy: vi.fn(async () => []) }
+    agentWorkEntry: { groupBy: vi.fn(async () => []) },
+    hrExpenseClaim: {
+      groupBy: vi.fn(async (args: { where: unknown }) => {
+        state.claimWhere = args.where;
+        return state.claims;
+      })
+    }
   }
 }));
 
@@ -62,6 +73,7 @@ function entry(over: Partial<Entry>): Entry {
 }
 
 beforeEach(() => {
+  state.claims = [];
   // Budgeted in dollars, billed mostly in rupees.
   state.projects = [{ id: "p1", budgetAmount: 1000, budgetCurrency: "USD", billingCurrency: "INR", budgetAlertPct: 80 }];
   state.entries = [
@@ -98,6 +110,22 @@ describe("burn against a budget", () => {
     expect(b.currency).toBe("USD");
     expect(b.burn).toBe(120);
     expect(b.otherCurrencyBurn).toEqual([]);
+  });
+});
+
+describe("billable expenses of approved claims (HRMS programme phase 7 D29)", () => {
+  it("count against the budget in its own currency; another currency stands beside, and nobody is named", async () => {
+    state.claims = [
+      { projectId: "p1", currency: "USD", _sum: { billableTotal: "800.50" } },
+      { projectId: "p1", currency: "INR", _sum: { billableTotal: "9000.00" } },
+      { projectId: "p1", currency: "EUR", _sum: { billableTotal: "0.00" } }
+    ];
+    const b = await budgetOf(10);
+    expect(state.claimWhere).toMatchObject({ status: { in: ["APPROVED", "PAID"] } });
+    expect([b.burn, b.expenses, b.burnPct, b.alerting]).toEqual([50, 800.5, 85, true]);
+    expect(b.otherCurrencyExpenses).toEqual([{ currency: "INR", amount: 9000 }]);
+    // Only time grows with the work left: 50 / 10% + 800.50.
+    expect(b.forecastAtCompletion).toBe(1301);
   });
 });
 

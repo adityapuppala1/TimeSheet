@@ -33,6 +33,7 @@ import { awaitingReviewWhere, loadApprovalAuthority } from "./timesheet-approval
 import { userClock } from "./user-clock.service.js";
 import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 import { platformWeekStart } from "../utils/date-window.js";
+import { hasModule } from "./module-access.service.js";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
@@ -130,10 +131,10 @@ const dateRange = (start: string, end: string) => (end === start ? start : start
 const DECIDE_ON_PAGE = `${NL}(decide these on Attendance → Requests)`;
 
 /** my_approvals' attendance half: corrections and overtime claims, each skipped when its feature is off. */
-async function attendanceInboxSections(actor: { id: string; role: string }, now: Date): Promise<string[]> {
+async function attendanceInboxSections(actor: { id: string; role: string; deniedModules?: readonly string[] }, now: Date): Promise<string[]> {
   const sections: string[] = [];
   const regs = await gated(() => listRegularizationInbox(actor));
-  if (!isRefused(regs)) {
+  if (!isRefused(regs) && hasModule(actor, "attendance.team")) {
     sections.push(
       `Attendance corrections awaiting you: ${regs.total}` +
         regs.items
@@ -144,7 +145,7 @@ async function attendanceInboxSections(actor: { id: string; role: string }, now:
     );
   }
   const claims = await gated(() => listOvertimeInbox(actor));
-  if (!isRefused(claims)) {
+  if (!isRefused(claims) && hasModule(actor, "attendance.overtime")) {
     sections.push(
       `Overtime claims awaiting you: ${claims.total}` +
         claims.items
@@ -253,7 +254,7 @@ export const AI_CHAT_PEOPLE_TOOLS: ReadonlyArray<AiChatTool> = [
         );
       }
 
-      if (await isLeaveOn()) {
+      if (hasModule(ctx.req.user, "leave.approvals") && (await isLeaveOn())) {
         const inbox = await gated(() => listLeaveInbox(actor, { scope: "mine", status: "PENDING", pageSize: 20 }));
         if (!isRefused(inbox)) {
           sections.push(
@@ -266,7 +267,7 @@ export const AI_CHAT_PEOPLE_TOOLS: ReadonlyArray<AiChatTool> = [
         }
       }
 
-      if (await isAttendanceOn()) sections.push(...(await attendanceInboxSections(actor, now)));
+      if (await isAttendanceOn()) sections.push(...(await attendanceInboxSections({ ...actor, deniedModules: ctx.req.user.deniedModules }, now)));
 
       if (sections.length === 0) return "Nothing can wait on you: you hold no approval rights (timesheets) and leave and attendance are off.";
       return clip(sections.join(NL + NL));

@@ -38,6 +38,8 @@ export interface LeaveWorld {
   /** 7.x payroll month lock (payroll-lock.service.ts / payroll-month-guard.service.ts). */
   payrollMonthLock?: Row[];
   payrollMonthSnapshot?: Row[];
+  /** Published roster days (programme phase 9). */
+  attendanceRosterDay?: Row[];
   /** Missed-day reasons (the payroll export reads only userId + workDate). */
   missedDayReason?: Row[];
   /** Work sites, for the users' `site` relation (Team filter bar location). */
@@ -90,6 +92,10 @@ function matchValue(value: unknown, cond: unknown, row: Row, key: string, world:
     const c = cond as Record<string, unknown>;
     // Relation filters used by the code under test.
     if (key === "role") return matchWhere({ name: row.role?.name }, c, world);
+    if (key === "userRoles") {
+      const some = c.some as Record<string, unknown>;
+      return ((row.userRoles as Row[] | undefined) ?? []).some((held) => matchWhere(held, some, world));
+    }
     if (key === "user") {
       const u = world.users.find((x) => x.id === row.userId);
       return Boolean(u) && matchWhere(u!, c, world);
@@ -314,6 +320,7 @@ export function fakePrisma(world: LeaveWorld) {
     payrollMonthSnapshot: model(world, "payrollMonthSnapshot" as never),
     missedDayReason: world.missedDayReason ? model(world, "missedDayReason" as never) : { findMany: async () => [] },
     holidayOptIn: { findMany: async () => [] },
+    attendanceRosterDay: world.attendanceRosterDay ? model(world, "attendanceRosterDay" as never) : { findMany: async () => [] },
     attendanceShiftAssignment: { findMany: async () => [] },
     globalAttendanceSettings: {
       upsert: async (args: { update?: Row; create?: Row }) => Object.assign(world.settings, args.update ?? {}),
@@ -355,6 +362,7 @@ export function addUser(world: LeaveWorld, u: Partial<Row> & { id: string; role?
     status: "ACTIVE",
     deletedAt: null,
     isAgent: false,
+    accountType: "EMPLOYEE",
     timezone: "UTC",
     holidayCalendarId: null,
     employmentType: null,

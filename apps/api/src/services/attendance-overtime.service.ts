@@ -39,11 +39,13 @@ import { assertAttendanceOn, isAttendanceOn } from "./attendance-punch.service.j
 import { audit } from "./audit.service.js";
 import { dispatchNotification } from "./notify.service.js";
 import { decisionEmail, requestedEmail } from "./attendance-request-mail.js";
-import { NOT_DEACTIVATED } from "./people-visibility.service.js";
+import { NOT_DEACTIVATED, assertEmployee } from "./people-visibility.service.js";
 import { delegatesOf } from "./approval-delegation.service.js";
 import { expectedHoursByDay } from "./leave-capacity.service.js";
 import { addDaysKey, overtimeForWeek, weekStartOf, type OvertimeThresholds, type OvertimeWeek } from "./leave-calc.js";
-import { resolveDecisionRight, type Fallback } from "./leave.service.js";
+import { approverForNew, approverPoolRoles, queueOwnerWhere, queueRight, resolveDecisionRight, waitsOnActor, type Fallback } from "./leave.service.js";
+import { holderWhere } from "./hr-recipients.js";
+import { recordOwnDecision } from "./admin-notices.js";
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const dayStart = (k: string) => new Date(`${k}T00:00:00.000Z`);
@@ -185,9 +187,9 @@ async function approverRecipients(request: { userId: string; approverId: string 
     const manager = await prisma.user.findFirst({ where: { id: request.approverId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } });
     if (manager) return [manager, ...(await delegatesOf(manager.id)).filter((d) => d.id !== request.userId && d.id !== manager.id)];
   }
-  const roles = fallback === "SUPER_ADMINS" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+  const roles = approverPoolRoles(fallback);
   return prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, id: { not: request.userId }, role: { name: { in: roles as never } } },
+    where: { ...holderWhere(roles), id: { not: request.userId } },
     select: { id: true, name: true },
     take: 25
   });
@@ -205,8 +207,9 @@ export async function requestOvertimeClaim(input: { userId: string; weekStart: s
   await assertClaimsOn();
   const now = input.now ?? new Date();
   const settings = await getAttendanceSettings();
-  const person = await prisma.user.findFirst({ where: { id: input.userId, ...NOT_DEACTIVATED }, select: { id: true, name: true, timezone: true, managerId: true } });
+  const person = await prisma.user.findFirst({ where: { id: input.userId, ...NOT_DEACTIVATED }, select: { id: true, name: true, timezone: true, managerId: true, accountType: true } });
   if (!person) throw new AppError(404, "User not found");
+  assertEmployee(person);
   const problem = claimWeekProblem(input.weekStart, todayKeyFor(now, person.timezone, serverTimezone));
   if (problem) throw new AppError(422, problem, { code: "OVERTIME_OUT_OF_RANGE" });
   // A week counts in the payroll month its Monday falls in (overtimeHoursForPeriod): a locked one is frozen.
@@ -214,6 +217,7 @@ export async function requestOvertimeClaim(input: { userId: string; weekStart: s
   const week = (await computeOvertime([person.id], input.weekStart, input.weekStart, thresholdsOf(settings))).get(person.id)![0];
   if (week.overtimeHours <= 0) throw new AppError(422, "There is no overtime in that week to claim.", { code: "OVERTIME_NONE" });
 
+  const approverId = await approverForNew(person.id, person.managerId, "attendance.overtime", settings.leaveApprovalFallback ?? "ADMINS");
   const created = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, person.id);
     const open = await tx.overtimeClaim.findFirst({ where: { userId: person.id, weekStart: dayStart(input.weekStart), status: { in: ["PENDING", "APPROVED"] } }, select: { id: true } });
@@ -226,7 +230,7 @@ export async function requestOvertimeClaim(input: { userId: string; weekStart: s
         workedHours: week.workedHours,
         expectedHours: week.expectedHours,
         status: "PENDING",
-        approverId: person.managerId ?? null
+        approverId
       },
       include: { user: USER_SELECT }
     });
@@ -273,14 +277,14 @@ export async function listOvertimeInbox(actor: { id: string; role: string }, now
   await assertClaimsOn();
   const settings = await getAttendanceSettings();
   const fallback: Fallback = settings.leaveApprovalFallback ?? "ADMINS";
-  const rows = await prisma.overtimeClaim.findMany({ where: { status: "PENDING", userId: { not: actor.id } }, orderBy: { weekStart: "asc" }, take: 500, include: { user: USER_SELECT } });
+  const rows = await prisma.overtimeClaim.findMany({ where: { status: "PENDING", ...queueOwnerWhere(actor) }, orderBy: { weekStart: "asc" }, take: 500, include: { user: USER_SELECT } });
   const approverIds = [...new Set(rows.map((r) => r.approverId).filter((x): x is string => Boolean(x)))];
   const active = approverIds.length ? await prisma.user.findMany({ where: { id: { in: approverIds }, ...NOT_DEACTIVATED }, select: { id: true } }) : [];
   const activeIds = new Set(active.map((u) => u.id));
   const out = [];
   for (const r of rows) {
-    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, now);
-    if (right && right.right !== "OVERRIDE") out.push({ ...publicClaim(r), onBehalfOf: right.onBehalfOfId });
+    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, "attendance.overtime", now);
+    if (waitsOnActor(right)) out.push({ ...publicClaim(r), ...queueRight(right) });
   }
   return { total: out.length, items: out };
 }
@@ -293,7 +297,7 @@ export async function decideOvertimeClaim(input: { actor: { id: string; role: st
   const request = await prisma.overtimeClaim.findUnique({ where: { id: input.requestId } });
   // Same 403 for "no such claim" and "not yours": the id is not a probe.
   if (!request) throw new AppError(403, OUT_OF_SCOPE);
-  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, now);
+  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, "attendance.overtime", now);
   if (!right) throw new AppError(403, OUT_OF_SCOPE);
   if (request.status !== "PENDING") throw new AppError(409, `This claim is already ${request.status.toLowerCase()}.`, { code: "OVERTIME_ALREADY_DECIDED" });
   const approve = input.decision === "APPROVE";
@@ -319,6 +323,9 @@ export async function decideOvertimeClaim(input: { actor: { id: string; role: st
     overriddenBySuperAdmin: right.right === "OVERRIDE",
     ...(right.onBehalfOfId ? { onBehalfOf: right.onBehalfOfId } : {})
   });
+  if (right.own) {
+    await recordOwnDecision(input.actor, { action: "attendance.overtime_self_decided", entity: "OvertimeClaim", entityId: request.id, decision: approve ? "APPROVED" : "REJECTED", what: "overtime claim" });
+  }
   await dispatchNotification({
     userId: request.userId,
     category: "leave.decided",

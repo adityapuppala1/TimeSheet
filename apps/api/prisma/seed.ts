@@ -217,7 +217,7 @@ const ONBOARDED_AT = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
  * `20261214100000_hrms_roles` and compares the two.
  */
 export function tenantRoleGrants(): Record<RoleName, Permission[]> {
-  const grants: Record<Exclude<RoleName, HrRoleName>, Permission[]> = {
+  const grants: Record<Exclude<RoleName, HrRoleName | "RECRUITER">, Permission[]> = {
     SUPER_ADMIN: Object.values(permissions),
     // Every key EXCEPT the hr:* ones (spec C3): running the workspace and reading people's HR
     // records are separate duties.
@@ -283,7 +283,9 @@ export function tenantRoleGrants(): Record<RoleName, Permission[]> {
       permissions.HR_PAYROLL,
       permissions.HR_DOCUMENTS_SENSITIVE
     ],
-    HR_ADMIN: [...grants.EMPLOYEE, ...HR_PERMISSIONS]
+    HR_ADMIN: [...grants.EMPLOYEE, ...HR_PERMISSIONS],
+    // Programme phase 3 (mirrored in 20261227100000_hrms_hiring): the jobs they are the recruiter of, and no employee records.
+    RECRUITER: [...grants.EMPLOYEE, permissions.HR_HIRING]
   };
 }
 
@@ -586,8 +588,9 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   // real sender's identity lives in Ticket.externalReporterEmail/Name.
   await client.user.upsert({
     where: { email: EMAIL_INTAKE_SYSTEM_EMAIL },
-    update: {},
+    update: { accountType: "SYSTEM" },
     create: {
+      accountType: "SYSTEM",
       name: "Email Intake",
       email: EMAIL_INTAKE_SYSTEM_EMAIL,
       passwordHash: await hashPassword(randomUUID()),
@@ -602,8 +605,9 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   // chat-intake.service.ts's header comment.
   await client.user.upsert({
     where: { email: CHAT_INTAKE_SYSTEM_EMAIL },
-    update: {},
+    update: { accountType: "SYSTEM" },
     create: {
+      accountType: "SYSTEM",
       name: "Chat Intake",
       email: CHAT_INTAKE_SYSTEM_EMAIL,
       passwordHash: await hashPassword(randomUUID()),
@@ -618,8 +622,9 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   // security-report.service.ts's header comment.
   await client.user.upsert({
     where: { email: SECURITY_INGESTION_SYSTEM_EMAIL },
-    update: {},
+    update: { accountType: "SYSTEM" },
     create: {
+      accountType: "SYSTEM",
       name: "Security Ingestion",
       email: SECURITY_INGESTION_SYSTEM_EMAIL,
       passwordHash: await hashPassword(randomUUID()),
@@ -634,8 +639,9 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   // controllers/git-webhook.controller.ts — see git-provider.service.ts's header comment.
   await client.user.upsert({
     where: { email: GIT_INTEGRATION_SYSTEM_EMAIL },
-    update: {},
+    update: { accountType: "SYSTEM" },
     create: {
+      accountType: "SYSTEM",
       name: "GitHub Integration",
       email: GIT_INTEGRATION_SYSTEM_EMAIL,
       passwordHash: await hashPassword(randomUUID()),
@@ -657,8 +663,9 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   // other is a no-op.
   await client.user.upsert({
     where: { email: AGENT_SYSTEM_EMAIL },
-    update: {},
+    update: { accountType: "SYSTEM" },
     create: {
+      accountType: "SYSTEM",
       name: "AI Agent",
       email: AGENT_SYSTEM_EMAIL,
       passwordHash: await hashPassword(randomUUID()),

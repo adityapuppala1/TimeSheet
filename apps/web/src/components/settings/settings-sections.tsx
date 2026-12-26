@@ -80,6 +80,8 @@ export interface BoardEntry {
   Icon: SectionIcon;
   /** The section's one figure, when it has one. */
   value?: string;
+  /** A small heading the tile sits under, for a tab with too many sections for one flat grid. */
+  group?: string;
 }
 
 export function SectionBoard({
@@ -97,6 +99,8 @@ export function SectionBoard({
   aside?: ReactNode;
   columns?: 3 | 4;
 }) {
+  const groups = [...new Set(entries.map((e) => e.group ?? ""))];
+  const grid = cn("grid gap-3 sm:grid-cols-2", columns === 4 ? "lg:grid-cols-3 xl:grid-cols-4" : "xl:grid-cols-3");
   return (
     <Card className="overflow-hidden" data-settings-board>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3 sm:px-5">
@@ -106,31 +110,38 @@ export function SectionBoard({
         </div>
         {aside}
       </div>
-      <div className={cn("grid gap-3 p-4 sm:grid-cols-2 sm:p-5", columns === 4 ? "lg:grid-cols-3 xl:grid-cols-4" : "xl:grid-cols-3")}>
-        {entries.map((entry, i) => (
-          <button
-            key={entry.id}
-            type="button"
-            onClick={() => onPick(entry.id)}
-            style={{ animationDelay: `${Math.min(i, 11) * 40}ms` }}
-            data-board-tile={entry.id}
-            className="group flex animate-fade-in items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none motion-reduce:animate-none motion-reduce:transition-none"
-          >
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
-              <entry.Icon className="h-[18px] w-[18px]" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-semibold">{entry.name}</span>
-                <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", SECTION_STATE_META[entry.state].dot)} aria-hidden />
-              </span>
-              {entry.value && <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-foreground">{entry.value}</span>}
-              <span className="mt-0.5 block text-xs text-muted-foreground">{entry.blurb}</span>
-              <span className="mt-1.5 block text-xs font-medium text-muted-foreground group-hover:text-primary">
-                {entry.stateLabel ?? SECTION_STATE_META[entry.state].label}
-              </span>
-            </span>
-          </button>
+      <div className="grid gap-4 p-4 sm:p-5">
+        {groups.map((group) => (
+          <div key={group} className="grid min-w-0 gap-2" data-board-group={group || undefined}>
+            {group && <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{group}</p>}
+            <div className={grid}>
+              {entries.filter((e) => (e.group ?? "") === group).map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => onPick(entry.id)}
+                  style={{ animationDelay: `${Math.min(entries.indexOf(entry), 11) * 40}ms` }}
+                  data-board-tile={entry.id}
+                  className="group flex animate-fade-in items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none motion-reduce:animate-none motion-reduce:transition-none"
+                >
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
+                    <entry.Icon className="h-[18px] w-[18px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold">{entry.name}</span>
+                      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", SECTION_STATE_META[entry.state].dot)} aria-hidden />
+                    </span>
+                    {entry.value && <span className="mt-0.5 block truncate text-sm font-bold tabular-nums text-foreground">{entry.value}</span>}
+                    <span className="mt-0.5 block text-xs text-muted-foreground">{entry.blurb}</span>
+                    <span className="mt-1.5 block text-xs font-medium text-muted-foreground group-hover:text-primary">
+                      {entry.stateLabel ?? SECTION_STATE_META[entry.state].label}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
     </Card>
@@ -257,7 +268,7 @@ export function ToggleRow({
         <Label>{label}</Label>
         <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{hint}</p>
       </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -301,7 +312,7 @@ export function useOpenSections(storageKey: string, defaults: string[]) {
     // After the section has had a frame to open; the scroll target is the card itself.
     requestAnimationFrame(() => {
       const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      document.getElementById(`${prefix}-section-${id}`)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+      document.getElementById(`${prefix}-section-${id}`)?.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth", block: "start" });
     });
   }, []);
 

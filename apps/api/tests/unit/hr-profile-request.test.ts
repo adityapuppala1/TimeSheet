@@ -213,6 +213,12 @@ describe("requestHrProfileChange", () => {
     expect(world.hrChangeRequest).toHaveLength(0);
   });
 
+  it("takes an ESI number as a request, with the number in the sealed part only", async () => {
+    expect((await ask(ASHA(), "asha", body("esiNumber", "1234567890"))).status).toBe("PENDING");
+    expect(world.hrChangeRequest).toHaveLength(1);
+    expect(JSON.stringify([world.hrChangeRequest, world.auditLog, world.employeeProfile])).not.toContain("1234567890");
+  });
+
   it("refuses a 12-digit Aadhaar with the fixed message, and writes nothing (Review Focus 1)", async () => {
     for (const value of ["1234 5678 9012", "1234-5678-9012", "123456789012"]) {
       const error = await ask(ASHA(), "asha", body("aadhaarLast4", value)).then(

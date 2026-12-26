@@ -63,3 +63,24 @@ export function firstSentence(body: string): string {
   const match = /^(.+?[.!?])\s/.exec(body);
   return match ? match[1] : body;
 }
+
+/** Split a claim into whole sentences. Cuts only where a sentence end is followed by a space. */
+export function sentences(body: string): string[] {
+  return body.split(/(?<=[.!?])\s+/).filter(Boolean);
+}
+
+/** The leading whole sentences of a claim that fit a character budget, plus the rest for a "more"
+ *  disclosure. Keeps adding sentences while the lead is shorter than `min` (so a one-line opener is
+ *  not left alone) or the next sentence still fits `budget`; never cuts inside a sentence. */
+export function leadSentences(body: string, budget = 200, min = 80): { lead: string; rest: string } {
+  const all = sentences(body);
+  let count = 0;
+  let length = 0;
+  for (const sentence of all) {
+    const next = length === 0 ? sentence.length : length + 1 + sentence.length;
+    if (count > 0 && length >= min && next > budget) break;
+    count += 1;
+    length = next;
+  }
+  return { lead: all.slice(0, count).join(" "), rest: all.slice(count).join(" ") };
+}

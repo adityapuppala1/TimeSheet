@@ -18,15 +18,19 @@
  * numbers, so a wrong filter shows up as a wrong count.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { EMPLOYEE_SQL } from "../../src/services/people-visibility.service.js";
 import { evaluateApprovalSlaQuery, isApprovalSlaQuery } from "../helpers/approval-sla-sql.js";
 
-type Person = { id: string; status: string; deletedAt: Date | null; isAgent: boolean; role: string; createdAt: Date };
+type Person = { id: string; status: string; deletedAt: Date | null; isAgent: boolean; accountType?: string; role: string; createdAt: Date };
 
 const PEOPLE: Person[] = [
   { id: "asha", status: "ACTIVE", deletedAt: null, isAgent: false, role: "EMPLOYEE", createdAt: new Date("2026-01-05T00:00:00Z") },
   { id: "ben", status: "ACTIVE", deletedAt: null, isAgent: false, role: "TEAM_LEAD", createdAt: new Date("2026-01-05T00:00:00Z") },
   // An AI teammate: an ACTIVE EMPLOYEE row that will never fill a timesheet.
   { id: "bot", status: "ACTIVE", deletedAt: null, isAgent: true, role: "EMPLOYEE", createdAt: new Date("2026-08-26T00:00:00Z") },
+  // An outside auditor and an intake account: active, never expected to log.
+  { id: "rex", status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EXTERNAL", role: "EMPLOYEE", createdAt: new Date("2026-08-26T00:00:00Z") },
+  { id: "intake", status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "SYSTEM", role: "EMPLOYEE", createdAt: new Date("2026-08-26T00:00:00Z") },
   { id: "dana", status: "INACTIVE", deletedAt: null, isAgent: false, role: "EMPLOYEE", createdAt: new Date("2026-01-05T00:00:00Z") },
   { id: "admin", status: "ACTIVE", deletedAt: null, isAgent: false, role: "ADMIN", createdAt: new Date("2026-01-05T00:00:00Z") }
 ];
@@ -61,6 +65,8 @@ function personMatches(p: Person, where: Record<string, any> = {}): boolean {
       if (cond === null && p.deletedAt !== null) return false;
     } else if (key === "isAgent") {
       if (p.isAgent !== cond) return false;
+    } else if (key === "accountType") {
+      if ((p.accountType ?? "EMPLOYEE") !== cond) return false;
     } else if (key === "role") {
       if (!cond.name.in.includes(p.role)) return false;
     } else if (key === "createdAt") {
@@ -245,7 +251,8 @@ describe("the workforce card (H4)", () => {
     // Both counts are restricted to the configured working weekdays and to the same population.
     for (const call of state.rawCalls) {
       expect(call.sql).toMatch(/COUNT\(DISTINCT/);
-      expect(call.sql).toMatch(/isAgent/);
+      // The shared rule, bound as a fragment (people-visibility.service.ts).
+      expect(call.values).toContain(EMPLOYEE_SQL);
       expect(call.sql).toMatch(/DAYOFWEEK/);
     }
   });
@@ -255,7 +262,7 @@ describe("the workforce population is one role set on both sides (HRMS 1a)", () 
   it("the raw person-day COUNT names exactly the roles WORKFORCE_WHERE does, HR and HR_ADMIN included", async () => {
     const { WORKFORCE_WHERE } = await import("../../src/services/admin-summary.service.js");
     await request(app).get(`/reports/admin-summary?${week}`).expect(200);
-    const ALL_ROLES = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE", "HR", "HR_ADMIN"];
+    const ALL_ROLES = ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE", "HR", "HR_ADMIN", "RECRUITER"];
     expect(state.rawCalls.length).toBeGreaterThan(0);
     for (const call of state.rawCalls) {
       // A role named inline ('EMPLOYEE') or bound as a parameter (Prisma.join) counts the same.

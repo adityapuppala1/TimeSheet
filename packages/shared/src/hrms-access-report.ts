@@ -127,6 +127,9 @@ export type HrAccessLogSubject =
   /** This log's own rows. */
   | { kind: "none" };
 
+export type HrAccessLogHolds = "BANK_PAN" | "PAY";
+export const HR_ACCESS_LOG_HOLDS_LABELS: Record<HrAccessLogHolds, string> = { BANK_PAN: "Bank and PAN", PAY: "Pay" };
+
 export interface HrAccessLogRow {
   /** Opaque row key for React, never shown. */
   key: string;
@@ -140,8 +143,10 @@ export interface HrAccessLogRow {
   subject: HrAccessLogSubject;
   /** A field label, a document type's name, an edition, a month or a date range; never a value. */
   detail: string | null;
-  /** A payroll file with bank and PAN: the page shows a "Bank and PAN" badge (text, not colour alone). */
+  /** Pay, bank or PAN was shown or given out. `holds` says which. */
   sensitive: boolean;
+  /** The badge of the page (text, not colour alone): HR_ACCESS_LOG_HOLDS_LABELS. null without one. */
+  holds: HrAccessLogHolds | null;
   /** The actor is the subject ("their own data"); such rows appear only with own=include. */
   ownData: boolean;
   /** The recorded IP address, or null ("Not recorded"). */

@@ -33,7 +33,7 @@ function matches(row: Row, where: unknown): boolean {
   });
 }
 
-const base = { status: "ACTIVE", deletedAt: null, isAgent: false, timezone: "UTC", holidayCalendarId: null, weeklyCapacityHours: null };
+const base = { status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EMPLOYEE", timezone: "UTC", holidayCalendarId: null, weeklyCapacityHours: null };
 let users: Row[] = [];
 let summaries: Row[] = [];
 let seq = 0;

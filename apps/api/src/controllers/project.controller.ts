@@ -3,7 +3,7 @@
  * project member assignments.
  * WHY: projects are the top-level scoping unit for both timesheets and tickets, and visibility
  * needs to follow the reporting chain (a manager sees their own + their direct reports'
- * projects) rather than being all-or-nothing — `visibilityScope`/`canModifyAssignment` are the
+ * projects) rather than being all-or-nothing — `visibilityScope`/`mayAssignToProject` are the
  * two functions that encode those rules once, reused by every route below instead of each
  * route re-deriving them.
  * WHO calls this: `apps/web/src/pages/AdminPages.tsx` (ProjectsPage), plus every other page's
@@ -17,6 +17,7 @@ import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
+import { mayAssignToProject, writeProjectAssignment } from "../services/project-assign.service.js";
 import { csvCell, CSV_EOL, UTF8_BOM } from "../utils/csv.js";
 import { buildProjectWorkbook } from "../services/project-export.service.js";
 
@@ -412,25 +413,7 @@ projectRouter.post("/bulk", requirePermission(permissions.PROJECTS_MANAGE), vali
 
 /* ---------- Assignments ---------- */
 
-/**
- * Authorisation for assignments:
- *  - SUPER_ADMIN / ADMIN: can assign anyone to any project
- *  - MANAGER / TEAM_LEAD: can assign themselves and their direct reports, only to projects they already belong to
- */
-async function canModifyAssignment(req: any, projectId: string, targetUserId: string): Promise<boolean> {
-  if (PRIVILEGED_ROLES.has(req.user.role)) return true;
-  if (!["MANAGER", "TEAM_LEAD"].includes(req.user.role)) return false;
-
-  const managerHasProject = await prisma.userProjectAssignment.findFirst({
-    where: { projectId, userId: req.user.id }
-  });
-  if (!managerHasProject) return false;
-
-  if (targetUserId === req.user.id) return true;
-  const target = await prisma.user.findUnique({ where: { id: targetUserId }, select: { managerId: true } });
-  return target?.managerId === req.user.id;
-}
-
+// Who may assign whom: services/project-assign.service.ts.
 projectRouter.get("/:id/assignments", async (req, res) => {
   const projectId = String(req.params.id);
   // The roster carries email addresses and roles, and this router only requires a session — so
@@ -468,14 +451,10 @@ const assignSchema = z.object({
 projectRouter.post("/:id/assignments", validate(assignSchema), async (req, res) => {
   const projectId = String(req.params.id);
   const targetUserId = req.body.userId;
-  if (!(await canModifyAssignment(req, projectId, targetUserId))) {
+  if (!(await mayAssignToProject(req.user!, projectId, targetUserId))) {
     throw new AppError(403, "You can only assign yourself or your direct reports to projects you belong to");
   }
-  const created = await prisma.userProjectAssignment.upsert({
-    where: { userId_projectId: { userId: targetUserId, projectId } },
-    update: {},
-    create: { userId: targetUserId, projectId }
-  });
+  const created = await writeProjectAssignment(prisma, projectId, targetUserId);
   await audit(req.user!.id, "project.user_assigned", "Project", projectId, { userId: targetUserId });
   res.status(201).json(created);
 });
@@ -483,7 +462,7 @@ projectRouter.post("/:id/assignments", validate(assignSchema), async (req, res) 
 projectRouter.delete("/:id/assignments/:userId", async (req, res) => {
   const projectId = String(req.params.id);
   const targetUserId = String(req.params.userId);
-  if (!(await canModifyAssignment(req, projectId, targetUserId))) {
+  if (!(await mayAssignToProject(req.user!, projectId, targetUserId))) {
     throw new AppError(403, "Not allowed to unassign this user");
   }
   await prisma.userProjectAssignment.deleteMany({ where: { projectId, userId: targetUserId } });

@@ -2,6 +2,7 @@
  * Attendance (V17 UI v2): the shell for My attendance, Team, Organisation and Leave.
  *
  * Routes: /app/attendance (mine), /team, /org, and /leave (+ /requests, /holidays) when leave is on.
+ * Probation is a People page (/app/people/probation); /org?view=probation redirects there.
  * The screens themselves live in components/attendance/*; this file only decides which one to show.
  *
  * VISIBILITY: Team shows only for the roles the server's teamScopeFor accepts, Organisation only for
@@ -10,18 +11,18 @@
  *
  * MOTION: opacity/transform only, behind `motion-safe:`.
  */
-import { CalendarCheck, Fingerprint, Home, Plane, Users2 } from "lucide-react";
+import { CalendarCheck, CalendarDays, Fingerprint, Home, Plane, Users2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { NavLink, useLocation } from "react-router";
+import { Navigate, NavLink, useLocation } from "react-router";
 import { teamViewFromSearch } from "../lib/ai-summary";
 import { PageHeader } from "../components/PageHeader";
 import { MyAnalyticsSection } from "../components/attendance/AttendanceAnalytics";
 import { TeamInsightsView } from "../components/attendance/insights/TeamInsightsView";
 import { AdminCancelLeave } from "../components/attendance/AdminCancelLeave";
 import { CompOffInbox } from "../components/attendance/CompOff";
-import { OvertimeInbox, useOvertime } from "../components/attendance/Overtime";
+import { OvertimeInbox, useOvertimeToDecide } from "../components/attendance/Overtime";
 import { LateMarksInbox, useLateMarksOn } from "../components/attendance/LateMarks";
-import { RegularizationInbox, useRegularization } from "../components/attendance/Regularization";
+import { RegularizationInbox, useCorrectionsToDecide } from "../components/attendance/Regularization";
 import { ApprovedCorrections } from "../components/attendance/ApprovedCorrections";
 import { ApprovalDelegations } from "../components/attendance/ApprovalDelegations";
 import { ApprovalsInbox } from "../components/attendance/ApprovalsInbox";
@@ -32,16 +33,19 @@ import { Segmented } from "../components/attendance/attendance-ui";
 import { TeamAttendanceCalendar } from "../components/attendance/TeamAttendanceCalendar";
 import { WhosInBoard } from "../components/attendance/TeamViews";
 import { useLeaveEnabled } from "../components/attendance/use-leave";
-import { ProbationAdminView } from "../components/attendance/Probation";
-import { MyWfh, WfhInbox, WfhReportView, useProbationEnabled, useWfhEnabled } from "../components/attendance/WorkFromHome";
+import { MyWfh, NotAnEmployeeNotice, WfhInbox, WfhReportView, useIsEmployee, useProbationEnabled, useWfhEnabled } from "../components/attendance/WorkFromHome";
 import { useMyToday } from "../components/PunchIn";
 import { EmptyState } from "../components/ui/empty-state";
 import { ORG_VIEW_ROLES, canManageProbation } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useMediaQuery } from "../lib/use-media-query";
+import { ROSTER_HEADERS, RosterTab, rosterView } from "../components/attendance/roster/RosterTab";
+import { rosterShown, useRosterStatus } from "../lib/roster-api";
 import { useTeamFilters } from "../lib/team-filters";
 import { cn } from "../lib/utils";
 import { useAuthStore } from "../store/auth";
+import { IfModule } from "../components/access/IfModule";
+import { pageAllowed, useModuleAllowed } from "../lib/module-access";
 
 const LEAVE_HEADER = { title: "Leave", description: "Request time off, track your requests and see your holidays.", icon: Plane };
 // Leave off but work from home on: the same route shows the work-from-home screen, so it is named and iconed for that.
@@ -53,28 +57,46 @@ function headerFor(onLeave: boolean, leaveOn: boolean) {
   return leaveOn ? LEAVE_HEADER : WFH_HEADER;
 }
 
+/** NavLink ignores the query, so the two tabs on /app/attendance are told apart here. */
+function isCurrent(to: string, pathname: string, onRoster: boolean): boolean {
+  if (to.includes("?tab=roster")) return onRoster;
+  if (to === "/app/attendance") return pathname === to && !onRoster;
+  return pathname.startsWith(to);
+}
+
 export function AttendancePage() {
   const role = useAuthStore((s) => s.user?.role ?? "");
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const leaveOn = useLeaveEnabled();
+  const roster = useRosterStatus();
   const wfhOn = useWfhEnabled();
   const canSeeTeam = TEAM_VIEW_ROLES.has(role);
   const probationOn = useProbationEnabled();
-  // HR roles reach Organisation only for the Probation view, so the tab shows once that is on.
   const authUser = useAuthStore((s) => s.user);
-  const canSeeOrg = ORG_VIEW_ROLES.has(role) || (Boolean(authUser) && canManageProbation({ role, permissions: authUser?.permissions ?? [] }) && probationOn);
+  const canSeeOrg = ORG_VIEW_ROLES.has(role);
   const onTeam = pathname.startsWith("/app/attendance/team");
   const onOrg = pathname.startsWith("/app/attendance/org");
   const onLeave = pathname.startsWith("/app/attendance/leave");
+  // The roster is a tab of the first page, shown only once the server says there is something to see.
+  const rosterOn = rosterShown(roster);
+  const onRoster = !onTeam && !onOrg && !onLeave && rosterOn && new URLSearchParams(search).get("tab") === "roster";
   const tabs = [
     { to: "/app/attendance", label: "My attendance", end: true },
     ...(canSeeTeam ? [{ to: "/app/attendance/team", label: "Team", end: false }] : []),
     ...(canSeeOrg ? [{ to: "/app/attendance/org", label: "Organisation", end: false }] : []),
     // Work from home has its own screen, so the tab stays when only that is on.
-    ...(leaveOn || wfhOn ? [{ to: leaveOn ? "/app/attendance/leave" : "/app/attendance/leave/wfh", label: leaveOn ? "Leave" : "Work from home", end: false }] : [])
-  ];
+    ...(leaveOn || wfhOn ? [{ to: leaveOn ? "/app/attendance/leave" : "/app/attendance/leave/wfh", label: leaveOn ? "Leave" : "Work from home", end: false }] : []),
+    ...(rosterOn ? [{ to: "/app/attendance?tab=roster", label: "Roster", end: true }] : [])
+  ].filter((tab) => pageAllowed(authUser, tab.to));
 
-  const header = headerFor(onLeave, leaveOn);
+  // Probation is a People page now. Old links, and HR people who opened Organisation only for it, go there.
+  const probationView = new URLSearchParams(search).get("view") === "probation";
+  const hrOnlyOrg = !canSeeOrg && probationOn && canManageProbation({ role, permissions: authUser?.permissions ?? [] });
+  if (onOrg && (probationView || hrOnlyOrg)) return <Navigate to="/app/people/probation" replace />;
+
+  const header = onRoster
+    ? { ...ROSTER_HEADERS[rosterView(new URLSearchParams(search), Boolean(roster?.plans))], icon: CalendarDays }
+    : headerFor(onLeave, leaveOn);
 
   return (
     <div className="grid min-w-0 gap-5">
@@ -86,12 +108,11 @@ export function AttendancePage() {
               key={tab.to}
               to={tab.to}
               end={tab.end}
-              className={({ isActive }) =>
-                cn(
-                  "focus-ring -mb-px inline-flex min-h-[44px] shrink-0 items-center border-b-2 px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-                  isActive ? "border-primary text-foreground" : "border-transparent"
-                )
-              }
+              aria-current={isCurrent(tab.to, pathname, onRoster) ? "page" : undefined}
+              className={cn(
+                "focus-ring -mb-px inline-flex min-h-[44px] shrink-0 items-center border-b-2 px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                isCurrent(tab.to, pathname, onRoster) ? "border-primary text-foreground" : "border-transparent"
+              )}
             >
               {tab.label}
             </NavLink>
@@ -104,18 +125,28 @@ export function AttendancePage() {
       {onOrg && canSeeOrg && <OrgPanel />}
       {onOrg && !canSeeOrg && <EmptyState icon={Users2} title="Organisation analytics are for admins" description="Ask an admin if you need workspace-wide attendance figures." />}
       {onLeave && <LeavePanel leaveOn={leaveOn} wfhOn={wfhOn} />}
-      {!onTeam && !onOrg && !onLeave && (
-        <div className="grid min-w-0 gap-6">
-          <MyAttendanceView />
-          <MyAnalyticsSection />
-        </div>
+      {onRoster && <RosterTab />}
+      {!onTeam && !onOrg && !onLeave && !onRoster && (
+        <MyPanel />
       )}
+    </div>
+  );
+}
+
+function MyPanel() {
+  if (!useIsEmployee()) return <NotAnEmployeeNotice />;
+  return (
+    <div className="grid min-w-0 gap-6">
+      <MyAttendanceView />
+      <MyAnalyticsSection />
     </div>
   );
 }
 
 function LeavePanel({ leaveOn, wfhOn }: Readonly<{ leaveOn: boolean; wfhOn: boolean }>) {
   const { pathname } = useLocation();
+  const employee = useIsEmployee();
+  if (!employee && (leaveOn || wfhOn)) return <NotAnEmployeeNotice />;
   // Leave off but work from home on: the work-from-home screen stands alone, leave-only screens stay hidden.
   if (!leaveOn && wfhOn) return <MyWfh />;
   if (!leaveOn) {
@@ -132,32 +163,24 @@ function LeavePanel({ leaveOn, wfhOn }: Readonly<{ leaveOn: boolean; wfhOn: bool
   );
 }
 
-type OrgTab = "analytics" | "wfh" | "probation";
+type OrgTab = "analytics" | "wfh";
 
-/** Organisation: analytics, plus the HR policy views when those are on. ?view=wfh|probation opens one directly. */
-function defaultOrgTab(isAdmin: boolean): OrgTab {
-  return isAdmin ? "analytics" : "probation";
-}
-
+/** Organisation (admins): analytics, plus the work-from-home report when that is on. ?view=wfh opens it directly. */
 function OrgPanel() {
   const wfhOn = useWfhEnabled();
-  const probationOn = useProbationEnabled();
-  const isAdmin = ORG_VIEW_ROLES.has(useAuthStore((s) => s.user?.role ?? ""));
   const { search } = useLocation();
   const viewParam = new URLSearchParams(search).get("view");
-  const [tab, setTab] = useState<OrgTab>(viewParam === "wfh" || viewParam === "probation" ? viewParam : defaultOrgTab(isAdmin));
+  const [tab, setTab] = useState<OrgTab>(viewParam === "wfh" ? "wfh" : "analytics");
   const options = [
-    ...(isAdmin ? [{ value: "analytics" as const, label: "Analytics" }] : []),
-    ...(isAdmin && wfhOn ? [{ value: "wfh" as const, label: "Work from home" }] : []),
-    ...(probationOn ? [{ value: "probation" as const, label: "Probation" }] : [])
+    { value: "analytics" as const, label: "Analytics" },
+    ...(wfhOn ? [{ value: "wfh" as const, label: "Work from home" }] : [])
   ];
-  const active: OrgTab = options.some((o) => o.value === tab) ? tab : (options[0]?.value ?? "analytics");
+  const active: OrgTab = options.some((o) => o.value === tab) ? tab : "analytics";
   return (
     <div className="grid min-w-0 gap-4">
       {options.length > 1 && <Segmented label="Organisation view" value={active} onChange={setTab} options={options} className="w-full sm:w-fit" />}
-      {isAdmin && active === "analytics" && <OrgAnalyticsView />}
+      {active === "analytics" && <OrgAnalyticsView />}
       {active === "wfh" && <WfhReportView />}
-      {active === "probation" && <ProbationAdminView />}
     </div>
   );
 }
@@ -180,11 +203,12 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
   const admin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN" || s.user?.role === "ADMIN");
   const lateness = today.data?.latenessEnabled ? { enabled: true, expectedStartMinute: today.data.expectedStartMinute ?? 570 } : null;
   // 7.0.0: attendance corrections are decided here too, and need attendance, not leave.
-  const regOn = Boolean(useRegularization());
-  const otClaims = Boolean(useOvertime()?.requireApproval);
+  const regOn = useCorrectionsToDecide();
+  const otClaims = useOvertimeToDecide();
   // 7.x late marks: proposals from repeated late punch-ins (a super admin decides; others read).
   const lateMarksOn = useLateMarksOn();
   const wfhOn = useWfhEnabled();
+  const whoIsOff = useModuleAllowed("leave.who_is_off");
   const rail = leaveOn || regOn || otClaims || lateMarksOn || wfhOn;
   // Department / manager / location filters, sort and group live in the URL and follow every tab.
   const filters = useTeamFilters();
@@ -197,7 +221,7 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
   const options = [
     { value: "board" as const, label: "Who's in" },
     ...(rail && !wide ? [{ value: "approvals" as const, label: "Approvals" }] : []),
-    ...(leaveOn ? [{ value: "calendar" as const, label: wide ? "Team calendar" : "Calendar" }] : []),
+    ...(leaveOn && whoIsOff ? [{ value: "calendar" as const, label: wide ? "Team calendar" : "Calendar" }] : []),
     { value: "insights" as const, label: "Insights" }
   ];
 
@@ -209,25 +233,25 @@ function TeamPanel({ leaveOn }: Readonly<{ leaveOn: boolean }>) {
           <WhosInBoard leaveOn={leaveOn} lateness={lateness} filters={filters} />
           {rail && wide && (
             <div className="grid min-w-0 content-start gap-4">
-              {leaveOn && <ApprovalsInbox />}
-              {leaveOn && <CompOffInbox />}
-              <WfhInbox />
-              <RegularizationInbox />
-              <ApprovedCorrections />
-              <OvertimeInbox />
-              <LateMarksInbox />
-              {leaveOn && <ApprovalDelegations />}
+              <IfModule module="leave.approvals">{leaveOn && <ApprovalsInbox />}</IfModule>
+              <IfModule module="leave.comp_off">{leaveOn && <CompOffInbox />}</IfModule>
+              <IfModule module="leave.wfh"><WfhInbox /></IfModule>
+              <IfModule module="attendance.team"><RegularizationInbox /></IfModule>
+              <IfModule module="attendance.team"><ApprovedCorrections /></IfModule>
+              <IfModule module="attendance.overtime"><OvertimeInbox /></IfModule>
+              <IfModule module="attendance.late_marks"><LateMarksInbox /></IfModule>
+              <IfModule module="leave.delegation">{leaveOn && <ApprovalDelegations />}</IfModule>
             </div>
           )}
         </div>
       )}
-      {tab === "approvals" && leaveOn && <ApprovalsInbox />}
-      {tab === "approvals" && leaveOn && <CompOffInbox />}
-      {tab === "approvals" && <WfhInbox />}
-      {tab === "approvals" && <RegularizationInbox />}
-      {tab === "approvals" && <ApprovedCorrections />}
-      {tab === "approvals" && <OvertimeInbox />}
-      {tab === "approvals" && <LateMarksInbox />}
+      <IfModule module="leave.approvals">{tab === "approvals" && leaveOn && <ApprovalsInbox />}</IfModule>
+      <IfModule module="leave.comp_off">{tab === "approvals" && leaveOn && <CompOffInbox />}</IfModule>
+      {tab === "approvals" && <IfModule module="leave.wfh"><WfhInbox /></IfModule>}
+      {tab === "approvals" && <IfModule module="attendance.team"><RegularizationInbox /></IfModule>}
+      {tab === "approvals" && <IfModule module="attendance.team"><ApprovedCorrections /></IfModule>}
+      {tab === "approvals" && <IfModule module="attendance.overtime"><OvertimeInbox /></IfModule>}
+      {tab === "approvals" && <IfModule module="attendance.late_marks"><LateMarksInbox /></IfModule>}
       {tab === "approvals" && leaveOn && <ApprovalDelegations />}
       {tab === "calendar" && leaveOn && <TeamAttendanceCalendar lateness={lateness} filters={filters} />}
       {tab === "calendar" && leaveOn && admin && <AdminCancelLeave />}

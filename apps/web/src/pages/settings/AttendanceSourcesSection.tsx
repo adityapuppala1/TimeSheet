@@ -15,6 +15,7 @@ import { AttendanceConfirmDelete } from "./AttendanceConfirmDelete";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/empty-state";
+import { CSV_ACCEPT, FileDropzone } from "../../components/ui/file-dropzone";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
@@ -318,6 +319,7 @@ function ChannelsNote() {
 function CsvImport({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
   const [csv, setCsv] = useState("");
+  const [chosen, setChosen] = useState<File[]>([]);
   const [matchField, setMatchField] = useState<AttendanceMatchField>("EMAIL");
   const [preview, setPreview] = useState<CsvPreview | null>(null);
   const [summary, setSummary] = useState<CsvCommitSummary | null>(null);
@@ -354,23 +356,25 @@ function CsvImport({ readOnly }: { readOnly: boolean }) {
         Columns: <code>identifier,date,punch_in,punch_out,external_ref</code> (the last two optional). Times as <code>HH:mm</code> in each
         person's own timezone, or full ISO timestamps. Up to 5,000 rows. Importing the same file twice changes nothing.
       </p>
+      <FileDropzone
+        aria-label="CSV file"
+        files={chosen}
+        maxFiles={1}
+        accept={CSV_ACCEPT}
+        disabled={readOnly}
+        hint="One CSV file, up to 5,000 rows"
+        onChange={(files) => {
+          setChosen(files);
+          const show = (text: string) => {
+            setCsv(text);
+            setPreview(null);
+            setSummary(null);
+          };
+          if (files[0]) runInBackground(files[0].text().then(show));
+          else show("");
+        }}
+      />
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          type="file"
-          accept=".csv,text/csv"
-          aria-label="CSV file"
-          className="min-w-0 flex-1 basis-56"
-          disabled={readOnly}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            runInBackground(file.text().then((text) => {
-              setCsv(text);
-              setPreview(null);
-              setSummary(null);
-            }));
-          }}
-        />
         <Select value={matchField} onValueChange={(v) => setMatchField(v as AttendanceMatchField)}>
           <SelectTrigger aria-label="Identifier column holds" className="w-full sm:w-44"><SelectValue /></SelectTrigger>
           <SelectContent>

@@ -13,6 +13,7 @@
  */
 import { AlertTriangle, Check, Paperclip, X } from "lucide-react";
 import { useId, useState } from "react";
+import { decidesAsLine } from "../../lib/decides-as";
 import { requestRangeText } from "../../lib/leave-ui";
 import { punchDaysNote } from "../../lib/punch-leave-guards";
 import { cn } from "../../lib/utils";
@@ -70,6 +71,7 @@ export function ApprovalCard({ request, overlap, busy = false, onApprove, onReje
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: leaveColour(request.leaveType.colour) }} aria-hidden="true" />
             <span className="truncate">{request.leaveType.name}</span>
           </p>
+          {decidesAsLine(request) && <p className="text-xs text-muted-foreground">{decidesAsLine(request)}</p>}
         </div>
       </div>
 

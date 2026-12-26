@@ -1,6 +1,7 @@
 /** Phase 6 offboarding helpers (pure). Days are the server's, shown in UTC; never the browser clock (plan 6 D17). */
 import { HR_EXIT_STATUS_LABELS, HR_EXIT_TYPE_LABELS, type HrExitStatus, type HrExitView, type HrExitType } from "@timesheet/shared";
 import { hrExpiryDay } from "./hr-documents";
+import { daysBetween, shortDay, weekShortDay } from "./hr-exit-work";
 import { HR_RATE_LIMIT_UNAVAILABLE_MESSAGE, isRateLimitUnavailable } from "./hr-rate-limit";
 
 export type ExitTone = "default" | "warning" | "success" | "muted";
@@ -176,17 +177,35 @@ export interface ExitLifecycle {
   current: number;
 }
 
-/** The exit's path from the fields it already carries. Null for a withdrawn exit (nothing left to walk). Pure. */
-export function exitLifecycle(exit: Pick<HrExitView, "status" | "interview" | "fnfStatus" | "submittedOn" | "lastWorkingDate">): ExitLifecycle | null {
+interface ExitFacts {
+  /** The workspace's own day, from the server. */
+  today?: string;
+  settlement?: { paidOn: string | null; dueOn: string | null } | null;
+}
+
+function settlementHint(s: ExitFacts["settlement"]): { hint?: string } {
+  if (s?.paidOn) return { hint: `Paid ${shortDay(s.paidOn)}` };
+  return s?.dueOn ? { hint: `Due ${weekShortDay(s.dueOn)}` } : {};
+}
+
+/** The exit's five steps from the server's days. Null for a withdrawn exit (nothing left to walk). Pure. */
+export function exitLifecycle(
+  exit: Pick<HrExitView, "status" | "fnfStatus" | "submittedOn" | "lastWorkingDate"> & Partial<Pick<HrExitView, "type" | "timeline">>,
+  facts: ExitFacts = {}
+): ExitLifecycle | null {
   if (exit.status === "WITHDRAWN") return null;
   const accepted = exit.status === "ACCEPTED" || exit.status === "COMPLETED";
-  const done = [true, accepted, exit.interview !== null, exit.fnfStatus === "SIGNED_OFF", exit.status === "COMPLETED"];
+  const last = exit.lastWorkingDate;
+  const served = exit.status === "COMPLETED" || (accepted && Boolean(last && facts.today && facts.today > last));
+  const paid = facts.settlement ? facts.settlement.paidOn !== null : exit.fnfStatus === "SIGNED_OFF";
+  const done = [true, accepted, served, served, paid];
+  const acceptedOn = exit.timeline?.find((t) => t.label === "Accepted by HR" || t.label === "Approved")?.day;
   const steps = [
-    { id: "submitted", label: "Submitted", hint: exitDayText(exit.submittedOn) },
-    { id: "accepted", label: "Accepted" },
-    { id: "interview", label: "Exit interview" },
-    { id: "fnf", label: "F&F settled" },
-    { id: "left", label: "Last day", ...(exit.lastWorkingDate && { hint: exitDayText(exit.lastWorkingDate) }) }
+    { id: "submitted", label: exit.type && exit.type !== "RESIGNATION" ? "Recorded" : "Resigned", hint: shortDay(exit.submittedOn) },
+    { id: "accepted", label: "Accepted", ...(acceptedOn && { hint: shortDay(acceptedOn) }) },
+    { id: "served", label: "Notice served", ...(last && { hint: `${daysBetween(exit.submittedOn, last)} days` }) },
+    { id: "left", label: "Last working day", ...(last && { hint: weekShortDay(last) }) },
+    { id: "settlement", label: "Settlement", ...settlementHint(facts.settlement) }
   ];
   const first = done.findIndex((d) => !d);
   return { steps, current: first === -1 ? steps.length : first };
@@ -203,6 +222,6 @@ export function exitNextStep(
   if (can.accept) return { key: "accept", title: "Accept this resignation", body: "Set the last working day and start the exit." };
   if (can.handOffFnf) return { key: "handoff", title: "Hand off the F&F inputs", body: "Tell payroll the details for the final settlement are ready." };
   if (can.requestFnfSignoff) return { key: "signoff", title: "Ask for F&F sign-off", body: "An HR admin signs off the final settlement inputs." };
-  if (can.interview && exit.interview === null && exit.status === "ACCEPTED") return { key: "interview", title: "Record the exit interview", body: "It is in the confidential section below." };
+  if (can.interview && exit.interview === null && exit.status === "ACCEPTED") return { key: "interview", title: "Record the exit interview", body: "It is under the Exit interview tab." };
   return { key: "wait", title: "Nothing is needed from you right now", body: exit.pendingRequestKind ? pendingRequestText(exit.pendingRequestKind) : exitStatusLabel(exit.status) };
 }

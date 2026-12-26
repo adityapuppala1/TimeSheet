@@ -247,7 +247,8 @@ describe("starting on real MySQL (Task 3)", () => {
     if (!outcome.ok) expect(outcome.error).toMatchObject({ statusCode: 409, code: expect.stringMatching(/^(HR_CHECKLIST_RUN_EXISTS|HR_REQUEST_BUSY)$/) });
     const open = await tenant.hrChecklistRun.findMany({ where: { subjectUserId: ids.joiner, status: "OPEN" }, select: { id: true, openKey: true } });
     expect(open).toEqual([{ id: first.runId, openKey: `ONBOARDING:user:${ids.joiner}` }]);
-    expect(await tenant.hrChecklistTask.count({ where: { runId: first.runId } })).toBe(11);
+    // The eleven, and phase 5's without the assets task: that module is off here.
+    expect(await tenant.hrChecklistTask.count({ where: { runId: first.runId } })).toBe(15);
     expect(await tenant.auditLog.count({ where: { action: "hr.checklist_started", entityId: first.runId } })).toBe(1);
     expect(await tenant.auditLog.count({ where: { action: "hr.checklist_started", actorId: ids.hr } })).toBe(0);
 
@@ -261,7 +262,7 @@ describe("starting on real MySQL (Task 3)", () => {
     expect(await tenant.hrChecklistRun.count({ where: { subjectUserId: ids.joiner2, status: "OPEN" } })).toBe(1);
     const joiner2Runs = (await tenant.hrChecklistRun.findMany({ where: { subjectUserId: ids.joiner2 }, select: { id: true } })).map((r) => r.id);
     expect(joiner2Runs).toHaveLength(1);
-    expect(await tenant.hrChecklistTask.count({ where: { runId: { in: joiner2Runs } } })).toBe(11);
+    expect(await tenant.hrChecklistTask.count({ where: { runId: { in: joiner2Runs } } })).toBe(15);
   });
 });
 
@@ -326,7 +327,7 @@ describe("what a start reads under its locks, on real MySQL (Task 3)", () => {
 });
 
 describe("the migration on real MySQL (Task 3)", () => {
-  it("the seeded template exists once after the migration runs twice, with 11 tasks and the PAN and address document requirements", async () => {
+  it("the seeded template exists once after the migration runs twice, with 11 tasks (and phase 5's five) and the PAN and address document requirements", async () => {
     // global-setup ran it once (prisma migrate deploy); run the same file again, whole, as a rerun would.
     const sql = fs.readFileSync(MIGRATION, "utf8");
     const conn = await mariadb.createConnection({ ...mysqlConnectionConfig(process.env.DATABASE_URL ?? ""), multipleStatements: true });
@@ -339,7 +340,8 @@ describe("the migration on real MySQL (Task 3)", () => {
     expect(seeded).toHaveLength(1);
     expect(seeded[0]).toMatchObject({ id: SEED_ID, code: "STANDARD_JOINING", kind: "ONBOARDING", archivedAt: null });
     const tasks = await tenant.hrChecklistTemplateTask.findMany({ where: { templateId: SEED_ID }, orderBy: { sortOrder: "asc" } });
-    expect(tasks).toHaveLength(11);
+    expect(tasks.filter((t) => t.sortOrder <= 11)).toHaveLength(11);
+    expect(tasks).toHaveLength(16);
     const types = await tenant.hrDocumentType.findMany({ where: { code: { in: ["PAN_CARD", "ADDRESS_PROOF"] } }, select: { id: true, code: true } });
     const typeId = (code: string) => types.find((t) => t.code === code)?.id;
     expect(typeId("PAN_CARD")).toBeTruthy();
@@ -910,7 +912,8 @@ describe("pre-joiner runs on real MySQL (plan 4b Task 4)", () => {
     if (!outcome.ok) expect(outcome.error).toMatchObject({ statusCode: 409, code: expect.stringMatching(/^(HR_CHECKLIST_RUN_EXISTS|HR_REQUEST_BUSY)$/) });
     const open = await tenant.hrChecklistRun.findMany({ where: { preJoinerId: asha, status: "OPEN" }, select: { id: true, openKey: true, subjectUserId: true } });
     expect(open).toEqual([{ id: first.runId, openKey: `ONBOARDING:prejoiner:${asha}`, subjectUserId: null }]);
-    expect(await tenant.hrChecklistTask.count({ where: { runId: first.runId } })).toBe(11);
+    // The eleven, and phase 5's without the assets task: that module is off here.
+    expect(await tenant.hrChecklistTask.count({ where: { runId: first.runId } })).toBe(15);
     // Her EMPLOYEE tasks wait in the HR queue; her MANAGER tasks went to her manager.
     const owners = await tenant.hrChecklistTask.findMany({ where: { runId: first.runId }, select: { ownerRole: true, assigneeId: true } });
     for (const t of owners) expect(t.assigneeId).toBe(t.ownerRole === "MANAGER" ? ids.manager : null);
@@ -960,7 +963,7 @@ describe("pre-joiner runs on real MySQL (plan 4b Task 4)", () => {
     expect(dayKey(done.dueDate)).toBe(dayKey(plus(oldAnchor, done.offsetDays)));
     for (const t of stored.filter((r) => r.status === "TODO")) expect(dayKey(t.dueDate)).toBe(dayKey(plus(newAnchor, t.offsetDays)));
     const redated = await tenant.auditLog.findMany({ where: { action: "hr.checklist_redated", entityId: started.id }, select: { metadata: true, actorType: true, actorId: true } });
-    expect(redated).toEqual([{ metadata: { runId: started.id, tasks: 10 }, actorType: "SYSTEM", actorId: null }]);
+    expect(redated).toEqual([{ metadata: { runId: started.id, tasks: 14 }, actorType: "SYSTEM", actorId: null }]);
 
     // And many times over, truly at once: each side succeeds or is 409 HR_REQUEST_BUSY, never a deadlock or a 500.
     // Tasks with no document requirement (a document task waits for its check, D9).

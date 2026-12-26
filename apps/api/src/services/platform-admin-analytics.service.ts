@@ -42,6 +42,7 @@ import { getTenantClient } from "../config/prisma.js";
 import { tenantContext } from "../config/tenant-context.js";
 import { mapWithConcurrency } from "../utils/bounded-map.js";
 import { decryptSecret } from "../utils/encryption.js";
+import { NOT_PRIVATE_MAIL } from "./private-mail.js";
 import { platformDate, startOfPlatformMonth } from "../utils/platform-time.js";
 
 export interface OrgAnalyticsSummary {
@@ -107,7 +108,7 @@ async function summarizeOrg(org: { id: string; slug: string; name: string; statu
       // Grouped by status rather than two counts: SENT/FAILED/QUEUED come from one scan, and a
       // queued row is neither a success nor a failure yet — collapsing it into either would make a
       // provider outage look like a delivery problem, or hide one.
-      client.emailLog.groupBy({ by: ["status"], where: { createdAt: { gte: startOfMonth() } }, _count: { _all: true } }),
+      client.emailLog.groupBy({ by: ["status"], where: { ...NOT_PRIVATE_MAIL, createdAt: { gte: startOfMonth() } }, _count: { _all: true } }),
       client.emailLog.count({ where: { template: "digest.practice_update", status: { in: ["SENT", "QUEUED"] }, createdAt: { gte: startOfMonth() } } })
     ]);
 
@@ -395,7 +396,7 @@ async function readTenantUsage(
       client.ticket.groupBy({ by: ["status"], where: { deletedAt: null }, _count: { _all: true } }),
       client.aIUsageLog.aggregate({ _sum: { costUsdEstimate: true }, where: { createdAt: { gte: monthStart } } }),
       client.user.aggregate({ _max: { lastLoginAt: true } }),
-      client.emailLog.groupBy({ by: ["status"], where: { createdAt: { gte: monthStart } }, _count: { _all: true } })
+      client.emailLog.groupBy({ by: ["status"], where: { ...NOT_PRIVATE_MAIL, createdAt: { gte: monthStart } }, _count: { _all: true } })
     ]);
 
     const ticketCountsByStatus = Object.fromEntries(ticketGroups.map((group) => [group.status, group._count._all]));

@@ -17,8 +17,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const built = vi.hoisted(() => ({ clients: 0, disconnected: 0 }));
 
+/** What a query that names this gets back. */
+const answers = vi.hoisted(() => new Map<string, unknown[]>());
 const fakeClient = () => ({
-  $queryRawUnsafe: vi.fn(async () => []),
+  $queryRawUnsafe: vi.fn(async (sql: string) => [...answers].find(([part]) => sql.includes(part))?.[1] ?? []),
   $disconnect: vi.fn(async () => {
     built.disconnected += 1;
   })
@@ -66,6 +68,27 @@ beforeEach(() => {
   built.disconnected = 0;
   vi.clearAllMocks();
   __resetFleetHealthCacheForTests();
+});
+
+describe("the tables of private reports", () => {
+  it("are counted nowhere: their rows say how many reports there are", async () => {
+    const table = (TABLE_NAME: string, rows: number) => ({ TABLE_NAME, TABLE_ROWS: BigInt(rows), DATA_LENGTH: BigInt(rows * 1000), INDEX_LENGTH: 0n, DATA_FREE: 0n, AVG_ROW_LENGTH: 1n, ENGINE: "InnoDB", TABLE_COLLATION: null, AUTO_INCREMENT: null });
+    const index = (TABLE_NAME: string) => ({ TABLE_NAME, INDEX_NAME: "PRIMARY", COLUMN_NAME: "id", NON_UNIQUE: 0, CARDINALITY: 7n, SEQ_IN_INDEX: 1 });
+    // Windows and macOS servers keep the names in lower case.
+    const names = ["HrCase", "HrPrivateCase", "hrprivatecasefile"];
+    answers.set("information_schema.TABLES", [table("HrCase", 5), table("HrPrivateCase", 700), table("hrprivatecasefile", 900)]);
+    answers.set("information_schema.STATISTICS", names.map(index));
+    answers.set("information_schema.PROCESSLIST", ["HrCase", "HrPrivateCase"].map((t, i) => ({ ID: BigInt(i), USER: "u", HOST: null, COMMAND: "Query", TIME: 1, STATE: null, INFO: `SELECT * FROM \`${t}\`` })));
+    try {
+      const metrics = await getDatabaseMetrics("idle");
+      expect(metrics.schema.largestTables.map((t) => t.name)).toEqual(["HrCase"]);
+      expect(metrics.schema).toMatchObject({ tableCount: 1, estimatedRows: 5, dataBytes: 5000, indexCount: 1 });
+      expect(metrics.activeQueries).toHaveLength(1);
+      expect(JSON.stringify(metrics)).not.toMatch(/hrprivate/i);
+    } finally {
+      answers.clear();
+    }
+  });
 });
 
 describe("getFleetHealth — tenant clients", () => {

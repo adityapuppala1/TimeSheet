@@ -55,6 +55,7 @@ const issueSetPasswordLink = vi.fn(async () => SET_PASSWORD_URL);
 vi.mock("../../src/services/set-password-link.service.js", () => ({ issueSetPasswordLink }));
 
 const { userRouter } = await import("../../src/controllers/user.controller.js");
+const { grantRefusal } = await import("../../src/services/user-authority.service.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 const { dispatchTransactional } = await import("../../src/services/notify.service.js");
 const { audit } = await import("../../src/services/audit.service.js");
@@ -122,18 +123,54 @@ describe("granting HR roles", () => {
     expect(fake.byId("actor-admin")!.roleName).toBe("ADMIN");
   });
 
-  it("nobody grants themselves HR or HR_ADMIN, not even a super admin", async () => {
+  it("a super admin gives themselves HR and HR_ADMIN: its own audit row with the new role names only, and no re-keying of their account", async () => {
+    vi.mocked(audit).mockClear();
     actor = { id: "sa2", role: "SUPER_ADMIN" };
+    const passwordBefore = fake.byId("sa2")!.passwordHash;
     const res = await app()
       .patch("/api/users/sa2")
-      .send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "HR_ADMIN"] });
-    expect(res.status).toBe(403);
-    expect(res.body.message).toMatch(/yourself/i);
-    expect(fake.byId("sa2")!.userRoleNames).toEqual(["SUPER_ADMIN"]);
+      .send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "HR", "HR_ADMIN"] });
+    expect(res.status).toBe(200);
+    expect(res.body.rekey).toBeUndefined();
+    expect([...fake.byId("sa2")!.userRoleNames].sort()).toEqual(["HR", "HR_ADMIN", "SUPER_ADMIN"]);
+    expect(fake.byId("sa2")!.passwordHash).toBe(passwordBefore);
+    expect(issueSetPasswordLink).not.toHaveBeenCalled();
+    const own = vi.mocked(audit).mock.calls.filter((call) => call[1] === "user.self_role_granted");
+    expect(own).toEqual([["sa2", "user.self_role_granted", "User", "sa2", { roles: ["HR", "HR_ADMIN"] }]]);
 
-    const hr = await app().patch("/api/users/sa2").send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "HR"] });
-    expect(hr.status).toBe(403);
-    expect(hr.body.message).toMatch(/yourself/i);
+    // Saving again grants nothing new, and an edit of somebody else is never a self-grant.
+    await app().patch("/api/users/sa2").send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "HR", "HR_ADMIN"] });
+    await app().patch("/api/users/emp").send({ role: "HR" });
+    expect(vi.mocked(audit).mock.calls.filter((call) => call[1] === "user.self_role_granted")).toHaveLength(1);
+  });
+
+  it("a super admin takes a role off their own account again, any but super admin, under its own audit action", async () => {
+    vi.mocked(audit).mockClear();
+    actor = { id: "sa2", role: "SUPER_ADMIN" };
+    const save = (roles: string[], role = "SUPER_ADMIN") => app().patch("/api/users/sa2").send({ role, roles });
+    const removed = () => vi.mocked(audit).mock.calls.filter((call) => call[1] === "user.self_role_removed");
+    await save(["SUPER_ADMIN", "HR", "HR_ADMIN"]);
+    expect(removed()).toEqual([]);
+    expect((await save(["SUPER_ADMIN", "HR"])).status).toBe(200);
+    expect([...fake.byId("sa2")!.userRoleNames].sort()).toEqual(["HR", "SUPER_ADMIN"]);
+    expect(removed()).toEqual([["sa2", "user.self_role_removed", "User", "sa2", { roles: ["HR_ADMIN"] }]]);
+
+    const lost = await save(["HR"], "HR");
+    expect(lost.status).toBe(422);
+    expect(lost.body.message).toBe("You can't remove the super admin role from your own account. Ask another super admin if it really should be done.");
+    expect([...fake.byId("sa2")!.userRoleNames].sort()).toEqual(["HR", "SUPER_ADMIN"]);
+  });
+
+  it("the plan still counts when a super admin grants themselves, and a super admin acting as another role grants nothing", async () => {
+    hrmsCore = false;
+    actor = { id: "sa2", role: "SUPER_ADMIN" };
+    const noPlan = await app().patch("/api/users/sa2").send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "HR"] });
+    expect(noPlan.status).toBe(403);
+    expect(noPlan.body.message).toMatch(/plan/i);
+    hrmsCore = true;
+    actor = { id: "sa2", role: "ADMIN" };
+    expect((await app().patch("/api/users/sa2").send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "HR"] })).status).toBe(403);
+    expect(grantRefusal({ id: "hrAdmin", role: "HR_ADMIN" }, ["HR"], { targetId: "hrAdmin", alreadyHeld: ["HR_ADMIN"], hrmsCoreEnabled: true })).toMatch(/yourself/);
   });
 
   it("both roles are refused while the plan lacks HRMS core, with a message that names the plan", async () => {
@@ -181,6 +218,26 @@ describe("granting HR roles", () => {
     const created = await app().post("/api/users").send({ name: "Plain Person", email: "plain@x.io", role: "EMPLOYEE" });
     expect(created.status).toBe(201);
     expect(capability).not.toHaveBeenCalled();
+  });
+});
+
+describe("RECRUITER follows the HR rule (programme phase 3 D2)", () => {
+  it("a SUPER_ADMIN or an HR_ADMIN grants it, an ADMIN does not, a super admin may take it on, and not without HRMS core", async () => {
+    const grant = async (id = "emp") => (await app().patch(`/api/users/${id}`).send({ role: "RECRUITER" })).status;
+    asAdmin();
+    expect(await grant()).toBe(403);
+    expect(await grant("actor-admin")).toBe(403);
+    actor = { id: "sa2", role: "SUPER_ADMIN" };
+    expect((await app().patch("/api/users/sa2").send({ role: "SUPER_ADMIN", roles: ["SUPER_ADMIN", "RECRUITER"] })).status).toBe(200);
+    hrmsCore = false;
+    expect(await grant()).toBe(403);
+    expect(fake.byId("emp")!.roleName).toBe("EMPLOYEE");
+    hrmsCore = true;
+    expect(await grant()).toBe(200);
+    expect(fake.byId("emp")!.roleName).toBe("RECRUITER");
+    // Now a holder: an ADMIN can no longer change the account.
+    asAdmin();
+    expect((await app().patch("/api/users/emp").send({ name: "Renamed", role: "RECRUITER" })).status).toBe(403);
   });
 });
 

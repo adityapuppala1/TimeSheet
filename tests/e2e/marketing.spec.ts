@@ -48,7 +48,9 @@ test.describe("marketing pages", () => {
     });
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText(/what actually happened/i);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(/one record for/i);
+    // The h1 carries one stable sr-only sentence naming all five rotating phrases (HeroRotator), so
+    // this holds whichever phrase happens to be showing.
 
     // The hero shot is above the fold and eager-loaded, so it must be decoded by now. Checking
     // naturalWidth rather than visibility catches the case that matters: the <img> is present and
@@ -85,7 +87,7 @@ test.describe("marketing pages", () => {
      * so this assertion moved with it rather than the markup being bent to keep the old test green.
      */
     await page.goto("/#tour");
-    const insightsTab = page.getByRole("tab", { name: "Insights", exact: true });
+    const insightsTab = page.locator("#tour").getByRole("tab", { name: "Insights", exact: true });
     await insightsTab.click();
     await expect(insightsTab).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('img[src="/product/insights.png"]')).toBeVisible();
@@ -106,7 +108,7 @@ test.describe("marketing pages", () => {
     await page.goto("/#tour");
     const panel = page.locator("#tour-panel");
     for (const label of ["Timesheet", "Insights", "Security", "Goals"]) {
-      await page.getByRole("tab", { name: label, exact: true }).click();
+      await page.locator("#tour").getByRole("tab", { name: label, exact: true }).click();
       await expect(panel.locator("h3")).toHaveCount(1);
       await expect(panel.locator("img")).toHaveCount(1);
     }
@@ -116,19 +118,23 @@ test.describe("marketing pages", () => {
     // Twelve pills that each take a Tab press is an obstacle between a keyboard user and the rest
     // of the page, which is the reason for the roving tabindex this asserts.
     await page.goto("/#tour");
-    await expect(page.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
-    await page.getByRole("tab", { selected: true }).focus();
+    // Scoped to #tour: the "A day in TimeSphere" section is a tablist too, with its own tab stop.
+    const tour = page.locator("#tour");
+    await expect(tour.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+    await tour.getByRole("tab", { selected: true }).focus();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("tab", { name: "Tickets", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(tour.getByRole("tab", { name: "Tickets", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("End");
-    await expect(page.getByRole("tab", { selected: true })).toHaveAttribute("aria-selected", "true");
+    await expect(tour.getByRole("tab", { selected: true })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Home");
-    await expect(page.getByRole("tab", { name: "Dashboard", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(tour.getByRole("tab", { name: "Dashboard", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 
   test("the pricing comparison modal opens and closes", async ({ page }) => {
+    // The hero used to carry a "Compare plans" button; the approved hero replaced it with Start free /
+    // Take the tour, so the opener is now the pricing section's "Compare all features".
     await page.goto("/");
-    await page.getByRole("button", { name: /compare plans/i }).first().click();
+    await page.getByRole("button", { name: /compare plans|compare all features|full feature comparison/i }).first().click();
 
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: /compare plans/i })).toBeVisible();
@@ -142,7 +148,7 @@ test.describe("marketing pages", () => {
     await expect(page.getByRole("dialog")).toBeHidden();
 
     // The icon button is the other way out, and it's the one keyboard users reach first.
-    await page.getByRole("button", { name: /compare plans/i }).first().click();
+    await page.getByRole("button", { name: /compare plans|compare all features|full feature comparison/i }).first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
@@ -170,7 +176,9 @@ test.describe("marketing pages", () => {
 
   test("the landing and pitch pages link to each other and to sign-in", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("link", { name: /read the full story/i }).click();
+    // The approved closing section has two buttons (Start free / Take the tour) and no "Read the full
+    // story" link, so the way to the pitch deck from the landing page is the footer's "Why we built it".
+    await page.locator("footer").getByRole("link", { name: /why we built it/i }).click();
     await expect(page).toHaveURL(/\/pitch/);
 
     await page.getByRole("link", { name: /back to the product page/i }).click();
@@ -212,7 +220,7 @@ test.describe("marketing pages", () => {
   });
 
   test("the phone menu opens, navigates, and closes behind it", async ({ page }) => {
-    // Below md the section links collapse into this menu, so without it a phone visitor has no
+    // Below xl the section links collapse into this menu, so without it a phone visitor has no
     // way to reach pricing except by scrolling the entire page.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");

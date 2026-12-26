@@ -24,6 +24,7 @@ export * from "./hrms-profile.js";
 export * from "./hrms-documents.js";
 /* HRMS phase 3b: the policy library and privacy notice kinds, limits, schemas and views. */
 export * from "./hrms-policies.js";
+export * from "./hrms-policy-drafts.js";
 /* HRMS phase 4a: the checklist engine kinds, owners, statuses, limits, schemas and views. */
 export * from "./hrms-checklists.js";
 /* HRMS phase 4b: the pre-joiner statuses, reasons, limits, schemas and views. */
@@ -36,6 +37,29 @@ export * from "./hrms-offboarding.js";
 export * from "./hrms-payroll.js";
 /* HRMS phase 8: the data access log: categories, limits, the query schemas and the row and page views. */
 export * from "./hrms-access-report.js";
+/** HRMS programme phase 1: organisation, numbering, approval chains, People AI switches. */
+export * from "./hrms-organisation.js";
+export * from "./hrms-positions.js";
+export * from "./hrms-hiring.js";
+/** Programme phases 4 to 7: the contracts. Their modules are listed in HRMS_MODULES_NOT_READY (hrms.ts) until they are built. */
+export * from "./hrms-interviews-offers.js";
+export * from "./hrms-joining.js";
+export * from "./hrms-assets.js";
+export * from "./hrms-performance.js";
+export * from "./hrms-helpdesk.js";
+export * from "./hrms-expenses.js";
+export * from "./hrms-exits-pay.js";
+export * from "./hrms-insights.js";
+export * from "./hrms-roster.js";
+/** Announcements, short surveys and the training register. */
+export * from "./hrms-audience.js";
+export * from "./hrms-announcements.js";
+export * from "./hrms-surveys.js";
+export * from "./hrms-training.js";
+export * from "./hrms-connectors.js";
+export * from "./access-catalogue.js";
+export * from "./access-rules.js";
+export * from "./plan-access.js";
 import type { AiPreferences } from "./ai-preferences.js";
 /**
  * WHAT: the single `@timesheet/shared` package — every type/constant that both `apps/api` and
@@ -52,10 +76,41 @@ import type { AiPreferences } from "./ai-preferences.js";
 import type { AppearancePreference } from "./appearance.js";
 
 /** Descending privilege: `resolveHeldRoles` sorts by this order. HR and HR_ADMIN (HRMS) sit below
- *  ADMIN and above MANAGER. The Prisma `RoleName` enum APPENDS them instead, so MySQL keeps the stored
+ *  ADMIN and above MANAGER. RECRUITER sits just above EMPLOYEE, so a manager who also recruits signs in as a
+ *  manager. The Prisma `RoleName` enum APPENDS them instead, so MySQL keeps the stored
  *  index of every existing value; the two orders deliberately differ. */
-export const roles = ["SUPER_ADMIN", "ADMIN", "HR_ADMIN", "HR", "MANAGER", "TEAM_LEAD", "EMPLOYEE"] as const;
+export const roles = ["SUPER_ADMIN", "ADMIN", "HR_ADMIN", "HR", "MANAGER", "TEAM_LEAD", "RECRUITER", "EMPLOYEE"] as const;
 export type RoleName = (typeof roles)[number];
+
+/** Who an account belongs to. Only EMPLOYEE counts in attendance, leave, payroll, HR and reports. SYSTEM (intake and integration
+ *  accounts, AI identities) is set by the app and can be neither chosen nor changed by hand. */
+export const accountTypes = ["EMPLOYEE", "EXTERNAL", "SYSTEM"] as const;
+export type AccountType = (typeof accountTypes)[number];
+export const accountTypeLabels: Record<AccountType, string> = { EMPLOYEE: "Employee", EXTERNAL: "External", SYSTEM: "System" };
+
+/** GET /users/:id/account-type-impact: what is open for the person now. Nothing here is changed or deleted by the tag. */
+export interface AccountTypeImpact {
+  /** Waiting for a decision, or approved and still to come. */
+  openLeave: number;
+  /** Published roster days from today on. */
+  rosterDays: number;
+  openChecklists: number;
+  /** An exit that has started and is not completed. */
+  openExits: number;
+  /** Requests waiting for a decision. */
+  corrections: number;
+  workFromHome: number;
+  compOff: number;
+  overtime: number;
+  payRequests: number;
+  /** Claims not paid yet: draft, waiting, sent back or approved. */
+  expenseClaims: number;
+  /** Company equipment they hold. */
+  equipment: number;
+  /** Open payroll months (YYYY-MM, oldest first) that count the person now and will leave them out: months with their attendance,
+   *  leave or hours, and the current one. Not a locked month, and not one whose last locked version holds the person. */
+  payrollMonths: string[];
+}
 
 export const activityTypes = [
   "Learning",
@@ -143,7 +198,13 @@ export const permissions = {
   /// Templates, document types, notice and probation policy, payroll profiles.
   HR_CONFIG: "hr:config",
   /// Payroll periods and exports.
-  HR_PAYROLL: "hr:payroll"
+  HR_PAYROLL: "hr:payroll",
+  /// Programme phase 3: open and run the jobs one is the recruiter of; with hr:config, every job. Granted to RECRUITER,
+  /// HR_ADMIN and SUPER_ADMIN by 20261227100000_hrms_hiring. Reading every candidate is hr:view.
+  HR_HIRING: "hr:hiring",
+  /// Programme phase 8: read every pay record and prepare changes; with hr:approve, approve those of others. Granted to HR_ADMIN
+  /// and SUPER_ADMIN by 20270101100000_hrms_exits_pay. The HR role gets it by name only, in the pay settings.
+  HR_PAY: "hr:pay"
 } as const;
 
 export type Permission = (typeof permissions)[keyof typeof permissions];
@@ -155,7 +216,7 @@ export function isHrRole(role: string): role is HrRoleName {
   return (HR_ROLES as readonly string[]).includes(role);
 }
 
-/** The seven `hr:*` keys, in `permissions` order. */
+/** The nine `hr:*` keys, in `permissions` order. RECRUITER holds only hr:hiring. */
 export const HR_PERMISSIONS: readonly Permission[] = [
   permissions.HR_VIEW,
   permissions.HR_MANAGE,
@@ -163,7 +224,9 @@ export const HR_PERMISSIONS: readonly Permission[] = [
   permissions.HR_SENSITIVE_VIEW,
   permissions.HR_DOCUMENTS_SENSITIVE,
   permissions.HR_CONFIG,
-  permissions.HR_PAYROLL
+  permissions.HR_PAYROLL,
+  permissions.HR_HIRING,
+  permissions.HR_PAY
 ];
 export function isHrPermission(key: string): boolean {
   return key.startsWith("hr:");
@@ -185,6 +248,13 @@ export interface AuthUser {
    *  /auth/login; every other route answers 403 PASSWORD_CHANGE_REQUIRED meanwhile. */
   passwordChangeRequired?: boolean;
   permissions: Permission[];
+  /** Keys of ACCESS_CATALOGUE the active role has lost ("Roles & access", or the plan). Hide their menus, pages and tiles
+   *  with isPageOpen. The server refuses them whatever the browser shows. */
+  deniedModules?: string[];
+  /** Of those, what the workspace's plan leaves out for everybody, super admins included. */
+  planModules?: string[];
+  /** Sub-modules the workspace has switched off, whatever the role. For menus and pages only. */
+  closedModules?: string[];
   avatarUrl?: string | null;
   bio?: string | null;
   phoneNumber?: string | null;
@@ -1037,6 +1107,10 @@ export interface GlobalAISettings {
   openUiEnabled: boolean;
   /** Lets Ask AI search ticket, comment and help-manual text (search_documents). Default off. */
   documentSearchEnabled: boolean;
+  /** AI writes the messages on the Celebrations page; off, the built-in templates do. */
+  celebrationMessagesEnabled: boolean;
+  /** "HR data uses": the one provider HR data may go to (GET /settings/ai/providers). null: the same as the rest. */
+  hrDataProviderId: string | null;
   /** The embeddings model document search asks the OpenAI-compatible provider for. One of
    *  DOCUMENT_SEARCH_EMBEDDING_MODELS; changing it re-embeds the index. */
   documentSearchEmbeddingModel: DocumentSearchEmbeddingModel;
@@ -1315,6 +1389,32 @@ export interface PlanTierLimits {
   /** Monthly payroll checklists and provider export profiles; no salary calculation. Requires core
    *  AND `attendanceEnabled`, because the export it hands off is built from attendance. */
   hrmsPayrollEnabled: boolean;
+  /** Programme phase 2: positions, vacancies and the headcount plan. Requires core. */
+  hrmsPositionsEnabled: boolean;
+  /** Programme phase 2: requisitions (hiring requests) and, later, jobs and candidates. Requires core. */
+  hrmsHiringEnabled: boolean;
+  /** Programme phase 6: review cycles, goals and check-ins. Requires core. */
+  hrmsPerformanceEnabled: boolean;
+  /** Peer feedback, calibration and improvement plans. Requires hrmsPerformanceEnabled; it has no switch of its own. */
+  hrmsPerformanceAdvancedEnabled: boolean;
+  /** Programme phase 7: HR help, answers from policies and private reports. Requires core. */
+  hrmsHelpdeskEnabled: boolean;
+  /** Programme phase 7: expense claims with approvals. Requires core. */
+  hrmsExpensesEnabled: boolean;
+  /** Programme phase 5: company equipment and who has it. Requires core. */
+  hrmsAssetsEnabled: boolean;
+  /** Programme phase 8: encrypted pay history and pay reviews; no salary calculation. Requires core. */
+  hrmsPayEnabled: boolean;
+  /** News from HR with "please confirm". Requires core. */
+  hrmsAnnouncementsEnabled: boolean;
+  /** Short surveys, anonymous if wanted. Requires core. */
+  hrmsSurveysEnabled: boolean;
+  /** Courses, sessions, certificates and who has done what. Requires core. */
+  hrmsTrainingEnabled: boolean;
+  /** Job boards, background checks and e-signature. Requires core and hiring. */
+  hrmsConnectorsEnabled: boolean;
+  /** Programme phase 3: jobs open (or on hold) at once. UNLIMITED_PLAN_ITEMS = no limit. */
+  maxOpenJobs: number;
   /** Ceiling on encrypted HR document storage per workspace, in megabytes. 0 = the tier cannot
    *  store HR documents at all. */
   hrDocumentStorageMb: number;
@@ -1458,6 +1558,19 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrmsOnboardingEnabled: false,
     hrmsOffboardingEnabled: false,
     hrmsPayrollEnabled: false,
+    hrmsPositionsEnabled: false,
+    hrmsHiringEnabled: false,
+    hrmsPerformanceEnabled: false,
+    hrmsPerformanceAdvancedEnabled: false,
+    hrmsHelpdeskEnabled: false,
+    hrmsExpensesEnabled: false,
+    hrmsAssetsEnabled: false,
+    hrmsPayEnabled: false,
+    hrmsAnnouncementsEnabled: false,
+    hrmsSurveysEnabled: false,
+    hrmsTrainingEnabled: false,
+    hrmsConnectorsEnabled: false,
+    maxOpenJobs: 0,
     hrDocumentStorageMb: 0,
     // No automatic backups on Starter. The pre-deletion snapshot the retention programme takes is
     // NOT this — every workspace gets one of those, on every plan.
@@ -1512,6 +1625,19 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrmsOnboardingEnabled: true,
     hrmsOffboardingEnabled: false,
     hrmsPayrollEnabled: false,
+    hrmsPositionsEnabled: false,
+    hrmsHiringEnabled: true,
+    hrmsPerformanceEnabled: true,
+    hrmsPerformanceAdvancedEnabled: false,
+    hrmsHelpdeskEnabled: true,
+    hrmsExpensesEnabled: false,
+    hrmsAssetsEnabled: true,
+    hrmsPayEnabled: false,
+    hrmsAnnouncementsEnabled: true,
+    hrmsSurveysEnabled: false,
+    hrmsTrainingEnabled: false,
+    hrmsConnectorsEnabled: false,
+    maxOpenJobs: 5,
     hrDocumentStorageMb: 2048,
     // WEEKLY, and one destination. A weekly off-site copy is the honest floor for a paying team:
     // it bounds the worst case at seven days of work, and it costs one dump and one upload a week
@@ -1556,6 +1682,19 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrmsOnboardingEnabled: true,
     hrmsOffboardingEnabled: true,
     hrmsPayrollEnabled: true,
+    hrmsPositionsEnabled: true,
+    hrmsHiringEnabled: true,
+    hrmsPerformanceEnabled: true,
+    hrmsPerformanceAdvancedEnabled: true,
+    hrmsHelpdeskEnabled: true,
+    hrmsExpensesEnabled: true,
+    hrmsAssetsEnabled: true,
+    hrmsPayEnabled: true,
+    hrmsAnnouncementsEnabled: true,
+    hrmsSurveysEnabled: true,
+    hrmsTrainingEnabled: true,
+    hrmsConnectorsEnabled: true,
+    maxOpenJobs: UNLIMITED_PLAN_ITEMS,
     hrDocumentStorageMb: 20480,
     // DAILY, dedicated, with room for several destinations — a primary bucket plus an off-site
     // copy is a normal enterprise requirement, not an exotic one. HOURLY exists in the model and

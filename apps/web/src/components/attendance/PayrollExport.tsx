@@ -26,6 +26,7 @@ import {
   exportFilename,
   isMonthKey,
   lastMonth,
+  leftOutLines,
   lockActions,
   lockedLine,
   monthLabel,
@@ -141,6 +142,7 @@ export function PayrollExportCard({ hrPayroll = false }: Readonly<{ hrPayroll?: 
         {report && (
           <>
             <StatusLines report={report} why={actions.show ? actions.why : null} filtered={active > 0} />
+            <LeftOut lines={leftOutLines(report.leftOut)} />
             <Totals report={report} />
             {report.pending.total > 0 && <PayrollPendingPanel pending={report.pending} locked={report.lock.status === "LOCKED"} />}
             <PayrollPreviewTable report={report} />
@@ -153,6 +155,7 @@ export function PayrollExportCard({ hrPayroll = false }: Readonly<{ hrPayroll?: 
           open={lockOpen}
           month={month}
           pendingTotal={report.lockedSnapshot ? 0 : report.pending.total}
+          leftOut={leftOutLines(report.leftOut)}
           onClose={() => setLockOpen(false)}
           onDone={() => {
             setLockOpen(false);
@@ -208,6 +211,18 @@ function StatusLines({ report, why, filtered }: Readonly<{ report: PayrollReport
   );
 }
 
+/** Who is not in the month, said before anybody locks it. */
+function LeftOut({ lines }: Readonly<{ lines: string[] }>) {
+  if (lines.length === 0) return null;
+  return (
+    <div className="grid gap-1 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm" data-testid="payroll-left-out">
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
 function Totals({ report }: Readonly<{ report: PayrollReportDto }>) {
   const t = report.totals;
   const tiles: Array<[string, number]> = [
@@ -230,7 +245,7 @@ function Totals({ report }: Readonly<{ report: PayrollReportDto }>) {
   );
 }
 
-function LockDialog({ open, month, pendingTotal, onClose, onDone }: Readonly<{ open: boolean; month: string; pendingTotal: number; onClose: () => void; onDone: () => void }>) {
+function LockDialog({ open, month, pendingTotal, leftOut, onClose, onDone }: Readonly<{ open: boolean; month: string; pendingTotal: number; leftOut: string[]; onClose: () => void; onDone: () => void }>) {
   const [blocked, setBlocked] = useState<ReturnType<typeof pendingFromError>>(null);
   useEffect(() => {
     if (open) setBlocked(null);
@@ -257,6 +272,7 @@ function LockDialog({ open, month, pendingTotal, onClose, onDone }: Readonly<{ o
             The figures are saved as they are now and every export of this month returns exactly them. Punches, corrections, leave decisions and late-mark decisions for the month are refused until someone unlocks it with a reason. Other admins are told. The lock covers everyone in the workspace, whatever the filters.
           </DialogDescription>
         </DialogHeader>
+        <LeftOut lines={leftOut} />
         {waiting > 0 && (
           <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 p-2 text-sm">
             {waiting} item(s) are still waiting{blocked ? `: ${pendingBreakdown(blocked.pending)}` : ""}. Locking now freezes the month without them.
@@ -264,7 +280,7 @@ function LockDialog({ open, month, pendingTotal, onClose, onDone }: Readonly<{ o
         )}
         <DialogFooter>
           <Button variant="ghost" className="min-h-[44px]" onClick={onClose}>
-            Not yet
+            Cancel
           </Button>
           {waiting > 0 ? (
             <Button variant="destructive" className="min-h-[44px]" disabled={lock.isPending} onClick={() => lock.mutate(true)}>

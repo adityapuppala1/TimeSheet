@@ -32,6 +32,8 @@ interface Person {
   role: string;
   managerId: string | null;
   approver: boolean;
+  /** They hold a role that approves, but act as another one now. */
+  switchedAway?: boolean;
   status?: string;
   isAgent?: boolean;
   deletedAt?: Date | null;
@@ -134,13 +136,16 @@ function userFindMany({ where }: any = {}) {
   if (!where) {
     return people.map((p) => ({ id: p.id, email: p.email, managerId: p.managerId, status: p.status ?? "ACTIVE", deletedAt: p.deletedAt ?? null }));
   }
-  const holdsApprove = where.role?.permissions?.some?.permission?.key === "timesheets:approve";
+  const asks = (role: any) => role?.permissions?.some?.permission?.key === "timesheets:approve";
+  const branches: any[] = where.OR ?? [where];
+  const holdsApprove = branches.some((b) => asks(b.role));
+  const heldCounts = branches.some((b) => asks(b.userRoles?.some?.role));
   return people
-    .filter((p) => (holdsApprove ? p.approver : true))
+    .filter((p) => (holdsApprove ? p.approver || (heldCounts && p.switchedAway) : true))
     .filter((p) => (where.status === "ACTIVE" ? (p.status ?? "ACTIVE") === "ACTIVE" : true))
     .filter((p) => (where.deletedAt === null ? !p.deletedAt : true))
     .filter((p) => (where.isAgent === false ? !p.isAgent : true))
-    .map((p) => ({ id: p.id, name: p.name, email: p.email, role: { name: p.role } }));
+    .map((p) => ({ id: p.id, name: p.name, email: p.email, role: { name: p.role, permissions: p.approver ? [{ roleId: p.role }] : [] } }));
 }
 
 function fakeClient(): PrismaClient {
@@ -314,6 +319,13 @@ describe("a workspace's only approver", () => {
     expect(rows.get(ENTRY_ID)!.status).toBe("SUBMITTED");
   });
 
+  it("loses it to a second super admin who is acting as another role: they can switch back", async () => {
+    people.push(person("SA2", "EMPLOYEE", null, false, { switchedAway: true }));
+    const res = await approve();
+    expect(res.status).toBe(403);
+    expect(rows.get(ENTRY_ID)!.status).toBe("SUBMITTED");
+  });
+
   it("does not record soleApprover on an ordinary decision of somebody else's entry", async () => {
     rows = new Map([[ENTRY_ID, entry("E1")]]);
     await approve();
@@ -353,5 +365,19 @@ describe("the SLA sweep escalates only to someone who may decide the entry", () 
     client = fakeClient();
     await runInTenant(client, () => processSlaSweep(new Date("2026-10-02T00:00:00.000Z")), "org-1");
     expect(escalations.map((e) => e.escalatedToId)).toEqual(["TOP"]);
+  });
+
+  it("prefers somebody working in a role that approves, and falls back to one who only holds such a role", async () => {
+    const emp = person("EMP", "EMPLOYEE", "MGR", false);
+    // TOP, the manager's manager, holds an approving role and works as an employee for now.
+    const away = [person("TOP", "EMPLOYEE", null, false, { switchedAway: true }), person("MGR", "EMPLOYEE", "TOP", false), emp];
+    for (const [others, expected] of [[[person("LEAD", "MANAGER", null, true)], "LEAD"], [[], "TOP"]] as const) {
+      people = [...away, ...others];
+      rows = new Map([[ENTRY_ID, entry("EMP")]]);
+      escalations.length = 0;
+      client = fakeClient();
+      await runInTenant(client, () => processSlaSweep(new Date("2026-10-02T00:00:00.000Z")), "org-1");
+      expect(escalations.map((e) => e.escalatedToId)).toEqual([expected]);
+    }
   });
 });

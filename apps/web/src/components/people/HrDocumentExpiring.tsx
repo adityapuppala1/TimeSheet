@@ -10,6 +10,7 @@ import type { HrDocumentExpiringWithin, HrExpiringDocumentItem } from "@timeshee
 import { HR_DOCUMENT_STATUS_TEXT, documentErrorMessage, documentStatusTone, downloadErrorMessage, hrExpiryDay } from "../../lib/hr-documents";
 import { expiryBadge } from "../../lib/hr-policies";
 import { runInBackground } from "../../lib/run-in-background";
+import { documentName } from "../../lib/hr-document-list";
 import { hrDocumentsApi, hrExpiringDocumentsKey } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -92,7 +93,7 @@ export function HrDocumentExpiring() {
                     <Link to={personPath(doc.subject.id)} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words text-sm font-medium underline-offset-2 hover:underline md:min-h-0">
                       {doc.subject.name}
                     </Link>
-                    <span className="min-w-0 break-words text-sm text-muted-foreground">{doc.type.name}</span>
+                    <span className="min-w-0 break-words text-sm text-muted-foreground">{documentName(doc)}</span>
                     {!doc.locked && <Badge variant={TONE_VARIANT[documentStatusTone(doc.status)]}>{HR_DOCUMENT_STATUS_TEXT[doc.status]}</Badge>}
                   </div>
                   {doc.locked ? (
@@ -109,7 +110,7 @@ export function HrDocumentExpiring() {
                 </div>
                 {can?.download && (
                   <div className="flex min-w-0 flex-wrap gap-2">
-                    <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Download ${doc.type.name} for ${doc.subject.name}`} disabled={busy === doc.id} onClick={() => runInBackground(download(doc))}>
+                    <Button type="button" variant="outline" className="min-h-[44px]" aria-label={`Download ${documentName(doc)} for ${doc.subject.name}`} disabled={busy === doc.id} onClick={() => runInBackground(download(doc))}>
                       <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
                       {busy === doc.id ? "Downloading..." : "Download"}
                     </Button>

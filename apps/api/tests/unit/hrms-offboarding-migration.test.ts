@@ -313,7 +313,7 @@ describe(`tenant migration ${NAME}`, () => {
   it("appends EXIT_INITIATE and RETENTION_ERASE to HrChangeRequest.kind after the eight existing kinds, guarded by COLUMN_TYPE", () => {
     const sql = code();
     const all = [...EARLIER_KINDS, "EXIT_INITIATE", "RETENTION_ERASE"];
-    expect([...hrChangeKinds]).toEqual(all);
+    expect(hrChangeKinds.slice(0, all.length)).toEqual(all);
     const append = prepared().find((d) => /MODIFY `kind`/.test(d.statement));
     expect(append, "no MODIFY of HrChangeRequest.kind").toBeDefined();
     expect(append!.statement.toLowerCase()).toBe(`alter table \`hrchangerequest\` modify \`kind\` ${sqlEnum(all)} not null`);
@@ -398,8 +398,10 @@ describe(`tenant migration ${NAME}`, () => {
   });
 
   it("Prisma models and migration list the same columns", () => {
+    // Added by 20270101100000_hrms_exits_pay, whose own test pins them.
+    const later = ["clearanceRules", "clearanceAskedOn", "fnfDays", "fnfDayKind", "fnfDueOn", "fnfPaidOn", "fnfPaidById", "fnfRemindedOn", "settlementVersion"];
     for (const table of TABLES) {
-      const fields = modelFields(table);
+      const fields = modelFields(table).filter((f) => table !== "HrExit" || !later.includes(f.name));
       const columns = columnsOf(createBody(table));
       expect(columns.map((c) => c.name).sort(), table).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
       for (const field of fields) {

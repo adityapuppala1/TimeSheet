@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimChunkReload, isChunkLoadError } from "../../src/components/RouteError";
+import { claimChunkReload, isChunkLoadError, routeErrorWords } from "../../src/components/RouteError";
 
 function memStorage() {
   const m = new Map<string, string>();
@@ -18,6 +18,13 @@ describe("isChunkLoadError", () => {
   it("ignores ordinary errors", () => {
     expect(isChunkLoadError(new Error("Cannot read properties of undefined"))).toBe(false);
     expect(isChunkLoadError(null)).toBe(false);
+  });
+});
+
+describe("routeErrorWords", () => {
+  it("does not call an address that does not exist a bug", () => {
+    expect(routeErrorWords({ status: 404, statusText: "Not Found", internal: true, data: "" }).title).toBe("This page doesn't exist");
+    expect(routeErrorWords(new Error("Cannot read properties of undefined")).title).toBe("Something broke on this screen");
   });
 });
 

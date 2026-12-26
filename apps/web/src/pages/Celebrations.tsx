@@ -196,7 +196,7 @@ export function CelebrationsPage() {
               title="Celebrations are switched off"
               description={
                 role === "SUPER_ADMIN"
-                  ? "Switch them on under Workspace settings → Attendance & Leave → Birthdays & anniversaries."
+                  ? "Switch them on under Workspace settings → People (HR) → Birthdays and anniversaries."
                   : "Your workspace has not switched on birthdays and work anniversaries."
               }
             />

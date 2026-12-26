@@ -20,7 +20,7 @@
  *   - HrChangeRequest.matchIdx, set only while a PROFILE_SENSITIVE bank request is PENDING, from the
  *     sealed payload (value "bankChangePayload": envelope.ts#openPayload, the payloadHash checked, then
  *     the bank change's account number; guard: payloadHash, which a re-key never changes, while a
- *     decision clears matchIdx and so fails the swap). Only PROFILE_SENSITIVE declares a matchIndex;
+ *     decision clears matchIdx and so fails the swap). PROFILE_SENSITIVE and JOINING_DETAILS declare a matchIndex;
  *     hr-rekey.test.ts fails when another handler does, since its payload would need its own source.
  * Mid-rotation, lookups already match across versions (hrBlindIndexCandidates: every ring version);
  * re-keying the indexes is what keeps them matching once the old key is removed.
@@ -29,7 +29,7 @@
  * phase 6: HrExit.reasonEnc and interviewEnc, plain `field` columns keyed by `id`);
  * hr-rekey.test.ts fails while an `*Enc` or `*Idx` column of an `Hr*` model or of EmployeeProfile is
  * missing from it. Table, column and id-column names reach SQL only from this list (the very entries,
- * each checked by assertHrCipherColumnShape: plain identifiers, an id column of "id" or "userId"),
+ * each checked by assertHrCipherColumnShape: plain identifiers, an id column of "id", "userId" or "preJoinerId"),
  * never from input.
  *
  * PER COLUMN:
@@ -94,8 +94,9 @@ export type HrCipherKind = "field" | "dataKey" | "blindIndex";
 /** How a blind index's decrypted source becomes the normalised value it is an HMAC of:
  *  - `digits`: the decrypted text, digitsOnly (EmployeeProfile.bankAccountEnc);
  *  - `bankChangePayload`: a sealed PROFILE_SENSITIVE envelope, its hash checked against the guard
- *    (payloadHash); the bank change's account number, digitsOnly. */
-export type HrBlindIndexValue = "digits" | "bankChangePayload";
+ *    (payloadHash); the bank change's account number, digitsOnly;
+ *  - `text`: the decrypted text as it stands (a person id on a private report). */
+export type HrBlindIndexValue = "digits" | "bankChangePayload" | "text";
 
 export interface HrBlindIndexSource {
   /** The encrypted column on the same row the index is computed from. */
@@ -111,8 +112,8 @@ export interface HrBlindIndexSource {
 export interface HrCipherColumn {
   readonly table: string;
   readonly column: string;
-  /** The row's key: the AAD `id` and the paging/CAS column. Only "id" or "userId". */
-  readonly idColumn: "id" | "userId";
+  /** The row's key: the AAD `id` and the paging/CAS column. */
+  readonly idColumn: "id" | "userId" | "preJoinerId";
   /** AAD `entity` the column (a blind index: its source) was written under. */
   readonly aadEntity: string;
   /** AAD `field` the column (a blind index: its source) was written under. */
@@ -125,9 +126,9 @@ export interface HrCipherColumn {
 }
 
 const IDENTIFIER = /^[A-Za-z]\w{0,63}$/;
-const ID_COLUMNS: ReadonlySet<string> = new Set(["id", "userId"]);
+const ID_COLUMNS: ReadonlySet<string> = new Set(["id", "userId", "preJoinerId"]);
 const KINDS: ReadonlySet<string> = new Set<HrCipherKind>(["field", "dataKey", "blindIndex"]);
-const INDEX_VALUES: ReadonlySet<string> = new Set<HrBlindIndexValue>(["digits", "bankChangePayload"]);
+const INDEX_VALUES: ReadonlySet<string> = new Set<HrBlindIndexValue>(["digits", "bankChangePayload", "text"]);
 
 /** Throws unless the entry is well formed: every name a plain identifier, the id column "id" or
  *  "userId", a known kind, and a source + purpose on a blind index only. Run on every registry entry
@@ -137,7 +138,7 @@ export function assertHrCipherColumnShape(column: HrCipherColumn): void {
   if (!names.every((name) => typeof name === "string" && IDENTIFIER.test(name))) {
     throw new Error("An HR_CIPHER_COLUMNS entry has a table or column name that is not a plain identifier.");
   }
-  if (!ID_COLUMNS.has(column.idColumn)) throw new Error('An HR_CIPHER_COLUMNS entry\'s idColumn must be "id" or "userId".');
+  if (!ID_COLUMNS.has(column.idColumn)) throw new Error('An HR_CIPHER_COLUMNS entry\'s idColumn must be "id", "userId" or "preJoinerId".');
   if (!KINDS.has(column.kind)) throw new Error("An HR_CIPHER_COLUMNS entry has an unknown kind.");
   if (column.kind !== "blindIndex") {
     if (column.source !== undefined || column.purpose !== undefined) throw new Error("Only a blindIndex HR_CIPHER_COLUMNS entry has a source or a purpose.");
@@ -159,6 +160,7 @@ export const HR_CIPHER_COLUMNS: ReadonlyArray<HrCipherColumn> = Object.freeze(
     [
       { table: "HrChangeRequest", column: "payloadEnc", idColumn: "id", aadEntity: "HrChangeRequest", aadField: "payload", kind: "field" },
       { table: "HrChangeRequest", column: "beforeEnc", idColumn: "id", aadEntity: "HrChangeRequest", aadField: "before", kind: "field" },
+      { table: "HrChangeRequest", column: "decisionNoteEnc", idColumn: "id", aadEntity: "HrChangeRequest", aadField: "decisionNote", kind: "field" },
       {
         table: "HrChangeRequest",
         column: "matchIdx",
@@ -171,6 +173,7 @@ export const HR_CIPHER_COLUMNS: ReadonlyArray<HrCipherColumn> = Object.freeze(
       },
       { table: "EmployeeProfile", column: "panEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "pan", kind: "field" },
       { table: "EmployeeProfile", column: "uanEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "uan", kind: "field" },
+      { table: "EmployeeProfile", column: "esiEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "esi", kind: "field" },
       { table: "EmployeeProfile", column: "bankAccountEnc", idColumn: "userId", aadEntity: "EmployeeProfile", aadField: "bankAccount", kind: "field" },
       {
         table: "EmployeeProfile",
@@ -187,7 +190,80 @@ export const HR_CIPHER_COLUMNS: ReadonlyArray<HrCipherColumn> = Object.freeze(
       { table: "HrDocument", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrDocument", aadField: "dataKey", kind: "dataKey" },
       // HRMS phase 6 (plan 6 D2, D6): an exit's resignation reason and its exit interview answers (one JSON).
       { table: "HrExit", column: "reasonEnc", idColumn: "id", aadEntity: "HrExit", aadField: "reason", kind: "field" },
-      { table: "HrExit", column: "interviewEnc", idColumn: "id", aadEntity: "HrExit", aadField: "interview", kind: "field" }
+      { table: "HrExit", column: "interviewEnc", idColumn: "id", aadEntity: "HrExit", aadField: "interview", kind: "field" },
+      // Programme phase 3 (D9, D14): each resume's data key, wrapped as a document's is, and an application's expected pay.
+      { table: "HrCandidateFile", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrCandidateFile", aadField: "dataKey", kind: "dataKey" },
+      { table: "HrResumeBatchItem", column: "detailsEnc", idColumn: "id", aadEntity: "HrResumeBatchItem", aadField: "details", kind: "field" },
+      { table: "HrApplication", column: "expectedPayEnc", idColumn: "id", aadEntity: "HrApplication", aadField: "expectedPay", kind: "field" },
+      // Programme phase 4 (D15): a requisition's pay range, and an offer version's pay and letter.
+      { table: "HrRequisition", column: "budgetEnc", idColumn: "id", aadEntity: "HrRequisition", aadField: "budget", kind: "field" },
+      { table: "HrOfferVersion", column: "payEnc", idColumn: "id", aadEntity: "HrOfferVersion", aadField: "pay", kind: "field" },
+      { table: "HrOfferVersion", column: "letterEnc", idColumn: "id", aadEntity: "HrOfferVersion", aadField: "letter", kind: "field" },
+      // Programme phase 5: what a joiner typed, questions and their answers, a background check's note, and staff letters.
+      { table: "HrJoinerDetails", column: "dataEnc", idColumn: "preJoinerId", aadEntity: "HrJoinerDetails", aadField: "data", kind: "field" },
+      { table: "HrJoinerPortal", column: "cannotJoinEnc", idColumn: "preJoinerId", aadEntity: "HrJoinerPortal", aadField: "cannotJoin", kind: "field" },
+      { table: "HrJoinerQuestion", column: "textEnc", idColumn: "id", aadEntity: "HrJoinerQuestion", aadField: "text", kind: "field" },
+      { table: "HrJoinerQuestion", column: "answerEnc", idColumn: "id", aadEntity: "HrJoinerQuestion", aadField: "answer", kind: "field" },
+      { table: "HrBackgroundCheck", column: "noteEnc", idColumn: "id", aadEntity: "HrBackgroundCheck", aadField: "note", kind: "field" },
+      { table: "HrLetter", column: "letterEnc", idColumn: "id", aadEntity: "HrLetter", aadField: "letter", kind: "field" },
+      { table: "HrLetter", column: "payEnc", idColumn: "id", aadEntity: "HrLetter", aadField: "pay", kind: "field" },
+      // Programme phase 7 (D4, D12): the texts and files of HR cases, and receipts.
+      { table: "HrCase", column: "detailsEnc", idColumn: "id", aadEntity: "HrCase", aadField: "details", kind: "field" },
+      { table: "HrCase", column: "ratingCommentEnc", idColumn: "id", aadEntity: "HrCase", aadField: "ratingComment", kind: "field" },
+      { table: "HrCaseEvent", column: "textEnc", idColumn: "id", aadEntity: "HrCaseEvent", aadField: "text", kind: "field" },
+      { table: "HrCaseFile", column: "nameEnc", idColumn: "id", aadEntity: "HrCaseFile", aadField: "name", kind: "field" },
+      { table: "HrCaseFile", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrCaseFile", aadField: "dataKey", kind: "dataKey" },
+      { table: "HrExpenseReceipt", column: "nameEnc", idColumn: "id", aadEntity: "HrReceiptFile", aadField: "name", kind: "field" },
+      { table: "HrExpenseReceipt", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrReceiptFile", aadField: "dataKey", kind: "dataKey" },
+      // Programme phase 8: clearance notes, pay records, and pay reviews.
+      { table: "HrExitClearance", column: "noteEnc", idColumn: "id", aadEntity: "HrExitClearance", aadField: "note", kind: "field" },
+      { table: "HrPayRecord", column: "payEnc", idColumn: "id", aadEntity: "HrPayRecord", aadField: "pay", kind: "field" },
+      { table: "HrPayRecord", column: "noteEnc", idColumn: "id", aadEntity: "HrPayRecord", aadField: "note", kind: "field" },
+      { table: "HrPayRound", column: "budgetEnc", idColumn: "id", aadEntity: "HrPayRound", aadField: "budget", kind: "field" },
+      { table: "HrPayRound", column: "overBudgetNoteEnc", idColumn: "id", aadEntity: "HrPayRound", aadField: "overBudgetNote", kind: "field" },
+      { table: "HrPayRoundLine", column: "payEnc", idColumn: "id", aadEntity: "HrPayRoundLine", aadField: "pay", kind: "field" },
+      { table: "HrPayRoundLine", column: "noteEnc", idColumn: "id", aadEntity: "HrPayRoundLine", aadField: "note", kind: "field" },
+      // Surveys: own words and the department or site of an anonymous answer, and the answers of a survey with names.
+      { table: "HrSurveyAnswer", column: "textEnc", idColumn: "id", aadEntity: "HrSurveyAnswer", aadField: "text", kind: "field" },
+      { table: "HrSurveyAnswer", column: "groupEnc", idColumn: "id", aadEntity: "HrSurveyAnswer", aadField: "group", kind: "field" },
+      { table: "HrSurveyNamedAnswer", column: "answersEnc", idColumn: "id", aadEntity: "HrSurveyNamedAnswer", aadField: "answers", kind: "field" },
+      // Training: the name and key of a certificate.
+      { table: "HrTrainingCertificate", column: "nameEnc", idColumn: "id", aadEntity: "HrTrainingCertificate", aadField: "name", kind: "field" },
+      { table: "HrTrainingCertificate", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrTrainingCertificate", aadField: "dataKey", kind: "dataKey" },
+      // Outside services: the keys of a connected one, the note on a check, the report and the signed letter.
+      { table: "HrServiceConnection", column: "secretsEnc", idColumn: "id", aadEntity: "HrServiceConnection", aadField: "secrets", kind: "field" },
+      { table: "HrServiceConnection", column: "webhookSecretEnc", idColumn: "id", aadEntity: "HrServiceConnection", aadField: "webhookSecret", kind: "field" },
+      { table: "HrServiceRequest", column: "noteEnc", idColumn: "id", aadEntity: "HrServiceRequest", aadField: "note", kind: "field" },
+      { table: "HrServiceFile", column: "nameEnc", idColumn: "id", aadEntity: "HrServiceFile", aadField: "name", kind: "field" },
+      { table: "HrServiceFile", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrServiceFile", aadField: "dataKey", kind: "dataKey" },
+      // Private reports (D13): everything in them, and the two person indexes, which follow their sealed person id.
+      { table: "HrPrivateCase", column: "raisedByEnc", idColumn: "id", aadEntity: "HrPrivateCase", aadField: "raisedBy", kind: "field" },
+      {
+        table: "HrPrivateCase",
+        column: "raisedByIdx",
+        idColumn: "id",
+        aadEntity: "HrPrivateCase",
+        aadField: "raisedBy",
+        kind: "blindIndex",
+        source: { column: "raisedByEnc", aadField: "raisedBy", value: "text", guard: "raisedByEnc" },
+        purpose: "privateCasePerson"
+      },
+      { table: "HrPrivateCase", column: "bodyEnc", idColumn: "id", aadEntity: "HrPrivateCase", aadField: "body", kind: "field" },
+      { table: "HrPrivateCaseEvent", column: "bodyEnc", idColumn: "id", aadEntity: "HrPrivateCaseEvent", aadField: "body", kind: "field" },
+      { table: "HrPrivateCaseReader", column: "personEnc", idColumn: "id", aadEntity: "HrPrivateCaseReader", aadField: "person", kind: "field" },
+      {
+        table: "HrPrivateCaseReader",
+        column: "personIdx",
+        idColumn: "id",
+        aadEntity: "HrPrivateCaseReader",
+        aadField: "person",
+        kind: "blindIndex",
+        source: { column: "personEnc", aadField: "person", value: "text", guard: "personEnc" },
+        purpose: "privateCasePerson"
+      },
+      { table: "HrPrivateCaseFile", column: "metaEnc", idColumn: "id", aadEntity: "HrPrivateCaseFile", aadField: "meta", kind: "field" },
+      { table: "HrPrivateCaseFile", column: "dataKeyEnc", idColumn: "id", aadEntity: "HrPrivateCaseFile", aadField: "dataKey", kind: "dataKey" },
+      { table: "HrPrivateCaseAccess", column: "entryEnc", idColumn: "id", aadEntity: "HrPrivateCaseAccess", aadField: "entry", kind: "field" }
     ] satisfies HrCipherColumn[]
   ).map((column: HrCipherColumn) => {
     assertHrCipherColumnShape(column);
@@ -284,9 +360,12 @@ function bankChangeAccount(payloadEnc: string, payloadHash: string, aad: HrAad, 
   if (!payloadHashMatches(opened.hash, payloadHash)) {
     throw new AppError(500, "This HR request's stored change is damaged.", { code: "HR_PAYLOAD_INTEGRITY" });
   }
-  const payload = opened.payload as { field?: unknown; value?: { accountNumber?: unknown } | null } | null;
-  if (payload === null || typeof payload !== "object" || payload.field !== "bank") throw sourceInvalid();
-  const account = payload.value !== null && typeof payload.value === "object" ? payload.value.accountNumber : undefined;
+  const payload = opened.payload as { field?: unknown; value?: { accountNumber?: unknown } | null; bank?: { accountNumber?: unknown } | null } | null;
+  if (payload === null || typeof payload !== "object") throw sourceInvalid();
+  // JOINING_DETAILS holds all fields by name, a profile change one field and its value.
+  const bank = payload.field === undefined ? payload.bank : payload.field === "bank" && payload.value;
+  if (!bank || typeof bank !== "object") throw sourceInvalid();
+  const account = bank.accountNumber;
   if (typeof account !== "string") throw sourceInvalid();
   return digitsOnly(account);
 }
@@ -298,7 +377,12 @@ function blindIndexSourceValue(column: HrCipherColumn, row: HrBlindIndexRow, org
   if (column.kind !== "blindIndex" || !source) throw new Error("Not a blindIndex HR_CIPHER_COLUMNS entry.");
   if (row.source === null || row.guard === null) throw sourceInvalid();
   const aad: HrAad = { orgId, entity: column.aadEntity, id: row.id, field: source.aadField };
-  const value = source.value === "digits" ? digitsOnly(decryptHrField(row.source, aad, ring)) : bankChangeAccount(row.source, row.guard, aad, ring);
+  let value: string;
+  if (source.value === "bankChangePayload") value = bankChangeAccount(row.source, row.guard, aad, ring);
+  else {
+    const text = decryptHrField(row.source, aad, ring);
+    value = source.value === "digits" ? digitsOnly(text) : text;
+  }
   if (value === "") throw sourceInvalid();
   return value;
 }

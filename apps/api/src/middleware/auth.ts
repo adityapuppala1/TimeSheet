@@ -22,6 +22,7 @@ import { isMaintenanceActive } from "../services/maintenance.service.js";
 import { getOrgStatus } from "../services/org-status.service.js";
 import { workspaceRequiresMfaCached } from "../services/mfa.service.js";
 import { AppError } from "./error.js";
+import { checkModuleAccess } from "../services/module-access.service.js";
 
 /** Session-id -> last lastSeenAt write, for the liveness throttle below. In-memory is correct
  *  here: losing it on restart merely causes one extra UPDATE per live session, and sharing it
@@ -62,6 +63,9 @@ export interface RequestUser {
   email: string;
   role: string;
   permissions: string[];
+  /** What this person's active role has lost, through "Roles & access" or the plan (module-access.service.ts). Keys of the
+   *  shared access catalogue. */
+  deniedModules?: readonly string[];
   /** True for an `AgentProfile`'s service identity (V8 phase 3). Present so the agent runtime can
    *  apply the per-agent daily spend ceiling without a second lookup. It is NOT an authorisation
    *  input anywhere: an agent identity can never hold a session at all — `establishSession` refuses
@@ -295,12 +299,17 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     }
   }
 
+  // "ROLES & ACCESS": refuses a module the ACTIVE role has lost (403 MODULE_OFF_FOR_ROLE) or the plan leaves out, and takes
+  // the permission keys that go with it. One cached read per workspace (services/module-access.service.ts).
+  const access = await checkModuleAccess(req, user.role.name, user.role.permissions.map((p) => p.permission.key));
+
   req.user = {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role.name,
-    permissions: user.role.permissions.map((p) => p.permission.key)
+    permissions: access.permissions,
+    deniedModules: access.deniedModules
   };
   next();
 }

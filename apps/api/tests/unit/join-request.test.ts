@@ -239,6 +239,15 @@ describe("approving", () => {
     await expect(approveJoinRequest(id!, admin, { orgId: "org-1", now })).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it("lets only a super admin say External, never System; without a choice the account is an employee's", async () => {
+    const { id } = await ask();
+    await expect(approveJoinRequest(id!, admin, { orgId: "org-1", accountType: "EXTERNAL", now })).rejects.toMatchObject({ statusCode: 403, code: "ACCOUNT_TYPE_FORBIDDEN" });
+    await expect(approveJoinRequest(id!, superAdmin, { orgId: "org-1", accountType: "SYSTEM", now })).rejects.toMatchObject({ statusCode: 409 });
+    expect(requests.get(id!)?.status).toBe("PENDING");
+    await approveJoinRequest(id!, superAdmin, { orgId: "org-1", accountType: "EXTERNAL", now });
+    expect(tenant.user.create.mock.calls.at(-1)![0].data).toMatchObject({ accountType: "EXTERNAL" });
+  });
+
   it("lets only a super admin grant a role above EMPLOYEE", async () => {
     const { id } = await ask();
     await expect(approveJoinRequest(id!, admin, { orgId: "org-1", role: "MANAGER", now })).rejects.toMatchObject({ statusCode: 403 });

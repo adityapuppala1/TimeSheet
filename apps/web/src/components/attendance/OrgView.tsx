@@ -23,6 +23,7 @@ import { useMediaQuery } from "../../lib/use-media-query";
 import { cn } from "../../lib/utils";
 import { attendanceAnalyticsApi, type OrgAnalytics, type SourceHealth } from "../../services/attendance-api";
 import { relativeTime } from "../../lib/attendance-team";
+import { useAuthStore } from "../../store/auth";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { EmptyState } from "../ui/empty-state";
@@ -278,6 +279,7 @@ function healthOf(s: SourceHealth): { word: string; icon: typeof CheckCircle2; t
 }
 
 function IntegrationHealth({ list }: Readonly<{ list: SourceHealth[] }>) {
+  const superAdmin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
   return (
     <SectionCard title="Integration health" description="Each connected source, and how long since it last sent a punch.">
       {list.length === 0 ? (
@@ -296,9 +298,9 @@ function IntegrationHealth({ list }: Readonly<{ list: SourceHealth[] }>) {
                     {s.lastEventAt ? ` · last sync ${relativeTime(s.lastEventAt)}` : ""}
                   </p>
                 </div>
-                {h.fix && (
+                {h.fix && superAdmin && (
                   <Button asChild variant="outline" size="sm" className="min-h-[44px] sm:min-h-8">
-                    <Link to="/app/settings">Fix in Settings</Link>
+                    <Link to="/app/settings?tab=attendance&section=sources">Fix in Settings</Link>
                   </Button>
                 )}
               </li>

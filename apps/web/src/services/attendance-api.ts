@@ -3,6 +3,8 @@
  * Its own file rather than another block in api.ts: the module grows a punch-in, ingest and
  * analytics client in later steps, and they belong together.
  */
+import { orOff } from "../lib/approver-queue";
+import { onlyReads } from "../lib/upload-progress";
 import { api } from "./api";
 import type { MissedReasonOption } from "../lib/missed-day-reason";
 import type { PolicyAiDraftResponse } from "../lib/policy-ai-draft";
@@ -12,6 +14,9 @@ export type AttendanceLocationMode = "OFF" | "OPTIONAL" | "REQUIRED";
 export type AttendanceFaceFailureRule = "BLOCK" | "ALLOW_FLAGGED";
 
 export interface AttendanceSettings {
+  /** Phase 9. Absent until the server has the roster. */
+  rosterEnabled?: boolean;
+  rosterSwapsEnabled?: boolean;
   attendanceEnabled: boolean;
   punchInMode: PunchInMode;
   locationMode: AttendanceLocationMode;
@@ -225,6 +230,8 @@ export const attendanceAdminApi = {
     /** How many people a workspace-wide change reaches. */
     impact: async () => (await api.get<{ people: number }>(`${BASE}/impact`)).data
   },
+  /** Names for this tab's person pickers. An HR Admin may not list accounts through /users. */
+  people: async () => (await api.get<{ items: Array<{ id: string; name: string }> }>(`${BASE}/people`)).data.items,
   calendars: {
     list: async () => (await api.get<HolidayCalendarRow[]>(`${BASE}/calendars`)).data,
     create: async (payload: { name: string; description?: string | null; isDefault?: boolean; maxOptionalPerYear?: number | null }) =>
@@ -360,6 +367,8 @@ export interface RegularizationRow {
   cancelReason?: string | null;
   createdAt: string;
   onBehalfOf?: string | null;
+  /** Your own request, and nobody else could decide it. */
+  soleDecider?: boolean;
 }
 
 export const regularizationApi = {
@@ -367,7 +376,7 @@ export const regularizationApi = {
   request: async (body: { workDate: string; punchInAt: string; punchOutAt: string | null; reason: string }) =>
     (await api.post<RegularizationRow>("/attendance/regularizations", body)).data,
   cancel: async (id: string) => (await api.post<RegularizationRow>(`/attendance/regularizations/${id}/cancel`)).data,
-  inbox: async () => (await api.get<{ total: number; items: RegularizationRow[] }>("/attendance/regularizations/inbox")).data,
+  inbox: () => orOff(api.get<{ total: number; items: RegularizationRow[] }>("/attendance/regularizations/inbox")),
   decide: async (id: string, decision: "APPROVE" | "REJECT", note?: string) =>
     (await api.post<RegularizationRow>(`/attendance/regularizations/${id}/decision`, note ? { decision, note } : { decision })).data,
   /** SUPER_ADMIN only: approved corrections of the last 90 days, newest day first. */
@@ -389,6 +398,8 @@ export interface OvertimeClaimRow {
   decidedAt: string | null;
   createdAt: string;
   onBehalfOf?: string | null;
+  /** Your own request, and nobody else could decide it. */
+  soleDecider?: boolean;
 }
 
 export interface OvertimeWeekRow {
@@ -412,7 +423,7 @@ export const overtimeApi = {
   mine: async (from: string, to: string) => (await api.get<MyOvertime>("/attendance/overtime/me", { params: { from, to } })).data,
   claim: async (weekStart: string) => (await api.post<OvertimeClaimRow>("/attendance/overtime/claims", { weekStart })).data,
   cancel: async (id: string) => (await api.post<OvertimeClaimRow>(`/attendance/overtime/claims/${id}/cancel`)).data,
-  inbox: async () => (await api.get<{ total: number; items: OvertimeClaimRow[] }>("/attendance/overtime/claims/inbox")).data,
+  inbox: () => orOff(api.get<{ total: number; items: OvertimeClaimRow[] }>("/attendance/overtime/claims/inbox")),
   decide: async (id: string, decision: "APPROVE" | "REJECT", note?: string) =>
     (await api.post<OvertimeClaimRow>(`/attendance/overtime/claims/${id}/decision`, note ? { decision, note } : { decision })).data
 };
@@ -1150,6 +1161,8 @@ export const attendanceAnalyticsApi = {
 /* ------------------------------ 7.6 HR policies ------------------------------ */
 
 export interface HrStatus {
+  /** The caller is tagged Employee. Absent from an older server: then they are. */
+  employee?: boolean;
   wfhEnabled: boolean;
   probationEnabled: boolean;
   exitEncashmentEnabled: boolean;
@@ -1191,6 +1204,6 @@ export const dataTransferApi = {
     const form = new FormData();
     form.append("mode", mode);
     form.append("file", file);
-    return (await api.post<PolicyAiDraftResponse>("/attendance/transfer/policy/ai-draft", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000, signal })).data;
+    return (await api.post<PolicyAiDraftResponse>("/attendance/transfer/policy/ai-draft", onlyReads(form), { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000, signal })).data;
   }
 };

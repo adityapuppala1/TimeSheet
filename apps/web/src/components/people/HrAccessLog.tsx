@@ -6,7 +6,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Download, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { HR_ACCESS_LOG_OWN_ROWS_NOTE, type HrAccessLogRow } from "@timesheet/shared";
+import { HR_ACCESS_LOG_HOLDS_LABELS, HR_ACCESS_LOG_OWN_ROWS_NOTE, type HrAccessLogRow } from "@timesheet/shared";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { ACCESS_LOG_EMPTY, ACCESS_LOG_FOOTNOTE, ACCESS_LOG_LOAD_ERROR, ACCESS_LOG_TABLE_CAPTION, KIND_OPTIONS, NO_FILTERS, accessLogError, accessLogWhen, activeFilterCount, subjectText } from "../../lib/hr-access-log";
 import { runInBackground } from "../../lib/run-in-background";
@@ -37,7 +37,7 @@ function PersonFilter({ label, id, personId, onPick }: Readonly<{ label: string;
   const [search, setSearch] = useState("");
   const [name, setName] = useState("");
   const term = useDebouncedValue(search.trim().length >= 2 ? search.trim() : "", 300);
-  const people = useQuery({ queryKey: hrDirectoryKey(term, true), queryFn: () => hrProfileApi.directory({ search: term, includeInactive: true }), enabled: term !== "" && personId === "", retry: false });
+  const people = useQuery({ queryKey: hrDirectoryKey(term, true, true), queryFn: () => hrProfileApi.directory({ search: term, includeInactive: true, includeNonEmployees: true }), enabled: term !== "" && personId === "", retry: false });
   const options = (people.data?.items ?? []).slice(0, 6);
   if (personId) {
     return (
@@ -114,8 +114,8 @@ function SubjectCell({ s }: Readonly<{ s: HrAccessLogRow["subject"] }>) {
 }
 
 function RowBadges({ r }: Readonly<{ r: HrAccessLogRow }>) {
-  if (!r.sensitive) return null;
-  return <Badge variant="warning">Bank and PAN</Badge>;
+  if (!r.holds) return null;
+  return <Badge variant={r.holds === "BANK_PAN" ? "warning" : "info"}>{HR_ACCESS_LOG_HOLDS_LABELS[r.holds]}</Badge>;
 }
 
 function LogCard({ r, index }: Readonly<{ r: HrAccessLogRow; index: number }>) {

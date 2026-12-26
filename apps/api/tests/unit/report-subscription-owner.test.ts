@@ -25,7 +25,9 @@ const state = vi.hoisted(() => ({
   subscription: {} as Record<string, any>,
   directory: [] as Array<{ id: string; email: string; managerId: string | null; status: string; deletedAt: Date | null }>,
   assignments: [] as Array<{ userId: string; projectId: string }>,
-  widgets: [] as any[]
+  widgets: [] as any[],
+  /** The workspace's own version of the email, when it saved one. */
+  template: null as null | { enabled: boolean; subject: string; bodyHtml: string }
 }));
 
 vi.mock("../../src/config/prisma.js", () => {
@@ -48,11 +50,13 @@ vi.mock("../../src/config/prisma.js", () => {
   return {
     prisma: {
       reportSubscription: {
-        findMany: vi.fn(async () => [state.subscription]),
-        findUnique: vi.fn(async () => state.subscription),
+        // `dashboardId: null` asks for the HR reports: there are none here.
+        findMany: vi.fn(async ({ where }: any) => (where.dashboardId === null ? [] : [state.subscription])),
+        findFirst: vi.fn(async () => state.subscription),
         update: vi.fn(async ({ data }: any) => Object.assign(state.subscription, data)),
         delete: vi.fn(async () => ({}))
       },
+      emailTemplate: { findUnique: vi.fn(async ({ where }: any) => (where.key === "report.scheduled" ? state.template : null)) },
       user: { findMany: vi.fn(async ({ where }: any) => state.directory.filter((u) => userMatches(u, where))) },
       userProjectAssignment: {
         findMany: vi.fn(async ({ where }: any) => state.assignments.filter((a) => where.userId.in.includes(a.userId)))
@@ -122,6 +126,7 @@ beforeEach(() => {
     { userId: "lead-1", projectId: "p-a" },
     { userId: "rep-1", projectId: "p-b" }
   ];
+  state.template = null;
   state.widgets = [
     { title: "Open <script>alert(1)</script>", shape: "STAT", value: 3, unit: "", hint: "" },
     { title: "Upcoming", shape: "TABLE", rows: [{ key: "OPS-1", title: "<img src=x onerror=alert(1)>" }] }
@@ -150,6 +155,29 @@ describe("the worker, each run", () => {
     expect(html).not.toContain("<img src=x");
     expect(html).not.toContain("<b>weekly</b>");
     expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("uses the shared email look, with its button to the dashboard", async () => {
+    await tickForOneOrg(NOW);
+    const { html, subject } = vi.mocked(sendMail).mock.calls[0][0];
+    expect(subject).toBe("Monday update — Ops <b>weekly</b>");
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("https://acme.test/app/dashboards");
+    expect(html).toContain("ask the person who set it up");
+  });
+
+  it("sends the workspace's own version of the email when it saved one", async () => {
+    state.template = { enabled: true, subject: "Report: {{reportName}}", bodyHtml: "<p>{{dashboardName}}</p>{{tablesHtml}}" };
+    await tickForOneOrg(NOW);
+    const { html, subject } = vi.mocked(sendMail).mock.calls[0][0];
+    expect(subject).toBe("Report: Monday update");
+    expect(html).toContain("<p>Ops &lt;b&gt;weekly&lt;/b&gt;</p>");
+    expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("asks for a dashboard without HR figures, whatever its owner may see", async () => {
+    await tickForOneOrg(NOW);
+    expect(vi.mocked(resolveDashboard).mock.calls[0][0].hrViewer).toBeNull();
   });
 
   it("drops a recipient whose address belongs to a deactivated colleague, and says so", async () => {

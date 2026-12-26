@@ -212,7 +212,7 @@ beforeEach(() => {
 describe("whether signup is open", () => {
   it("is CLOSED on a fresh deployment — nobody has switched it on", async () => {
     const res = await request(buildApp()).get("/api/signup/status");
-    expect(res.body).toEqual({ open: false, trialDays: 15, trialTier: "TEAM", rootDomain: "timesphere.test" });
+    expect(res.body).toEqual({ open: false, trialDays: 15, trialTier: "TEAM", rootDomain: "timesphere.test", planGaps: {} });
   });
 
   it("opens only when an operator switched it on and workspaces have their own addresses", async () => {
