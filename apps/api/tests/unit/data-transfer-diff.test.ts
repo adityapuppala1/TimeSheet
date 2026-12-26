@@ -35,7 +35,7 @@ vi.mock("../../src/config/prisma.js", () => ({
       count: async () => 1
     },
     holiday: { upsert: (...a: unknown[]) => w.holidayUpsert(...a), findMany: async () => optionalHolidays, findUnique: async () => null },
-    user: { findMany: async () => [{ id: "p1", name: "Asha", email: "asha@x.io", employeeCode: "E1", holidayCalendarId: null }] },
+    user: { findFirst: async () => ({ id: "other-admin" }), findMany: async () => [{ id: "p1", name: "Asha", email: "asha@x.io", employeeCode: "E1", holidayCalendarId: null }] },
     holidayOptIn: { findUnique: async () => null, create: (...a: unknown[]) => w.optInCreate(...a) },
     globalAttendanceSettings: { upsert: async () => settingsRow, findUnique: async () => settingsRow },
     $transaction: (...a: unknown[]) => w.txn(...a)
@@ -187,6 +187,13 @@ describe("policy import diff", () => {
     expect(res.rows.map((r) => r.action)).toEqual(["ADJUST", "SKIP"]);
     expect(res.rows[1].errors[0]).toContain("twice");
     expect(w.adjust).toHaveBeenCalledTimes(1);
+  });
+
+  it("a preview refuses your own balance where apply would, because another administrator is there to adjust it", async () => {
+    w.getBalances.mockResolvedValue({ leaveYear: 2026, balances: [{ leaveType: { id: "t1" }, balance: 10 }] });
+    const csv = "Email,Leave type,Leave year,Balance\nasha@x.io,EL,,12\n";
+    const res = await transferBalances("p1", csv, true);
+    expect(res.rows[0]).toMatchObject({ action: "SKIP", errors: ["You can't adjust your own balance. Ask another super admin or HR admin."] });
   });
 
   it("a fault on a balance row keeps its full subject, with the leave type", async () => {

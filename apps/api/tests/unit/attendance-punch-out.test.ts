@@ -81,6 +81,7 @@ vi.mock("../../src/config/prisma.js", () => ({
     attendanceRegularizationRequest: {
       findMany: async ({ where }: any) => h.corrections.filter((c) => where.userId.in.includes(c.userId) && c.status === where.status && matches(c, { workDate: where.workDate }))
     },
+    attendanceRosterDay: { findMany: async () => [] },
     attendanceShiftAssignment: { findMany: async () => h.shiftRows },
     payrollMonthLock: { findMany: async ({ where }: any) => h.locks.filter((l) => where.month.in.includes(l.month) && l.status === where.status) }
   }

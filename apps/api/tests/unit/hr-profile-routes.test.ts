@@ -317,9 +317,9 @@ describe("what reaches the service", () => {
     ]);
     updateHrProfile.mockClear();
     await ROUTES.meRequests();
-    expect(listSubjectHrChanges.mock.calls[0].slice(1)).toEqual([currentUserId, ["PROFILE_SENSITIVE"]]);
+    expect(listSubjectHrChanges.mock.calls[0].slice(1)).toEqual([currentUserId, ["PROFILE_SENSITIVE", "JOINING_DETAILS", "DOCUMENT_CHANGE"]]);
     await ROUTES.personRequests();
-    expect(listSubjectHrChanges.mock.calls[1].slice(1)).toEqual([PERSON, ["PROFILE_SENSITIVE"]]);
+    expect(listSubjectHrChanges.mock.calls[1].slice(1)).toEqual([PERSON, ["PROFILE_SENSITIVE", "JOINING_DETAILS"]]);
 
     // A body that names a person is refused (strict), never followed.
     for (const [method, path, body] of [

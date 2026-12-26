@@ -31,7 +31,7 @@ const parsed = (input: unknown) => hrSensitiveChangeSchema.parse(input);
 describe("hrSensitiveChangeSchema", () => {
   it("labels every sensitive field", () => {
     expect(Object.keys(HR_PROFILE_FIELD_LABELS).sort()).toEqual([...hrProfileSensitiveFields].sort());
-    expect([...hrProfileSensitiveFields]).toEqual(["legalName", "dateOfBirth", "pan", "aadhaarLast4", "uan", "bank"]);
+    expect([...hrProfileSensitiveFields]).toEqual(["legalName", "dateOfBirth", "pan", "aadhaarLast4", "uan", "esiNumber", "bank"]);
   });
 
   it("normalises PAN, IFSC, UAN and the account number, and refuses each malformed value", () => {

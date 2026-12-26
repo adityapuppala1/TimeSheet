@@ -1,5 +1,6 @@
 /**
- * HRMS phase 1a, Task 1: the HR and HR_ADMIN roles and the seven `hr:*` permission keys.
+ * HRMS phase 1a, Task 1: the HR and HR_ADMIN roles and the `hr:*` permission keys. Programme phase 3 added RECRUITER and hr:hiring in a
+ * migration of its own (LATER).
  *
  * WHY THREE SOURCES ARE PINNED AGAINST EACH OTHER: the grants live in two places that never meet at
  * runtime. `prisma/seed.ts` writes them on a FRESH install only (it is a one-time bootstrap that
@@ -22,22 +23,26 @@ import { isRerunnable } from "../../scripts/lib/migration-recovery.js";
 const { tenantRoleGrants } = await import("../../prisma/seed.js");
 
 const NAME = "20261214100000_hrms_roles";
+const LATER = "20261227100000_hrms_hiring";
+/** The keys the first migration knew. */
+const FIRST_KEYS = HR_PERMISSIONS.filter((k) => k !== permissions.HR_HIRING && k !== permissions.HR_PAY);
+const PAY = "20270101100000_hrms_exits_pay";
 const MIGRATIONS_DIR = path.resolve(fileURLToPath(new URL("../../prisma/migrations", import.meta.url)));
 const BASELINE = ["timesheets:write", "tickets:view", "tickets:write", "changes:write"];
 
 /** Lower-cased, `--` comments stripped (they describe the very SQL being matched). Read lazily so a
  *  missing file fails these tests by name rather than the whole suite at collection. */
-const code = () =>
-  readFileSync(path.join(MIGRATIONS_DIR, NAME, "migration.sql"), "utf8")
+const code = (name = NAME) =>
+  readFileSync(path.join(MIGRATIONS_DIR, name, "migration.sql"), "utf8")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n")
     .toLowerCase();
 
 /** Every `p.`key` = ''<k>'' and r.name in (<list>)` grant in the migration, as key -> roles. */
-function migrationGrants(): Map<string, Set<string>> {
+function migrationGrants(name = NAME): Map<string, Set<string>> {
   const grants = new Map<string, Set<string>>();
-  for (const match of code().matchAll(/p\.`key`\s*=\s*''([a-z:_]+)''\s+and\s+r\.name\s+in\s*\(([^)]*)\)/g)) {
+  for (const match of code(name).matchAll(/p\.`key`\s*=\s*''([a-z:_]+)''\s+and\s+r\.name\s+in\s*\(([^)]*)\)/g)) {
     const names = [...match[2].matchAll(/''([a-z_]+)''/g)].map((m) => m[1].toUpperCase());
     const set = grants.get(match[1]) ?? new Set<string>();
     for (const name of names) set.add(name);
@@ -61,8 +66,8 @@ describe("tenantRoleGrants (prisma/seed.ts)", () => {
     expect(new Set(g.HR)).toEqual(new Set([...BASELINE, "hr:view", "hr:manage", "hr:payroll", "hr:documents:sensitive"]));
   });
 
-  it("gives HR_ADMIN the EMPLOYEE baseline plus all seven hr:* keys", () => {
-    expect(HR_PERMISSIONS).toHaveLength(7);
+  it("gives HR_ADMIN the EMPLOYEE baseline plus all nine hr:* keys", () => {
+    expect(HR_PERMISSIONS).toHaveLength(9);
     expect(new Set(tenantRoleGrants().HR_ADMIN)).toEqual(new Set([...BASELINE, ...HR_PERMISSIONS]));
   });
 
@@ -71,6 +76,10 @@ describe("tenantRoleGrants (prisma/seed.ts)", () => {
     for (const role of ["MANAGER", "TEAM_LEAD", "EMPLOYEE"] as const) {
       expect(g[role].some(isHrPermission), `${role} holds an hr:* key`).toBe(false);
     }
+  });
+
+  it("gives RECRUITER the EMPLOYEE baseline and hr:hiring, and nothing else of HR", () => {
+    expect(new Set(tenantRoleGrants().RECRUITER)).toEqual(new Set([...BASELINE, permissions.HR_HIRING]));
   });
 
   it("has a grant list for every role in the shared roles list", () => {
@@ -106,7 +115,7 @@ describe(`migration ${NAME}`, () => {
   });
 
   it("inserts the seven Permission rows with INSERT ... SELECT ... WHERE NOT EXISTS", () => {
-    for (const key of HR_PERMISSIONS) {
+    for (const key of FIRST_KEYS) {
       expect(code(), `Permission row for ${key}`).toContain(
         `insert into \`permission\` (\`id\`, \`key\`, \`description\`) select uuid(), ''${key}'', ''${key}'' where not exists (select 1 from \`permission\` where \`key\` = ''${key}'')`
       );
@@ -125,7 +134,7 @@ describe(`migration ${NAME}`, () => {
     const parsed = migrationGrants();
     const seed = tenantRoleGrants();
     const targets: RoleName[] = ["SUPER_ADMIN", "HR", "HR_ADMIN"];
-    for (const key of [...HR_PERMISSIONS, ...BASELINE]) {
+    for (const key of [...FIRST_KEYS, ...BASELINE]) {
       const expected = new Set(targets.filter((role) => (seed[role] as string[]).includes(key)));
       const actual = new Set([...(parsed.get(key) ?? [])].filter((role) => (targets as string[]).includes(role)));
       expect(actual, `roles granted ${key}`).toEqual(expected);
@@ -134,13 +143,38 @@ describe(`migration ${NAME}`, () => {
 
   it("never grants an hr:* key to ADMIN, MANAGER, TEAM_LEAD or EMPLOYEE", () => {
     const parsed = migrationGrants();
-    for (const key of HR_PERMISSIONS) expect(parsed.has(key), `no grant statement for ${key}`).toBe(true);
+    for (const key of FIRST_KEYS) expect(parsed.has(key), `no grant statement for ${key}`).toBe(true);
     for (const [key, names] of parsed) {
       if (!isHrPermission(key)) continue;
       for (const forbidden of ["ADMIN", "MANAGER", "TEAM_LEAD", "EMPLOYEE"]) {
         expect(names.has(forbidden), `${key} granted to ${forbidden}`).toBe(false);
       }
     }
+  });
+});
+
+describe(`migration ${LATER}: RECRUITER and hr:hiring`, () => {
+  it("appends RECRUITER to both columns that store a role", () => {
+    const list = `enum(${["super_admin", "admin", "manager", "team_lead", "employee", "hr", "hr_admin", "recruiter"].map((r) => `''${r}''`).join(", ")})`;
+    expect(code(LATER)).toContain(`modify \`name\` ${list} not null`);
+    expect(code(LATER)).toContain(`modify \`rolegranted\` ${list} null`);
+  });
+
+  it("grants hr:hiring, and RECRUITER its keys, exactly as the seed does", () => {
+    const parsed = migrationGrants(LATER);
+    const seed = tenantRoleGrants();
+    const holders = (key: string) => roles.filter((role) => (seed[role] as string[]).includes(key));
+    expect(parsed.get(permissions.HR_HIRING)).toEqual(new Set(holders(permissions.HR_HIRING)));
+    for (const key of BASELINE) expect(parsed.get(key), key).toEqual(new Set(["RECRUITER"]));
+    expect([...parsed.keys()].sort()).toEqual([permissions.HR_HIRING, ...BASELINE].sort());
+  });
+});
+
+describe(`migration ${PAY}: hr:pay`, () => {
+  it("adds the key and grants it exactly as the seed does", () => {
+    const seed = tenantRoleGrants();
+    expect([...migrationGrants(PAY)]).toEqual([[permissions.HR_PAY, new Set(roles.filter((role) => (seed[role] as string[]).includes(permissions.HR_PAY)))]]);
+    expect(new Set(roles.filter((role) => (seed[role] as string[]).includes(permissions.HR_PAY)))).toEqual(new Set(["SUPER_ADMIN", "HR_ADMIN"]));
   });
 });
 

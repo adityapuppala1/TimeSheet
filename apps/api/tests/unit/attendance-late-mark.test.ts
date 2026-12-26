@@ -73,7 +73,10 @@ function world0(): LeaveWorld {
 function clientFor(w: LeaveWorld): Record<string, any> {
   const c = fakePrisma(w) as Record<string, any>;
   const notifications = w.notifications;
-  c.notification = { create: async ({ data }: { data: Row }) => notifications.push({ ...data, createdAt: new Date() }) };
+  c.notification = {
+    create: async ({ data }: { data: Row }) => notifications.push({ ...data, createdAt: new Date() }),
+    createMany: async ({ data }: { data: Row[] }) => ({ count: notifications.push(...data) })
+  };
   c.globalNotificationSettings = {
     upsert: async () => ({ id: "global", emailRoleMutes: null, bccSuperAdminOnAllEmails: true, ...mailSettings }),
     findUnique: async () => ({ id: "global", ...mailSettings })
@@ -419,6 +422,40 @@ describe("confirm", () => {
     await svc.waiveLateMark(SUPER, id, "First month of the rule");
     await expect(svc.confirmLateMark(SUPER, id, null, NOW)).rejects.toMatchObject({ statusCode: 409 });
     await expect(svc.confirmLateMark(SUPER, "nope", null, NOW)).rejects.toMatchObject({ statusCode: 404 });
+  });
+});
+
+describe("one's own late marks", () => {
+  it("a super admin cannot confirm, waive, reverse or keep their own while another super admin is there", async () => {
+    const id = await oneProposal("super");
+    person(world, "super2", { role: "SUPER_ADMIN" });
+    for (const attempt of [
+      () => svc.confirmLateMark(SUPER, id, null, NOW),
+      () => svc.waiveLateMark(SUPER, id, "It was the train"),
+      () => svc.reverseLateMark(SUPER, id, "It was the train"),
+      () => svc.keepLateMark(SUPER, id, "It was the train")
+    ]) {
+      await expect(attempt()).rejects.toMatchObject({ statusCode: 403, code: "LATE_MARK_OWN" });
+    }
+    expect(marks("super")[0].status).toBe("PROPOSED");
+    expect(await svc.waiveLateMark({ id: "super2", role: "SUPER_ADMIN" }, id, "It was the train")).toMatchObject({ status: "WAIVED" });
+  });
+
+  it("the only super admin has nobody to ask, so they may", async () => {
+    person(world, "hana", { role: "HR_ADMIN" });
+    const id = await oneProposal("super");
+    audits.length = 0;
+    expect(await svc.waiveLateMark(SUPER, id, "It was the train")).toMatchObject({ status: "WAIVED" });
+    // Its own audit row, and the people who run the workspace are told.
+    expect(audits.filter((a) => a.action === "attendance.late_mark_self_decided")).toEqual([{ actor: "super", action: "attendance.late_mark_self_decided", meta: { decision: "WAIVED" } }]);
+    expect(world.notifications.filter((n) => n.category === "admin.notice" && n.userId === "hana")).toMatchObject([{ title: "Sam Super decided their own late mark" }]);
+  });
+
+  it("somebody else's leaves neither", async () => {
+    const id = await oneProposal("emp");
+    audits.length = 0;
+    await svc.waiveLateMark(SUPER, id, "It was the train");
+    expect(audits.map((a) => a.action)).toEqual(["attendance.late_mark_waived"]);
   });
 });
 

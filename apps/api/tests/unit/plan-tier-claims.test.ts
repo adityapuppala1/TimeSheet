@@ -16,7 +16,7 @@
  * question to answer is whether the pricing page, the docs, and any signed contracts agree.
  */
 import { describe, expect, it } from "vitest";
-import { formatMinorUnits, PLAN_TIER_LIMITS, PLAN_TIER_LIST_PRICES, planTierPriceLabel, planTiers, UNLIMITED_PLAN_ITEMS, UNLIMITED_SEATS } from "@timesheet/shared";
+import { formatMinorUnits, PLAN_TIER_LIMITS, PLAN_TIER_LIST_PRICES, PLAN_TIER_SUB_MODULE_DENIES, planTierPriceLabel, planTiers, UNLIMITED_PLAN_ITEMS, UNLIMITED_SEATS } from "@timesheet/shared";
 
 describe("plan tier limits", () => {
   it("matches the tiers the pricing table sells", () => {
@@ -56,6 +56,19 @@ describe("plan tier limits", () => {
         hrmsOnboardingEnabled: false,
         hrmsOffboardingEnabled: false,
         hrmsPayrollEnabled: false,
+        hrmsPositionsEnabled: false,
+        hrmsHiringEnabled: false,
+        hrmsPerformanceEnabled: false,
+        hrmsPerformanceAdvancedEnabled: false,
+        hrmsHelpdeskEnabled: false,
+        hrmsExpensesEnabled: false,
+        hrmsAssetsEnabled: false,
+        hrmsPayEnabled: false,
+        hrmsAnnouncementsEnabled: false,
+        hrmsSurveysEnabled: false,
+        hrmsTrainingEnabled: false,
+        hrmsConnectorsEnabled: false,
+        maxOpenJobs: 0,
         hrDocumentStorageMb: 0,
         // Managed backups (3.14.0). Starter gets none — deliberately, because a backup has a real
         // recurring per-workspace cost that scales with cadence. The pre-deletion snapshot the
@@ -100,6 +113,19 @@ describe("plan tier limits", () => {
         hrmsOnboardingEnabled: true,
         hrmsOffboardingEnabled: false,
         hrmsPayrollEnabled: false,
+        hrmsPositionsEnabled: false,
+        hrmsHiringEnabled: true,
+        hrmsPerformanceEnabled: true,
+        hrmsPerformanceAdvancedEnabled: false,
+        hrmsHelpdeskEnabled: true,
+        hrmsExpensesEnabled: false,
+        hrmsAssetsEnabled: true,
+        hrmsPayEnabled: false,
+        hrmsAnnouncementsEnabled: true,
+        hrmsSurveysEnabled: false,
+        hrmsTrainingEnabled: false,
+        hrmsConnectorsEnabled: false,
+        maxOpenJobs: 5,
         hrDocumentStorageMb: 2048,
         // Weekly, one destination, no test restores — the honest floor for a paying team, bounding
         // the worst case at seven days of work for one dump and one upload a week.
@@ -140,6 +166,19 @@ describe("plan tier limits", () => {
         hrmsOnboardingEnabled: true,
         hrmsOffboardingEnabled: true,
         hrmsPayrollEnabled: true,
+        hrmsPositionsEnabled: true,
+        hrmsHiringEnabled: true,
+        hrmsPerformanceEnabled: true,
+        hrmsPerformanceAdvancedEnabled: true,
+        hrmsHelpdeskEnabled: true,
+        hrmsExpensesEnabled: true,
+        hrmsAssetsEnabled: true,
+        hrmsPayEnabled: true,
+        hrmsAnnouncementsEnabled: true,
+        hrmsSurveysEnabled: true,
+        hrmsTrainingEnabled: true,
+        hrmsConnectorsEnabled: true,
+        maxOpenJobs: UNLIMITED_PLAN_ITEMS,
         hrDocumentStorageMb: 20480,
         // Daily and dedicated, several destinations, and the expensive half — test restores and
         // PITR. HOURLY exists in the model and is deliberately NOT granted by the tier: it
@@ -232,7 +271,17 @@ describe("plan tier limits", () => {
         "hrmsDocumentsEnabled",
         "hrmsOnboardingEnabled",
         "hrmsOffboardingEnabled",
-        "hrmsPayrollEnabled"
+        "hrmsPayrollEnabled",
+        "hrmsPerformanceEnabled",
+        "hrmsPerformanceAdvancedEnabled",
+        "hrmsHelpdeskEnabled",
+        "hrmsExpensesEnabled",
+        "hrmsAssetsEnabled",
+        "hrmsPayEnabled",
+        "hrmsAnnouncementsEnabled",
+        "hrmsSurveysEnabled",
+        "hrmsTrainingEnabled",
+        "hrmsConnectorsEnabled"
       ] as const) {
         if (lower[capability]) expect(higher[capability], `${order[i]} ${capability}`).toBe(true);
       }
@@ -242,6 +291,7 @@ describe("plan tier limits", () => {
         "maxBlueprints",
         "maxCustomFields",
         "maxDashboards",
+        "maxOpenJobs",
         "hrDocumentStorageMb",
         "storageLimitMb"
       ] as const) {
@@ -297,6 +347,11 @@ describe("plan tier list prices", () => {
     expect(formatMinorUnits(0)).toBe("$0");
     expect(formatMinorUnits(null)).toBe("—");
     expect(formatMinorUnits(null, "USD", "Not set")).toBe("Not set");
+  });
+
+  it("leaves no part out of a tier by name, so the price list is the whole promise", () => {
+    // A part added here disappears from the pricing texts (apps/web plan-gaps.ts); check the docs and contracts too.
+    expect(PLAN_TIER_SUB_MODULE_DENIES).toEqual({ STARTER: [], TEAM: [], ENTERPRISE: [] });
   });
 
   it("never prices a lower tier above a higher one", () => {

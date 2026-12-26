@@ -19,15 +19,20 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
 import express from "express";
 import request from "supertest";
 import { permissions } from "@timesheet/shared";
+import type { HrOwnAuditRefs } from "../../src/utils/hr-audit-visibility.js";
 
 const HIDE_HR = { NOT: { action: { startsWith: "hr." } } };
 /** hr:view without hr:approve: every hr.* row except the D10 flag (HRMS phase 2). */
 const HIDE_FLAGGED = { NOT: { action: { in: ["hr.change_flagged"] } } };
-/** The maker-checker engine's rows about a DOCUMENT_PURGE request (hr.change_* on the request; metadata { kind, field: the document id }). */
-const PURGE_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "DOCUMENT_PURGE" } };
+/** The maker-checker engine's rows about a request that names a document (hr.change_* on the request; metadata { kind, field: the document id }). */
+const PURGE_CHANGE_ROWS = {
+  entity: "HrChangeRequest",
+  OR: [{ metadata: { path: "$.kind", equals: "DOCUMENT_PURGE" } }, { metadata: { path: "$.kind", equals: "DOCUMENT_CHANGE" } }]
+};
 /** hr:view without hr:documents:sensitive: no hr.document_* row, no HrDocument row and no purge request row (HRMS phase 3a, S3). */
 const HIDE_DOCS = { NOT: { OR: [{ action: { startsWith: "hr.document_" } }, { entity: "HrDocument" }, PURGE_CHANGE_ROWS] } };
 const SENS = "hr:documents:sensitive";
@@ -35,7 +40,7 @@ const SENS = "hr:documents:sensitive";
 const CHECKLIST_ENTITIES = ["HrChecklistTemplate", "HrChecklistTemplateTask", "HrChecklistRun", "HrChecklistTask"];
 /** Plan 5 D14 and plan 6 D5/D15: every kind a person never reads about themselves (the probation, exit and retention kinds);
  *  Ask AI drops the engine's rows about each. */
-const HIDDEN_KINDS = ["PROBATION_EXTEND", "PROBATION_TERMINATE", "EXIT_INITIATE", "NOTICE_WAIVE", "LWD_CHANGE", "FNF_SIGNOFF", "RETENTION_ERASE"];
+const HIDDEN_KINDS = ["PROBATION_EXTEND", "PROBATION_TERMINATE", "EXIT_INITIATE", "NOTICE_WAIVE", "LWD_CHANGE", "FNF_SIGNOFF", "RETENTION_ERASE", "PAY_RECORD"];
 const HIDDEN_KIND_CHANGE_ROWS = HIDDEN_KINDS.map((kind) => ({ entity: "HrChangeRequest", metadata: { path: "$.kind", equals: kind } }));
 /** Plan 7 D16: the engine's rows about a PAYROLL_REOPEN request (a workspace-scope request; metadata { kind, field: the month }). */
 const PAYROLL_REOPEN_CHANGE_ROWS = { entity: "HrChangeRequest", metadata: { path: "$.kind", equals: "PAYROLL_REOPEN" } };
@@ -55,6 +60,27 @@ const ACCESS_LOG_ACTIONS = [
   "hr.profile_viewed",
   "hr.pre_joiner_viewed",
   "hr.exit_viewed",
+  // Programme phase 6.
+  "hr.performance_review_viewed",
+  "hr.performance_exported",
+  // Programme phase 7.
+  "hr.case_file_opened",
+  "hr.expense_receipt_opened",
+  "hr.expense_batch_downloaded",
+  // Programme phase 5.
+  "hr.joining_details_viewed",
+  "hr.background_check_viewed",
+  "hr.letter_viewed",
+  "hr.letter_downloaded",
+  "hr.assets_exported",
+  // Programme phase 9.
+  "hr.report_downloaded",
+  "hr.report_opened",
+  // Programme phase 8.
+  "hr.pay_viewed",
+  "hr.pay_review_viewed",
+  "hr.pay_review_exported",
+  "hr.payroll_pay_exported",
   "hr.access_log_pruned"
 ];
 /** Plan 7 D16: the payroll audit entities (the lock row, the snapshot, the legacy export's report). */
@@ -143,6 +169,9 @@ const exitFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>
 const retentionFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
 /** Gap fix A4: the Audit log page loads the caller's own (converted) candidate ids too. */
 const preJoinerFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
+/** Programme phase 5 D16: and their documents they are never shown, and the background checks on them. */
+const documentFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
+const checkFindMany = vi.fn(async (_args: unknown) => [] as Array<{ id: string }>);
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     auditLog: { findMany: (args: { where: Record<string, unknown> }) => findMany(args) },
@@ -150,6 +179,9 @@ vi.mock("../../src/config/prisma.js", () => ({
     hrExit: { findMany: (args: unknown) => exitFindMany(args) },
     hrRetentionCase: { findMany: (args: unknown) => retentionFindMany(args) },
     hrPreJoiner: { findMany: (args: unknown) => preJoinerFindMany(args) },
+    hrDocumentType: { findMany: async () => [{ id: "type-hidden" }] },
+    hrDocument: { findMany: (args: unknown) => documentFindMany(args) },
+    hrBackgroundCheck: { findMany: (args: unknown) => checkFindMany(args) },
     user: { findMany: async () => [] },
     userProjectAssignment: { findMany: async () => [{ projectId: "p-1" }] }
   }
@@ -194,11 +226,11 @@ beforeEach(() => {
 });
 
 describe("hrAuditWhere", () => {
-  it("is {} exactly when hr:view, hr:approve and hr:documents:sensitive are held, and the hiding clause without hr:view", () => {
+  it("is {} exactly when hr:view, hr:approve, hr:config, hr:pay and hr:documents:sensitive are held, and the hiding clause without hr:view", () => {
     expect(HR_AUDIT_PREFIX).toBe("hr.");
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, SENS])).toEqual(HIDE_FLAGGED);
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW])).toEqual({ AND: [HIDE_FLAGGED, HIDE_DOCS] });
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({});
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({ AND: [HIDE_FLAGGED, HIDE_DOCS] });
     expect(canSeeHrAudit([permissions.HR_VIEW])).toBe(true);
     for (const keys of [[], [permissions.AUDIT_VIEW], ["hr:manage", "hr:payroll"], ["hr:viewer"], ["HR:VIEW"], [" hr:view"]]) {
       expect(canSeeHrAudit(keys), JSON.stringify(keys)).toBe(false);
@@ -207,27 +239,27 @@ describe("hrAuditWhere", () => {
   });
 
   it("hr.change_flagged needs hr:approve as well as hr:view; hr:approve alone opens nothing", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW, SENS])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_FLAGGED);
     expect(hrAuditWhere([permissions.HR_APPROVE])).toEqual(HIDE_HR);
-    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE", SENS])).toEqual(HIDE_FLAGGED);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE", SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({});
   });
 
   it("hr.document_* rows and HrDocument rows need hr:documents:sensitive as well as hr:view (S3); the key alone opens nothing", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE])).toEqual(HIDE_DOCS);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, "HR:DOCUMENTS:SENSITIVE"])).toEqual(HIDE_DOCS);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_DOCS);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, "HR:DOCUMENTS:SENSITIVE", permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_DOCS);
     expect(hrAuditWhere([SENS])).toEqual(HIDE_HR);
     expect(hrAuditWhere([SENS, permissions.HR_APPROVE])).toEqual(HIDE_HR);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({});
   });
 
-  it("the engine's rows about a DOCUMENT_PURGE request (hr.change_* with metadata.kind DOCUMENT_PURGE) are hidden with the document rows: the field is a document id", () => {
-    const { HR_DOCUMENT_PURGE_KIND } = visibility;
-    expect(HR_DOCUMENT_PURGE_KIND).toBe("DOCUMENT_PURGE");
+  it("the engine's rows about a DOCUMENT_PURGE or DOCUMENT_CHANGE request (hr.change_* with that metadata.kind) are hidden with the document rows: the field is a document id", () => {
+    const { HR_DOCUMENT_PURGE_KIND, HR_DOCUMENT_CHANGE_KIND } = visibility;
+    expect([HR_DOCUMENT_PURGE_KIND, HR_DOCUMENT_CHANGE_KIND]).toEqual(["DOCUMENT_PURGE", "DOCUMENT_CHANGE"]);
     for (const keys of [[permissions.HR_VIEW], [permissions.HR_VIEW, permissions.HR_APPROVE]]) {
       expect(JSON.stringify(hrAuditWhere(keys))).toContain(JSON.stringify(PURGE_CHANGE_ROWS));
     }
-    expect(JSON.stringify(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS]))).not.toContain("DOCUMENT_PURGE");
+    expect(JSON.stringify(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS]))).not.toMatch(/DOCUMENT_(PURGE|CHANGE)/);
     // Scoped to the request entity: a NULL metadata.kind on some other row can never make the NOT drop it.
     expect(PURGE_CHANGE_ROWS.entity).toBe("HrChangeRequest");
     expect(JSON.stringify(visibility.askAiAuditExclusion())).toContain(JSON.stringify(PURGE_CHANGE_ROWS));
@@ -262,6 +294,33 @@ describe("hrAuditWhere", () => {
       await call([permissions.HR_VIEW, permissions.HR_APPROVE]);
       expect(andClauses(lastWhere()), name).not.toContainEqual(HIDE_FLAGGED);
     }
+  });
+
+  it("programme phase 8 D17: that pay changed is known to hr:pay only, by action, by table and by the kind of request", () => {
+    const HR = [permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG];
+    const [pay, requests] = (hrAuditWhere(HR, null) as { AND: unknown[] }).AND;
+    expect(pay).toEqual({ NOT: { OR: [{ AND: [{ action: { startsWith: "hr.pay_" } }, { NOT: { action: { startsWith: "hr.payroll" } } }] }, { entity: { in: ["HrPayPerson", "HrPayRecord", "HrPayRound"] } }] } });
+    // In SQL a missing $.kind is NULL, and so is NOT of it: without the middle branch a row that does not say its kind would vanish.
+    expect(requests).toEqual({
+      OR: [
+        { entity: { not: "HrChangeRequest" } },
+        { metadata: { path: "$.kind", equals: Prisma.DbNull } },
+        { NOT: { OR: ["PAY_RECORD", "PAY_ROUND"].map((kind) => ({ metadata: { path: "$.kind", equals: kind } })) } }
+      ]
+    });
+    expect(hrAuditWhere([...HR, permissions.HR_PAY], null)).toEqual({});
+    // Payroll's own rows are another key's business. SQL reads the "_" as any character, so the rule names them (hr-access-report.integration.test.ts proves it on real rows).
+    // With the key, the rows about their own pay stay hidden: a change is theirs to see on its first day, under My pay.
+    const own = JSON.stringify(visibility.hrOwnSubjectRows("u-1"));
+    for (const part of ['"HrPayRecord"', '"hr.pay_line_"', '"PAY_RECORD"']) expect(own).toContain(part);
+  });
+
+  it("a row about a request that does not say its kind is shown, so every one the engine writes says it", () => {
+    const source = readFileSync(fileURLToPath(new URL("../../src/services/hr-change/hr-change.service.ts", import.meta.url)), "utf8");
+    // Each call with the lines before it, where one of them builds its metadata.
+    const writes = [...source.matchAll(/auditTx\([^;]*?HR_CHANGE_ENTITY,[^;]*;/g)].map((m) => source.slice(m.index - 600, m.index) + m[0]);
+    expect(writes.length).toBeGreaterThan(5);
+    for (const write of writes) expect(write).toMatch(/\bkind: |\bkind,/);
   });
 
   it("fails closed on a missing permission list", () => {
@@ -529,7 +588,7 @@ describe("askAiAuditExclusion and probation (plan 5 D14)", () => {
   });
 
   it("the Audit log page still shows probation rows to an hr:view holder (S4): the blanket exclusion is Ask AI's alone (the caller's own rows: plan 5 D4, below)", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, SENS])).toEqual({});
     expect(JSON.stringify(hrAuditWhere([permissions.HR_VIEW]))).not.toContain("hr.probation_");
     expect(hrAuditWhere([])).toEqual(HIDE_HR);
   });
@@ -572,7 +631,7 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
         return scalar((row as Record<string, unknown>)[key], cond);
       })
     );
-  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
+  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, SENS];
   const shown = (row: AuditRow, callerId: string, keys: string[] = FULL) => evaluate(row, hrAuditWhere(keys, callerId) as Record<string, unknown>) === true;
   const user = (action: string, entityId: string | null, metadata: Record<string, unknown> | null = null): AuditRow => ({ action, entity: "User", entityId, metadata });
   const change = (action: string, kind: string, subjectUserId?: string): AuditRow => ({
@@ -645,7 +704,7 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
       findMany.mockClear();
       await call();
       // The Audit log page also passes the caller's own exit and retention case ids (plan 6 D5; none here).
-      const own = name === "audit log" ? { exitIds: [], retentionCaseIds: [] } : undefined;
+      const own = name === "audit log" ? { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] } : undefined;
       expect(andClauses(lastWhere()), name).toContainEqual(hrAuditWhere(FULL, "u-1", own));
     }
     // A user-1 row about themselves is out; the same row about someone else stays.
@@ -653,11 +712,11 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
   });
 
   // Plan 6 D5: the exit and retention kinds, and the exit and retention rows on the caller's own exits and cases.
-  const shownWith = (row: AuditRow, callerId: string, own?: { exitIds: string[]; retentionCaseIds: string[] }) =>
+  const shownWith = (row: AuditRow, callerId: string, own?: HrOwnAuditRefs) =>
     evaluate(row, hrAuditWhere(FULL, callerId, own) as Record<string, unknown>) === true;
   const entityRow = (action: string, entity: string, entityId: string | null): AuditRow => ({ action, entity, entityId, metadata: { status: "ACCEPTED" } });
-  const KIRAN = { exitIds: ["exit-k"], retentionCaseIds: ["case-k"] };
-  const MEERA = { exitIds: ["exit-m"], retentionCaseIds: ["case-m"] };
+  const KIRAN = { exitIds: ["exit-k"], retentionCaseIds: ["case-k"], hiddenDocumentIds: [], backgroundCheckIds: [] };
+  const MEERA = { exitIds: ["exit-m"], retentionCaseIds: ["case-m"], hiddenDocumentIds: [], backgroundCheckIds: [] };
 
   it("hrAuditWhere hides from an hr:view caller the hidden-kind change rows about them (exit, retention, termination), and shows them to another hr:view holder", () => {
     for (const kind of HIDDEN_KINDS) {
@@ -722,6 +781,40 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
     expect(retentionFindMany).not.toHaveBeenCalled();
   });
 
+  it("programme phase 5 D16: nobody learns from the audit that they have a background check, or a document they are never shown", async () => {
+    currentPerms = [...FULL, permissions.HR_DOCUMENTS_SENSITIVE];
+    preJoinerFindMany.mockClear();
+    documentFindMany.mockClear();
+    preJoinerFindMany.mockResolvedValue([{ id: "pj-u1" }]);
+    documentFindMany.mockResolvedValueOnce([{ id: "doc-report" }]);
+    checkFindMany.mockResolvedValueOnce([{ id: "check-u1" }]);
+    expect((await request(app()).get("/api/audit")).status).toBe(200);
+    preJoinerFindMany.mockResolvedValue([]);
+    // Read for the signed-in user and the joiner they were, and only types that are hidden from the person.
+    const theirs = { OR: [{ userId: "u-1" }, { preJoinerId: { in: ["pj-u1"] } }] };
+    expect(documentFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { AND: [theirs, { typeId: { in: ["type-hidden"] } }] } }));
+    expect(checkFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: theirs }));
+    const where = { AND: andClauses(lastWhere()) } as Record<string, unknown>;
+    const purge = (field: string): AuditRow => ({ action: "hr.change_approved", entity: "HrChangeRequest", entityId: "r-1", metadata: { kind: "DOCUMENT_PURGE", subjectUserId: "u-1", field } });
+    const about = (mine: boolean): AuditRow[] => [
+      entityRow("hr.document_viewed", "HrDocument", mine ? "doc-report" : "doc-other"),
+      entityRow("hr.document_uploaded", "HrDocument", mine ? "doc-report" : "doc-other"),
+      // Written before they joined: it names no user.
+      { ...entityRow("hr.background_check_updated", "HrBackgroundCheck", mine ? "check-u1" : "check-other"), metadata: { preJoinerId: "pj", subjectUserId: mine ? null : "u-2" } },
+      purge(mine ? "doc-report" : "doc-other")
+    ];
+    for (const row of about(true)) expect(evaluate(row, where), `own ${row.action}`).not.toBe(true);
+    for (const row of about(false)) expect(evaluate(row, where), `other ${row.action}`).toBe(true);
+    // A surface that did not load the ids shows none of them, to anybody.
+    for (const row of about(false)) expect(evaluate(row, hrAuditWhere(currentPerms, "u-1") as Record<string, unknown>), `not loaded ${row.action}`).not.toBe(true);
+    // Download my data uses the same rule.
+    const { hrSelfHistoryWhere } = await import("../../src/services/hr-export/subject-audit.js");
+    const own = { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: ["doc-report"], backgroundCheckIds: ["check-u1"] };
+    const self = JSON.stringify(hrSelfHistoryWhere({ userId: "u-1", preJoinerIds: ["pj-u1"], ownRowIds: {}, own }));
+    expect(self).toContain(JSON.stringify({ NOT: visibility.hrOwnSubjectRows("u-1", own) }));
+    for (const row of about(true)) expect(evaluate(row, visibility.hrOwnSubjectRows("u-1", own) as Record<string, unknown>), row.action).toBe(true);
+  });
+
   // Gap fix A4 on the Audit log page: the data access log's rows about the caller (their user id, or one of their converted
   // candidate records) are hidden from the caller here too, in the query. Only HR_ACCESS_LOG_ACTIONS: every other row is
   // untouched, and hrAuditWhere itself is NOT narrowed (Download my data reads the person's own reveals and exports).
@@ -730,8 +823,10 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
   it("gap fix A4: the Audit log page hides the access log rows whose subject is the caller, NULL-safe, and nothing else", async () => {
     currentPerms = FULL;
     preJoinerFindMany.mockClear();
-    preJoinerFindMany.mockResolvedValueOnce([{ id: "pj-u1" }]);
+    // Read twice: for this rule, and for the own records rule.
+    preJoinerFindMany.mockResolvedValue([{ id: "pj-u1" }]);
     const res = await request(app()).get("/api/audit");
+    preJoinerFindMany.mockResolvedValue([]);
     expect(res.status).toBe(200);
     expect(preJoinerFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "u-1" } }));
     const where = { AND: andClauses(lastWhere()) } as Record<string, unknown>;
@@ -760,15 +855,36 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
   it("gap fix A4 stays out of hrAuditWhere and the own-row rule: Download my data still reads the caller's own reveals, opens and exports", () => {
     for (const action of ["hr.profile_revealed", "hr.profile_viewed", "hr.data_exported"]) {
       const row = accessRow(action, { subjectUserId: "u-1" });
-      expect(shownWith(row, "u-1", { exitIds: [], retentionCaseIds: [] }), action).toBe(true);
-      expect(evaluate(row, visibility.hrOwnSubjectRows("u-1", { exitIds: [], retentionCaseIds: [] }) as Record<string, unknown>), action).not.toBe(true);
+      expect(shownWith(row, "u-1", { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] }), action).toBe(true);
+      expect(evaluate(row, visibility.hrOwnSubjectRows("u-1", { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] }) as Record<string, unknown>), action).not.toBe(true);
     }
+  });
+
+  it("programme phase 6: hides what HR did on the caller's own review and improvement plan, and nobody else's", () => {
+    const none = { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] };
+    const about = (action: string, entity: string, subject: string): AuditRow => ({ action, entity, entityId: "row-1", metadata: { subjectUserId: subject } });
+    for (const [action, entity] of [["hr.performance_rating_changed", "HrPerfEntry"], ["hr.improvement_plan_drafted", "HrImprovementPlan"]] as const) {
+      expect(shownWith(about(action, entity, "u-1"), "u-1", none), action).toBe(false);
+      expect(shownWith(about(action, entity, "u-2"), "u-1", none), action).toBe(true);
+    }
+    expect(shownWith({ action: "hr.performance_cycle_opened", entity: "HrPerfCycle", entityId: "c-1", metadata: { people: 4 } }, "u-1", none)).toBe(true);
+  });
+
+  it("programme phase 6 D17: improvement plan rows need hr:config, by table and by action; a review's rows do not", () => {
+    const rows: AuditRow[] = [
+      { action: "hr.performance_plan_drafted", entity: "HrImprovementPlan", entityId: "p-1", metadata: { subjectUserId: "u-2" } },
+      { action: "hr.something_later", entity: "HrImprovementPlan", entityId: "p-1", metadata: { subjectUserId: "u-2" } },
+      { action: "hr.performance_plan_noted", entity: "User", entityId: "u-2", metadata: null }
+    ];
+    const without = FULL.filter((k) => k !== permissions.HR_CONFIG);
+    for (const row of rows) expect([shown(row, "u-1"), shown(row, "u-1", without)], JSON.stringify(row)).toEqual([true, false]);
+    expect(shown({ action: "hr.performance_reopened", entity: "HrPerfEntry", entityId: "e-1", metadata: { subjectUserId: "u-2" } }, "u-1", without)).toBe(true);
   });
 
   // Final review fix: HR recording a former employee's exit day is HR's administrative action about them, hidden from the
   // person on the Audit log page as it is in their Download my data (one rule, in hrOwnSubjectRows).
   it("hides hr.former_employee_exit_date_set about the caller on the Audit log page, shows it to another hr:view holder, fails closed without a subject", async () => {
-    const none = { exitIds: [], retentionCaseIds: [] };
+    const none = { exitIds: [], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] };
     const exitDay = (subject: string | null): AuditRow => ({
       action: "hr.former_employee_exit_date_set",
       entity: "User",
@@ -942,6 +1058,10 @@ const SAFE = [
   "services/email-intake.service.ts", // action: email_intake.automated_dropped
   // Gap fix A5 (Lane A): the keep-period worker counts and selects ids of expired access log rows only to delete them; returns counts.
   "services/hr-access-report/access-log-retention.ts",
+  // Catching a checklist up: the ids of tasks reopened by hand, a fixed action on entity HrChecklistTask; never returned.
+  "services/hr-checklists/checklist-actions.ts",
+  // Programme phase 8 D22: who ever saved a pay review (actor ids only), so that none of them approves it.
+  "services/hr-pay/round-data.ts",
   "services/hr-retention/audit-scrub.ts", // plan 6 erasure: reads rows only to rewrite their metadata/IP, never returns one to a person
   "services/practice-analytics.service.ts", // ticket.status_changed
   "services/security-report.service.ts", // ticket.status_changed on one ticket
@@ -1055,12 +1175,12 @@ describe("plan 8 D8: Ask AI drops every hr.* audit row, failing closed (Task 4 p
 });
 
 describe("plan 8 R3: hrAuditWhere takes the caller explicitly", () => {
-  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS];
+  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, SENS];
 
   it("an explicit null keeps no own-row clause; a caller id adds NOT hrOwnSubjectRows(caller, own)", () => {
     expect(hrAuditWhere(FULL, null)).toEqual({});
-    expect(hrAuditWhere([permissions.HR_VIEW, SENS], null)).toEqual(HIDE_FLAGGED);
-    const own = { exitIds: ["e-1"], retentionCaseIds: [] };
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAY, SENS], null)).toEqual(HIDE_FLAGGED);
+    const own = { exitIds: ["e-1"], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] };
     expect(hrAuditWhere(FULL, "u-9", own)).toEqual({ NOT: visibility.hrOwnSubjectRows("u-9", own) });
     expect(andClauses(hrAuditWhere([permissions.HR_VIEW], "u-9") as Record<string, unknown>)).toContainEqual({ NOT: visibility.hrOwnSubjectRows("u-9", undefined) });
   });

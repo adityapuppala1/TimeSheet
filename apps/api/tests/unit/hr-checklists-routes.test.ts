@@ -143,9 +143,10 @@ vi.mock("../../src/services/hr-checklists/template.service.js", async () => {
     setHrChecklistTemplateArchived: (a: unknown, id: string, b: unknown) => setHrChecklistTemplateArchived(a, id, b)
   };
 });
-vi.mock("../../src/services/hr-checklists/run-views.js", async () => {
+vi.mock("../../src/services/hr-checklists/run-views.js", async (importOriginal) => {
   const { AppError } = await vi.importActual<typeof import("../../src/middleware/error.js")>("../../src/middleware/error.js");
   return {
+    ...(await importOriginal<object>()),
     hrChecklistRunNotFound: () => new AppError(404, "Checklist not found.", { code: "HR_CHECKLIST_RUN_NOT_FOUND" }),
     listHrChecklistRuns: (a: unknown, q: unknown) => listHrChecklistRuns(a, q),
     listUnassignedHrChecklistTasks: (a: unknown, q: unknown) => listUnassignedHrChecklistTasks(a, q),

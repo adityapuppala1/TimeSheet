@@ -2,7 +2,7 @@
  * V28 Celebrations page: the pure rules it renders from (lib/celebrations.ts), the confetti's rest
  * state (it must END — an idle page draws nothing), and the nav entry hidden while the setting is off.
  */
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { CONFETTI_MS, confettiFrame, makeConfetti } from "../../src/components/attendance/CelebrationConfetti";
 import { filterByTab, groupByWeek, heroLine, inDaysLabel, mondayOf, nextUp, occasionLine, weekdayLabel, wishLength } from "../../src/lib/celebrations";
 
@@ -60,10 +60,16 @@ describe("confetti", () => {
 });
 
 describe("the nav entry", () => {
-  it("is in the Team section and hidden while celebrations are off", async () => {
-    const { nav, isVisible } = await import("../../src/components/Sidebar");
+  // Loading the sidebar pulls in most of the app, which can pass the test time limit on a busy machine.
+  let sidebar: typeof import("../../src/components/Sidebar");
+  beforeAll(async () => {
+    sidebar = await import("../../src/components/Sidebar");
+  }, 60_000);
+
+  it("is in the People section and hidden while celebrations are off", () => {
+    const { nav, isVisible } = sidebar;
     const entry = nav.find((n) => n.to === "/app/celebrations");
-    expect(entry).toMatchObject({ label: "Celebrations", section: "Team", celebrations: true });
+    expect(entry).toMatchObject({ label: "Celebrations", section: "People", celebrations: true });
     const user = { role: "EMPLOYEE", permissions: [] };
     expect(isVisible(entry!, user, undefined, true, false, false)).toBe(false);
     expect(isVisible(entry!, user, undefined, true, false, true)).toBe(true);

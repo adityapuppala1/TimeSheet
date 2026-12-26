@@ -9,6 +9,8 @@ const db = vi.hoisted(() => ({ users: [] as unknown[], assignments: [] as unknow
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     user: { findMany: vi.fn(async () => db.users) },
+    // The roster is off, so its table is not read.
+    globalAttendanceSettings: { findUnique: async () => null },
     attendanceShiftAssignment: { findMany: vi.fn(async () => db.assignments) }
   }
 }));

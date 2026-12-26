@@ -158,7 +158,7 @@ afterEach(() => {
 });
 
 describe("getHrProfileView", () => {
-  it("the owner's view masks all six sensitive fields; no plaintext of PAN, UAN, account, legal name or DOB appears in JSON.stringify(view)", async () => {
+  it("the owner's view masks the sensitive fields; no plaintext of PAN, UAN, account, legal name or DOB appears in JSON.stringify(view)", async () => {
     seedAshaProfile();
     const view = await run(() => svc.getHrProfileView(OWNER(), "asha"));
     expect(view.sensitive).toEqual({
@@ -167,6 +167,7 @@ describe("getHrProfileView", () => {
       pan: { masked: "XXXX234F", pending: false },
       aadhaarLast4: { masked: "XXXX71", pending: false },
       uan: { masked: "XXXX0400", pending: false },
+      esiNumber: { masked: null, pending: false },
       bank: { masked: "XXXX6789", pending: false }
     });
     const json = JSON.stringify(view);
@@ -257,7 +258,7 @@ describe("getHrProfileView", () => {
     pendingRequest("aadhaarLast4", { subjectUserId: "eve", pendingKey: "PROFILE_SENSITIVE:eve:aadhaarLast4" });
     const view = await run(() => svc.getHrProfileView(OWNER(), "asha"));
     const pending = Object.fromEntries(Object.entries(view.sensitive).map(([k, v]) => [k, v.pending]));
-    expect(pending).toEqual({ legalName: false, dateOfBirth: false, pan: true, aadhaarLast4: false, uan: false, bank: false });
+    expect(pending).toEqual({ legalName: false, dateOfBirth: false, pan: true, aadhaarLast4: false, uan: false, esiNumber: false, bank: false });
   });
 });
 
@@ -374,6 +375,15 @@ describe("updateHrProfile", () => {
     expect(e.statusCode).toBe(403);
     expect(e.code).toBe("HR_PROFILE_FORBIDDEN");
     expect(world.employeeProfile).toHaveLength(0);
+  });
+
+  it("keeps a parent's name and, from HR only, a skill category, and clears them", async () => {
+    await expect(run(() => svc.updateHrProfile(OWNER(), "asha", { skillCategory: "SKILLED" }))).rejects.toMatchObject({ statusCode: 403, code: "HR_SKILL_CATEGORY_HR_ONLY" });
+    await run(() => svc.updateHrProfile(HR(), "asha", { parentName: "Ravi", skillCategory: "SKILLED" }));
+    expect(world.employeeProfile[0]).toMatchObject({ parentName: "Ravi", skillCategory: "SKILLED" });
+    expect(JSON.stringify(world.auditLog)).not.toContain("Ravi");
+    await run(() => svc.updateHrProfile(HR(), "asha", { nationality: "Indian", parentName: null, skillCategory: null }));
+    expect(world.employeeProfile[0]).toMatchObject({ nationality: "Indian", parentName: null, skillCategory: null });
   });
 
   it("refuses an unknown or sensitive key (strict schema)", async () => {
@@ -522,7 +532,8 @@ describe("listHrDirectory", () => {
       employeeCode: "E-001",
       designation: "Engineer",
       department: "Platform",
-      status: "ACTIVE"
+      status: "ACTIVE",
+      accountType: "EMPLOYEE"
     });
     // Nothing sensitive is ever in a directory row.
     expect(JSON.stringify(all)).not.toContain(DOB);
@@ -540,6 +551,17 @@ describe("listHrDirectory", () => {
     const second = await run(() => svc.listHrDirectory(HR(), { take: "2", cursor: first.nextCursor }));
     expect(second.items.map((i) => i.id)).toEqual(["hal", "hana"]);
     expect(second.nextCursor).toBeNull();
+  });
+
+  it("directory: employees by default; external and system accounts only when asked for, tagged, and never an AI identity", async () => {
+    addHrUser(world, { id: "auditor", role: "EMPLOYEE", name: "Zed Auditor", accountType: "EXTERNAL" });
+    addHrUser(world, { id: "intake", role: "EMPLOYEE", name: "Zed Intake", accountType: "SYSTEM" });
+    const search = "zed";
+    expect((await run(() => svc.listHrDirectory(HR(), { search }))).items).toEqual([]);
+    expect((await run(() => svc.listHrDirectory(HR(), { search, includeInactive: "true" }))).items).toEqual([]);
+    const shown = await run(() => svc.listHrDirectory(HR(), { search, includeNonEmployees: "true" }));
+    expect(shown.items.map((i) => [i.id, i.accountType])).toEqual([["auditor", "EXTERNAL"], ["intake", "SYSTEM"]]);
+    expect((await run(() => svc.listHrDirectory(HR(), { search: "bot", includeNonEmployees: "true", includeInactive: "true" }))).items).toEqual([]);
   });
 
   it("directory: refuses a bad take or an unknown cursor", async () => {

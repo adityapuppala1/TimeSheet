@@ -17,7 +17,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { describeHiddenPeople } from "../../src/utils/inactive-people";
+import { describeHiddenPeople, describeNotEmployees, teamLeftOut, workloadLeftOut } from "../../src/utils/inactive-people";
 
 describe("when nothing was hidden, there is nothing to say", () => {
   it("says nothing for zero, for a missing field, and for null", () => {
@@ -52,5 +52,21 @@ describe("when somebody was hidden, it says so and says where they went", () => 
     const note = describeHiddenPeople(3)!;
     expect(note).toContain("still counts towards the totals");
     expect(note).toContain("exported reports still include them");
+  });
+});
+
+describe("people who are not employees are named as that, never as inactive", () => {
+  const notes = [describeNotEmployees, workloadLeftOut, teamLeftOut];
+
+  it("says nothing without a count above zero", () => {
+    for (const note of notes) expect([note(0), note(undefined), note(-1), note(Number.NaN)]).toEqual([null, null, null, null]);
+  });
+
+  it("agrees about number and never says inactive", () => {
+    expect(describeNotEmployees(1)).toBe("1 person who is not an employee is left out of this breakdown. Their work still counts towards the totals.");
+    expect(describeNotEmployees(3)).toContain("3 people who are not employees are left out");
+    expect([workloadLeftOut(1), workloadLeftOut(2)]).toEqual([expect.stringMatching(/^1 person .* is not an employee/), expect.stringMatching(/^2 people .* are not employees/)]);
+    expect([teamLeftOut(1), teamLeftOut(2)]).toEqual([expect.stringMatching(/^1 more person reports to you/), expect.stringMatching(/^2 more people report to you/)]);
+    for (const note of notes) for (const n of [1, 2]) expect(note(n)).not.toContain("inactive");
   });
 });

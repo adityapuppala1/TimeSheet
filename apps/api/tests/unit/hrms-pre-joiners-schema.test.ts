@@ -216,7 +216,7 @@ describe("the shared pre-joiner contract", () => {
     expect(messages(hrPreJoinerUpdateSchema, { status: "ACCEPTED" })).toContain(HR_UNKNOWN_KEY_MESSAGE);
   });
 
-  it("hrPreJoinerConvertSchema needs workEmail, employeeCode and joinDate, lower-cases the email, and refuses a 65-character employee ID", () => {
+  it("hrPreJoinerConvertSchema needs workEmail and joinDate, lower-cases the email, and refuses a 65-character employee ID", () => {
     expect(hrPreJoinerConvertSchema.parse(CONVERT)).toEqual({ workEmail: "asha.test@example.com", employeeCode: "EMP-0042", joinDate: "2027-01-05", workPhone: null });
     expect(hrPreJoinerConvertSchema.parse({ ...CONVERT, workPhone: " +91 90000 00001 ", templateId: TEMPLATE_ID })).toEqual({
       workEmail: "asha.test@example.com",
@@ -227,11 +227,15 @@ describe("the shared pre-joiner contract", () => {
     });
     expect(hrPreJoinerConvertSchema.parse({ ...CONVERT, workPhone: "   " }).workPhone).toBeNull();
     expect(hrPreJoinerConvertSchema.parse({ ...CONVERT, workPhone: null }).workPhone).toBeNull();
-    for (const key of ["workEmail", "employeeCode", "joinDate"]) {
+    for (const key of ["workEmail", "joinDate"]) {
       const input: Record<string, unknown> = { ...CONVERT };
       delete input[key];
-      expect(messages(hrPreJoinerConvertSchema, input), key).toEqual([{ workEmail: EMAIL, employeeCode: EMPLOYEE_CODE, joinDate: DATE }[key]]);
+      expect(messages(hrPreJoinerConvertSchema, input), key).toEqual([{ workEmail: EMAIL, joinDate: DATE }[key]]);
     }
+    // Programme phase 1: optional, because a number series may give the code. The service refuses a missing one when none does.
+    expect(hrPreJoinerConvertSchema.parse({ workEmail: CONVERT.workEmail, joinDate: CONVERT.joinDate }).employeeCode).toBeUndefined();
+    expect(hrPreJoinerConvertSchema.parse({ ...CONVERT, employeeCodeReason: "  Kept from the old system " }).employeeCodeReason).toBe("Kept from the old system");
+    expect(messages(hrPreJoinerConvertSchema, { ...CONVERT, employeeCodeReason: "x".repeat(201) })).toEqual(["Give a reason of 200 characters or fewer."]);
     // The work email: at most 191 (the User.email index).
     const at191 = `${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(58)}.com`;
     expect(at191).toHaveLength(191);

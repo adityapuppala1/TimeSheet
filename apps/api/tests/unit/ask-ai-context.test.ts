@@ -66,8 +66,10 @@ const table = (rows: Row[], extra: (r: Row) => Row = () => ({})) => ({
   findMany: vi.fn(async ({ where }: { where: Row }) => rows.filter((r) => matches(r, where)).map((r) => ({ ...r, ...extra(r) })))
 });
 
+const hrAi = vi.hoisted(() => ({ providerId: null as string | null }));
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
+    globalAISettings: { findUnique: async () => ({ hrDataProviderId: hrAi.providerId }) },
     user: table(people, (r) => ({ manager: people.find((p) => p.id === r.managerId) ?? null })),
     project: table(projects),
     ticket: table(tickets),
@@ -221,6 +223,21 @@ describe("find_entity", () => {
     expect(out).not.toContain("t-other");
     expect(await run({ name: "Secret", kind: "project" })).toMatch(/^Nothing named/);
     expect(await run({ name: "Sprint 14", kind: "sprint" })).toMatch(/^Nothing named/);
+  });
+
+  it("leaves out job title and manager, here and for the open page, when HR data has a provider of its own", async () => {
+    const page = () => resolvePageContext({ kind: "person", id: "u-emp" }, ctxFor(employee));
+    expect(await run({ name: "Asha", kind: "person" })).toContain("reports to");
+    expect((await page())?.detail).toContain("reports to");
+    hrAi.providerId = "hr";
+    try {
+      const out = await run({ name: "Asha", kind: "person" });
+      expect(out).toContain("person:u-emp");
+      expect(out).not.toContain("reports to");
+      expect((await page())?.detail).toBeUndefined();
+    } finally {
+      hrAi.providerId = null;
+    }
   });
 
   it("never returns an agent, even to the directory", async () => {

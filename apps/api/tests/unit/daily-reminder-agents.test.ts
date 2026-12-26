@@ -17,6 +17,7 @@ type Person = {
   status: string;
   deletedAt: Date | null;
   isAgent: boolean;
+  accountType?: string;
   role: string;
   timezone: string | null;
   manager: { id: string; name: string; isAgent: boolean } | null;
@@ -29,6 +30,9 @@ const PEOPLE: Person[] = [
   { id: "asha", name: "Asha", email: "asha@acme.test", status: "ACTIVE", deletedAt: null, isAgent: false, role: "EMPLOYEE", timezone: "Asia/Kolkata", manager: MEERA },
   // An AI teammate owned by Meera: an ACTIVE EMPLOYEE row that will never fill a timesheet.
   { id: "bot", name: "Triage bot", email: "bot@acme.test", status: "ACTIVE", deletedAt: null, isAgent: true, role: "EMPLOYEE", timezone: null, manager: MEERA },
+  // An outside auditor and an intake account: no timesheet is expected of them.
+  { id: "rex", name: "Rex", email: "rex@audit.test", status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EXTERNAL", role: "EMPLOYEE", timezone: "Asia/Kolkata", manager: MEERA },
+  { id: "intake", name: "Chat Intake", email: "chat-intake@system.local", status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "SYSTEM", role: "EMPLOYEE", timezone: null, manager: MEERA },
   // A person whose manager field points at an agent identity.
   // HR staff hold the EMPLOYEE baseline, so they log time too. An ADMIN does not (unchanged).
   { id: "hana", name: "Hana", email: "hana@acme.test", status: "ACTIVE", deletedAt: null, isAgent: false, role: "HR", timezone: "Asia/Kolkata", manager: null },
@@ -47,6 +51,8 @@ function matches(p: Person, where: Record<string, any>): boolean {
       if (cond === null && p.deletedAt !== null) return false;
     } else if (key === "isAgent") {
       if (p.isAgent !== cond) return false;
+    } else if (key === "accountType") {
+      if ((p.accountType ?? "EMPLOYEE") !== cond) return false;
     } else if (key === "role") {
       if (!cond.name.in.includes(p.role)) return false;
     } else {
@@ -61,7 +67,8 @@ vi.mock("../../src/config/prisma.js", () => ({
     user: { findMany: vi.fn(async (args: any) => PEOPLE.filter((p) => matches(p, args.where))) },
     // Nobody has logged anything, and nobody has been told yet today.
     timesheet: { count: vi.fn(async () => 0) },
-    notification: { count: vi.fn(async () => 0) }
+    notification: { count: vi.fn(async () => 0) },
+    globalAttendanceSettings: { findUnique: vi.fn(async () => null) }
   }
 }));
 vi.mock("../../src/services/notify.service.js", () => ({

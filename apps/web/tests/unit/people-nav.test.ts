@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { isVisible, nav, type NavItem } from "../../src/components/Sidebar";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-const peopleItems = nav.filter((n) => n.section === "People");
+const peopleItems = nav.filter((n) => n.section === "People" || n.section === "HR admin");
 const find = (label: string) => peopleItems.find((n) => n.label === label)!;
 const as = (role: string, permissions: string[]) => ({ role, permissions });
 const HR = as("HR", ["hr:view", "hr:manage"]);
@@ -26,11 +26,47 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
-  it("the thirteen People entries sit in a People section rendered after Team", () => {
-    expect(peopleItems.map((n) => n.label)).toEqual(["People directory", "HR approvals", "HR documents", "Document types", "Onboarding", "Exits", "Payroll", "Checklists", "Policy library", "HR templates", "Retention", "Data access log", "HR settings"]);
-    expect(peopleItems.map((n) => n.to)).toEqual(["/app/people", "/app/people/approvals", "/app/people/documents", "/app/people/document-types", "/app/people/onboarding", "/app/people/exits", "/app/people/payroll", "/app/people/checklists", "/app/people/policies", "/app/people/templates", "/app/people/retention", "/app/people/access-log", "/app/people/settings"]);
+  it("People (daily work) and HR admin (setup) sit after Team, in that order, with the same paths as before", () => {
+    const inSection = (s: string) => nav.filter((n) => n.section === s).map((n) => [n.label, n.to]);
+    expect(inSection("People")).toEqual([["HR dashboard", "/app/people/dashboard"], ["Reports", "/app/people/reports"], ["People directory", "/app/people"], ["Organisation", "/app/people/organisation"], ["HR approvals", "/app/people/approvals"], ["HR documents", "/app/people/documents"], ["Onboarding", "/app/people/onboarding"], ["Exits", "/app/people/exits"], ["Pay records", "/app/people/pay"], ["Assets", "/app/people/assets"], ["Payroll", "/app/people/payroll"], ["Checklists", "/app/people/checklists"], ["Performance", "/app/people/performance"], ["Probation", "/app/people/probation"], ["Celebrations", "/app/celebrations"], ["HR announcements", "/app/people/announcements"], ["HR surveys", "/app/people/surveys"], ["Training register", "/app/people/training"], ["HR cases", "/app/people/cases"], ["Committee", "/app/hr-help/private"]]);
+    expect(inSection("HR admin")).toEqual([["Document types", "/app/people/document-types"], ["Policy library", "/app/people/policies"], ["HR templates", "/app/people/templates"], ["Retention", "/app/people/retention"], ["Data access log", "/app/people/access-log"]]);
     const src = read("../../src/components/Sidebar.tsx");
-    expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "Team", "People"/);
+    expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "My space", "Team", "People", "Hiring", "HR admin"/);
+  });
+
+  it("Requisitions follows the hiring access answer, not an hr:* key", () => {
+    const item = nav.find((n) => n.label === "Requisitions")!;
+    const state = { entitled: true, enabled: true };
+    expect(item.section).toBe("Hiring");
+    expect(isVisible(item, as("EMPLOYEE", []), undefined, false, false, false, { ...state, hiringMenu: true })).toBe(true);
+    expect(isVisible(item, HR_ADMIN, undefined, false, false, false, state)).toBe(false);
+  });
+
+  it("My approvals shows to an employee who was asked to approve", () => {
+    const mine = nav.find((n) => n.label === "My approvals")!;
+    const state = { entitled: true, enabled: true };
+    expect(isVisible(mine, as("EMPLOYEE", []), undefined, false, false, false, state)).toBe(false);
+    expect(isVisible(mine, as("EMPLOYEE", []), undefined, false, false, false, { ...state, approvalsWaiting: true })).toBe(true);
+  });
+
+  it("Organisation shows to hr:view once core is entitled (reads stay open with the module off), never to ADMIN", () => {
+    const item = find("Organisation");
+    expect(vis(item, HR, { entitled: true, enabled: true })).toBe(true);
+    expect(vis(item, HR, { entitled: true, enabled: false })).toBe(true);
+    expect(vis(item, HR, { entitled: false, enabled: false })).toBe(false);
+    expect(vis(item, ADMIN, { entitled: true, enabled: true })).toBe(false);
+  });
+
+  it("My approvals shows to the people the inboxes serve, and Approvals keeps its own gate", () => {
+    const mine = nav.find((n) => n.label === "My approvals")!;
+    const none = { entitled: false, enabled: false };
+    expect(mine.section).toBe("Team");
+    expect(vis(mine, as("MANAGER", []), none)).toBe(true);
+    expect(vis(mine, as("CUSTOM", ["timesheets:approve"]), none)).toBe(true);
+    expect(vis(mine, HR_ADMIN, none)).toBe(false);
+    expect(vis(mine, as("HR", ["hr:view", "hr:approve"]), none)).toBe(true);
+    expect(vis(mine, as("EMPLOYEE", ["timesheets:write"]), none)).toBe(false);
+    expect(nav.find((n) => n.label === "Approvals")!.permission).toBe("timesheets:approve");
   });
 
   it("Data access log needs hr:config AND hr:view and the entitlement (shown with core off)", () => {
@@ -57,12 +93,20 @@ describe("People nav", () => {
     for (const item of peopleItems) expect(vis(item, ADMIN, { entitled: true, enabled: true, documents: true })).toBe(false);
   });
 
-  it("shows HR settings to hr:config as soon as core is entitled, so HRMS can be switched on", () => {
-    expect(vis(find("HR settings"), HR_ADMIN, { entitled: true, enabled: false })).toBe(true);
+  it("has no HR settings entry: they live in Workspace settings", () => {
+    expect(nav.find((n) => n.label === "HR settings")).toBeUndefined();
   });
 
-  it("hides HR templates and HR settings from HR (hr:view without hr:config)", () => {
-    for (const label of ["HR templates", "HR settings"]) expect(vis(find(label), HR, { entitled: true, enabled: true })).toBe(false);
+  it("shows Probation to admins and hr:manage while tracking is on, with People (HR) off too", () => {
+    const item = find("Probation");
+    const on = { entitled: false, enabled: false, probation: true };
+    for (const user of [HR, HR_ADMIN, ADMIN, as("SUPER_ADMIN", [])]) expect(vis(item, user, on), user.role).toBe(true);
+    for (const user of [as("MANAGER", []), as("EMPLOYEE", [])]) expect(vis(item, user, on), user.role).toBe(false);
+    expect(vis(item, ADMIN, { ...on, probation: false })).toBe(false);
+  });
+
+  it("hides HR templates from HR (hr:view without hr:config)", () => {
+    for (const label of ["HR templates"]) expect(vis(find(label), HR, { entitled: true, enabled: true })).toBe(false);
   });
 
   it("HR documents and Document types show to hr:view only when the plan includes documents, and stay reachable when the module is off", () => {
@@ -109,13 +153,15 @@ describe("People nav", () => {
     for (const item of peopleItems) expect(isVisible(item, HR_ADMIN)).toBe(false);
   });
 
-  it("the HR settings route and the Workspace settings tab mount the same HrmsSettingsCard", () => {
-    expect(read("../../src/pages/People.tsx")).toMatch(/<HrmsSettingsCard\b/);
+  it("mounts HR settings in Workspace settings only, and keeps the old address as a redirect", () => {
+    expect(read("../../src/pages/People.tsx")).not.toMatch(/<HrSettingsSections\b/);
     const ws = read("../../src/pages/WorkspaceSettings.tsx");
     expect(ws).toMatch(/<TabsTrigger value="people">People \(HR\)<\/TabsTrigger>/);
-    expect(ws).toMatch(/<HrmsSettingsCard\b/);
+    expect(ws).toMatch(/<HrSettingsSections\b/);
+    expect(read("../../src/components/people/HrSettingsSections.tsx")).toMatch(/<HrmsFields\b/);
     const app = read("../../src/App.tsx");
-    for (const p of ["people", "people/approvals", "people/documents", "people/document-types", "people/policies", "people/templates", "people/settings"]) expect(app).toContain(`path: "${p}"`);
+    for (const p of ["people", "people/approvals", "people/documents", "people/document-types", "people/policies", "people/organisation", "people/templates", "people/settings", "people/probation"]) expect(app).toContain(`path: "${p}"`);
+    expect(app).toContain('{ path: "people/settings", element: <PeopleSettingsRedirect /> }');
   });
 
   it("Onboarding shows for hr:view when core and onboarding are entitled", () => {
@@ -126,5 +172,30 @@ describe("People nav", () => {
     expect(vis(item, ADMIN, { entitled: true, enabled: true, onboarding: true })).toBe(false);
     expect(item.to).toBe("/app/people/onboarding");
     expect(peopleItems.findIndex((n) => n.label === "Onboarding")).toBeLessThan(peopleItems.findIndex((n) => n.label === "Checklists"));
+  });
+});
+
+describe("asset keepers", () => {
+  it("see People > Assets without an hr:* key, and only that", () => {
+    const keeper = as("EMPLOYEE", []);
+    const state = { entitled: true, enabled: true, assets: true, assetKeeper: true };
+    expect(vis(find("Assets"), keeper, state)).toBe(true);
+    expect(vis(find("Assets"), keeper, { ...state, assetKeeper: false })).toBe(false);
+    expect(vis(find("Exits"), keeper, state)).toBe(false);
+  });
+});
+
+describe("Insights entries (phase 9)", () => {
+  const state = { entitled: true, enabled: true };
+  it("stay hidden until the insights routes have answered", () => {
+    for (const label of ["HR dashboard", "Reports"]) expect(vis(find(label), HR, state), label).toBe(false);
+  });
+  it("show to hr:view once the server answers, never to somebody without the key", () => {
+    expect(isVisible(find("HR dashboard"), HR, undefined, false, false, false, { ...state, insights: true })).toBe(true);
+    expect(isVisible(find("Reports"), HR, undefined, false, false, false, { ...state, reports: true })).toBe(true);
+    expect(isVisible(find("HR dashboard"), ADMIN, undefined, false, false, false, { ...state, insights: true })).toBe(false);
+    const hiring = nav.find((n) => n.section === "Hiring" && n.label === "Reports")!;
+    expect(isVisible(hiring, as("EMPLOYEE", []), undefined, false, false, false, state)).toBe(false);
+    expect(isVisible(hiring, as("EMPLOYEE", []), undefined, false, false, false, { ...state, hiringReports: true })).toBe(true);
   });
 });

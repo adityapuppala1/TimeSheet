@@ -306,6 +306,23 @@ describe("a task that points at its own subject (D4, the digest's rule too)", ()
   });
 });
 
+describe("a task that opens the asset register (programme phase 5 D14)", () => {
+  const opens = async (who: string, title: string) => (await run(() => views.listMyHrChecklistTasks(actor(who, "EMPLOYEE")))).items.find((i) => i.task.title === title)!.task.action;
+
+  it("names it only to HR, a keeper and the person themselves; any other link is not touched", async () => {
+    for (const id of [T.laptop, T.pan]) world.hrChecklistTask.find((t) => t.id === id)!.action = "ASSETS";
+    expect([await opens("ivan", "Test laptop"), await opens("asha", "Test PAN")]).toEqual([null, "ASSETS"]);
+    world.hrAssetSettings.push({ id: "default", keepersEnabled: true, keeperIds: ["ivan"] });
+    expect(await opens("ivan", "Test laptop")).toBe("ASSETS");
+    world.hrAssetSettings[0].keepersEnabled = false;
+    expect(await opens("ivan", "Test laptop")).toBeNull();
+    const forHr = await run(() => views.getHrChecklistRun(HR(), R.a));
+    expect(forHr.tasks.find((t) => t.id === T.laptop)!.action).toBe("ASSETS");
+    world.hrChecklistTask.find((t) => t.id === T.laptop)!.action = "LETTERS";
+    expect(await opens("ivan", "Test laptop")).toBe("LETTERS");
+  });
+});
+
 describe("My tasks", () => {
   it("listMyHrChecklistTasks returns only the actor's open tasks of enabled kinds, without run ids, other tasks or the join date (D15, Review Focus 4)", async () => {
     const mine = await run(() => views.listMyHrChecklistTasks(actor("ivan", "EMPLOYEE")));

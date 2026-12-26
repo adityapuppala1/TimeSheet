@@ -50,6 +50,7 @@ const person = (id: string, over: Row = {}): Row => ({
   status: "ACTIVE",
   deletedAt: null,
   isAgent: false,
+  accountType: "EMPLOYEE",
   phoneNumber: "+1 555 0100",
   personalEmail: `${id}@home.test`,
   salary: 100,
@@ -65,7 +66,7 @@ beforeEach(() => {
     person("Gone", { status: "INACTIVE" }),
     person("Deleted", { deletedAt: new Date() }),
     person("Bot", { isAgent: true }),
-    person("Intake", { email: "intake@system.local" })
+    person("Intake", { accountType: "SYSTEM", email: "intake@system.local" })
   ];
 });
 

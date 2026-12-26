@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeTenantClient } from "../helpers/fake-prisma-client.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+vi.mock("../../src/services/module-access.service.js", async (original) => (await import("../helpers/open-modules.js")).openModules(await original()));
 vi.mock("../../src/services/maintenance.service.js", () => ({ isMaintenanceActive: vi.fn().mockResolvedValue(false) }));
 const orgStatus = vi.hoisted(() => ({ value: "GRACE" }));
 vi.mock("../../src/services/org-status.service.js", () => ({ getOrgStatus: vi.fn(async () => orgStatus.value), forgetOrgStatus: vi.fn() }));

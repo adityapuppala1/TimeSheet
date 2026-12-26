@@ -14,6 +14,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANGE_ID, TICKET_ID, createChangeWorld, inTenant } from "../helpers/change-world.js";
 
+vi.mock("../../src/services/module-access.service.js", async () => {
+  const { openModules } = await import("../helpers/open-modules.js");
+  return openModules(await vi.importActual<object>("../../src/services/module-access.service.js"));
+});
 vi.mock("../../src/services/plan-limits.service.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/services/plan-limits.service.js")>("../../src/services/plan-limits.service.js");
   return { ...actual, isPlanningCapabilityAllowed: vi.fn(async () => true) };

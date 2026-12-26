@@ -153,6 +153,7 @@ const client = {
     }
   },
   attendanceRegularizationRequest: { findMany: async () => [] },
+  attendanceRosterDay: { findMany: async () => [] },
   attendanceShiftAssignment: { findMany: async () => [] }
 } as unknown as PrismaClient;
 

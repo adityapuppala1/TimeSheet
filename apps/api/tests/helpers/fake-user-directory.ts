@@ -19,7 +19,8 @@ export const ROLE_IDS: Record<string, string> = {
   TEAM_LEAD: "role-tl",
   EMPLOYEE: "role-emp",
   HR: "role-hr",
-  HR_ADMIN: "role-hradmin"
+  HR_ADMIN: "role-hradmin",
+  RECRUITER: "role-recruiter"
 };
 const ROLE_NAMES = Object.fromEntries(Object.entries(ROLE_IDS).map(([name, id]) => [id, name]));
 
@@ -35,6 +36,8 @@ export interface FakeUser {
   userRoleNames: string[];
   managerId: string | null;
   isAgent: boolean;
+  accountType: "EMPLOYEE" | "EXTERNAL" | "SYSTEM";
+  joinDate?: Date | null;
   faceVerificationRequired: boolean;
   passwordHash?: string;
   mustChangePassword?: boolean;
@@ -50,6 +53,7 @@ export function fakeUser(partial: Partial<FakeUser> & { id: string }): FakeUser 
     userRoleNames: [partial.roleName ?? "EMPLOYEE"],
     managerId: null,
     isAgent: false,
+    accountType: "EMPLOYEE",
     faceVerificationRequired: false,
     ...partial
   };
@@ -65,6 +69,7 @@ function shape(user: FakeUser) {
     roleId: ROLE_IDS[user.roleName],
     managerId: user.managerId,
     isAgent: user.isAgent,
+    accountType: user.accountType,
     faceVerificationRequired: user.faceVerificationRequired,
     role: { name: user.roleName },
     userRoles: user.userRoleNames.map((name) => ({ role: { name } }))
@@ -90,6 +95,9 @@ function matches(user: FakeUser, where: Where): boolean {
         break;
       case "isAgent":
         if (user.isAgent !== value) return false;
+        break;
+      case "accountType":
+        if (user.accountType !== value) return false;
         break;
       case "roleId":
         if (ROLE_IDS[user.roleName] !== value) return false;
@@ -120,6 +128,10 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
         const found = users.find((u) => matches(u, where));
         return found ? shape(found) : null;
       }),
+      findFirst: vi.fn(async ({ where }: { where: Where }) => {
+        const found = users.find((u) => matches(u, where));
+        return found ? shape(found) : null;
+      }),
       findMany: vi.fn(async (args: { where?: Where } = {}) => users.filter((u) => matches(u, args.where ?? {})).map(shape)),
       count: vi.fn(async ({ where }: { where: Where }) => users.filter((u) => matches(u, where)).length),
       create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
@@ -130,6 +142,7 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
           name: data.name,
           email: data.email,
           status: data.status ?? "ACTIVE",
+          accountType: data.accountType ?? "EMPLOYEE",
           roleName: ROLE_NAMES[data.roleId],
           userRoleNames: nestedRows.map((row: { roleId: string }) => ROLE_NAMES[row.roleId]),
           managerId: data.managerId ?? null
@@ -141,6 +154,8 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
         const user = byId(where.id);
         if (!user) throw Object.assign(new Error("Record to update not found."), { code: "P2025" });
         if (data.status) user.status = data.status;
+        if (data.accountType) user.accountType = data.accountType;
+        if ("joinDate" in data) user.joinDate = data.joinDate;
         if ("deletedAt" in data) user.deletedAt = data.deletedAt;
         if (data.roleId) user.roleName = ROLE_NAMES[data.roleId];
         if ("managerId" in data) user.managerId = data.managerId;

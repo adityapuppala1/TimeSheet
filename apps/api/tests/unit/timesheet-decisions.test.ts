@@ -140,7 +140,7 @@ function fakeClient(): PrismaClient {
       findUnique: vi.fn(async () => ({ id: "global", payrollLockEnabled: payroll.enabled }))
     },
     // Plan 7: the stored payroll switch makes the lock required even with the attendance flag off.
-    hrmsSettings: { findUnique: vi.fn(async () => ({ enabled: Boolean(payroll.switchOn), payrollEnabled: Boolean(payroll.switchOn) })) },
+    hrmsSettings: { findUnique: vi.fn(async () => (payroll.switchOn ? { enabled: true, payrollEnabled: true } : null)) },
     payrollMonthLock: {
       findMany: vi.fn(async ({ where }: any) => payroll.locked.filter((m) => where.month.in.includes(m)).map((month) => ({ month })))
     },
@@ -520,7 +520,7 @@ describe("a locked payroll month", () => {
     expect((await decideBulk("approve")).body).toMatchObject({ done: 1 }); // ID_1 is SUBMITTED again; ID_2 is REJECTED
   });
 
-  it("with the feature off the lock table is never read, single or bulk", async () => {
+  it("with the feature off, and no HRMS here, the lock table is never read, single or bulk", async () => {
     payroll = { enabled: false, locked: ["2026-09"] };
     expect((await request(buildApp()).patch(`/api/timesheets/${ID_1}/approve`).send({})).status).toBe(200);
     expect((await request(buildApp()).post(`/api/timesheets/${ID_1}/reopen`).send({ reason: "Approved by mistake" })).status).toBe(200);

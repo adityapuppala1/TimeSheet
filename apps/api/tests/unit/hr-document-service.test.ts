@@ -149,6 +149,7 @@ function addType(id: string, name: string, over: Record<string, unknown> = {}) {
     requiresVerification: true,
     hasExpiry: false,
     maskedCopyOnly: false,
+    allowSeveral: false,
     sensitive: false,
     retentionYearsAfterExit: 8,
     sortOrder: 0,
@@ -178,6 +179,8 @@ function addDoc(over: Record<string, unknown> = {}) {
     status: "PENDING",
     rejectReason: null,
     expiresOn: null,
+    label: null,
+    proposedFor: null,
     uploadedById: "asha",
     decidedById: null,
     decidedAt: null,
@@ -266,17 +269,19 @@ describe("uploadHrDocument", () => {
       purgePending: false,
       locked: false
     });
-    // Round 3: the owner never deletes; they may add a new version and never see the history.
+    // Round 3: the owner never deletes and never sees the history; while the document is not rejected they ask HR for a change.
     expect(view.can).toEqual({
       download: true,
       verify: false,
       reject: false,
       delete: false,
       requestPurge: false,
-      newVersion: true,
+      newVersion: false,
       history: false,
       restoreVersion: false,
-      undelete: false
+      undelete: false,
+      requestReplace: true,
+      requestRemoval: true
     });
     expect([view.version, view.isCurrent, view.originalSizeBytes]).toEqual([1, true, pdf().length]);
     expect(Object.keys(view)).not.toContain("sha256");
@@ -407,12 +412,14 @@ describe("uploadHrDocument", () => {
     expect(file.bytes.equals(pdf())).toBe(true);
   });
 
-  it("a duplicate file for the same person and type is 409 HR_DOCUMENT_DUPLICATE", async () => {
+  it("a second document of a type that allows one is 409 HR_DOCUMENT_TYPE_ON_FILE, the same file or not; a deleted one frees the place, a rejected one does not (R1)", async () => {
     await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
-    const e = await refusedWith(run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_DEGREE }))));
-    expect([e.statusCode, e.code, e.message]).toEqual([409, "HR_DOCUMENT_DUPLICATE", "This file is already on this person's record."]);
+    for (const file of [pdf(), pdf("another")]) {
+      const e = await refusedWith(run(() => svc.uploadHrDocument(HR(), "asha", "hr", upload({ typeId: T_DEGREE }, file))));
+      expect([e.statusCode, e.code, e.message]).toEqual([409, "HR_DOCUMENT_TYPE_ON_FILE", "This person already has a document of this type. Upload a new version of it instead."]);
+    }
     expect(await storedFiles()).toHaveLength(1);
-    // Another type, or another person, is not a duplicate.
+    // Another type, or another person, is not affected.
     await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE })));
     await run(() => svc.uploadHrDocument(OTHER(), "eve", "self", upload({ typeId: T_DEGREE })));
     // A deleted (or purged) copy no longer blocks it.
@@ -420,11 +427,45 @@ describe("uploadHrDocument", () => {
     first.deletedAt = new Date();
     await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
     expect(world.hrDocument).toHaveLength(4);
-    // A REJECTED copy does not block it either: re-uploading after a rejection is the way forward.
+    // A REJECTED copy counts: after a rejection the way forward is a new version of it, even with the same file.
     const second = world.hrDocument.find((d) => d.userId === "asha" && d.typeId === T_DEGREE && d.deletedAt === null)!;
     second.status = "REJECTED";
-    await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
+    expect((await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }))))).code).toBe("HR_DOCUMENT_TYPE_ON_FILE");
+    expect(world.hrDocument).toHaveLength(4);
+    await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), second.id as string, upload({})));
     expect(world.hrDocument).toHaveLength(5);
+  });
+
+  it("a type that allows several: each needs its own label, unique whatever its case; the same file is still 409 HR_DOCUMENT_DUPLICATE (R2)", async () => {
+    world.hrDocumentType.find((t) => t.id === T_DEGREE)!.allowSeveral = true;
+    const up = (label: string | undefined, file: Buffer) => run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE, ...(label === undefined ? {} : { label }) }, file)));
+    const none = await refusedWith(up(undefined, pdf("b")));
+    expect([none.statusCode, none.code]).toEqual([422, "HR_DOCUMENT_LABEL_REQUIRED"]);
+    const bachelors = await up("  Test bachelors  ", pdf("b"));
+    expect(bachelors.label).toBe("Test bachelors");
+    const masters = await up("Test masters", pdf("m"));
+    const taken = await refusedWith(up("test BACHELORS", pdf("c")));
+    expect([taken.statusCode, taken.code]).toEqual([409, "HR_DOCUMENT_LABEL_TAKEN"]);
+    expect((await refusedWith(up("Test copy", pdf("b")))).code).toBe("HR_DOCUMENT_DUPLICATE");
+    expect(await storedFiles()).toHaveLength(2);
+    // Another person may use the same label.
+    await run(() => svc.uploadHrDocument(OTHER(), "eve", "self", upload({ typeId: T_DEGREE, label: "Test bachelors" })));
+    // Switching it off later deletes nothing and refuses the next.
+    world.hrDocumentType.find((t) => t.id === T_DEGREE)!.allowSeveral = false;
+    expect((await run(() => svc.listHrDocuments(EMPLOYEE(), "asha", "self", {}))).map((d) => d.label).sort()).toEqual(["Test bachelors", "Test masters"]);
+    expect((await refusedWith(up(undefined, pdf("d")))).code).toBe("HR_DOCUMENT_TYPE_ON_FILE");
+    // No label in an audit row or a log line.
+    expect(JSON.stringify(world.auditLog) + logged.join("\n")).not.toMatch(/bachelors|masters/i);
+    // A new version keeps the label and may not bring one.
+    const bring = await refusedWith(run(() => svc.uploadHrDocumentVersion(HR(), masters.id, upload({ label: "Other" }, pdf("m2")))));
+    expect([bring.statusCode, bring.code]).toEqual([422, "HR_DOCUMENT_LABEL_NOT_USED"]);
+    expect((await run(() => svc.uploadHrDocumentVersion(HR(), masters.id, upload({}, pdf("m2"))))).label).toBe("Test masters");
+  });
+
+  it("a label on a type that allows one is 422 HR_DOCUMENT_LABEL_NOT_USED, and nothing is written", async () => {
+    const e = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE, label: "Test bachelors" }))));
+    expect([e.statusCode, e.code]).toEqual([422, "HR_DOCUMENT_LABEL_NOT_USED"]);
+    expect(await storedFiles()).toEqual([]);
   });
 
   it("a scanner refusal writes nothing", async () => {
@@ -476,7 +517,9 @@ describe("uploadHrDocument", () => {
       newVersion: false,
       history: false,
       restoreVersion: false,
-      undelete: false
+      undelete: false,
+      requestReplace: false,
+      requestRemoval: false
     };
 
     it("a failure while building the view returns a minimal view of the stored row; the log carries the id and a code only", async () => {
@@ -602,6 +645,7 @@ describe("uploadHrDocument", () => {
       ["now has an expiry", EMPLOYEE, "self", T_DEGREE, {}, { hasExpiry: true }, "HR_DOCUMENT_EXPIRY_REQUIRED"],
       ["no longer has an expiry", EMPLOYEE, "self", T_PASSPORT, { expiresOn: "2030-01-31" }, { hasExpiry: false }, "HR_DOCUMENT_EXPIRY_NOT_USED"],
       ["now masked-copy only", EMPLOYEE, "self", T_DEGREE, {}, { maskedCopyOnly: true }, "HR_DOCUMENT_MASK_CONFIRM"],
+      ["now allows several", EMPLOYEE, "self", T_DEGREE, {}, { allowSeveral: true }, "HR_DOCUMENT_LABEL_REQUIRED"],
       ["archived", EMPLOYEE, "self", T_DEGREE, {}, { archivedAt: new Date() }, "HR_DOCUMENT_TYPE_UNAVAILABLE"]
     ];
     for (const [label, who, via, typeId, extra, edit, code] of cases) {
@@ -646,7 +690,7 @@ describe("uploadHrDocument", () => {
     it("an HR upload for a person ignores the person's self cap but not the workspace quota", async () => {
       gate.quotaMb = 10_000;
       // Asha's own uploads to her own record are at her cap.
-      addDoc({ sizeBytes: 200 * MB - 10 });
+      addDoc({ typeId: T_PAN, sizeBytes: 200 * MB - 10 });
       const capped = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }))));
       expect([capped.statusCode, capped.code]).toEqual([409, "HR_DOCUMENT_PERSON_CAP"]);
       expect(await storedFiles()).toEqual([]);
@@ -712,19 +756,19 @@ describe("uploadHrDocument", () => {
       expect(world.hrDocument.filter((d) => d.userId === "asha")).toEqual([]);
       expect(world.hrStorageReservation).toEqual([]);
       expect(await storedFiles()).toEqual([]);
-      // The storing transaction refuses (a duplicate stored meanwhile): its file is removed and the reservation released.
+      // The storing transaction refuses (another of the type stored meanwhile): its file is removed and the reservation released.
       const kept = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE })));
       expect(world.hrStorageReservation).toEqual([]);
       const original = client.$queryRaw;
       client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
-        // The kept row is soft-deleted before the early duplicate check and restored at the lock: only the in-tx check refuses.
+        // The kept row is soft-deleted before the early check and restored at the lock: only the in-tx check refuses.
         if (strings.join("?").includes("FROM `User`")) world.hrDocument.find((d) => d.id === kept.id)!.deletedAt = null;
         return original(strings, ...values);
       };
       world.hrDocument.find((d) => d.id === kept.id)!.deletedAt = new Date();
       const dup = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }))));
       client.$queryRaw = original;
-      expect(dup.code).toBe("HR_DOCUMENT_DUPLICATE");
+      expect(dup.code).toBe("HR_DOCUMENT_TYPE_ON_FILE");
       expect(world.hrStorageReservation).toEqual([]);
       expect(await storedFiles()).toEqual([`${kept.id}.bin`]);
       // A reservation that is gone by the time the row is stored (the sweep took a dead one): 409 HR_REQUEST_BUSY, no row, no file.
@@ -754,7 +798,7 @@ describe("uploadHrDocument", () => {
       };
       // The re-check reuses the status read before the transaction (no control-plane call under the locks), so a
       // quota lowered mid-flight is the next upload's business: this one passes, judged on the status it read.
-      const passed = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("mid-flight"))));
+      const passed = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_PAN }, pdf("mid-flight"))));
       client.$queryRaw = original;
       onDisk.push(`${passed.id}.bin`);
       onDisk.sort((a, b) => a.localeCompare(b));
@@ -765,7 +809,7 @@ describe("uploadHrDocument", () => {
         if (strings.join("?").includes("FROM `User`")) addDoc({ userId: "eve", uploadedById: "eve", sizeBytes: MB });
         return original(strings, ...values);
       };
-      const e = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_ON_FILE }, pdf("late")))));
+      const e = await refusedWith(run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_PASSPORT, expiresOn: "2030-01-31" }, pdf("late")))));
       client.$queryRaw = original;
       expect(e.code).toBe("HR_STORAGE_FULL");
       expect((await storedFiles()).sort((a, b) => a.localeCompare(b))).toEqual(onDisk);
@@ -1360,8 +1404,25 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
   const REASON = "The test copy shows every digit; upload a masked copy.";
   const docRow = (id: string) => world.hrDocument.find((d) => d.id === id)!;
   const documentAudits = () => world.auditLog.filter((a) => a.action.startsWith("hr.document_"));
-  it("the owner uploads a new version: the old one stays (not current), lists show only v2, the owner can open v2 but never v1", async () => {
+  /** The owner uploads a file and HR sends it back: since R4 the only document they may replace themselves. */
+  async function rejectedV1() {
     const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    await run(() => svc.rejectHrDocument(HR(), v1.id, { reason: REASON }));
+    return v1;
+  }
+
+  it("R4: the owner cannot add a version of a PENDING, VERIFIED or NOT_REQUIRED document, and nothing is stored", async () => {
+    for (const status of ["PENDING", "VERIFIED", "NOT_REQUIRED"]) {
+      const id = addDoc({ typeId: T_DEGREE, status });
+      const e = await refusedWith(run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), id, upload({}, pdf(status)))));
+      expect([e.statusCode, e.code], status).toEqual([403, "HR_DOCUMENT_FORBIDDEN"]);
+      docRow(id).deletedAt = new Date();
+    }
+    expect(await storedFiles()).toEqual([]);
+  });
+
+  it("the owner uploads a new version: the old one stays (not current), lists show only v2, the owner can open v2 but never v1", async () => {
+    const v1 = await rejectedV1();
     const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
     expect([v2.version, v2.isCurrent, v2.type.id, v2.status]).toEqual([2, true, T_DEGREE, "PENDING"]);
     expect(docRow(v1.id)).toMatchObject({ isCurrent: false, versionGroupId: v1.id, deletedAt: null });
@@ -1383,7 +1444,7 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
   });
 
   it("the type comes from the document, never the form; another employee and hr:view alone cannot add a version", async () => {
-    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    const v1 = await rejectedV1();
     const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({ typeId: T_PAN }, pdf("v2"))));
     expect(v2.type.id).toBe(T_DEGREE);
     expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(OTHER(), v2.id, upload({}, pdf("x")))))).code).toBe("HR_DOCUMENT_NOT_FOUND");
@@ -1393,7 +1454,7 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
     const offer = addDoc({ typeId: T_HR_ONLY, uploadedById: "hal", versionGroupId: null, version: 1, isCurrent: true });
     expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), offer, upload({}, pdf("x")))))).code).toBe("HR_DOCUMENT_FORBIDDEN");
     // The same bytes as the current version are the duplicate refusal.
-    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v2.id, upload({}, pdf("v2")))))).code).toBe("HR_DOCUMENT_DUPLICATE");
+    expect((await refusedWith(run(() => svc.uploadHrDocumentVersion(HR(), v2.id, upload({}, pdf("v2")))))).code).toBe("HR_DOCUMENT_DUPLICATE");
   });
 
   it("history: HR with hr:manage only; the owner, another employee and hr:view alone are refused", async () => {
@@ -1419,7 +1480,7 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
 
   it("restore: HR makes an older version current again; the owner cannot; a current one is 409", async () => {
     const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
-    const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
+    const v2 = await run(() => svc.uploadHrDocumentVersion(HR(), v1.id, upload({}, pdf("v2"))));
     expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(EMPLOYEE(), v1.id)))).code).toBe("HR_DOCUMENT_FORBIDDEN");
     expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(OTHER(), v1.id)))).code).toBe("HR_DOCUMENT_NOT_FOUND");
     expect((await refusedWith(run(() => svc.restoreHrDocumentVersion(HR(), v2.id)))).code).toBe("HR_DOCUMENT_DECIDED");
@@ -1430,7 +1491,7 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
     expect((await run(() => svc.downloadHrDocument(EMPLOYEE(), v1.id))).bytes.equals(pdf("v1"))).toBe(true);
     expect(documentAudits().filter((a) => a.action === "hr.document_version_restored").map((a) => a.metadata)).toEqual([{ subjectUserId: "asha", documentId: v1.id }]);
     // A third version numbers after the highest, not after the restored one.
-    const v3 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v3"))));
+    const v3 = await run(() => svc.uploadHrDocumentVersion(HR(), v1.id, upload({}, pdf("v3"))));
     expect(v3.version).toBe(3);
   });
 
@@ -1443,6 +1504,17 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
     expect(back.deleted).toBe(false);
     expect(docRow(id)).toMatchObject({ deletedAt: null, deletedById: null });
     expect((await refusedWith(run(() => svc.undeleteHrDocument(HR(), id)))).code).toBe("HR_DOCUMENT_DECIDED");
+  });
+
+  it("undelete is held to R1 and R2: refused while another of the type is live, or while its label is in use", async () => {
+    const gone = addDoc({ typeId: T_DEGREE, deletedAt: new Date(), deletedById: "hal", label: "Test masters" });
+    const live = addDoc({ typeId: T_DEGREE, status: "REJECTED", label: "test MASTERS" });
+    expect((await refusedWith(run(() => svc.undeleteHrDocument(HR(), gone)))).code).toBe("HR_DOCUMENT_TYPE_ON_FILE");
+    world.hrDocumentType.find((t) => t.id === T_DEGREE)!.allowSeveral = true;
+    expect((await refusedWith(run(() => svc.undeleteHrDocument(HR(), gone)))).code).toBe("HR_DOCUMENT_LABEL_TAKEN");
+    expect(docRow(gone).deletedAt).not.toBeNull();
+    docRow(live).label = "Test bachelors";
+    expect((await run(() => svc.undeleteHrDocument(HR(), gone))).label).toBe("Test masters");
   });
 
   const currentPerGroup = () => {
@@ -1465,7 +1537,7 @@ describe("round 3: versions, history, restore, undelete and who may do what", ()
   });
 
   it("delete takes every version of the group (no older version downloadable); undelete brings them all back", async () => {
-    const v1 = await run(() => svc.uploadHrDocument(EMPLOYEE(), "asha", "self", upload({ typeId: T_DEGREE }, pdf("v1"))));
+    const v1 = await rejectedV1();
     const v2 = await run(() => svc.uploadHrDocumentVersion(EMPLOYEE(), v1.id, upload({}, pdf("v2"))));
     await run(() => svc.deleteHrDocument(HR(), v2.id));
     expect([docRow(v1.id).deletedAt, docRow(v2.id).deletedAt].every((d) => d !== null)).toBe(true);

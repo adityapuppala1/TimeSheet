@@ -28,7 +28,7 @@ const TABLES = ["HrDocumentType", "HrDocument"] as const;
  *  their own tests): `expiryRemindedDays` and the `expiresOn` index (plan 3b D9, hrms-policies-migration.test.ts),
  *  and the `preJoinerId` index (plan 4b D12, the 3a carry-over; hrms-pre-joiners-migration.test.ts), and `expiryReminderAttempts` (gap fix D2, the bounded
  *  reminder retries; 20261216130000_hrms_gap_fixes_documents). The column and index checks below read the UNION of these migrations, so the model still has to match the SQL. */
-const LATER = ["20261214150000_hrms_policies_expiry", "20261215120000_hrms_pre_joiners", "20261216130000_hrms_gap_fixes_documents", "20261222100000_hrms_document_versions"];
+const LATER = ["20261214150000_hrms_policies_expiry", "20261215120000_hrms_pre_joiners", "20261216130000_hrms_gap_fixes_documents", "20261222100000_hrms_document_versions", "20270110100000_hr_document_changes"];
 
 /** `--` comments stripped (they describe the very SQL being matched), case kept. Read lazily so a
  *  missing file fails these tests by name rather than the whole suite at collection. */
@@ -295,7 +295,8 @@ describe(`tenant migration ${NAME}`, () => {
 
   it("the Prisma models and the migration list the same columns, and the ENUM values match the shared lists", () => {
     for (const table of TABLES) {
-      const fields = modelFields(table);
+      // hiddenFromPerson came with 20261229100000_hrms_joining (hrms-joining-migration.test.ts).
+      const fields = modelFields(table).filter((f) => f.name !== "hiddenFromPerson");
       // A STORED generated column is the database's own (Prisma cannot model it): checked on its own below.
       const columns = allColumnsOf(table).filter((c) => !/ as \(/.test(c.rest));
       expect(columns.map((c) => c.name).sort(), table).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
@@ -332,7 +333,7 @@ describe(`tenant migration ${NAME}`, () => {
     expect(createBody("HrDocument")).toMatch(/primary key \(`id`\)/);
     const docBody = allIndexText("HrDocument");
     const docIndexes = [...prismaBlock("model", "HrDocument").matchAll(/@@index\(\[([^\]]+)\]\)/g)].map((m) => m[1].split(",").map((s) => s.trim()));
-    expect(docIndexes).toEqual([["versionGroupId", "version"], ["userId", "deletedAt"], ["status", "deletedAt", "createdAt"], ["typeId"], ["userId", "typeId", "sha256"], ["purgedAt"], ["expiresOn"], ["preJoinerId"]]);
+    expect(docIndexes).toEqual([["versionGroupId", "version"], ["proposedFor"], ["userId", "deletedAt"], ["status", "deletedAt", "createdAt"], ["typeId"], ["userId", "typeId", "sha256"], ["purgedAt"], ["expiresOn"], ["preJoinerId"]]);
     for (const cols of docIndexes) {
       const name = `hrdocument_${cols.map((c) => c.toLowerCase()).join("_")}_idx`;
       const quoted = cols.map((c) => "`" + c.toLowerCase() + "`").join(", ");

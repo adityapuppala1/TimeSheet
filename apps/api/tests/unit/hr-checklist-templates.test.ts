@@ -4,6 +4,7 @@
  * (runInTenant). The HRMS gate and status are mocked with mutable switches (1a's gate has its own
  * tests). Invented names and ids only.
  */
+import { hrChecklistActions } from "@timesheet/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "../../src/middleware/error.js";
 import { addHrUser, emptyHrWorld, hrWorldClient, permissionsOf, seedHrRoles, type HrChangeWorld } from "../helpers/hr-change-world.js";
@@ -341,6 +342,16 @@ describe("template writes", () => {
     expect(world.hrChecklistTemplate[0].version).toBe(1);
     expect(world.hrChecklistTemplateTask).toHaveLength(11);
     expect(audits()).toHaveLength(0);
+  });
+
+  it("keeps the action of a task, and refuses one that is not in the list", async () => {
+    const b = body();
+    Object.assign(b.tasks[0], { action: hrChecklistActions[0] });
+    const saved = await run(() => svc.createHrChecklistTemplate(HR_ADMIN(), b));
+    expect(world.hrChecklistTemplateTask.filter((t) => t.templateId === saved.id).map((t) => t.action ?? null).filter(Boolean)).toEqual([hrChecklistActions[0]]);
+    const wrong = { ...body(), name: "Another" };
+    Object.assign(wrong.tasks[0], { action: "DELETE_EVERYTHING" });
+    await expect(run(() => svc.createHrChecklistTemplate(HR_ADMIN(), wrong))).rejects.toMatchObject({ name: "ZodError" });
   });
 
   it("an archived document type is refused on create, but a template already requiring it still saves an edit", async () => {

@@ -15,6 +15,7 @@ import {
 } from "@timesheet/shared";
 
 const aiReady = vi.fn(async () => undefined);
+const scanUpload = vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ scanned: false, clean: true }));
 const draftText = vi.fn(async (_p: { text: string; userId?: string; signal?: AbortSignal }) => ({ raw: null as Record<string, unknown> | null, model: "m" }));
 const auditFn = vi.fn(async (..._a: unknown[]) => undefined);
 const publish = vi.fn(async (_a: unknown, _id: string, _u: { buffer: Buffer; originalName: string; fields: unknown }) => ({ id: "p1" }));
@@ -24,6 +25,7 @@ vi.mock("../../src/services/ai.service.js", () => ({
   assertCompanyPolicyDraftAiReady: () => aiReady(),
   draftCompanyPolicyText: (p: { text: string; userId?: string; signal?: AbortSignal }) => draftText(p)
 }));
+vi.mock("../../src/services/virus-scan.service.js", () => ({ assertUploadIsClean: (...a: unknown[]) => scanUpload(...a) }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: (...a: unknown[]) => auditFn(...a) }));
 vi.mock("../../src/services/hrms-settings.service.js", () => ({ assertHrmsModuleEnabled: vi.fn(async () => ({})) }));
 vi.mock("../../src/services/hr-policy-library/policy.service.js", () => ({
@@ -213,6 +215,14 @@ describe("text extraction feeds the AI (real worker)", () => {
     draftText.mockClear();
     gone.abort();
     await expect(svc.draftHrPolicyFromText(read, { signal: gone.signal })).rejects.toMatchObject({ code: "HR_POLICY_DRAFT_CANCELLED" });
+    expect(draftText).not.toHaveBeenCalled();
+  });
+
+  it("the file is scanned under a fixed name, and a refused one goes no further", async () => {
+    scanUpload.mockRejectedValueOnce(new AppError(422, "refused by the scanner"));
+    const buffer = docx([POLICY_TEXT]);
+    await expect(svc.draftHrPolicyFromFile(HR_ADMIN, { buffer, originalName: "x.docx" })).rejects.toThrow("refused by the scanner");
+    expect(scanUpload).toHaveBeenLastCalledWith(buffer, "HR policy");
     expect(draftText).not.toHaveBeenCalled();
   });
 

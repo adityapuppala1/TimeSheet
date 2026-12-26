@@ -95,6 +95,28 @@ const readsPayroll = (file: string) => rel(file) !== PAYROLL_MONTH_GUARD && READ
  *  imports that file to EXCLUDE them), so the graph layer is by module path. */
 const MENTIONS_HR_ACCESS_LOG = /hr-access-report|access_log_/;
 const isAccessReportModule = (path: string) => path.startsWith("services/hr-access-report/") || path === "controllers/hr-access-report.controller.ts";
+/** Programme phase 2: positions, requisitions and approval requests (their folders, routes and tables). A justification or an
+ *  approval note is about people; the job description draft gets its few facts from the requisition service. */
+const MENTIONS_HR_HIRING = /hr-positions|hr-requisitions|hr-approval-requests|HrRequisition|HrApprovalRequest|HrHeadcountPlan/;
+const READS_HR_HIRING_TABLES = /\.(hrPosition|hrHeadcountPlan|hrRequisition|hrApprovalRequest|hrApprovalStep)\s*\.\s*[a-zA-Z]+\s*\(/;
+const isHiringModule = (path: string) => /^services\/hr-(positions|requisitions|approval-requests)\//.test(path) || /^controllers\/hr-(positions|requisitions)\.controller\.ts$/.test(path);
+/** Programme phases 3 and 4: jobs, candidates, applications, their files, the careers page, interviews, feedback and offers. */
+const MENTIONS_HR_RECRUITING = /hr-(?:hiring\/|hiring\.controller|careers|interviews|offers)|Hr(?:Job|Candidate|CandidateFile|CandidateNotice|Interview|Interviewer|Scorecard|Offer|OfferVersion|OfferEvent)\b|HrApplication/;
+const READS_HR_RECRUITING_TABLES = /\.(hrJob|hrJobTeam|hrCandidate|hrCandidateFile|hrResumeBatch|hrResumeBatchItem|hrCandidateNotice|hrApplication|hrApplicationEvent|hrHiringSettings|hrInterview|hrInterviewer|hrScorecard|hrOffer|hrOfferVersion|hrOfferEvent|hrInterviewOfferSettings)\s*\.\s*[a-zA-Z]+\s*\(/;
+const isRecruitingModule = (path: string) => /^services\/hr-(hiring|interviews|offers)\//.test(path) || /^controllers\/hr-(hiring|resume-batches|careers-public|interviews-offers|offers-public)\.controller\.ts$/.test(path);
+/** The one place in hiring that calls AI. It is HR's own caller, never the other way round, so it is no root of these checks;
+ *  the phase 3 tests below pin what it may read, and that no AI module reaches it. */
+const HIRING_AI = "services/hr-hiring/ai/";
+/** Programme phase 6: the same for reviews. */
+const PERFORMANCE_AI = "services/hr-performance/ai/";
+/** Programme phase 7: the support modules' AI helpers, and the two services that hand them one case or one receipt. */
+const SUPPORT_AI = "services/hr-support-ai/";
+const SUPPORT_AI_CALLERS = new Set(["services/hr-helpdesk/case-ai.ts", "services/hr-expenses/receipt-ai.ts"]);
+const isSupportAi = (path: string) => path.startsWith(SUPPORT_AI) || SUPPORT_AI_CALLERS.has(path);
+const READS_HR_SUPPORT_TABLES = /\.(hrCase\w*|hrPrivate\w*|hrCommittee\w*|hrExpense\w*|hrHelpdeskSettings|hrPolicySection|hrPolicyText)\s*\.\s*[a-zA-Z]+\s*\(/;
+const isSupportModule = (path: string) => /^services\/hr-(support|support-ai|helpdesk|private-cases|expenses)\//.test(path) || /^controllers\/hr-(help|private-cases|expenses)\.controller\.ts$/.test(path);
+const READS_HR_PERFORMANCE_TABLES = /\.(hrPerf[A-Z]\w*|hrImprovementPlan\w*)\s*\.\s*[a-zA-Z]+\s*\(/;
+const isPerformanceModule = (path: string) => path.startsWith("services/hr-performance/") || path === "controllers/hr-performance.controller.ts";
 const isOffboardingModule = (path: string) =>
   path.startsWith("services/hr-offboarding/") || path.startsWith("services/hr-retention/") || path.startsWith("services/hr-export/") || OFFBOARDING_FILES.has(path);
 
@@ -129,7 +151,7 @@ const GUARDED_PATTERNS: RegExp[] = [
 ];
 
 function guardedFiles(): string[] {
-  return ALL.filter((file) => GUARDED_PATTERNS.some((p) => p.test(rel(file))));
+  return ALL.filter((file) => GUARDED_PATTERNS.some((p) => p.test(rel(file))) && !rel(file).startsWith(HIRING_AI) && !rel(file).startsWith(PERFORMANCE_AI) && !isSupportAi(rel(file)));
 }
 
 /** Every relative module specifier of a file: `from "..."`, `import "..."` and `import("...")`. */
@@ -407,6 +429,84 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("programme phase 2: no guarded module mentions, reaches or reads positions, requisitions or approval requests", () => {
+    // hr-organisation/ai-features.ts is HR's own caller of the AI service, never the other way round.
+    const guarded = guardedFiles().filter((file) => !rel(file).startsWith("services/hr-organisation/"));
+    expect(guarded.filter((file) => MENTIONS_HR_HIRING.test(source(file))).map(rel)).toEqual([]);
+    expect(MENTIONS_HR_HIRING.test(docIndexHookBody())).toBe(false);
+    const offenders = [...reachable(guarded).entries()].filter(([file]) => isHiringModule(rel(file)) || READS_HR_HIRING_TABLES.test(source(file)));
+    expect(offenders.map(([, path]) => path.join(" -> "))).toEqual([]);
+    // The patterns are real.
+    for (const path of ["services/hr-requisitions/requisitions.service.ts", "services/hr-positions/positions.service.ts", "services/hr-approval-requests/approval-requests.service.ts"]) {
+      const text = source(join(SRC, path));
+      expect([isHiringModule(path), MENTIONS_HR_HIRING.test(text), READS_HR_HIRING_TABLES.test(text)], path).toEqual([true, true, true]);
+    }
+  });
+
+  it("programme phase 3: no guarded module mentions, reaches or reads jobs, candidates, applications or their files", () => {
+    const guarded = guardedFiles();
+    expect(guarded.filter((file) => MENTIONS_HR_RECRUITING.test(source(file)) && !rel(file).startsWith("services/hr-organisation/")).map(rel)).toEqual([]);
+    expect(MENTIONS_HR_RECRUITING.test(docIndexHookBody())).toBe(false);
+    const offenders = [...reachable(guarded).entries()].filter(([file]) => isRecruitingModule(rel(file)) || READS_HR_RECRUITING_TABLES.test(source(file)));
+    expect(offenders.map(([, path]) => path.join(" -> "))).toEqual([]);
+    // The patterns are real.
+    for (const path of ["services/hr-hiring/intake.ts", "services/hr-hiring/files.ts", "services/hr-interviews/feedback.service.ts", "services/hr-offers/offers.service.ts"]) {
+      const text = source(join(SRC, path));
+      expect([isRecruitingModule(path), READS_HR_RECRUITING_TABLES.test(text)], path).toEqual([true, true]);
+    }
+  });
+
+  it("programme phase 3: hiring's own AI caller reads only what the résumé helpers need, writes nothing, and is hiring's only one", () => {
+    const text = ALL.filter((file) => rel(file).startsWith(HIRING_AI)).map(source).join("\n");
+    expect(new Set([...text.matchAll(/prisma\.(\w+)\.(\w+)/g)].map(([, table, call]) => `${table}.${call}`))).toEqual(new Set(["hrApplication.findUnique", "hrJob.findUnique", "hrCandidate.findUnique"]));
+    expect(text).not.toMatch(/\$transaction|\$queryRaw|\$executeRaw|expectedPay|answers:|referralNote|rejectionReason|hrApplicationEvent/);
+    const callers = ALL.filter((file) => isRecruitingModule(rel(file)) && relativeImports(file).some((spec) => /\/ai\.service\.js$/.test(spec)));
+    expect(callers.map(rel)).toEqual([`${HIRING_AI}index.ts`]);
+  });
+
+  it("programme phase 6: no guarded module reaches or reads goals, reviews, feedback or improvement plans", () => {
+    const offenders = [...reachable(guardedFiles()).entries()].filter(([file]) => isPerformanceModule(rel(file)) || READS_HR_PERFORMANCE_TABLES.test(source(file)));
+    expect(offenders.map(([, path]) => path.join(" -> "))).toEqual([]);
+    for (const path of ["services/hr-performance/reviews.service.ts", "services/hr-performance/plans.service.ts"]) {
+      expect([isPerformanceModule(path), READS_HR_PERFORMANCE_TABLES.test(source(join(SRC, path)))], path).toEqual([true, true]);
+    }
+  });
+
+  it("programme phase 6: the performance helpers read goals, check-ins and the two reviews' words only, write nothing, and are the module's only AI callers", () => {
+    // Without the comments, which name what is never read.
+    const text = ALL.filter((file) => rel(file).startsWith(PERFORMANCE_AI)).map((file) => source(file).replaceAll(/\/\*[^]*?\*\//g, "")).join("\n");
+    expect(new Set([...text.matchAll(/prisma\.(\w+)\.(\w+)/g)].map(([, table, call]) => `${table}.${call}`))).toEqual(
+      new Set(["hrPerfSheet.findUnique", "hrPerfCheckIn.findMany", "hrPerfReview.findUnique", "user.findMany"])
+    );
+    // No score, rating, promotion, peer feedback, calibration or HR note, and nobody else's entry to compare with.
+    expect(text).not.toMatch(/\$transaction|\$queryRaw|\$executeRaw|score: true|finalRating|\.rating|promotion|hrPerfPeer|calibration(?!,)|hrNotes|hrPerfEntry\b/);
+    const callers = ALL.filter((file) => isPerformanceModule(rel(file)) && relativeImports(file).some((spec) => /\/ai\.service\.js$/.test(spec)));
+    expect(callers.map(rel)).toEqual([`${PERFORMANCE_AI}index.ts`]);
+  });
+
+  it("programme phase 7: no guarded module reaches or reads HR cases, private reports, the committee, expenses or the policy texts", () => {
+    // The project budget is what Portfolio and the risk score read: a sum of approved claims per project and currency, no person.
+    const BUDGET = "services/budget.service.ts";
+    const offenders = [...reachable(guardedFiles()).entries()].filter(([file]) => isSupportModule(rel(file)) || (rel(file) !== BUDGET && READS_HR_SUPPORT_TABLES.test(source(file))));
+    expect(offenders.map(([, path]) => path.join(" -> "))).toEqual([]);
+    const budget = source(join(SRC, BUDGET));
+    expect([...budget.matchAll(/\.(hr[A-Z]\w*)\s*\.\s*(\w+)/g)].map(([, table, call]) => `${table}.${call}`)).toEqual(["hrExpenseClaim.groupBy"]);
+    for (const path of ["services/hr-helpdesk/cases.service.ts", "services/hr-private-cases/records.ts", "services/hr-expenses/claims.service.ts"]) {
+      expect([isSupportModule(path), READS_HR_SUPPORT_TABLES.test(source(join(SRC, path)))], path).toEqual([true, true]);
+    }
+  });
+
+  it("programme phase 7: the helpers read published policies only, their callers one case or one receipt, and nothing of theirs reaches a private report", () => {
+    const text = ALL.filter((file) => rel(file).startsWith(SUPPORT_AI)).map(source).join("\n");
+    expect(new Set([...text.matchAll(/(?:prisma|tx)\.(\w+)\.(\w+)/g)].map(([, table]) => table))).toEqual(new Set(["hrCompanyPolicy", "hrCompanyPolicyVersion", "hrDocument", "hrPolicySection", "hrPolicyText", "user"]));
+    const callers = [...SUPPORT_AI_CALLERS].map((p) => source(join(SRC, p))).join("\n");
+    expect(new Set([...callers.matchAll(/prisma\.(\w+)\.(\w+)/g)].map(([, table, call]) => `${table}.${call}`))).toEqual(new Set(["hrCase.findUniqueOrThrow", "hrExpenseLine.findUnique", "hrExpenseReceipt.findFirst"]));
+    const reached = [...reachable(ALL.filter((file) => isSupportAi(rel(file)))).entries()].filter(([file]) => rel(file).startsWith("services/hr-private-cases/"));
+    expect(reached.map(([, path]) => path.join(" -> "))).toEqual([]);
+    const aiCallers = ALL.filter((file) => isSupportModule(rel(file)) && relativeImports(file).some((spec) => /\/ai\.service\.js$/.test(spec)));
+    expect(aiCallers.map(rel)).toEqual([`${SUPPORT_AI}index.ts`]);
+  });
+
   it("plan 5 D14: no AI, doc-index, search, analytics, agent-run or capture module mentions probation reviews or their table", () => {
     const offenders = guardedFiles()
       .filter((file) => MENTIONS_HR_PROBATION.test(source(file)))
@@ -542,9 +642,11 @@ describe("HR documents never reach AI, search or analytics (D8)", () => {
     const reads = [...guard.matchAll(/\.(payrollMonthSnapshot|payrollMonthLock)\s*\.\s*([a-zA-Z]+)\s*\(([^;]*)/g)];
     expect(reads.length).toBeGreaterThan(0);
     for (const [, table, method, args] of reads) {
-      expect(table, args).toBe("payrollMonthLock");
       expect(["findMany", "findFirst", "findUnique", "count"], method).toContain(method);
-      expect(args, args).toMatch(/select:\s*\{\s*month:\s*true\s*\}/);
+      // Which months are locked, and which of them two people locked: ids, never a figure of a snapshot.
+      const columns = [...(/select:\s*\{([^}]*)\}/.exec(args)?.[1] ?? "everything").matchAll(/\w+(?=\s*:|$)/g)].map((m) => m[0]);
+      const allowed = table === "payrollMonthSnapshot" ? ["id"] : ["month", "snapshotId", "lockRequestedById"];
+      expect(columns.filter((c) => !allowed.includes(c)), args).toEqual([]);
     }
     // Nothing it imports, directly or not, is a payroll module or reads a payroll table.
     const reached = [...reachable([join(SRC, PAYROLL_MONTH_GUARD)]).keys()].filter((f) => rel(f) !== PAYROLL_MONTH_GUARD);

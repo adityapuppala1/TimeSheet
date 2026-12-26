@@ -24,6 +24,7 @@ const SAFE_KEYS = new Set([
   "subjectUserId",
   "subjectKind",
   "exitId",
+  "lineIds",
   "policyId",
   "versionId",
   "requestId",
@@ -77,11 +78,88 @@ const SAFE_KEYS = new Set([
   // hr.payroll_lock_enforced: the switch { from, to } as the settings audit writes it.
   "payrollLockEnabled",
   // Gap fix A2: hr.exit_viewed says whether the open showed the exit interview's answers (a boolean, never an answer).
-  "interview"
+  "interview",
+  // Programme phase 2: POS-0001 and REQ-0001, a closed status, and the ids of what an approval is about.
+  "code",
+  "status",
+  "subjectId",
+  "stepId",
+  // Programme phase 3: ids. A candidate is a stranger: only the id of their row, never a name or an address.
+  "jobId",
+  "requisitionId",
+  "applicationId",
+  "candidateId",
+  "duplicateId",
+  // Programme phase 4: ids of interviews, rounds of a plan, colleagues, offers and positions.
+  "interviewId",
+  "interviewerId",
+  "interviewerIds",
+  "addedIds",
+  "removedIds",
+  "roundId",
+  "offerId",
+  "positionId",
+  // Programme phase 5: ids of an issue and of the keepers, and equipment numbers (AST-00001).
+  "issueId",
+  "keeperIds",
+  "codes",
+  "letterId",
+  "questionId",
+  // Programme phase 6: ids, the name of a part or step, and counts. Never a rating, a score or a reason.
+  "cycleId",
+  "changeId",
+  "goalId",
+  "part",
+  "step",
+  "added",
+  "removed",
+  "people",
+  "ready",
+  "missing",
+  "unfinished",
+  "fileId",
+  // Programme phase 8: ids, days, counts and switches. Never an amount, a pay part's figure or a note.
+  "itemId",
+  "lineId",
+  "designationId",
+  "effectiveFrom",
+  "open",
+  // Part F item 7: how many items a service still had to delete when it was disconnected.
+  "leftToDelete",
+  // Part F item 7: whether new keys of a service belong to the same account.
+  "sameAccount",
+  "forOwners",
+  "sent",
+  "notes",
+  "lines",
+  "withOwner",
+  "managers",
+  "applied",
+  "leftOut",
+  "replaced",
+  // Announcements and training: whether everybody was asked to confirm again, and the names of the filters of a file, never what was chosen.
+  "askedAgain",
+  "filters",
+  // Outside services: MANUAL or the code of the connected one.
+  "provider"
 ]);
 
 /** Keys whose value is a closed code list (an enum parsed by zod), per action. */
 const CODE_KEYS: Record<string, string[]> = {
+  // Programme phase 8: enums of the contract.
+  "hr.exit_area_cleared": ["state"],
+  "hr.pay_record_added": ["reason", "source"],
+  "hr.payroll_pay_exported": ["profile"],
+  // Programme phase 9: the key of a report, or the code of a fact on the dashboard.
+  "hr.report_opened": ["report"],
+  "hr.report_downloaded": ["report"],
+  "hr.report_delivery_removed": ["report"],
+  "hr.report_delivery_stopped": ["report"],
+  "hr.reminder_sent": ["fact"],
+  // The chain before and after: approver and condition codes, days and person ids, parsed by hrApprovalChainInputSchema. No text.
+  "hr.approval_chain_updated": ["before", "after"],
+  // Programme phase 7: ADDED, CHANGED, REMOVED or SETTINGS.
+  "hr.committee_changed": ["what"],
   "hr.pre_joiner_withdrawn": ["reason"],
   "hr.retention_held": ["reason"],
   // Plan 6 D12: "json" or "pdf", parsed against z.enum(hrExportFormats) before the service runs.
@@ -95,6 +173,15 @@ const CODE_KEYS: Record<string, string[]> = {
 
 /** Non-literal metadata, each read and found safe. Key: "<file>|<expression>". */
 const REVIEWED: Record<string, string> = {
+  "services/hr-insights/deliveries.service.ts|facts(input)": "the report's key, how often, and how many people",
+  "services/hr-insights/deliveries.service.ts|detail": "the same, or the report's key alone",
+  "services/hr-exit-work/clearance.ts|meta": "hr.exit_clearance_started: exitId, subjectUserId and the area codes",
+  "services/hr-exit-work/clearance.ts|metaOf(sight, area)": "exitId, subjectUserId and the area code",
+  "services/hr-exit-work/clearance.ts|...metaOf(sight, area)": "as above",
+  "services/hr-exit-work/handover.ts|...subjectMeta(sight)": "exitId and subjectUserId",
+  "services/hr-pay/round-lines.ts|...extra": "{ decision }: a closed code",
+  "services/hr-private-cases/committee.ts|...(personId ? { subjectUserId: personId } : {})": "the member's id",
+  "services/hr-private-cases/committee.ts|...(changed ? { changed: [...changed] } : {})": "kinds of report, or setting names: closed codes",
   "services/hr-change/hr-change.service.ts|metadata": "hr.change_expired: kind, field, subjectUserId and the two masks (masks listed for the erase)",
   "services/hr-documents/document-type.service.ts|metadata": "hr.document_type_updated: typeId and the changed field names",
   "services/hr-documents/document.service.ts|auditMetaOf(owner, id)": "ids only: subjectUserId or preJoinerId, documentId, typeId",
@@ -103,6 +190,10 @@ const REVIEWED: Record<string, string> = {
   "services/hr-documents/document.service.ts|auditMetaOf(again.owner, again.row.id)": "as above (round 3: version restored)",
   "services/hr-checklists/task.service.ts|ids": "runId and taskId",
   "services/hr-checklists/task.service.ts|...ids": "runId and taskId",
+  "services/hr-joining/background.ts|...hrJoiningSubjectMeta(held)": "ids only: preJoinerId or subjectUserId",
+  "services/hr-joining/background.ts|...hrJoiningSubjectMeta(person)": "as above",
+  "services/hr-joining/plan.ts|...hrJoiningSubjectMeta(person)": "as above",
+  "services/hr-letters/letters.service.ts|...hrJoiningSubjectMeta(person)": "as above",
   "services/data-transfer.service.ts|...(RANGED.has(dataset) ? range : {})": "from and to: two days",
   // Plan 8 D7: the data access log's own rows.
   "services/hr-access-report/access-report.service.ts|selfAuditMeta(query, range)":
@@ -256,8 +347,9 @@ describe("every hr.* audit call writes ids, codes, counts, days and field names,
     // actorLabel / ipAddress; `provenance` is hr.change_flagged's own pass-through of ipOf(actor). Plan 7: payroll-render.ts's
     // provenanceOf(actor) is `actor.ip ? { ipAddress: actor.ip } : undefined`; plan 4 D12's system checklist start writes
     // `{ actorType: "SYSTEM", actorLabel }` or ipOf(input.ip).
+    // Phase 4: an offer's answer carries `by.provenance`: ipOf(actor) from HR, or the fixed SYSTEM actor for the candidate's own click.
     const allowed =
-      /^(?:provenance|provenanceOf\(actor\)|input\.system \? \{ actorType: "SYSTEM", actorLabel: input\.system\.label \} : ipOf\(input\.ip\)|ipOf\([\w.]+\)|[A-Z][A-Z0-9_]*|[\w.]+\.ip \? \{ ipAddress: [\w.]+\.ip \} : undefined|\{( ?(actorType|actorLabel|ipAddress): [^,}]+,?)+ ?\})?$/;
+      /^(?:provenance|by\.provenance|provenanceOf\(actor\)|input\.system \? \{ actorType: "SYSTEM", actorLabel: input\.system\.label \} : ipOf\(input\.ip\)|by === null \? WORKER : ipOf\(\{ id: by\.actorId, ip: by\.ip \}\)|ipOf\([\w.]+\)|[A-Z][A-Z0-9_]*|[\w.]+\.ip \? \{ ipAddress: [\w.]+\.ip \} : undefined|\{( ?(actorType|actorLabel|ipAddress): [^,}]+,?)+ ?\})?$/;
     const bad = calls.filter((c) => /\b(before|after)\b/.test(c.provenance ?? "") || !allowed.test(c.provenance ?? ""));
     expect(bad.map((c) => `${c.where}: ${c.provenance}`)).toEqual([]);
   });

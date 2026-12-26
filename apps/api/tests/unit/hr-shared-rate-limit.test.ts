@@ -78,7 +78,9 @@ describe("no HR route keeps a per-process limiter", () => {
       ...readdirSync(path.join(SRC, "middleware")).filter((f) => /^hr-/.test(f)).map((f) => `middleware/${f}`)
     ];
     expect(files.length).toBeGreaterThan(15);
-    const offenders = files.filter((f) => f !== "middleware/hr-shared-rate-limit.ts" && /from "express-rate-limit"|\brateLimit\(/.test(readFileSync(path.join(SRC, f), "utf8")));
+    // The address helper alone counts nothing: the careers page keys the shared counter with it.
+    const helper = 'import { ipKeyGenerator } from "express-rate-limit";';
+    const offenders = files.filter((f) => f !== "middleware/hr-shared-rate-limit.ts" && /from "express-rate-limit"|\brateLimit\(/.test(readFileSync(path.join(SRC, f), "utf8").replace(helper, "")));
     expect(offenders).toEqual([]);
   });
 });

@@ -8,8 +8,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     user: { findMany: vi.fn(async () => []) },
-    resourceBooking: { findMany: vi.fn(async () => []) },
-    timesheet: { findMany: vi.fn(async () => []) },
+    resourceBooking: { findMany: vi.fn(async () => []), groupBy: vi.fn(async () => [{ userId: "rex" }, { userId: "ana" }]) },
+    timesheet: { findMany: vi.fn(async () => []), groupBy: vi.fn(async () => [{ userId: "rex" }]) },
     ticket: { findMany: vi.fn(async () => []) },
     agentWorkEntry: { findMany: vi.fn(async () => []) }
   }
@@ -53,5 +53,7 @@ describe("GET /resources/workload, /conflicts and /bookings with a malformed win
   it("still answers a well-formed window", async () => {
     const res = await request(app).get("/resources/workload?from=2026-10-01&to=2026-10-31").expect(200);
     expect(res.body.from).toBe("2026-10-01");
+    // Rex has a booking and hours, Ana a booking: neither is an employee, so the board counts them and shows no row.
+    expect([res.body.rows, res.body.summary.people, res.body.summary.notEmployees]).toEqual([[], 0, 2]);
   });
 });

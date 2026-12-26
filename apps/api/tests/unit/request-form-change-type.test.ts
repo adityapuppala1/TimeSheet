@@ -18,6 +18,7 @@ import type { PrismaClient } from "@prisma/client";
 import { permissions } from "@timesheet/shared";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {

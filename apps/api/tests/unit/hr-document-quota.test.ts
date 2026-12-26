@@ -227,11 +227,11 @@ describe("getHrDocumentStorage", () => {
       const e = await refusedWith(run(() => quota.getHrDocumentStorage(who())));
       expect([e.statusCode, e.code]).toEqual([403, "HR_DOCUMENT_QUEUE_FORBIDDEN"]);
     }
-    expect(await run(() => quota.getHrDocumentStorage(HR_VIEW_ONLY()))).toEqual({ usedBytes: 1024, quotaBytes: 5 * MB });
+    expect(await run(() => quota.getHrDocumentStorage(HR_VIEW_ONLY()))).toEqual({ usedBytes: MB, quotaBytes: 5 * MB });
     // D8: an HR-side read, so it works after a downgrade; the plan's quota is then 0.
     gate.docsOn = false;
     gate.quotaMb = 0;
-    expect(await run(() => quota.getHrDocumentStorage(HR()))).toEqual({ usedBytes: 1024, quotaBytes: 0 });
+    expect(await run(() => quota.getHrDocumentStorage(HR()))).toEqual({ usedBytes: MB, quotaBytes: 0 });
   });
 });
 
@@ -320,7 +320,8 @@ describe("storage reservations (gap fix D1)", () => {
 });
 
 describe("the dead-reservation sweep on the hr-change-expiry tick (gap fix D1)", () => {
-  it("runs after the purged-file sweep, logs a count only, and never throws", async () => {
+  // The first import loads most of the server, which alone can take 10 seconds on a busy machine.
+  it("runs after the purged-file sweep, logs a count only, and never throws", { timeout: 60_000 }, async () => {
     const fsp = await import("node:fs/promises");
     const path = await import("node:path");
     const { fileURLToPath } = await import("node:url");

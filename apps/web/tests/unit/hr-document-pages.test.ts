@@ -6,7 +6,8 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HrDocumentQueueItem, HrDocumentTypeView } from "@timesheet/shared";
+import type { HrChangeRequestView, HrDocumentQueueItem, HrDocumentTypeView } from "@timesheet/shared";
+import { HrApprovalCard } from "../../src/components/people/HrApprovalCard";
 import { HrDocumentQueue } from "../../src/components/people/HrDocumentQueue";
 import { HrDocumentTypeDialog } from "../../src/components/people/HrDocumentTypeDialog";
 import { HrDocumentTypes, groupTypesByCategory } from "../../src/components/people/HrDocumentTypes";
@@ -23,7 +24,7 @@ const src = (p: string) => readFileSync(resolve(__dirname, "../../src", p), "utf
 
 const dtype = (over: Partial<HrDocumentTypeView> = {}): HrDocumentTypeView => ({
   id: "t1", code: null, name: "Passport", category: "IDENTITY", description: null, uploadNotice: null, employeeCanUpload: true,
-  requiresVerification: true, hasExpiry: false, maskedCopyOnly: false, sensitive: false, restricted: false, retentionYearsAfterExit: 8, archived: false, ...over
+  requiresVerification: true, hasExpiry: false, maskedCopyOnly: false, allowSeveral: false, sensitive: false, restricted: false, retentionYearsAfterExit: 8, archived: false, ...over
 });
 const item = (id: string, over: Partial<HrDocumentQueueItem> = {}): HrDocumentQueueItem => ({
   id, userId: "u1", subject: { id: "u1", name: "Asha Test" },
@@ -214,7 +215,7 @@ describe("Document types", () => {
     await flush();
     expect(patch).toHaveBeenCalledWith("/hr/documents/types/t1", {
       name: "Passport", category: "IDENTITY", description: "Travel ID", uploadNotice: null, employeeCanUpload: true, requiresVerification: true,
-      hasExpiry: false, maskedCopyOnly: false, sensitive: false, retentionYearsAfterExit: 5
+      hasExpiry: false, maskedCopyOnly: false, allowSeveral: false, sensitive: false, retentionYearsAfterExit: 5
     });
   });
   it("groups the types under their category headings, in a fixed order, skipping empty groups", async () => {
@@ -290,5 +291,134 @@ describe("Document type dialog", () => {
     for (const code of ["HR_DOCUMENT_TYPE_POLICY_ACK", "HR_DOCUMENT_TYPE_NOT_FOUND", "HR_CONFIG_FORBIDDEN", "HR_CURSOR_INVALID"]) {
       expect(documentErrorMessage({ response: { data: { code } } }, "x"), code).not.toBe("x");
     }
+  });
+});
+
+describe("HR documents queue viewer", () => {
+  it("View opens the viewer with Verify and Don't accept inside it", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:q", revokeObjectURL: vi.fn() }));
+    get.mockImplementation(async (url: string) => {
+      if (url === "/hr/status") return { data: status(true) };
+      if (url === "/hr/documents/queue") return { data: { items: [item("d1")], nextCursor: null } };
+      return { data: new Blob(["%PDF"]) };
+    });
+    post.mockResolvedValue({ data: {} });
+    mount(createElement(HrDocumentQueue));
+    await flush();
+    await click(button("View Passport for Asha Test")!);
+    await flush();
+    const inside = () => [...document.querySelectorAll('[role="dialog"] button')] as HTMLButtonElement[];
+    expect(inside().map((b) => b.textContent?.trim())).toEqual(expect.arrayContaining(["Download", "Verify", "Don't accept"]));
+    await click(inside().find((b) => b.textContent?.trim() === "Verify")!);
+    await flush();
+    expect(post).toHaveBeenCalledWith("/hr/documents/d1/verify", {});
+  });
+});
+
+describe("approvals card: DOCUMENT_CHANGE", () => {
+  const request = {
+    id: "r1", kind: "DOCUMENT_CHANGE", status: "PENDING", field: "d1", fieldLabel: "Document", subject: { id: "u1", name: "Asha Test", avatarUrl: null },
+    maker: { id: "u1", name: "Asha Test", avatarUrl: null }, checker: null, reason: "Renewed", decisionNote: null, beforeMasked: "XXXX", afterMasked: "New copy",
+    payloadHash: "h".repeat(64), viaFallback: false, flag: null, createdAt: "2026-12-01T10:00:00Z", decidedAt: null, expiresAt: "2027-01-30T10:00:00Z",
+    canDecide: true, blockedReason: null, canCancel: false, canReveal: false
+  } as HrChangeRequestView;
+  const card = () => createElement("ul", null, createElement(HrApprovalCard, { request, held: ["hr:approve"], busy: false, onApprove: async () => undefined, onReject: async () => undefined, onCancel: async () => undefined, onRevealError: () => undefined }));
+  const { subject: _s, ...current } = item("d1", { status: "VERIFIED" });
+  const proposed = { ...current, id: "d2", status: "PENDING" as const };
+
+  it("shows the current and the proposed file, each with View", async () => {
+    get.mockImplementation(async () => ({ data: { action: "REPLACE", current, proposed } }));
+    mount(card());
+    await flush();
+    expect(get).toHaveBeenCalledWith("/hr/approvals/r1/document");
+    expect(document.body.textContent).toContain("Current file");
+    expect(document.body.textContent).toContain("Proposed file");
+    expect(button("View current file")).toBeDefined();
+    expect(button("View proposed file")).toBeDefined();
+    expect(document.body.textContent).not.toContain("XXXX");
+  });
+  it("a removal shows only the current file", async () => {
+    get.mockImplementation(async () => ({ data: { action: "REMOVE", current, proposed: null } }));
+    mount(card());
+    await flush();
+    expect(document.body.textContent).toContain("They asked to remove this document.");
+    expect(button("View proposed file")).toBeUndefined();
+  });
+  it("has an empty state and an error state with Try again", async () => {
+    get.mockImplementation(async () => ({ data: { action: "REMOVE", current: null, proposed: null } }));
+    mount(card());
+    await flush();
+    expect(document.body.textContent).toContain("The files are no longer available.");
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+    get.mockRejectedValue({ response: { status: 500 } });
+    mount(card());
+    await flush();
+    expect(document.body.textContent).toContain("Could not load the files.");
+    expect(button("Try again")).toBeDefined();
+  });
+});
+
+describe("Document types search and badges", () => {
+  it("says One per person or Several and searches name and group", async () => {
+    get.mockImplementation(async (url: string) => (url === "/hr/status" ? { data: status(true) } : { data: [dtype(), dtype({ id: "d", name: "Degree certificate", category: "EDUCATION", allowSeveral: true })] }));
+    mount(createElement(HrDocumentTypes));
+    await flush();
+    expect(document.body.textContent).toContain("One per person");
+    expect(document.body.textContent).toContain("Several");
+    const search = async (value: string) =>
+      act(async () => {
+        const el = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await search("degr");
+    expect(document.body.textContent).not.toContain("Passport");
+    await search("identity");
+    expect(document.body.textContent).toContain("Passport");
+    expect(document.body.textContent).not.toContain("Degree certificate");
+    await search("zzz");
+    expect(document.body.textContent).toContain("No document type matches your search.");
+    await click(button("Clear search")!);
+    expect(document.body.textContent).toContain("Degree certificate");
+  });
+});
+
+describe("approvals card: DOCUMENT_CHANGE, decided and revealable", () => {
+  const request = (over: Partial<HrChangeRequestView> = {}) => ({
+    id: "r1", kind: "DOCUMENT_CHANGE", status: "PENDING", field: "d1", fieldLabel: "Document", subject: { id: "u1", name: "Asha Test", avatarUrl: null },
+    maker: { id: "me1", name: "Asha Test", avatarUrl: null }, checker: null, reason: null, decisionNote: null, beforeMasked: "XXXX", afterMasked: "New copy",
+    payloadHash: "h".repeat(64), viaFallback: false, flag: null, createdAt: "2026-12-01T10:00:00Z", decidedAt: null, expiresAt: "2027-01-30T10:00:00Z",
+    canDecide: false, blockedReason: null, canCancel: false, canReveal: true, ...over
+  }) as HrChangeRequestView;
+  const card = (r: HrChangeRequestView) => createElement("ul", null, createElement(HrApprovalCard, { request: r, held: ["hr:approve", "hr:sensitive:view"], busy: false, onApprove: async () => undefined, onReject: async () => undefined, onCancel: async () => undefined, onRevealError: () => undefined }));
+  const { subject: _s, ...current } = item("d1", { status: "VERIFIED" });
+
+  it("offers no Show values, and speaks to the person who asked", async () => {
+    get.mockImplementation(async () => ({ data: { action: "REPLACE", current, proposed: { ...current, id: "d2" } } }));
+    mount(card(request()));
+    await flush();
+    expect(button("Show values")).toBeUndefined();
+    expect(document.body.textContent).not.toContain("audit log");
+    expect(document.body.textContent).toContain("You asked to replace this document.");
+  });
+  it("names the files Previous and New once approved", async () => {
+    get.mockImplementation(async () => ({ data: { action: "REPLACE", current, proposed: { ...current, id: "d2" } } }));
+    mount(card(request({ status: "APPROVED", maker: { id: "u9", name: "Other", avatarUrl: null } })));
+    await flush();
+    expect(document.body.textContent).toContain("They asked to replace this document.");
+    expect(button("View previous file")).toBeDefined();
+    expect(button("View new file")).toBeDefined();
+  });
+});
+
+describe("queue rows name the label", () => {
+  it("uses the type and the label", async () => {
+    get.mockImplementation(async (url: string) => (url === "/hr/status" ? { data: status(true) } : { data: { items: [item("d1", { label: "B.Tech" })], nextCursor: null } }));
+    mount(createElement(HrDocumentQueue));
+    await flush();
+    expect(document.body.textContent).toContain("Passport: B.Tech");
+    expect(button("View Passport: B.Tech for Asha Test")).toBeDefined();
   });
 });

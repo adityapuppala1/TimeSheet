@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { leftOutOfPlan } from "../helpers/open-modules.js";
 
 // The fake enforces the SAME unique key the database does, read from schema.prisma, so a change
 // to the constraint changes what these tests see.
@@ -72,6 +73,7 @@ const client = {
   }
 };
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/config/prisma.js", () => ({ prisma: new Proxy({}, { get: (_t, key: string) => (client as Record<string, unknown>)[key] }) }));
 vi.mock("../../src/config/tenant-context.js", () => ({ requireTenantContext: () => ({ orgId, orgSlug: orgId }) }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: async () => undefined }));
@@ -216,5 +218,12 @@ describe("the punch", () => {
     kioskEnabled = true;
     attendanceOn = false;
     await expect(svc.isKioskOn()).resolves.toBe(false);
+    attendanceOn = true;
+    // Left out of the plan reads the same as switched off, to the device and to the person.
+    leftOutOfPlan.add("attendance.kiosks");
+    await expect(svc.issueKioskCode(token, NOW)).rejects.toMatchObject({ statusCode: 403, code: "KIOSK_OFF" });
+    await expect(punch("emp", code)).rejects.toMatchObject({ code: "KIOSK_OFF" });
+    leftOutOfPlan.clear();
+    await expect(svc.isKioskOn()).resolves.toBe(true);
   });
 });

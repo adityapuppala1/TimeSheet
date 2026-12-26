@@ -135,6 +135,50 @@ afterEach(() => {
   registry.resetHrChangeHandlersForTests();
 });
 
+describe("the note of a decision about pay", () => {
+  const NOTE = "From 41,00,000 to 44,00,000";
+  beforeEach(() => registry.registerHrChangeHandler(makeTestHandler({ kind: "PAY_RECORD" })));
+  const pay = async () => (await create(MAKER(), { kind: "PAY_RECORD" })).id;
+
+  it("is stored sealed only, and read back by whoever sees the request", async () => {
+    const id = await pay();
+    const view = await approve(CHECKER(), id, { payloadHash: rowOf(id).payloadHash, note: NOTE });
+    expect(view.decisionNote).toBe(NOTE);
+    expect(rowOf(id).decisionNote).toBeNull();
+    expect(rowOf(id).decisionNoteEnc).toMatch(/^v1/);
+    expect(JSON.stringify([world.hrChangeRequest, world.auditLog])).not.toContain("44,00,000");
+    // Bound to its request: moved to another row it does not open, and the list still answers.
+    const other = await pay();
+    await reject(CHECKER(), other, { note: NOTE });
+    rowOf(other).decisionNoteEnc = rowOf(id).decisionNoteEnc;
+    const items = (await list(CHECKER(), { scope: "decided" })).items;
+    expect(items.find((i) => i.id === id)?.decisionNote).toBe(NOTE);
+    expect(items.find((i) => i.id === other)?.decisionNote).toBe("This note can't be read right now.");
+  });
+
+  it("covers a rejection and a withdrawal, reads an old plain note, and leaves the other kinds as they were", async () => {
+    const rejected = await pay();
+    await reject(CHECKER(), rejected, { note: NOTE });
+    expect([rowOf(rejected).decisionNote, typeof rowOf(rejected).decisionNoteEnc]).toEqual([null, "string"]);
+    const withdrawn = await pay();
+    expect((await cancel(MAKER(), withdrawn, { reason: NOTE })).decisionNote).toBe(NOTE);
+    expect(rowOf(withdrawn).decisionNote).toBeNull();
+    Object.assign(rowOf(withdrawn), { decisionNote: "An old note", decisionNoteEnc: null });
+    expect((await run(() => svc.getHrChangeRequestView(MAKER(), withdrawn))).decisionNote).toBe("An old note");
+    const { id } = await create();
+    await reject(CHECKER(), id);
+    expect([rowOf(id).decisionNote, rowOf(id).decisionNoteEnc]).toEqual(["Not supported by HR policy", null]);
+  });
+
+  it("is refused without a key, never stored readable; a decision without a note still goes through", async () => {
+    const id = await pay();
+    gate.keysMissing = true;
+    expect((await refusedWith(reject(CHECKER(), id, { note: NOTE }))).code).toBe("HR_KEYS_MISSING");
+    expect(rowOf(id)).toMatchObject({ status: "PENDING", decisionNote: null, decisionNoteEnc: null });
+    expect((await cancel(MAKER(), id)).status).toBe("CANCELLED");
+  });
+});
+
 describe("approve", () => {
   it("an HR admin approves: apply runs once, status APPROVED, pendingKey cleared, audit inside the same transaction", async () => {
     const { id } = await create();

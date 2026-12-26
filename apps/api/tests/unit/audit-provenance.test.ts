@@ -20,6 +20,8 @@ import { createFakeTenantClient } from "../helpers/fake-prisma-client.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 import type { PrismaClient } from "@prisma/client";
 
+vi.mock("../../src/services/module-access.service.js", async (original) => (await import("../helpers/open-modules.js")).openModules(await original()));
+
 const { audit } = await import("../../src/services/audit.service.js");
 const { loadRequestUser } = await import("../../src/services/principal.service.js");
 
@@ -172,7 +174,8 @@ describe("loadRequestUser is the one definition of an acting identity", () => {
       name: "Dana",
       email: "dana@x.io",
       role: "MANAGER",
-      permissions: ["tickets:view", "plan:write"]
+      permissions: ["tickets:view", "plan:write"],
+      deniedModules: []
     });
   });
 

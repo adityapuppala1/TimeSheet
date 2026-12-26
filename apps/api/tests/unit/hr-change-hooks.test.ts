@@ -1,11 +1,12 @@
 /**
- * HRMS phase 5 (plan 5 Task 2, D7): the 1b engine's two optional handler hooks, driven through the REAL
+ * HRMS phase 5 (plan 5 Task 2, D7): the 1b engine's optional handler hooks, driven through the REAL
  * engine (services/hr-change/hr-change.service.ts) against the in-memory tenant of
  * tests/helpers/hr-change-world.ts, through the REAL tenant context, with the test-only handler.
  *
  *   - assertAvailable: a gate run before create's and approve's transaction (never under a lock). An AppError
  *     refuses; anything else is 500 HR_APPLY_FAILED, logged by code. Reject, cancel, reveal and the expiry
  *     sweep never call it, so a request stays closable.
+ *   - onClosed: part of the transaction that rejects, cancels or expires a request, never of an approval. A throw rolls it back.
  *   - afterApproved: a post-commit side effect, in the background, with the parsed payload and the canonical
  *     ids. A throw is logged by request id and code and never reaches the caller.
  *
@@ -270,11 +271,73 @@ describe("afterApproved (D7)", () => {
   });
 });
 
+describe("onClosed (HR document changes R8)", () => {
+  let closed: { calls: Array<Record<string, unknown>>; statusSeen: unknown[]; throws: boolean };
+  beforeEach(() => {
+    closed = { calls: [], statusSeen: [], throws: false };
+    registry.resetHrChangeHandlersForTests();
+    registry.registerHrChangeHandler(
+      makeTestHandler({
+        async onClosed(tx, ctx) {
+          closed.calls.push({ ...ctx });
+          const row = await tx.hrChangeRequest.findUnique({ where: { id: ctx.requestId as string }, select: { status: true } });
+          closed.statusSeen.push(row?.status);
+          if (closed.throws) throw Object.assign(new Error(`driver said ${MARKER}`), { code: "ECONNRESET" });
+        }
+      })
+    );
+  });
+
+  it("runs once in the closing transaction of a reject, a cancel and an expiry, with the row's own ids, and never for an approval", async () => {
+    const a = await create();
+    await run(() => svc.rejectHrChangeRequest(CHECKER(), a.id, { note: "Not supported by HR policy" }));
+    const b = await create({ field: "department", value: "Payroll" });
+    await run(() => svc.cancelHrChangeRequest(MAKER(), b.id, {}));
+    const c = await create({ field: "department", value: "Payroll" }, "other");
+    await run(() => svc.expireDueHrChangeRequests(new Date(rowOf(c.id).expiresAt.getTime() + 1000)));
+    expect(closed.calls).toEqual([
+      { requestId: a.id, subjectUserId: "subject", field: "designation" },
+      { requestId: b.id, subjectUserId: "subject", field: "department" },
+      { requestId: c.id, subjectUserId: "other", field: "department" }
+    ]);
+    // It saw its own transaction's close.
+    expect(closed.statusSeen).toEqual(["REJECTED", "CANCELLED", "EXPIRED"]);
+
+    const d = await create();
+    await approve(CHECKER(), d.id);
+    await settle();
+    expect(closed.calls).toHaveLength(3);
+    // A second close is refused before the hook.
+    await refusedWith(run(() => svc.cancelHrChangeRequest(MAKER(), b.id, {})));
+    expect(closed.calls).toHaveLength(3);
+  });
+
+  it("a throw rolls the close back: the request stays PENDING, and the message is never logged", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { id } = await create();
+    closed.throws = true;
+    await expect(run(() => svc.rejectHrChangeRequest(CHECKER(), id, { note: "Not supported by HR policy" }))).rejects.toThrow();
+    expect(rowOf(id).status).toBe("PENDING");
+    await expect(run(() => svc.cancelHrChangeRequest(MAKER(), id, {}))).rejects.toThrow();
+    expect(rowOf(id).status).toBe("PENDING");
+    expect(world.auditLog.filter((x) => /hr\.change_(rejected|cancelled)/.test(x.action))).toHaveLength(0);
+    await run(() => svc.expireDueHrChangeRequests(new Date(rowOf(id).expiresAt.getTime() + 1000))).catch(() => undefined);
+    expect(rowOf(id).status).toBe("PENDING");
+    expect(JSON.stringify(log.mock.calls)).not.toContain(MARKER);
+    // The next sweep closes it.
+    closed.throws = false;
+    await run(() => svc.expireDueHrChangeRequests(new Date(rowOf(id).expiresAt.getTime() + 1000)));
+    expect(rowOf(id).status).toBe("EXPIRED");
+  });
+});
+
 describe("registration (D7)", () => {
   it("registerHrChangeHandler refuses a hook that is not a function", () => {
     registry.resetHrChangeHandlersForTests();
     expect(() => registry.registerHrChangeHandler(makeTestHandler({ assertAvailable: "yes" as never }))).toThrow(/assertAvailable must be a function/);
     expect(() => registry.registerHrChangeHandler(makeTestHandler({ afterApproved: {} as never }))).toThrow(/afterApproved must be a function/);
+    expect(() => registry.registerHrChangeHandler(makeTestHandler({ onClosed: 1 as never }))).toThrow(/onClosed must be a function/);
     expect(registry.hrChangeHandler("PROFILE_SENSITIVE")).toBeNull();
     // Absent hooks are fine (every existing handler), and so are functions.
     registry.registerHrChangeHandler(makeTestHandler());

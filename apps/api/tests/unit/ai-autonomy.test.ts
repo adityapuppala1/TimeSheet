@@ -230,6 +230,26 @@ describe("the ceilings themselves", () => {
     }
   });
 
+  it("caps department matching at SUGGEST: a match decides who approves what, so HR confirms every one", async () => {
+    expect(findCapability("hr_department_match")).toMatchObject({ maxLevel: "SUGGEST", actsOnUntrustedInput: true, tools: [] });
+  });
+
+  it("caps job description drafts at SUGGEST: the title and skills are typed text, and nothing is saved", async () => {
+    expect(findCapability("hr_job_description")).toMatchObject({ maxLevel: "SUGGEST", actsOnUntrustedInput: true, tools: [] });
+  });
+
+  it("caps the hiring helpers at SUGGEST: a stranger wrote the résumé, and a person decides about people", async () => {
+    for (const id of ["hr_resume_fill", "hr_resume_evidence", "hr_candidate_update"]) {
+      expect(findCapability(id), id).toMatchObject({ maxLevel: "SUGGEST", actsOnUntrustedInput: true, tools: [] });
+    }
+  });
+
+  it("caps the performance helpers at SUGGEST: they word and point out, and a person rates", async () => {
+    for (const id of ["hr_goal_wording", "hr_review_comment", "hr_review_gaps"]) {
+      expect(findCapability(id), id).toMatchObject({ maxLevel: "SUGGEST", actsOnUntrustedInput: true, tools: [] });
+    }
+  });
+
   it("caps the evaluation judge, so the measuring stick cannot move with the thing measured", async () => {
     expect(findCapability("eval_judge")!.maxLevel).toBe("SUGGEST");
   });

@@ -39,7 +39,9 @@ const NONE = {
   newVersion: false,
   history: false,
   restoreVersion: false,
-  undelete: false
+  undelete: false,
+  requestReplace: false,
+  requestRemoval: false
 };
 
 function doc(over: Partial<HrDocAccessDoc> = {}): HrDocAccessDoc {
@@ -165,14 +167,48 @@ describe("hrDocumentCan", () => {
     expect(hrDocumentCan(HR, doc({ userId: "hal", uploadedById: "hal" }), "self", true).delete).toBe(false);
   });
 
-  it("versions (round 3): the owner may add a new version (type allows it) and open only the current one; history, restore and undelete are hr:manage only", () => {
-    const own = doc({ type: { ...ORDINARY, employeeCanUpload: true } });
+  it("HR document changes R4: the owner asks for a replacement or a removal unless the document is rejected; HR and everyone else never do", () => {
+    const type = { ...ORDINARY, employeeCanUpload: true };
+    for (const status of ["PENDING", "VERIFIED", "NOT_REQUIRED"] as const) {
+      expect(hrDocumentCan(OWNER, doc({ status, type }), "self", true), status).toMatchObject({ newVersion: false, requestReplace: true, requestRemoval: true });
+    }
+    expect(hrDocumentCan(OWNER, doc({ status: "REJECTED", type }), "self", true)).toMatchObject({ newVersion: true, requestReplace: false, requestRemoval: false });
+    const none = { newVersion: false, requestReplace: false, requestRemoval: false };
+    // A change already waits; the type is HR's to upload; the module is off; an older or deleted version.
+    for (const status of ["VERIFIED", "REJECTED"] as const) expect(hrDocumentCan(OWNER, doc({ status, type, changePending: true }), "self", true)).toMatchObject(none);
+    expect(hrDocumentCan(OWNER, doc({ status: "VERIFIED" }), "self", true)).toMatchObject(none);
+    expect(hrDocumentCan(OWNER, doc({ status: "VERIFIED", type }), "self", false)).toMatchObject(none);
+    expect(hrDocumentCan(OWNER, doc({ status: "VERIFIED", type, current: false }), "self", true)).toMatchObject(none);
+    expect(hrDocumentCan(OWNER, doc({ status: "VERIFIED", type, deleted: true }), "self", true)).toMatchObject(none);
+    // HR acts directly; a waiting change does not stop them.
+    expect(hrDocumentCan(HR, doc({ status: "VERIFIED", type, changePending: true }), "hr", true)).toMatchObject({ newVersion: true, delete: true, requestReplace: false, requestRemoval: false });
+  });
+
+  it("HR document changes R6: a proposal opens for its owner and for HR who decide or manage documents, and allows nothing but opening", () => {
+    const type = { ...ORDINARY, employeeCanUpload: true };
+    const proposal = doc({ proposal: true, current: false, type });
+    expect(hrDocumentVisibility(OWNER, proposal, "self")).toBe("open");
+    expect(hrDocumentCan(OWNER, proposal, "self", true)).toEqual({ ...NONE, download: true });
+    for (const v of [HR, HR_ADMIN]) expect(hrDocumentCan(v, proposal, "hr", true)).toEqual({ ...NONE, download: true });
+    // Reading people is not enough, nor is being somebody else.
+    expect(hrDocumentVisibility(HR_VIEW_ONLY, proposal, "hr")).toBe("hidden");
+    for (const v of [OTHER(), ADMIN]) for (const via of ["self", "hr"] as const) expect(hrDocumentVisibility(v, proposal, via)).toBe("hidden");
+    // Never listed as locked: a restricted type without the documents key is hidden.
+    for (const t of [RESTRICTED, MEDICAL]) expect(hrDocumentVisibility(HR_NO_SENSITIVE, doc({ proposal: true, current: false, type: t }), "hr")).toBe("hidden");
+    // Shredded: nothing opens.
+    expect(hrDocumentCan(OWNER, { ...proposal, purged: true }, "self", true)).toEqual(NONE);
+  });
+
+  it("versions (round 3): the owner may add a new version of a REJECTED document (type allows it) and open only the current one; history, restore and undelete are hr:manage only", () => {
+    const own = doc({ status: "REJECTED", type: { ...ORDINARY, employeeCanUpload: true } });
     const mine = hrDocumentCan(OWNER, own, "self", true);
     expect(mine).toMatchObject({ download: true, newVersion: true, delete: false, history: false, restoreVersion: false, undelete: false });
     // The type does not let employees upload; the module is off; an older version.
-    expect(hrDocumentCan(OWNER, doc(), "self", true).newVersion).toBe(false);
+    expect(hrDocumentCan(OWNER, doc({ status: "REJECTED" }), "self", true).newVersion).toBe(false);
     expect(hrDocumentCan(OWNER, own, "self", false).newVersion).toBe(false);
     expect(hrDocumentCan(OWNER, { ...own, current: false }, "self", true)).toEqual(NONE);
+    // Not rejected: the owner asks HR instead (the next test).
+    expect(hrDocumentCan(OWNER, { ...own, status: "PENDING" }, "self", true).newVersion).toBe(false);
     // Another employee: nothing at all, via self or via hr.
     expect(hrDocumentCan(OTHER(), own, "self", true)).toEqual(NONE);
     expect(hrDocumentCan(OTHER(), own, "hr", true)).toEqual(NONE);

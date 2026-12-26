@@ -84,6 +84,18 @@ const openTab = (name: string) => act(async () => {
     tab(name)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
   });
 
+/** The names in a card's "More actions" menu, opened by keyboard (jsdom has no PointerEvent). */
+const menuNames = async (name: string) => {
+  await act(async () => {
+    button(`More actions for ${name}`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  const names = [...document.querySelectorAll('[role="menuitem"]')].map((i) => i.getAttribute("aria-label"));
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  return names;
+};
+
 describe("My profile (self mode)", () => {
   it("shows the HR header, identity chips, completeness and every tab including Team and Account", async () => {
     serve(view());
@@ -129,7 +141,7 @@ describe("My profile (self mode)", () => {
     await flush();
     expect(button("View Passport")).toBeTruthy();
     expect(button("Delete Passport")).toBeUndefined();
-    expect(button("More actions for Passport")).toBeUndefined();
+    expect(await menuNames("Passport")).toEqual(["Download Passport"]);
     expect(document.body.textContent).not.toContain("Show deleted");
   });
 

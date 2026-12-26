@@ -20,6 +20,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AppError } from "../../src/middleware/error.js";
 import { addHrUser, emptyHrWorld, hrWorldClient, matchWhere, permissionsOf, seedHrRoles, setFallback, type HrChangeWorld } from "../helpers/hr-change-world.js";
 import { makeTestHandler } from "../helpers/hr-test-handler.js";
+import { seedPerformance } from "../helpers/hr-performance-seed.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 const gate = vi.hoisted(() => ({ coreOn: true }));
@@ -250,7 +251,26 @@ async function seedAsha(exitDay: string): Promise<Fixture> {
   for (const checkpointDays of [30, 90]) {
     world.hrProbationReview.push({ id: randomUUID(), userId: ASHA, checkpointDays, dueOn: day("2014-03-01"), final: checkpointDays === 90, status: "SUBMITTED", reviewerId: "hal", rating: 4, recommendation: "CONFIRM", strengths: `${MARK} strengths`, improvements: `${MARK} improvements`, remindedAt: null, submittedAt: day("2014-03-01"), createdAt: day("2014-03-01"), updatedAt: day("2014-03-01") });
   }
-  world.hrPreJoiner.push({ id: PJ_ASHA, name: "Asha Test", personalEmail: null, phone: null, plannedJoinDate: day("2014-01-01"), designation: `${MARK} Engineer`, department: `${MARK} Team`, managerId: null, siteId: null, employmentType: "FULL_TIME", status: "JOINED", userId: ASHA, acceptedAt: null, joinedAt: day("2014-01-01"), withdrawnAt: null, withdrawReason: null, createdById: "hal", updatedById: null, convertedById: "hal", createdAt: day("2013-12-01"), updatedAt: day("2014-01-01"), erasedAt: null });
+  world.hrPreJoiner.push({ id: PJ_ASHA, name: "Asha Test", personalEmail: null, phone: null, plannedJoinDate: day("2014-01-01"), designation: `${MARK} Engineer`, department: `${MARK} Team`, managerId: null, siteId: null, employmentType: "FULL_TIME", status: "JOINED", userId: ASHA, acceptedAt: null, joinedAt: day("2014-01-01"), withdrawnAt: null, withdrawReason: null, employeeCodeReason: `${MARK} kept the old number`, createdById: "hal", updatedById: null, convertedById: "hal", createdAt: day("2013-12-01"), updatedAt: day("2014-01-01"), erasedAt: null });
+  // Programme phase 2 D13: what positions and requisitions say about her, and one requisition that has nothing to do with her.
+  const requisition = (id: string, over: Record<string, unknown>) => world.hrRequisition.push({ id, code: id, title: "Engineer", replacesId: null, requestedById: "hal", description: "Role text", status: "APPROVED", ...over });
+  world.hrPosition.push({ id: "pos-asha", code: "POS-0001", title: "Engineer", replacementForId: ASHA, holderId: null, reason: `${MARK} she left`, status: "OPEN" });
+  requisition("req-hers", { requestedById: ASHA, justification: `${MARK} her words` });
+  requisition("req-other", { justification: "Two more releases a month" });
+  world.hrApprovalRequest.push({ id: "ar-hers", kind: "REQUISITION", subjectId: "req-hers" }, { id: "ar-other", kind: "REQUISITION", subjectId: "req-other" });
+  // Phase 3 D13: a referral and a note of hers, a message she sent to a candidate (the company's), and somebody else's note.
+  world.hrApplication.push({ id: "app-1", jobId: "job-1", candidateId: "cand-1", referredById: ASHA, referralRelationship: `${MARK} my cousin`, referralNote: null, erasedAt: null });
+  const entry = (id: string, byId: string, kind: string, text: string) => world.hrApplicationEvent.push({ id, applicationId: "app-1", byId, kind, text });
+  entry("en-1", ASHA, "NOTE", `${MARK} good call`);
+  entry("en-2", ASHA, "REJECTED", `${MARK} too far away`);
+  entry("en-3", ASHA, "EMAILED", "Hello\nWe will write soon");
+  entry("en-4", "hal", "NOTE", "Fine");
+  const step = (id: string, requestId: string, personId: string, note: string) => world.hrApprovalStep.push({ id, requestId, sortOrder: id === "st-3" ? 2 : 1, personId, status: "APPROVED", note });
+  step("st-1", "ar-hers", "hal", `${MARK} about her request`);
+  step("st-2", "ar-other", ASHA, `${MARK} her note`);
+  step("st-3", "ar-other", "hal", "Fine");
+  // Programme phase 6 D22: two reviews and two plans about her, and feedback she wrote about hal.
+  seedPerformance(world, { subject: ASHA, reviewer: "hugh", colleague: "hal", hr: "hana", hidden: MARK });
   world.hrPolicyAcknowledgement.push({ id: randomUUID(), policyId: "p1", versionId: "v1", userId: ASHA, acknowledgedAt: day("2014-02-01"), ipAddress: "10.1.2.3" });
   const audit = (action: string, entity: string, entityId: string, metadata: Record<string, unknown>, over: Record<string, unknown> = {}) =>
     world.auditLog.push({ id: randomUUID(), actorId: "hal", action, entity, entityId, metadata, ipAddress: "10.0.0.1", actorType: "USER", actorLabel: null, createdAt: day("2014-06-01"), ...over });
@@ -340,12 +360,14 @@ describe("RETENTION_ERASE: a former employee (D10, D11)", () => {
         { category: "documents", label: "PAN card copy", count: 1 },
         { category: "documents", label: "Degree certificate", count: 1 },
         { category: "documents", label: "Restricted documents", count: 1 },
-        { category: "exits", label: "Exit reason and interview", count: 1 },
+        { category: "exits", label: "Exit reason, interview, and notes of the clearance and handover", count: 1 },
         { category: "checklists", label: "Checklist notes", count: 2 },
         { category: "probation_reviews", label: "Probation reviews", count: 2 },
         { category: "change_requests", label: "HR request details", count: 1 },
         { category: "pre_joiner", label: "Candidate record", count: 1 },
         { category: "acknowledgements", label: "Where policies were accepted from", count: 1 },
+        { category: "hiring", label: "Reasons and notes on positions, requisitions and candidates", count: 7 },
+        { category: "performance", label: "Goals, reviews and improvement plans", count: 4 },
         { category: "audit", label: "Free text in the HR history", count: expect.any(Number) }
       ])
     );
@@ -378,6 +400,24 @@ describe("RETENTION_ERASE: a former employee (D10, D11)", () => {
     expect(world.hrChangeRequest.find((r) => r.id === req.id)!.erasedAt).toBeNull();
     expect(world.hrPreJoiner[0]).toMatchObject({ name: "Former candidate", designation: null, department: null });
     expect(world.hrPolicyAcknowledgement[0]).toMatchObject({ ipAddress: null, versionId: "v1" });
+    expect(world.hrPosition[0]).toMatchObject({ reason: "Erased", code: "POS-0001", status: "OPEN" });
+    expect(world.hrRequisition.map((r) => r.justification)).toEqual(["Erased", "Two more releases a month"]);
+    expect(world.hrRequisition[0]).toMatchObject({ description: "Role text", requestedById: ASHA });
+    expect(world.hrApprovalStep.map((s) => s.note)).toEqual([null, null, "Fine"]);
+    expect(world.hrApplication[0]).toMatchObject({ referredById: ASHA, referralRelationship: null, referralNote: null });
+    expect(world.hrApplicationEvent.map((e) => e.text)).toEqual([null, null, "Hello\nWe will write soon", "Fine"]);
+    const hers = world.hrPerfEntry.filter((e) => e.userId === ASHA);
+    for (const e of hers) expect(e).toMatchObject({ finalRating: null, acknowledgementComment: null, hrNotes: null, erasedAt: expect.any(Date), state: expect.any(String) });
+    const ofHers = (rows: Array<Record<string, any>>) => rows.filter((r) => hers.some((e) => e.id === r.entryId));
+    for (const r of ofHers(world.hrPerfReview)) expect([r.content, r.score, r.workFacts], r.id).toEqual([null, null, null]);
+    for (const r of ofHers(world.hrPerfSheet)) expect([r.goals, r.sentGoals]).toEqual([null, null]);
+    expect(ofHers(world.hrPerfPeerRequest).map((r) => r.strengths)).toEqual([null]);
+    expect(world.hrPerfRatingChange[0]).toMatchObject({ fromRating: null, toRating: null, reason: null });
+    expect(world.hrImprovementPlan[0]).toMatchObject({ reason: null, targets: null, support: null, outcome: null, outcomeNote: null, status: "CLOSED" });
+    expect(world.hrImprovementPlanNote[0].note).toBeNull();
+    // What she wrote about somebody else is about them, and stays.
+    expect(world.hrPerfPeerRequest.filter((r) => r.authorId === ASHA).map((r) => r.strengths)).toEqual(["Named words about a colleague", "Anonymous words about a colleague"]);
+    expect(world.hrPerfReview.filter((r) => !hers.some((e) => e.id === r.entryId)).every((r) => r.content !== null)).toBe(true);
     const confirm = world.auditLog.find((a) => a.action === "hr.probation_confirmed" && a.entityId === ASHA)!;
     expect(confirm).toMatchObject({ entity: "User", metadata: {} });
     expect(world.auditLog.find((a) => a.action === "hr.probation_extended")!.metadata).toEqual({ from: "2014-04-01", to: "2014-06-01" });
@@ -462,7 +502,9 @@ describe("RETENTION_ERASE: a former employee (D10, D11)", () => {
         // Past its expiresAt but still PENDING (the engine has not flipped it yet): it still blocks (review SF1).
         () => world.hrChangeRequest.push({ id: "pending-1", kind: "PROFILE_SENSITIVE", subjectUserId: ASHA, status: "PENDING", expiresAt: new Date(Date.now() - 86_400_000), erasedAt: null }),
         () => world.hrChangeRequest.pop()
-      ]
+      ],
+      ["OPEN_CLAIM", () => world.hrExpenseClaim.push({ id: "claim-open", personId: ASHA, status: "PENDING", erasedAt: new Date() }), () => world.hrExpenseClaim.pop()],
+      ["OPEN_CLAIM", () => world.hrExpenseClaim.push({ id: "claim-open", personId: ASHA, status: "APPROVED", erasedAt: new Date() }), () => world.hrExpenseClaim.pop()]
     ];
     for (const [blocker, on, off] of cases) {
       on();

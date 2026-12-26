@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
+import { leftOutOfPlan } from "../helpers/open-modules.js";
 
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
@@ -20,6 +21,8 @@ vi.mock("../../src/middleware/auth.js", async () => {
     requireSuperAdmin: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
   };
 });
+
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 
 const lastAt = new Date("2026-10-02T09:00:00Z");
 vi.mock("../../src/config/prisma.js", () => ({
@@ -53,5 +56,16 @@ describe("GET /email-intake/settings", () => {
     // The mailbox password still never leaves the server.
     expect(res.body.imapPassword).toBeUndefined();
     expect(res.body.imapPasswordSet).toBe(true);
+    expect(res.body.notInPlan).toBe(false);
+  });
+
+  it("says when mail stays unread because of the plan, and does not call that a failed poll", async () => {
+    const { prisma } = await import("../../src/config/prisma.js");
+    const paused = { id: "global", imapHost: "imap.acme.test", imapPassword: "secret", lastPolledAt: lastAt, lastPollError: "INTAKE_PAUSED" };
+    vi.mocked(prisma.emailIntakeSettings.findUnique).mockResolvedValue(paused as never);
+    leftOutOfPlan.add("tickets.items");
+    const res = await request(app()).get("/email-intake/settings").expect(200);
+    leftOutOfPlan.clear();
+    expect(res.body).toMatchObject({ notInPlan: true, lastPollError: null, lastPolledAt: null });
   });
 });

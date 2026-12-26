@@ -244,10 +244,31 @@ describe("decisionRight", () => {
   it("a super admin may decide anything, as an override when it was not theirs", () => {
     expect(svc.decisionRight({ id: "super", role: "SUPER_ADMIN" }, req, true, "ADMINS")).toBe("OVERRIDE");
   });
-  it("nobody decides their own request except a super admin (override)", () => {
+  it("nobody decides their own request, whichever role they act as", () => {
     expect(svc.decisionRight({ id: "mgr", role: "MANAGER" }, { userId: "mgr", approverId: "mgr" }, true, "ADMINS")).toBeNull();
     expect(svc.decisionRight({ id: "admin", role: "ADMIN" }, { userId: "admin", approverId: null }, false, "ADMINS")).toBeNull();
-    expect(svc.decisionRight({ id: "super", role: "SUPER_ADMIN" }, { userId: "super", approverId: null }, false, "ADMINS")).toBe("OVERRIDE");
+    expect(svc.decisionRight({ id: "super", role: "SUPER_ADMIN" }, { userId: "super", approverId: null }, false, "ADMINS")).toBeNull();
+  });
+  it("a super admin decides their own request only while no other active account could", async () => {
+    const own = { userId: "super", approverId: "mgr" };
+    const me = { id: "super", role: "SUPER_ADMIN" };
+    // Their manager is active, then gone but an admin is in the pool.
+    expect(await svc.resolveDecisionRight(me, own, true, "SUPER_ADMINS", NOW)).toBeNull();
+    expect(await svc.resolveDecisionRight(me, own, false, "ADMINS", NOW)).toBeNull();
+    // Another super admin who switched into a different role still counts as somebody to ask.
+    const peer = world.users.find((u) => u.id === "other-mgr")!;
+    peer.userRoles = [{ role: { name: "SUPER_ADMIN" } }];
+    expect(await svc.resolveDecisionRight(me, own, false, "SUPER_ADMINS", NOW)).toBeNull();
+    peer.userRoles = [];
+    expect(await svc.resolveDecisionRight(me, own, false, "SUPER_ADMINS", NOW)).toEqual({ right: "OVERRIDE", onBehalfOfId: null, own: true });
+    // The same person after switching role is still the same person.
+    for (const role of ["ADMIN", "MANAGER", "HR_ADMIN"]) expect(await svc.resolveDecisionRight({ id: "super", role }, own, false, "SUPER_ADMINS", NOW)).toBeNull();
+  });
+  it("a super admin's own leave is refused on decide, like anybody's", async () => {
+    credit(world, "super", "type-CL", 2026, 12);
+    const { request } = await apply({ userId: "super", actorId: "super" });
+    await expect(svc.decideLeave({ actor: actor("super"), requestId: request.id, decision: "APPROVE", now: NOW })).rejects.toMatchObject({ statusCode: 403 });
+    expect(world.leaveRequest[0].status).toBe("PENDING");
   });
 });
 
@@ -632,5 +653,29 @@ describe("a locked payroll month (payroll-month-guard.service.ts)", () => {
     world.payrollMonthLock![0].status = "LOCKED";
     world.settings.payrollLockEnabled = false;
     expect((await apply({ startDate: "2026-11-25", endDate: "2026-11-25" })).request.status).toBe("PENDING");
+  });
+});
+
+describe("an account that is not an employee", () => {
+  beforeEach(reset);
+
+  it("has no leave types and no balance, and cannot apply, by hand or through an integration; what is waiting already can still be decided", async () => {
+    const pending = await svc.applyLeave({ userId: "emp", leaveTypeCode: "PL", startDate: "2026-12-01", endDate: "2026-12-01", source: "WEB", actorId: "emp", now: NOW } as never);
+    addUser(world, { id: "auditor", role: "EMPLOYEE", email: "auditor@x.io", accountType: "EXTERNAL" });
+    Object.assign(world.users.find((u) => u.id === "emp")!, { accountType: "EXTERNAL" });
+
+    expect(await svc.listLeaveTypes(false, "auditor")).toEqual([]);
+    expect((await svc.getBalances("auditor", { now: NOW })).balances).toEqual([]);
+    const refused = { statusCode: 409, code: "NOT_AN_EMPLOYEE" };
+    const span = { startDate: "2026-12-02", endDate: "2026-12-02" };
+    await expect(svc.applyLeave({ userId: "auditor", leaveTypeCode: "PL", ...span, source: "WEB", actorId: "auditor", now: NOW } as never)).rejects.toMatchObject(refused);
+    await expect(svc.previewLeave("auditor", { typeId: "type-PL", start: span.startDate, end: span.endDate } as never, NOW)).rejects.toMatchObject(refused);
+    await expect(svc.adjustBalance(actor("super"), { userId: "auditor", leaveTypeId: "type-PL", delta: 1, reason: "test" } as never)).rejects.toMatchObject(refused);
+    const sent = await ext.ingestExternalLeave({ kind: "WEBHOOK", sender: "s1", rawItem: { kind: "leave", email: "auditor@x.io", leaveType: "PL", ...span, status: "PENDING", externalRef: "r-1" }, now: NOW });
+    expect(sent).toMatchObject({ status: "REJECTED", error: expect.stringContaining("not tagged as an employee") });
+
+    const decided = await svc.decideLeave({ actor: actor("mgr"), requestId: pending.request.id, decision: "REJECT", note: "Not on our leave plan", now: NOW });
+    expect(decided).toBeTruthy();
+    expect(world.leaveRequest.find((r) => r.id === pending.request.id)!.status).toBe("REJECTED");
   });
 });

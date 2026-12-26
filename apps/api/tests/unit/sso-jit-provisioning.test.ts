@@ -33,6 +33,7 @@ vi.mock("../../src/config/control-prisma.js", () => ({
     orgAuthMethod: { findUnique: async () => null }
   }
 }));
+vi.mock("../../src/services/workspace-switches.service.js", () => ({ readClosedModules: async () => [] }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ isMaintenanceActive: async () => false }));
 vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: async () => 100 }));
 vi.mock("../../src/services/seat-count.service.js", () => ({ countActiveSeats: async () => 3 }));

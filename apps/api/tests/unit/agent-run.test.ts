@@ -29,6 +29,10 @@ vi.mock("../../src/services/principal.service.js", () => ({
   AGENT_SYSTEM_EMAIL: "ai-agent@system.local"
 }));
 
+/** What moduleLostForRun says of a workflow's author. The rule itself: tests/unit/module-access-people.test.ts. */
+const lostByAuthor = vi.hoisted(() => ({ reason: null as string | null }));
+vi.mock("../../src/services/module-access.service.js", async (original) => ({ ...(await original<object>()), moduleLostForRun: async () => lostByAuthor.reason }));
+
 const invokeMcpToolMock = vi.fn().mockResolvedValue({ ok: true });
 vi.mock("../../src/services/mcp-tools.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/services/mcp-tools.js")>()),
@@ -59,6 +63,7 @@ beforeEach(() => {
     effectiveLevel: "AUTO_APPLY",
     guardrails: { maxCostUsdPerRun: null, maxChangesPerRun: null, maxRunsPerDay: null, undoWindowHours: null, scopeProjectIds: null }
   });
+  lostByAuthor.reason = null;
   loadRequestUserMock.mockReset().mockResolvedValue(ACTOR);
   invokeMcpToolMock.mockClear().mockResolvedValue({ ok: true });
   rebalanceMock.mockClear().mockResolvedValue({ proposalId: "prop-1", reason: null, heldForReview: null, moves: 2 });
@@ -326,5 +331,48 @@ describe("executing the work", () => {
 
     const step = vi.mocked(client.agentRunStep.create).mock.calls[0][0] as never as { data: Record<string, unknown> };
     expect(step.data.resultText).toBeNull();
+  });
+});
+
+describe('"Roles & access" for the person behind a run', () => {
+  const without = (...deniedModules: string[]) => ({ ...ACTOR, deniedModules });
+  const inFlow = { ...QUEUE, capability: "triage", flowId: "flow-1" };
+
+  it.each(["ai.agents", "ai.workflows", "planning.suggestions"])("queues nothing for a person who lost %s, and says so", async (key) => {
+    loadRequestUserMock.mockResolvedValue(without(key));
+    await expect(runInTenant(client, () => queueAgentRun(QUEUE))).rejects.toMatchObject({ statusCode: 403, code: "MODULE_OFF_FOR_ROLE", message: expect.stringContaining("Ana can't use") });
+    expect(client.agentRun.create).not.toHaveBeenCalled();
+  });
+
+  it("asks for planning suggestions only when the run makes them", async () => {
+    loadRequestUserMock.mockResolvedValue(without("planning.suggestions"));
+    expect(await runInTenant(client, () => queueAgentRun({ ...QUEUE, capability: "triage" }))).toMatchObject({ created: true });
+  });
+
+  it("checks whoever built the workflow when it acts as an AI teammate", async () => {
+    const agent = { ...ACTOR, id: "agent-1", name: "Atlas", isAgent: true, deniedModules: [] };
+    Object.assign(client, { automationFlow: { findUnique: vi.fn(async () => ({ createdById: "author-1" })) } });
+    loadRequestUserMock.mockResolvedValue(agent);
+    lostByAuthor.reason = "Skipped: Ana can't use Workflows.";
+    await expect(runInTenant(client, () => queueAgentRun({ ...inFlow, onBehalfOfId: "agent-1" }))).rejects.toMatchObject({ code: "MODULE_OFF_FOR_ROLE" });
+    lostByAuthor.reason = null;
+    expect(await runInTenant(client, () => queueAgentRun({ ...inFlow, onBehalfOfId: "agent-1" }))).toMatchObject({ created: true });
+  });
+
+  it("does not judge the author by the role they work in now, only somebody who starts a run", async () => {
+    Object.assign(client, { automationFlow: { findUnique: vi.fn(async () => ({ createdById: "u1" })) } });
+    loadRequestUserMock.mockResolvedValue(without("ai.workflows"));
+    expect(await runInTenant(client, () => queueAgentRun(inFlow))).toMatchObject({ created: true });
+    await expect(runInTenant(client, () => queueAgentRun({ ...inFlow, flowId: null }))).rejects.toMatchObject({ code: "MODULE_OFF_FOR_ROLE" });
+  });
+
+  it("ends a waiting run with the reason when the switch went off in between", async () => {
+    loadRequestUserMock.mockResolvedValue(without("ai.agents"));
+    vi.mocked(client.agentRun.findUnique).mockResolvedValue({ id: "run-1", status: "QUEUED", capability: "assignment_rebalance", onBehalfOfId: "u1", flowId: null, scopeProjectId: "proj-1" } as never);
+    await runInTenant(client, () => executeAgentRun("run-1"));
+    expect(rebalanceMock).not.toHaveBeenCalled();
+    const written = vi.mocked(client.agentRun.update).mock.calls.map((c) => c[0].data as { status?: string; error?: string });
+    expect(written.some((d) => d.status === "FAILED")).toBe(true);
+    expect(JSON.stringify(written)).toContain("Skipped: Ana can't use");
   });
 });

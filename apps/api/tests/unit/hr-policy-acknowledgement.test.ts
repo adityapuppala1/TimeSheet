@@ -51,6 +51,9 @@ vi.mock("../../src/services/virus-scan.service.js", async (importOriginal) => {
   return { ...actual, assertUploadIsClean: vi.fn(async () => ({ scanned: true, clean: true })) };
 });
 
+const checklist = vi.hoisted(() => ({ tick: vi.fn(async () => undefined) }));
+vi.mock("../../src/services/hr-checklists/checklist-catch-up.js", () => ({ tickHrPoliciesRead: checklist.tick }));
+
 /** The publish notices run after the commit; this file does not look at them. */
 vi.mock("../../src/services/hr-policy-library/policy-notices.js", () => ({ noticeHrPolicyPublished: vi.fn(async () => undefined) }));
 
@@ -158,6 +161,20 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("the checklist step", () => {
+  it("is looked at once after a new acceptance commits, and not for a refusal or a repeat", async () => {
+    const id = await policyWith(1);
+    const [v1] = versionsOf(id);
+    checklist.tick.mockClear();
+    await refusedWith(run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id })));
+    expect(checklist.tick).not.toHaveBeenCalled();
+    markOpened("asha", id, v1.id);
+    await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
+    await run(() => acks.acknowledgeHrPolicy(EMPLOYEE(), id, { versionId: v1.id }));
+    expect(checklist.tick.mock.calls).toEqual([["asha"]]);
+  });
 });
 
 describe("accepting needs the file opened (gap fix D3)", () => {

@@ -46,7 +46,10 @@ describe("crumbsFor", () => {
 
   it("reads the REAL table too — every sectioned route yields two crumbs", async () => {
     const { nav } = await import("../../src/components/Sidebar");
-    for (const item of nav.filter((i) => i.section)) {
+    // Reports is in the menu twice: under People for HR, under Hiring for a recruiter. One page, so one trail, the first.
+    const twice = nav.filter((i, n) => nav.findIndex((j) => j.to === i.to) !== n);
+    expect(twice.map((i) => [i.section, i.to])).toEqual([["Hiring", "/app/people/reports"]]);
+    for (const item of nav.filter((i) => i.section && !twice.includes(i))) {
       const crumbs = crumbsFor(item.to);
       expect(crumbs.map((c) => c.label), item.to).toEqual([item.section, item.label]);
     }

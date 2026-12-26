@@ -14,11 +14,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addHrUser, emptyHrWorld, hrWorldClient, matchWhere, permissionsOf, seedHrRoles, type HrChangeWorld } from "../helpers/hr-change-world.js";
 import { buildMonth, payrollRow } from "../helpers/hr-payroll-lock-fixtures.js";
+import { seedPerformance } from "../helpers/hr-performance-seed.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 vi.mock("../../src/services/hrms-settings.service.js", async () => {
   const off = { core: false, documents: false, onboarding: false, offboarding: false, payroll: false };
   return {
+    HRMS_SETTINGS_ID: "global",
     assertHrmsModuleEnabled: vi.fn(async () => {
       throw new Error("the export must not read the HRMS switches (D1)");
     }),
@@ -27,6 +29,8 @@ vi.mock("../../src/services/hrms-settings.service.js", async () => {
     getHrmsSettings: vi.fn(async () => ({ checkerFallbackToSuperAdmin: false }))
   };
 });
+/** A review's page asks which plan the workspace has: that is in the control database. */
+vi.mock("../../src/services/plan-limits.service.js", async (importOriginal) => ({ ...(await importOriginal<object>()), getPlanningEntitlements: async () => ({ hrmsPerformanceAdvancedEnabled: false }) }));
 vi.mock("../../src/services/mail.service.js", () => ({ sendMail: vi.fn(async () => ({ ok: true, status: "SENT" })) }));
 
 // Registers every change handler, as the app does: the HR edition's request visibility reads their viewPermission.
@@ -36,6 +40,11 @@ const { renderHrExportPdf } = await import("../../src/services/hr-export/export-
 const { sealExitReason, sealExitInterview } = await import("../../src/services/hr-offboarding/exit-views.js");
 const { maskSensitive } = await import("../../src/services/hr-profile/profile-fields.js");
 const { HR_SUBJECT_INVENTORY } = await import("../../src/services/hr-retention/subject-inventory.js");
+const { sealHrText } = await import("../../src/services/hr-support/seal.js");
+const { Prisma } = await import("@prisma/client");
+const { sealHrJoinerData, sealHrQuestion, sealHrCheckNote } = await import("../../src/services/hr-joining/secrets.js");
+const { PAY_EXPORT_NOTE } = await import("../../src/services/hr-pay/subject-record.js");
+const { HR_EXPORT_BACKGROUND_HR_NOTE, HR_EXPORT_BACKGROUND_NOTE } = await import("../../src/services/hr-joining/subject-record.js");
 
 const ORG = "9b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d";
 const NOW = new Date("2026-12-15T06:00:00Z");
@@ -47,6 +56,7 @@ const T_PAN = "b6000000-0000-4000-8000-000000000001";
 const T_MED = "b6000000-0000-4000-8000-000000000002";
 const HR_ONLY = "MARKER-HR-ONLY";
 const REASON = "MARKER-OWN-REASON";
+const JOINER_PAN = "ABCDE1234F";
 
 let world: HrChangeWorld;
 let client: Record<string, any>;
@@ -57,6 +67,67 @@ const ASHA_ACTOR = () => actor(ASHA, []);
 const HAL = () => actor("hal", permissionsOf("HR"));
 const HOPE = () => actor("hope", ["hr:view", "hr:manage"]);
 const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+
+/** Programme phase 7: a request she sent with an answer and an internal note, one of a category Hope does not work on, and a claim. */
+async function seedSupport(): Promise<void> {
+  // The workspace's own settings, for the currency: none saved.
+  Object.assign(client, { globalTicketSettings: { findUnique: async () => null } });
+  const at = day("2026-11-25");
+  await run(async () => {
+    const request = (id: string, categoryId: string) => ({ id, code: id.toUpperCase(), personId: ASHA, raisedById: ASHA, categoryId, subject: "Leave letter", detailsEnc: sealHrText("HrCase", id, "details", "I need a letter"), priority: "NORMAL", status: "ASSIGNED", assigneeId: null, targetMinutes: 1440, createdAt: at, updatedAt: at, ratingCommentEnc: null, rating: null, resolvedAt: null, closedAt: null, erasedAt: null });
+    world.hrCase.push(request("case-1", "general"));
+    const event = (id: string, seq: number, kind: string, text: string) => ({ id, caseId: "case-1", seq, kind, at, byId: "hal", textEnc: sealHrText("HrCaseEvent", id, "text", text), fromText: null, toText: null });
+    world.hrCaseEvent.push(event("ce-1", 1, "MESSAGE", "Here it is"), event("ce-2", 2, "NOTE", `${HR_ONLY} note on a case`));
+    const file = (id: string, eventId: string | null, name: string) => ({ id, caseId: "case-1", eventId, nameEnc: sealHrText("HrCaseFile", id, "name", name), mime: "application/pdf", sizeBytes: 9, sha256: "x", storageKey: "k", dataKeyEnc: "k", uploadedById: "hal", shreddedAt: null, createdAt: at });
+    world.hrCaseFile.push(file("cf-1", "ce-1", "letter.pdf"), file("cf-2", "ce-2", `${HR_ONLY}.pdf`));
+    world.hrExpenseClaim.push({ id: "claim-1", code: "EXP-0001", personId: ASHA, title: "Client visit", projectId: null, currency: "INR", rates: [], status: "PAID", version: 3, total: new Prisma.Decimal("4850"), billableTotal: null, submittedAt: at, approvedAt: at, paidAt: at, returnedAt: null, returnedById: null, returnNote: null, erasedAt: null, createdAt: at, updatedAt: at });
+    world.hrExpenseLine.push({ id: "line-1", claimId: "claim-1", lineId: "l-1", seq: 1, date: at, categoryId: "hotel", amount: new Prisma.Decimal("4850"), currency: "INR", rate: null, converted: new Prisma.Decimal("4850"), units: new Prisma.Decimal("1"), note: "One night", reason: "", billable: false });
+  });
+}
+
+/** Programme phase 5: what she gave before joining, her plan, a check, two letters and a laptop. */
+const PAY_OF = (amount: number) => ({ currency: "INR", lines: [{ label: "Basic", amount, basic: true }] });
+/** Programme phase 8 D28: today's pay, one that starts later, one that was replaced, and a cleared area. */
+async function seedPay(): Promise<void> {
+  const at = day("2026-10-01");
+  const sealed = await run(async () => (id: string, amount: number, note: string) => ({ payEnc: sealHrText("HrPayRecord", id, "pay", JSON.stringify(PAY_OF(amount))), noteEnc: sealHrText("HrPayRecord", id, "note", note) }));
+  await run(async () => {
+    const record = (id: string, from: string, amount: number, live: boolean) =>
+      world.hrPayRecord.push({ id, userId: ASHA, effectiveFrom: day(from), liveKey: live ? `${ASHA}:${from}` : null, ...sealed(id, amount, `${HR_ONLY} pay note`), reason: "ANNUAL_REVIEW", source: "TYPED", offerId: null, roundId: null, requestId: `r-${id}`, preparedById: "hal", approvedById: "hana", approvedAt: at, endedAs: live ? null : "REPLACED", endedAt: null, endRequestId: null, toldOn: null, erasedAt: null, createdAt: at, updatedAt: at });
+    record("pay-1", "2026-10-01", 1_200_000, true);
+    record("pay-2", "2099-09-01", 1_555_555, true);
+    record("pay-3", "2026-10-01", 1_444_444, false);
+    const plan = { exitId: EXIT, version: 1, newOwnerId: "ravi", doneAt: null, doneById: null, createdAt: at, updatedAt: at };
+    world.hrExitHandover.push({ ...plan, id: "hand-1", kind: "TICKET", itemId: "t-1", note: "Her own words", plannedById: ASHA }, { ...plan, id: "hand-2", kind: "PROJECT", itemId: "p-1", note: `${HR_ONLY} plan`, plannedById: "hal" });
+    world.hrExitClearance.push({ id: "clear-1", exitId: EXIT, area: "IT", state: "WITH_NOTE", version: 2, noteEnc: sealHrText("HrExitClearance", "clear-1", "note", `${HR_ONLY} laptop`), clearedById: "hal", clearedAt: at, remindedOn: null, createdAt: at, updatedAt: at });
+  });
+}
+
+async function seedJoining(): Promise<void> {
+  const at = day("2026-10-02");
+  await run(async () => {
+    world.hrJoinerDetails.push({ preJoinerId: PJ, userId: ASHA, dataEnc: sealHrJoinerData(PJ, { pan: JOINER_PAN }), given: ["pan"], state: "WAITING", requestId: "r", tryAt: null, createdAt: at, updatedAt: at });
+    world.hrJoinerQuestion.push({ id: "q-1", preJoinerId: PJ, textEnc: sealHrQuestion("q-1", "text", "Is there parking?"), askedAt: at, answerEnc: sealHrQuestion("q-1", "answer", "Yes, free"), answeredAt: at, answeredById: "hal" });
+    world.hrJoiningPlan.push({ id: "plan-1", preJoinerId: PJ, userId: ASHA, buddyId: "ravi", firstWeek: [{ id: "w1", day: 1, title: "Meet the team", withPersonId: "ravi" }], goals: [{ id: "g1", dueDay: 30, title: "First release", doneAt: null, doneById: null }], version: 1, createdById: "hal", updatedById: null, createdAt: at, updatedAt: at });
+    world.hrBackgroundCheck.push({ id: "bg-1", preJoinerId: PJ, userId: ASHA, status: "ISSUES", provider: "Checkers", agreedAt: at, noteEnc: sealHrCheckNote("bg-1", `${HR_ONLY} check note`), reportDocumentId: null, version: 1, updatedById: "hal", createdAt: at, updatedAt: at });
+    const letter = (id: string, status: string) => ({ id, code: `LTR-${id}`, version: 1, draftKey: status === "DRAFT" ? id : null, kind: "APPOINTMENT", status, seen: 1, preJoinerId: null, userId: ASHA, personName: "Asha Test", letterDate: at, usesPay: true, letterEnc: "sealed", payEnc: "sealed", issuedAt: status === "DRAFT" ? null : at, issuedById: "hal", erasedAt: null, createdById: "hal", createdAt: at, updatedAt: at });
+    world.hrLetter.push(letter("1", "ISSUED"), letter("2", "DRAFT"));
+    world.hrAnnouncement.push({ id: "an-1", title: "Office closed", publishAt: at });
+    world.hrAnnouncementReceipt.push({ announcementId: "an-1", userId: ASHA, toldAt: at, readAt: at, confirmedAt: null });
+    world.hrSurvey.push({ id: "su-1", title: "Pulse", anonymous: true, questions: [], opensAt: at });
+    world.hrSurveyInvite.push({ surveyId: "su-1", userId: ASHA, told: true, answered: true });
+    world.hrTrainingCourse.push({ id: "co-1", title: "First aid" });
+    world.hrTrainingRecord.push({ id: "tr-1", courseId: "co-1", userId: ASHA, openKey: `co-1:${ASHA}`, createdAt: at });
+    world.hrAssetType.push({ id: "at-1", name: "Laptop", prefix: "LAP", needsSerial: true, archivedAt: null });
+    world.hrAsset.push({ id: "as-1", code: "LAP-0001", typeId: "at-1", model: "Think", serial: "SN1", cost: 91234, currency: "INR", condition: "GOOD", status: "ISSUED", statusAt: at, note: `${HR_ONLY} asset note`, createdAt: at, updatedAt: at });
+    world.hrAssetIssue.push({ id: "is-1", assetId: "as-1", userId: ASHA, openKey: "as-1", issuedOn: at, issuedById: "hal", conditionOut: "GOOD", note: "With charger", dueBackOn: null, confirmState: "CONFIRMED", confirmedAt: at, confirmNote: "", returnedOn: null, conditionIn: null, createdAt: at });
+    world.attendanceRosterDay.push({ id: "rd-1", userId: ASHA, date: at, managerId: "hal", kind: "SHIFT", shiftId: "sh-1", shiftName: "Early", startMinute: 360, endMinute: 905 });
+    world.attendanceRosterSwap.push(
+      { id: "rs-1", managerId: "hal", askerId: ASHA, colleagueId: "ravi", date: at, otherDate: null, status: "APPROVED", note: "I have a class", decisionNote: null, createdAt: at },
+      { id: "rs-2", managerId: "hal", askerId: "ravi", colleagueId: ASHA, date: at, otherDate: null, status: "DECLINED", note: "Words of the colleague", decisionNote: null, createdAt: at }
+    );
+  });
+}
 
 /* ----------------------- the JSON-path audit reads ----------------------- */
 
@@ -324,6 +395,30 @@ async function seed(): Promise<void> {
     createdAt: day("2026-12-03")
   });
   world.payrollMonthLock.push({ id: "lock-1", month: "2026-11", status: "LOCKED", version: 1, snapshotId: "snap-1", lockedById: "hal", lockedAt: day("2026-12-03"), lockRequestedById: null });
+  // Programme phase 2 D13: her position, the requisition she raised, and the step she decided; and what others wrote naming her.
+  world.hrPosition.push(
+    { id: "pos-1", code: "POS-0001", title: "Engineer", departmentId: "dep-1", designationId: "des-1", employmentType: "FULL_TIME", budgeted: true, status: "OPEN", reason: `${HR_ONLY} position reason`, holderId: ASHA, replacementForId: null, createdById: "hal", createdAt: day("2026-10-01") },
+    { id: "pos-2", code: "POS-0002", title: "Engineer", departmentId: "dep-1", designationId: "des-1", employmentType: "FULL_TIME", budgeted: true, status: "DRAFT", reason: `${HR_ONLY} she is leaving`, holderId: null, replacementForId: ASHA, createdById: "hal", createdAt: day("2026-12-05") }
+  );
+  const requisition = (id: string, requestedById: string, replacesId: string | null, justification: string) =>
+    world.hrRequisition.push({ id, code: `REQ-${id}`, positionId: null, openKey: null, title: "Tester", departmentId: "dep-1", siteId: null, openings: 1, employmentType: "FULL_TIME", reason: replacesId ? "REPLACEMENT" : "NEW", replacesId, hireBy: day("2027-03-01"), experienceMin: 1, experienceMax: null, skills: ["Testing"], justification, hiringManagerId: "ravi", description: "", status: "DRAFT", inBudget: null, requestedById, createdAt: day("2026-11-10") });
+  requisition("0001", ASHA, null, "Two releases a month");
+  requisition("0002", "ravi", ASHA, `${HR_ONLY} replacing her`);
+  world.hrApprovalStep.push({ id: "step-1", requestId: "areq-1", sortOrder: 1, approver: "PERSON", outcome: "ASK", personId: ASHA, movedFromId: null, escalateAfterDays: 2, status: "APPROVED", askedAt: day("2026-11-12"), dueAt: null, decidedAt: day("2026-11-13"), note: "Fine by me" });
+  // Programme phase 3 D13: the job she recruits for, somebody she referred, and a note she wrote about a candidate.
+  world.hrJob.push({ id: "job-1", code: "JOB-0001", title: "Tester", status: "OPEN", openedAt: day("2026-11-20"), closedAt: null, recruiterId: ASHA, hiringManagerId: "ravi", createdAt: day("2026-11-20") });
+  world.hrApplication.push({ id: "app-1", jobId: "job-2", candidateId: "cand-1", referredById: ASHA, appliedAt: day("2026-11-21"), referralRelationship: "Former colleague", referralNote: "Tests well", currentCompany: "Candidate Ltd", erasedAt: null });
+  world.hrApplicationEvent.push({ id: "ev-1", applicationId: "app-9", kind: "NOTE", at: day("2026-11-22"), byId: ASHA, text: `${HR_ONLY} about a candidate` });
+  // Programme phase 6 D22.
+  seedPerformance(world, { subject: ASHA, reviewer: "ravi", colleague: "hope", hr: "hana", hidden: HR_ONLY });
+  // The work facts of a review still being written are counted from tickets and timesheets, which this world has none of.
+  Object.assign(client, { ticket: { findMany: async () => [] }, timesheet: { aggregate: async () => ({ _sum: { totalHours: null } }) } });
+  // Programme phase 4: an interview she gave, her feedback on it, and an offer she prepared. What they say about the candidate stays out.
+  const times = { startsAt: day("2026-11-20"), endsAt: day("2026-11-20"), feedbackDueAt: day("2026-11-21"), createdAt: day("2026-11-19") };
+  world.hrInterview.push({ id: "int-1", applicationId: "app-9", jobId: "job-2", roundId: "skills", openKey: "k", roundName: "Skills", guidance: HR_ONLY, skills: ["SQL"], status: "SCHEDULED", timeZone: "UTC", mode: "PHONE", createdById: "hal", note: HR_ONLY, cancelNote: null, ...times });
+  world.hrInterviewer.push({ id: "seat-1", interviewId: "int-1", userId: ASHA, reminders: 0, remindedAt: null, askedAt: null, createdAt: times.createdAt });
+  world.hrScorecard.push({ id: "card-1", interviewId: "int-1", interviewerId: ASHA, version: 1, skills: [], strengths: HR_ONLY, concerns: HR_ONLY, recommendation: "YES", notes: null, submittedAt: times.endsAt, reopenedAt: null, reopenedById: null, reopenedReason: null, createdAt: times.endsAt });
+  world.hrOffer.push({ id: "offer-1", code: "OFF-0001", applicationId: "app-9", candidateId: "cand-9", jobId: "job-2", departmentId: "dep-1", openKey: null, status: "DECLINED", version: 1, seen: 1, expiresOn: day("2026-11-30"), preparedById: ASHA, declineNote: HR_ONLY, withdrawNote: HR_ONLY, preJoinerId: null, erasedAt: null, createdAt: times.endsAt });
   // The HR history: rows about Asha (before and after joining), rows D5 hides from her, and someone else's row.
   auditRow("hr.pre_joiner_created", "HrPreJoiner", PJ, { preJoinerId: PJ }, "hal");
   auditRow("hr.profile_updated", "User", ASHA, { fields: ["personalEmail"] }, ASHA);
@@ -344,11 +439,67 @@ async function seed(): Promise<void> {
 beforeEach(async () => {
   auditSeq = 0;
   await seed();
+  await seedSupport();
+  await seedPay();
+  await seedJoining();
 });
 
 const self = () => run(() => svc.buildHrSubjectExport(ASHA, "self", ASHA_ACTOR(), NOW));
 const hrEdition = (viewer = HAL()) => run(() => svc.buildHrSubjectExport(ASHA, "hr", viewer, NOW));
 const sectionOf = (data: { sections: Array<{ key: string }> }, key: string) => data.sections.find((s) => s.key === key) as { key: string; rows: Record<string, unknown>[]; note: string | null };
+
+describe("joining records, letters and equipment (programme phase 5 D33)", () => {
+  it("her own copy masks the sealed details, leaves drafts, colleagues, pay and cost out, and says the same about background checks to everybody", async () => {
+    const data = await self();
+    expect(sectionOf(data, "joiningDetails").rows).toEqual([{ field: expect.any(String), value: expect.stringMatching(/^X+/) }]);
+    expect(sectionOf(data, "joiningQuestions").rows).toMatchObject([{ question: "Is there parking?", answer: "Yes, free" }]);
+    expect(sectionOf(data, "joiningPlan").rows.map((r) => [r.kind, r.title, r.withPerson])).toEqual([["First week", "Meet the team", null], ["Goal", "First release", null]]);
+    expect(sectionOf(data, "letters").rows.map((r) => r.code)).toEqual(["LTR-1"]);
+    expect(sectionOf(data, "assets").rows).toMatchObject([{ code: "LAP-0001", type: "Laptop", confirmed: "Yes" }]);
+    expect(sectionOf(data, "rosterDays").rows).toMatchObject([{ roster: "Early", starts: "06:00", ends: "15:05" }]);
+    expect(sectionOf(data, "rosterSwaps").rows).toMatchObject([{ askedBy: "themselves", with: "a colleague", note: "I have a class" }, { askedBy: "a colleague", note: null }]);
+    expect(JSON.stringify(data)).not.toContain("Words of the colleague");
+    expect(sectionOf(data, "backgroundCheck")).toMatchObject({ rows: [], note: HR_EXPORT_BACKGROUND_NOTE });
+    const text = JSON.stringify(data);
+    for (const hidden of [JOINER_PAN, "91234", "Checkers", "sealed"]) expect(text).not.toContain(hidden);
+    world.hrBackgroundCheck.length = 0;
+    expect(JSON.stringify((await self()).sections)).toBe(JSON.stringify(data.sections));
+  });
+
+  it("HR's copy shows the check only with access to restricted documents, and never her PAN or the cost", async () => {
+    const data = await hrEdition();
+    expect(sectionOf(data, "backgroundCheck").rows).toMatchObject([{ provider: "Checkers", note: `${HR_ONLY} check note` }]);
+    expect(sectionOf(data, "letters").rows).toHaveLength(2);
+    expect(sectionOf(data, "joiningPlan").rows[0]).toMatchObject({ kind: "Buddy", withPerson: "Ravi Test" });
+    const less = await hrEdition(HOPE());
+    expect(sectionOf(less, "backgroundCheck")).toMatchObject({ rows: [], note: HR_EXPORT_BACKGROUND_HR_NOTE });
+    for (const text of [JSON.stringify(data), JSON.stringify(less)]) for (const hidden of [JOINER_PAN, "91234"]) expect(text).not.toContain(hidden);
+  });
+});
+
+describe("pay and clearance (programme phase 8 D28)", () => {
+  it("she gets the pay that has started and the state of each area; what is agreed for later, and what HR wrote, is not in it", async () => {
+    const data = await self();
+    expect(sectionOf(data, "pay")).toMatchObject({ rows: [{ effectiveFrom: "2026-10-01", state: "Now", total: 1_200_000, currency: "INR", parts: "Basic 1200000", reason: "Yearly review" }], note: PAY_EXPORT_NOTE });
+    expect(sectionOf(data, "exitClearance").rows).toEqual([{ lastWorkingDate: "2027-02-13", area: "IT", state: "Cleared with a note" }]);
+    // What she wrote in her handover; not a colleague's note, what it was about, or who took it.
+    expect(sectionOf(data, "exitHandoverNotes").rows).toEqual([{ lastWorkingDate: "2027-02-13", kind: "Tickets", note: "Her own words" }]);
+    for (const hidden of ["1555555", "1444444", HR_ONLY]) expect(JSON.stringify(data)).not.toContain(hidden);
+    world.hrPaySettings.push({ id: "default", version: 1, components: [{ id: "basic", label: "Basic" }], currency: "INR", staffIds: [], managersSeePay: false, employeesSeePay: false, includeInPayrollExport: false });
+    expect(sectionOf(await self(), "pay").rows).toEqual([]);
+  });
+
+  it("HR's copy holds pay only when the person who makes it may open pay records", async () => {
+    const full = await hrEdition(actor("hana", [...permissionsOf("HR_ADMIN"), "hr:pay"]));
+    expect(sectionOf(full, "pay").rows).toHaveLength(3);
+    expect(sectionOf(full, "pay").rows[0]).toMatchObject({ note: `${HR_ONLY} pay note` });
+    expect(sectionOf(full, "exitClearance").rows[0]).toMatchObject({ note: `${HR_ONLY} laptop` });
+    const less = await hrEdition(actor("hana", permissionsOf("HR_ADMIN").filter((p) => p !== "hr:pay")));
+    expect(sectionOf(less, "pay").rows).toEqual([]);
+    expect(sectionOf(less, "pay").note).toContain("needs access to pay records");
+    for (const hidden of ["1200000", "1555555", "1444444"]) expect(JSON.stringify(less)).not.toContain(hidden);
+  });
+});
 
 describe("Download my data: the inventory decides every key (D12)", () => {
   it("the self edition holds every exportSelf inventory column present for Asha, and nothing else", async () => {
@@ -356,7 +507,10 @@ describe("Download my data: the inventory decides every key (D12)", () => {
     expect(data.sections.map((s) => s.key)).toEqual(svc.HR_EXPORT_SECTIONS.filter((d) => !d.hrOnly).map((d) => d.key));
     for (const def of svc.HR_EXPORT_SECTIONS.filter((d) => !d.hrOnly && d.key !== "about")) {
       const s = sectionOf(data, def.key);
-      expect(s.rows.length, def.key).toBeGreaterThan(0);
+      // Private reports are in no file, and every file says so (programme phase 7 D16).
+      if (def.key === "privateReports") expect(s).toMatchObject({ rows: [], note: svc.HR_EXPORT_PRIVATE_REPORTS_NOTE });
+      else if (def.key === "backgroundCheck") expect(s).toMatchObject({ rows: [], note: HR_EXPORT_BACKGROUND_NOTE });
+      else expect(s.rows.length, def.key).toBeGreaterThan(0);
       for (const row of s.rows) expect(Object.keys(row), def.key).toEqual(svc.hrExportRowKeys(def, "self"));
     }
     // Driven by the inventory itself, not by the section list: every model with an exportSelf column has a section, and no
@@ -379,6 +533,65 @@ describe("Download my data: the inventory decides every key (D12)", () => {
     const hrModels = new Set(HR_SUBJECT_INVENTORY.filter((c) => c.exportHr).map((c) => c.model));
     expect([...hrModels].filter((m) => !svc.HR_EXPORT_SECTIONS.some((d) => d.model === m))).toEqual([]);
   });
+});
+
+describe("programme phase 7 D32: help requests and expenses", () => {
+  it("the person has their request with the answers, never an internal note or its file, and their claim in exact amounts", async () => {
+    const data = await self();
+    expect(sectionOf(data, "hrCases").rows).toEqual([expect.objectContaining({ code: "CASE-1", details: "I need a letter", messages: "2026-11-25, HR: Here it is", files: "letter.pdf" })]);
+    expect(sectionOf(data, "expenseClaims").rows).toEqual([expect.objectContaining({ code: "EXP-0001", total: "4850.00", paidOn: expect.anything() })]);
+    expect(sectionOf(data, "expenseLines").rows).toEqual([expect.objectContaining({ category: "Hotel", amount: "4850.00", note: "One night" })]);
+  });
+
+  it("HR's file holds only the requests its reader works on, says so, and never a note", async () => {
+    const [desk, other] = [await hrEdition(), await hrEdition(actor("hal", ["hr:view"]))];
+    expect(sectionOf(desk, "hrCases").rows).toHaveLength(1);
+    expect(sectionOf(other, "hrCases").rows).toEqual([]);
+    expect([sectionOf(desk, "hrCases").note, JSON.stringify(sectionOf(desk, "hrCases")).includes(HR_ONLY)]).toEqual([sectionOf(other, "hrCases").note, false]);
+    expect(sectionOf(desk, "privateReports")).toEqual(sectionOf(await self(), "privateReports"));
+  });
+});
+
+describe("programme phase 6 D22: a file holds what its reader could open on screen, never more", () => {
+  const HANA = () => actor("hana", permissionsOf("HR_ADMIN"));
+  const PERF = ["perfReviews", "perfGoals", "perfGoalChanges", "perfCheckIns", "perfFeedback", "perfFeedbackWritten", "improvementPlans"];
+  const perfText = (data: { sections: Array<{ key: string }> }) => JSON.stringify(PERF.map((key) => sectionOf(data, key)));
+
+  it("the person has the published review, their plan and all the feedback they wrote; nothing of the unpublished one, no promotion, no reason of HR", async () => {
+    const data = await self();
+    expect(perfText(data)).not.toContain(HR_ONLY);
+    expect(sectionOf(data, "perfReviews").rows).toEqual([
+      expect.objectContaining({ cycle: "H2 2026", finalRating: "Far above", comment: "Read, thanks", review: expect.stringContaining("It works well") }),
+      expect.objectContaining({ cycle: "Anonymous half", finalRating: null, review: null, reviewOn: null })
+    ]);
+    expect(sectionOf(data, "perfFeedback").rows).toEqual([expect.objectContaining({ from: "Hope Test", strengths: "Explains well" })]);
+    expect(sectionOf(data, "perfFeedbackWritten").rows.map((r) => r.strengths).sort()).toEqual(["Anonymous words about a colleague", "Named words about a colleague"]);
+    // The draft of a plan is not known to the person.
+    expect(sectionOf(data, "improvementPlans").rows).toEqual([expect.objectContaining({ reason: "Late deliveries", outcome: "Targets met" })]);
+  });
+
+  it("an HR admin's file adds what HR may read, and never says that the person wrote anonymous feedback", async () => {
+    const data = await hrEdition(HANA());
+    expect(sectionOf(data, "perfReviews").rows[0]).toMatchObject({ promotion: expect.stringContaining("promotion"), ratingChanges: expect.stringContaining("calibration"), hrNotes: expect.stringContaining("HR reason") });
+    expect(sectionOf(data, "improvementPlans").rows).toHaveLength(2);
+    expect(perfText(data)).not.toContain("Anonymous words");
+  });
+
+  it("without hr:config the file has no plan, no promotion and nothing unpublished, and its history does not mention a plan", async () => {
+    auditRow("hr.performance_plan_drafted", "HrImprovementPlan", "plan-2", { subjectUserId: ASHA }, "hana");
+    const history = (d: { sections: Array<{ key: string }> }) => JSON.stringify(sectionOf(d, "history"));
+    expect(history(await hrEdition(HANA()))).toMatch(/plan drafted/i);
+    const data = await hrEdition();
+    expect(history(data)).not.toMatch(/plan drafted/i);
+    expect(perfText(data)).not.toContain(HR_ONLY);
+    expect(perfText(data)).not.toMatch(/Late deliveries|Anonymous words/);
+    expect(sectionOf(data, "improvementPlans")).toMatchObject({ rows: [], note: expect.stringContaining("HR settings") });
+  });
+});
+
+it("neither edition holds anything of a candidate but what the person wrote herself", async () => {
+  for (const data of [await self(), await hrEdition()]) expect(JSON.stringify(data)).not.toMatch(/Candidate Ltd|cand-1/);
+  expect(sectionOf(await hrEdition(), "hiringEntries").rows[0]).toMatchObject({ text: `${HR_ONLY} about a candidate` });
 });
 
 describe("Download my data: what the self edition never holds (D5, D12; Review Focus 3)", () => {
@@ -506,7 +719,7 @@ describe("Download my data: masking and the HR edition", () => {
     const before = (await self()).sections.find((s) => s.key === "history")!;
     auditRow("hr.change_approved", "HrChangeRequest", "req-payroll", { kind: "PAYROLL_REOPEN", field: "payroll", subjectUserId: ASHA }, "hana");
     const data = await self();
-    expect(svc.HR_EXPORT_SELF_REQUEST_KINDS).toEqual(["PROFILE_SENSITIVE"]);
+    expect(svc.HR_EXPORT_SELF_REQUEST_KINDS).toEqual(["PROFILE_SENSITIVE", "JOINING_DETAILS", "DOCUMENT_CHANGE"]);
     expect(sectionOf(data, "requests").rows).toHaveLength(1);
     expect(JSON.stringify(sectionOf(data, "requests"))).not.toContain("Payroll");
     // The row about the payroll request is not in her history; the one about her PAN request still is.
@@ -515,12 +728,23 @@ describe("Download my data: masking and the HR edition", () => {
     expect(history.filter((r) => r.action === "Change approved")).toHaveLength(1);
   });
 
-  it("works with People (HR) switched off (D1): the switches are never read", async () => {
+  it("works with People (HR) switched off (D1): no switch decides what is in the file", async () => {
     const settings = await import("../../src/services/hrms-settings.service.js");
+    const HANA = () => actor("hana", permissionsOf("HR_ADMIN"));
     const mine = await run(() => svc.exportMyHrData(ASHA_ACTOR(), "json", NOW));
+    const theirs = await run(() => svc.exportPersonHrData(HANA(), ASHA, "json", NOW));
     expect(JSON.parse(mine.body.toString("utf8")).sections.length).toBeGreaterThan(5);
     expect(settings.assertHrmsModuleEnabled).not.toHaveBeenCalled();
-    expect(settings.isHrmsModuleOn).not.toHaveBeenCalled();
+    // A review is read through its page, which asks for its buttons only: on or off, the file is the same.
+    expect(new Set(vi.mocked(settings.isHrmsModuleOn).mock.calls.flat())).toEqual(new Set(["performance"]));
+    vi.mocked(settings.isHrmsModuleOn).mockResolvedValue(true);
+    const on = await run(() => svc.exportMyHrData(ASHA_ACTOR(), "json", NOW));
+    const onTheirs = await run(() => svc.exportPersonHrData(HANA(), ASHA, "json", NOW));
+    vi.mocked(settings.isHrmsModuleOn).mockResolvedValue(false);
+    const sections = (file: { body: Buffer }) => JSON.parse(file.body.toString("utf8")).sections.filter((x: { key: string }) => x.key !== "history");
+    expect(sections(on)).toEqual(sections(mine));
+    expect(sections(onTheirs)).toEqual(sections(theirs));
+    expect(JSON.stringify(sections(theirs))).toContain("calibration");
   });
 });
 

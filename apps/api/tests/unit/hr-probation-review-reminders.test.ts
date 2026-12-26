@@ -137,8 +137,8 @@ describe("runHrProbationReviewReminders (D12; Review Focus 3)", () => {
     const meera = sent.notices.filter((n) => n.title.startsWith("Meera Test's"));
     expect(meera.map((n) => n.userId).sort()).toEqual(["hal", "hal", "hana", "hana", "hera", "hera"]);
     expect(meera[0]).toMatchObject({
-      body: `Meera Test's 30-day review is due by ${hrProbationDayLabel(plus(-30))}. Write it from Attendance > Organisation > Probation.`,
-      link: "/app/attendance/org?view=probation"
+      body: `Meera Test's 30-day review is due by ${hrProbationDayLabel(plus(-30))}. Write it from People > Probation.`,
+      link: "/app/people/probation"
     });
     expect(sent.notices.filter((n) => n.title.startsWith("Nina Test's"))).toHaveLength(6);
     expect(sent.notices.filter((n) => n.title.startsWith("Hera Test's")).map((n) => n.userId).sort()).toEqual(["hal", "hal", "hana", "hana"]);

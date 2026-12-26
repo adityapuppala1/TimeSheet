@@ -42,6 +42,17 @@ const STARTER = {
   maxDashboards: 0,
   maxGoals: 0,
   maxChangePolicies: 0,
+  hrmsPerformanceEnabled: false,
+  hrmsPerformanceAdvancedEnabled: false,
+  hrmsHelpdeskEnabled: false,
+  hrmsExpensesEnabled: false,
+  hrmsAssetsEnabled: false,
+  hrmsPayEnabled: false,
+  hrmsAnnouncementsEnabled: false,
+  hrmsSurveysEnabled: false,
+  hrmsTrainingEnabled: false,
+  hrmsConnectorsEnabled: false,
+  maxOpenJobs: 0,
   hrmsCoreEnabled: false,
   hrmsDocumentsEnabled: false,
   hrmsOnboardingEnabled: false,
@@ -54,6 +65,7 @@ const TEAM = {
   tier: "TEAM",
   seatLimit: 25,
   ganttEnabled: true,
+  customWorkflowsEnabled: true,
   goalsEnabled: true,
   maxGoals: 20,
   maxDashboards: 5,
@@ -85,7 +97,13 @@ const control = {
     })
   }
 };
-vi.mock("../../src/config/control-prisma.js", () => ({ controlPrisma: control }));
+const locks: string[] = [];
+const controlPrisma = {
+  ...control,
+  $queryRaw: async (parts: TemplateStringsArray) => void locks.push(parts.join("?")),
+  $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(controlPrisma)
+};
+vi.mock("../../src/config/control-prisma.js", () => ({ controlPrisma }));
 
 const platformAudit = vi.fn().mockResolvedValue(undefined);
 vi.mock("../../src/services/platform-audit.service.js", () => ({ platformAudit }));
@@ -256,10 +274,14 @@ describe("validateOverrideInput — the WRITE path, which refuses what the read 
 
 /* ============================== granting and revoking ============================== */
 
+/** A save made from what is stored now, as the card does it. */
+const save = async (input: Omit<Parameters<typeof setOrgFeatureOverrides>[0], "version">) =>
+  setOrgFeatureOverrides({ ...input, version: (await getOrgFeatureOverrides(input.orgId)).version });
+
 describe("setOrgFeatureOverrides", () => {
   it("REFUSES a grant that was not acknowledged, and names the key", async () => {
     await expect(
-      setOrgFeatureOverrides({ orgId: "org-1", overrides: { goalsEnabled: true }, acknowledgeGrants: false, actorLabel: "ops@x.test" })
+      save({ orgId: "org-1", overrides: { practiceUpdateEnabled: true }, acknowledgeGrants: false, actorLabel: "ops@x.test" })
     ).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_GRANTS_BEYOND_PLAN" });
     // Nothing was written, and nothing was recorded — a refusal is not a half-applied change.
     expect(orgRow!.featureOverrides).toBeNull();
@@ -268,19 +290,19 @@ describe("setOrgFeatureOverrides", () => {
 
   it("names the granting key in the message, because the operator has to know what they are saying yes to", async () => {
     await expect(
-      setOrgFeatureOverrides({ orgId: "org-1", overrides: { aiPmCopilotEnabled: true }, acknowledgeGrants: false, actorLabel: "ops@x.test" })
-    ).rejects.toThrow(/aiPmCopilotEnabled/);
+      save({ orgId: "org-1", overrides: { faceVerificationEnabled: true }, acknowledgeGrants: false, actorLabel: "ops@x.test" })
+    ).rejects.toThrow(/faceVerificationEnabled/);
   });
 
   it("GRANTS when acknowledged, and writes an audit row naming the grant", async () => {
-    const result = await setOrgFeatureOverrides({
+    const result = await save({
       orgId: "org-1",
-      overrides: { goalsEnabled: true },
+      overrides: { practiceUpdateEnabled: true },
       acknowledgeGrants: true,
       actorLabel: "ops@x.test",
       reason: "design partner beta, ticket OPS-412"
     });
-    expect(result.grants).toEqual(["goalsEnabled"]);
+    expect(result.grants).toEqual(["practiceUpdateEnabled"]);
     expect(platformAudit).toHaveBeenCalledTimes(1);
 
     const [actorType, actorLabel, action, entity, entityId, metadata, provenance] = platformAudit.mock.calls[0];
@@ -289,44 +311,44 @@ describe("setOrgFeatureOverrides", () => {
     expect(action).toBe("organization.feature_overrides_set");
     expect(entity).toBe("Organization");
     expect(entityId).toBe("org-1");
-    expect(metadata).toMatchObject({ grants: ["goalsEnabled"], tier: "STARTER" });
+    expect(metadata).toMatchObject({ grants: ["practiceUpdateEnabled"], tier: "STARTER" });
     // The reason and the diff, which is what makes the row readable six months later.
-    expect(provenance).toMatchObject({ reason: "design partner beta, ticket OPS-412", before: {}, after: { goalsEnabled: true } });
+    expect(provenance).toMatchObject({ reason: "design partner beta, ticket OPS-412", before: {}, after: { practiceUpdateEnabled: true } });
   });
 
   it("REVOKES without ceremony — restricting is not a grant", async () => {
-    orgRow = org({ planTier: "TEAM", featureOverrides: { goalsEnabled: true } });
-    const result = await setOrgFeatureOverrides({ orgId: "org-1", overrides: { ganttEnabled: false }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    orgRow = org({ planTier: "TEAM", featureOverrides: { practiceUpdateEnabled: true } });
+    const result = await save({ orgId: "org-1", overrides: { customWorkflowsEnabled: false }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
     expect(result.grants).toEqual([]);
     expect(result.classified[0].effect).toBe("restrict");
     expect(platformAudit).toHaveBeenCalledTimes(1);
   });
 
   it("REPLACES rather than merging, so an override can actually be removed", async () => {
-    orgRow = org({ featureOverrides: { goalsEnabled: true, maxGoals: 99 } });
-    const result = await setOrgFeatureOverrides({ orgId: "org-1", overrides: {}, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    orgRow = org({ featureOverrides: { practiceUpdateEnabled: true, maxGoals: 99 } });
+    const result = await save({ orgId: "org-1", overrides: {}, acknowledgeGrants: false, actorLabel: "ops@x.test" });
     expect(result.overrides).toEqual({});
-    // A merge would leave `goalsEnabled` set forever, invisibly, because nobody who could not see
+    // A merge would leave `practiceUpdateEnabled` set forever, invisibly, because nobody who could not see
     // it would think to unset it.
-    expect(platformAudit.mock.calls[0][6]).toMatchObject({ before: { goalsEnabled: true, maxGoals: 99 }, after: {} });
+    expect(platformAudit.mock.calls[0][6]).toMatchObject({ before: { practiceUpdateEnabled: true, maxGoals: 99 }, after: {} });
   });
 
   it("never lets an unknown key reach the stored column, acknowledged or not", async () => {
-    const result = await setOrgFeatureOverrides({
+    const result = await save({
       orgId: "org-1",
-      overrides: { seatLimit: 9999, goalsEnabled: true } as never,
+      overrides: { seatLimit: 9999, practiceUpdateEnabled: true } as never,
       acknowledgeGrants: true,
       actorLabel: "ops@x.test"
     });
-    expect(result.overrides).toEqual({ goalsEnabled: true });
+    expect(result.overrides).toEqual({ practiceUpdateEnabled: true });
   });
 
   it("judges the grant against the TRIAL tier while a trial is running", async () => {
-    // A trialling Starter workspace is entitled to Team right now, so `ganttEnabled: true` is not a
+    // A trialling Starter workspace is entitled to Team right now, so `customWorkflowsEnabled: true` is not a
     // grant today. Judging against `planTier` here would demand an acknowledgement for something
     // the workspace already has — and, worse, would wave through a real grant once the trial ended.
     orgRow = org({ planTier: "STARTER", trialTier: "TEAM", trialEndsAt: new Date(Date.now() + 86_400_000) });
-    const result = await setOrgFeatureOverrides({ orgId: "org-1", overrides: { ganttEnabled: true }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    const result = await save({ orgId: "org-1", overrides: { customWorkflowsEnabled: true }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
     expect(result.effectiveTier).toBe("TEAM");
     expect(result.grants).toEqual([]);
   });
@@ -335,7 +357,7 @@ describe("setOrgFeatureOverrides", () => {
 
   it("SETS a numeric quota below the plan's, with no ceremony — that is a restriction", async () => {
     orgRow = org({ planTier: "TEAM" });
-    const result = await setOrgFeatureOverrides({ orgId: "org-1", overrides: { maxGoals: 5 }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    const result = await save({ orgId: "org-1", overrides: { maxGoals: 5 }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
     expect(result.overrides).toEqual({ maxGoals: 5 });
     expect(result.classified[0].effect).toBe("restrict");
     expect(orgRow!.featureOverrides).toEqual({ maxGoals: 5 });
@@ -346,7 +368,7 @@ describe("setOrgFeatureOverrides", () => {
     // through the same gate rather than round it.
     orgRow = org({ planTier: "TEAM" });
     await expect(
-      setOrgFeatureOverrides({ orgId: "org-1", overrides: { maxGoals: 500 }, acknowledgeGrants: false, actorLabel: "ops@x.test" })
+      save({ orgId: "org-1", overrides: { maxGoals: 500 }, acknowledgeGrants: false, actorLabel: "ops@x.test" })
     ).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_GRANTS_BEYOND_PLAN" });
     expect(orgRow!.featureOverrides).toBeNull();
     expect(platformAudit).not.toHaveBeenCalled();
@@ -354,7 +376,7 @@ describe("setOrgFeatureOverrides", () => {
 
   it("SETS it when acknowledged, and the audit row still records the grant", async () => {
     orgRow = org({ planTier: "TEAM" });
-    const result = await setOrgFeatureOverrides({
+    const result = await save({
       orgId: "org-1",
       overrides: { maxGoals: 500 },
       acknowledgeGrants: true,
@@ -374,7 +396,7 @@ describe("setOrgFeatureOverrides", () => {
     orgRow = org({ planTier: "TEAM" });
     for (const bad of [{ maxGoals: -1 }, { maxGoals: 2.5 }, { maxGoals: MAX_QUOTA_OVERRIDE + 1 }, { maxGoals: true }]) {
       await expect(
-        setOrgFeatureOverrides({ orgId: "org-1", overrides: bad as never, acknowledgeGrants: true, actorLabel: "ops@x.test" })
+        save({ orgId: "org-1", overrides: bad as never, acknowledgeGrants: true, actorLabel: "ops@x.test" })
       ).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_INVALID" });
     }
     // A refusal is not a half-applied change: nothing stored, nothing recorded.
@@ -385,20 +407,65 @@ describe("setOrgFeatureOverrides", () => {
   it("names the offending key in the refusal, so the operator knows which box to fix", async () => {
     orgRow = org({ planTier: "TEAM" });
     await expect(
-      setOrgFeatureOverrides({ orgId: "org-1", overrides: { maxDashboards: -3 } as never, acknowledgeGrants: true, actorLabel: "ops@x.test" })
+      save({ orgId: "org-1", overrides: { maxDashboards: -3 } as never, acknowledgeGrants: true, actorLabel: "ops@x.test" })
     ).rejects.toThrow(/maxDashboards/);
   });
 
   it("reads back what it wrote, with the effect of each key", async () => {
-    orgRow = org({ featureOverrides: { goalsEnabled: true } });
+    orgRow = org({ featureOverrides: { practiceUpdateEnabled: true } });
     const view = await getOrgFeatureOverrides("org-1");
-    expect(view.overrides).toEqual({ goalsEnabled: true });
-    expect(view.grants).toEqual(["goalsEnabled"]);
+    expect(view.overrides).toEqual({ practiceUpdateEnabled: true });
+    expect(view.grants).toEqual(["practiceUpdateEnabled"]);
     expect(view.effectiveTier).toBe("STARTER");
   });
 });
 
 /* ====================== the resolver actually reads them =========================== */
+
+describe("next to the module table, which stores in the same column", () => {
+  const MODULES = { ganttEnabled: true, goalsEnabled: false };
+
+  it("keeps what Modules holds, does not show it here, and counts only its own grants", async () => {
+    orgRow = org({ featureOverrides: { ...MODULES, maxGoals: 3 } });
+    const view = await getOrgFeatureOverrides("org-1");
+    expect(view.overrides).toEqual({ maxGoals: 3 });
+    expect(view.available.map((a) => a.key)).not.toContain("ganttEnabled");
+    // The stored module grant needs no confirmation from this card, and gives none to this card's own.
+    await save({ orgId: "org-1", overrides: { maxGoals: 0 }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    expect(orgRow!.featureOverrides).toEqual({ ...MODULES, maxGoals: 0 });
+    await expect(save({ orgId: "org-1", overrides: { maxGoals: 900 }, acknowledgeGrants: false, actorLabel: "ops@x.test" })).rejects.toMatchObject({ code: "OVERRIDE_GRANTS_BEYOND_PLAN" });
+    await save({ orgId: "org-1", overrides: {}, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    expect(orgRow!.featureOverrides).toEqual(MODULES);
+  });
+
+  it("refuses the keys of Modules, and a wider one while a part needs it", async () => {
+    await expect(save({ orgId: "org-1", overrides: { ganttEnabled: false }, acknowledgeGrants: true, actorLabel: "ops@x.test" })).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_IN_MODULES" });
+    orgRow = org({ featureOverrides: { leaveManagementEnabled: true, hrPoliciesEnabled: true }, subModuleOverrides: { "leave.wfh": true } });
+    expect((await getOrgFeatureOverrides("org-1")).available.map((a) => a.key)).not.toContain("hrPoliciesEnabled");
+    await expect(save({ orgId: "org-1", overrides: { hrPoliciesEnabled: false }, acknowledgeGrants: true, actorLabel: "ops@x.test" })).rejects.toMatchObject({ code: "OVERRIDE_IN_MODULES" });
+    await save({ orgId: "org-1", overrides: {}, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    expect(orgRow!.featureOverrides).toEqual({ leaveManagementEnabled: true, hrPoliciesEnabled: true });
+    // Nobody needs it: then it is this card's to set.
+    orgRow = org();
+    expect((await save({ orgId: "org-1", overrides: { hrPoliciesEnabled: true }, acknowledgeGrants: true, actorLabel: "ops@x.test" })).grants).toEqual(["hrPoliciesEnabled"]);
+  });
+
+  it("answers 409 to a page that is out of date, under a lock, and keeps the other save", async () => {
+    const { version } = await getOrgFeatureOverrides("org-1");
+    const mine = { orgId: "org-1", overrides: { maxGoals: 0 }, version, acknowledgeGrants: false, actorLabel: "ops@x.test" };
+    orgRow = org({ featureOverrides: { customWorkflowsEnabled: false } });
+    await expect(setOrgFeatureOverrides(mine)).rejects.toMatchObject({ statusCode: 409, code: "FEATURE_OVERRIDES_CHANGED" });
+    orgRow = org({ planTier: "TEAM" });
+    await expect(setOrgFeatureOverrides(mine)).rejects.toMatchObject({ statusCode: 409 });
+    expect(orgRow.featureOverrides).toBeNull();
+    expect(locks.at(-1)).toContain("FOR UPDATE");
+    expect(platformAudit).not.toHaveBeenCalled();
+    // A module saved in the meantime is not this card's business: it is kept, not a conflict.
+    orgRow = org({ featureOverrides: MODULES });
+    await setOrgFeatureOverrides(mine);
+    expect(orgRow!.featureOverrides).toEqual({ ...MODULES, maxGoals: 0 });
+  });
+});
 
 describe("plan-limits resolves the override, which is the whole point", () => {
   it("grants a capability the tier forbids", async () => {

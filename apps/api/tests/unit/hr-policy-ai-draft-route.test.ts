@@ -18,6 +18,7 @@ const entitlements = { attendanceEnabled: true, leaveManagementEnabled: true, at
 const auditFn = vi.fn().mockResolvedValue(undefined);
 const aiReady = vi.fn().mockResolvedValue(undefined);
 const draftChunk = vi.fn();
+const scanUpload = vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ scanned: false, clean: true }));
 const writes = {
   leaveTypeCreate: vi.fn(),
   leaveTypeUpdate: vi.fn(),
@@ -67,6 +68,7 @@ vi.mock("../../src/services/plan-limits.service.js", () => ({
   getPlanningEntitlements: async () => ({ ...entitlements }),
   isPlanningCapabilityAllowed: async (_org: string, key: keyof typeof entitlements) => entitlements[key]
 }));
+vi.mock("../../src/services/virus-scan.service.js", () => ({ assertUploadIsClean: (...a: unknown[]) => scanUpload(...a) }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: (...a: unknown[]) => auditFn(...a) }));
 vi.mock("../../src/services/ai.service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/services/ai.service.js")>()),
@@ -179,6 +181,15 @@ describe("POST /api/attendance/transfer/policy/ai-draft", () => {
     expect(scanned.status).toBe(422);
     expect(scanned.body.message).toBe(SCANNED_MESSAGE);
     expect((await post(DOC, "quick", "policy.doc")).status).toBe(422);
+    expect(draftChunk).not.toHaveBeenCalled();
+  });
+
+  it("has the file scanned, and a refused one goes no further", async () => {
+    const { AppError } = await import("../../src/middleware/error.js");
+    scanUpload.mockRejectedValueOnce(new AppError(422, "refused by the scanner"));
+    const res = await post(DOC);
+    expect(res.status).toBe(422);
+    expect(res.body.message).toBe("refused by the scanner");
     expect(draftChunk).not.toHaveBeenCalled();
   });
 

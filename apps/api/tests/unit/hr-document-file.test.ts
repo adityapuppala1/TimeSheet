@@ -7,7 +7,8 @@ import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 
 import { HR_DOCUMENT_MAX_BYTES } from "@timesheet/shared";
-import { checkHrUpload, HR_IMAGE_MAX_EDGE, hrDocumentFileName, normaliseHrUpload, sniffHrDocumentMime } from "../../src/services/hr-documents/document-file.js";
+import { checkHrUpload, HR_IMAGE_MAX_EDGE, hrDocumentFileName, normaliseHrUpload, readHrImageHeader, sniffHrDocumentMime } from "../../src/services/hr-documents/document-file.js";
+import { hrPhotoHints } from "../../src/services/hr-joining/photo.js";
 
 const MARKER = "TS-PLAINTEXT-MARKER";
 /** Review Focus 1: an uploader's file name that carries an ID number. */
@@ -237,6 +238,10 @@ describe("normaliseHrUpload", () => {
     const error = await rejected(normaliseHrUpload(bomb, "image/png"));
     expect(error.statusCode).toBe(422);
     expect(error.code).toBe("HR_DOCUMENT_IMAGE_TOO_BIG");
+    // Known from the header alone; and the photo hints decode nothing over the limit.
+    expect(await rejected(readHrImageHeader(bomb))).toMatchObject({ statusCode: 422, code: "HR_DOCUMENT_IMAGE_TOO_BIG" });
+    expect(await hrPhotoHints(bomb, "image/png")).toEqual([]);
+    expect(await hrPhotoHints(bilevelPng(5_000, 5_000), "image/png")).not.toEqual([]);
     expect(error.message).toBe("This image is over 40 megapixels. Resize it or take the photo at a lower resolution, then upload it.");
     // The same construction under the limit is a valid image, so the refusal above is the limit.
     const fine = await normaliseHrUpload(bilevelPng(400, 300), "image/png");

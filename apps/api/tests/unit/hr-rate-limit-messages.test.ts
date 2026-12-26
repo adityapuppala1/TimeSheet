@@ -18,6 +18,10 @@ import {
   hrChecklistTaskRateLimit,
   hrDocumentDownloadRateLimit,
   hrDocumentUploadRateLimit,
+  hrHiringPreviewRateLimit,
+  hrHiringSearchRateLimit,
+  hrJobDraftRateLimit,
+  hrOrgSuggestRateLimit,
   hrPreJoinerConvertRateLimit,
   hrWriteRateLimit,
   type HrWriteArea
@@ -51,7 +55,7 @@ const AREAS = Object.keys(HR_WRITE_RATE_LIMIT_MESSAGES) as HrWriteArea[];
 
 describe("plan 8 R7: each HR limiter's 429 names its own action", () => {
   it("every HR write area answers its own words with the shared code; only the checklist one says 'checklist'", async () => {
-    expect(AREAS.sort()).toEqual(["checklists", "exitRequests", "exits", "payroll", "preJoiners", "probation", "retention"]);
+    expect(AREAS.sort()).toEqual(["announcements", "approvals", "assets", "checklists", "documentRequests", "exitRequests", "exits", "hiring", "joining", "organisation", "payroll", "performance", "positions", "preJoiners", "probation", "requisitions", "retention", "services", "surveys", "training"]);
     for (const area of AREAS) {
       const app = appWith({ [area]: hrWriteRateLimit(area) }, freshUser());
       await exhaust(app, area, HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE);
@@ -81,7 +85,11 @@ describe("plan 8 R7: each HR limiter's 429 names its own action", () => {
       download: [hrDocumentDownloadRateLimit, 60],
       upload: [hrDocumentUploadRateLimit, 20],
       reveal: [hrRevealRateLimit, 30],
-      convert: [hrPreJoinerConvertRateLimit, 10]
+      convert: [hrPreJoinerConvertRateLimit, 10],
+      suggest: [hrOrgSuggestRateLimit, 10],
+      hiringSearch: [hrHiringSearchRateLimit, 60],
+      hiringPreview: [hrHiringPreviewRateLimit, 60],
+      jobDraft: [hrJobDraftRateLimit, 10]
     } as const;
     const messages: string[] = [...Object.values(HR_WRITE_RATE_LIMIT_MESSAGES)];
     for (const [name, [limiter, limit]] of Object.entries(own)) {
@@ -101,7 +109,11 @@ describe("plan 8 R7: each HR limiter's 429 names its own action", () => {
       "hr-exits.controller.ts": "exits",
       "hr-exit-requests.controller.ts": "exitRequests",
       "hr-retention.controller.ts": "retention",
-      "hr-payroll.controller.ts": "payroll"
+      "hr-payroll.controller.ts": "payroll",
+      "hr-organisation.controller.ts": "organisation",
+      "hr-positions.controller.ts": "positions",
+      "hr-requisitions.controller.ts": "requisitions",
+      "hr-hiring.controller.ts": "hiring"
     };
     for (const [file, area] of Object.entries(wiring)) {
       const src = controller(file);

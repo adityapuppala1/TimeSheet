@@ -157,7 +157,8 @@ describe(`tenant migration ${NAME}`, () => {
   });
 
   it("the Prisma model and the migration list the same EmployeeProfile columns", () => {
-    const fields = modelFields("EmployeeProfile");
+    // The rest came with 20261229100000_hrms_joining (hrms-joining-migration.test.ts).
+    const fields = modelFields("EmployeeProfile").filter((f) => !["esiEnc", "esiLast4", "parentName", "skillCategory"].includes(f.name));
     const columns = columnsOf(createBody());
     expect(columns.map((c) => c.name).sort()).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
     for (const field of fields) {
@@ -178,6 +179,7 @@ describe(`tenant migration ${NAME}`, () => {
     expect(omit).toEqual({
       panEnc: true,
       uanEnc: true,
+      esiEnc: true,
       bankAccountEnc: true,
       bankAccountIdx: true,
       legalName: true,
@@ -191,7 +193,7 @@ describe(`tenant migration ${NAME}`, () => {
     for (const field of modelFields("EmployeeProfile").filter((f) => /(Enc|Idx)$/.test(f.name))) {
       expect(omit[field.name], field.name).toBe(true);
     }
-    // The 1b entries, plus the request's blind index (plan 2 D10: never served).
-    expect(TENANT_CLIENT_OMIT.hrChangeRequest).toEqual({ payloadEnc: true, beforeEnc: true, matchIdx: true });
+    // The 1b entries, plus the request's blind index (plan 2 D10: never served) and the sealed note of a pay decision.
+    expect(TENANT_CLIENT_OMIT.hrChangeRequest).toEqual({ payloadEnc: true, beforeEnc: true, matchIdx: true, decisionNoteEnc: true });
   });
 });

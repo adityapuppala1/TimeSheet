@@ -62,6 +62,7 @@ maybeTriageFindingWithAI.mockImplementation(async () => {
 
 let findingSeq = 0;
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 vi.mock("../../src/config/prisma.js", () => ({
   getTenantClient: vi.fn().mockResolvedValue({}),
   prisma: {

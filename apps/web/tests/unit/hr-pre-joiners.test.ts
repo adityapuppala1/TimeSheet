@@ -94,6 +94,7 @@ describe("pre-joiner helpers", () => {
     const err = (code: string, message?: string, status = 409) => ({ response: { status, data: { code, message } } });
     expect(preJoinerServerMessage(err("HR_PRE_JOINER_DUPLICATE", "Someone with this personal email is already in Onboarding."))).toBe("Someone with this personal email is already in Onboarding.");
     expect(preJoinerServerMessage(err("HR_PRE_JOINER_NO_SEAT"))).toMatch(/no free seat/);
+    expect(preJoinerServerMessage(err("HR_CODE_IN_USE_RANGE", "The next employee codes are all in use."))).toBe("The next employee codes are all in use.");
     expect(preJoinerServerMessage(new Error("boom"))).toBe("Something went wrong. Try again.");
     // Conversion's checklist codes get their own fixed text, not the generic fallback (final review NIT 2).
     expect(preJoinerServerMessage(err("HR_CHECKLIST_RUN_EXISTS"), "fallback")).toBe("This person already has an open joining checklist.");

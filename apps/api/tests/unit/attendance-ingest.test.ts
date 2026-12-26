@@ -18,6 +18,7 @@ import crypto from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { leftOutOfPlan } from "../helpers/open-modules.js";
 
 type Row = Record<string, any>;
 
@@ -126,6 +127,7 @@ const fake: Row = {
 };
 fake.$transaction = async (fn: (tx: Row) => unknown) => fn(fake);
 
+vi.mock("../../src/services/module-access.service.js", async (actual) => (await import("../helpers/open-modules.js")).openModules(await actual<object>()));
 // 7.0.0: no shifts assigned in these fixtures, so every work date is the plain local day.
 vi.mock("../../src/services/attendance-shift.service.js", async (orig) => {
   const real = await orig<typeof import("../../src/services/attendance-shift.service.js")>();
@@ -168,8 +170,8 @@ const NOW = new Date("2026-11-23T10:00:00Z");
 beforeEach(() => {
   seq = 0;
   db.users = [
-    { id: "u-ana", name: "Ana", email: "ana@x.io", employeeCode: "E100", scimExternalId: "ext-ana", status: "ACTIVE", deletedAt: null, timezone: "Asia/Kolkata", holidayCalendarId: null },
-    { id: "u-bo", name: "Bo", email: "bo@x.io", employeeCode: "E200", scimExternalId: null, status: "INACTIVE", deletedAt: null, timezone: "UTC", holidayCalendarId: null }
+    { id: "u-ana", name: "Ana", email: "ana@x.io", employeeCode: "E100", scimExternalId: "ext-ana", status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EMPLOYEE", timezone: "Asia/Kolkata", holidayCalendarId: null },
+    { id: "u-bo", name: "Bo", email: "bo@x.io", employeeCode: "E200", scimExternalId: null, status: "INACTIVE", deletedAt: null, isAgent: false, accountType: "EMPLOYEE", timezone: "UTC", holidayCalendarId: null }
   ];
   db.sources = [
     { id: "11111111-1111-1111-1111-111111111111", name: "Front door", kind: "WEBHOOK", enabled: true, priority: 5, matchField: "EMPLOYEE_CODE", secretEncrypted: encryptSecret(SECRET) },
@@ -437,6 +439,14 @@ describe("POST /integrations/attendance/:sourceId", () => {
     expect(db.records).toHaveLength(1);
   });
 
+  it("answers a signed punch like an unknown source once the plan leaves integrations out", async () => {
+    leftOutOfPlan.add("attendance.integrations");
+    const res = await send(DOOR, { identifier: "E100", punchInAt: new Date(Date.now() - 60_000).toISOString() });
+    leftOutOfPlan.clear();
+    expect(res.status).toBe(404);
+    expect(db.records).toHaveLength(0);
+  });
+
   it("401s a bad signature and a stale timestamp", async () => {
     expect((await send(DOOR, { identifier: "E100", punchInAt: new Date().toISOString() }, { secret: "wrong" })).status).toBe(401);
     expect((await send(DOOR, { identifier: "E100", punchInAt: new Date().toISOString() }, { ts: Math.floor(Date.now() / 1000) - 600 })).status).toBe(401);
@@ -508,6 +518,24 @@ describe("public API attendance scopes", () => {
     return plain;
   }
   const punch = { email: "ana@x.io", punchInAt: "2026-11-23T03:30:00Z", externalRef: "p-1" };
+
+  it("closes a key's door with the part of the plan behind it", async () => {
+    const key = addKey("WRITE", "attendance:read,attendance:write");
+    const get = (path: string) => request(app()).get(path).set("authorization", `Bearer ${key}`);
+    leftOutOfPlan.add("attendance.integrations").add("tickets.items").add("timesheets.log");
+    try {
+      for (const res of [await request(app()).post("/v1/attendance/punches").set("authorization", `Bearer ${key}`).send(punch), await get("/v1/holidays?from=2026-12-01&to=2026-12-31"), await get("/v1/tickets"), await get("/v1/tickets/WEB-1"), await get("/v1/timesheets")]) {
+        expect([res.status, res.body.code]).toEqual([403, "MODULE_NOT_IN_PLAN"]);
+      }
+      leftOutOfPlan.clear();
+      leftOutOfPlan.add("payroll.attendance");
+      expect((await get("/v1/attendance/payroll?month=2026-11")).body.code).toBe("MODULE_NOT_IN_PLAN");
+      expect((await get("/v1/holidays?from=2026-12-01&to=2026-12-31")).status).toBe(200);
+    } finally {
+      leftOutOfPlan.clear();
+    }
+    expect(db.records).toHaveLength(0);
+  });
 
   it("parses grants defensively", () => {
     expect(parseApiKeyGrants(null)).toEqual([]);
@@ -614,7 +642,7 @@ describe("CSV import validation", () => {
     );
     // 09:00 in Kolkata (UTC+5:30) is 03:30 UTC.
     expect(rows[0]).toMatchObject({ errors: [], punchInAt: "2026-11-23T03:30:00.000Z", punchOutAt: "2026-11-23T12:30:00.000Z" });
-    expect(rows[1].errors).toContain("no active person matches this identifier");
+    expect(rows[1].errors).toContain("no active employee matches this identifier");
     expect(rows[2].errors).toContain("date must be YYYY-MM-DD");
     expect(rows[3].errors).toContain("punch_out is before punch_in");
     expect(rows[4].errors).toContain("duplicate row in this file");

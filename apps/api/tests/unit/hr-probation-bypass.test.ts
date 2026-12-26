@@ -78,7 +78,7 @@ const { defaultProbationEnd } = await import("../../src/services/probation.servi
 
 const day = (k: string) => new Date(`${k}T00:00:00Z`);
 const STORED = "2027-01-31";
-const NEEDS_REQUEST_PATCH = "With People (HR) on, a probation end date changes through an extension request: Attendance > Organisation > Probation.";
+const NEEDS_REQUEST_PATCH = "With People (HR) on, a probation end date changes through an extension request: People > Probation.";
 const NEEDS_REQUEST_EXTEND = "With People (HR) on, an extension needs a second person's approval. Use Request extension.";
 const CSV_WARNING = "Probation end not changed: with People (HR) on, it changes through an extension request.";
 

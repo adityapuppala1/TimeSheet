@@ -94,6 +94,15 @@ describe("HR document expiry rules", () => {
     ];
     expect([...supersededHrDocumentIds(chain)].sort()).toEqual(["g1", "g2"]);
     expect(supersededHrDocumentIds([]).size).toBe(0);
+    // Several of one type: each label is a document of its own, whatever its letter case.
+    const licence = { userId: "u", typeId: "licence" };
+    const several = [
+      { ...licence, id: "first-aid", label: "First aid", expiresOn: "2027-01-10" },
+      { ...licence, id: "forklift", label: "Forklift", expiresOn: "2030-01-10" },
+      { ...licence, id: "forklift-old", label: "FORKLIFT", expiresOn: "2027-01-05" },
+      { ...licence, id: "unnamed", label: null, expiresOn: "2027-01-02" }
+    ];
+    expect([...supersededHrDocumentIds(several)]).toEqual(["forklift-old"]);
   });
 
   it("hrRetentionUntil: 2026-12-14 + 8 = 2034-12-14; 2028-02-29 + 1 = 2029-03-01; 2028-02-29 + 4 = 2032-02-29", () => {

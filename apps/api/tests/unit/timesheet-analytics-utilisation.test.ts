@@ -82,6 +82,8 @@ function personMatches(p: any, where: Record<string, any>): boolean {
       if (typeof cond === "string" ? p.status !== cond : p.status === cond.not) return false;
     } else if (key === "isAgent") {
       if (p.isAgent !== cond) return false;
+    } else if (key === "accountType") {
+      if ((p.accountType ?? "EMPLOYEE") !== cond) return false;
     } else if (key === "projectAssignments") {
       if (!p.projects.includes(cond.some.projectId)) return false;
     } else {
@@ -124,7 +126,8 @@ vi.mock("../../src/config/prisma.js", () => ({
       })
     },
     user: {
-      findMany: vi.fn(async (args: any) => state.people.filter((p) => personMatches(p, args?.where)))
+      findMany: vi.fn(async (args: any) => state.people.filter((p) => personMatches(p, args?.where))),
+      count: vi.fn(async (args: any) => args.where.id.in.filter((id: string) => args.where.accountType === "EXTERNAL" && id.startsWith("ext-")).length)
     },
     resourceBooking: {
       findMany: vi.fn(async (args: any) =>
@@ -225,6 +228,12 @@ describe("who is in the table", () => {
     expect(result.utilisation.map((r: any) => r.userId).sort()).toEqual(["asha", "ben"]);
     // Their hours are still hours somebody worked: they stay in the totals.
     expect(result.totals.hours).toBe(24);
+  });
+
+  it("tells people who are not employees apart from inactive ones, and keeps their hours in the totals", async () => {
+    state.rows.push(row("ext-rex", "2026-10-01", 4), row("dana", "2026-10-01", 5));
+    const result = await buildTimesheetAnalytics(october);
+    expect([result.hiddenNotEmployees, result.hiddenInactivePeople, result.totals.hours]).toEqual([1, 1, 25]);
   });
 
   it("limits the idle people to the project being reported on", async () => {

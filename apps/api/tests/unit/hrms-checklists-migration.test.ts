@@ -433,7 +433,8 @@ describe(`tenant migration ${NAME}`, () => {
 
   it("Prisma models and the migration list the same columns", () => {
     for (const table of TABLES) {
-      const fields = modelFields(table);
+      // action came with 20261229100000_hrms_joining (hrms-joining-migration.test.ts).
+      const fields = modelFields(table).filter((f) => f.name !== "action");
       const columns = allColumnsOf(table);
       expect(columns.map((c) => c.name).sort(), table).toEqual(fields.map((f) => f.name.toLowerCase()).sort());
       for (const field of fields) {

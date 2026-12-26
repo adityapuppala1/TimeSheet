@@ -143,7 +143,19 @@ describe("who is on the team (M11)", () => {
     await request(app).get("/team/reports").expect(200);
     expect(calls("user.findMany")[0].args.where).toMatchObject({ managerId: MANAGER, isAgent: false });
     state.calls = [];
-    await request(app).get("/team/sla-summary").expect(200);
-    expect(calls("user.findMany")[0].args.where).toMatchObject({ managerId: MANAGER, isAgent: false });
+    // The approval figures count External reports as well: their entries wait for this manager. Never an agent.
+    const summary = await request(app).get("/team/sla-summary").expect(200);
+    const { where } = calls("user.findMany")[0].args;
+    expect(where.managerId).toBe(MANAGER);
+    expect(where.OR.map((o: any) => [o.accountType, o.isAgent])).toEqual([["EMPLOYEE", false], ["EXTERNAL", false]]);
+    expect(summary.body.notEmployees).toBe(0);
+  });
+
+  it("says how many of the people in the approval figures are not in the list, because they are not employees", async () => {
+    const { prisma } = await import("../../src/config/prisma.js");
+    vi.mocked(prisma.user.findMany).mockResolvedValueOnce([{ id: "asha", accountType: "EMPLOYEE" }, { id: "rex", accountType: "EXTERNAL" }] as never);
+    const summary = await request(app).get("/team/sla-summary").expect(200);
+    expect(summary.body.notEmployees).toBe(1);
+    expect(calls("timesheet.count")[0].args.where.userId).toEqual({ in: ["asha", "rex"] });
   });
 });

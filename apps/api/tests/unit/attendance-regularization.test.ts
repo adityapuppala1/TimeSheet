@@ -175,6 +175,15 @@ describe("deciding", () => {
     expect(notifications.at(-1)).toMatchObject({ userId: "emp", title: expect.stringMatching(/approved/) });
   });
 
+  it("a correction of somebody who is not an employee any more cannot be approved: it says why and stays pending, and can be rejected", async () => {
+    const r = await svc.requestRegularization(body());
+    Object.assign(world.users.find((u) => u.id === "emp")!, { accountType: "EXTERNAL" });
+    await expect(svc.decideRegularization({ actor: actor("mgr"), requestId: r.id, decision: "APPROVE", now: NOW })).rejects.toMatchObject({ statusCode: 409, code: "NOT_AN_EMPLOYEE" });
+    expect([ingests.length, world.attendanceRegularizationRequest[0].status]).toEqual([0, "PENDING"]);
+    const done = await svc.decideRegularization({ actor: actor("mgr"), requestId: r.id, decision: "REJECT", note: "Not needed", now: NOW });
+    expect(done.status).toBe("REJECTED");
+  });
+
   it("IDOR: another manager, a peer and the requester get the same 403 as an unknown id", async () => {
     const r = await svc.requestRegularization(body());
     for (const who of ["other-mgr", "peer", "emp"]) {

@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { PLAN_TIER_LIMITS, PLAN_TIER_LIST_PRICES, planTiers } from "@timesheet/shared";
+import { PLAN_TIER_LIMITS, PLAN_TIER_LIST_PRICES, PLAN_TIER_SUB_MODULE_DENIES, planTiers } from "@timesheet/shared";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA = path.resolve(here, "..", "..", "prisma", "control", "schema.prisma");
@@ -54,6 +54,8 @@ function modelFields(model: string): string[] {
  * the hole this file exists to close.
  */
 const COMMERCIAL_FIELDS = ["listPricePerSeatMinor", "listPriceCurrency"];
+/** Not on/off columns but a list of parts left out by name. The seed fills it from PLAN_TIER_SUB_MODULE_DENIES; checked below. */
+const LIST_FIELD = "subModuleDenies";
 
 describe("PlanTierLimits ↔ PlanTierLimit", () => {
   it("declares exactly the same entitlement fields, so the seed's spread is exhaustive", () => {
@@ -62,7 +64,7 @@ describe("PlanTierLimits ↔ PlanTierLimit", () => {
     // the shared shape does not carry. The commercial columns are passed explicitly too, and are
     // checked on their own below.
     const model = modelFields("PlanTierLimit")
-      .filter((f) => f !== "tier" && !COMMERCIAL_FIELDS.includes(f))
+      .filter((f) => f !== "tier" && f !== LIST_FIELD && !COMMERCIAL_FIELDS.includes(f))
       .sort();
 
     expect(model, "a column the shared limits cannot fill would be seeded at its schema default").toEqual(shared);
@@ -80,6 +82,11 @@ describe("PlanTierLimits ↔ PlanTierLimit", () => {
       expect(Object.keys(PLAN_TIER_LIST_PRICES[tier]).sort()).toEqual(["currency", "perSeatMinor"]);
     }
     expect(model.filter((f) => COMMERCIAL_FIELDS.includes(f)).length, "an unlisted commercial column").toBe(COMMERCIAL_FIELDS.length);
+  });
+
+  it("has a source for the parts a tier leaves out by name", () => {
+    expect(modelFields("PlanTierLimit")).toContain(LIST_FIELD);
+    expect(Object.keys(PLAN_TIER_SUB_MODULE_DENIES).sort()).toEqual([...planTiers].sort());
   });
 
   it("gives every tier the same key set, so no tier can omit an entitlement", () => {

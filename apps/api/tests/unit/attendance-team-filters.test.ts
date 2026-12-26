@@ -27,6 +27,7 @@ interface Person {
   status: string;
   deletedAt: null;
   isAgent: boolean;
+  accountType: "EMPLOYEE";
   weeklyCapacityHours: null;
   employmentType: null;
   role: { name: string };
@@ -165,6 +166,7 @@ function person(id: string, managerId: string | null, department: string | null,
     status: "ACTIVE",
     deletedAt: null,
     isAgent: false,
+    accountType: "EMPLOYEE",
     weeklyCapacityHours: null,
     employmentType: null,
     role: { name: "EMPLOYEE" }

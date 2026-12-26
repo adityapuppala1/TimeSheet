@@ -27,6 +27,7 @@ const row = (n: number, over: Partial<HrAccessLogRow> = {}): HrAccessLogRow => (
   subject: { kind: "person", userId: "u-ravi-99", name: "Ravi Menon", linkable: true },
   detail: "Bank account",
   sensitive: false,
+  holds: null,
   ownData: false,
   ip: "203.0.113.7",
   device: "Chrome on Windows",
@@ -80,7 +81,7 @@ describe("data access log page", () => {
     get.mockResolvedValue({
       data: page([
         row(1),
-        row(2, { category: "PAYROLL", label: "Downloaded a payroll file with bank and PAN", sensitive: true, subject: { kind: "workspace", rows: 12 }, detail: "Dec 2026" }),
+        row(2, { category: "PAYROLL", label: "Downloaded a payroll file with bank and PAN", sensitive: true, holds: "BANK_PAN", subject: { kind: "workspace", rows: 12 }, detail: "Dec 2026" }),
         row(3, { subject: { kind: "person", userId: "u-gone", name: "Deleted user", linkable: false }, ownData: true })
       ])
     });
@@ -94,6 +95,14 @@ describe("data access log page", () => {
     const links = [...document.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(links).toContain("/app/people/u-ravi-99");
     expect(links.some((h) => h?.includes("u-gone"))).toBe(false);
+  });
+
+  it("marks an opened pay record with Pay, not with Bank and PAN", async () => {
+    get.mockResolvedValue({ data: page([row(1, { category: "VIEW", label: "Opened a record", sensitive: true, holds: "PAY", detail: null })]) });
+    await mount();
+    const card = document.querySelector("ul.md\\:hidden li");
+    expect(card?.textContent).toContain("Opened a recordPay");
+    expect(document.body.textContent).not.toContain("Bank and PAN");
   });
 
   it("never shows a row key or user id in the text", async () => {

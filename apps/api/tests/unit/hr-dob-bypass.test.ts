@@ -48,7 +48,7 @@ vi.mock("../../src/services/workspace-directory.service.js", () => ({
   tenantBaseUrl: () => "https://acme.timesphere.test"
 }));
 vi.mock("../../src/services/leave-capacity.service.js", () => ({ attendanceOrLeaveOn: async () => true }));
-vi.mock("../../src/services/attendance-settings.service.js", () => ({ getAttendanceSettings: async () => ({ celebrationsEnabled: true }) }));
+vi.mock("../../src/services/attendance-settings.service.js", async (importOriginal) => ({ ...(await importOriginal<object>()), getAttendanceSettings: async () => ({ celebrationsEnabled: true }) }));
 vi.mock("../../src/services/hrms-settings.service.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/hrms-settings.service.js")>();
   return {

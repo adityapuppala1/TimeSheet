@@ -402,6 +402,8 @@ describe("HR acceptance (D3, D4)", () => {
     expect(w.raw[0].values).toEqual(["asha", "hal"]);
     expect(sql[1]).toBe("SELECT id FROM `HrExit` WHERE id = ? FOR UPDATE");
     expect(w.raw[1].values).toEqual([id]);
+    // Programme phase 8 D7: clearance starts after the commit, in a transaction of its own that takes the exit row only.
+    await vi.waitFor(() => expect(w.raw.map((r) => r.sql).slice(2)).toEqual(["SELECT id FROM `HrExit` WHERE id = ? FOR UPDATE"]));
     // The resign takes the subject's row alone (actor and subject are one), before the insert.
     w.raw.length = 0;
     await resign(actor("meera", "EMPLOYEE"));
@@ -449,6 +451,17 @@ describe("withdraw and rescind (D4)", () => {
   it("a rescind after the last day has passed is 409 HR_EXIT_DECIDED", async () => {
     const id = seedExit({ userId: "asha", status: "ACCEPTED", lastWorkingDate: day(plus(-1)), acceptedAt: NOW, acceptedById: "hal" });
     await expect(run(() => svc.rescindExit(HAL(), id, NOW))).rejects.toMatchObject({ statusCode: 409, code: "HR_EXIT_DECIDED" });
+  });
+});
+
+describe("days of the timeline", () => {
+  it("are the workspace's, not those of UTC", async () => {
+    // Half an hour after midnight where the server is: east of Greenwich it is still the day before in UTC.
+    const at = new Date(2026, 11, 26, 0, 30);
+    const id = seedExit({ userId: "asha", status: "ACCEPTED", createdAt: at, lastWorkingDate: day(plus(20)), acceptedAt: at, acceptedById: "hal", interviewAt: at, interviewById: "hal" });
+    const view = await run(() => svc.getHrExit(HAL(), id, NOW));
+    expect(view.timeline.map((t) => t.day)).toEqual(["2026-12-26", "2026-12-26", "2026-12-26"]);
+    expect(view.interviewAt).toBe("2026-12-26");
   });
 });
 

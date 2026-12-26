@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import {
   HELP_ARTICLES,
   HELP_CATEGORIES,
+  HR_PRIVATE_PROMISE,
   helpArticleVisible,
   searchHelpArticles,
   visibleHelpArticles
@@ -114,12 +115,12 @@ describe("search — the questions people will actually type", () => {
 describe("People (HR) chapters", () => {
   const hr = HELP_ARTICLES.filter((a) => a.category === "People (HR)");
   const idsFor = (role: Parameters<typeof visibleHelpArticles>[0]) => new Set(visibleHelpArticles(role).map((a) => a.id));
-  const everyone = ["hr-my-profile", "hr-sensitive-change", "hr-my-documents", "hr-policies-ack", "hr-my-tasks", "hr-resign", "hr-download-my-data", "hr-my-payroll-days"];
-  const hrSet = ["hr-directory", "hr-approvals", "hr-documents-verify", "hr-onboarding", "hr-checklists", "hr-probation-hr", "hr-exits", "hr-payroll", "hr-policy-library"];
-  const adminSet = ["hr-settings", "hr-templates", "hr-retention", "hr-access-log"];
+  const everyone = ["hr-my-profile", "hr-sensitive-change", "hr-my-documents", "hr-policies-ack", "hr-my-tasks", "hr-resign", "hr-download-my-data", "hr-my-payroll-days", "hr-hiring-requests", "hr-candidate-review", "hr-refer", "hr-my-interviews", "hr-my-goals", "hr-my-review", "hr-team-reviews", "hr-improvement-plans", "hr-ask-help", "hr-cases", "hr-private-report", "hr-expense-claim", "hr-expense-pay", "hr-my-equipment", "hr-equipment", "hr-leavers-clearance", "hr-handover", "hr-when-you-leave", "hr-my-pay"];
+  const hrSet = ["hr-joiner-page", "hr-joiner-to-employee", "hr-joining-letters", "hr-directory", "hr-approvals", "hr-documents-verify", "hr-onboarding", "hr-checklists", "hr-probation-hr", "hr-exits", "hr-payroll", "hr-policy-library", "hr-organisation", "hr-positions", "hr-headcount-plan", "hr-jobs", "hr-interview-setup", "hr-offers", "hr-post-job-check-sign", "hr-review-cycles", "hr-settlement-letters", "hr-exit-numbers", "hr-pay-records", "hr-pay-reviews", "hr-dashboard", "hr-reports"];
+  const adminSet = ["hr-settings", "hr-templates", "hr-retention", "hr-access-log", "hr-numbering", "hr-approval-chains", "hr-ai-settings", "hr-careers-page", "hr-candidate-privacy", "hr-interview-offer-settings", "hr-connect-services", "hr-private-committee"];
 
-  it("has all 24 articles", () => {
-    expect(hr).toHaveLength(24);
+  it("has all 76 articles", () => {
+    expect(hr).toHaveLength(76);
   });
 
   it("an EMPLOYEE sees every everyone-HR article and no HR, HR-admin or super-admin one", () => {
@@ -147,13 +148,28 @@ describe("People (HR) chapters", () => {
     expect(ids.has("hr-roles-setup")).toBe(false);
   });
 
+  it("a RECRUITER sees the job, interview, offer and report articles and no HR or HR-admin one besides", () => {
+    const ids = idsFor("RECRUITER");
+    const theirs = ["hr-jobs", "hr-interview-setup", "hr-offers", "hr-post-job-check-sign", "hr-reports"];
+    for (const id of theirs) expect(ids.has(id), id).toBe(true);
+    for (const id of [...hrSet.filter((x) => !theirs.includes(x)), ...adminSet]) expect(ids.has(id), id).toBe(false);
+  });
+
   it("only the super admin sees the roles setup", () => {
     expect(idsFor("SUPER_ADMIN").has("hr-roles-setup")).toBe(true);
   });
 
   it("every where starts with a real entry point", () => {
-    const prefixes = ["My HR profile", "My work", "My team", "People >", "Users", "Attendance >", "Workspace Settings >"];
+    const prefixes = ["My HR profile", "My work", "My team", "People >", "Hiring >", "Users", "Attendance >", "Workspace Settings >", "My interviews", "My goals", "My reviews", "Team reviews", "HR help", "My expenses", "My approvals", "My assets", "My pay", "Leavers", "Announcements", "Surveys", "My training", "Team training"];
     for (const a of hr) expect(prefixes.some((p) => a.where.startsWith(p)), a.id).toBe(true);
+  });
+
+  it("states the private-report promise and its limits, and never that only the committee can read it", () => {
+    const notes = HELP_ARTICLES.find((a) => a.id === "hr-private-report")!.notes!;
+    for (const line of HR_PRIVATE_PROMISE.slice(1, 2)) expect(notes).toContain(line);
+    expect(notes).toContain("unless they are on the committee");
+    expect(notes).toContain("No system can promise more than this");
+    expect(notes).toContain("not anonymous");
   });
 
   it("names no screenshot", () => {

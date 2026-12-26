@@ -14,6 +14,9 @@ import { addType, addUser, credit, emptyWorld, fakePrisma, type LeaveWorld } fro
 let world: LeaveWorld = emptyWorld();
 const entitlements: Record<string, boolean> = { leaveManagementEnabled: true, attendanceEnabled: true };
 let client: Record<string, unknown> = fakePrisma(world);
+/** Sub-modules lost by every role ("Roles & access"). */
+const lost = vi.hoisted(() => new Set<string>());
+vi.mock("../../src/services/module-access.service.js", async (original) => ({ ...(await original<object>()), roleHasModule: async (_role: string, key: string) => !lost.has(key) }));
 vi.mock("../../src/config/prisma.js", () => ({ prisma: new Proxy({}, { get: (_t, key: string) => client[key] }) }));
 vi.mock("../../src/config/tenant-context.js", () => ({ requireTenantContext: () => ({ orgId: "org-1", orgSlug: "acme" }) }));
 vi.mock("../../src/services/plan-limits.service.js", () => ({
@@ -64,6 +67,18 @@ describe("token security", () => {
     expect(stored.tokenHash).toBe(feed.hashFeedToken(token));
     expect(JSON.stringify(world.calendarFeedToken)).not.toContain(token);
     expect((await feed.getFeedStatus("emp"))).toMatchObject({ enabled: true, hint });
+  });
+
+  it("a feed stops when the owner's role loses it, and the team feed also with \"who is off\"", async () => {
+    const { token } = await feed.rotateFeedToken("mgr");
+    lost.add("leave.who_is_off");
+    await expect(feed.renderFeed(`${token}.ics`, NOW)).resolves.toContain("BEGIN:VCALENDAR");
+    await expect(feed.renderFeed(`${token}-team.ics`, NOW)).rejects.toMatchObject({ statusCode: 404 });
+    lost.clear();
+    await expect(feed.renderFeed(`${token}-team.ics`, NOW)).resolves.toContain("BEGIN:VCALENDAR");
+    lost.add("leave.calendar_feed");
+    await expect(feed.renderFeed(`${token}.ics`, NOW)).rejects.toMatchObject({ statusCode: 404 });
+    lost.clear();
   });
 
   it("rotating kills the old URL; revoking kills the new one", async () => {
