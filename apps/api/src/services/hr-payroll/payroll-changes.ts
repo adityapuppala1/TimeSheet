@@ -86,7 +86,7 @@ function byCodeThenName(a: PayrollChangeEntry, b: PayrollChangeEntry): number {
 /** D6: who had an approved bank change decided after the lock. Field and day only; never a value. */
 async function bankChangedSince(lockedAt: Date): Promise<Set<string>> {
   const rows = await prisma.hrChangeRequest.findMany({
-    where: { kind: "PROFILE_SENSITIVE", field: "bank", status: "APPROVED", decidedAt: { gt: lockedAt } },
+    where: { kind: { in: ["PROFILE_SENSITIVE", "JOINING_DETAILS"] }, field: "bank", status: "APPROVED", decidedAt: { gt: lockedAt } },
     select: { subjectUserId: true }
   });
   return new Set(rows.map((r) => r.subjectUserId.toLowerCase()));

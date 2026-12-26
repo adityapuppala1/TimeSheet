@@ -207,7 +207,13 @@ export async function processUpload(file: Express.Multer.File, owner: UploadOwne
    * virus-scan.service.ts. No-ops entirely when the workspace has scanning off, which is the
    * default.
    */
-  await assertUploadIsClean(input, file.originalname);
+  try {
+    await assertUploadIsClean(input, file.originalname);
+  } catch (error) {
+    // A refused file leaves nothing behind: multer's staged copy goes too.
+    if (file.path) await fsp.rm(file.path, { force: true }).catch(() => undefined);
+    throw error;
+  }
 
   const originalSizeBytes = input.length;
   // Hashed BEFORE any re-encoding, so the checksum identifies what the user actually uploaded and

@@ -45,10 +45,18 @@
  *     (they upload a new version instead).
  *   - download of a NON-current version: via hr with hr:manage only (the history is HR's); the owner only ever
  *     opens the current one. verify, reject, delete and requestPurge apply to the current version only.
- *   - newVersion: live, current, module on, and either via self (the owner; the type must let employees upload)
- *     or via hr with hr:manage and not the subject (the same rule as an HR upload).
+ *   - newVersion: live, current, module on, and either via self (the owner; the type must let employees upload, the
+ *     document must be REJECTED and no change of it may be waiting) or via hr with hr:manage and not the subject (the
+ *     same rule as an HR upload).
+ *   - requestReplace, requestRemoval (HR document changes, R4): via self only, live, current, module on, the type lets
+ *     employees upload, NOT rejected, no change waiting. HR decides them through the maker-checker engine.
  *   - history and restoreVersion: via hr, open, hr:manage (restore also live, current, module on, not the subject).
  *   - undelete: via hr, open, hr:manage, deleted, current, not the subject.
+ *
+ * A PROPOSAL (HR document changes, R6): a row with proposedFor set, the new copy of a document while HR decides. It is in
+ * no list, so this only judges an open by id: its owner via self (open while it is not shredded); via hr a viewer to whom
+ * the document would be open AND who holds hr:approve or hr:manage. Everyone else, a viewer to whom it would be locked
+ * included: hidden, the 404 of an unknown id. download is its only action.
  *
  * A PRE-JOINER DOCUMENT (plan 4b D12): a row with no user owner (userId null, preJoinerId set). The person has no
  * account, so it has no "self": via self it is hidden for EVERY viewer, and nobody is its subject (isHrDocumentSubject
@@ -81,8 +89,12 @@ export interface HrDocAccessDoc {
   purgePending: boolean;
   /** Round 3: this row is its document's current version. Absent = current (a row stored before versions). */
   current?: boolean;
-  /** employeeCanUpload: the owner may upload a new version through self. Absent = false. */
-  type: { sensitive: boolean; category: HrDocumentCategory; employeeCanUpload?: boolean };
+  /** A proposed new copy waiting for a decision (proposedFor set). Absent = an ordinary document. */
+  proposal?: boolean;
+  /** A DOCUMENT_CHANGE request of the owner is waiting on this document. Absent = none. */
+  changePending?: boolean;
+  /** employeeCanUpload: the owner may upload, and ask for a change, through self. Absent = false. */
+  type: { sensitive: boolean; category: HrDocumentCategory; employeeCanUpload?: boolean; /** Programme phase 5 D16: never shown to the person themselves (a background report). */ hiddenFromPerson?: boolean };
 }
 
 const holds = (viewer: HrDocAccessViewer, key: string) => viewer.permissions.includes(key);
@@ -99,7 +111,16 @@ export function isHrDocumentSubject(viewerId: string, doc: Pick<HrDocAccessDoc, 
  *  "hr": no owner shortcut. Without hr:view -> hidden. Purged -> hidden. Health without hr:documents:sensitive -> hidden.
  *  Restricted without hr:documents:sensitive -> locked. Else open (deleted ones too: the caller filters deleted). */
 export function hrDocumentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, via: HrDocumentVia): HrDocVisibility {
+  const visibility = documentVisibility(viewer, doc, via);
+  if (doc.proposal !== true || via === "self") return visibility;
+  // R6: via hr a proposal is for those who decide or manage documents, and is never listed as locked.
+  const mayOpen = visibility === "open" && (holds(viewer, permissions.HR_APPROVE) || holds(viewer, permissions.HR_MANAGE));
+  return mayOpen ? "open" : "hidden";
+}
+
+function documentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, via: HrDocumentVia): HrDocVisibility {
   if (doc.purged) return "hidden";
+  if (doc.type.hiddenFromPerson === true && (via === "self" || isHrDocumentSubject(viewer.id, doc))) return "hidden";
   if (via === "self") return isHrDocumentSubject(viewer.id, doc) && !doc.deleted ? "open" : "hidden";
   if (!holds(viewer, permissions.HR_VIEW)) return "hidden";
   if (holds(viewer, permissions.HR_DOCUMENTS_SENSITIVE)) return "open";
@@ -107,6 +128,21 @@ export function hrDocumentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccess
   if (isRestrictedHrDocumentType(doc.type)) return "locked";
   return "open";
 }
+
+/** No action at all: a proposal's flags but download, and the service's fallback view. */
+export const NO_HR_DOCUMENT_ACTIONS: Readonly<HrDocumentView["can"]> = Object.freeze({
+  download: false,
+  verify: false,
+  reject: false,
+  delete: false,
+  requestPurge: false,
+  newVersion: false,
+  requestReplace: false,
+  requestRemoval: false,
+  history: false,
+  restoreVersion: false,
+  undelete: false
+});
 
 /** The can.* flags (D7, D9, D10, D11). moduleOn = documents enabled. download: open && !deleted.
  *  verify/reject: via hr, open, hr:manage, PENDING, !deleted, moduleOn, viewer not uploader and not subject.
@@ -116,13 +152,15 @@ export function hrDocumentVisibility(viewer: HrDocAccessViewer, doc: HrDocAccess
 export function hrDocumentCan(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, via: HrDocumentVia, moduleOn: boolean): HrDocumentView["can"] {
   const open = hrDocumentVisibility(viewer, doc, via) === "open";
   const live = open && !doc.deleted;
+  if (doc.proposal === true) return { ...NO_HR_DOCUMENT_ACTIONS, download: live };
   const current = doc.current !== false;
   const isSubject = isHrDocumentSubject(viewer.id, doc);
   const isUploader = sameUserId(viewer.id, doc.uploadedById);
   const hrManage = via === "hr" && open && holds(viewer, permissions.HR_MANAGE);
   const decide = hrManage && live && current && doc.status === "PENDING" && moduleOn && !isUploader && !isSubject;
   // via self, "open" already means the viewer is the owner and the document is not deleted.
-  const ownerVersion = via === "self" && live && current && moduleOn && doc.type.employeeCanUpload === true;
+  const ownerActs = via === "self" && live && current && moduleOn && doc.type.employeeCanUpload === true && doc.changePending !== true;
+  const rejected = doc.status === "REJECTED";
   const hrVersion = hrManage && live && current && moduleOn && !isSubject;
   return {
     // The owner opens the current version only; an older one is HR's (hr:manage), through the history.
@@ -132,7 +170,9 @@ export function hrDocumentCan(viewer: HrDocAccessViewer, doc: HrDocAccessDoc, vi
     // Round 3: HR only (never the owner), and the current version only (a delete removes the document).
     delete: hrManage && current && !doc.deleted && !isSubject,
     requestPurge: hrManage && current && !doc.purgePending && moduleOn && !isSubject && doc.userId !== null,
-    newVersion: ownerVersion || hrVersion,
+    newVersion: (ownerActs && rejected) || hrVersion,
+    requestReplace: ownerActs && !rejected,
+    requestRemoval: ownerActs && !rejected,
     history: hrManage,
     restoreVersion: hrVersion,
     undelete: hrManage && current && doc.deleted && !isSubject

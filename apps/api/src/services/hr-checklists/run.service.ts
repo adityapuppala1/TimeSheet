@@ -107,8 +107,11 @@ import {
   isHrChecklistActiveHuman,
   resolveHrChecklistAssignee
 } from "./checklist-rules.js";
+import { withHrChecklistModulesOn } from "./checklist-actions.js";
+import { catchUpHrChecklist } from "./checklist-catch-up.js";
 import { hrChecklistRunNotFound, hrChecklistRunPower, hrChecklistRunReadable, hrChecklistRunViewOf, hrChecklistToday } from "./run-views.js";
 import { hrChecklistTemplateNotFound } from "./template.service.js";
+import { assertEmployee } from "../people-visibility.service.js";
 
 /** The audit entity of every hr.checklist_* run row (entityId = the run id). */
 export const HR_CHECKLIST_RUN_ENTITY = "HrChecklistRun";
@@ -204,10 +207,11 @@ async function activeHumans(tx: Prisma.TransactionClient, ids: readonly (string 
 async function recheckedAnchor(
   tx: Prisma.TransactionClient,
   spec: HrChecklistKindSpec,
-  subject: { id: string; status: string; deletedAt: Date | null; isAgent: boolean },
+  subject: { id: string; status: string; deletedAt: Date | null; isAgent: boolean; accountType: string },
   today: string
 ): Promise<string> {
   if (!isHrChecklistActiveHuman(subject)) throw subjectInactive();
+  assertEmployee(subject);
   const anchor = await spec.currentAnchor(tx, { subjectUserId: subject.id });
   return checkedAnchor(spec, anchor, today);
 }
@@ -247,7 +251,7 @@ async function lockedUserSubject(tx: Prisma.TransactionClient, spec: HrChecklist
   // the user PATCH (lockProfileSubject) takes its rows FOR UPDATE in ascending id order, so the same order here
   // closes the subject-then-actor cycle (a PATCH of the subject naming the actor as manager, or the reverse).
   await tx.$queryRaw`SELECT id FROM \`User\` WHERE id IN (${subjectUserId}, ${input.actorId}) ORDER BY id LOCK IN SHARE MODE`;
-  const subject = await tx.user.findUnique({ where: { id: subjectUserId }, select: { id: true, managerId: true, status: true, deletedAt: true, isAgent: true } });
+  const subject = await tx.user.findUnique({ where: { id: subjectUserId }, select: { id: true, managerId: true, status: true, deletedAt: true, isAgent: true, accountType: true } });
   if (!subject) throw personNotFound();
   // Plan 8 R4: under the share lock just taken (the erase's apply holds the row FOR UPDATE, so the two serialise).
   if (spec.kind === "OFFBOARDING") await assertHrUserNotErased(tx, subject.id);
@@ -335,7 +339,9 @@ export async function startHrChecklistRunTx(tx: Prisma.TransactionClient, input:
   // D11: then the subject's row, shared, and everything about them read under it.
   const facts = await lockedSubject(tx, spec, wanted, input);
   const { anchorDate, managerId } = facts;
-  const tasks = await tx.hrChecklistTemplateTask.findMany({ where: { templateId: template.id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
+  const all = await tx.hrChecklistTemplateTask.findMany({ where: { templateId: template.id }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
+  // Programme phase 5 D14: a task whose module is off now is left out.
+  const tasks = await withHrChecklistModulesOn(all);
   const active = await activeHumans(tx, [managerId, ...tasks.map((t) => t.ownerUserId)]);
   const isActive = (id: string) => active.has(lower(id));
 
@@ -382,6 +388,7 @@ export async function startHrChecklistRunTx(tx: Prisma.TransactionClient, input:
       dueDate: new Date(`${hrChecklistDueDate(anchorDate, t.offsetDays)}T00:00:00Z`),
       required: t.required,
       requiresDocumentTypeId: t.requiresDocumentTypeId,
+      action: t.action,
       sortOrder: i + 1
     };
   });
@@ -424,11 +431,15 @@ async function startAndView(
   const started = await hrChecklistTransaction(async (tx) => {
     await lockFirst?.(tx);
     const { runId, assigneeIds } = await startHrChecklistRunTx(tx, input);
-    return { assigneeIds, view: await hrChecklistRunViewOf(tx, actor, runId, moduleOn, today) };
+    return { runId, assigneeIds, view: await hrChecklistRunViewOf(tx, actor, runId, moduleOn, today) };
   });
+  // Phase 5 D14: what was finished before this start. The view is read again only when something was ticked.
+  const subject = input.subject ?? { kind: "user" as const, id: input.subjectUserId };
+  const person = subject.kind === "user" ? { userId: subject.id } : { preJoinerId: subject.id };
+  const ticked = subject.kind === "month" ? 0 : await catchUpHrChecklist(person);
   // D10: after the commit, never awaited; a lost notice never fails the start.
   runInBackground(noticeHrChecklistAssigned(spec.kind, started.assigneeIds), "hr-checklist-notice");
-  return started.view;
+  return ticked === 0 ? started.view : hrChecklistRunViewOf(prisma, actor, started.runId, moduleOn, today).catch(() => started.view);
 }
 
 /** 4b D10: HR starts a pre-joiner's checklist, ONBOARDING only (any other kind: 422 HR_CHECKLIST_KIND_UNAVAILABLE). The pre-joiner exists (404 HR_PRE_JOINER_NOT_FOUND), is OFFERED or ACCEPTED (409
@@ -504,10 +515,11 @@ export async function startHrChecklistRun(actor: HrActor, body: unknown): Promis
   const { subject, owner } = await visibleHrSubject(actor, input.subjectUserId);
   if (owner) throw hrChecklistOwnRun();
   // Plain reads for the early answers; startHrChecklistRunTx runs the same checks again under the subject's share lock (recheck).
-  const subjectRow = await prisma.user.findUnique({ where: { id: subject.id }, select: { status: true, deletedAt: true, isAgent: true } });
+  const subjectRow = await prisma.user.findUnique({ where: { id: subject.id }, select: { status: true, deletedAt: true, isAgent: true, accountType: true } });
   // Plan 8 R4: an erased person first, so a former employee's refusal says why (checked again under the lock).
   if (subjectRow && spec.kind === "OFFBOARDING") await assertHrUserNotErased(prisma, subject.id);
   if (!subjectRow || !isHrChecklistActiveHuman(subjectRow)) throw subjectInactive();
+  assertEmployee(subjectRow);
   const actorId = await canonicalHrActorId(actor, subject, owner);
 
   const today = hrChecklistToday();

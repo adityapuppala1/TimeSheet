@@ -13,7 +13,7 @@
  *                   a request of a kind hidden from the caller (plan 3a: a document purge without
  *                   hr:documents:sensitive) does not count (hasVisibleHrChangeRequests).
  *   GET /settings - hr:view. Stays readable after a plan downgrade.
- *   PUT /settings - hr:config. The service parses the body (validate() discards its parse),
+ *   PUT /settings - a super admin with hr:config (requireHrSettings, as every module settings write). The service parses the body (validate() discards its parse),
  *                   refuses a false-to-true switch the plan lacks, and audits.
  *   /approvals    - the HR maker-checker inbox (hr-approvals.controller.ts): list and read
  *                   (hr:view), reveal (hr:sensitive:view, rate limited, no-store), approve and
@@ -68,6 +68,29 @@
  *   /profile/me/payroll - phase 7: My payroll days (hr-my-payroll.controller.ts, Task 5; signed in). BEFORE /profile.
  *   /access-report - phase 8, People > Data access log (hr-access-report.controller.ts): the page and the CSV (hr:config AND
  *                   hr:view; no module gate; the file is rate limited). Before /people.
+ *   /org          - programme phase 1: departments, designations, grades and the text they own (hr-organisation.controller.ts):
+ *                   read (hr:view), every write and the match suggestions (hr:manage).
+ *   /number-series, /approval-chains - programme phase 1 settings (same file): read (hr:view), save and the chain
+ *                   test (a super admin, requireHrSettings). All three before /people.
+ *   /positions, /headcount-plan - programme phase 2 (hr-positions.controller.ts): read (hr:view; one position also by a
+ *                   person its approval asked), edit and act (hr:manage), record, back-fill and plan (hr:config).
+ *   /requisitions, /approval-requests - programme phase 2 (hr-requisitions.controller.ts): signed in; the services decide by
+ *                   relation (requester, hiring manager, approver). Reassigning a step needs hr:config. Before /people.
+ *   /performance  - programme phase 6 (hr-performance.controller.ts): goals, reviews, feedback and improvement plans, signed in; the
+ *                   services decide by relation to the entry (person, reviewer, peer). Before /people.
+ *   /hiring       - programme phase 3 (hr-hiring.controller.ts): jobs, candidates and referrals, signed in; the services decide by
+ *                   relation to the job. Merge, erase, export and reading the settings need hr:config. Before /people. The public careers page
+ *                   is at /api/shared/careers.
+ *   /help, /private-cases, /expenses - programme phase 7 (hr-help, hr-private-cases, hr-expenses controllers): signed in; the services
+ *                   decide by relation to the case or claim. Changing the settings is the super admin's; no key opens a private report. Before /people.
+ *   /exits/work, /exits/:exitId/work, /clearance, /settlement-paid, /handover, /exits/settings, /numbers, /themes - programme phase 8
+ *                   (hr-exit-work.controller.ts): clearance, settlement, handover and exit numbers. Mounted before the older /exits.
+ *   /pay          - programme phase 8 (hr-pay.controller.ts): pay records and pay reviews; the services decide from hr:pay, the pay
+ *                   settings and the reporting line. Reading the settings needs hr:config. Before /people.
+ *   /services     - part F item 7 (hr-services.controller.ts): postings, background checks and signatures, by the right to the job,
+ *                   application or offer. The keys of a connected service are the super admin's. Before /people.
+ *   /insights     - programme phase 9 (hr-insights.controller.ts): the HR dashboard (hr:view), reports for whoever may open the page behind
+ *                   them, scheduled reports (their owner), and the cards of My work and My team. Before /people.
  *
  * Gates are permission keys, never role names (requireHrAccess, middleware/hr-access.ts).
  * SUPER_ADMIN passes through its seeded hr:* grants like anyone else; ADMIN holds every key except
@@ -76,15 +99,32 @@
 import { Router } from "express";
 import { canViewHrms, permissions, type HrmsStatusView } from "@timesheet/shared";
 import { requireAuth } from "../middleware/auth.js";
-import { requireHrAccess } from "../middleware/hr-access.js";
+import { requireHrAccess, requireHrSettings } from "../middleware/hr-access.js";
 import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.service.js";
+import { isHrAssetKeeper } from "../services/hr-assets/keepers.js";
 import { getHrmsSettings, getHrmsStatusCached, saveHrmsSettings } from "../services/hrms-settings.service.js";
 import { hrAccessReportRouter } from "./hr-access-report.controller.js";
 import { hrApprovalsRouter } from "./hr-approvals.controller.js";
+import { hrAnnouncementsRouter } from "./hr-announcements.controller.js";
+import { hrSurveysRouter } from "./hr-surveys.controller.js";
+import { hrTrainingRouter } from "./hr-training.controller.js";
+import { hrServicesRouter } from "./hr-services.controller.js";
+import { hrAssetsRouter } from "./hr-assets.controller.js";
+import { hrJoiningRouter } from "./hr-joining.controller.js";
 import { hrExitRequestsRouter } from "./hr-exit-requests.controller.js";
+import { hrExitWorkRouter } from "./hr-exit-work.controller.js";
 import { hrExitsRouter } from "./hr-exits.controller.js";
 import { hrExportRouter } from "./hr-export.controller.js";
+import { hrExpensesRouter } from "./hr-expenses.controller.js";
+import { hrHelpRouter } from "./hr-help.controller.js";
+import { hrHiringRouter } from "./hr-hiring.controller.js";
+import { hrPayRouter } from "./hr-pay.controller.js";
+import { hrPrivateCasesRouter } from "./hr-private-cases.controller.js";
+import { hrPerformanceRouter } from "./hr-performance.controller.js";
 import { hrMyPayrollRouter } from "./hr-my-payroll.controller.js";
+import { hrApprovalChainsRouter, hrNumberSeriesRouter, hrOrganisationRouter } from "./hr-organisation.controller.js";
+import { hrHeadcountPlanRouter, hrPositionsRouter } from "./hr-positions.controller.js";
+import { hrApprovalRequestsRouter, hrRequisitionsRouter } from "./hr-requisitions.controller.js";
 import { hrPayrollExportRouter } from "./hr-payroll-export.controller.js";
 import { hrPayrollRouter } from "./hr-payroll.controller.js";
 import { hrRetentionRouter } from "./hr-retention.controller.js";
@@ -96,6 +136,7 @@ import {
   hrMyChecklistTasksRouter,
   hrPersonChecklistsRouter
 } from "./hr-checklists.controller.js";
+import { hrInsightsRouter } from "./hr-insights.controller.js";
 import { hrDocumentsRouter, hrMyDocumentsRouter, hrNoStore, hrPersonDocumentsRouter } from "./hr-documents.controller.js";
 import { hrPreJoinerDocumentsRouter, hrPreJoinersRouter } from "./hr-pre-joiners.controller.js";
 import { hrMyPoliciesRouter, hrPersonPoliciesRouter, hrPoliciesRouter, hrPrivacyNoticeRouter } from "./hr-policy-library.controller.js";
@@ -115,12 +156,14 @@ hrmsRouter.get("/status", async (req, res) => {
   const hrViewer = canViewHrms(req.user);
   // Per caller, never cached: only an hr:view holder asks the table at all.
   const user = req.user!;
-  const hasChangeRequests = hrViewer && (await hasVisibleHrChangeRequests({ id: user.id, role: user.role, permissions: user.permissions ?? [] }));
+  const hasChangeRequests = hrViewer && (await hasVisibleHrChangeRequests({ id: user.id, role: user.role, permissions: user.permissions ?? [], deniedModules: user.deniedModules }));
   const view: HrmsStatusView = {
     entitled: status.entitled,
     enabled: status.enabled,
     documentStorageMb: hrViewer ? status.documentStorageMb : 0,
-    hasChangeRequests
+    hasChangeRequests,
+    // For the menu of somebody without an HR role (phase 5 D23). A reader of HR sees the register anyway.
+    assetKeeper: !hrViewer && status.enabled.assets && !user.isAgent && (await isHrAssetKeeper({ id: user.id }))
   };
   res.json(view);
 });
@@ -129,8 +172,8 @@ hrmsRouter.get("/settings", requireHrAccess(permissions.HR_VIEW), async (_req, r
   res.json(await getHrmsSettings());
 });
 
-hrmsRouter.put("/settings", requireHrAccess(permissions.HR_CONFIG), async (req, res) => {
-  res.json(await saveHrmsSettings({ id: req.user!.id, ip: req.ip }, req.body));
+hrmsRouter.put("/settings", requireHrSettings, async (req, res) => {
+  res.json(await saveHrmsSettings({ id: req.user!.id, role: req.user!.role, ip: req.ip }, req.body));
 });
 
 hrmsRouter.use("/approvals", hrApprovalsRouter);
@@ -146,6 +189,7 @@ hrmsRouter.use("/pre-joiners", hrPreJoinersRouter);
 // Its own prefix: /probation/people/:userId never reaches /people.
 hrmsRouter.use("/probation", hrProbationRouter);
 // Phase 6: exits (two routers on one prefix), retention and exports, each under its own prefix, before /people.
+hrmsRouter.use("/exits", hrExitWorkRouter);
 hrmsRouter.use("/exits", hrExitsRouter);
 hrmsRouter.use("/exits", hrExitRequestsRouter);
 hrmsRouter.use("/retention", hrRetentionRouter);
@@ -155,6 +199,32 @@ hrmsRouter.use("/payroll", hrPayrollRouter);
 hrmsRouter.use("/payroll", hrPayrollExportRouter);
 // Phase 8: the data access log, before /people.
 hrmsRouter.use("/access-report", hrAccessReportRouter);
+// Programme phase 1: the organisation and its settings, before /people.
+hrmsRouter.use("/org", hrOrganisationRouter);
+hrmsRouter.use("/number-series", hrNumberSeriesRouter);
+hrmsRouter.use("/approval-chains", hrApprovalChainsRouter);
+// Programme phase 2.
+hrmsRouter.use("/positions", hrPositionsRouter);
+hrmsRouter.use("/headcount-plan", hrHeadcountPlanRouter);
+hrmsRouter.use("/requisitions", hrRequisitionsRouter);
+hrmsRouter.use("/approval-requests", hrApprovalRequestsRouter);
+// Programme phase 3.
+hrmsRouter.use("/hiring", hrHiringRouter);
+// Programme phase 5.
+hrmsRouter.use("/assets", hrAssetsRouter);
+hrmsRouter.use("/joining", hrJoiningRouter);
+// Programme phase 7.
+hrmsRouter.use("/help", hrHelpRouter);
+hrmsRouter.use("/private-cases", hrPrivateCasesRouter);
+hrmsRouter.use("/expenses", hrExpensesRouter);
+hrmsRouter.use("/performance", hrPerformanceRouter);
+hrmsRouter.use("/insights", hrInsightsRouter);
+hrmsRouter.use("/announcements", hrAnnouncementsRouter);
+hrmsRouter.use("/surveys", hrSurveysRouter);
+hrmsRouter.use("/training", hrTrainingRouter);
+hrmsRouter.use("/services", hrServicesRouter);
+// Programme phase 8.
+hrmsRouter.use("/pay", hrPayRouter);
 // The person-scoped document, policy and checklist routers BEFORE /profile and /people, which would otherwise answer them.
 hrmsRouter.use("/profile/me/documents", hrMyDocumentsRouter);
 hrmsRouter.use("/profile/me/policies", hrMyPoliciesRouter);

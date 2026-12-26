@@ -25,7 +25,7 @@ import { isUnexplainedDay, resolveDayStatus, todayKeyFor, type ShiftWindow } fro
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { isAttendanceOn } from "./attendance-punch.service.js";
 import { assertTeamScope, loadHolidays, peopleWhere, teamScopeFor } from "./attendance-team.service.js";
-import { shiftsForUsersInRange } from "./attendance-shift.service.js";
+import { rosterWorksInRange, shiftsForUsersInRange } from "./attendance-shift.service.js";
 import { dayPortions, type LeaveHalf } from "./leave-calc.js";
 import { loadApprovedLeave, type LeaveOnDay } from "./leave-query.service.js";
 import { expectedHoursByDay } from "./leave-capacity.service.js";
@@ -568,11 +568,11 @@ export const NUDGE_HOUR = 9;
 /** AttendanceInsightDismissal claim id for the nudge: one row per (person, missed date). */
 export const NUDGE_CLAIM_ID = "guard:unexplained-nudge";
 
-/** The last working day before `today`, looking back at most a week; null when there is none. Pure. */
-export function previousWorkingDay(today: string, workingDays: readonly number[]): string | null {
+/** The last working day before `today`, looking back at most a week; null when there is none. `rosterWorks`: what a published roster says of a day. Pure. */
+export function previousWorkingDay(today: string, workingDays: readonly number[], rosterWorks: (dateKey: string) => boolean | null = () => null): string | null {
   for (let back = 1; back <= 7; back += 1) {
     const d = addDays(today, -back);
-    if (workingDays.includes(new Date(`${d}T12:00:00Z`).getUTCDay())) return d;
+    if (rosterWorks(d) ?? workingDays.includes(new Date(`${d}T12:00:00Z`).getUTCDay())) return d;
   }
   return null;
 }
@@ -601,11 +601,14 @@ export async function runUnexplainedNudge(now: Date = new Date()): Promise<{ sen
 
   const planning = await getPlanningSettings();
   const people = await prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE" }, select: PERSON_SELECT });
+  const now9 = people.map((person) => ({ person, parts: zonedParts(now, person.timezone, serverTimezone) })).filter(({ parts }) => parts.hour === NUDGE_HOUR);
+  if (now9.length === 0) return { sent: 0 };
+  const todays = now9.map(({ parts }) => parts.dateKey).sort((a, b) => a.localeCompare(b));
+  const rosterWorks = await rosterWorksInRange(now9.map(({ person }) => person.id), addDays(todays[0], -7), todays.at(-1)!);
   const due: Array<{ person: Person; today: string; missed: string }> = [];
-  for (const person of people) {
-    const parts = zonedParts(now, person.timezone, serverTimezone);
-    if (parts.hour !== NUDGE_HOUR || !planning.workingDays.includes(parts.weekday)) continue;
-    const missed = previousWorkingDay(parts.dateKey, planning.workingDays);
+  for (const { person, parts } of now9) {
+    if (!(rosterWorks(person.id, parts.dateKey) ?? planning.workingDays.includes(parts.weekday))) continue;
+    const missed = previousWorkingDay(parts.dateKey, planning.workingDays, (d) => rosterWorks(person.id, d));
     if (missed) due.push({ person, today: parts.dateKey, missed });
   }
   if (due.length === 0) return { sent: 0 };

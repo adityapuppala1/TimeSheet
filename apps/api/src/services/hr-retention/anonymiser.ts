@@ -9,10 +9,12 @@
  *   - EmployeeProfile: the row is deleted (every encrypted value, the blind index, the names, the addresses, the
  *     contacts, the blood group, previousWorkEmail and workEmailChangedAt go with it). User.dateOfBirth and gender are
  *     nulled; the rest of the User row stays (timesheets, tickets and payroll history hang off it).
- *   - HrDocument: crypto-shredded exactly as DOCUMENT_PURGE does it (purgeHrDocumentTx), fileName "Erased", rejectReason
+ *   - HrDocument: crypto-shredded exactly as DOCUMENT_PURGE does it (purgeHrDocumentTx), fileName "Erased", label and rejectReason
  *     null. The bytes become unreadable at the commit; the file is unlinked after it (removeErasedHrDocumentFiles) or
  *     by the daily sweep.
- *   - HrExit: reasonEnc, interviewEnc and rehireEligible null, erasedAt set (type, status and days stay: attrition).
+ *   - HrExit: reasonEnc, interviewEnc and rehireEligible null, erasedAt set (type, status and days stay: attrition). The notes of its
+ *     clearance and handover go with it (programme phase 8 D27).
+ *   - Pay (phase 8 D27): the figures and notes of their records and of their lines in pay reviews; ids, days and reasons stay.
  *   - Checklists: HrChecklistRun.cancelReason and HrChecklistTask.note null on the person's runs (all closed: a blocker).
  *   - HrProbationReview: strengths, improvements, rating and recommendation null (the row stays as a stub).
  *   - HrChangeRequest (decided ones): reason "Erased", payloadEnc "", every mask, the sealed before value and the blind
@@ -20,6 +22,14 @@
  *   - HrPreJoiner (the JOINED one linked by userId, or the candidate): name "Former candidate", contact, designation and
  *     department null, erasedAt set.
  *   - HrPolicyAcknowledgement: ipAddress null (the acceptance itself stays as proof).
+ *   - Positions, requisitions and approval steps (programme phase 2 D13): the reason of a position that replaces the person and
+ *     the justification of a requisition that does or that they raised become "Erased"; the notes on those requests, and the
+ *     notes they wrote themselves, null. The records stay: they are the company's.
+ *   - Applications (phase 3): how they knew someone they referred, and the notes they wrote on candidates, null.
+ *   - HR help requests and expense claims (phase 7 D32): texts, names, comments and files; dates, amounts, categories and projects
+ *     stay. Private reports are not touched, and not counted: they have their own clock (hr-private-cases/maintenance.ts).
+ *   - Joining records (programme phase 5 D33): what they typed, asked and read, the plan and the background check go; an issued letter
+ *     keeps its number and days. Notes on equipment they had go. The emails to their private address leave the mail log.
  *   - The hr.* audit rows about the person: the listed free-text keys removed (audit-scrub.ts), with the record items.
  * It writes hr.retention_erased { caseId, subjectKind, counts }: ids and counts, never a name. No notice goes to anyone.
  *
@@ -45,6 +55,7 @@ import { serverTimezone } from "../../config/env.js";
 import { AppError } from "../../middleware/error.js";
 import { todayKeyFor } from "../attendance-day-status.js";
 import { auditTx } from "../audit.service.js";
+import { erasePerfTx, perfEraseItems } from "../hr-performance/erase.js";
 import { purgeHrDocumentTx, sweepPurgedHrDocumentFiles } from "../hr-documents/document-purge.handler.js";
 import { countHrAuditRowsToScrub, hrAuditRowsAboutSubjectWhere, scrubHrAuditRowsTx } from "./audit-scrub.js";
 import {
@@ -58,6 +69,17 @@ import {
   type HrRetentionDocumentFact,
   type HrRetentionPlan
 } from "./retention-rules.js";
+import { emptyHrOffersOfJoinersTx } from "../hr-offers/erase.js";
+import { eraseRosterTx, rosterEraseItems } from "../attendance-roster/subject-record.js";
+import { announcementEraseItems, eraseAnnouncementsTx } from "../hr-announcements/subject-record.js";
+import { eraseSurveysTx, surveyEraseItems } from "../hr-surveys/subject-record.js";
+import { eraseTrainingTx, trainingEraseItems } from "../hr-training/subject-record.js";
+import { assetEraseItems, eraseAssetsTx } from "../hr-assets/subject-record.js";
+import { eraseJoiningTx, forgetHrJoinerEmailsTx, joiningEraseItems } from "../hr-joining/subject-record.js";
+import { eraseExpensesTx, expenseEraseItems, hasOpenExpenseClaim } from "../hr-expenses/subject-record.js";
+import { caseEraseItems, eraseCasesTx } from "../hr-helpdesk/subject-record.js";
+import { eraseExitWorkTx } from "../hr-exit-work/subject-record.js";
+import { erasePayTx, inOpenPayReview, payEraseItems } from "../hr-pay/subject-record.js";
 import { HR_SUBJECT_INVENTORY } from "./subject-inventory.js";
 
 export const HR_RETENTION_CASE_ENTITY = "HrRetentionCase";
@@ -84,7 +106,7 @@ export const hrRetentionInvalid = (message: string) => new AppError(422, message
  * Coverage: what this file does to each inventory column marked for erasure
  * ------------------------------------------------------------------ */
 
-/** "<Model>.<column>" -> how this file erases it. EmployeeProfile is handled whole (the row is deleted). */
+/** "<Model>.<column>" -> how this file erases it. "<Model>.*": handled whole (the row is deleted). */
 export const HR_ANONYMISER_HANDLES: Readonly<Record<string, string>> = Object.freeze({
   "User.dateOfBirth": "nulled",
   "User.gender": "nulled",
@@ -95,12 +117,14 @@ export const HR_ANONYMISER_HANDLES: Readonly<Record<string, string>> = Object.fr
   "HrChangeRequest.afterMasked": "nulled",
   "HrChangeRequest.reason": "replaced by Erased",
   "HrChangeRequest.decisionNote": "nulled",
+  "HrChangeRequest.decisionNoteEnc": "nulled",
   "HrChangeRequest.matchIdx": "nulled",
   "HrDocument.fileName": "replaced by Erased",
   "HrDocument.sha256": "nulled by purgeHrDocumentTx",
   "HrDocument.dataKeyEnc": "nulled by purgeHrDocumentTx (crypto-shred)",
   "HrDocument.storageKey": "nulled when the file is unlinked (removeErasedHrDocumentFiles, the daily sweep)",
   "HrDocument.rejectReason": "nulled",
+  "HrDocument.label": "nulled",
   "HrPolicyAcknowledgement.ipAddress": "nulled",
   "HrChecklistRun.cancelReason": "nulled",
   "HrChecklistTask.note": "nulled",
@@ -109,6 +133,7 @@ export const HR_ANONYMISER_HANDLES: Readonly<Record<string, string>> = Object.fr
   "HrPreJoiner.phone": "nulled",
   "HrPreJoiner.designation": "nulled",
   "HrPreJoiner.department": "nulled",
+  "HrPreJoiner.employeeCodeReason": "nulled",
   "HrProbationReview.rating": "nulled",
   "HrProbationReview.recommendation": "nulled",
   "HrProbationReview.strengths": "nulled",
@@ -116,14 +141,93 @@ export const HR_ANONYMISER_HANDLES: Readonly<Record<string, string>> = Object.fr
   "HrExit.reasonEnc": "nulled",
   "HrExit.interviewEnc": "nulled",
   "HrExit.rehireEligible": "nulled",
+  "HrExitClearance.noteEnc": "nulled by eraseExitWorkTx",
+  "HrExitHandover.note": "nulled by eraseExitWorkTx",
+  "HrPayRecord.payEnc": "nulled by erasePayTx",
+  "HrPayRecord.noteEnc": "nulled by erasePayTx",
+  "HrPayRoundLine.payEnc": "nulled by erasePayTx",
+  "HrPayRoundLine.noteEnc": "nulled by erasePayTx",
+  "HrPosition.reason": "replaced by Erased",
+  "HrRequisition.justification": "replaced by Erased",
+  "HrApprovalStep.note": "nulled",
+  "HrApplication.referralRelationship": "nulled",
+  "HrApplication.referralNote": "nulled",
+  "HrApplicationEvent.text": "nulled on their notes, rejections, referrals and offer recommendations; a message sent to a candidate stays the company's",
+  "HrPerfEntry.finalRating": "nulled by erasePerfTx",
+  "HrPerfEntry.acknowledgementComment": "nulled by erasePerfTx",
+  "HrPerfEntry.hrNotes": "nulled by erasePerfTx",
+  "HrPerfSheet.goals": "nulled by erasePerfTx",
+  "HrPerfSheet.sentGoals": "nulled by erasePerfTx",
+  "HrPerfSheet.note": "nulled by erasePerfTx",
+  "HrPerfGoalChange.reason": "nulled by erasePerfTx",
+  "HrPerfGoalChange.beforeGoals": "nulled by erasePerfTx",
+  "HrPerfGoalChange.afterGoals": "nulled by erasePerfTx",
+  "HrPerfGoalChange.note": "nulled by erasePerfTx",
+  "HrPerfCheckIn.progress": "nulled by erasePerfTx",
+  "HrPerfCheckIn.comment": "nulled by erasePerfTx",
+  "HrPerfReview.content": "nulled by erasePerfTx",
+  "HrPerfReview.score": "nulled by erasePerfTx",
+  "HrPerfReview.workFacts": "nulled by erasePerfTx",
+  "HrPerfReview.returnedNote": "nulled by erasePerfTx",
+  "HrPerfPeerRequest.strengths": "nulled by erasePerfTx, in feedback about them; what they wrote stays with the colleague",
+  "HrPerfPeerRequest.improvements": "nulled by erasePerfTx, in feedback about them; what they wrote stays with the colleague",
+  "HrPerfRatingChange.fromRating": "nulled by erasePerfTx",
+  "HrPerfRatingChange.toRating": "nulled by erasePerfTx",
+  "HrPerfRatingChange.reason": "nulled by erasePerfTx",
+  "HrImprovementPlan.reason": "nulled by erasePerfTx",
+  "HrImprovementPlan.targets": "nulled by erasePerfTx",
+  "HrImprovementPlan.support": "nulled by erasePerfTx",
+  "HrImprovementPlan.extensions": "nulled by erasePerfTx",
+  "HrImprovementPlan.outcome": "nulled by erasePerfTx",
+  "HrImprovementPlan.outcomeNote": "nulled by erasePerfTx",
+  "HrImprovementPlanNote.progress": "nulled by erasePerfTx",
+  "HrImprovementPlanNote.note": "nulled by erasePerfTx",
+  "HrCase.subject": "replaced by Erased",
+  "HrCase.detailsEnc": "nulled by eraseCasesTx",
+  "HrCase.ratingCommentEnc": "nulled by eraseCasesTx",
+  "HrCaseEvent.textEnc": "nulled by eraseCasesTx, in their own cases; what they wrote on a colleague's stays with the colleague",
+  "HrCaseEvent.fromText": "nulled by eraseCasesTx",
+  "HrCaseEvent.toText": "nulled by eraseCasesTx",
+  "HrCaseFile.nameEnc": "nulled by eraseCasesTx",
+  "HrCaseFile.sha256": "nulled by eraseCasesTx",
+  "HrCaseFile.dataKeyEnc": "nulled by eraseCasesTx",
+  "HrExpenseClaim.title": "replaced by Erased",
+  "HrExpenseClaim.returnNote": "nulled by eraseExpensesTx",
+  "HrExpenseLine.note": "replaced by Erased",
+  "HrExpenseLine.reason": "emptied by eraseExpensesTx",
+  "HrExpenseReceipt.nameEnc": "nulled by eraseExpensesTx",
+  "HrExpenseReceipt.sourceSha256": "nulled by eraseExpensesTx",
+  "HrExpenseReceipt.sha256": "nulled by eraseExpensesTx",
+  "HrExpenseReceipt.dataKeyEnc": "nulled by eraseExpensesTx",
+  "HrJoinerLink.*": "row deleted by eraseJoiningTx",
+  "HrJoinerPortal.*": "row deleted by eraseJoiningTx",
+  "HrJoinerDetails.*": "row deleted by eraseJoiningTx",
+  "HrJoinerPolicyRead.*": "row deleted by eraseJoiningTx",
+  "HrJoinerQuestion.*": "row deleted by eraseJoiningTx",
+  "HrJoiningPlan.*": "row deleted by eraseJoiningTx",
+  "HrBackgroundCheck.*": "row deleted by eraseJoiningTx",
+  "HrDocumentHint.*": "row deleted by purgeHrDocumentTx",
+  "HrLetter.personName": "replaced by Erased; a draft is deleted",
+  "HrLetter.letterEnc": "nulled by eraseJoiningTx",
+  "HrLetter.payEnc": "nulled by eraseJoiningTx",
+  "HrAssetIssue.note": "emptied by eraseAssetsTx",
+  "HrAssetIssue.confirmNote": "emptied by eraseAssetsTx",
+  "HrAssetEvent.note": "emptied by eraseAssetsTx on the moves of their equipment",
+  "HrAnnouncementReceipt.*": "row deleted by eraseAnnouncementsTx",
+  "HrSurveyInvite.*": "row deleted by eraseSurveysTx",
+  "HrSurveyNamedAnswer.*": "row deleted by eraseSurveysTx",
+  "HrTrainingRecord.*": "row deleted by eraseTrainingTx",
+  "HrTrainingCertificate.nameEnc": "nulled by shredCertificatesTx",
+  "HrTrainingCertificate.sha256": "nulled by shredCertificatesTx",
+  "HrTrainingCertificate.dataKeyEnc": "nulled by shredCertificatesTx",
   "AuditLog.metadata": "free-text keys removed (audit-scrub.ts)"
 });
 
 /** Inventory columns marked for erasure that this file does not handle. Must be empty. */
 export function hrAnonymiserCoverageGaps(): string[] {
-  return HR_SUBJECT_INVENTORY.filter((c) => c.erase !== "keep")
+  return HR_SUBJECT_INVENTORY.filter((c) => c.erase !== "keep" && c.erase !== "candidate_rule")
     .map((c) => `${c.model}.${c.column}`)
-    .filter((key) => !(key in HR_ANONYMISER_HANDLES) && !(key.startsWith("EmployeeProfile.") && "EmployeeProfile.*" in HR_ANONYMISER_HANDLES));
+    .filter((key) => !(key in HR_ANONYMISER_HANDLES) && !(`${key.split(".")[0]}.*` in HR_ANONYMISER_HANDLES));
 }
 
 function assertCoverage(): void {
@@ -209,6 +313,30 @@ async function checklistFacts(db: Prisma.TransactionClient, where: Prisma.HrChec
   };
 }
 
+/** Timeline entries of an application that hold what a member of staff wrote themselves. */
+const OWN_WORDS = ["NOTE", "REJECTED", "APPLIED_AGAIN", "OFFER_ADVICE"] as const;
+
+/** What positions, requisitions, approval notes and applications still say about the person, or in their words (phase 2 and 3 D13). */
+async function hiringItems(db: Prisma.TransactionClient, userId: string): Promise<string[]> {
+  const [positions, requisitions] = await Promise.all([
+    db.hrPosition.findMany({ where: { replacementForId: userId }, select: { id: true, reason: true } }),
+    db.hrRequisition.findMany({ where: { OR: [{ replacesId: userId }, { requestedById: userId }] }, select: { id: true, justification: true } })
+  ]);
+  const [referrals, written] = await Promise.all([
+    db.hrApplication.findMany({ where: { referredById: userId, OR: [{ referralRelationship: { not: null } }, { referralNote: { not: null } }] }, select: { id: true } }),
+    db.hrApplicationEvent.findMany({ where: { byId: userId, kind: { in: [...OWN_WORDS] }, text: { not: null } }, select: { id: true } })
+  ]);
+  const requests = await db.hrApprovalRequest.findMany({ where: { subjectId: { in: [...positions, ...requisitions].map((r) => r.id) } }, select: { id: true } });
+  const steps = await db.hrApprovalStep.findMany({ where: { note: { not: null }, OR: [{ personId: userId }, { requestId: { in: requests.map((r) => r.id) } }] }, select: { id: true } });
+  return [
+    ...positions.filter((p) => p.reason !== HR_ERASED_TEXT).map((p) => `position:${p.id}`),
+    ...requisitions.filter((r) => r.justification !== HR_ERASED_TEXT).map((r) => `requisition:${r.id}`),
+    ...steps.map((s) => `step:${s.id}`),
+    ...referrals.map((a) => `referral:${a.id}`),
+    ...written.map((e) => `entry:${e.id}`)
+  ];
+}
+
 /** OPEN_EXIT, OPEN_RUN and PENDING_REQUEST, in that order. Any PENDING request of another kind blocks, even one past its
  *  expiresAt: it is still PENDING until the engine flips it, and an erase must not race its decision (a RETENTION_ERASE
  *  request never blocks its own erase). */
@@ -216,11 +344,13 @@ function userRecordBlockers(f: {
   exits: readonly { status: string }[];
   openRun: boolean;
   requests: readonly { status: string; kind: string }[];
+  /** Phase 8 D27: a line of theirs in a pay review that is not finished waits for a decision too. */
+  openPayReview: boolean;
 }): HrRetentionBlocker[] {
   const out: HrRetentionBlocker[] = [];
   if (f.exits.some((e) => e.status === "SUBMITTED" || e.status === "ACCEPTED")) out.push("OPEN_EXIT");
   if (f.openRun) out.push("OPEN_RUN");
-  if (f.requests.some((r) => r.status === "PENDING" && r.kind !== "RETENTION_ERASE")) out.push("PENDING_REQUEST");
+  if (f.openPayReview || f.requests.some((r) => r.status === "PENDING" && r.kind !== "RETENTION_ERASE")) out.push("PENDING_REQUEST");
   return out;
 }
 
@@ -243,18 +373,32 @@ async function planUser(db: Prisma.TransactionClient, userId: string, today: str
   const formerEmployee = user.deletedAt !== null || user.status === "INACTIVE";
   if (!formerEmployee) blockers.push("ACTIVE");
 
-  const [recordYears, exits, preJoiners, profile, reviews, requests, acks] = await Promise.all([
+  const [recordYears, exits, preJoiners, profile, reviews, requests, acks, hiring, performance, helpdesk, expenses] = await Promise.all([
     recordYearsOf(db),
     db.hrExit.findMany({ where: { userId: id }, select: { id: true, status: true, lastWorkingDate: true, erasedAt: true } }),
     db.hrPreJoiner.findMany({ where: { userId: id }, select: { id: true, erasedAt: true } }),
     db.employeeProfile.findUnique({ where: { userId: id }, select: { userId: true } }),
     db.hrProbationReview.findMany({ where: { userId: id }, select: { id: true, rating: true, recommendation: true, strengths: true, improvements: true } }),
     db.hrChangeRequest.findMany({ where: { subjectUserId: id }, select: { id: true, kind: true, status: true, erasedAt: true } }),
-    db.hrPolicyAcknowledgement.findMany({ where: { userId: id, ipAddress: { not: null } }, select: { id: true } })
+    db.hrPolicyAcknowledgement.findMany({ where: { userId: id, ipAddress: { not: null } }, select: { id: true } }),
+    hiringItems(db, id),
+    perfEraseItems(db, id),
+    caseEraseItems(db, id),
+    expenseEraseItems(db, id)
   ]);
   const preJoinerIds = preJoiners.map((p) => p.id);
+  const [joining, assets, roster, pay, openPayReview, announcements, surveys, training] = await Promise.all([
+    joiningEraseItems(db, { userId: id, preJoinerIds }),
+    assetEraseItems(db, id),
+    rosterEraseItems(db, id),
+    payEraseItems(db, id),
+    inOpenPayReview(db, id),
+    announcementEraseItems(db, id),
+    surveyEraseItems(db, id),
+    trainingEraseItems(db, id)
+  ]);
   const checklists = await checklistFacts(db, { OR: [{ subjectUserId: id }, ...(preJoinerIds.length > 0 ? [{ preJoinerId: { in: preJoinerIds } }] : [])] });
-  blockers.push(...userRecordBlockers({ exits, openRun: checklists.open, requests }), ...holdBlocker(opts.caseRow, today));
+  blockers.push(...userRecordBlockers({ exits, openRun: checklists.open, requests, openPayReview }), ...((await hasOpenExpenseClaim(db, id)) ? (["OPEN_CLAIM"] as const) : []), ...holdBlocker(opts.caseRow, today));
 
   const documents = await db.hrDocument.findMany({
     where: { OR: [{ userId: id }, ...(preJoinerIds.length > 0 ? [{ preJoinerId: { in: preJoinerIds } }] : [])] },
@@ -276,7 +420,18 @@ async function planUser(db: Prisma.TransactionClient, userId: string, today: str
     // A RETENTION_ERASE request is the record of an erase (a case id and a hash, no personal data): it is kept.
     change_requests: requests.filter((r) => r.status !== "PENDING" && r.kind !== "RETENTION_ERASE" && r.erasedAt === null && r.id !== opts.excludeRequestId).map((r) => r.id),
     pre_joiner: preJoiners.filter((p) => p.erasedAt === null).map((p) => p.id),
-    acknowledgements: acks.map((a) => a.id)
+    acknowledgements: acks.map((a) => a.id),
+    hiring,
+    performance,
+    helpdesk,
+    expenses,
+    joining,
+    assets,
+    roster,
+    pay,
+    announcements,
+    surveys,
+    training
   };
   const erasable = documents.filter((d) => d.purgedAt === null || d.fileName !== HR_ERASED_TEXT);
   const facts = await documentFacts(db, erasable, recordYears);
@@ -321,7 +476,7 @@ async function planPreJoiner(db: Prisma.TransactionClient, preJoinerId: string, 
   const documents = await db.hrDocument.findMany({ where: { preJoinerId: row.id, userId: null }, select: { id: true, typeId: true, purgedAt: true, fileName: true } });
   const erasable = documents.filter((d) => d.purgedAt === null || d.fileName !== HR_ERASED_TEXT);
   const facts = await documentFacts(db, erasable, DEFAULT_RECORD_YEARS);
-  const records: Partial<Record<HrRecordCategory, string[]>> = { pre_joiner: row.erasedAt === null ? [row.id] : [], checklists: checklists.items };
+  const records: Partial<Record<HrRecordCategory, string[]>> = { pre_joiner: row.erasedAt === null ? [row.id] : [], checklists: checklists.items, joining: await joiningEraseItems(db, { userId: null, preJoinerIds: [row.id] }) };
   const plan = retentionDay === null ? EMPTY_PLAN : hrPreJoinerRetentionPlan({ retentionDay, documents: facts, records }, today);
   return {
     subject: { kind: "PRE_JOINER", preJoinerId: row.id },
@@ -359,6 +514,8 @@ function emptyCounts(): Counts {
 }
 
 async function eraseProfile(tx: Prisma.TransactionClient, userId: string, rowIds: readonly string[]): Promise<void> {
+  const held = await tx.employeeProfile.findUnique({ where: { userId }, select: { personalEmail: true } });
+  await forgetHrJoinerEmailsTx(tx, [userId], [held?.personalEmail]);
   if (rowIds.includes("EmployeeProfile")) await tx.employeeProfile.deleteMany({ where: { userId } });
   if (rowIds.includes("User")) await tx.user.update({ where: { id: userId }, data: { dateOfBirth: null, gender: null }, select: { id: true } });
 }
@@ -366,7 +523,7 @@ async function eraseProfile(tx: Prisma.TransactionClient, userId: string, rowIds
 async function eraseDocuments(tx: Prisma.TransactionClient, ids: readonly string[], actorId: string): Promise<void> {
   for (const id of ids) {
     await purgeHrDocumentTx(tx, id, actorId);
-    await tx.hrDocument.update({ where: { id }, data: { fileName: HR_ERASED_TEXT, rejectReason: null }, select: { id: true } });
+    await tx.hrDocument.update({ where: { id }, data: { fileName: HR_ERASED_TEXT, rejectReason: null, label: null }, select: { id: true } });
   }
 }
 
@@ -375,6 +532,15 @@ async function eraseChecklists(tx: Prisma.TransactionClient, rowIds: readonly st
   const taskIds = rowIds.filter((r) => r.startsWith("task:")).map((r) => r.slice(5));
   if (runIds.length > 0) await tx.hrChecklistRun.updateMany({ where: { id: { in: runIds }, status: { not: "OPEN" } }, data: { cancelReason: null } });
   if (taskIds.length > 0) await tx.hrChecklistTask.updateMany({ where: { id: { in: taskIds } }, data: { note: null } });
+}
+
+async function eraseHiring(tx: Prisma.TransactionClient, rowIds: readonly string[]): Promise<void> {
+  const idsOf = (kind: string) => ({ id: { in: rowIds.filter((r) => r.startsWith(`${kind}:`)).map((r) => r.slice(kind.length + 1)) } });
+  await tx.hrPosition.updateMany({ where: idsOf("position"), data: { reason: HR_ERASED_TEXT } });
+  await tx.hrRequisition.updateMany({ where: idsOf("requisition"), data: { justification: HR_ERASED_TEXT } });
+  await tx.hrApprovalStep.updateMany({ where: idsOf("step"), data: { note: null } });
+  await tx.hrApplication.updateMany({ where: idsOf("referral"), data: { referralRelationship: null, referralNote: null } });
+  await tx.hrApplicationEvent.updateMany({ where: idsOf("entry"), data: { text: null } });
 }
 
 /** One category's due rows, erased per D11. */
@@ -388,7 +554,7 @@ async function eraseCategory(tx: Prisma.TransactionClient, category: string, row
       return eraseDocuments(tx, rowIds, ctx.actorId);
     case "exits":
       await tx.hrExit.updateMany({ where: { id: ids }, data: { reasonEnc: null, interviewEnc: null, rehireEligible: null, erasedAt: ctx.now } });
-      return;
+      return eraseExitWorkTx(tx, rowIds);
     case "checklists":
       return eraseChecklists(tx, rowIds);
     case "probation_reviews":
@@ -397,18 +563,43 @@ async function eraseCategory(tx: Prisma.TransactionClient, category: string, row
     case "change_requests":
       await tx.hrChangeRequest.updateMany({
         where: { id: ids, status: { not: "PENDING" } },
-        data: { reason: HR_ERASED_TEXT, decisionNote: null, payloadEnc: "", beforeEnc: null, beforeMasked: null, afterMasked: null, matchIdx: null, erasedAt: ctx.now }
+        data: { reason: HR_ERASED_TEXT, decisionNote: null, decisionNoteEnc: null, payloadEnc: "", beforeEnc: null, beforeMasked: null, afterMasked: null, matchIdx: null, erasedAt: ctx.now }
       });
       return;
     case "pre_joiner":
+      await forgetHrJoinerEmailsTx(tx, rowIds, (await tx.hrPreJoiner.findMany({ where: { id: ids }, select: { personalEmail: true } })).map((p) => p.personalEmail));
       await tx.hrPreJoiner.updateMany({
         where: { id: ids },
-        data: { name: HR_FORMER_CANDIDATE_NAME, personalEmail: null, phone: null, designation: null, department: null, erasedAt: ctx.now }
+        data: { name: HR_FORMER_CANDIDATE_NAME, personalEmail: null, phone: null, designation: null, department: null, employeeCodeReason: null, erasedAt: ctx.now }
       });
+      // Programme phase 4 D30: the offer that brought them in, after the pre-joiner as conversion does. Its columns are "candidate_rule" in the inventory.
+      await emptyHrOffersOfJoinersTx(tx, rowIds, ctx.now);
       return;
     case "acknowledgements":
       await tx.hrPolicyAcknowledgement.updateMany({ where: { id: ids }, data: { ipAddress: null } });
       return;
+    case "hiring":
+      return eraseHiring(tx, rowIds);
+    case "performance":
+      return erasePerfTx(tx, rowIds, ctx.now);
+    case "helpdesk":
+      return eraseCasesTx(tx, rowIds, HR_ERASED_TEXT, ctx.now);
+    case "expenses":
+      return eraseExpensesTx(tx, rowIds, HR_ERASED_TEXT, ctx.now);
+    case "joining":
+      return eraseJoiningTx(tx, rowIds, HR_ERASED_TEXT, ctx.now);
+    case "assets":
+      return eraseAssetsTx(tx, rowIds);
+    case "roster":
+      return eraseRosterTx(tx, rowIds);
+    case "pay":
+      return erasePayTx(tx, rowIds, ctx.now);
+    case "announcements":
+      return eraseAnnouncementsTx(tx, rowIds);
+    case "surveys":
+      return eraseSurveysTx(tx, rowIds);
+    case "training":
+      return eraseTrainingTx(tx, rowIds, ctx.now);
     default:
       throw new Error("Unknown retention category.");
   }

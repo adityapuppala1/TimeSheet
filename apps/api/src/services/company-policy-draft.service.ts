@@ -28,8 +28,10 @@ import { AppError } from "../middleware/error.js";
 import { assertCompanyPolicyDraftAiReady, draftCompanyPolicyText } from "./ai.service.js";
 import { audit } from "./audit.service.js";
 import { sanitiseCompanyPolicyDraft } from "./company-policy-draft-prompt.js";
+import { isHrProviderStop } from "./hr-ai-provider.js";
 import { assertHrmsModuleEnabled } from "./hrms-settings.service.js";
 import { extractRequirementsImportText } from "./requirements-doc-import.service.js";
+import { assertUploadIsClean } from "./virus-scan.service.js";
 
 interface DraftActor {
   id: string;
@@ -87,9 +89,11 @@ export async function readHrPolicyDraftFile(actor: DraftActor, upload: { buffer:
   try {
     await assertCompanyPolicyDraftAiReady();
   } catch (error) {
-    if (error instanceof AppError) return { ready: false, result: blank(AI_OFF_MESSAGE) };
+    if (error instanceof AppError) return { ready: false, result: blank(isHrProviderStop(error) ? error.message : AI_OFF_MESSAGE) };
     throw error;
   }
+  // Scanned before a parser reads it, even though it is not stored here.
+  await assertUploadIsClean(upload.buffer, "HR policy");
   // The extractor picks by extension; the name is fixed so only the sniffed kind decides.
   const { text } = await extractRequirementsImportText({ buffer: upload.buffer, originalname: `policy.${kind}` });
   const clean = text.replace(/\r\n?/g, "\n").trim();
@@ -112,7 +116,7 @@ export async function draftHrPolicyFromText(read: HrPolicyDraftText, options: { 
   } catch (error) {
     if (options.signal?.aborted) throw aborted();
     // Budget reached mid-way, provider down, timeout: degrade, never a 5xx for something HR can work around.
-    if (error instanceof AppError) return blank(AI_FAILED_MESSAGE);
+    if (error instanceof AppError) return blank(isHrProviderStop(error) ? error.message : AI_FAILED_MESSAGE);
     throw error;
   }
   if (options.signal?.aborted) throw aborted();

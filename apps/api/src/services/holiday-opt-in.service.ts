@@ -19,6 +19,7 @@ import { AppError } from "../middleware/error.js";
 import { todayKeyFor } from "./attendance-day-status.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
 import { audit } from "./audit.service.js";
+import { assertEmployeeById } from "./people-visibility.service.js";
 
 const key = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -51,6 +52,7 @@ export function withinOptionalCap(max: number | null, taken: number): boolean {
 
 export async function optInHoliday(userId: string, holidayId: string, now: Date = new Date()) {
   await assertOn();
+  await assertEmployeeById(userId);
   const { holiday } = await loadEligible(userId, holidayId, now);
   const year = holiday.date.getUTCFullYear();
   const result = await prisma.$transaction(async (tx) => {

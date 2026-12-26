@@ -29,6 +29,7 @@ import { audit } from "./audit.service.js";
 import { attendanceOrLeaveOn } from "./leave-capacity.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { isLeaveOn, listTeamLeave } from "./leave.service.js";
+import { roleHasModule } from "./module-access.service.js";
 
 export const FEED_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 const NOT_FOUND = "Calendar feed not found";
@@ -169,10 +170,11 @@ export async function renderFeed(file: string, now: Date = new Date()): Promise<
   if (!owner) throw new AppError(404, NOT_FOUND);
   const { person } = owner;
   const role = String(person.role?.name ?? "EMPLOYEE");
+  if (!(await roleHasModule(role, "leave.calendar_feed"))) throw new AppError(404, NOT_FOUND);
   const today = todayKeyFor(now, person.timezone, serverTimezone);
   const leaveOn = await isLeaveOn();
   const team = parsed.kind === "team";
-  if (team && (!teamScopeFor(role) || !leaveOn)) throw new AppError(404, NOT_FOUND);
+  if (team && (!teamScopeFor(role) || !leaveOn || !(await roleHasModule(role, "leave.who_is_off")))) throw new AppError(404, NOT_FOUND);
   const events = team ? await teamEvents(person, role, today) : await myEvents(person, today, leaveOn);
   await prisma.calendarFeedToken.update({ where: { id: owner.rowId }, data: { lastUsedAt: now } });
   return buildFeedIcs(team ? `${person.name}'s team leave` : "My leave and holidays", events, now);

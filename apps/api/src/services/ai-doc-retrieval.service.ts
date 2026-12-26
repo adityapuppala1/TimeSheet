@@ -24,6 +24,7 @@ import { prisma } from "../config/prisma.js";
 import { ticketProjectScope } from "./ticket.service.js";
 import { decodeEmbedding, rankCandidates, tokenize } from "./ai-doc-rank.js";
 import { embedTexts } from "./ai-doc-embeddings.js";
+import { hasModule } from "./module-access.service.js";
 
 export const DOC_SOURCE_TYPES = ["TICKET", "TICKET_COMMENT", "HELP_ARTICLE"] as const;
 export type DocSourceType = (typeof DOC_SOURCE_TYPES)[number];
@@ -32,7 +33,9 @@ const CANDIDATES = 200;
 const SEMANTIC_CANDIDATES = 300;
 
 export interface DocSearchContext {
-  req: { user: { id: string; role: string; permissions: string[] } };
+  req: { user: { id: string; role: string; permissions: string[]; deniedModules?: readonly string[] } };
+  /** As in AiChatToolContext. */
+  hrData?: boolean;
 }
 
 export interface DocHit {
@@ -47,13 +50,15 @@ export interface DocHit {
 
 /** The visibility rule as a where fragment — exported so the access test can pin it. */
 export async function docAccessWhere(ctx: DocSearchContext): Promise<Prisma.AiDocChunkWhereInput> {
+  const helpIds = visibleHelpArticles(ctx.req.user.role as RoleName).map((a) => a.id);
+  const helpRule: Prisma.AiDocChunkWhereInput = { sourceType: "HELP_ARTICLE", sourceId: { in: helpIds } };
+  if (!hasModule(ctx.req.user, "tickets.items")) return helpRule;
   const scope = await ticketProjectScope(ctx.req);
   const ticketRule: Prisma.AiDocChunkWhereInput = {
     sourceType: { in: ["TICKET", "TICKET_COMMENT"] },
     ...(scope.unrestricted ? {} : { projectId: { in: scope.projectIds } })
   };
-  const helpIds = visibleHelpArticles(ctx.req.user.role as RoleName).map((a) => a.id);
-  return { OR: [{ sourceType: "HELP_ARTICLE", sourceId: { in: helpIds } }, ticketRule] };
+  return { OR: [helpRule, ticketRule] };
 }
 
 const SELECT = { id: true, sourceType: true, sourceId: true, parentId: true, title: true, text: true, embedding: true, embeddingModel: true } as const;
@@ -81,7 +86,7 @@ export async function searchDocuments(ctx: DocSearchContext, input: { query: str
     })) as Row[];
   }
 
-  const embedded = await embedTexts([input.query]);
+  const embedded = await embedTexts([input.query], undefined, ctx.hrData === true);
   const queryVector = embedded?.vectors[0] ? Float32Array.from(embedded.vectors[0]) : null;
   if (queryVector && embedded) {
     const semantic = (await prisma.aiDocChunk.findMany({

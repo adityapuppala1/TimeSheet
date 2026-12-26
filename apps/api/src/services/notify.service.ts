@@ -18,7 +18,10 @@ import {
   type RoleName
 } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
-import { sendMail } from "./mail.service.js";
+import { sendMail, type MailAttachment } from "./mail.service.js";
+import { isNoticeHeldBack, keepReachable } from "./module-access.service.js";
+import { isPrivateMail } from "./private-mail.js";
+import { errorCodeOf } from "../utils/error-code.js";
 import { renderEmailTemplate } from "./template-store.service.js";
 import { templates } from "./mail-templates.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
@@ -97,6 +100,11 @@ export type NotificationCategory =
    */
   | "hr.checklist_assigned"
   /**
+   * An administrator did something the others should know about: decided a request of their own because nobody
+   * else could, changed an approval chain, added a kiosk (admin-notices.ts). In-app ONLY (`null` below).
+   */
+  | "admin.notice"
+  /**
    * HRMS 4a (D10): the daily overdue digest, one notice per assignee ("You have overdue checklist
    * tasks") and one per HR digest recipient for tasks nobody owns. Fixed copy: never a person, a task
    * or a count. It asks someone to act, so it shares the leave-requested toggle like
@@ -138,6 +146,57 @@ export type NotificationCategory =
    * `hr.*` category.
    */
   | "hr.payroll_action"
+  /**
+   * HRMS programme phase 2 (D12): an approval request (a requisition or a position) waits for this person. The code and the title
+   * only, never the reason or a person. Shares the leave-requested toggle like `hr.exit_action`; exempt from the audit BCC like
+   * every `hr.*` category.
+   */
+  | "hr.approval_waiting"
+  /** The same request was approved or rejected: to the requester. Shares the leave-decided toggle like `hr.exit`. */
+  | "hr.approval_decided"
+  /** Programme phase 3 (D12): a new application, to the job's recruiter. In-app only: the job's code and title, never the candidate. */
+  | "hr.application_new"
+  /** Programme phase 4 (D7): an interview was arranged, changed or called off, to its interviewers. The email with the .ics goes through
+   *  dispatchTransactional: an invitation has no toggle. Job and round only, never the candidate. */
+  | "hr.interview"
+  /** Programme phase 4 (D12): feedback is due, to the interviewer. It asks someone to act, like hr.approval_waiting. */
+  | "hr.feedback_due"
+  /** Programme phase 4 (D12, D13, D26): what became of an offer or of missing feedback. In-app only: a code and a title, never the
+   *  candidate or the pay. */
+  | "hr.hiring_update"
+  /** Programme phase 7 (D16): something moved in HR help, an HR case or a private report. The same words for both, to the person and
+   *  to the committee, without metadata: admins read the email log. */
+  | "hr.help_update"
+  /** Programme phase 7 (D31): to the people who work on an HR case: new, answered or past its time. Code and category only. */
+  | "hr.case_work"
+  /** Programme phase 7 (D31): an expense claim was paid, or sent back by finance. The code only. */
+  | "hr.expense_paid"
+  | "hr.expense_returned"
+  /** Programme phase 5 (D26, D28): equipment was issued to this person, or must come back. Its type and number only. */
+  | "hr.asset"
+  /** Programme phase 5 (D12, D19, D20): joining, in-app only: a joiner asked something, details were decided, a letter is ready. */
+  | "hr.joining_update"
+  /** Programme phase 8 (D26): exits and pay. Fixed copy: never the leaver, a type, a reason or an amount.
+   *  A department has something to sign off; a settlement is due; work was handed over to this person. */
+  | "hr.exit_clearance"
+  | "hr.exit_settlement"
+  | "hr.exit_handover"
+  /** To the person, on the first day of a pay record they may see. To managers and the maker of a pay review. */
+  | "hr.pay_record"
+  | "hr.pay_round"
+  /** Programme phase 6 (D19): goals, reviews, feedback and improvement plans. The cycle's name and a count only. */
+  | "hr.performance"
+  | "hr.announcement"
+  | "hr.survey"
+  | "hr.training"
+  /** An outside service: a check is finished, a letter came back, something could not be sent. Never a name or a result. */
+  | "hr.service"
+  /** Programme phase 9 (D21): HR reminds the people who have to act. The text is HR's own; the link goes to that person's own list. */
+  | "hr.reminder"
+  /** Programme phase 9: the weekly roster. News (a new roster, an answer to a swap), and what waits for this person (a swap). Never a
+   *  name, a shift or a number. */
+  | "attendance.roster"
+  | "attendance.roster_action"
   | "ticket.assigned"
   | "ticket.status_changed"
   | "ticket.commented"
@@ -350,6 +409,8 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.policy_published": null,
   // In-app only (plan 4a D10): the overdue digest is the one checklist mail.
   "hr.checklist_assigned": null,
+  // In-app only: see admin-notices.ts.
+  "admin.notice": null,
   // A request to act (overdue tasks), like hr.document_expiring.
   "hr.checklist_overdue": "emailLeaveRequested",
   // Plan 6 D16: outcomes like hr.probation; requests to act (and the retention digest) like hr.probation_reminder.
@@ -359,6 +420,40 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   // Plan 7 D17: outcomes like hr.probation; requests to act like hr.probation_reminder.
   "hr.payroll": "emailLeaveDecided",
   "hr.payroll_action": "emailLeaveRequested",
+  // Programme phase 2 D12: a request to act, and its outcome.
+  "hr.approval_waiting": "emailLeaveRequested",
+  "hr.approval_decided": "emailLeaveDecided",
+  // Programme phase 3 D12: in-app only. The emails to candidates go through dispatchTransactional.
+  "hr.application_new": null,
+  // Programme phase 4: the invitation email is transactional; the updates are in-app only.
+  "hr.interview": null,
+  "hr.feedback_due": "emailLeaveRequested",
+  "hr.hiring_update": null,
+  // Programme phase 7.
+  "hr.help_update": "emailLeaveDecided",
+  "hr.case_work": "emailLeaveRequested",
+  "hr.expense_paid": "emailLeaveDecided",
+  "hr.expense_returned": "emailLeaveDecided",
+  // Programme phase 5: a request to act; the updates are in-app only.
+  "hr.asset": "emailLeaveRequested",
+  "hr.joining_update": null,
+  // Programme phase 8 D26: requests to act; the pay record is an outcome.
+  "hr.exit_clearance": "emailLeaveRequested",
+  "hr.exit_settlement": "emailLeaveRequested",
+  "hr.exit_handover": "emailLeaveRequested",
+  "hr.pay_record": "emailLeaveDecided",
+  "hr.pay_round": "emailLeaveRequested",
+  // Programme phase 6 D19: mostly a request to act.
+  "hr.performance": "emailLeaveRequested",
+  // News from HR, a survey to answer, a course to take.
+  "hr.announcement": "emailLeaveRequested",
+  "hr.survey": "emailLeaveRequested",
+  "hr.training": "emailLeaveRequested",
+  "hr.service": "emailLeaveRequested",
+  // Programme phase 9: news like a decided request, and requests to act.
+  "hr.reminder": "emailLeaveRequested",
+  "attendance.roster": "emailLeaveDecided",
+  "attendance.roster_action": "emailLeaveRequested",
   "ticket.assigned": "emailTicketAssigned",
   "ticket.status_changed": "emailTicketStatusChanged",
   "ticket.commented": "emailTicketCommented",
@@ -465,7 +560,10 @@ const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCate
   // AI weekly summary: about a manager's own team, for that manager. Anomalies: a sensitive observation
   // about one person, for their manager and the admins only (like the absence score).
   "attendance.ai_weekly_summary",
-  "attendance.anomaly"
+  "attendance.anomaly",
+  // The roster: about the recipient's own days, or a swap they have to answer.
+  "attendance.roster",
+  "attendance.roster_action"
 ]);
 
 /** True when a category's email goes to its recipient only, never to the audit BCC. */
@@ -498,6 +596,14 @@ export async function dispatchNotification(args: DispatchArgs) {
   });
   if (!recipient || recipient.deletedAt || recipient.status !== "ACTIVE") return;
 
+  // Roles & access: no notice and no mail about a module this person has lost in every role they hold
+  // (module-access.service.ts). A cached read, and no work at all while nothing is switched off.
+  const heldRoleNames = resolveHeldRoles(
+    recipient.role.name as RoleName,
+    recipient.userRoles.map((ur) => ur.role.name as RoleName)
+  );
+  if (await isNoticeHeldBack(heldRoleNames, { templateKey: args.email?.templateKey ?? args.category, link: args.link })) return;
+
   await prisma.notification.create({
     data: {
       userId: args.userId,
@@ -524,10 +630,6 @@ export async function dispatchNotification(args: DispatchArgs) {
   // muting a broadcast-noise role like SUPER_ADMIN for a category would also silently kill mail
   // that reached this person for an unrelated, targeted reason (e.g. they are also someone's real
   // manager, resolved via managerId, and hold the MANAGER role too) — this was a real reported bug.
-  const heldRoleNames = resolveHeldRoles(
-    recipient.role.name as RoleName,
-    recipient.userRoles.map((ur) => ur.role.name as RoleName)
-  );
   const mutes = settings.emailRoleMutes as EmailRoleMutes | null;
   if (field && heldRoleNames.every((name) => isEmailRoleMuted(mutes, field as keyof NotificationPreferences, name))) {
     return;
@@ -559,7 +661,9 @@ export async function dispatchNotification(args: DispatchArgs) {
       ...(skipsAuditBcc(args.category) ? { skipBcc: true } : {})
     });
   })().catch((error) => {
-    console.error(`[notify] detached email send failed for ${args.category}:`, (error as Error).message);
+    // A private notice is not named, and the message of its error is not repeated (see private-mail.ts).
+    if (isPrivateMail(args.category)) console.error(`[notify] detached email send failed: ${errorCodeOf(error)}`);
+    else console.error(`[notify] detached email send failed for ${args.category}:`, (error as Error).message);
   });
 }
 
@@ -585,10 +689,11 @@ export async function dispatchInAppToMany(args: {
   if (SETTINGS_FIELD[args.category] !== null) {
     throw new Error(`dispatchInAppToMany refuses "${args.category}": it has an email leg, use dispatchNotification`);
   }
-  if (args.userIds.length === 0) return 0;
+  const userIds = await keepReachable(args.userIds, { templateKey: args.category, link: args.link });
+  if (userIds.length === 0) return 0;
 
   const created = await prisma.notification.createMany({
-    data: args.userIds.map((userId) => ({
+    data: userIds.map((userId) => ({
       userId,
       title: args.title,
       body: args.body,
@@ -621,6 +726,10 @@ export async function dispatchTransactional(args: {
   /** Never copied to the super-admin audit BCC: for mail whose recipients ARE the super admins (the
    *  storage warning), where the BCC would only send them a second copy. */
   skipBcc?: boolean;
+  /** See mail.service.ts#SendArgs.attachments. */
+  attachments?: MailAttachment[];
+  /** Kept on the email log's row: ids and codes only. */
+  metadata?: Record<string, string>;
 }) {
   if (!args.to) {
     return { ok: false, status: "SKIPPED" as const, errorMessage: "Recipient missing" };
@@ -637,6 +746,8 @@ export async function dispatchTransactional(args: {
     headers: args.headers,
     messageId: args.messageId,
     preferenceKey: args.preferenceKey,
+    ...(args.metadata ? { metadata: args.metadata } : {}),
+    ...(args.attachments ? { attachments: args.attachments } : {}),
     ...(args.skipBcc ? { skipBcc: true } : {})
   });
 }

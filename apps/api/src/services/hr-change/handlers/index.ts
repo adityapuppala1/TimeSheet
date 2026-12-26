@@ -14,12 +14,19 @@
  *     nothing until Tasks 3 and 5 fill them.
  *   - phase 7: PAYROLL_REOPEN (services/hr-payroll/payroll-reopen.handler.ts), the first workspace-scope handler
  *     (plan 7 D5). A Task 1 stub whose apply refuses until Task 3 fills it; no route creates one before then.
+ *   - programme phase 5: JOINING_DETAILS (services/hr-joining/details-change.handler.ts)
+ *   - programme phase 8: PAY_RECORD (services/hr-pay/record-change.handler.ts) and PAY_ROUND (services/hr-pay/round.handler.ts)
+ *   - HR document changes: DOCUMENT_CHANGE (services/hr-documents/document-change.handler.ts)
  * Tests register handlers themselves after resetHrChangeHandlersForTests(); the test-only handler
  * (tests/helpers/hr-test-handler.ts) must never be imported from here.
  */
 import "../../hr-profile/profile-change.handler.js";
 import "../../hr-documents/document-purge.handler.js";
+import "../../hr-documents/document-change.handler.js";
 import "../../hr-probation/probation-extend.handler.js";
 import "../../hr-offboarding/exit-handlers.js";
 import "../../hr-retention/retention-erase.handler.js";
 import "../../hr-payroll/payroll-reopen.handler.js";
+import "../../hr-joining/details-change.handler.js";
+import "../../hr-pay/record-change.handler.js";
+import "../../hr-pay/round.handler.js";

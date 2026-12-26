@@ -155,7 +155,7 @@ async function notesFor(items: CelebrationItem[], actorId: string, now: Date): P
     const rowId = await claim(item, row, now);
     if (!rowId) continue;
     started += 1;
-    useAi ??= await getGlobalAISettings().then((s) => Boolean(s.aiEnabled)).catch(() => false);
+    useAi ??= await getGlobalAISettings().then((s) => s.aiEnabled && s.celebrationMessagesEnabled).catch(() => false);
     if (!useAi) {
       // No network call: store the template now and show it in this very response.
       await writeNote(rowId, item, actorId, false);

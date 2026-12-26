@@ -18,6 +18,8 @@
  * larger claim than any scanner delivers:
  *   - It catches KNOWN malware by signature. That is what it is for and it is worth having.
  *   - It does not catch a novel payload, and it does not make an HTML file safe.
+ *   - By default clamd answers "OK" for what it could NOT look inside: files with a password, and archives past
+ *     its limits. Those are refused here (upload-lock-check.ts), and clamd's own alerts for them get plain words.
  *   - The defences that actually stop stored XSS here are the extension allow-list in
  *     `middleware/upload.ts` (which already excludes .html, .js and .svg for exactly this reason)
  *     and the `Content-Disposition: attachment` header on `/uploads`. This service is a layer on
@@ -33,6 +35,8 @@ import net from "node:net";
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
+import { findUnreadablePart, type UnreadableReason } from "./upload-lock-check.js";
+import { checkScannerWithSamples } from "./virus-scan-samples.js";
 
 export interface ScanVerdict {
   scanned: boolean;
@@ -134,6 +138,36 @@ function clamdScan(buffer: Buffer, host: string, port: number): Promise<string> 
   });
 }
 
+/** clamd's reply, in our words. Neither OK nor FOUND is the daemon reporting a problem with itself. */
+type Reply = { kind: "ok" } | { kind: "found"; signature: string } | { kind: "error" };
+
+function readReply(raw: string): Reply {
+  if (/\bOK\s*$/.test(raw)) return { kind: "ok" };
+  // Split rather than a regex: a lazy `.+?` followed by `\s+` backtracks.
+  const foundAt = raw.indexOf(" FOUND");
+  if (foundAt === -1) return { kind: "error" };
+  return { kind: "found", signature: raw.slice(raw.indexOf("stream:") + "stream:".length, foundAt).trim() || "an unnamed signature" };
+}
+
+const REFUSED: Record<UnreadableReason, string> = {
+  locked: "it is protected with a password, so the virus scanner can't look inside. Remove the password and upload it again.",
+  "odd-packing": "it is packed in a way the virus scanner can't read. Pack the files again as an ordinary ZIP file and upload that.",
+  "too-much": "it holds more than the virus scanner can check. Split it into smaller files and upload them again."
+};
+
+/** clamd's alerts that mean "not looked at" (AlertEncrypted, AlertExceedsMax), not "malware". */
+function unreadableSignature(signature: string): UnreadableReason | null {
+  if (signature.startsWith("Heuristics.Encrypted.")) return "locked";
+  if (signature.startsWith("Heuristics.Limits.Exceeded")) return "too-much";
+  return null;
+}
+
+/** The daemon's address and error text are for the log: this answer can reach people outside the workspace. */
+function notScanned(originalName: string, detail: string): AppError {
+  console.error(`[virus-scan] a file was refused because it could not be scanned: ${detail}`);
+  return new AppError(503, `"${originalName}" couldn't be scanned for malware, so it wasn't stored. Try again in a few minutes. If it keeps happening, ask an admin to test the scanner in Workspace settings.`);
+}
+
 /** Reads the workspace's own setting. Re-read per upload rather than cached: switching scanning on
  *  must take effect on the next file, not after a process restart. */
 async function scanSettings(): Promise<{ enabled: boolean; host: string; port: number; maxBytes: number }> {
@@ -168,46 +202,50 @@ export async function assertUploadIsClean(buffer: Buffer, originalName: string):
     );
   }
 
+  const scan = (bytes: Buffer) => assertScannerFindsNothing(bytes, originalName, settings);
+  await scan(buffer);
+  // clamd's "OK" also covers what it could not look inside.
+  const reason = await findUnreadablePart(buffer, scan);
+  if (reason) throw refused(originalName, REFUSED[reason]);
+  return { scanned: true, clean: true, engine: "clamav" };
+}
+
+const refused = (originalName: string, why: string) => new AppError(422, `"${originalName}" was rejected: ${why}`);
+
+async function assertScannerFindsNothing(bytes: Buffer, originalName: string, { host, port }: { host: string; port: number }): Promise<void> {
   let raw: string;
   try {
-    raw = await clamdScan(buffer, settings.host, settings.port);
+    raw = await clamdScan(bytes, host, port);
   } catch (error) {
     // FAILS CLOSED, and this is the line that makes the setting mean something. An admin who turned
     // scanning on is told files are scanned; letting one through unscanned because the daemon is
     // down would make that statement false at exactly the moment it matters.
-    throw new AppError(
-      503,
-      `"${originalName}" couldn't be scanned for malware, so it wasn't stored. The virus scanner is unreachable (${(error as Error).message}). An admin can turn scanning off in Workspace Settings if this is expected.`
-    );
+    throw notScanned(originalName, (error as Error).message);
   }
-
-  // clamd answers `stream: OK` or `stream: <Signature> FOUND`, and `... ERROR` for its own faults.
-  if (/\bOK\s*$/.test(raw)) return { scanned: true, clean: true, engine: "clamav" };
-
-  // Split rather than a regex. `/stream:\s*(.+?)\s+FOUND/` reads fine and drew a `slow-regex`
-  // warning for real reasons — a lazy `.+?` followed by `\s+` backtracks — and while a clamd reply
-  // is short enough that it could never matter, the string operations below are both faster and
-  // easier to be sure about than an argument for why a catastrophic pattern is safe here.
-  const foundAt = raw.indexOf(" FOUND");
-  if (foundAt > -1) {
-    const afterPrefix = raw.slice(raw.indexOf("stream:") + "stream:".length, foundAt).trim();
-    const signature = afterPrefix || "an unnamed signature";
-    throw new AppError(422, `"${originalName}" was rejected: the virus scanner identified it as ${signature}.`);
+  const reply = readReply(raw);
+  if (reply.kind === "error") throw notScanned(originalName, raw || "(no response)");
+  if (reply.kind === "found") {
+    const unreadable = unreadableSignature(reply.signature);
+    throw refused(originalName, unreadable ? REFUSED[unreadable] : `the virus scanner identified it as ${reply.signature}.`);
   }
+}
 
-  // Anything else is the daemon reporting a problem with itself. Same reasoning as the catch above.
-  throw new AppError(503, `"${originalName}" couldn't be scanned for malware, so it wasn't stored. The scanner said: ${raw || "(no response)"}`);
+/** What the settings page shows after a test. `notes`: it works, but something should be set better. */
+export interface ScannerTest {
+  ok: boolean;
+  message: string;
+  version?: string;
+  notes?: string[];
 }
 
 /**
- * Connectivity check for the settings screen, mirroring `/mail/test-connection`'s contract: a
- * failure is an ANSWER, returned as `{ ok: false }`, not an exception.
+ * The test behind the settings screen, and before scanning can be switched on. A failure is an ANSWER,
+ * returned as `{ ok: false }`, not an exception.
  *
- * Uses clamd's `PING`/`PONG` and `VERSION`, so it proves the daemon is actually speaking the
- * protocol rather than merely that a TCP port is open — a port that accepts a connection and then
- * says nothing is the failure mode that looks like success.
+ * PING and VERSION prove a clamd is there. They do not prove that it checks anything, so it is also sent
+ * harmless samples (virus-scan-samples.ts): the standard test file must be recognised.
  */
-export async function testVirusScanner(): Promise<{ ok: boolean; message: string; version?: string }> {
+export async function testVirusScanner(): Promise<ScannerTest> {
   const host = env.CLAMAV_HOST || "127.0.0.1";
   const port = env.CLAMAV_PORT;
 
@@ -215,15 +253,31 @@ export async function testVirusScanner(): Promise<{ ok: boolean; message: string
   // waiting on a settings button should be told quickly.
   const command = (cmd: string) => talkToClamd(host, port, cmd, 5000);
 
+  let version: string;
   try {
     const pong = await command("PING");
     if (!/PONG/.test(pong)) return { ok: false, message: `Something is listening on ${host}:${port} but it isn't clamd — it answered "${pong}".` };
-    const version = await command("VERSION").catch(() => "");
-    return { ok: true, message: `Connected to clamd at ${host}:${port}.`, version: version || undefined };
+    version = await command("VERSION").catch(() => "");
   } catch (error) {
     return {
       ok: false,
       message: `Couldn't reach clamd at ${host}:${port}: ${(error as Error).message}. Set CLAMAV_HOST/CLAMAV_PORT, or leave scanning off.`
     };
   }
+
+  const scan = async (sample: Buffer) => {
+    const reply = await clamdScan(sample, host, port).then(readReply, (): Reply => ({ kind: "error" }));
+    return reply.kind === "found" ? reply.signature : reply.kind;
+  };
+  const { problem, notes } = await checkScannerWithSamples(scan, version, DEFAULT_MAX_BYTES);
+  if (problem) return { ok: false, message: problem, version: version || undefined };
+  return { ok: true, message: "The scanner works: it recognised the harmless test file.", version: version || undefined, notes };
+}
+
+/** Before scanning is switched on: with a scanner that does not work, every upload would be refused. */
+export async function assertScannerWorks(): Promise<void> {
+  const row = await prisma.globalTicketSettings.findUnique({ where: { id: "global" }, select: { virusScanEnabled: true } });
+  if (row?.virusScanEnabled) return;
+  const test = await testVirusScanner();
+  if (!test.ok) throw new AppError(409, `Scanning was not switched on. ${test.message}`, { code: "VIRUS_SCANNER_NOT_WORKING" });
 }

@@ -24,10 +24,12 @@ import {
   getEmailDomainStats,
   getEmailFailureBreakdown,
   getEmailHourlyBreakdown,
-  getEmailTemplateBreakdown
+  getEmailTemplateBreakdown,
+  logNamesOf
 } from "../services/email-analytics.service.js";
 import { parseIsoDay } from "../utils/date-window.js";
 import { getTransportStatus, sendMail } from "../services/mail.service.js";
+import { isPrivateMail } from "../services/private-mail.js";
 import { sanitizeEmailHtml } from "../utils/sanitize.js";
 import {
   TEMPLATE_DESCRIPTIONS,
@@ -194,14 +196,16 @@ emailTemplatesRouter.get("/:key/log", async (req, res) => {
   const key = String(req.params.key);
   if (!TEMPLATE_KEYS.includes(key)) throw new AppError(404, "Unknown template");
   const logs = await prisma.emailLog.findMany({
-    where: { template: { in: [key, `${key}.test`] } },
+    // The real sends of a private notice are not listed at all: when and to whom is what gives a private report away.
+    where: { template: { in: isPrivateMail(key) ? [`${key}.test`] : logNamesOf(key) } },
     orderBy: { createdAt: "desc" },
     take: 30
   });
   // An hr.* body names the person an HR change is about and the field changed: HR-confidential, and
   // not every super admin is HR. The row (who, when, status, error) still shows; the body does not.
+  // Nor does the metadata, which can hold the exit's or a person's id.
   // Redacted here rather than by not storing it, so a deferred HR send keeps its retry.
-  res.json(key.startsWith("hr.") ? logs.map(({ payload: _payload, ...row }) => row) : logs);
+  res.json(key.startsWith("hr.") ? logs.map(({ payload: _payload, metadata: _metadata, ...row }) => row) : logs);
 });
 
 const upsertSchema = z.object({

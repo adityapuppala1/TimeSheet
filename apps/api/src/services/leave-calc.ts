@@ -86,6 +86,8 @@ export function dayPortions(span: LeaveSpan): Map<string, LeaveHalf> {
 export interface DayRules {
   /** GlobalPlanningSettings.workingDays — 0 = Sunday … 6 = Saturday. */
   workingDays: readonly number[];
+  /** What a published roster says of the day; null or omitted = `workingDays` decides. */
+  worksOn?: (dateKey: string) => boolean | null;
   /** True when `dateKey` is a holiday in the person's calendar. */
   isHoliday: (dateKey: string) => boolean;
   /** 7.0.0: the leave type's sandwich rule (LeaveType.sandwichRule). Omitted = off. */
@@ -93,6 +95,9 @@ export interface DayRules {
   /** 7.6: LeaveType.countCalendarDays — every calendar day counts (maternity "26 weeks"). */
   calendarDays?: boolean;
 }
+
+/** A working weekday, or what the roster says of this one day. Holidays are the caller's. */
+export const isWorkday = (dateKey: string, rules: Pick<DayRules, "workingDays" | "worksOn">): boolean => rules.worksOn?.(dateKey) ?? rules.workingDays.includes(weekdayOf(dateKey));
 
 /**
  * 7.0.0 SANDWICH RULE: the weekends and holidays FULLY ENCLOSED by leave days of this one request —
@@ -105,7 +110,7 @@ export interface DayRules {
 export function sandwichedDays(span: LeaveSpan, rules: DayRules): string[] {
   if (!rules.sandwich) return [];
   const days = [...dayPortions(span).keys()];
-  const counted = days.map((d) => rules.workingDays.includes(weekdayOf(d)) && !rules.isHoliday(d));
+  const counted = days.map((d) => isWorkday(d, rules) && !rules.isHoliday(d));
   const first = counted.indexOf(true);
   const last = counted.lastIndexOf(true);
   if (first < 0 || first === last) return [];
@@ -125,7 +130,7 @@ export function countLeaveDays(span: LeaveSpan, rules: DayRules): number {
     return total;
   }
   for (const [d, half] of dayPortions(span)) {
-    if (!rules.workingDays.includes(weekdayOf(d))) continue;
+    if (!isWorkday(d, rules)) continue;
     if (rules.isHoliday(d)) continue;
     total += portionFraction(half);
   }
@@ -448,7 +453,7 @@ export function excludedDays(span: LeaveSpan, rules: DayRules & { holidayName: (
   for (const d of dayPortions(span).keys()) {
     if (sandwiched.has(d)) continue;
     const weekday = weekdayOf(d);
-    if (!rules.workingDays.includes(weekday)) {
+    if (!isWorkday(d, rules)) {
       out.push({ date: d, reason: "WEEKEND", label: WEEKDAY_NAMES[weekday] });
     } else if (rules.isHoliday(d)) {
       out.push({ date: d, reason: "HOLIDAY", label: rules.holidayName(d) ?? "Holiday" });
@@ -586,10 +591,10 @@ export function pickScopedCalendar<T extends PolicyScope & { id: string; name?: 
  * Monday for Friday gives Tue, Wed, Thu = 3; for Thursday, 2. A start today or in the past gives 0.
  * Weekends and the person's holidays are not notice. Capped at 400 so a far-future start stays cheap.
  */
-export function noticeWorkingDays(today: string, startDate: string, rules: Pick<DayRules, "workingDays" | "isHoliday">): number {
+export function noticeWorkingDays(today: string, startDate: string, rules: Pick<DayRules, "workingDays" | "worksOn" | "isHoliday">): number {
   let count = 0;
   for (let d = addDaysKey(today, 1); d < startDate && count < 400; d = addDaysKey(d, 1)) {
-    if (rules.workingDays.includes(weekdayOf(d)) && !rules.isHoliday(d)) count++;
+    if (isWorkday(d, rules) && !rules.isHoliday(d)) count++;
   }
   return count;
 }

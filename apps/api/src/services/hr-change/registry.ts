@@ -17,6 +17,12 @@
  * slip between "the value being replaced" and the apply. A handler's other writes must keep the
  * engine's lock order (D10): User rows in ascending id order, then anything else.
  *
+ * CLOSED WITHOUT APPROVAL (HR document changes, R8; DOCUMENT_CHANGE is the first). A handler that keeps something beside its
+ * request (a proposed file) cleans it up in onClosed, which the engine runs in the transaction of EVERY close that is not an
+ * approval: reject, cancel, and the one expiry flip (the daily sweep, a create that meets a stale request, a decision that meets
+ * an expired one). Reject and cancel hold the User rows and the request row; an expiry holds the request row ONLY. So onClosed
+ * may lock rows that no path locks BEFORE a request row while a request of the kind is PENDING, and never a User row.
+ *
  * WORKSPACE SCOPE (plan 7 D5; PAYROLL_REOPEN is the first). A handler with `scope: "workspace"` has no
  * person subject: its requests store subjectUserId = HR_WORKSPACE_SUBJECT_ID ("workspace", never a User
  * id). The engine skips the subject lookup and the subject lock (it locks only the maker and checker
@@ -34,9 +40,9 @@
  *   - afterApproved: a side effect after the approval COMMITTED (a notice), handed to runInBackground.
  *     A throw is logged by request id and code and never reaches the caller or undoes the approval.
  */
-import type { Prisma } from "@prisma/client";
+import type { HrChangeKind, Prisma } from "@prisma/client";
 import type { z } from "zod";
-import { hrChangeKinds, hrChangeScopes, hrmsModules, type HrChangeFlag, type HrChangeKind, type HrChangeScope, type HrmsModule } from "@timesheet/shared";
+import { hrChangeKinds, hrChangeScopes, hrmsModules, type HrChangeFlag, type HrChangeScope, type HrmsModule } from "@timesheet/shared";
 
 export interface HrActor {
   id: string;
@@ -44,6 +50,8 @@ export interface HrActor {
   role: string;
   /** The active role's resolved permission keys (req.user.permissions). */
   permissions: readonly string[];
+  /** What the active role has lost (req.user.deniedModules). The list leaves out requests of those modules. */
+  deniedModules?: readonly string[];
   ip?: string;
 }
 
@@ -67,6 +75,13 @@ export interface HrAfterApprovedContext<P> {
   checkerId: string;
   payload: P;
   before: string | null;
+}
+
+/** What onClosed gets: ids and the request's field, never a value. */
+export interface HrClosedContext {
+  requestId: string;
+  subjectUserId: string;
+  field: string;
 }
 
 export interface HrMatchIndex {
@@ -139,6 +154,10 @@ export interface HrChangeHandler<P = unknown> {
   /** Optional (plan 5 D7): runs once after an approval commits, in the background. Never runs for a
    *  rejected, flagged or failed approval. A throw is logged by request id and code only. */
   afterApproved?(ctx: HrAfterApprovedContext<P>): Promise<void>;
+  /** Optional (HR document changes, R8): the request was closed WITHOUT an approval (rejected, cancelled, expired). Runs in the
+   *  same transaction, after the status flipped; a throw undoes the close (500 HR_APPLY_FAILED unless it is an AppError). It
+   *  gets ids only and must work without the HR keys. Locks: see CLOSED WITHOUT APPROVAL above. */
+  onClosed?(tx: Prisma.TransactionClient, closed: HrClosedContext): Promise<void>;
   /** Optional (plan 7 D5): "workspace" = no person subject; subjectUserId is HR_WORKSPACE_SUBJECT_ID.
    *  Default "person". readBefore and apply get HR_WORKSPACE_SUBJECT_ID as the subject id. */
   scope?: HrChangeScope;
@@ -193,7 +212,7 @@ export function registerHrChangeHandler<P>(handler: HrChangeHandler<P>): void {
   }
   assertSubjectFlags(h);
   assertScope(h);
-  for (const hook of ["assertAvailable", "afterApproved", "refuseChecker"] as const) {
+  for (const hook of ["assertAvailable", "afterApproved", "refuseChecker", "onClosed"] as const) {
     if (h[hook] !== undefined && typeof h[hook] !== "function") throw new Error(`The ${h.kind} handler's ${hook} must be a function.`);
   }
   if (handlers.has(h.kind)) throw new Error(`An HR change handler for ${h.kind} is already registered.`);

@@ -15,7 +15,7 @@
  *     nobody's task. HrDocument has no relation to User (no FK, 1b D6), so the active humans are read first and the document queries filter on `userId IN`.
  *   - SUPERSEDED (D9, Review Focus 1): another on-file document of the same person and type with a strictly
  *     later expiresOn outdates the older one, wherever that later date falls (a renewed passport expiring in
- *     10 years is outside every window). ONE query over the candidates' people and types, filtered by the
+ *     10 years is outside every window). Of a type a person may hold several of, only the same label outdates. ONE query over the candidates' people and types, filtered by the
  *     pure supersededHrDocumentIds. A superseded document is never reminded and never listed.
  *   - The Expiring view (D11) is an HR-side read: hr:view (403 HR_DOCUMENT_QUEUE_FORBIDDEN, the 3a queue's
  *     code), hrDocumentListWhere ANDed in (a MEDICAL document is absent for a viewer without
@@ -83,6 +83,7 @@ import { templates } from "../mail-templates.js";
 import { dispatchNotification, type NotificationCategory } from "../notify.service.js";
 import { healthHrDocumentTypeIds, hrDocumentListWhere } from "./document-access.js";
 import { HR_DOCUMENT_VIEW_SELECT, buildHrDocumentViews } from "./document.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "../people-visibility.service.js";
 
 const CATEGORY = "hr.document_expiring" satisfies NotificationCategory;
 /** The Expiring view serves at most this many items (D11). */
@@ -124,13 +125,11 @@ const lower = (id: string) => id.toLowerCase();
 /** On file (header): owned, not deleted, not purged, not REJECTED. */
 const ON_FILE: Prisma.HrDocumentWhereInput = { userId: { not: null }, deletedAt: null, purgedAt: null, isCurrent: { not: false }, status: { not: "REJECTED" } };
 
-const ACTIVE_HUMAN: Prisma.UserWhereInput = { status: "ACTIVE", deletedAt: null, isAgent: false };
-
-/** Every active human (the only owners whose documents count), by lower-cased id (ids compare case-insensitively, as
+/** Every active employee (the only owners whose documents count), by lower-cased id (ids compare case-insensitively, as
  *  the database does). Read first, so the document queries filter on `userId IN (...)` and never spend a cap on a
  *  leaver's rows. */
 async function activeHumans(): Promise<Map<string, { id: string; name: string }>> {
-  const rows = await prisma.user.findMany({ where: ACTIVE_HUMAN, select: { id: true, name: true } });
+  const rows = await prisma.user.findMany({ where: ACTIVE_EMPLOYEE_WHERE, select: { id: true, name: true } });
   return new Map(rows.map((r) => [lower(r.id), r]));
 }
 
@@ -141,10 +140,10 @@ async function supersededAmong(docs: readonly { userId: string | null; typeId: s
   const typeIds = [...new Set(docs.map((d) => d.typeId))];
   const rows = await prisma.hrDocument.findMany({
     where: { AND: [ON_FILE, { userId: { in: userIds } }, { typeId: { in: typeIds } }, { expiresOn: { not: null } }] },
-    select: { id: true, userId: true, typeId: true, expiresOn: true }
+    select: { id: true, userId: true, typeId: true, label: true, expiresOn: true }
   });
   return supersededHrDocumentIds(
-    rows.flatMap((r) => (r.userId && r.expiresOn ? [{ id: r.id, userId: lower(r.userId), typeId: lower(r.typeId), expiresOn: dateKey(r.expiresOn) }] : []))
+    rows.flatMap((r) => (r.userId && r.expiresOn ? [{ id: r.id, userId: lower(r.userId), typeId: lower(r.typeId), label: r.label, expiresOn: dateKey(r.expiresOn) }] : []))
   );
 }
 
@@ -187,19 +186,19 @@ export async function listExpiringHrDocuments(actor: HrActor, query: unknown): P
   return { within, items, truncated: coming.length > LIST_MAX || expired.length > room || rows.length > LIST_MAX };
 }
 
-type LatestExpiry = { userId: string; typeId: string; expiresOn: Date };
+type LatestExpiry = { userId: string; typeId: string; label: string | null; expiresOn: Date };
 
-/** D9 + D11: each person and type's LATEST on-file expiry within `range` (so a superseded copy is never read), ordered by that date. */
+/** D9 + D11: each person, type and label's LATEST on-file expiry within `range` (so a superseded copy is never read), ordered by that date. */
 async function latestExpiries(scope: Prisma.HrDocumentWhereInput, range: Prisma.DateTimeFilter<"HrDocument">, dir: "asc" | "desc", take: number): Promise<LatestExpiry[]> {
   const groups = await prisma.hrDocument.groupBy({
-    by: ["userId", "typeId"],
+    by: ["userId", "typeId", "label"],
     where: scope,
     _max: { expiresOn: true },
     having: { expiresOn: { _max: range } },
     orderBy: { _max: { expiresOn: dir } },
     take
   });
-  return groups.flatMap((g) => (g.userId && g._max.expiresOn ? [{ userId: g.userId, typeId: g.typeId, expiresOn: g._max.expiresOn }] : []));
+  return groups.flatMap((g) => (g.userId && g._max.expiresOn ? [{ userId: g.userId, typeId: g.typeId, label: g.label, expiresOn: g._max.expiresOn }] : []));
 }
 
 /** The documents on those latest dates, in the given date order (id within a day), at most LIST_MAX + 1. */

@@ -25,7 +25,9 @@ import { validate } from "../middleware/validate.js";
 import { forgetMfaPolicy } from "../services/mfa.service.js";
 import { audit } from "../services/audit.service.js";
 import { onEmbeddingModelSaved, purgeDocIndex } from "../services/ai-doc-index.service.js";
-import { describeAutonomyCatalogue, setCapabilityLevel } from "../services/ai-autonomy.service.js";
+import { setCapabilityLevel } from "../services/ai-autonomy.service.js";
+import { saveHrDataProvider } from "../services/hr-ai-provider.js";
+import { capabilitySwitchBody, describeCapabilityCatalogue, switchCapability } from "../services/ai-capability-controls.service.js";
 import {
   assertFaceEntitlement,
   findCoveredUnenrolledUserIds,
@@ -71,7 +73,7 @@ import {
 } from "../services/ai-provider-config.service.js";
 import { getAIQualitySummary } from "../services/ai-quality.service.js";
 import { loadFindingRoutingRules, resolveFindingLocation } from "../services/finding-routing.service.js";
-import { testVirusScanner } from "../services/virus-scan.service.js";
+import { assertScannerWorks, testVirusScanner } from "../services/virus-scan.service.js";
 import {
   certificatePems,
   describeCertificate,
@@ -302,7 +304,7 @@ const ticketingSchema = z.object({
 });
 
 /**
- * POST /security/virus-scan/test — is clamd actually there?
+ * POST /security/virus-scan/test — is clamd there, and does it recognise the harmless test file?
  *
  * Same contract as `/mail/test-connection`: a failure is a 200 with `ok: false`, because "the
  * scanner is unreachable" is the ANSWER to the admin's question. It exists because the setting it
@@ -314,6 +316,7 @@ settingsRouter.post("/security/virus-scan/test", requireSuperAdmin, async (_req,
 });
 
 settingsRouter.patch("/ticketing", requireSuperAdmin, validate(ticketingSchema), async (req, res) => {
+  if (req.body.virusScanEnabled === true) await assertScannerWorks();
   const data: Record<string, unknown> = { ...req.body, updatedById: req.user!.id };
   // Normalised so "usd" and "USD" can't read as two different currencies when an attestation
   // refuses to mix them.
@@ -531,6 +534,7 @@ export const aiSettingsSchema = z.object({
       staleTicketNudgeEnabled: z.boolean().optional(),
       aiPrInlineReviewEnabled: z.boolean().optional(),
       emailFailureTriageEnabled: z.boolean().optional(),
+      celebrationMessagesEnabled: z.boolean().optional(),
       // AI quality loop — see prisma AIInteraction. NOTE: this schema is `.strict()`, so a new
       // GlobalAISettings field MUST be listed here or the PATCH 400s with no obvious cause.
       aiCaptureEnabled: z.boolean().optional(),
@@ -695,7 +699,18 @@ settingsRouter.post(
  * across every tenant database, for a screen only super admins can reach anyway.
  */
 settingsRouter.get("/ai/autonomy", requireSuperAdmin, async (_req, res) => {
-  res.json(await describeAutonomyCatalogue());
+  res.json(await describeCapabilityCatalogue());
+});
+
+/** "HR data uses": the one provider HR data may go to, or null for the same as the rest (hr-ai-provider.ts). */
+settingsRouter.put("/ai/hr-data-provider", requireSuperAdmin, async (req, res) => {
+  res.json(await saveHrDataProvider({ id: req.user!.id, ip: req.ip }, req.body));
+});
+
+/** Turn one capability on or off, wherever its switch is stored (ai-capability-controls.service.ts). Answers its catalogue entry. */
+settingsRouter.patch("/ai/capabilities/:capability/switch", requireSuperAdmin, async (req, res) => {
+  // Parsed here, not in validate(), which checks the body but hands the raw one on.
+  res.json(await switchCapability({ id: req.user!.id, ip: req.ip }, String(req.params.capability), capabilitySwitchBody.parse(req.body)));
 });
 
 const autonomySchema = z.object({

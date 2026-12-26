@@ -3,7 +3,7 @@
  *
  * Two-key gate, like attendance and change management: a module is ON only when the plan entitles
  * it (PlanTierLimit hrms*Enabled, after overrides) AND the workspace switched it on here. On top:
- *   - documents, onboarding, offboarding and payroll each need core (entitled and switched on);
+ *   - every other module needs core (entitled and switched on);
  *   - payroll also needs the attendance entitlement (it exports attendance).
  *
  * Downgrades (Review Focus 3): the switches are never rewritten when a plan loses a module. The
@@ -37,11 +37,15 @@ import {
   HR_ACCESS_LOG_RETENTION_DEFAULT_YEARS,
   HR_PAYROLL_DEFAULT_PROFILE,
   HR_RETENTION_DEFAULT_YEARS,
+  SUPER_ADMIN_ONLY_SETTINGS,
+  SUPER_ADMIN_ONLY_TO_SWITCH_OFF,
   HRMS_DEFAULT_CHECKPOINTS,
   hrmsModules,
   hrAccessLogRetentionYearsSchema,
+  hrOverBudgetRules,
   hrPayrollProfiles,
   isHrPayrollProfile,
+  isHrmsModuleReady,
   hrRetentionYearsSchema,
   type EmploymentTypeKey,
   type HrmsModule,
@@ -56,6 +60,7 @@ import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
 import { hrKeyRingConfigured } from "../utils/hr-crypto.js";
 import { audit } from "./audit.service.js";
 import { getPlanningEntitlements } from "./plan-limits.service.js";
+import { withoutReservedSettings, withoutReservedSwitchOffs, type SettingsActor } from "./super-admin-settings.js";
 
 export const HRMS_SETTINGS_ID = "global";
 
@@ -67,7 +72,18 @@ const MODULE_SWITCH = {
   documents: "documentsEnabled",
   onboarding: "onboardingEnabled",
   offboarding: "offboardingEnabled",
-  payroll: "payrollEnabled"
+  payroll: "payrollEnabled",
+  positions: "positionsEnabled",
+  hiring: "hiringEnabled",
+  performance: "performanceEnabled",
+  helpdesk: "helpdeskEnabled",
+  expenses: "expensesEnabled",
+  assets: "assetsEnabled",
+  pay: "payEnabled",
+  announcements: "announcementsEnabled",
+  surveys: "surveysEnabled",
+  training: "trainingEnabled",
+  connectors: "connectorsEnabled"
 } as const satisfies Record<HrmsModule, keyof HrmsSettingsInput>;
 
 /** Names in the "<Label> is not included in this plan." refusal. */
@@ -76,7 +92,18 @@ const MODULE_LABEL: Record<HrmsModule, string> = {
   documents: "HR documents",
   onboarding: "Onboarding",
   offboarding: "Offboarding",
-  payroll: "Payroll hand-off"
+  payroll: "Payroll hand-off",
+  positions: "Positions",
+  hiring: "Hiring",
+  performance: "Performance",
+  helpdesk: "HR help",
+  expenses: "Expenses",
+  assets: "Assets",
+  pay: "Pay records",
+  announcements: "Announcements",
+  surveys: "Surveys",
+  training: "Training",
+  connectors: "Outside services"
 };
 
 /* ------------------------------------------------------------------ *
@@ -108,7 +135,21 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
     // Plan 7 D9: optional on a save, like the retention period.
     payrollExportProfile: z.enum(hrPayrollProfiles, "Choose one of the export formats.").optional(),
     // Gap fix A5: optional on a save, like the two above.
-    accessLogRetentionYears: hrAccessLogRetentionYearsSchema.optional()
+    accessLogRetentionYears: hrAccessLogRetentionYearsSchema.optional(),
+    // Programme phase 2 D2: optional on a save, like the ones above.
+    positionsEnabled: z.boolean().optional(),
+    hiringEnabled: z.boolean().optional(),
+    performanceEnabled: z.boolean().optional(),
+    helpdeskEnabled: z.boolean().optional(),
+    expensesEnabled: z.boolean().optional(),
+    assetsEnabled: z.boolean().optional(),
+    payEnabled: z.boolean().optional(),
+    announcementsEnabled: z.boolean().optional(),
+    surveysEnabled: z.boolean().optional(),
+    trainingEnabled: z.boolean().optional(),
+    connectorsEnabled: z.boolean().optional(),
+    positionRequired: z.boolean().optional(),
+    overBudgetRule: z.enum(hrOverBudgetRules, "Choose who may go over budget.").optional()
   })
   .strict();
 
@@ -119,7 +160,7 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
 type PlanningEntitlements = Awaited<ReturnType<typeof getPlanningEntitlements>>;
 export type HrmsEntitlements = Pick<
   PlanningEntitlements,
-  "hrmsCoreEnabled" | "hrmsDocumentsEnabled" | "hrmsOnboardingEnabled" | "hrmsOffboardingEnabled" | "hrmsPayrollEnabled" | "attendanceEnabled" | "hrDocumentStorageMb"
+  "hrmsCoreEnabled" | "hrmsDocumentsEnabled" | "hrmsOnboardingEnabled" | "hrmsOffboardingEnabled" | "hrmsPayrollEnabled" | "hrmsPositionsEnabled" | "hrmsHiringEnabled" | "hrmsPerformanceEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsConnectorsEnabled" | "attendanceEnabled" | "hrDocumentStorageMb"
 >;
 
 function entitledModules(e: HrmsEntitlements): Record<HrmsModule, boolean> {
@@ -129,7 +170,18 @@ function entitledModules(e: HrmsEntitlements): Record<HrmsModule, boolean> {
     documents: core && Boolean(e.hrmsDocumentsEnabled),
     onboarding: core && Boolean(e.hrmsOnboardingEnabled),
     offboarding: core && Boolean(e.hrmsOffboardingEnabled),
-    payroll: core && Boolean(e.hrmsPayrollEnabled) && Boolean(e.attendanceEnabled)
+    payroll: core && Boolean(e.hrmsPayrollEnabled) && Boolean(e.attendanceEnabled),
+    positions: core && Boolean(e.hrmsPositionsEnabled),
+    hiring: core && Boolean(e.hrmsHiringEnabled),
+    performance: core && Boolean(e.hrmsPerformanceEnabled),
+    helpdesk: core && Boolean(e.hrmsHelpdeskEnabled),
+    expenses: core && Boolean(e.hrmsExpensesEnabled),
+    assets: core && Boolean(e.hrmsAssetsEnabled),
+    pay: core && Boolean(e.hrmsPayEnabled),
+    announcements: core && Boolean(e.hrmsAnnouncementsEnabled),
+    surveys: core && Boolean(e.hrmsSurveysEnabled),
+    training: core && Boolean(e.hrmsTrainingEnabled),
+    connectors: core && Boolean(e.hrmsHiringEnabled) && Boolean(e.hrmsConnectorsEnabled)
   };
 }
 
@@ -140,8 +192,10 @@ function statusFrom(plan: Pick<HrmsStatus, "entitled" | "documentStorageMb">, s:
   const { entitled } = plan;
   const coreOn = entitled.core && s.enabled;
   const enabled = Object.fromEntries(
-    hrmsModules.map((m) => [m, m === "core" ? coreOn : coreOn && entitled[m] && s[MODULE_SWITCH[m]]])
+    hrmsModules.map((m) => [m, m === "core" ? coreOn : coreOn && entitled[m] && Boolean(s[MODULE_SWITCH[m]])])
   ) as Record<HrmsModule, boolean>;
+  // Outside services work on jobs, applications and offers.
+  enabled.connectors &&= enabled.hiring;
   return { entitled: { ...entitled }, enabled, documentStorageMb: plan.documentStorageMb };
 }
 
@@ -168,6 +222,19 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
     onboardingEnabled: row.onboardingEnabled,
     offboardingEnabled: row.offboardingEnabled,
     payrollEnabled: row.payrollEnabled,
+    positionsEnabled: row.positionsEnabled ?? false,
+    hiringEnabled: row.hiringEnabled ?? false,
+    performanceEnabled: row.performanceEnabled ?? false,
+    helpdeskEnabled: row.helpdeskEnabled ?? false,
+    expensesEnabled: row.expensesEnabled ?? false,
+    assetsEnabled: row.assetsEnabled ?? false,
+    payEnabled: row.payEnabled ?? false,
+    announcementsEnabled: row.announcementsEnabled ?? false,
+    surveysEnabled: row.surveysEnabled ?? false,
+    trainingEnabled: row.trainingEnabled ?? false,
+    connectorsEnabled: row.connectorsEnabled ?? false,
+    positionRequired: row.positionRequired ?? false,
+    overBudgetRule: hrOverBudgetRules.find((r) => r === row.overBudgetRule) ?? "ANYONE",
     noticeDaysByType: notice.success ? notice.data : {},
     probationReviewCheckpoints: checkpoints.success ? checkpoints.data : [...HRMS_DEFAULT_CHECKPOINTS],
     includeBankInPayrollExport: row.includeBankInPayrollExport,
@@ -197,20 +264,6 @@ export async function getHrmsSettings(): Promise<HrmsSettingsView> {
   return toView(await readRow());
 }
 
-/** Their audit row records {from, to}: the plain on/off switches, and (final review fix) the data access log keep period, a
- *  workspace number about no person, so "who shortened the access log" is answerable. Everything else (the notice days, the
- *  probation checkpoints, the retention period) is HR policy and is audited by key name only. */
-const FROM_TO_KEYS = [
-  "enabled",
-  "documentsEnabled",
-  "onboardingEnabled",
-  "offboardingEnabled",
-  "payrollEnabled",
-  "includeBankInPayrollExport",
-  "checkerFallbackToSuperAdmin",
-  "accessLogRetentionYears"
-] as const satisfies readonly (keyof HrmsSettingsInput)[];
-
 const INPUT_KEYS = [
   "enabled",
   "documentsEnabled",
@@ -223,7 +276,20 @@ const INPUT_KEYS = [
   "checkerFallbackToSuperAdmin",
   "hrRecordRetentionYears",
   "payrollExportProfile",
-  "accessLogRetentionYears"
+  "accessLogRetentionYears",
+  "positionsEnabled",
+  "hiringEnabled",
+  "performanceEnabled",
+  "helpdeskEnabled",
+  "expensesEnabled",
+  "assetsEnabled",
+  "payEnabled",
+  "announcementsEnabled",
+  "surveysEnabled",
+  "trainingEnabled",
+  "connectorsEnabled",
+  "positionRequired",
+  "overBudgetRule"
 ] as const satisfies readonly (keyof HrmsSettingsInput)[];
 
 /** Order-insensitive for the notice map ({FULL_TIME, INTERN} equals {INTERN, FULL_TIME}). */
@@ -257,16 +323,34 @@ async function lockForPayrollModule(entitled: Record<HrmsModule, boolean> | null
 
 type LockOutcome = { value: { from: boolean; to: boolean } | null; error: unknown };
 
-export async function saveHrmsSettings(actor: { id: string; ip?: string }, body: unknown): Promise<HrmsSettingsView> {
+export async function saveHrmsSettings(actor: SettingsActor & { ip?: string }, body: unknown): Promise<HrmsSettingsView> {
   // A ZodError here is a 422 with the field names (middleware/error.ts).
-  const parsed = hrmsSettingsInputSchema.parse(body);
+  const sent = hrmsSettingsInputSchema.parse(body);
   const current = toView(await readRow());
+  // The fields only a super admin changes: refused when changed by an HR Admin, and never written for one (see `data` below).
+  const { includeBankInPayrollExport, checkerFallbackToSuperAdmin, accessLogRetentionYears } = current;
+  const allowed = withoutReservedSettings(actor, sent, current, SUPER_ADMIN_ONLY_SETTINGS.hrms);
+  withoutReservedSwitchOffs(actor, sent, current, SUPER_ADMIN_ONLY_TO_SWITCH_OFF.hrms);
+  const parsed = { ...sent, includeBankInPayrollExport, checkerFallbackToSuperAdmin, accessLogRetentionYears, ...allowed };
   // Plan 6 D10 and plan 7 D9: a save without the retention period or the export profile keeps the stored one.
   const input = {
     ...parsed,
     hrRecordRetentionYears: parsed.hrRecordRetentionYears ?? current.hrRecordRetentionYears,
     payrollExportProfile: parsed.payrollExportProfile ?? current.payrollExportProfile,
-    accessLogRetentionYears: parsed.accessLogRetentionYears ?? current.accessLogRetentionYears
+    accessLogRetentionYears: parsed.accessLogRetentionYears ?? current.accessLogRetentionYears,
+    positionsEnabled: parsed.positionsEnabled ?? current.positionsEnabled,
+    hiringEnabled: parsed.hiringEnabled ?? current.hiringEnabled,
+    performanceEnabled: parsed.performanceEnabled ?? current.performanceEnabled,
+    helpdeskEnabled: parsed.helpdeskEnabled ?? current.helpdeskEnabled,
+    expensesEnabled: parsed.expensesEnabled ?? current.expensesEnabled,
+    assetsEnabled: parsed.assetsEnabled ?? current.assetsEnabled,
+    payEnabled: parsed.payEnabled ?? current.payEnabled,
+    announcementsEnabled: parsed.announcementsEnabled ?? current.announcementsEnabled,
+    surveysEnabled: parsed.surveysEnabled ?? current.surveysEnabled,
+    trainingEnabled: parsed.trainingEnabled ?? current.trainingEnabled,
+    connectorsEnabled: parsed.connectorsEnabled ?? current.connectorsEnabled,
+    positionRequired: parsed.positionRequired ?? current.positionRequired,
+    overBudgetRule: parsed.overBudgetRule ?? current.overBudgetRule
   };
 
   const switchedOn = hrmsModules.filter((m) => input[MODULE_SWITCH[m]] && !current[MODULE_SWITCH[m]]);
@@ -276,6 +360,10 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
   if (!input.enabled && switchedOn.some((m) => m !== "core")) {
     throw new AppError(422, "Switch on People (HR) first.", { code: "HRMS_CORE_OFF" });
   }
+
+  // In the contract but not built yet (HRMS_MODULES_NOT_READY): a switch that did nothing would claim otherwise.
+  const notReady = switchedOn.find((m) => !isHrmsModuleReady(m));
+  if (notReady) throw new AppError(409, `${MODULE_LABEL[notReady]} is not available yet.`, { code: "HRMS_MODULE_NOT_READY" });
 
   // Fails closed: no HR module can be switched on where HR data could not be encrypted. Checked
   // before the plan. Turning off, and saving with a module already on, are never refused here.
@@ -299,7 +387,7 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
 
   const row = await prisma.hrmsSettings.update({
     where: { id: HRMS_SETTINGS_ID },
-    data: {
+    data: withoutReservedSwitchOffs(actor, withoutReservedSettings(actor, {
       enabled: input.enabled,
       documentsEnabled: input.documentsEnabled,
       onboardingEnabled: input.onboardingEnabled,
@@ -312,8 +400,21 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
       hrRecordRetentionYears: input.hrRecordRetentionYears,
       payrollExportProfile: input.payrollExportProfile,
       accessLogRetentionYears: input.accessLogRetentionYears,
+      positionsEnabled: input.positionsEnabled,
+      hiringEnabled: input.hiringEnabled,
+      performanceEnabled: input.performanceEnabled,
+      helpdeskEnabled: input.helpdeskEnabled,
+      expensesEnabled: input.expensesEnabled,
+      assetsEnabled: input.assetsEnabled,
+      payEnabled: input.payEnabled,
+      announcementsEnabled: input.announcementsEnabled,
+      surveysEnabled: input.surveysEnabled,
+      trainingEnabled: input.trainingEnabled,
+      connectorsEnabled: input.connectorsEnabled,
+      positionRequired: input.positionRequired,
+      overBudgetRule: input.overBudgetRule,
       updatedById: actor.id
-    }
+    }, current, SUPER_ADMIN_ONLY_SETTINGS.hrms), current, SUPER_ADMIN_ONLY_TO_SWITCH_OFF.hrms)
   });
 
   forgetHrmsStatus(requireTenantContext().orgId);
@@ -323,21 +424,15 @@ export async function saveHrmsSettings(actor: { id: string; ip?: string }, body:
     (value) => ({ value, error: null }),
     (error: unknown) => ({ value: null, error })
   );
-  const lockSwitch = lock.value;
 
-  // {from, to} for the on/off switches and the access log keep period, so "who turned payroll on" is answerable from the
-  // log. Key names only for the notice days, checkpoints and retention period: HR policy values, and audit metadata is read
-  // more widely than the settings themselves.
-  const switches = {
-    ...Object.fromEntries(FROM_TO_KEYS.filter((k) => changed.includes(k)).map((k) => [k, { from: current[k], to: input[k] }])),
-    ...(lockSwitch ? { payrollLockEnabled: lockSwitch } : {})
-  };
+  // Names only, never a value: audit metadata is read more widely than the settings themselves.
+  const names = [...changed, ...(lock.value ? ["payrollLockEnabled"] : [])];
   await audit(
     actor.id,
     "hr.settings_updated",
     "HrmsSettings",
     HRMS_SETTINGS_ID,
-    { changed, switches },
+    { changed: names },
     actor.ip ? { ipAddress: actor.ip } : undefined
   );
   if (lock.error) throw lock.error;
@@ -358,14 +453,50 @@ export async function isHrmsModuleOn(module: HrmsModule): Promise<boolean> {
   return (await getHrmsStatus()).enabled[module];
 }
 
+/** Uncached: the plan includes this module, whether or not it is switched on. */
+export async function isHrmsModuleInPlan(module: HrmsModule): Promise<boolean> {
+  return (await getHrmsStatus()).entitled[module];
+}
+
 /** Every switch off: what a missing settings row means to a read that must not create one. */
 const ALL_SWITCHES_OFF: HrmsSwitches = {
   enabled: false,
   documentsEnabled: false,
   onboardingEnabled: false,
   offboardingEnabled: false,
-  payrollEnabled: false
+  payrollEnabled: false,
+  positionsEnabled: false,
+  hiringEnabled: false,
+  performanceEnabled: false,
+  helpdeskEnabled: false,
+  expensesEnabled: false,
+  assetsEnabled: false,
+  payEnabled: false,
+  announcementsEnabled: false,
+  surveysEnabled: false,
+  trainingEnabled: false,
+  connectorsEnabled: false
 };
+
+/** The column of every switch, for a read that takes nothing else. */
+const SWITCH_COLUMNS = {
+  enabled: true,
+  documentsEnabled: true,
+  onboardingEnabled: true,
+  offboardingEnabled: true,
+  payrollEnabled: true,
+  positionsEnabled: true,
+  hiringEnabled: true,
+  performanceEnabled: true,
+  helpdeskEnabled: true,
+  expensesEnabled: true,
+  assetsEnabled: true,
+  payEnabled: true,
+  announcementsEnabled: true,
+  surveysEnabled: true,
+  trainingEnabled: true,
+  connectorsEnabled: true
+} as const satisfies Record<keyof HrmsSwitches, true>;
 
 /** A status for a re-check inside a transaction that already holds its row locks (the HR change
  *  decision, NIT 8): the plan half comes from a status read BEFORE the transaction (the control plane
@@ -375,7 +506,7 @@ const ALL_SWITCHES_OFF: HrmsSwitches = {
 async function getHrmsStatusIn(tx: Prisma.TransactionClient, plan: Pick<HrmsStatus, "entitled" | "documentStorageMb">): Promise<HrmsStatus> {
   const row = await tx.hrmsSettings.findUnique({
     where: { id: HRMS_SETTINGS_ID },
-    select: { enabled: true, documentsEnabled: true, onboardingEnabled: true, offboardingEnabled: true, payrollEnabled: true }
+    select: SWITCH_COLUMNS
   });
   return statusFrom(plan, row ?? ALL_SWITCHES_OFF);
 }
@@ -397,6 +528,17 @@ export function forgetHrmsStatus(orgId: string): void {
   statusCache.delete(orgId);
 }
 
+/** Why `module` cannot be used with this status, the core module first; null when it can. */
+export function hrmsModuleRefusal(status: Pick<HrmsStatus, "entitled" | "enabled">, module: HrmsModule): AppError | null {
+  const needed: HrmsModule[] = module === "connectors" ? ["core", "hiring"] : ["core"];
+  const chain: HrmsModule[] = module === "core" ? ["core"] : [...needed, module];
+  for (const m of chain) {
+    if (!status.entitled[m]) return new AppError(403, `${MODULE_LABEL[m]} is not included in this plan.`, { code: "HRMS_NOT_IN_PLAN" });
+    if (!status.enabled[m]) return new AppError(403, `${MODULE_LABEL[m]} is switched off for this workspace.`, { code: "HRMS_MODULE_OFF" });
+  }
+  return null;
+}
+
 /**
  * The gate for every later HR router: 403 unless the module is entitled by the plan AND switched on,
  * and for a sub-module, unless core is too (checked first, so the refusal names People (HR)).
@@ -414,14 +556,7 @@ export async function assertHrmsModuleEnabled(
   inTx?: { tx: Prisma.TransactionClient; plan: Pick<HrmsStatus, "entitled" | "documentStorageMb"> }
 ): Promise<HrmsStatus> {
   const status = inTx ? await getHrmsStatusIn(inTx.tx, inTx.plan) : await getHrmsStatus();
-  const chain: HrmsModule[] = module === "core" ? ["core"] : ["core", module];
-  for (const m of chain) {
-    if (!status.entitled[m]) {
-      throw new AppError(403, `${MODULE_LABEL[m]} is not included in this plan.`, { code: "HRMS_NOT_IN_PLAN" });
-    }
-    if (!status.enabled[m]) {
-      throw new AppError(403, `${MODULE_LABEL[m]} is switched off for this workspace.`, { code: "HRMS_MODULE_OFF" });
-    }
-  }
+  const refusal = hrmsModuleRefusal(status, module);
+  if (refusal) throw refusal;
   return status;
 }

@@ -34,6 +34,11 @@
  * over-enforces on purpose: a lapsed plan entitlement still honours a month that was locked. A failed switch read
  * throws, like every other read here.
  *
+ * ONE EXCEPTION to "off = no guard": a month locked by the two-person flow (its snapshot names who sent it, or its claim
+ * carries the request) stays locked while the lock and the payroll module are switched off, so switching payroll off and on
+ * again is no way round the second person. Only a workspace with HRMS settings is asked about it; any other one behaves
+ * exactly as before.
+ *
  * FAILS CLOSED: a lock row in any LOCKED state (including one whose snapshot is still being written)
  * refuses, and a failed read throws rather than allowing the change.
  *
@@ -87,15 +92,45 @@ export async function isPayrollLockOn(settings?: { payrollLockEnabled?: boolean 
  * false: there is no module to honour.
  */
 export async function payrollModuleSwitchedOn(): Promise<boolean> {
-  const settings = (prisma as unknown as { hrmsSettings?: { findUnique?: unknown } }).hrmsSettings;
-  if (typeof settings?.findUnique !== "function") return false;
-  const row = await prisma.hrmsSettings.findUnique({ where: { id: "global" }, select: { enabled: true, payrollEnabled: true } });
-  return Boolean(row?.enabled && row.payrollEnabled);
+  return (await payrollSwitch()) === "ON";
 }
 
-/** Which of `months` are locked. Empty while the feature is off (no query at all). */
+/** NONE: this workspace has no HRMS settings, so nothing of HR payroll can have happened in it. */
+async function payrollSwitch(): Promise<"ON" | "OFF" | "NONE"> {
+  const settings = (prisma as unknown as { hrmsSettings?: { findUnique?: unknown } }).hrmsSettings;
+  if (typeof settings?.findUnique !== "function") return "NONE";
+  const row = await prisma.hrmsSettings.findUnique({ where: { id: "global" }, select: { enabled: true, payrollEnabled: true } });
+  if (!row) return "NONE";
+  return row.enabled && row.payrollEnabled ? "ON" : "OFF";
+}
+
+/** ALL: the lock is on, every locked month counts. TWO_PERSON: it is off, only what two people locked does. NONE: no guard. */
+export async function payrollGuardReach(settings?: { payrollLockEnabled?: boolean | null } | null): Promise<"ALL" | "TWO_PERSON" | "NONE"> {
+  if ((settings ?? (await getAttendanceSettings()))?.payrollLockEnabled) return "ALL";
+  const payroll = await payrollSwitch();
+  if (payroll === "ON") return "ALL";
+  return payroll === "OFF" ? "TWO_PERSON" : "NONE";
+}
+
+/** Which of `months` the two-person flow has locked, or is locking right now, whatever is switched on. */
+export async function twoPersonLockedMonths(months: readonly string[]): Promise<Set<string>> {
+  if (months.length === 0) return new Set();
+  const rows = await prisma.payrollMonthLock.findMany({
+    where: { month: { in: [...new Set(months)] }, status: "LOCKED" },
+    select: { month: true, snapshotId: true, lockRequestedById: true }
+  });
+  const stored = rows.flatMap((r) => (r.snapshotId ? [r.snapshotId] : []));
+  const snapshots = stored.length > 0 ? await prisma.payrollMonthSnapshot.findMany({ where: { id: { in: stored }, preparedById: { not: null } }, select: { id: true } }) : [];
+  const prepared = new Set(snapshots.map((s) => s.id));
+  return new Set(rows.filter((r) => (r.snapshotId ? prepared.has(r.snapshotId) : Boolean(r.lockRequestedById))).map((r) => r.month));
+}
+
+/** Which of `months` are locked. While the lock is off: only what two people locked (no query at all without HRMS). */
 export async function lockedMonthsAmong(months: readonly string[], settings?: { payrollLockEnabled?: boolean | null } | null): Promise<Set<string>> {
-  if (months.length === 0 || !(await isPayrollLockOn(settings))) return new Set();
+  if (months.length === 0) return new Set();
+  const reach = await payrollGuardReach(settings);
+  if (reach === "NONE") return new Set();
+  if (reach === "TWO_PERSON") return twoPersonLockedMonths(months);
   const rows = await prisma.payrollMonthLock.findMany({ where: { month: { in: [...new Set(months)] }, status: "LOCKED" }, select: { month: true } });
   return new Set(rows.map((r) => r.month));
 }

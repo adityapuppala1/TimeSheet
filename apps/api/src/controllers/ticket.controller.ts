@@ -46,6 +46,7 @@ import { buildTicketLineage } from "../services/ticket-lineage.service.js";
 import { explainAssigneeSuggestion } from "../services/ai.service.js";
 import { setInteractionFeedback } from "../services/ai-quality.service.js";
 import { emitDomainEvent } from "../services/domain-events.js";
+import { tellTicketAssignee, writeTicketAssignee } from "../services/ticket-assign.service.js";
 import { transitionTicketStatus } from "../services/ticket-transition.service.js";
 import { createGitHubBranch, getGitAccessTokenOrNull, listGitHubRepos } from "../services/git-provider.service.js";
 import {
@@ -943,56 +944,9 @@ ticketRouter.patch("/:id/assign", requirePermission(permissions.TICKETS_ASSIGN),
     throw new AppError(422, "Assignee is not a member of this project");
   }
 
-  const ticket = await prisma.ticket.update({
-    where: { id: existing.id },
-    // A person handing an intake ticket to somebody IS the review it was waiting for. Unassigning
-    // is not, so it leaves the flag alone.
-    data: { assigneeId: req.body.assigneeId, ...(req.body.assigneeId && existing.needsReview ? { needsReview: false } : {}) },
-    include: {
-      project: { select: { id: true, code: true, name: true, color: true } },
-      module: { select: { id: true, name: true } },
-      reporter: { select: USER_SUMMARY },
-      assignee: { select: USER_SUMMARY }
-    }
-  });
+  const ticket = await writeTicketAssignee(prisma, existing, req.body.assigneeId);
   await audit(req.user!.id, "ticket.assigned", "Ticket", ticket.id, { assigneeId: req.body.assigneeId });
-
-  if (ticket.assignee && ticket.assignee.id !== req.user!.id) {
-    await dispatchNotification({
-      userId: ticket.assignee.id,
-      category: "ticket.assigned",
-      title: `Ticket assigned: ${ticket.key}`,
-      body: `${req.user!.name} assigned "${ticket.title}" to you.`,
-      link: `/app/tickets?open=${ticket.id}`,
-      email: {
-        templateKey: "ticket.assigned",
-        vars: {
-          assigneeName: ticket.assignee.name,
-          ticketKey: ticket.key,
-          title: ticket.title,
-          priority: ticket.priority,
-          assignedBy: req.user!.name,
-          type: ticket.type ?? "",
-          module: ticket.module?.name ?? "",
-          description: plainDescription(ticket.description)
-        },
-        fallback: {
-          subject: `Ticket ${ticket.key} assigned to you`,
-          html: templates.ticketAssigned({
-            assigneeName: ticket.assignee.name,
-            ticketKey: ticket.key,
-            title: ticket.title,
-            priority: ticket.priority,
-            assignedBy: req.user!.name,
-            type: ticket.type ?? null,
-            module: ticket.module?.name ?? null,
-            description: plainDescription(ticket.description) || null,
-            ticketId: ticket.id
-          })
-        }
-      }
-    });
-  }
+  await tellTicketAssignee(ticket, { id: req.user!.id, name: req.user!.name });
 
   res.json(ticket);
 });

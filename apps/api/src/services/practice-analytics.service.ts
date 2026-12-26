@@ -34,7 +34,7 @@ import { securityDisciplineFindingTypes } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { getPlanningSettings } from "./planning.service.js";
 import { capacityForBucket } from "./workload.service.js";
-import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, EMPLOYEE_WHERE } from "./people-visibility.service.js";
 import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -425,9 +425,9 @@ export async function buildPracticeAnalytics(input: {
     }),
     prisma.timesheet.aggregate({ where: { deletedAt: null, ...LOGGED_HOURS_WHERE, billable: true, workDate: { gte: start, lte: end } }, _sum: { totalHours: true } }),
     prisma.timesheet.aggregate({ where: { deletedAt: null, ...LOGGED_HOURS_WHERE, workDate: { gte: start, lte: end } }, _sum: { totalHours: true } }),
-    // Open work held by PEOPLE. An AI agent never logs hours, so it was always a "silent owner".
+    // Open work held by EMPLOYEES, who are the ones expected to log hours. An AI agent never logs hours, so it was always a "silent owner".
     prisma.ticket.findMany({
-      where: { deletedAt: null, status: NOT_CLOSED, assigneeId: { not: null }, assignee: { isAgent: false } },
+      where: { deletedAt: null, status: NOT_CLOSED, assigneeId: { not: null }, assignee: EMPLOYEE_WHERE },
       select: { assigneeId: true },
       distinct: ["assigneeId"]
     }),

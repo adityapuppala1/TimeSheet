@@ -33,6 +33,7 @@ import { absenceByPerson, mergedTimeOffHours, type AbsenceMap } from "./leave-ca
 import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 import { platformDayStart } from "../utils/date-window.js";
 import { platformDayKey } from "../utils/platform-time.js";
+import { ACTIVE_EMPLOYEE_WHERE, EXTERNAL_PEOPLE } from "./people-visibility.service.js";
 
 /* ================================================================== *
  * Pure core
@@ -492,6 +493,16 @@ export function groupWorkloadByProject(params: {
     .sort((a, b) => a.project.name.localeCompare(b.project.name));
 }
 
+/** People who are not employees and have a booking or logged hours in the window: the board leaves them out, and says how many. */
+export async function countNotEmployeesWithWork(params: { from: Date; to: Date; projectId?: string }): Promise<number> {
+  const inProject = params.projectId ? { projectId: params.projectId } : {};
+  const [booked, logged] = await Promise.all([
+    prisma.resourceBooking.groupBy({ by: ["userId"], where: { user: EXTERNAL_PEOPLE, ...inProject, startDate: { lte: params.to }, endDate: { gte: params.from } } }),
+    prisma.timesheet.groupBy({ by: ["userId"], where: { user: EXTERNAL_PEOPLE, ...inProject, deletedAt: null, ...LOGGED_HOURS_WHERE, workDate: { gte: params.from, lte: params.to } } })
+  ]);
+  return new Set([...booked, ...logged].map((r) => r.userId)).size;
+}
+
 export async function loadWorkload(params: {
   from: Date;
   to: Date;
@@ -511,13 +522,12 @@ export async function loadWorkload(params: {
 
   const people = await prisma.user.findMany({
     where: {
-      deletedAt: null,
-      status: "ACTIVE",
       // An AI teammate is an ACTIVE user row, so without this it appears here as a person with the
       // workspace's default capacity and nothing booked — a permanently idle colleague nobody hired.
       // The same exclusion `seat-count.service.ts` makes, for the same reason: an identity is not a
       // headcount. What agents actually did is a separate series — `loadAgentWorkload` below.
-      isAgent: false,
+      // External and system accounts are left out by the same constant.
+      ...ACTIVE_EMPLOYEE_WHERE,
       ...(params.userIds?.length ? { id: { in: params.userIds } } : {}),
       // Scoping by project means "people assigned to it", which is the same membership the
       // ticket-assignment rules already use — not "people who happen to have logged time",

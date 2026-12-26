@@ -11,9 +11,12 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import cron from "node-cron";
 import { prisma } from "../config/prisma.js";
+import { isSubModuleAllowed } from "../services/module-access.service.js";
 import { getGlobalAISettings } from "../services/ai.service.js";
 import {
   getGlobalEmailIntakeSettings,
+  intakeResumedAt,
+  markIntakePaused,
   processInboundEmail,
   type InboundMailHeaders,
   type ParsedInboundEmail,
@@ -125,17 +128,57 @@ async function processMessage(client: ImapFlow, uid: number): Promise<ProcessRes
   }
 }
 
-async function pollOnce() {
-  const aiSettings = await getGlobalAISettings();
-  if (!aiSettings.aiEnabled || !aiSettings.emailIngestionEnabled) return;
+/** One workspace's share of a minute, so a full mailbox can't hold up the others. The rest waits, unread, for the next minute. */
+const MAX_MESSAGES_PER_POLL = 25;
+const MAX_POLL_MS = 60_000;
+const DAY_MS = 86_400_000;
 
+/** The unread mail to take, oldest first. Mail from before `from` arrived while intake was off and is left alone. A message
+ *  whose arrival the server does not give is taken: rather a ticket too many than a lost one. */
+async function unreadSince(client: ImapFlow, from: Date | null): Promise<number[]> {
+  // SINCE only knows days, in the server's own time zone, so a day more is asked for and the exact moment is compared here.
+  const uids = (await client.search({ seen: false, ...(from ? { since: new Date(from.getTime() - DAY_MS) } : {}) }, { uid: true })) || [];
+  if (!from || uids.length === 0) return uids;
+  const early = new Set<number>();
+  for await (const message of client.fetch(uids, { uid: true, internalDate: true }, { uid: true })) {
+    if (message.internalDate && new Date(message.internalDate) <= from) early.add(message.uid);
+  }
+  return uids.filter((uid) => !early.has(uid));
+}
+
+/** Whether intake runs here: the workspace's switches, and a plan with tickets. */
+async function isIntakeOn(): Promise<boolean> {
+  const aiSettings = await getGlobalAISettings();
+  return Boolean(aiSettings.aiEnabled && aiSettings.emailIngestionEnabled) && (await isSubModuleAllowed("tickets.items"));
+}
+
+/** Takes the mail of one poll. `more` = some is left for the next minute. */
+async function takeMail(client: ImapFlow, from: Date | null): Promise<{ created: number; dropped: number; more: boolean }> {
+  const uids = await unreadSince(client, from);
+  const until = Date.now() + MAX_POLL_MS;
+  const count = { created: 0, dropped: 0 };
+  let taken = 0;
+  while (taken < Math.min(uids.length, MAX_MESSAGES_PER_POLL) && Date.now() < until) {
+    const result = await processMessage(client, uids[taken]);
+    taken += 1;
+    if (result?.created) count.created += 1;
+    if (result?.reason === "AUTOMATED_SENDER") count.dropped += 1;
+  }
+  return { ...count, more: taken < uids.length };
+}
+
+async function pollOnce() {
+  const isOn = await isIntakeOn();
   const settings = await getGlobalEmailIntakeSettings();
   if (!settings.imapHost || !settings.imapUser || !settings.imapPassword) return;
+
+  if (!isOn) return await markIntakePaused(settings);
 
   const dueAt = settings.lastPolledAt
     ? new Date(settings.lastPolledAt.getTime() + settings.pollIntervalMinutes * 60_000)
     : new Date(0);
   if (new Date() < dueAt) return;
+  const from = await intakeResumedAt(settings);
 
   let imapPassword: string;
   try {
@@ -158,20 +201,14 @@ async function pollOnce() {
     logger: false
   });
 
-  let processedCount = 0;
-  let droppedCount = 0;
+  let took = { created: 0, dropped: 0, more: false };
   let pollError: string | null = null;
 
   try {
     await client.connect();
     const lock = await client.getMailboxLock("INBOX");
     try {
-      const uids = await client.search({ seen: false }, { uid: true });
-      for (const uid of uids || []) {
-        const result = await processMessage(client, uid);
-        if (result?.created) processedCount += 1;
-        if (result?.reason === "AUTOMATED_SENDER") droppedCount += 1;
-      }
+      took = await takeMail(client, from);
     } finally {
       lock.release();
     }
@@ -183,14 +220,16 @@ async function pollOnce() {
     client.close();
   }
 
+  // With mail left over the next poll is due at once, not after the interval.
+  const polledAt = took.more ? new Date(Date.now() - settings.pollIntervalMinutes * 60_000) : new Date();
   await prisma.emailIntakeSettings.update({
     where: { id: "global" },
-    data: { lastPolledAt: new Date(), lastPollError: pollError }
+    data: { lastPolledAt: polledAt, lastPollError: pollError }
   });
 
   // Drops are each audited (and counted on the intake settings); the line here is for whoever is
   // reading the server log when a mailbox seems to go quiet.
-  if (processedCount > 0 || droppedCount > 0) {
-    console.info(`[email-intake] poll complete: ${processedCount} ticket(s) created, ${droppedCount} automated message(s) dropped.`);
+  if (took.created > 0 || took.dropped > 0) {
+    console.info(`[email-intake] poll complete: ${took.created} ticket(s) created, ${took.dropped} automated message(s) dropped.`);
   }
 }

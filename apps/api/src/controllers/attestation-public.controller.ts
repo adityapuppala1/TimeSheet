@@ -25,6 +25,7 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import { prisma } from "../config/prisma.js";
+import { isSubModuleAllowed } from "../services/module-access.service.js";
 import { AppError } from "../middleware/error.js";
 import { audit } from "../services/audit.service.js";
 import { getGlobalTicketSettings } from "../services/ticket.service.js";
@@ -84,7 +85,7 @@ attestationPublicRouter.get("/:token", async (req, res) => {
   if (token.length < 20 || token.length > 200) throw notFound();
 
   const settings = await getGlobalTicketSettings();
-  if (!settings.enableAttestations || !settings.enableAttestationSharing) throw notFound();
+  if (!settings.enableAttestations || !settings.enableAttestationSharing || !(await isSubModuleAllowed("reports.statements"))) throw notFound();
 
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const link = await prisma.attestationShareLink.findUnique({

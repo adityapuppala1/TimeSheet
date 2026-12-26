@@ -15,7 +15,8 @@
 import { Prisma } from "@prisma/client";
 import type { ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
-import { redactUrlForLog } from "../utils/log-redact.js";
+import { errorCodeOf } from "../utils/error-code.js";
+import { leftOutOfAccessLog, redactUrlForLog } from "../utils/log-redact.js";
 
 export class AppError extends Error {
   /** Optional machine-readable code for clients that must BRANCH on the error kind rather than
@@ -34,7 +35,7 @@ export class AppError extends Error {
 }
 
 /** 5xx codes that are a deliberate refusal, never logged as a fault (see errorHandler). */
-const DELIBERATE_5XX_CODES = new Set(["MAINTENANCE", "HR_DOCUMENT_BUSY"]);
+const DELIBERATE_5XX_CODES = new Set(["MAINTENANCE", "HR_DOCUMENT_BUSY", "HR_LOG_BUSY"]);
 
 export const notFound = () => {
   throw new AppError(404, "Route not found");
@@ -109,7 +110,9 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   const deliberateLockout = error instanceof AppError && error.code !== undefined && DELIBERATE_5XX_CODES.has(error.code);
   if (statusCode >= 500 && !deliberateLockout) {
     // Redacted: a feed token in the path or a query value (an OIDC code) must not reach the log.
-    console.error(`[error] ${req.method} ${redactUrlForLog(req.originalUrl)}`, error);
+    // A route left out of the access log gives its code only: its name or the stack would say what was done, and when.
+    if (leftOutOfAccessLog(req.originalUrl)) console.error(`[error] a request failed: ${error instanceof AppError ? (error.code ?? statusCode) : errorCodeOf(error)}`);
+    else console.error(`[error] ${req.method} ${redactUrlForLog(req.originalUrl)}`, error);
   }
   return res.status(statusCode).json({
     message: error.message || "Unexpected server error",

@@ -8,7 +8,7 @@
  * WHO calls this: `controllers/email-templates.controller.ts`.
  */
 import { prisma } from "../config/prisma.js";
-import { leaveLapseDigestRows, summaryListHtml, templates as compiledTemplates, unexplainedDigestRows } from "./mail-templates.js";
+import { hrCandidateEmail, hrJoinerEmail, leaveLapseDigestRows, summaryListHtml, templates as compiledTemplates, unexplainedDigestRows } from "./mail-templates.js";
 
 export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   welcome: ["name", "appUrl"],
@@ -69,6 +69,50 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // HRMS 7 (D17): fixed copy; the payroll notices never hand them a figure, a name of someone in the month or a reason.
   "hr.payroll": ["name", "subject", "message", "appUrl"],
   "hr.payroll_action": ["name", "subject", "message", "appUrl"],
+  "hr.approval_waiting": ["name", "subject", "message", "appUrl"],
+  "hr.approval_decided": ["name", "subject", "message", "appUrl"],
+  // Programme phase 7 (D16, D31).
+  "hr.help_update": ["name", "subject", "message", "appUrl"],
+  "hr.case_work": ["name", "subject", "message", "appUrl"],
+  "hr.expense_paid": ["name", "subject", "message", "appUrl"],
+  "hr.expense_returned": ["name", "subject", "message", "appUrl"],
+  // Programme phase 6 (D19).
+  "hr.performance": ["name", "subject", "message", "appUrl"],
+  "hr.announcement": ["name", "subject", "message", "appUrl"],
+  "hr.survey": ["name", "subject", "message", "appUrl"],
+  "hr.training": ["name", "subject", "message", "appUrl"],
+  "hr.service": ["name", "subject", "message", "appUrl"],
+  // Programme phase 9 (D16, D21, notices of the roster).
+  "hr.report_ready": ["name", "subject", "message", "appUrl"],
+  "hr.reminder": ["name", "subject", "message", "appUrl"],
+  "roster.notice": ["name", "subject", "message", "appUrl"],
+  // Programme phase 3 (D12): to candidates, who have no account.
+  "hr.candidate_received": ["name", "jobTitle", "companyName"],
+  "hr.candidate_referred": ["name", "jobTitle", "companyName", "privacyNotice", "hiringContact"],
+  "hr.candidate_board": ["name", "jobTitle", "companyName", "privacyNotice", "hiringContact"],
+  "hr.candidate_rejected": ["name", "jobTitle", "companyName"],
+  "hr.candidate_message": ["name", "subject", "message", "companyName"],
+  // Programme phase 4 (D7, D24).
+  "hr.candidate_interview": ["name", "jobTitle", "companyName", "when", "details"],
+  "hr.candidate_interview_changed": ["name", "jobTitle", "companyName", "when", "details"],
+  "hr.candidate_interview_cancelled": ["name", "jobTitle", "companyName", "when"],
+  "hr.candidate_offer": ["name", "companyName", "lastDay", "offerLink"],
+  "hr.candidate_offer_withdrawn": ["name", "companyName", "hiringContact"],
+  "hr.candidate_offer_accepted": ["name", "companyName", "joiningDate"],
+  "hr.joiner_link": ["name", "companyName", "lastDay", "joiningLink"],
+  "hr.joiner_reminder": ["name", "companyName", "joiningDate", "lastDay", "joiningLink"],
+  "hr.joiner_again": ["name", "companyName", "lastDay", "joiningLink"],
+  "hr.joiner_answer": ["name", "companyName", "lastDay", "joiningLink"],
+  "hr.joiner_bank_changed": ["name", "companyName"],
+  "hr.asset_return": ["name", "companyName", "asset"],
+  "hr.asset": ["name", "subject", "message", "appUrl"],
+  "hr.exit_clearance": ["name", "subject", "message", "appUrl"],
+  "hr.exit_settlement": ["name", "subject", "message", "appUrl"],
+  "hr.exit_handover": ["name", "subject", "message", "appUrl"],
+  "hr.pay_record": ["name", "subject", "message", "appUrl"],
+  "hr.pay_round": ["name", "subject", "message", "appUrl"],
+  "hr.interview": ["name", "subject", "message", "appUrl"],
+  "hr.feedback_due": ["name", "subject", "message", "appUrl"],
   "hr.change_requested": ["name", "subject", "message", "appUrl"],
   "hr.change_decided": ["name", "subject", "message", "appUrl"],
   // HRMS 3a (D16): fixed copy; the service never hands it a document type, a reason or a file name.
@@ -79,6 +123,7 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // HRMS 4a (D10): fixed copy; the digest never hands it a person, a task or a count.
   "hr.checklist_overdue": ["name", "subject", "message", "appUrl"],
   // Deliberately absent: hr.checklist_assigned (in-app only, plan 4a D10). No email leg, so nothing to edit.
+  // Deliberately absent: admin.notice (in-app only).
   // Deliberately absent: "hr.change_notice", the subject's fraud-guard email (HRMS 1b D8). It is
   // sent with fixed copy straight through sendMail, so no super admin can reword or blank it.
   "hr.wfh_cancelled": ["name", "subject", "message", "appUrl"],
@@ -102,6 +147,7 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "digest.bug_pattern": ["periodLabel", "summary", "appUrl"],
   "ticket.stale_nudge": ["assigneeName", "ticketKey", "title", "suggestion", "appUrl"],
   "goal.digest": ["name", "weekLabel", "summary", "linesText", "appUrl"],
+  "report.scheduled": ["reportName", "dashboardName", "tablesHtml", "appUrl"],
   "workflow.approval": ["name", "flowName", "subject", "stepOrder", "appUrl"],
 
   // Maintenance mode — the "wrap up" warning a SUPER_ADMIN sends to online users.
@@ -122,7 +168,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "workspace.join_declined": ["name", "workspaceName", "note", "appUrl"],
   // HRMS 4b (D7): an account made for someone else (an HR conversion). Sent sensitive: the body carries a set-password link.
   "user.invite": ["name", "workspaceName", "actionUrl", "actionLabel", "appUrl"],
-  "account.password_changed": ["name", "changedAt", "how", "forgotUrl", "appUrl"]
+  "account.password_changed": ["name", "changedAt", "how", "forgotUrl", "appUrl"],
+  "account.role_access_changed": ["name", "actorName", "summaryHtml", "appUrl"]
 };
 
 export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
@@ -162,6 +209,47 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
     "Payroll outcomes: a month locked, a lock request sent back, or a month re-opened (to whoever asked and the payroll team). Never a figure, a name of someone in the month or a reason.",
   "hr.payroll_action":
     "Payroll requests: a month waiting for lock approval or a re-open waiting (to the HR approvers), and last month ready to export (to the payroll team). Never a figure, a name of someone in the month or a reason.",
+  "hr.approval_waiting": "Approval requests: a requisition or a position is waiting for this person. Its code and title only, never the reason or a person.",
+  "hr.approval_decided": "Approval requests: the requester is told that a requisition or a position was approved or rejected. Its code and title only, never the note.",
+  "hr.help_update":
+    "HR help: something moved in one of this person's HR cases or private reports, or on the committee. The words are the same for all of them on purpose, so an email never shows which. Do not add details to it.",
+  "hr.case_work": "HR cases: a new case, an answer from the employee, or a case past its time, to the people who work on it. Its code and category only.",
+  "hr.expense_paid": "Expenses: a claim was paid. Its code only, never an amount.",
+  "hr.expense_returned": "Expenses: finance sent an approved claim back to be corrected. Its code only; the note is on the claim.",
+  "hr.performance":
+    "Performance: goals or a review waiting, reminders before and after a due date, and a result ready to read. The review cycle's name and a count only, never a person, a rating or a comment.",
+  "hr.announcement": "News from HR: an announcement was published or changed, or waits to be confirmed. Its title and a link, never the text: reading it on the page is what counts.",
+  "hr.survey": "A survey opened, or still waits for an answer. Its title and the last day. An anonymous one says so.",
+  "hr.training": "Training: a course to take, a due date, a certificate that was sent back or that ends soon. To a manager: how many people are late, never who.",
+  "hr.service": "Outside services for hiring: a check, a signature or a posting finished, was declined or did not work. Never a name or a result.",
+  "hr.report_ready": "Scheduled HR report: a link to the report, never a figure. Keep it that way: the email log keeps what is sent.",
+  "hr.reminder": "A reminder HR wrote, to the people who have to act. The link goes to their own list.",
+  "roster.notice": "Weekly roster: a new roster, or a swap that is asked for, waits, is answered or has ended. No person, shift or number.",
+  "hr.candidate_received": "To a candidate: their application on the careers page has arrived.",
+  "hr.candidate_referred": "To someone a colleague referred for a job, with the privacy notice from Hiring settings. Keep {{privacyNotice}} in it: it is how they learn that you hold their details. {{hiringContact}} is the contact address from Hiring settings, or \"the hiring team\" when there is none.",
+  "hr.candidate_board": "To someone who applied through a connected job board, once, with the privacy notice from Hiring settings. Keep {{privacyNotice}} in it: they never saw your careers page, so it is how they learn what you do with their details.",
+  "hr.candidate_rejected": "To a candidate who was not selected, when the recruiter chooses to send it. It never says why.",
+  "hr.candidate_message": "The frame around a message a recruiter writes to a candidate.",
+  "hr.candidate_interview": "To a candidate: an interview was arranged. The calendar invitation is attached. {{details}} holds the time, the place or link, the interviewers' names and the note.",
+  "hr.candidate_interview_changed": "To a candidate: their interview has another time, place or interviewer. The new calendar invitation is attached.",
+  "hr.candidate_interview_cancelled": "To a candidate: their interview will not take place. A calendar cancellation is attached.",
+  "hr.candidate_offer": "To a candidate: the private link to their offer. Keep {{offerLink}} in it: it is the only way to read and answer the offer.",
+  "hr.candidate_offer_withdrawn": "To a candidate whose offer was withdrawn after it was sent, when the recruiter chooses to send it. It never says why.",
+  "hr.candidate_offer_accepted": "To a candidate: we have your answer, you accepted the offer.",
+  "hr.joiner_link": "To a joiner: the private link to their joining page. Keep {{joiningLink}} in it: it is the only way in.",
+  "hr.joiner_reminder": "To a joiner, once, some days before they join: steps of their joining page are still open. It does not say which.",
+  "hr.joiner_again": "To a joiner: HR needs something again. It does not say what: the page does.",
+  "hr.joiner_answer": "To a joiner: HR answered their question. The answer is on the page, not in the email.",
+  "hr.joiner_bank_changed": "To a joiner: the bank account on their joining page was changed. It never shows a number.",
+  "hr.asset_return": "To the personal address of somebody who has left and still has equipment: its type and number.",
+  "hr.asset": "Assets: equipment was issued to this person, or must come back. Its type and number only.",
+  "hr.exit_clearance": "Exits: a department has something to sign off for a leaver. It names nobody.",
+  "hr.exit_settlement": "Exits: a final settlement is due, or overdue. It names nobody and holds no amount.",
+  "hr.exit_handover": "Exits: work of a leaver was handed over to this person. How many of what only.",
+  "hr.pay_record": "Pay records: a person's own pay record was updated. Never an amount.",
+  "hr.pay_round": "Pay records: managers are asked for proposals, or lines were left out of a pay review. Never a name or an amount.",
+  "hr.interview": "To an interviewer: an interview was arranged, changed or cancelled, with a calendar file. The job and the round only, never the candidate.",
+  "hr.feedback_due": "To an interviewer whose feedback is due, or asked for by the recruiter. The job and the round only, never the candidate.",
   "hr.retention_due": "HR record retention: the weekly note to HR that some former employees' or candidates' records are due for review, with how many (plan 6 D10). Never a name, a date or a reason.",
   "reminder.punch_in":
     "Punch-in reminder at the hour set under Attendance & Leave (11:00 by default), in each person's timezone — only on their working days, never on a holiday, and only when no punch has arrived from any source.",
@@ -208,6 +296,7 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "digest.weekly": "Monday-morning AI-authored recap of a person's ticket + timesheet activity for the past week.",
   "digest.practice_update":
     "The consolidated Weekly AI/ML Practice Update sent to a leadership distribution list — products, POCs, bugs, security, training, metrics, risks and the decisions being asked for. Sent on demand by a SUPER_ADMIN, and optionally every Monday.",
+  "report.scheduled": "A custom dashboard sent on a schedule, to the addresses its owner chose. HR figures are never in it: the reader is told to open the dashboard.",
   "digest.bug_pattern": "Periodic AI-authored correlation of what keeps breaking, to whoever opted in.",
   "ticket.stale_nudge": "Nudge to a ticket's assignee when it has gone quiet, with an AI-suggested next step.",
   "goal.digest": "Weekly, to a goal's OWNER: which of their goals are off track and which periods close soon. Off by default.",
@@ -239,7 +328,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
     "A new account made for someone (for example an HR conversion). The link lets them choose a password, or sign in with the company account.",
   // Reviewed: a template KEY containing the word "password", described in prose — not a credential.
   // eslint-disable-next-line sonarjs/no-hardcoded-passwords -- a description string, not a secret
-  "account.password_changed": "To the account holder whenever their password changes — from Profile, or through a reset or welcome link — with a reset link in case it was not them."
+  "account.password_changed": "To the account holder whenever their password changes — from Profile, or through a reset or welcome link — with a reset link in case it was not them.",
+  "account.role_access_changed": "To the other super admins when one of them changes what a role can use in Roles & access: which modules went off or on, for which role."
 };
 
 export const TEMPLATE_KEYS = Object.keys(TEMPLATE_VARIABLES);
@@ -494,6 +584,74 @@ export function sampleVariables(key: string): Record<string, string> {
       name: "Aanya Sharma", subject: "Payroll for November 2026 is waiting for your approval",
       message: "Open TimeSphere to check it.", appUrl: "https://timesphere.local"
     },
+    "hr.approval_waiting": {
+      name: "Aanya Sharma", subject: "REQ-0042 is waiting for your approval",
+      message: "Requisition REQ-0042, Backend engineer, is waiting for your approval.", appUrl: "https://timesphere.local"
+    },
+    "hr.approval_decided": {
+      name: "Aanya Sharma", subject: "REQ-0042 was approved",
+      message: "Requisition REQ-0042, Backend engineer, was approved.", appUrl: "https://timesphere.local"
+    },
+    "hr.help_update": { name: "Aanya Sharma", subject: "You have an update in HR help", message: "Open HR help to read it.", appUrl: "https://timesphere.local" },
+    "hr.case_work": { name: "Aanya Sharma", subject: "HRC-0042 is new", message: "HR case HRC-0042, Payroll, is new.", appUrl: "https://timesphere.local" },
+    "hr.expense_paid": { name: "Aanya Sharma", subject: "EXP-0042 was paid", message: "Your expense claim EXP-0042 was paid.", appUrl: "https://timesphere.local" },
+    "hr.expense_returned": {
+      name: "Aanya Sharma", subject: "EXP-0042 was sent back",
+      message: "Finance sent your expense claim EXP-0042 back. Open it to see what to correct.", appUrl: "https://timesphere.local"
+    },
+    "hr.report_ready": { name: "Aanya Sharma", subject: "Your HR report is ready", message: "The report Headcount is ready. Sign in to open it.", appUrl: "https://timesphere.local" },
+    "hr.reminder": { name: "Aanya Sharma", subject: "A reminder from HR", message: "Some joining tasks are overdue. Please finish them this week.", appUrl: "https://timesphere.local" },
+    "roster.notice": { name: "Aanya Sharma", subject: "Your roster has changed", message: "A new roster was published for you. Open the roster to see your days.", appUrl: "https://timesphere.local" },
+    "hr.performance": {
+      name: "Aanya Sharma", subject: "H2 2026: your goals are approved",
+      message: "Your goals for H2 2026 are approved. You can now add check-ins.", appUrl: "https://timesphere.local"
+    },
+    "hr.announcement": { name: "Aanya Sharma", subject: "News from HR: Office closed on Friday", message: "HR published \"Office closed on Friday\". Open Announcements to read it.", appUrl: "https://timesphere.local" },
+    "hr.survey": { name: "Aanya Sharma", subject: "A survey for you: Working from home", message: "HR asks you to answer \"Working from home\" by 14 January 2027. It takes a few minutes. This survey is anonymous.", appUrl: "https://timesphere.local" },
+    "hr.training": { name: "Aanya Sharma", subject: "A course for you: Fire safety", message: "HR asks you to take \"Fire safety\" by 14 January 2027. Open Training to see it.", appUrl: "https://timesphere.local" },
+    "hr.service": { name: "Aanya Sharma", subject: "A signed letter came back", message: "Open the offer to see it.", appUrl: "https://timesphere.local" },
+    "hr.candidate_received": { name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme" },
+    "hr.candidate_referred": {
+      name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme",
+      privacyNotice: "We use the details and résumé you send only to consider you for a job here.",
+      hiringContact: "the hiring team at Acme"
+    },
+    "hr.candidate_board": {
+      name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme",
+      privacyNotice: "We use the details and résumé you send only to consider you for a job here.",
+      hiringContact: "the hiring team at Acme"
+    },
+    "hr.candidate_rejected": { name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme" },
+    "hr.candidate_message": {
+      name: "Priya Nair", subject: "Your application for Backend engineer",
+      message: "Thank you for your patience. We are still reading applications and will write to you again.", companyName: "Acme"
+    },
+    "hr.candidate_interview": { name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme", when: "Monday 11 January 2027, 10:00 to 11:00 (Asia/Kolkata)", details: "When: Monday 11 January 2027, 10:00 to 11:00 (Asia/Kolkata)\nHow: Video call\nLink: https://meet.example.com/abc\nWith: Mira Kapoor" },
+    "hr.candidate_interview_changed": { name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme", when: "Tuesday 12 January 2027, 10:00 to 11:00 (Asia/Kolkata)", details: "When: Tuesday 12 January 2027, 10:00 to 11:00 (Asia/Kolkata)\nHow: Phone call\nWith: Mira Kapoor" },
+    "hr.candidate_interview_cancelled": { name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme", when: "Monday 11 January 2027, 10:00 to 11:00 (Asia/Kolkata)" },
+    "hr.candidate_offer": { name: "Priya Nair", companyName: "Acme", lastDay: "18 January 2027", offerLink: "https://timesphere.local/offer" },
+    "hr.candidate_offer_withdrawn": { name: "Priya Nair", companyName: "Acme", hiringContact: "the hiring team at Acme" },
+    "hr.candidate_offer_accepted": { name: "Priya Nair", companyName: "Acme", joiningDate: "1 February 2027" },
+    "hr.joiner_link": { name: "Priya Nair", companyName: "Acme", lastDay: "18 January 2027", joiningLink: "https://timesphere.local/joining" },
+    "hr.joiner_reminder": { name: "Priya Nair", companyName: "Acme", joiningDate: "1 February 2027", lastDay: "18 January 2027", joiningLink: "https://timesphere.local/joining" },
+    "hr.joiner_again": { name: "Priya Nair", companyName: "Acme", lastDay: "18 January 2027", joiningLink: "https://timesphere.local/joining" },
+    "hr.joiner_answer": { name: "Priya Nair", companyName: "Acme", lastDay: "18 January 2027", joiningLink: "https://timesphere.local/joining" },
+    "hr.joiner_bank_changed": { name: "Priya Nair", companyName: "Acme" },
+    "hr.asset_return": { name: "Priya Nair", companyName: "Acme", asset: "Laptop AST-00171" },
+    "hr.asset": { name: "Aanya Sharma", subject: "You received a laptop", message: "Laptop AST-00171 was issued to you. Open My assets to confirm that you have it.", appUrl: "https://timesphere.local" },
+    "hr.exit_clearance": { name: "Aanya Sharma", subject: "You have something to do for a leaver", message: "Somebody is leaving, and your part is waiting. Open Leavers to see what is still open.", appUrl: "https://timesphere.local" },
+    "hr.exit_settlement": { name: "Aanya Sharma", subject: "A final settlement is due soon", message: "A final settlement is due soon and is not marked as paid. Open Leavers to see it.", appUrl: "https://timesphere.local" },
+    "hr.exit_handover": { name: "Aanya Sharma", subject: "12 tickets were handed over to you", message: "12 tickets were handed over to you. Open your work to see them.", appUrl: "https://timesphere.local" },
+    "hr.pay_record": { name: "Aanya Sharma", subject: "Your pay record was updated", message: "Your pay record was updated. Open My pay to see it.", appUrl: "https://timesphere.local" },
+    "hr.pay_round": { name: "Aanya Sharma", subject: "Your proposals are asked for", message: "A pay review asks for your proposals by 12 January 2027. Open Pay records to fill them in.", appUrl: "https://timesphere.local" },
+    "hr.interview": {
+      name: "Aanya Sharma", subject: "Interview for JOB-0042: Skills",
+      message: "You are an interviewer for Backend engineer, round Skills. When: Monday 11 January 2027, 10:00 to 11:00 (Asia/Kolkata).", appUrl: "https://timesphere.local"
+    },
+    "hr.feedback_due": {
+      name: "Aanya Sharma", subject: "Your interview feedback is due",
+      message: "Your feedback for Backend engineer, round Skills, is due.", appUrl: "https://timesphere.local"
+    },
     "reminder.escalation.manager": {
       managerName: "Mira Kapoor", employeeName: "Aanya Sharma",
       employeeEmail: "aanya@example.com", missedDate: "2026-05-26",
@@ -553,6 +711,13 @@ export function sampleVariables(key: string): Record<string, string> {
     "ticket.stale_nudge": {
       assigneeName: "Dev Patel", ticketKey: "HICS-OPS-88", title: "Invoice PDF renders blank for one client",
       suggestion: "Nobody has commented in 9 days. Either ask the reporter for the failing invoice id, or close it as cannot-reproduce.",
+      appUrl: "https://timesphere.local"
+    },
+    "report.scheduled": {
+      reportName: "Monday update",
+      dashboardName: "Delivery overview",
+      tablesHtml:
+        "<p style=\"color:#64748B;font-size:13px;\">(the figures and tables of the dashboard are shown here)</p>",
       appUrl: "https://timesphere.local"
     },
     "digest.practice_update": {
@@ -671,6 +836,12 @@ export function sampleVariables(key: string): Record<string, string> {
       how: "from your profile",
       forgotUrl: "https://northwind.timesphere.local/forgot-password"
     },
+    "account.role_access_changed": {
+      name: "Sam Patel",
+      actorName: "Mira Kapoor",
+      summaryHtml: summaryListHtml(['Manager: "Leave: Work from home" switched off.', 'Team lead: "Reports: Timesheet reports" switched on.']),
+      appUrl: "https://northwind.timesphere.local"
+    },
   };
   return samples[key] ?? {};
 }
@@ -723,6 +894,10 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "account.password_changed": {
     subject: "Your TimeSphere password was changed",
     html: compiledTemplates.passwordChanged({ name: V("name"), changedAt: V("changedAt"), how: V("how"), forgotUrl: V("forgotUrl") })
+  },
+  "account.role_access_changed": {
+    subject: "Role access was changed",
+    html: compiledTemplates.roleAccessChanged({ name: V("name"), actorName: V("actorName"), summaryHtml: V("summaryHtml") })
   },
   "user.invite": {
     subject: "Your {{workspaceName}} account is ready",
@@ -884,6 +1059,116 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
   },
+  // Programme phase 2 (D12): fixed copy from the service, like hr.exit.
+  "hr.approval_waiting": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.approval_decided": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // Programme phase 7 (D16, D31): fixed copy from the services.
+  "hr.help_update": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.case_work": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.expense_paid": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.expense_returned": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // Programme phase 6 (D19): fixed copy from the service.
+  "hr.report_ready": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.announcement": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/announcements" })
+  },
+  "hr.survey": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/surveys" })
+  },
+  "hr.training": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/training" })
+  },
+  "hr.service": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/hiring" })
+  },
+  "hr.reminder": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "roster.notice": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.performance": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // Programme phase 3 (D12): the sender renders the same texts.
+  "hr.candidate_received": hrCandidateEmail("hr.candidate_received", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName") }),
+  "hr.candidate_referred": hrCandidateEmail("hr.candidate_referred", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName"), privacyNotice: V("privacyNotice"), hiringContact: V("hiringContact") }),
+  "hr.candidate_board": hrCandidateEmail("hr.candidate_board", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName"), privacyNotice: V("privacyNotice"), hiringContact: V("hiringContact") }),
+  "hr.candidate_rejected": hrCandidateEmail("hr.candidate_rejected", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName") }),
+  "hr.candidate_message": hrCandidateEmail("hr.candidate_message", { name: V("name"), subject: V("subject"), message: V("message"), companyName: V("companyName") }),
+  "hr.candidate_interview": hrCandidateEmail("hr.candidate_interview", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName"), details: V("details") }),
+  "hr.candidate_interview_changed": hrCandidateEmail("hr.candidate_interview_changed", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName"), details: V("details") }),
+  "hr.candidate_interview_cancelled": hrCandidateEmail("hr.candidate_interview_cancelled", { name: V("name"), jobTitle: V("jobTitle"), companyName: V("companyName"), when: V("when") }),
+  "hr.candidate_offer": hrCandidateEmail("hr.candidate_offer", { name: V("name"), companyName: V("companyName"), lastDay: V("lastDay"), offerLink: V("offerLink") }),
+  "hr.candidate_offer_withdrawn": hrCandidateEmail("hr.candidate_offer_withdrawn", { name: V("name"), companyName: V("companyName"), hiringContact: V("hiringContact") }),
+  "hr.candidate_offer_accepted": hrCandidateEmail("hr.candidate_offer_accepted", { name: V("name"), companyName: V("companyName"), joiningDate: V("joiningDate") }),
+  "hr.joiner_link": hrJoinerEmail("hr.joiner_link", { name: V("name"), companyName: V("companyName"), lastDay: V("lastDay"), joiningLink: V("joiningLink") }),
+  "hr.joiner_reminder": hrJoinerEmail("hr.joiner_reminder", { name: V("name"), companyName: V("companyName"), joiningDate: V("joiningDate"), lastDay: V("lastDay"), joiningLink: V("joiningLink") }),
+  "hr.joiner_again": hrJoinerEmail("hr.joiner_again", { name: V("name"), companyName: V("companyName"), lastDay: V("lastDay"), joiningLink: V("joiningLink") }),
+  "hr.joiner_answer": hrJoinerEmail("hr.joiner_answer", { name: V("name"), companyName: V("companyName"), lastDay: V("lastDay"), joiningLink: V("joiningLink") }),
+  "hr.joiner_bank_changed": hrJoinerEmail("hr.joiner_bank_changed", { name: V("name"), companyName: V("companyName") }),
+  "hr.asset_return": hrJoinerEmail("hr.asset_return", { name: V("name"), companyName: V("companyName"), asset: V("asset") }),
+  "hr.asset": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  // Programme phase 8 (D26): fixed copy from the services.
+  "hr.exit_clearance": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.exit_settlement": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.exit_handover": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.pay_record": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.pay_round": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message") })
+  },
+  "hr.interview": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/my-interviews" })
+  },
+  "hr.feedback_due": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/my-interviews" })
+  },
   "reminder.punch_in": {
     subject: "You haven't punched in yet ({{date}})",
     html: compiledTemplates.punchInReminder({ name: V("name"), date: V("date") })
@@ -1032,6 +1317,10 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
     })
   },
 
+  "report.scheduled": {
+    subject: "{{reportName}} — {{dashboardName}}",
+    html: compiledTemplates.scheduledReport({ reportName: V("reportName"), dashboardName: V("dashboardName"), tablesHtml: V("tablesHtml") })
+  },
   "digest.practice_update": {
     subject: "Weekly AI/ML Practice Update - {{periodLabel}}",
     html: compiledTemplates.practiceUpdate({ periodLabel: V("periodLabel"), headline: V("headline"), sectionsHtml: V("sectionsHtml") })

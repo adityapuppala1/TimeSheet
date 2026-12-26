@@ -23,9 +23,14 @@
  * a grant route). An ADMIN may grant NEITHER, and may not act on an account that holds either: ADMIN
  * holds no `hr:*` key, because running the workspace and reading people's HR records are separate
  * duties, and an ADMIN who could reset an HR user's password would receive it in plaintext and read
- * HR data as them. Nobody grants an HR role to themselves, not even a super admin. Both roles need the
+ * HR data as them. Nobody else grants an HR role to themselves; a super admin may (2026-12-26), because
+ * holding a role opens it to test and use, and every approval compares PEOPLE, not roles: whoever raised
+ * something never decides it, whichever role they switched into. Both roles need the
  * plan's `hrmsCoreEnabled`, read only when a role is NEWLY granted: the edit dialog echoes the roles
  * an account already holds, and re-sending those after a downgrade is not a grant.
+ *
+ * RECRUITER (programme phase 3 D2) follows the HR rule in every way: an ADMIN who could grant it, or reset a recruiter's password,
+ * could read candidates through it.
  *
  * The join-request approval path applies the same grant rule (join-request.service.ts
  * #approveJoinRequest): a non-super-admin is refused with a 403 when the grant goes above what they
@@ -88,9 +93,13 @@ export function holdsSuperAdmin(heldRoles: readonly string[]): boolean {
   return heldRoles.includes("SUPER_ADMIN");
 }
 
-/** Holds HR or HR_ADMIN, as primary role or through a `UserRole` row (switched away or not). */
+/** The roles that open HR or candidate data, so an ADMIN can neither grant them nor act on whoever holds one. */
+export type HrDataRole = HrRoleName | "RECRUITER";
+export const isHrDataRole = (role: string): role is HrDataRole => isHrRole(role) || role === "RECRUITER";
+
+/** Holds HR, HR_ADMIN or RECRUITER, as primary role or through a `UserRole` row (switched away or not). */
 export function holdsHrRole(heldRoles: readonly string[]): boolean {
-  return heldRoles.some(isHrRole);
+  return heldRoles.some(isHrDataRole);
 }
 
 /** Why this actor may not touch this account, or null when they may. The bulk route skips with this
@@ -118,11 +127,12 @@ export function assertMayActOn(actor: AuthorityActor, target: Pick<AuthorityTarg
  * reach grants a role. When a later phase opens a grant route to HR_ADMIN, settle the act-on rule
  * (`actOnRefusal` lets only a super admin act on an HR holder) in the same change.
  */
-export const HR_ROLE_GRANTORS: Record<HrRoleName, readonly RoleName[]> = { HR: ["SUPER_ADMIN", "HR_ADMIN"], HR_ADMIN: ["SUPER_ADMIN"] };
+export const HR_ROLE_GRANTORS: Record<HrDataRole, readonly RoleName[]> = { HR: ["SUPER_ADMIN", "HR_ADMIN"], HR_ADMIN: ["SUPER_ADMIN"], RECRUITER: ["SUPER_ADMIN", "HR_ADMIN"] };
 
-const HR_GRANTOR_REFUSALS: Record<HrRoleName, string> = {
+const HR_GRANTOR_REFUSALS: Record<HrDataRole, string> = {
   HR: "Only a super admin or an HR admin can grant HR.",
-  HR_ADMIN: "Only a super admin can grant HR admin."
+  HR_ADMIN: "Only a super admin can grant HR admin.",
+  RECRUITER: "Only a super admin or an HR admin can grant Recruiter."
 };
 
 export interface GrantContext {
@@ -135,16 +145,16 @@ export interface GrantContext {
 }
 
 /** The HR roles in `roleNames` that the target does not hold yet, each once. */
-function newlyGrantedHrRoles(roleNames: readonly string[], alreadyHeld: readonly string[]): HrRoleName[] {
-  return [...new Set(roleNames.filter((role): role is HrRoleName => isHrRole(role) && !alreadyHeld.includes(role)))];
+function newlyGrantedHrRoles(roleNames: readonly string[], alreadyHeld: readonly string[]): HrDataRole[] {
+  return [...new Set(roleNames.filter((role): role is HrDataRole => isHrDataRole(role) && !alreadyHeld.includes(role)))];
 }
 
 /**
  * Why this actor may not grant these roles, or null. SUPER_ADMIN is reserved to super admins, checked
  * on every role named (not diffed against what is held, exactly as before the HR roles). An ADMIN
  * otherwise keeps every grant it had (ADMIN, MANAGER, TEAM_LEAD, EMPLOYEE). A NEWLY granted HR role
- * then needs, in this order: an actor in `HR_ROLE_GRANTORS`, a target that is not the actor, and the
- * plan's HRMS core.
+ * then needs, in this order: an actor in `HR_ROLE_GRANTORS`, a target that is not the actor (a super
+ * admin may be the target), and the plan's HRMS core.
  */
 export function grantRefusal(actor: AuthorityActor, roleNames: readonly string[], ctx: GrantContext): string | null {
   if (roleNames.includes("SUPER_ADMIN") && actor.role !== "SUPER_ADMIN") {
@@ -155,8 +165,8 @@ export function grantRefusal(actor: AuthorityActor, roleNames: readonly string[]
   for (const role of newHrRoles) {
     if (!HR_ROLE_GRANTORS[role].includes(actor.role as RoleName)) return HR_GRANTOR_REFUSALS[role];
   }
-  if (ctx.targetId !== null && ctx.targetId === actor.id) {
-    return "You can't grant yourself an HR role. Ask another super admin.";
+  if (ctx.targetId === actor.id && actor.role !== "SUPER_ADMIN") {
+    return "You can't grant yourself an HR role. Ask a super admin.";
   }
   if (!ctx.hrmsCoreEnabled) {
     return "HR roles need HRMS core, which is not included in this workspace's plan.";
@@ -177,6 +187,28 @@ export async function resolveGrantContext(
   return { targetId: target.id, alreadyHeld, hrmsCoreEnabled };
 }
 
+/** The roles a super admin adds to their OWN account in this edit: audited apart from an ordinary edit
+ *  (`user.self_role_granted`), so whoever reads the audit log finds them without reading every save. */
+export function selfGrantedRoles(actor: AuthorityActor, target: { id: string; heldRoles: readonly string[] }, after: readonly string[] | null): string[] {
+  if (actor.id !== target.id) return [];
+  return [...new Set(after ?? [])].filter((role) => !target.heldRoles.includes(role));
+}
+
+/** The roles a super admin takes off their OWN account in this edit (`user.self_role_removed`). */
+export function selfRemovedRoles(actor: AuthorityActor, target: { id: string; heldRoles: readonly string[] }, after: readonly string[] | null): string[] {
+  if (actor.id !== target.id || after === null) return [];
+  return [...new Set(target.heldRoles)].filter((role) => !after.includes(role));
+}
+
+/**
+ * Dropping a role from your own account. A super admin may drop any role but SUPER_ADMIN: that is the one they could not
+ * give back to themselves. Nobody else changes their own roles.
+ */
+export function assertMayDropOwnRoles(actor: AuthorityActor, targetId: string, dropped: readonly string[]): void {
+  if (dropped.length === 0 || (actor.role === "SUPER_ADMIN" && !dropped.includes("SUPER_ADMIN"))) return;
+  assertNotSelfLockout(actor, targetId, actor.role === "SUPER_ADMIN" ? "demoteSuperAdmin" : "demote");
+}
+
 export async function assertMayGrant(
   actor: AuthorityActor,
   roleNames: readonly string[],
@@ -189,7 +221,8 @@ export async function assertMayGrant(
 const SELF_LOCKOUT_MESSAGES = {
   deactivate: "You can't deactivate your own account here. Ask another admin if it really should be.",
   delete: "You can't delete your own account here. Ask another admin if it really should be.",
-  demote: "You can't remove roles from your own account here. Ask another super admin if it really should be done."
+  demote: "You can't remove roles from your own account here. Ask a super admin if it really should be done.",
+  demoteSuperAdmin: "You can't remove the super admin role from your own account. Ask another super admin if it really should be done."
 } as const;
 
 /**

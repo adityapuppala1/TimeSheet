@@ -71,6 +71,7 @@ export async function createAgentIdentity(params: { name: string; emoji: string 
       email,
       passwordHash: await hashPassword(opaqueToken()),
       isAgent: true,
+      accountType: "SYSTEM",
       // ACTIVE so it can be an assignee and appear in workload — the entire point of the design.
       // The three invariants above are what keep "active" from meaning "can sign in" or "billable".
       status: "ACTIVE",

@@ -35,6 +35,8 @@ import { createHash } from "node:crypto";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
+import { holderWhere } from "./hr-recipients.js";
+import { approverWithModule } from "./module-access.service.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
 
@@ -543,12 +545,14 @@ export async function resolveChangeApprovers(requesterId: string): Promise<Resol
   });
 
   const manager = requester?.manager;
-  if (manager && manager.status === "ACTIVE" && !manager.deletedAt && manager.id !== requesterId) {
+  const asks = manager && manager.status === "ACTIVE" && !manager.deletedAt && manager.id !== requesterId;
+  // A manager whose roles have all lost Changes could not decide it, so it goes to the super admins like one without a manager.
+  if (asks && (await approverWithModule(manager.id, "changes.requests"))) {
     return [{ approverId: manager.id, reason: "MANAGER_OF_REQUESTER" }];
   }
 
   const superAdmins = await prisma.user.findMany({
-    where: { role: { name: "SUPER_ADMIN" }, status: "ACTIVE", deletedAt: null, isAgent: false, id: { not: requesterId } },
+    where: { ...holderWhere(["SUPER_ADMIN"]), id: { not: requesterId } },
     select: { id: true }
   });
   return superAdmins.map((u) => ({ approverId: u.id, reason: "SUPER_ADMIN" as const }));

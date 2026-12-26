@@ -12,8 +12,9 @@
  *     GlobalAttendanceSettings.leaveApprovalFallback;
  *   - a SUPER_ADMIN may decide ANY request. When it was not theirs to decide, the request is marked
  *     overriddenBySuperAdmin and the audit row says so;
- *   - nobody decides their own request, except a SUPER_ADMIN (an override, flagged) — the sole
- *     super admin of a small workspace has no one else to ask.
+ *   - nobody decides their own request, whichever role they switched into: the check is on the
+ *     person. One exception (resolveDecisionRight): a super admin with nobody else to ask, because no
+ *     other active account could decide it. That is an override, flagged.
  * The inbox lists exactly what decisionRight allows; a decision on anything else — including an id
  * that does not exist — is the SAME 403, so ids cannot be probed (IDOR).
  *
@@ -30,6 +31,7 @@
  * THE BALANCE is never stored: it is the sum of LeaveBalanceLedger rows (see schema.prisma). Days
  * are computed here from the dates (leave-calc.ts#countLeaveDays) and never accepted from a client.
  */
+import type { RoleName } from "@timesheet/shared";
 import { ownCancelRule, punchDaysForRequests } from "./attendance-leave-guards.service.js";
 import { Prisma, type AttendanceSourceKind, type LeaveRequest, type LeaveRequestStatus, type LeaveType } from "@prisma/client";
 import { scopeColumns } from "../utils/scope-columns.js";
@@ -40,14 +42,18 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { getAttendanceSettings, isoDate } from "./attendance-settings.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
+import { rosterWorksInRange } from "./attendance-shift.service.js";
 import { assertTeamScope, loadHolidays, peopleWhere } from "./attendance-team.service.js";
+import { recordOwnDecision, tellRoleHolders } from "./admin-notices.js";
 import { audit } from "./audit.service.js";
+import { holderWhere } from "./hr-recipients.js";
+import { approverWithModule, assertInPlan } from "./module-access.service.js";
 import { emitDomainEvent } from "./domain-events.js";
 import { dispatchNotification } from "./notify.service.js";
 import { templates } from "./mail-templates.js";
 import { getPlanningSettings } from "./planning.service.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
-import { NOT_DEACTIVATED } from "./people-visibility.service.js";
+import { NOT_DEACTIVATED, assertEmployee, isEmployee } from "./people-visibility.service.js";
 import { carryChange, isYearSettled, settleLateMovement, settlementFacts } from "./leave-settlement.service.js";
 import { leaveLedgerLabel } from "./leave-ledger-label.js";
 import { runInBackground } from "../utils/run-in-background.js";
@@ -80,6 +86,7 @@ import {
   spanErrors,
   type LeaveHalf
 } from "./leave-calc.js";
+import { countedDaysOf } from "./leave-counted-days.js";
 
 /* ------------------------------------------------------------------ *
  * Gate
@@ -107,6 +114,8 @@ export async function assertLeaveIntegrationAllowed(): Promise<void> {
   if (!(await isPlanningCapabilityAllowed(requireTenantContext().orgId, "attendanceIntegrationsEnabled"))) {
     throw new AppError(403, "Attendance integrations are not included in this plan. Upgrade to Enterprise to use them.");
   }
+  await assertInPlan("attendance.integrations");
+  await assertInPlan("leave.requests");
 }
 
 /* ------------------------------------------------------------------ *
@@ -287,6 +296,44 @@ export function inApproverPool(role: string, fallback: Fallback): boolean {
   return fallback === "ADMINS" && role === "ADMIN";
 }
 
+/** The roles that decide a request whose approver is missing. */
+export const approverPoolRoles = (fallback: Fallback): RoleName[] => (fallback === "ADMINS" ? ["SUPER_ADMIN", "ADMIN"] : ["SUPER_ADMIN"]);
+
+/**
+ * Is there another active person holding one of these roles (switched into it or not)? Asked only when a super admin acts
+ * on something of their own: with anybody else to ask, they may not.
+ */
+export async function anotherActiveHolder(exceptId: string, roleNames: readonly RoleName[]): Promise<boolean> {
+  const other = await prisma.user.findFirst({ where: { ...holderWhere(roleNames), id: { not: exceptId } }, select: { id: true } });
+  return other !== null;
+}
+
+/**
+ * The approver a new request names: the manager, or null for the pool when "Roles & access" took `module` from every role they hold.
+ * With nobody else in the pool the manager stays named: the request then waits for them, and never falls to the person who asked.
+ */
+export async function approverForNew(personId: string, managerId: string | null | undefined, module: string, fallback: Fallback): Promise<string | null> {
+  if (!managerId) return null;
+  if ((await approverWithModule(managerId, module)) !== null) return managerId;
+  return (await anotherActiveHolder(personId, approverPoolRoles(fallback))) ? null : managerId;
+}
+
+/** Somebody's manager is there and lost the module: "nobody else could decide" is then a choice, not a fact. */
+async function managerLostModule(userId: string, module: string): Promise<boolean> {
+  const person = await prisma.user.findUnique({ where: { id: userId }, select: { managerId: true } });
+  if (!person?.managerId || (await approverWithModule(person.managerId, module)) !== null) return false;
+  return isActiveAccount(person.managerId);
+}
+
+/** A super admin's own request: theirs to decide only while nobody else could (see WHO DECIDES in the header). Everybody who holds the
+ *  right counts as somebody else, also without the module: taking it from them must not make anybody the judge of their own request. */
+async function mayDecideOwn(actor: { id: string; role: string }, request: { approverId: string | null }, approverActive: boolean, fallback: Fallback, module: string): Promise<boolean> {
+  if (actor.role !== "SUPER_ADMIN") return false;
+  if (approverActive && request.approverId !== null && request.approverId !== actor.id) return false;
+  if (await anotherActiveHolder(actor.id, approverPoolRoles(fallback))) return false;
+  return !(await managerLostModule(actor.id, module));
+}
+
 /**
  * May `actor` decide `request`, and as what? `approverActive` = the captured approver is still an
  * active account (a manager who left must not strand their reports' requests). Pure.
@@ -297,7 +344,7 @@ export function decisionRight(
   approverActive: boolean,
   fallback: Fallback
 ): DecisionRight | null {
-  if (actor.id === request.userId) return actor.role === "SUPER_ADMIN" ? "OVERRIDE" : null;
+  if (actor.id === request.userId) return null;
   const effective = request.approverId && approverActive ? request.approverId : null;
   if (effective === actor.id) return "APPROVER";
   if (effective === null && inApproverPool(actor.role, fallback)) return "APPROVER";
@@ -305,23 +352,41 @@ export function decisionRight(
   return null;
 }
 
+export interface ResolvedRight {
+  right: DecisionRight;
+  onBehalfOfId: string | null;
+  /** Their own request, and nobody else could decide it (mayDecideOwn). */
+  own?: true;
+}
+
+/** Whose rows a decision queue reads: everybody's but the actor's, unless they may be the only one who could decide their own. */
+export const queueOwnerWhere = (actor: { id: string; role: string }) => (actor.role === "SUPER_ADMIN" ? {} : { userId: { not: actor.id } });
+
+/** Is it waiting on them? A super admin's OVERRIDE of somebody else's queue is not. */
+export const waitsOnActor = (right: ResolvedRight | null): right is ResolvedRight => right !== null && (right.right !== "OVERRIDE" || right.own === true);
+
+/** What a queue row says about the actor's right to decide it. */
+export const queueRight = (right: ResolvedRight) => ({ onBehalfOf: right.onBehalfOfId, ...(right.own ? { soleDecider: true as const } : {}) });
+
 /**
  * decisionRight plus everything that needs I/O (today: approval delegation). The ONE async entry
  * point every decision path (leave, comp-off) uses. `onBehalfOfId` is set when the actor decides
- * as someone's delegate.
+ * as someone's delegate. `module`: the request's sub-module in "Roles & access".
  */
 export async function resolveDecisionRight(
   actor: { id: string; role: string },
   request: { userId: string; approverId: string | null },
   approverActive: boolean,
   fallback: Fallback,
+  module: string,
   now: Date = new Date()
-): Promise<{ right: DecisionRight; onBehalfOfId: string | null } | null> {
+): Promise<ResolvedRight | null> {
+  if (actor.id === request.userId) return (await mayDecideOwn(actor, request, approverActive, fallback, module)) ? { right: "OVERRIDE", onBehalfOfId: null, own: true } : null;
   const right = decisionRight(actor, request, approverActive, fallback);
   if (right === "APPROVER") return { right, onBehalfOfId: null };
   // A delegate decides the captured approver's requests (never their own) — even a super admin's
   // OVERRIDE is better recorded as "on behalf of" when a delegation covers it.
-  if (actor.id !== request.userId && request.approverId && approverActive && (await delegatorsFor(actor.id, now)).has(request.approverId)) {
+  if (request.approverId && approverActive && (await delegatorsFor(actor.id, now)).has(request.approverId)) {
     return { right: "APPROVER", onBehalfOfId: request.approverId };
   }
   return right ? { right, onBehalfOfId: null } : null;
@@ -462,7 +527,8 @@ export async function listLeaveTypes(includeDisabled: boolean, forUserId?: strin
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }]
   });
   if (!forUserId) return rows.map(publicLeaveType);
-  const person = await prisma.user.findUnique({ where: { id: forUserId }, select: SCOPE_SELECT });
+  const person = await prisma.user.findUnique({ where: { id: forUserId }, select: { accountType: true, ...SCOPE_SELECT } });
+  if (!isEmployee(person ?? {})) return [];
   // The apply form must not ask for a purpose or warn about notice the plan no longer enforces.
   const live = await Promise.all(rows.filter((t) => inPolicyScope(t, person ?? {})).map(withLiveHrRules));
   return live.map(publicLeaveType);
@@ -541,12 +607,12 @@ export async function getBalances(userId: string, opts: { year?: number; now?: D
   const now = opts.now ?? new Date();
   const [settings, user, allTypes] = await Promise.all([
     getAttendanceSettings(),
-    prisma.user.findUnique({ where: { id: userId }, select: { timezone: true, createdAt: true, joinDate: true, ...SCOPE_SELECT } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { timezone: true, createdAt: true, joinDate: true, accountType: true, ...SCOPE_SELECT } }),
     prisma.leaveType.findMany({ where: { enabled: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] })
   ]);
   if (!user) throw new AppError(404, "User not found");
-  // 7.0.0: only the types in this person's scope have a balance.
-  const types = allTypes.filter((t) => inPolicyScope(t, user));
+  // 7.0.0: only the types in this person's scope have a balance. An account that is not an employee has none.
+  const types = isEmployee(user) ? allTypes.filter((t) => inPolicyScope(t, user)) : [];
   const startMonth = settings.leaveYearStartMonth ?? 1;
   const today = todayKeyFor(now, user.timezone, serverTimezone);
   const leaveYear = opts.year ?? leaveYearOf(today, startMonth);
@@ -650,6 +716,8 @@ async function resolveType(input: Pick<ApplyInput, "leaveTypeId" | "leaveTypeCod
   return type;
 }
 
+const earlierOf = (a: string, b: string) => (a < b ? a : b);
+
 /** Days between two keys (b − a). */
 function daysBetween(a: string, b: string): number {
   return Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86_400_000);
@@ -696,9 +764,10 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
 
   const person = await prisma.user.findFirst({
     where: { id: input.userId, status: "ACTIVE", deletedAt: null },
-    select: { id: true, name: true, email: true, employeeCode: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, joinDate: true, ...SCOPE_SELECT }
+    select: { id: true, name: true, email: true, employeeCode: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, joinDate: true, accountType: true, ...SCOPE_SELECT }
   });
   if (!person) throw new AppError(404, "User not found");
+  assertEmployee(person);
   if (!inPolicyScope(type, person)) throw new AppError(422, OUT_OF_SCOPE_TYPE, { code: "LEAVE_TYPE_OUT_OF_SCOPE" });
 
   const settings = await getAttendanceSettings();
@@ -706,20 +775,22 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
   const today = todayKeyFor(now, person.timezone, serverTimezone);
   const leaveYear = assertSpanAllowed(span, today, startMonth, Boolean(input.external), type.countCalendarDays);
 
-  const [planning, holidayOf] = await Promise.all([
+  const [planning, holidayOf, rosterWorks] = await Promise.all([
     getPlanningSettings(),
-    loadHolidays([person.holidayCalendarId], span.startDate, span.endDate)
+    loadHolidays([person.holidayCalendarId], span.startDate, span.endDate),
+    rosterWorksInRange([person.id], earlierOf(today, span.startDate), span.endDate, { settings, now })
   ]);
   // 7.0.0: with the type's sandwich rule, enclosed weekends and holidays count too. The result is
   // stored on the request, so the debit, a reversal and any settlement use exactly this number.
   const isHoliday = (d: string) => Boolean(holidayOf(person.holidayCalendarId, d, person.id));
-  const days = countLeaveDays(span, { workingDays: planning.workingDays, isHoliday, sandwich: type.sandwichRule, calendarDays: type.countCalendarDays });
+  const dayRules = { workingDays: planning.workingDays, worksOn: (d: string) => rosterWorks(person.id, d), isHoliday, sandwich: type.sandwichRule, calendarDays: type.countCalendarDays };
+  const days = countLeaveDays(span, dayRules);
   if (days <= 0) throw new AppError(422, "Those dates are all weekends or holidays — there is nothing to take leave from.", { code: "LEAVE_NO_WORKING_DAYS" });
 
   // 7.6 notice rule and purpose. External leave was decided elsewhere and skips both.
   let notice: { purpose: string | null; shortNotice: boolean; noticeDays: number | null } = { purpose: null, shortNotice: false, noticeDays: null };
   if (!input.external) {
-    const verdict = noticeVerdict(type, input.purpose, noticeWorkingDays(today, span.startDate, { workingDays: planning.workingDays, isHoliday }));
+    const verdict = noticeVerdict(type, input.purpose, noticeWorkingDays(today, span.startDate, dayRules));
     if (!verdict.ok) throw new AppError(422, verdict.message, { code: verdict.code });
     notice = { purpose: verdict.purpose ?? null, shortNotice: verdict.shortNotice, noticeDays: verdict.noticeDays };
   }
@@ -735,7 +806,7 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
   const manager = person.managerId
     ? await prisma.user.findFirst({ where: { id: person.managerId, ...NOT_DEACTIVATED }, select: { id: true } })
     : null;
-  const approverId = manager?.id ?? null;
+  const approverId = await approverForNew(person.id, manager?.id, "leave.approvals", settings.leaveApprovalFallback ?? "ADMINS");
   const autoApprove = !type.requiresApproval || Boolean(input.trustedApproval);
 
   const created = await prisma.$transaction(async (tx) => {
@@ -789,6 +860,8 @@ export async function applyLeave(input: ApplyInput): Promise<ApplyResult> {
         purpose: notice.purpose,
         shortNotice: notice.shortNotice,
         noticeWorkingDays: notice.noticeDays,
+        // Which days those are, for a roster published, changed or cleared later (leave-counted-days.ts).
+        countedDays: { ...countedDaysOf(span, dayRules) },
         status: autoApprove ? "APPROVED" : "PENDING",
         attachmentUrl: input.attachment?.url ?? null,
         attachmentName: input.attachment?.fileName ?? null,
@@ -887,10 +960,11 @@ function shortBalanceProblem(type: { name: string; allowNegative: boolean }, ava
   return { code: "LEAVE_INSUFFICIENT_BALANCE", message: `Not enough ${type.name}: ${available} day(s) available, ${days} requested.` };
 }
 
-/** The person's manager as the approver, only while that account is active. */
-async function activeApprover(managerId: string | null) {
-  if (!managerId) return null;
-  return prisma.user.findFirst({ where: { id: managerId, ...NOT_DEACTIVATED }, select: { id: true, name: true, avatarUrl: true } });
+/** The person's manager as the approver, only while that account is active and one of its roles can decide leave. */
+async function activeApprover(personId: string, managerId: string | null, fallback: Fallback) {
+  const approverId = await approverForNew(personId, managerId, "leave.approvals", fallback);
+  if (!approverId) return null;
+  return prisma.user.findFirst({ where: { id: approverId, ...NOT_DEACTIVATED }, select: { id: true, name: true, avatarUrl: true } });
 }
 
 /**
@@ -985,8 +1059,9 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
 
   const person = await prisma.user.findFirst({
     where: { id: userId, status: "ACTIVE", deletedAt: null },
-    select: { id: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, joinDate: true, ...SCOPE_SELECT }
+    select: { id: true, timezone: true, holidayCalendarId: true, managerId: true, createdAt: true, joinDate: true, accountType: true, ...SCOPE_SELECT }
   });
+  assertEmployee(person ?? {});
   assertInScope(type, person);
   const settings = await getAttendanceSettings();
   const startMonth = settings.leaveYearStartMonth ?? 1;
@@ -1004,9 +1079,10 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
     return { ok: false, days: 0, excluded: [], sandwiched: [], balanceBefore: null, balanceAfter: null, overlap: null, ...base, problems };
   }
 
-  const [planning, holidayOf, existing, facts, pending, manager] = await Promise.all([
+  const [planning, holidayOf, rosterWorks, existing, facts, pending, manager] = await Promise.all([
     getPlanningSettings(),
     loadHolidays([person.holidayCalendarId], span.startDate, span.endDate),
+    rosterWorksInRange([userId], earlierOf(today, span.startDate), span.endDate, { settings, now }),
     prisma.leaveRequest.findMany({
       where: {
         userId,
@@ -1018,10 +1094,10 @@ export async function previewLeave(userId: string, q: z.infer<typeof previewQuer
     }),
     ledgerFacts(prisma, userId, leaveYear, type.id),
     pendingDays(prisma, userId, leaveYear, type.id),
-    activeApprover(person.managerId)
+    activeApprover(userId, person.managerId, settings.leaveApprovalFallback ?? "ADMINS")
   ]);
   const isHoliday = (d: string) => Boolean(holidayOf(person.holidayCalendarId, d, person.id));
-  const dayRules = { workingDays: planning.workingDays, isHoliday, sandwich: type.sandwichRule, calendarDays: type.countCalendarDays };
+  const dayRules = { workingDays: planning.workingDays, worksOn: (d: string) => rosterWorks(userId, d), isHoliday, sandwich: type.sandwichRule, calendarDays: type.countCalendarDays };
   const days = countLeaveDays(span, dayRules);
   const sandwiched = sandwichedDays(span, dayRules);
   const excluded = excludedDays(span, {
@@ -1081,9 +1157,9 @@ async function approverRecipients(request: { userId: string; approverId: string 
     // 7.0.0: whoever is covering for the approver right now is told too (never the requester).
     if (manager) return [manager, ...(await delegatesOf(manager.id)).filter((d) => d.id !== request.userId && d.id !== manager.id)];
   }
-  const roles = fallback === "SUPER_ADMINS" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+  const roles = approverPoolRoles(fallback);
   return prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, id: { not: request.userId }, role: { name: { in: roles as never } } },
+    where: { ...holderWhere(roles), id: { not: request.userId } },
     select: { id: true, name: true },
     take: POOL_NOTIFY_CAP
   });
@@ -1210,7 +1286,7 @@ async function decideOne(input: DecideInput, notify: "await" | "background"): Pr
   });
   // Unknown id and someone else's request: one answer, so ids cannot be probed.
   if (!request) throw new AppError(403, OUT_OF_SCOPE);
-  const resolved = await resolveDecisionRight(input.actor, request, await isActiveAccount(request.approverId), fallback, now);
+  const resolved = await resolveDecisionRight(input.actor, request, await isActiveAccount(request.approverId), fallback, "leave.approvals", now);
   if (!resolved) throw new AppError(403, OUT_OF_SCOPE);
   const right = resolved.right;
   if (request.status !== "PENDING") {
@@ -1278,6 +1354,9 @@ async function decideOne(input: DecideInput, notify: "await" | "background"): Pr
     ...(overridden ? { designatedApproverId: request.approverId } : {}),
     ...(resolved.onBehalfOfId ? { onBehalfOf: resolved.onBehalfOfId } : {})
   });
+  if (resolved.own) {
+    await recordOwnDecision(input.actor, { action: "leave.self_decided", entity: "LeaveRequest", entityId: request.id, decision: approve ? "APPROVED" : "REJECTED", what: "leave request" });
+  }
   emitDomainEvent(approve ? "leave.approved" : "leave.rejected", webhookPayload(decided, request.user));
   const told = notifyRequester(decided, approve ? "approved" : "rejected", input.actor.name ?? "your approver");
   if (notify === "await") await told;
@@ -1476,7 +1555,7 @@ async function withCancellerNames<T extends { cancelledById: string | null }>(ro
 /**
  * The approver's inbox, as a Prisma filter — the SAME rule as decisionRight, expressed as a query:
  * requests whose captured approver is me; plus, for pool members, those with no approver or whose
- * approver is no longer active. `scope: "all"` (ADMIN / SUPER_ADMIN) is every request.
+ * approver is no longer active; plus a super admin's own, while nobody else could decide them. `scope: "all"` (ADMIN / SUPER_ADMIN) is every request.
  */
 export async function inboxWhere(
   actor: { id: string; role: string },
@@ -1507,7 +1586,27 @@ export async function inboxWhere(
     const stale = ids.filter((id) => !activeIds.has(id));
     clauses.push({ approverId: null }, ...(stale.length ? [{ approverId: { in: stale } }] : []));
   }
-  return { OR: clauses, userId: { not: actor.id } };
+  const others: Prisma.LeaveRequestWhereInput = { OR: clauses, userId: { not: actor.id } };
+  const own = await ownInboxWhere(actor, fallback);
+  return own ? { OR: [others, own] } : others;
+}
+
+/** Their own open requests that nobody else could decide, or null. */
+async function ownInboxWhere(actor: { id: string; role: string }, fallback: Fallback): Promise<Prisma.LeaveRequestWhereInput | null> {
+  if (actor.role !== "SUPER_ADMIN") return null;
+  const open = await prisma.leaveRequest.findMany({ where: { userId: actor.id, status: "PENDING" }, select: { id: true, userId: true, status: true, approverId: true } });
+  const ids = await soleDeciderIds(actor, open, fallback);
+  return ids.size > 0 ? { id: { in: [...ids] } } : null;
+}
+
+/** Of these requests, the actor's own open ones that nobody else could decide. */
+async function soleDeciderIds(actor: { id: string; role: string }, rows: ReadonlyArray<Pick<LeaveRequest, "id" | "userId" | "status" | "approverId">>, fallback: Fallback): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (r.userId !== actor.id || r.status !== "PENDING") continue;
+    if (await mayDecideOwn(actor, r, await isActiveAccount(r.approverId), fallback, "leave.approvals")) out.add(r.id);
+  }
+  return out;
 }
 
 export async function listInbox(
@@ -1530,10 +1629,12 @@ export async function listInbox(
       include: REQUEST_INCLUDE
     })
   ]);
-  const [after, mayDecide, punchDays] = await Promise.all([
+  const fallback = settings.leaveApprovalFallback ?? "ADMINS";
+  const [after, mayDecide, punchDays, soleDecider] = await Promise.all([
     balanceAfterFor(rows),
-    decisionRightsFor(actor, rows, settings.leaveApprovalFallback ?? "ADMINS"),
-    punchDaysForRequests(rows)
+    decisionRightsFor(actor, rows, fallback),
+    punchDaysForRequests(rows),
+    soleDeciderIds(actor, rows, fallback)
   ]);
   return {
     total,
@@ -1544,7 +1645,8 @@ export async function listInbox(
       // The reason, the purpose, the decider's note and the document are for whoever DECIDES this request, and nobody else.
       const visible = mayDecide(r) ? item : { ...item, reason: null, purpose: null, decisionNote: null, attachment: null, cancelReason: null };
       // Punch/leave guard: "has a punch on N of these days", for the approver.
-      return { ...visible, balanceAfter: after.get(r.id) ?? null, punchDays: punchDays.get(r.id) ?? 0 };
+      const sole = soleDecider.has(r.id) ? { soleDecider: true as const } : {};
+      return { ...visible, balanceAfter: after.get(r.id) ?? null, punchDays: punchDays.get(r.id) ?? 0, ...sole };
     })
   };
 }
@@ -1560,9 +1662,11 @@ async function decisionRightsFor(actor: { id: string; role: string }, rows: Read
   const activeIds = new Set(active.map((u) => u.id));
   const covering = await delegatorsFor(actor.id);
   return (r: RequestRow) => {
+    // Their own row: nothing in it is hidden from the person who wrote it.
+    if (r.userId === actor.id) return true;
     const approverActive = Boolean(r.approverId && activeIds.has(r.approverId));
     if (decisionRight(actor, r, approverActive, fallback) !== null) return true;
-    return r.userId !== actor.id && approverActive && Boolean(r.approverId && covering.has(r.approverId));
+    return approverActive && Boolean(r.approverId && covering.has(r.approverId));
   };
 }
 
@@ -1637,19 +1741,35 @@ export async function getMyRequest(userId: string, id: string) {
  * Admin: manual adjustment
  * ------------------------------------------------------------------ */
 
-export async function adjustBalance(actorId: string, body: z.infer<typeof adjustmentBody>) {
+/** Their own balance: a super admin with no other super admin or HR admin to ask, and nobody else. */
+export async function assertMayAdjustOwn(actor: { id: string; role: string }): Promise<void> {
+  if (actor.role === "SUPER_ADMIN" && !(await anotherActiveHolder(actor.id, ["SUPER_ADMIN", "HR_ADMIN"]))) return;
+  throw new AppError(403, "You can't adjust your own balance. Ask another super admin or HR admin.", { code: "LEAVE_ADJUST_SELF" });
+}
+
+/** The audit row says whose, which type and year; the days and the reason are in the ledger. */
+export async function adjustBalance(actor: { id: string; role: string; name?: string | null }, body: z.infer<typeof adjustmentBody>) {
   const [type, person, settings] = await Promise.all([
     prisma.leaveType.findUnique({ where: { id: body.leaveTypeId }, select: { id: true, code: true } }),
-    prisma.user.findFirst({ where: { id: body.userId, deletedAt: null }, select: { id: true, timezone: true } }),
+    prisma.user.findFirst({ where: { id: body.userId, deletedAt: null }, select: { id: true, timezone: true, accountType: true } }),
     getAttendanceSettings()
   ]);
   if (!type) throw new AppError(404, "Leave type not found");
   if (!person) throw new AppError(404, "User not found");
+  assertEmployee(person);
+  const own = person.id === actor.id;
+  if (own) await assertMayAdjustOwn(actor);
   const leaveYear = body.leaveYear ?? leaveYearOf(todayKeyFor(new Date(), person.timezone, serverTimezone), settings.leaveYearStartMonth ?? 1);
   const row = await prisma.leaveBalanceLedger.create({
-    data: { userId: person.id, leaveTypeId: type.id, leaveYear, delta: body.delta, kind: "ADJUSTMENT", reason: body.reason, actorId }
+    data: { userId: person.id, leaveTypeId: type.id, leaveYear, delta: body.delta, kind: "ADJUSTMENT", reason: body.reason, actorId: actor.id }
   });
-  await audit(actorId, "leave.balance_adjusted", "LeaveBalanceLedger", row.id, { userId: person.id, leaveType: type.code, leaveYear, delta: body.delta });
+  await audit(actor.id, own ? "leave.own_balance_adjusted" : "leave.balance_adjusted", "LeaveBalanceLedger", row.id, { userId: person.id, leaveTypeId: type.id, leaveYear });
+  if (own) {
+    await tellRoleHolders(["SUPER_ADMIN", "ADMIN", "HR_ADMIN"], actor.id, {
+      title: `${actor.name?.trim() || "A super admin"} adjusted their own leave balance`,
+      body: "Nobody else could do it. The audit log has the entry."
+    });
+  }
   return { id: row.id, leaveYear, delta: body.delta };
 }
 

@@ -50,8 +50,13 @@ export async function embeddingEndpoint(): Promise<{ baseUrl: string; apiKey: st
   return { baseUrl: row.baseUrl, apiKey: resolveApiKey(row) };
 }
 
-/** One vector per input, or null when embeddings are unavailable for this workspace right now. */
-export async function embedTexts(texts: string[], modelOverride?: DocumentSearchEmbeddingModel): Promise<{ model: string; vectors: number[][] } | null> {
+/**
+ * One vector per input, or null when embeddings are unavailable for this workspace right now. `hrData`: the text may hold HR data, so
+ * with a provider chosen for that (hr-ai-provider.ts) nothing is sent: the stored vectors are the usual provider's, and matching
+ * words needs none.
+ */
+export async function embedTexts(texts: string[], modelOverride?: DocumentSearchEmbeddingModel, hrData = false): Promise<{ model: string; vectors: number[][] } | null> {
+  if (hrData && (await getGlobalAISettings()).hrDataProviderId) return null;
   const model = modelOverride ?? (await currentEmbeddingModel());
   if (texts.length === 0) return { model, vectors: [] };
   try {

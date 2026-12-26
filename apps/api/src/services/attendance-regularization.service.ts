@@ -40,10 +40,12 @@ import { assertMonthOpen } from "./payroll-month-guard.service.js";
 import { audit } from "./audit.service.js";
 import { dispatchNotification } from "./notify.service.js";
 import { decisionEmail, requestedEmail } from "./attendance-request-mail.js";
-import { NOT_DEACTIVATED } from "./people-visibility.service.js";
+import { NOT_DEACTIVATED, assertEmployee, assertEmployeeById } from "./people-visibility.service.js";
 import { addDaysKey } from "./leave-calc.js";
 import { delegatesOf } from "./approval-delegation.service.js";
-import { resolveDecisionRight, type Fallback } from "./leave.service.js";
+import { approverForNew, approverPoolRoles, queueOwnerWhere, queueRight, resolveDecisionRight, waitsOnActor, type Fallback } from "./leave.service.js";
+import { holderWhere } from "./hr-recipients.js";
+import { recordOwnDecision } from "./admin-notices.js";
 
 const toKey = (d: Date) => d.toISOString().slice(0, 10);
 const dayStart = (k: string) => new Date(`${k}T00:00:00.000Z`);
@@ -170,9 +172,9 @@ async function approverRecipients(request: { userId: string; approverId: string 
     const manager = await prisma.user.findFirst({ where: { id: request.approverId, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true } });
     if (manager) return [manager, ...(await delegatesOf(manager.id)).filter((d) => d.id !== request.userId && d.id !== manager.id)];
   }
-  const roles = fallback === "SUPER_ADMINS" ? ["SUPER_ADMIN"] : ["SUPER_ADMIN", "ADMIN"];
+  const roles = approverPoolRoles(fallback);
   return prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, id: { not: request.userId }, role: { name: { in: roles as never } } },
+    where: { ...holderWhere(roles), id: { not: request.userId } },
     select: { id: true, name: true },
     take: 25
   });
@@ -193,9 +195,10 @@ export async function requestRegularization(input: RegularizationInput) {
   const settings = await getAttendanceSettings();
   const person = await prisma.user.findFirst({
     where: { id: input.userId, ...NOT_DEACTIVATED },
-    select: { id: true, name: true, timezone: true, managerId: true }
+    select: { id: true, name: true, timezone: true, managerId: true, accountType: true }
   });
   if (!person) throw new AppError(404, "User not found");
+  assertEmployee(person);
 
   const today = todayKeyFor(now, person.timezone, serverTimezone);
   const tooOld = daysBackProblem(input.workDate, today, Number(settings.regularizationMaxDaysBack ?? 7));
@@ -209,12 +212,13 @@ export async function requestRegularization(input: RegularizationInput) {
   const bad = punchPairProblem(punchInAt, punchOutAt, outSent, now);
   if (bad || !punchInAt) throw new AppError(422, bad ?? "Invalid punch.", { code: "REGULARIZATION_INVALID_PUNCH" });
   // The same work-date rule ingest will apply on approval (a night shift files on its start date).
-  const filed = (await currentWorkDay(person.id, punchInAt, person.timezone, serverTimezone)).dateKey;
+  const filed = (await currentWorkDay(person.id, punchInAt, person.timezone, serverTimezone, settings)).dateKey;
   if (filed !== input.workDate) {
     throw new AppError(422, `That punch-in falls on ${filed}, not ${input.workDate}.`, { code: "REGULARIZATION_INVALID_PUNCH" });
   }
 
   const cap = Number(settings.regularizationMonthlyCap ?? 3);
+  const approverId = await approverForNew(person.id, person.managerId, "attendance.team", settings.leaveApprovalFallback ?? "ADMINS");
   const created = await prisma.$transaction(async (tx) => {
     await lockPerson(tx, person.id);
     const open = await tx.attendanceRegularizationRequest.findFirst({
@@ -240,7 +244,7 @@ export async function requestRegularization(input: RegularizationInput) {
         originalPunchOutAt: existing?.punchOutAt ?? null,
         reason: input.reason.trim(),
         status: "PENDING",
-        approverId: person.managerId ?? null
+        approverId
       },
       include: { user: USER_SELECT }
     });
@@ -294,7 +298,7 @@ export async function listRegularizationInbox(actor: { id: string; role: string 
   const settings = await getAttendanceSettings();
   const fallback: Fallback = settings.leaveApprovalFallback ?? "ADMINS";
   const rows = await prisma.attendanceRegularizationRequest.findMany({
-    where: { status: "PENDING", userId: { not: actor.id } },
+    where: { status: "PENDING", ...queueOwnerWhere(actor) },
     orderBy: { workDate: "asc" },
     take: 500,
     include: { user: USER_SELECT }
@@ -304,16 +308,46 @@ export async function listRegularizationInbox(actor: { id: string; role: string 
   const activeIds = new Set(active.map((u) => u.id));
   const out = [];
   for (const r of rows) {
-    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, now);
-    // Only what is theirs to decide; an override right is not "waiting on them" and sees nothing here.
-    if (right && right.right !== "OVERRIDE") out.push({ ...publicRegularization(r, { withReason: true }), onBehalfOf: right.onBehalfOfId });
+    const right = await resolveDecisionRight(actor, r, Boolean(r.approverId && activeIds.has(r.approverId)), fallback, "attendance.team", now);
+    if (waitsOnActor(right)) out.push({ ...publicRegularization(r, { withReason: true }), ...queueRight(right) });
   }
   return { total: out.length, items: out };
 }
 
-/** Approving a correction writes a punch: refused for a day in a locked payroll month. A rejection is not. */
-async function assertCorrectionMonthOpen(request: { userId: string; workDate: Date }, approving: boolean): Promise<void> {
-  if (approving) await assertMonthOpen(request.userId, toKey(request.workDate));
+/** Approving a correction writes a punch: refused for a day in a locked payroll month, and for somebody who is not an employee now. A rejection is not. */
+async function assertCorrectionMayApply(request: { userId: string; workDate: Date }, approving: boolean): Promise<void> {
+  if (!approving) return;
+  await assertMonthOpen(request.userId, toKey(request.workDate));
+  await assertEmployeeById(request.userId);
+}
+
+type CorrectionToApply = { id: string; userId: string; punchInAt: Date; punchOutAt: Date | null };
+
+/** Writes the approved times as a punch. If that fails, the request goes back to PENDING and the error is thrown on. */
+async function applyCorrection(request: CorrectionToApply, actorId: string, now: Date): Promise<void> {
+  try {
+    const result = await ingestPunch({
+      kind: "REGULARIZATION",
+      userId: request.userId,
+      punchInAt: request.punchInAt,
+      punchOutAt: request.punchOutAt,
+      // Unique per request: even a replayed approval cannot write the day twice.
+      externalRef: `REG:${request.id}`,
+      rawPayload: { regularizationRequestId: request.id, decidedById: actorId },
+      now
+    });
+    if (result.status !== "ACCEPTED" && result.status !== "DUPLICATE") {
+      throw new AppError(409, result.reason ?? "The correction could not be applied.", { code: "REGULARIZATION_NOT_APPLIED" });
+    }
+    await prisma.attendanceRegularizationRequest.update({ where: { id: request.id }, data: { eventId: result.eventId } });
+  } catch (error) {
+    // Put the request back so it can be decided again rather than sit APPROVED with no punch.
+    await prisma.attendanceRegularizationRequest.updateMany({
+      where: { id: request.id, status: "APPROVED", eventId: null },
+      data: { status: "PENDING", decidedById: null, onBehalfOfId: null, decidedAt: null, decisionNote: null, overriddenBySuperAdmin: false }
+    });
+    throw error;
+  }
 }
 
 export async function decideRegularization(input: {
@@ -330,12 +364,12 @@ export async function decideRegularization(input: {
   const request = await prisma.attendanceRegularizationRequest.findUnique({ where: { id: input.requestId } });
   // Same 403 for "no such request" and "not yours": the id is not a probe.
   if (!request) throw new AppError(403, OUT_OF_SCOPE);
-  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, now);
+  const right = await resolveDecisionRight(input.actor, request, await isActiveApprover(request.approverId), fallback, "attendance.team", now);
   if (!right) throw new AppError(403, OUT_OF_SCOPE);
   if (request.status !== "PENDING") throw new AppError(409, `This request is already ${request.status.toLowerCase()}.`, { code: "REGULARIZATION_ALREADY_DECIDED" });
   const approve = input.decision === "APPROVE";
   // Approving writes the day; a locked payroll month is frozen. A rejection changes nothing and stays allowed.
-  await assertCorrectionMonthOpen(request, approve);
+  await assertCorrectionMayApply(request, approve);
 
   // Claim first: of two racing decisions exactly one moves PENDING on; the other gets 409 and
   // never reaches ingest.
@@ -352,37 +386,16 @@ export async function decideRegularization(input: {
   });
   if (claimed.count !== 1) throw new AppError(409, "This request has just been decided by someone else.", { code: "REGULARIZATION_ALREADY_DECIDED" });
 
-  if (approve) {
-    try {
-      const result = await ingestPunch({
-        kind: "REGULARIZATION",
-        userId: request.userId,
-        punchInAt: request.punchInAt,
-        punchOutAt: request.punchOutAt,
-        // Unique per request: even a replayed approval cannot write the day twice.
-        externalRef: `REG:${request.id}`,
-        rawPayload: { regularizationRequestId: request.id, decidedById: input.actor.id },
-        now
-      });
-      if (result.status !== "ACCEPTED" && result.status !== "DUPLICATE") {
-        throw new AppError(409, result.reason ?? "The correction could not be applied.", { code: "REGULARIZATION_NOT_APPLIED" });
-      }
-      await prisma.attendanceRegularizationRequest.update({ where: { id: request.id }, data: { eventId: result.eventId } });
-    } catch (error) {
-      // Put the request back so it can be decided again rather than sit APPROVED with no punch.
-      await prisma.attendanceRegularizationRequest.updateMany({
-        where: { id: request.id, status: "APPROVED", eventId: null },
-        data: { status: "PENDING", decidedById: null, onBehalfOfId: null, decidedAt: null, decisionNote: null, overriddenBySuperAdmin: false }
-      });
-      throw error;
-    }
-  }
+  if (approve) await applyCorrection(request, input.actor.id, now);
 
   await audit(input.actor.id, approve ? "attendance.regularization_approved" : "attendance.regularization_rejected", "AttendanceRegularizationRequest", request.id, {
     workDate: toKey(request.workDate),
     overriddenBySuperAdmin: right.right === "OVERRIDE",
     ...(right.onBehalfOfId ? { onBehalfOf: right.onBehalfOfId } : {})
   });
+  if (right.own) {
+    await recordOwnDecision(input.actor, { action: "attendance.regularization_self_decided", entity: "AttendanceRegularizationRequest", entityId: request.id, decision: approve ? "APPROVED" : "REJECTED", what: "attendance correction" });
+  }
   await dispatchNotification({
     userId: request.userId,
     category: "leave.decided",

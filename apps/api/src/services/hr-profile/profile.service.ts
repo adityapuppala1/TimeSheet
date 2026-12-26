@@ -68,8 +68,9 @@ import { auditTx, type AuditProvenance } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
+import { hrJoiningFieldsWaiting } from "../hr-joining/details-waiting.js";
 import { assertHrmsModuleEnabled, getHrmsStatus } from "../hrms-settings.service.js";
-import { COUNTED_PEOPLE } from "../people-visibility.service.js";
+import { EMPLOYEE_WHERE, NOT_DEACTIVATED } from "../people-visibility.service.js";
 import { EMPLOYEE_PROFILE_ENTITY, bankDisplay, maskSensitive, profileAad } from "./profile-fields.js";
 
 /** User.id is VARCHAR(191): a longer "id" names nobody, so it is never looked up. */
@@ -84,7 +85,7 @@ const SEARCH_MAX = 100;
 const HR_PERSON = { isAgent: false, deletedAt: null } as const;
 
 /** The fields whose value is stored encrypted: a reveal of one needs the key ring. */
-const ENCRYPTED_FIELDS: ReadonlySet<HrProfileSensitiveField> = new Set<HrProfileSensitiveField>(["pan", "uan", "bank"]);
+const ENCRYPTED_FIELDS: ReadonlySet<HrProfileSensitiveField> = new Set<HrProfileSensitiveField>(["pan", "uan", "esiNumber", "bank"]);
 
 const notFound = () => new AppError(404, "Person not found", { code: "HR_PERSON_NOT_FOUND" });
 const ipOf = (actor: HrActor): AuditProvenance | undefined => (actor.ip ? { ipAddress: actor.ip } : undefined);
@@ -98,6 +99,7 @@ const SUBJECT_SELECT = {
   id: true,
   name: true,
   email: true,
+  accountType: true,
   employeeCode: true,
   designation: true,
   department: true,
@@ -173,11 +175,11 @@ const profileBusy = () => new AppError(409, "Someone else is changing this profi
  * whatever was read earlier in the transaction; and a loss to lock contention (isHrLockContention:
  * P2028/P2034, MySQL 1213/1205) is the caller's `busy` 409 (nothing was written; trying again is
  * safe), never a 500. Any other error passes through unchanged. The profile writes and the user
- * PATCH (USER_BUSY) both run through it.
+ * PATCH (USER_BUSY) both run through it. `timeout`, in ms: only for a write of very many rows.
  */
-export async function hrSubjectTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, busy: () => Error): Promise<T> {
+export async function hrSubjectTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, busy: () => Error, timeout?: number): Promise<T> {
   try {
-    return await prisma.$transaction(fn, HR_TX_OPTIONS);
+    return await prisma.$transaction(fn, timeout === undefined ? HR_TX_OPTIONS : { ...HR_TX_OPTIONS, timeout });
   } catch (error) {
     if (isHrLockContention(error)) throw busy();
     throw error;
@@ -241,6 +243,10 @@ export async function readSensitiveDisplay(
       const row = await db.employeeProfile.findUnique({ where, select: { userId: true, uanEnc: true } });
       return row?.uanEnc ? decryptHrField(row.uanEnc, profileAad(orgId, row.userId, "uan"), ring ?? getHrKeyRing()) : null;
     }
+    case "esiNumber": {
+      const row = await db.employeeProfile.findUnique({ where, select: { userId: true, esiEnc: true } });
+      return row?.esiEnc ? decryptHrField(row.esiEnc, profileAad(orgId, row.userId, "esi"), ring ?? getHrKeyRing()) : null;
+    }
     case "bank": {
       const row = await db.employeeProfile.findUnique({
         where,
@@ -272,7 +278,10 @@ const VIEW_PROFILE_SELECT = {
   aadhaarLast4: true,
   panLast4: true,
   uanLast4: true,
+  esiLast4: true,
   bankAccountLast4: true,
+  parentName: true,
+  skillCategory: true,
   updatedAt: true
 } as const satisfies Prisma.EmployeeProfileSelect;
 
@@ -293,7 +302,8 @@ export type HrProfileVia = "self" | "hr";
 export async function getHrProfileView(viewer: HrActor, subjectUserId: string, via: HrProfileVia = "self"): Promise<HrProfileView> {
   const { subject, owner } = await visibleSubject(viewer, subjectUserId);
   const now = new Date();
-  const [profile, pendingRows, status] = await Promise.all([
+  const [waiting, profile, pendingRows, status] = await Promise.all([
+    hrJoiningFieldsWaiting(subject.id),
     prisma.employeeProfile.findUnique({ where: { userId: subject.id }, select: VIEW_PROFILE_SELECT }),
     prisma.hrChangeRequest.findMany({
       where: { subjectUserId: subject.id, kind: "PROFILE_SENSITIVE", status: "PENDING", expiresAt: { gt: now } },
@@ -301,13 +311,14 @@ export async function getHrProfileView(viewer: HrActor, subjectUserId: string, v
     }),
     getHrmsStatus()
   ]);
-  const pending = new Set(pendingRows.map((r) => r.field));
+  const pending = new Set([...pendingRows.map((r) => r.field), ...waiting]);
   const masked: Record<HrProfileSensitiveField, string | null> = {
     legalName: profile?.legalName ? maskSensitive("legalName", profile.legalName) : null,
     dateOfBirth: subject.dateOfBirth ? maskSensitive("dateOfBirth", dateKey(subject.dateOfBirth)) : null,
     pan: last4Mask(profile?.panLast4 ?? null),
     aadhaarLast4: profile?.aadhaarLast4 ? maskSensitive("aadhaarLast4", profile.aadhaarLast4) : null,
     uan: last4Mask(profile?.uanLast4 ?? null),
+    esiNumber: last4Mask(profile?.esiLast4 ?? null),
     bank: last4Mask(profile?.bankAccountLast4 ?? null)
   };
   const sensitive = Object.fromEntries(
@@ -323,6 +334,7 @@ export async function getHrProfileView(viewer: HrActor, subjectUserId: string, v
     userId: subject.id,
     name: subject.name,
     workEmail: subject.email,
+    accountType: subject.accountType,
     employeeCode: subject.employeeCode,
     designation: subject.designation,
     department: subject.department,
@@ -336,6 +348,8 @@ export async function getHrProfileView(viewer: HrActor, subjectUserId: string, v
     maritalStatus: (profile?.maritalStatus ?? null) as HrMaritalStatus | null,
     nationality: profile?.nationality ?? null,
     noticePeriodDays: profile?.noticePeriodDays ?? null,
+    parentName: profile?.parentName ?? null,
+    skillCategory: (profile?.skillCategory ?? null) as HrProfileView["skillCategory"],
     sensitive,
     can: {
       edit: mayWrite,
@@ -384,6 +398,8 @@ function profileData(input: HrProfileUpdate): ProfileData {
   if (input.maritalStatus !== undefined) data.maritalStatus = input.maritalStatus;
   if (input.nationality !== undefined) data.nationality = input.nationality;
   if (input.noticePeriodDays !== undefined) data.noticePeriodDays = input.noticePeriodDays;
+  if (input.parentName !== undefined) data.parentName = input.parentName;
+  if (input.skillCategory !== undefined) data.skillCategory = input.skillCategory;
   return data;
 }
 
@@ -402,6 +418,11 @@ export async function updateHrProfile(actor: HrActor, subjectUserId: string, bod
     // Self-dealing (as HR_SELF_SUBJECT): an HR holder's own notice period is set by someone else.
     const message = manage ? "Someone else in HR must set your notice period." : "Only HR can set a notice period.";
     throw new AppError(403, message, { code: "HR_NOTICE_PERIOD_HR_ONLY" });
+  }
+  // The same rule: a wage category is HR's to set, and never on one's own record.
+  if (input.skillCategory !== undefined && (!manage || owner)) {
+    const message = manage ? "Someone else in HR must set your skill category." : "Only HR can set a skill category.";
+    throw new AppError(403, message, { code: "HR_SKILL_CATEGORY_HR_ONLY" });
   }
   const data = profileData(input);
   const fields = Object.keys(data).sort((a, b) => a.localeCompare(b));
@@ -448,6 +469,8 @@ export async function revealHrProfileField(actor: HrActor, subjectUserId: string
  * The People directory (D11)
  * ------------------------------------------------------------------ */
 
+const directoryFlag = z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).optional();
+
 const directoryQuery = z.strictObject({
   search: z.string().max(SEARCH_MAX, `Search must be at most ${SEARCH_MAX} characters.`).optional(),
   cursor: z.string().min(1).max(USER_ID_MAX).optional(),
@@ -456,7 +479,9 @@ const directoryQuery = z.strictObject({
     .union([z.number(), z.string().regex(/^\d{1,3}$/).transform(Number)])
     .pipe(z.number().int().min(1).max(DIRECTORY_TAKE_MAX))
     .optional(),
-  includeInactive: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).optional()
+  includeInactive: directoryFlag,
+  /** "Show external and system accounts". */
+  includeNonEmployees: directoryFlag
 });
 
 const DIRECTORY_SELECT = {
@@ -467,10 +492,11 @@ const DIRECTORY_SELECT = {
   employeeCode: true,
   designation: true,
   department: true,
-  status: true
+  status: true,
+  accountType: true
 } as const satisfies Prisma.UserSelect;
 
-/** hr:view directory: active humans (or all humans with includeInactive), search over name, email and employee code (2+ chars), ordered by name then id, keyset cursor = last id, take 1..50 (default 25). */
+/** hr:view directory: active employees (all with includeInactive; external and system accounts too with includeNonEmployees), search over name, email and employee code (2+ chars), ordered by name then id, keyset cursor = last id, take 1..50 (default 25). */
 export async function listHrDirectory(actor: HrActor, query: unknown): Promise<HrDirectoryPage> {
   if (!holds(actor, permissions.HR_VIEW)) {
     throw new AppError(403, "You can't view the People directory.", { code: "HR_DIRECTORY_FORBIDDEN" });
@@ -479,7 +505,11 @@ export async function listHrDirectory(actor: HrActor, query: unknown): Promise<H
   const take = q.take ?? DIRECTORY_TAKE_DEFAULT;
   // "Active" is the app's one answer to "who is still shown" (people-visibility.service.ts): not
   // deactivated, so a person still awaiting verification is listed too.
-  const conditions: Prisma.UserWhereInput[] = [q.includeInactive ? HR_PERSON : COUNTED_PEOPLE];
+  const conditions: Prisma.UserWhereInput[] = [
+    q.includeInactive ? HR_PERSON : { ...NOT_DEACTIVATED, isAgent: false },
+    // Employees, unless asked for the others too. An AI identity is never here.
+    ...(q.includeNonEmployees ? [] : [EMPLOYEE_WHERE])
+  ];
   // Shorter than 2 characters is no search at all (a type-ahead's first keystroke), not an error.
   const search = q.search?.trim() ?? "";
   if (search.length >= SEARCH_MIN) {
@@ -506,7 +536,8 @@ export async function listHrDirectory(actor: HrActor, query: unknown): Promise<H
       employeeCode: r.employeeCode,
       designation: r.designation,
       department: r.department,
-      status: r.status
+      status: r.status,
+      accountType: r.accountType
     })),
     nextCursor: rows.length > take ? page[page.length - 1].id : null
   };

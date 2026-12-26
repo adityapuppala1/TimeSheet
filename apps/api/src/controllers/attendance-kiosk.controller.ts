@@ -1,7 +1,7 @@
 /**
  * 7.0.0 kiosk / QR punch (services/attendance-kiosk.service.ts has the rules).
  *
- *   /api/attendance/admin/kiosks   SUPER_ADMIN: list, create (token shown once), rename / re-site,
+ *   /api/attendance/admin/kiosks   SUPER_ADMIN, or HR_ADMIN with hr:config: list, create (token shown once), rename / re-site,
  *                                  rotate (new token shown once), revoke
  *   /api/attendance/kiosk
  *     GET  /status        signed in: is kiosk punch on
@@ -12,11 +12,13 @@
  * The tenant is the Host (resolveTenant runs before both), so a device or a code only ever reaches
  * its own workspace.
  */
-import { Router } from "express";
+import { Router, type Request } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
-import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
+import { requireAuth } from "../middleware/auth.js";
+import { requireAttendanceSettings } from "../middleware/hr-access.js";
 import { validate } from "../middleware/validate.js";
+import { tellRoleHolders } from "../services/admin-notices.js";
 import { createKiosk, isKioskOn, issueKioskCode, kioskCodeUsed, kioskPunch, listKiosks, revokeKiosk, rotateKiosk, updateKiosk } from "../services/attendance-kiosk.service.js";
 import { assertAttendanceEntitled } from "../services/attendance-settings.service.js";
 
@@ -37,7 +39,17 @@ export const kioskPunchBody = z
 const idParams = z.object({ id: z.string().min(1).max(64) });
 
 export const kioskAdminRouter = Router();
-kioskAdminRouter.use(requireAuth, requireSuperAdmin);
+kioskAdminRouter.use(requireAuth, requireAttendanceSettings);
+
+/** Whoever holds a kiosk's token can show codes to punch in with, so the super admins hear of each one an HR admin hands out. */
+async function tellSuperAdmins(req: Request, what: string): Promise<void> {
+  if (req.user!.role === "SUPER_ADMIN") return;
+  await tellRoleHolders(["SUPER_ADMIN"], req.user!.id, {
+    title: `${req.user!.name} ${what}`,
+    body: "The device with its token shows the code people punch in with. You can revoke it in Settings.",
+    link: "/app/settings?tab=attendance&section=kiosk"
+  });
+}
 
 kioskAdminRouter.get("/", async (_req, res) => {
   res.json({ items: await listKiosks(), enabled: await isKioskOn() });
@@ -46,7 +58,9 @@ kioskAdminRouter.get("/", async (_req, res) => {
 kioskAdminRouter.post("/", validate(z.object({ body: kioskBody })), async (req, res) => {
   await assertAttendanceEntitled();
   const body = kioskBody.parse(req.body);
-  res.status(201).json(await createKiosk(body, req.user!.id));
+  const created = await createKiosk(body, req.user!.id);
+  await tellSuperAdmins(req, "added a kiosk");
+  res.status(201).json(created);
 });
 
 kioskAdminRouter.put("/:id", validate(z.object({ params: idParams, body: kioskBody.partial() })), async (req, res) => {
@@ -57,7 +71,9 @@ kioskAdminRouter.put("/:id", validate(z.object({ params: idParams, body: kioskBo
 
 kioskAdminRouter.post("/:id/rotate", validate(z.object({ params: idParams })), async (req, res) => {
   await assertAttendanceEntitled();
-  res.json(await rotateKiosk(String(req.params.id), req.user!.id));
+  const rotated = await rotateKiosk(String(req.params.id), req.user!.id);
+  await tellSuperAdmins(req, "gave a kiosk a new token");
+  res.json(rotated);
 });
 
 kioskAdminRouter.post("/:id/revoke", validate(z.object({ params: idParams })), async (req, res) => {

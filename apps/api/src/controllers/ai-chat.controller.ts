@@ -27,6 +27,7 @@ import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { aiRateLimit, openUiEventRateLimit } from "../middleware/ai-rate-limit.js";
 import { askWorkspaceChat, getGlobalAISettings, isUsableAskAnswer } from "../services/ai.service.js";
+import { hrDataInConversation } from "../services/hr-ai-provider.js";
 import { setInteractionFeedback } from "../services/ai-quality.service.js";
 import { openUiAtAnswer, openUiEventSchema, recordOpenUiEvent } from "../services/ai-openui-metrics.service.js";
 import { AI_CHAT_TOOLS } from "../services/ai-chat-tools.js";
@@ -35,6 +36,7 @@ import { accessLabel, canUseTool, type ChatActor } from "../services/ai-chat-gua
 import { pageContextLine, pageContextSchema, resolvePageContext, userContextLine } from "../services/ai-ask-context.js";
 import { zonedTodayUtc } from "../utils/recipient-time.js";
 import { serverTimezone } from "../config/env.js";
+import { EMPLOYEE_WHERE } from "../services/people-visibility.service.js";
 
 export const aiChatRouter = Router();
 aiChatRouter.use(requireAuth);
@@ -58,14 +60,14 @@ const askSchema = z.object({
 /**
  * Who is asking, in the terms a follow-up needs: today's date in THEIR time zone, the work week,
  * their manager and reports. Best-effort — a failed lookup degrades to the plain date line rather
- * than failing the question.
+ * than failing the question. `withTeam` is off when HR data has a provider of its own (hr-ai-provider.ts).
  */
-async function askerContext(user: { id: string; name: string; role: string }): Promise<string> {
+async function askerContext(user: { id: string; name: string; role: string }, withTeam: boolean): Promise<string> {
   try {
     const [me, planning] = await Promise.all([
       prisma.user.findUnique({
         where: { id: user.id },
-        select: { timezone: true, manager: { select: { name: true } }, _count: { select: { reports: { where: { deletedAt: null, isAgent: false } } } } }
+        select: { timezone: true, manager: { select: { name: true } }, _count: { select: { reports: { where: { deletedAt: null, ...EMPLOYEE_WHERE } } } } }
       }),
       prisma.globalPlanningSettings.findFirst({ select: { workingDays: true } }).catch(() => null)
     ]);
@@ -73,7 +75,7 @@ async function askerContext(user: { id: string; name: string; role: string }): P
     const today = zonedTodayUtc(new Date(), me?.timezone ?? null, serverTimezone).toISOString().slice(0, 10);
     const workingDays = Array.isArray(planning?.workingDays) ? (planning!.workingDays as unknown[]).filter((d): d is number => typeof d === "number") : [1, 2, 3, 4, 5];
     const team = [me?.manager ? `reports to ${me.manager.name}` : "", me?._count.reports ? `manages ${me._count.reports} direct report(s)` : ""].filter(Boolean).join("; ");
-    return userContextLine({ today, name: user.name, role: user.role, timezone, workingDays, team });
+    return userContextLine({ today, name: user.name, role: user.role, timezone, workingDays, team: withTeam ? team : "" });
   } catch {
     return "";
   }
@@ -114,20 +116,24 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
     .slice(0, 6)
     .map((row) => ({ prompt: row.prompt, answer: row.answer, toolCalls: row.toolCalls }));
 
-  const toolCtx = { req: req as never } as { req: { user: { id: string; role: string; permissions: string[] } } };
-  const [userContext, page] = await Promise.all([
-    askerContext({ id: req.user!.id, name: req.user!.name, role: req.user!.role }),
-    resolvePageContext(req.body.pageContext, toolCtx)
+  const toolCtx = { req: req as never } as { req: { user: { id: string; role: string; permissions: string[]; deniedModules?: readonly string[] } } };
+  const settings = await getGlobalAISettings();
+  const [userContext, page, hrDataBefore] = await Promise.all([
+    askerContext({ id: req.user!.id, name: req.user!.name, role: req.user!.role }, !settings.hrDataProviderId),
+    resolvePageContext(req.body.pageContext, toolCtx),
+    // Asked only when HR data has a provider of its own: nothing depends on it otherwise.
+    settings.hrDataProviderId ? hrDataInConversation(req.user!.id) : false
   ]);
 
   const startedAt = Date.now();
-  const openUiOn = (await getGlobalAISettings()).openUiEnabled === true;
+  const openUiOn = settings.openUiEnabled === true;
   try {
     const result = await askWorkspaceChat({
       prompt,
       readOnly,
       answerStyle: req.body.answerStyle,
       history: recent.reverse(),
+      hrDataBefore,
       toolCtx,
       userContext,
       pageContext: pageContextLine(page),
@@ -181,7 +187,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
  * keeps the read routes together.
  */
 aiChatRouter.get("/capabilities", async (req, res) => {
-  const actor: ChatActor = { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions ?? [] };
+  const actor: ChatActor = { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions ?? [], deniedModules: req.user!.deniedModules };
   const describe = (tool: (typeof AI_CHAT_TOOLS)[number] | (typeof AI_CHAT_ACTIONS)[number]) => ({
     name: tool.name,
     description: tool.description,

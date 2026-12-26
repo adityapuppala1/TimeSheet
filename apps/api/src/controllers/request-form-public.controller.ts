@@ -33,6 +33,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { isSubModuleAllowed } from "../services/module-access.service.js";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
@@ -57,11 +58,11 @@ export const requestFormPublicRouter = Router();
  *  which is trivially cheap without a secret in the mix. */
 const hashIp = (ip: string) => crypto.createHmac("sha256", env.JWT_ACCESS_SECRET).update(ip).digest("hex").slice(0, 64);
 
-/** One generic 404 for every "you may not have this" case. */
+/** One generic 404 for every "you may not have this" case, a plan without request forms included. */
 const notFound = () => new AppError(404, "This form isn't available.");
 
 async function loadPublishedForm(token: string) {
-  if (!token || token.length < 20 || token.length > 200) throw notFound();
+  if (!token || token.length < 20 || token.length > 200 || !(await isSubModuleAllowed("tickets.requests"))) throw notFound();
   const form = await prisma.requestForm.findFirst({
     // Looked up by digest, so the stored row is not itself a working link — a database read
     // (backup, dump, injected SELECT) no longer hands over the capability. `publicToken` is the

@@ -59,6 +59,7 @@ import { HR_PAYROLL_FORBIDDEN_MESSAGE, payrollModeOf, type PayrollMode } from ".
 import { changedSinceLastLock, hasPreviousLock, readLockedMonth } from "./payroll-changes.js";
 import { payrollChecklistOf } from "./payroll-checklist.js";
 import { payrollComputeOptions } from "./payroll-options.js";
+import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -92,7 +93,7 @@ export interface LockCheckerFacts {
   fallbackOn: boolean;
 }
 
-const ACTIVE_HUMAN = { status: "ACTIVE", deletedAt: null, isAgent: false } as const;
+const ACTIVE_HUMAN = ACTIVE_PERSON_WHERE;
 
 /** The caller's facts for judgeLockChecker, read fresh. Only an hr:approve holder's pool is read. */
 export async function loadLockCheckerFacts(actor: HrActor): Promise<LockCheckerFacts> {

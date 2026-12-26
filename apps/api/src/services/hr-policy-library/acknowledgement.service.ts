@@ -51,6 +51,7 @@ import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
 import { errorCodeOf } from "../../utils/error-code.js";
 import { auditTx, type AuditProvenance } from "../audit.service.js";
+import { tickHrPoliciesRead } from "../hr-checklists/checklist-catch-up.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { visibleHrSubject } from "../hr-profile/profile.service.js";
@@ -282,6 +283,8 @@ export async function acknowledgeHrPolicy(actor: HrActor, policyId: string, body
   if (!me || !policy || !asksOf(policy, me)) throw hrPolicyNotFound();
   const status = await assertHrmsModuleEnabled(moduleOf(policy));
   const accepted = await acceptTransaction(actor, me, policy.id, versionId);
+  // After the commit: a checklist task never decides whether an acceptance stands.
+  if (accepted) await tickHrPoliciesRead(me.id);
   try {
     const fresh = await prisma.hrCompanyPolicy.findUnique({ where: { id: policy.id }, select: POLICY_SELECT });
     const [item] = fresh && asksOf(fresh, me) ? await itemsFor(me, [fresh], status.enabled, true) : [];

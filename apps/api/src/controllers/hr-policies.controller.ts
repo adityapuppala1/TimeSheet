@@ -7,6 +7,7 @@
  */
 import { Router, type Request } from "express";
 import { z } from "zod";
+import { prisma } from "../config/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
@@ -28,6 +29,7 @@ import {
 } from "../services/work-from-home.service.js";
 import { assertProbationActor, confirmBody, confirmProbation, extendBody, extendProbation, isProbationOn, listProbation, myProbation } from "../services/probation.service.js";
 import { quarterOf } from "../services/wfh-calc.js";
+import { isEmployee } from "../services/people-visibility.service.js";
 
 const ADMIN_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
 const idParams = z.object({ id: z.string().min(1).max(64) });
@@ -41,9 +43,17 @@ export const hrStatusRouter = Router();
 hrStatusRouter.use(requireAuth);
 
 /** What the web shows: each flag is the full AND (plan + workspace switch [+ attendance]). */
-hrStatusRouter.get("/status", async (_req, res) => {
-  const [wfh, probation, settings, entitlements] = await Promise.all([isWfhOn(), isProbationOn(), getAttendanceSettings(), getAttendanceEntitlements()]);
+hrStatusRouter.get("/status", async (req, res) => {
+  const [wfh, probation, settings, entitlements, me] = await Promise.all([
+    isWfhOn(),
+    isProbationOn(),
+    getAttendanceSettings(),
+    getAttendanceEntitlements(),
+    prisma.user.findUnique({ where: { id: req.user!.id }, select: { accountType: true } })
+  ]);
   res.json({
+    // The caller, not the workspace: own attendance, leave and work from home are for employees.
+    employee: isEmployee(me ?? {}),
     wfhEnabled: wfh,
     probationEnabled: probation,
     exitEncashmentEnabled: Boolean(entitlements.hrPoliciesEnabled && entitlements.leaveManagementEnabled && settings.leaveEnabled && settings.exitEncashmentMaxDays != null),

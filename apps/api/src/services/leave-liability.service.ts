@@ -63,7 +63,7 @@ import { isLeaveOn } from "./leave.service.js";
 import { leaveLapseDigestRows, templates } from "./mail-templates.js";
 import { dispatchNotification } from "./notify.service.js";
 import { lockedMonthsAmong } from "./payroll-month-guard.service.js";
-import { COUNTED_PEOPLE } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, ACTIVE_PERSON_WHERE } from "./people-visibility.service.js";
 import { getPlanningSettings } from "./planning.service.js";
 
 const ADMIN_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
@@ -657,7 +657,7 @@ async function sweepManagers(cfg: LiabilityConfig, now: Date): Promise<number> {
     .map((r) => r.managerId)
     .filter((id): id is string => Boolean(id));
   if (managerIds.length === 0) return 0;
-  const managers = await prisma.user.findMany({ where: { ...COUNTED_PEOPLE, status: "ACTIVE", id: { in: managerIds } }, select: { id: true, name: true, timezone: true } });
+  const managers = await prisma.user.findMany({ where: { ...ACTIVE_PERSON_WHERE, id: { in: managerIds } }, select: { id: true, name: true, timezone: true } });
   const due = managers
     .map((m) => ({ m, f: sweepFrame(m, now, cfg.startMonth) }))
     .filter(({ f }) => f.hour === LAPSE_NOTICE_HOUR && f.daysLeft >= 0 && f.daysLeft <= first);
@@ -688,7 +688,7 @@ export function byTypeLine(totals: readonly TypeTotal[]): string {
 /** Admins in their notice hour, 14 days or fewer before the year end: one summary per leave year. */
 async function sweepAdmins(cfg: LiabilityConfig, now: Date): Promise<number> {
   const admins = await prisma.user.findMany({
-    where: { ...COUNTED_PEOPLE, status: "ACTIVE", role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } },
+    where: { ...ACTIVE_PERSON_WHERE, role: { name: { in: ["SUPER_ADMIN", "ADMIN"] as never } } },
     select: { id: true, name: true, timezone: true },
     take: 200
   });

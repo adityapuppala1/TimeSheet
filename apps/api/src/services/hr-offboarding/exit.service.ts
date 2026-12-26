@@ -86,6 +86,7 @@ import {
   hrExitOpenKey,
   pendingExitCreatingRequest
 } from "./exit-access.js";
+import { ensureExitClearance } from "../hr-exit-work/clearance.js";
 import { cancelExitChecklist, ensureExitChecklist } from "./exit-checklist.js";
 import { noticeHrExit } from "./exit-notices.js";
 import { hrExitCutsNotice, hrExitPolicyLastDay, hrExitTransition, parseHrExitInterviewBody, type HrExitAction } from "./exit-rules.js";
@@ -103,6 +104,7 @@ import {
   type ExitRow
 } from "./exit-views.js";
 import { acceptSubmittedExitTx, hrExitDecided, hrExitOpen } from "./exit-writes.js";
+import { EMPLOYEE_WHERE, assertEmployee } from "../people-visibility.service.js";
 
 const NOTICE_TAG = "hr-exit-notice";
 const CHECKLIST_TAG = "hr-exit-checklist";
@@ -170,7 +172,7 @@ function assertTransition(status: string, action: HrExitAction): void {
   if (hrExitTransition(status as HrExitStatus, action) !== "ok") throw hrExitDecided();
 }
 
-const SUBJECT_SELECT = { id: true, name: true, avatarUrl: true, status: true, deletedAt: true, isAgent: true, managerId: true, employmentType: true } as const;
+const SUBJECT_SELECT = { id: true, name: true, avatarUrl: true, status: true, deletedAt: true, isAgent: true, accountType: true, managerId: true, employmentType: true } as const;
 type SubjectRow = Prisma.UserGetPayload<{ select: typeof SUBJECT_SELECT }>;
 
 /** An active human (not deleted, not an agent), as the database spells their id; null otherwise. */
@@ -287,7 +289,10 @@ async function createResignationTx(
 /** Under the subject's lock: still an active human, no open exit (D2) and, on HR's paths only, no pending exit-creating request
  *  (D7). `now` null skips the request read: the person's own resignation must not learn of a pending termination (D5). */
 async function assertMayOpenExit(tx: Prisma.TransactionClient, userId: string, now: Date | null): Promise<void> {
-  if (!(await activeHuman(tx, userId))) throw personNotFound();
+  const person = await activeHuman(tx, userId);
+  if (!person) throw personNotFound();
+  // An exit is an employee's. One that is open already may still be decided and finished.
+  assertEmployee(person);
   if (await openExitOf(tx, userId)) throw hrExitOpen();
   if (now && (await pendingExitCreatingRequest(tx, userId, now))) throw requestPending();
 }
@@ -308,7 +313,7 @@ export async function getMyExitState(actor: HrActor, now: Date = new Date()): Pr
   const noticeDays = await noticeDaysFor(me);
   return {
     exit: open ? await hrMyExitViewOf(prisma, open, moduleOn) : null,
-    canResign: moduleOn && open === null && me.status === "ACTIVE",
+    canResign: moduleOn && open === null && me.status === "ACTIVE" && me.accountType === EMPLOYEE_WHERE.accountType,
     noticeDays,
     policyLastDayIfToday: hrExitPolicyLastDay(hrExitToday(now), noticeDays)
   };
@@ -323,6 +328,7 @@ export async function submitResignation(actor: HrActor, body: unknown, now: Date
   assertHrExitLastDay(input.proposedLastDay, today);
   const me = await activeHuman(prisma, actor.id);
   if (!me) throw personNotFound();
+  assertEmployee(me);
   if (await openExitOf(prisma, me.id)) throw hrExitOpen();
   // D5: no pending-request check here; a pending EXIT_INITIATE / PROBATION_TERMINATE then fails at approval (HR_EXIT_OPEN).
   const noticeDays = await noticeDaysFor(me);
@@ -378,7 +384,7 @@ export async function listTeamExits(actor: HrActor, _now: Date = new Date()): Pr
   const me = await activeHuman(prisma, actor.id);
   if (!me) return { items: [] };
   const reports = (
-    await prisma.user.findMany({ where: { managerId: me.id, deletedAt: null, isAgent: false }, select: { id: true }, orderBy: { id: "asc" }, take: REPORTS_MAX })
+    await prisma.user.findMany({ where: { managerId: me.id, deletedAt: null, ...EMPLOYEE_WHERE }, select: { id: true }, orderBy: { id: "asc" }, take: REPORTS_MAX })
   ).filter((r) => !sameUserId(r.id, me.id));
   if (reports.length === 0) return { items: [] };
   const rows = await prisma.hrExit.findMany({
@@ -504,6 +510,7 @@ export async function recordResignation(actor: HrActor, userId: string, body: un
   // Again on the LOADED row's id (Task 6 review): the id column's collation pads trailing spaces and folds width, so a route id
   // that differs from yours can still find your own row.
   if (sameUserId(actor.id, subject.id)) throw selfExit();
+  assertEmployee(subject);
   if (await isOnlyActiveSuperAdmin(subject.id)) throw lastSuperAdmin();
   const today = hrExitToday(now);
   assertHrExitSubmittedOn(input.submittedOn, today);
@@ -577,7 +584,7 @@ export async function acceptExit(actor: HrActor, exitId: string, body: unknown, 
     );
     return hrExitViewOf(tx, actor, await reread(tx, found.id), now);
   });
-  runInBackground(ensureExitChecklist(found.id), CHECKLIST_TAG);
+  runInBackground(ensureExitChecklist(found.id).then(() => ensureExitClearance(found.id)), CHECKLIST_TAG);
   runInBackground(noticeHrExit("accepted", found.id, actorId), NOTICE_TAG);
   return view;
 }

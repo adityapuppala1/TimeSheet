@@ -95,17 +95,24 @@ function toSettings(row: { enabled: boolean; feedbackDay: number; reminderDays: 
 export async function getRetentionSettings(): Promise<RetentionSettings> {
   const existing = await controlPrisma.platformRetentionSettings.findUnique({ where: { id: "global" } });
   if (existing) return toSettings(existing);
-  const created = await controlPrisma.platformRetentionSettings.create({
-    data: {
-      id: "global",
-      enabled: DEFAULT_RETENTION_SETTINGS.enabled,
-      feedbackDay: DEFAULT_RETENTION_SETTINGS.feedbackDay,
-      reminderDays: DEFAULT_RETENTION_SETTINGS.reminderDays,
-      retentionDays: DEFAULT_RETENTION_SETTINGS.retentionDays,
-      autoDeleteEnabled: DEFAULT_RETENTION_SETTINGS.autoDeleteEnabled
-    }
-  });
-  return toSettings(created);
+  try {
+    const created = await controlPrisma.platformRetentionSettings.create({
+      data: {
+        id: "global",
+        enabled: DEFAULT_RETENTION_SETTINGS.enabled,
+        feedbackDay: DEFAULT_RETENTION_SETTINGS.feedbackDay,
+        reminderDays: DEFAULT_RETENTION_SETTINGS.reminderDays,
+        retentionDays: DEFAULT_RETENTION_SETTINGS.retentionDays,
+        autoDeleteEnabled: DEFAULT_RETENTION_SETTINGS.autoDeleteEnabled
+      }
+    });
+    return toSettings(created);
+  } catch (error) {
+    // The console overview reads this twice at once: on a new installation both find nothing, and the slower one lands here.
+    const other = await controlPrisma.platformRetentionSettings.findUnique({ where: { id: "global" } });
+    if (!other) throw error;
+    return toSettings(other);
+  }
 }
 
 /** Never throws: the trial-lifecycle worker asks this to decide who sends "trial ended", and a

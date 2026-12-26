@@ -30,6 +30,9 @@
  * waiting for the day they disagree.
  */
 
+import { createHash } from "node:crypto";
+import { normalisePlanDenies, normalisePlanParts, PLAN_ACCESS_COLUMNS, planColumnsOf, type PlanChoice, type PlanExceptions } from "@timesheet/shared";
+
 /**
  * Every overridable entitlement, and its shape.
  *
@@ -59,6 +62,18 @@ export const OVERRIDABLE_FEATURES = {
   hrmsOnboardingEnabled: "boolean",
   hrmsOffboardingEnabled: "boolean",
   hrmsPayrollEnabled: "boolean",
+  hrmsPositionsEnabled: "boolean",
+  hrmsHiringEnabled: "boolean",
+  hrmsPerformanceEnabled: "boolean",
+  hrmsPerformanceAdvancedEnabled: "boolean",
+  hrmsHelpdeskEnabled: "boolean",
+  hrmsExpensesEnabled: "boolean",
+  hrmsAssetsEnabled: "boolean",
+  hrmsPayEnabled: "boolean",
+  hrmsAnnouncementsEnabled: "boolean",
+  hrmsSurveysEnabled: "boolean",
+  hrmsTrainingEnabled: "boolean",
+  hrmsConnectorsEnabled: "boolean",
   maxPortfolios: "quota",
   maxRequestForms: "quota",
   maxBlueprints: "quota",
@@ -66,6 +81,7 @@ export const OVERRIDABLE_FEATURES = {
   maxDashboards: "quota",
   maxGoals: "quota",
   maxChangePolicies: "quota",
+  maxOpenJobs: "quota",
   hrDocumentStorageMb: "quota",
   storageLimitMb: "quota"
 } as const;
@@ -222,4 +238,19 @@ export function resolveEntitlement<T extends FeatureOverrideValue>(
 ): T {
   const override = overrides[key];
   return (override === undefined ? tierLimit[key] : override) as T;
+}
+
+/** A short name for one state of a choice. A save sends back the one it was made from, so nobody overwrites a colleague unseen. */
+export const versionOf = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+
+/** What a stored plan row includes, as the shared module rules read it (packages/shared/src/plan-access.ts). */
+export const planChoiceOf = (row: object): PlanChoice => ({
+  capabilities: planColumnsOf(row as Record<string, unknown>),
+  denies: normalisePlanDenies((row as { subModuleDenies?: unknown }).subModuleDenies).keys
+});
+
+/** One workspace's module exceptions. Only the columns of the module table; the numbers and other switches are not among them. */
+export function planExceptionsOf(org: { featureOverrides?: unknown; subModuleOverrides?: unknown }): PlanExceptions {
+  const columns = Object.entries(readFeatureOverrides(org.featureOverrides)).filter((e): e is [string, boolean] => PLAN_ACCESS_COLUMNS.includes(e[0]) && typeof e[1] === "boolean");
+  return { capabilities: Object.fromEntries(columns), parts: normalisePlanParts(org.subModuleOverrides).parts };
 }

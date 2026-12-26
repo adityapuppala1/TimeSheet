@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import multer from "multer";
 import type { RequestHandler } from "express";
-import { HR_DOCUMENT_MAX_BYTES, HR_POLICY_TEXT_MAX } from "@timesheet/shared";
+import { HR_CASE_FILE_MAX_BYTES, HR_CASE_FILES_PER_MESSAGE, HR_DOCUMENT_LABEL_MAX, HR_DOCUMENT_MAX_BYTES, HR_DOCUMENT_REASON_MAX, HR_POLICY_TEXT_MAX, HR_RESUME_MAX_BYTES, HR_RESUME_ZIP_MAX_BYTES } from "@timesheet/shared";
 import { tenantContext } from "../config/tenant-context.js";
 import { ensureStorageDirectories, stagingDir } from "../config/storage-paths.js";
 import { AppError } from "./error.js";
@@ -175,18 +175,24 @@ export const faceCaptureUpload = multer({
  * to services/hr-documents, which encrypts them before anything is written. NO fileFilter on purpose: the
  * client's MIME type and file name are not evidence (D3, D4), so the service sniffs magic bytes and reads
  * only the name's extension. The limits: one file of at most HR_DOCUMENT_MAX_BYTES (10 MB), and room for
- * the three text fields (typeId, expiresOn, maskedCopyConfirmed) and nothing more: 4 fields of at most 64
- * bytes, 5 parts in all, so a body of thousands of tiny or huge fields is never parsed. The route maps
+ * the four text fields (typeId, expiresOn, maskedCopyConfirmed, label) and nothing more: 4 fields of at most a
+ * label's length (4 bytes a character in UTF-8), 5 parts in all, so a body of thousands of tiny or huge fields is never parsed. The route maps
  * every multer refusal to a fixed code (hr-documents.controller.ts), never multer's text or a field name.
  */
 export const hrDocumentUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 4, fieldSize: 64, parts: 5 }
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 4, fieldSize: HR_DOCUMENT_LABEL_MAX * 4, parts: 5 }
+});
+
+/** A replacement a person asks for: the same file rules, and room for its reason (up to 4 bytes a character in UTF-8). */
+export const hrDocumentReplaceUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 4, fieldSize: HR_DOCUMENT_REASON_MAX * 4, parts: 5 }
 });
 
 /**
  * A policy version (plan 3b D2): the same file rules as hrDocumentUpload, but its one text field is the change note
- * (up to HR_POLICY_TEXT_MAX characters, so up to 4 bytes each in UTF-8), which the 64-byte document field limit would
+ * (up to HR_POLICY_TEXT_MAX characters, so up to 4 bytes each in UTF-8), which the short document field limit would
  * refuse. Two fields at most (the note, and room for one unknown field, which the route's strict schema then refuses
  * with its fixed message), 3 parts in all.
  */
@@ -200,6 +206,28 @@ export const hrPolicyVersionUpload = multer({
 export const hrPolicyDraftUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: HR_DOCUMENT_MAX_BYTES, files: 1, fields: 0, parts: 1 }
+});
+
+/** Room for the form beside a résumé: three texts of 1,000 characters at most, the short fields, and JSON's own signs. */
+export const HR_RESUME_FORM_MAX_BYTES = 32 * 1024;
+/** Hiring (programme phase 3): one `resume` file and one text field, in memory; services/hr-hiring/files.ts encrypts it. */
+export const hrResumeUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_RESUME_MAX_BYTES, files: 1, fields: 1, fieldSize: HR_RESUME_FORM_MAX_BYTES, fieldNameSize: 20, parts: 2, headerPairs: 20 }
+});
+
+/** Bulk upload: one `zip`, in memory, one at a time in a process (hr-resume-batches.controller.ts). Never unpacked to disk. */
+export const hrResumeZipUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_RESUME_ZIP_MAX_BYTES, files: 1, fields: 0, fieldNameSize: 20, parts: 1, headerPairs: 20 }
+});
+
+/** Room for the form beside the files: the longest text has 10,000 characters, up to 4 bytes each, and JSON's own signs. */
+export const HR_SUPPORT_FORM_MAX_BYTES = 128 * 1024;
+/** Programme phase 7: HR cases, private reports (`files`) and receipts (`file`), in memory; services/hr-support/files.ts encrypts them. */
+export const hrSupportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: HR_CASE_FILE_MAX_BYTES, files: HR_CASE_FILES_PER_MESSAGE, fields: 1, fieldSize: HR_SUPPORT_FORM_MAX_BYTES, fieldNameSize: 20, parts: HR_CASE_FILES_PER_MESSAGE + 1, headerPairs: 20 }
 });
 
 /** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */

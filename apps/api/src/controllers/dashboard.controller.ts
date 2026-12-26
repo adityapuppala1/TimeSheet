@@ -14,7 +14,8 @@
  *
  * WHO MOUNTS THIS: `app.ts`, after the blanket `resolveTenant`.
  */
-import { Router } from "express";
+import type { Dashboard } from "@prisma/client";
+import { Router, type Request, type RequestHandler } from "express";
 import { DAY_MS, parseDayWindow, platformMonth } from "../utils/date-window.js";
 import { isLoggedStatus } from "../services/workspace-metrics.js";
 import { z } from "zod";
@@ -23,13 +24,16 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { hrInsightsReadRateLimit } from "../middleware/hr-document-rate-limit.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
-import { resolveDashboard, WIDGET_CATALOGUE, WIDGET_TYPES } from "../services/dashboard.service.js";
+import { isHrWidget } from "../services/dashboard-hr-widgets.js";
+import { catalogueFor, resolveDashboard, WIDGET_TYPES } from "../services/dashboard.service.js";
 import { getPlanningQuota } from "../services/plan-limits.service.js";
 import { dashboardProjectIds } from "../services/dashboard-scope.service.js";
 import { isChangeManagementOn } from "../services/change.service.js";
 import { teamScopeUserIds } from "./timesheet.controller.js";
+import { hasModule } from "../services/module-access.service.js";
 
 export const dashboardRouter = Router();
 dashboardRouter.use(requireAuth);
@@ -40,9 +44,14 @@ async function visibleProjectIds(req: any): Promise<string[]> {
   return dashboardProjectIds(req.user);
 }
 
+/** Who looks at the HR tiles: always the caller, never the dashboard's author. */
+const hrViewerOf = (req: Request) => ({ id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions ?? [], deniedModules: req.user!.deniedModules, ip: req.ip });
+
 /** Served rather than duplicated in the client, so the builder can never offer a widget the
- *  resolver does not implement. */
-dashboardRouter.get("/catalogue", (_req, res) => res.json(WIDGET_CATALOGUE));
+ *  resolver does not implement, or an HR report the caller may not open. */
+dashboardRouter.get("/catalogue", async (req, res) => {
+  res.json(await catalogueFor(hrViewerOf(req)));
+});
 
 dashboardRouter.get("/", async (req, res) => {
   const dashboards = await prisma.dashboard.findMany({
@@ -53,24 +62,39 @@ dashboardRouter.get("/", async (req, res) => {
   res.json(dashboards);
 });
 
+type StoredWidget = { id: string; type: never; title?: string; config?: never };
+const widgetsOf = (dashboard: Dashboard) => (dashboard.widgets as unknown as StoredWidget[] | null) ?? [];
+
+/** The dashboard asked for, if the caller may open it. With HR tiles, opening it counts as opening one HR report in their limit. */
+const openDashboard: RequestHandler = async (req, res, next) => {
+  const dashboard = await prisma.dashboard.findUnique({ where: { id: String(req.params.id) } });
+  if (!dashboard) throw new AppError(404, "Dashboard not found");
+  if (dashboard.ownerId !== req.user!.id && dashboard.scope !== "SHARED") {
+    throw new AppError(403, "That dashboard is private to someone else.");
+  }
+  res.locals.dashboard = dashboard;
+  if (widgetsOf(dashboard).some((w) => isHrWidget(w.type))) return hrInsightsReadRateLimit(req, res, next);
+  next();
+};
+
 /** The dashboard plus its resolved data, in one request — a grid of eight tiles that each fetched
  *  separately would be eight round trips on every page load. */
 dashboardRouter.get(
   "/:id/data",
   validate(z.object({ params: z.object({ id: z.string().uuid() }) })),
+  openDashboard,
   async (req, res) => {
-    const dashboard = await prisma.dashboard.findUnique({ where: { id: String(req.params.id) } });
-    if (!dashboard) throw new AppError(404, "Dashboard not found");
-    if (dashboard.ownerId !== req.user!.id && dashboard.scope !== "SHARED") {
-      throw new AppError(403, "That dashboard is private to someone else.");
-    }
-
-    const widgets = (dashboard.widgets as unknown as Array<{ id: string; type: never; title?: string; config?: never }>) ?? [];
+    const dashboard = res.locals.dashboard as Dashboard;
+    const widgets = widgetsOf(dashboard);
     const results = await resolveDashboard({
       widgets,
       projectIds: await visibleProjectIds(req),
-      viewerId: req.user!.id
+      viewerId: req.user!.id,
+      deniedModules: req.user!.deniedModules,
+      hrViewer: hrViewerOf(req)
     });
+    // The figures are the viewer's own, HR reports among them.
+    res.setHeader("Cache-Control", "no-store");
     res.json({ dashboard, widgets: results });
   }
 );
@@ -175,7 +199,8 @@ async function clearOtherDefaults(ownerId: string, keepId: string) {
  */
 dashboardRouter.get("/subscriptions/all", async (req, res) => {
   const subscriptions = await prisma.reportSubscription.findMany({
-    where: { createdById: req.user!.id },
+    // HR reports have no dashboard; their owner sees them under People, Reports (HRMS programme phase 9 D18).
+    where: { createdById: req.user!.id, dashboardId: { not: null } },
     include: { dashboard: { select: { id: true, name: true } } },
     orderBy: { name: "asc" }
   });
@@ -236,7 +261,7 @@ dashboardRouter.delete(
   "/subscriptions/:id",
   validate(z.object({ params: z.object({ id: z.string().uuid() }) })),
   async (req, res) => {
-    const existing = await prisma.reportSubscription.findUnique({ where: { id: String(req.params.id) } });
+    const existing = await prisma.reportSubscription.findFirst({ where: { id: String(req.params.id), dashboardId: { not: null } } });
     if (!existing) throw new AppError(404, "Subscription not found");
     if (existing.createdById !== req.user!.id) throw new AppError(403, "Only the person who set up a delivery can remove it.");
     await prisma.reportSubscription.delete({ where: { id: existing.id } });
@@ -261,7 +286,7 @@ dashboardRouter.patch(
   "/subscriptions/:id",
   validate(z.object({ params: z.object({ id: z.string().uuid() }), body: z.object({ isActive: z.boolean() }).strict() })),
   async (req, res) => {
-    const existing = await prisma.reportSubscription.findUnique({ where: { id: String(req.params.id) } });
+    const existing = await prisma.reportSubscription.findFirst({ where: { id: String(req.params.id), dashboardId: { not: null } } });
     if (!existing) throw new AppError(404, "Subscription not found");
     if (existing.createdById !== req.user!.id) throw new AppError(403, "Only the person who set up a delivery can pause or resume it.");
     const resume = req.body.isActive === true;
@@ -349,17 +374,23 @@ dashboardRouter.get("/my-month", async (req, res) => {
   // rather than assumed, and a failure here must not take the whole home page down with it.
   let changeEnabled = false;
   try {
-    changeEnabled = await isChangeManagementOn();
+    changeEnabled = hasModule(req.user, "changes.requests") && (await isChangeManagementOn());
   } catch {
     changeEnabled = false;
   }
 
+  // "Roles & access": the figures of a module the role has lost are left out, as if there were none.
+  const showHours = hasModule(req.user, "timesheets.log");
+  const showTickets = hasModule(req.user, "tickets.items");
+
   const [entries, assignments] = await Promise.all([
     // Every entry in the month, uncapped — this is the whole point of the route.
-    prisma.timesheet.findMany({
-      where: { userId: entryUsers, deletedAt: null, workDate: { gte: monthStart, lt: monthEnd } },
-      select: { projectId: true, totalHours: true, status: true, workDate: true }
-    }),
+    showHours
+      ? prisma.timesheet.findMany({
+          where: { userId: entryUsers, deletedAt: null, workDate: { gte: monthStart, lt: monthEnd } },
+          select: { projectId: true, totalHours: true, status: true, workDate: true }
+        })
+      : Promise.resolve([]),
     prisma.userProjectAssignment.findMany({ where: { userId }, select: { projectId: true } })
   ]);
 
@@ -404,6 +435,7 @@ dashboardRouter.get("/my-month", async (req, res) => {
     });
   }
 
+  const ticketProjects = showTickets ? projectIds : [];
   const [projects, ticketGroups, mineGroups, changeRows] = await Promise.all([
     prisma.project.findMany({
       where: { id: { in: projectIds }, deletedAt: null },
@@ -413,7 +445,7 @@ dashboardRouter.get("/my-month", async (req, res) => {
     // would be one query per row of the card.
     prisma.ticket.groupBy({
       by: ["projectId", "status"],
-      where: { projectId: { in: projectIds }, deletedAt: null },
+      where: { projectId: { in: ticketProjects }, deletedAt: null },
       _count: true
     }),
     // The viewer's own share, in the SAME request as the project totals. Fetching the two separately
@@ -421,7 +453,7 @@ dashboardRouter.get("/my-month", async (req, res) => {
     // yet" — different facts. One request cannot be half-arrived.
     prisma.ticket.groupBy({
       by: ["projectId", "status"],
-      where: { projectId: { in: projectIds }, deletedAt: null, assigneeId: userId },
+      where: { projectId: { in: ticketProjects }, deletedAt: null, assigneeId: userId },
       _count: true
     }),
     changeEnabled

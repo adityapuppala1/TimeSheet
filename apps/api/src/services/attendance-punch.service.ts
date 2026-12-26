@@ -33,6 +33,7 @@ import { enabledSites, OUTSIDE_SITES, siteLabelFor } from "./attendance-site.ser
 import { currentWorkDay, publicShift } from "./attendance-shift.service.js";
 import { leaveTodayPrompt, type LeaveTodayPrompt } from "./attendance-leave-guards.service.js";
 import { loadApprovedLeave, type LeaveLookup, type LeaveOnDay } from "./leave-query.service.js";
+import { assertEmployee, isEmployee } from "./people-visibility.service.js";
 
 /** Shown when the admin left locationConsentText empty. Plain about what is kept and for how long. */
 export const DEFAULT_LOCATION_CONSENT =
@@ -48,8 +49,9 @@ const SOURCE_LABELS: Record<AttendanceSourceKind, string> = {
   KIOSK: "Kiosk"
 };
 
-export async function isAttendanceOn(): Promise<boolean> {
-  const settings = await getAttendanceSettings();
+/** `known`: the settings row, when the caller has read it already. */
+export async function isAttendanceOn(known?: { attendanceEnabled: boolean }): Promise<boolean> {
+  const settings = known ?? (await getAttendanceSettings());
   if (!settings?.attendanceEnabled) return false;
   return isPlanningCapabilityAllowed(requireTenantContext().orgId, "attendanceEnabled");
 }
@@ -165,7 +167,7 @@ export interface MyTodayResponse {
 async function loadUser(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { timezone: true, holidayCalendarId: true, attendanceLocationConsentAt: true }
+    select: { timezone: true, holidayCalendarId: true, attendanceLocationConsentAt: true, accountType: true }
   });
   if (!user) throw new AppError(404, "User not found");
   return user;
@@ -174,7 +176,7 @@ async function loadUser(userId: string) {
 export async function getMyToday(userId: string, now: Date = new Date(), role?: string): Promise<MyTodayResponse> {
   if (!(await isAttendanceOn())) return { enabled: false };
   const [settings, planning, user] = await Promise.all([getAttendanceSettings(), getPlanningSettings(), loadUser(userId)]);
-  const { dateKey, shift } = await currentWorkDay(userId, now, user.timezone, serverTimezone);
+  const { dateKey, shift } = await currentWorkDay(userId, now, user.timezone, serverTimezone, settings);
   const [holiday, leave, record, faceRequired, leaveToday] = await Promise.all([
     findHoliday(user.holidayCalendarId, dateKey, userId),
     findLeaveForDay(userId, dateKey),
@@ -196,12 +198,15 @@ export async function getMyToday(userId: string, now: Date = new Date(), role?: 
     fallbackZone: serverTimezone,
     shift
   });
+  // Nobody expects a punch from an external or system account: no working day, so no pop-up, banner or nudge. The switches stay
+  // as they are, because the approvals of a manager who is external read them from here.
+  const employee = isEmployee(user);
   const steps: PunchStep[] = [];
   if (settings.locationMode !== "OFF") steps.push("LOCATION");
   if (faceRequired) steps.push("FACE");
   return {
     enabled: true,
-    punchInMode: settings.punchInMode,
+    punchInMode: employee ? settings.punchInMode : "OFF",
     locationMode: settings.locationMode,
     faceRequired,
     faceFailureRule: settings.faceFailureRule,
@@ -209,7 +214,7 @@ export async function getMyToday(userId: string, now: Date = new Date(), role?: 
     consentNeeded: settings.locationMode !== "OFF" && !user.attendanceLocationConsentAt,
     dateKey,
     status: day.status,
-    isWorkingDay: day.isWorkingDay,
+    isWorkingDay: employee && day.isWorkingDay,
     holidayName: day.holidayName,
     // A shift's start replaces the workspace start for lateness.
     ...(settings.latenessEnabled ? { latenessEnabled: true, expectedStartMinute: shift ? shift.startMinute : settings.expectedStartMinute } : {}),
@@ -305,7 +310,8 @@ export async function punchIn(input: PunchInInput): Promise<{ created: boolean; 
     throw new AppError(403, "Punching in from the web is not enabled for this workspace.");
   }
   const user = await loadUser(input.userId);
-  const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone);
+  assertEmployee(user);
+  const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone, settings);
   const workDate = new Date(`${dateKey}T00:00:00Z`);
   const include = { sourceRef: { select: { name: true } } } as const;
 
@@ -382,7 +388,7 @@ export async function punchOut(input: PunchOutInput): Promise<{ updated: boolean
     throw new AppError(403, "Punching from the web is not enabled for this workspace.");
   }
   const user = await loadUser(input.userId);
-  const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone);
+  const { dateKey } = await currentWorkDay(input.userId, now, user.timezone, serverTimezone, settings);
   const workDate = new Date(`${dateKey}T00:00:00Z`);
   const include = { sourceRef: { select: { name: true } } } as const;
   const existing = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate }, voidedAt: null }, include });

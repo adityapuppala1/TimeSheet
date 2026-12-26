@@ -25,6 +25,7 @@
  */
 import { Prisma, type GoalProgressSource } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { onTimeShare } from "./on-time-share.js";
 
 /** AT_LEAST: current climbs toward target (hours, tickets, on-time%). AT_MOST: current must
  *  stay under target (spend, breaches, risk). The direction decides both the progress% shape
@@ -178,8 +179,6 @@ interface SourceInput {
 const projectWhere = (scope: GoalScope) =>
   scope.projectIds.length > 0 ? { projectId: { in: scope.projectIds } } : {};
 
-const dayFloor = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-
 /**
  * One computer per measured source. Each is small enough to read in full, which is the point:
  * these are the definitions somebody will be judged against, so they must be reviewable
@@ -220,14 +219,8 @@ const SOURCE_COMPUTERS: Record<
       where: { closedAt: period, ...ticketScopeWhere(scope) },
       select: { closedAt: true, endDate: true, dueAt: true }
     });
-    const judged = closed.filter((t) => t.endDate ?? t.dueAt);
-    if (judged.length === 0) return { reason: "no dated tickets closed in the period" };
-    const onTime = judged.filter((t) => {
-      const due = t.endDate ?? t.dueAt!;
-      // endDate is a DATE column — closing any time that day is on time, so compare days.
-      return t.endDate ? dayFloor(t.closedAt!) <= dayFloor(due) : t.closedAt! <= due;
-    }).length;
-    return { value: Math.round((onTime / judged.length) * 100) };
+    const share = onTimeShare(closed);
+    return share === null ? { reason: "no dated tickets closed in the period" } : { value: share };
   },
 
   SLA_BREACHES: async ({ scope, period }) => {

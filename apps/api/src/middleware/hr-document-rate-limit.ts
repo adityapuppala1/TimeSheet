@@ -100,7 +100,20 @@ export const HR_WRITE_RATE_LIMIT_MESSAGES = {
   exits: "Too many exit changes in a minute. Wait a moment, then try again.",
   exitRequests: "Too many exit requests in a minute. Wait a moment, then try again.",
   retention: "Too many retention changes in a minute. Wait a moment, then try again.",
-  payroll: "Too many payroll changes in a minute. Wait a moment, then try again."
+  payroll: "Too many payroll changes in a minute. Wait a moment, then try again.",
+  organisation: "Too many organisation changes in a minute. Wait a moment, then try again.",
+  positions: "Too many position changes in a minute. Wait a moment, then try again.",
+  requisitions: "Too many requisition changes in a minute. Wait a moment, then try again.",
+  approvals: "Too many approval decisions in a minute. Wait a moment, then try again.",
+  hiring: "Too many hiring changes in a minute. Wait a moment, then try again.",
+  joining: "Too many joining changes in a minute. Wait a moment, then try again.",
+  assets: "Too many equipment changes in a minute. Wait a moment, then try again.",
+  performance: "Too many review changes in a minute. Wait a moment, then try again.",
+  announcements: "Too many announcement changes in a minute. Wait a moment, then try again.",
+  surveys: "Too many survey changes in a minute. Wait a moment, then try again.",
+  training: "Too many training changes in a minute. Wait a moment, then try again.",
+  documentRequests: "Too many document requests in a minute. Wait a moment, then try again.",
+  services: "Too many changes to outside services in a minute. Wait a moment, then try again."
 } as const;
 export type HrWriteArea = keyof typeof HR_WRITE_RATE_LIMIT_MESSAGES;
 
@@ -141,6 +154,150 @@ export const hrPreJoinerConvertRateLimit = hrSharedRateLimit({
     next(new AppError(429, "Too many conversions in a minute. Wait a moment, then try again.", { code: "HR_PRE_JOINER_RATE_LIMITED" }));
   }
 });
+
+/** Organisation match suggestions one person may ask for per minute (programme phase 1). Its OWN bucket: each one may call AI. */
+export const HR_ORG_SUGGESTIONS_PER_MINUTE = 10;
+
+export const hrOrgSuggestRateLimit = hrSharedRateLimit({
+  bucket: "hr-org-suggest",
+  windowMs: 60_000,
+  limit: HR_ORG_SUGGESTIONS_PER_MINUTE,
+  failMode: "open",
+  handler: (_req, _res, next) => {
+    next(new AppError(429, "Too many match suggestions in a minute. Wait a moment, then try again.", { code: "HR_ORG_RATE_LIMITED" }));
+  }
+});
+
+/** Programme phase 2: what the requisition form asks while someone fills it in. Each its OWN bucket: a person search and an
+ *  approval preview run as they type, and a job description draft calls AI. */
+export const HR_HIRING_SEARCHES_PER_MINUTE = 60;
+export const HR_HIRING_PREVIEWS_PER_MINUTE = 60;
+export const HR_JOB_DRAFTS_PER_MINUTE = 10;
+
+const hiringRateLimit = (bucket: string, limit: number, message: string, { windowMs = 60_000, failMode = "open" }: { windowMs?: number; failMode?: "open" | "closed" } = {}) =>
+  hrSharedRateLimit({
+    bucket,
+    windowMs,
+    limit,
+    failMode,
+    handler: (_req, _res, next) => {
+      next(new AppError(429, message, { code: "HR_HIRING_RATE_LIMITED" }));
+    }
+  });
+export const hrHiringSearchRateLimit = hiringRateLimit("hr-hiring-search", HR_HIRING_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
+export const hrHiringPreviewRateLimit = hiringRateLimit("hr-hiring-preview", HR_HIRING_PREVIEWS_PER_MINUTE, "Too many checks in a minute. Wait a moment, then try again.");
+export const hrJobDraftRateLimit = hiringRateLimit("hr-job-draft", HR_JOB_DRAFTS_PER_MINUTE, "Too many drafts in a minute. Wait a moment, then try again.");
+
+/** Programme phase 3. Reading a resume and drafting an update call AI; an import can add 200 people; a referral emails somebody
+ *  outside; every file opened holds a whole resume in memory. */
+export const HR_RESUME_READS_PER_MINUTE = 10;
+export const HR_CANDIDATE_DRAFTS_PER_MINUTE = 10;
+export const HR_CANDIDATE_IMPORTS_PER_MINUTE = 10;
+export const HR_CANDIDATE_EMAILS_PER_MINUTE = 10;
+export const HR_REFERRALS_PER_DAY = 20;
+export const HR_RESUME_UPLOADS_PER_MINUTE = 20;
+export const HR_RESUME_DOWNLOADS_PER_MINUTE = 30;
+export const hrResumeReadRateLimit = hiringRateLimit("hr-resume-read", HR_RESUME_READS_PER_MINUTE, "Too many résumés read in a minute. Wait a moment, then try again.");
+export const hrCandidateDraftRateLimit = hiringRateLimit("hr-candidate-draft", HR_CANDIDATE_DRAFTS_PER_MINUTE, "Too many drafts in a minute. Wait a moment, then try again.");
+export const hrCandidateImportRateLimit = hiringRateLimit("hr-candidate-import", HR_CANDIDATE_IMPORTS_PER_MINUTE, "Too many imports in a minute. Wait a moment, then try again.");
+export const hrCandidateEmailRateLimit = hiringRateLimit("hr-candidate-email", HR_CANDIDATE_EMAILS_PER_MINUTE, "Too many emails in a minute. Wait a moment, then try again.");
+export const hrResumeUploadRateLimit = hiringRateLimit("hr-resume-upload", HR_RESUME_UPLOADS_PER_MINUTE, "Too many files sent in a minute. Wait a moment, then try again.");
+/** Bulk upload: one request a file, 50 to an upload, and the screen asks how far it is every few seconds. A zip is up to 50 files at once. */
+export const HR_BULK_RESUMES_PER_MINUTE = 60;
+export const HR_BULK_ZIPS_PER_MINUTE = 3;
+export const hrBulkResumeRateLimit = hiringRateLimit("hr-bulk-resume", HR_BULK_RESUMES_PER_MINUTE, "Too many files sent in a minute. The rest follow in a moment.");
+export const hrBulkZipRateLimit = hiringRateLimit("hr-bulk-zip", HR_BULK_ZIPS_PER_MINUTE, "Too many zip files sent in a minute. Wait a moment, then try again.");
+export const hrResumeDownloadRateLimit = hiringRateLimit("hr-resume-download", HR_RESUME_DOWNLOADS_PER_MINUTE, "Too many résumés opened in a minute. Wait a moment, then try again.", { failMode: "closed" });
+export const hrReferralRateLimit = hiringRateLimit("hr-referral", HR_REFERRALS_PER_DAY, "You have referred many people today. Try again tomorrow.", { windowMs: 24 * 60 * 60 * 1000 });
+
+/** Programme phase 4. A scorecard draft saves itself while its writer types, an email leaves with each sending of an offer, and each AI helper
+ *  costs money. A letter holds pay, so opening one fails closed. */
+export const HR_SCORECARD_SAVES_PER_MINUTE = 60;
+export const HR_OFFER_SENDS_PER_MINUTE = 10;
+export const HR_OFFER_PAY_READS_PER_MINUTE = 60;
+export const HR_OFFER_LETTERS_PER_MINUTE = 20;
+export const HR_INTERVIEW_AI_PER_MINUTE = 10;
+export const hrScorecardSaveRateLimit = hiringRateLimit("hr-scorecard-save", HR_SCORECARD_SAVES_PER_MINUTE, "Too many saves in a minute. Your text is still on screen. Wait a moment, then save again.");
+export const hrOfferSendRateLimit = hiringRateLimit("hr-offer-send", HR_OFFER_SENDS_PER_MINUTE, "Too many offers sent in a minute. Wait a moment, then try again.");
+export const hrOfferPayRateLimit = hiringRateLimit("hr-offer-pay", HR_OFFER_PAY_READS_PER_MINUTE, "Too many offers opened in a minute. Wait a moment, then try again.", { failMode: "closed" });
+export const hrOfferLetterRateLimit = hiringRateLimit("hr-offer-letter", HR_OFFER_LETTERS_PER_MINUTE, "Too many letters opened in a minute. Wait a moment, then try again.", { failMode: "closed" });
+export const hrInterviewQuestionsRateLimit = hiringRateLimit("hr-interview-questions", HR_INTERVIEW_AI_PER_MINUTE, "Too many suggestions in a minute. Wait a moment, then try again.");
+export const hrInterviewNotesRateLimit = hiringRateLimit("hr-interview-notes", HR_INTERVIEW_AI_PER_MINUTE, "Too many requests in a minute. Your notes are unchanged. Wait a moment, then try again.");
+export const hrOfferWordingRateLimit = hiringRateLimit("hr-offer-wording", HR_INTERVIEW_AI_PER_MINUTE, "Too many suggestions in a minute. Wait a moment, then try again.");
+
+/** Programme phase 5. An email leaves with each link and reminder, and a letter can hold pay, so opening one fails closed; so does an
+ *  export of the asset register. People are searched as somebody types. */
+export const HR_JOINING_MAILS_PER_MINUTE = 10;
+export const HR_STAFF_LETTERS_PER_MINUTE = 20;
+export const HR_JOINING_SEARCHES_PER_MINUTE = 60;
+export const HR_ASSET_EXPORTS_PER_MINUTE = 10;
+export const HR_ASSET_IMPORTS_PER_MINUTE = 10;
+const joiningRateLimit = (bucket: string, limit: number, message: string, failMode: "open" | "closed" = "open") =>
+  hrSharedRateLimit({
+    bucket,
+    windowMs: 60_000,
+    limit,
+    failMode,
+    handler: (_req, _res, next) => {
+      next(new AppError(429, message, { code: "HR_JOINING_RATE_LIMITED" }));
+    }
+  });
+export const hrJoiningMailRateLimit = joiningRateLimit("hr-joining-mail", HR_JOINING_MAILS_PER_MINUTE, "Too many emails in a minute. Wait a moment, then try again.");
+export const hrStaffLetterRateLimit = joiningRateLimit("hr-staff-letter", HR_STAFF_LETTERS_PER_MINUTE, "Too many letters opened in a minute. Wait a moment, then try again.", "closed");
+export const hrJoiningSearchRateLimit = joiningRateLimit("hr-joining-search", HR_JOINING_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
+export const hrAssetExportRateLimit = joiningRateLimit("hr-asset-export", HR_ASSET_EXPORTS_PER_MINUTE, "Too many exports in a minute. Wait a moment, then try again.", "closed");
+export const hrAssetImportRateLimit = joiningRateLimit("hr-asset-import", HR_ASSET_IMPORTS_PER_MINUTE, "Too many imports in a minute. Wait a moment, then try again.");
+
+/** Programme phase 6. Drafts save themselves while somebody types, and people are searched as they type; each AI helper costs money.
+ *  An export holds ratings, so it fails closed as a file does. */
+export const HR_PERF_DRAFT_SAVES_PER_MINUTE = 60;
+export const HR_PERF_SEARCHES_PER_MINUTE = 60;
+export const HR_PERF_AI_PER_MINUTE = 10;
+export const HR_PERF_EXPORTS_PER_MINUTE = 10;
+const perfRateLimit = (bucket: string, limit: number, message: string, failMode: "open" | "closed" = "open") =>
+  hrSharedRateLimit({
+    bucket,
+    windowMs: 60_000,
+    limit,
+    failMode,
+    handler: (_req, _res, next) => {
+      next(new AppError(429, message, { code: "HR_PERF_RATE_LIMITED" }));
+    }
+  });
+export const hrPerfDraftRateLimit = perfRateLimit("hr-perf-draft", HR_PERF_DRAFT_SAVES_PER_MINUTE, "Too many saves in a minute. Your text is still on screen. Wait a moment, then save again.");
+export const hrPerfSearchRateLimit = perfRateLimit("hr-perf-search", HR_PERF_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
+export const hrPerfWordingRateLimit = perfRateLimit("hr-perf-wording", HR_PERF_AI_PER_MINUTE, "Too many suggestions in a minute. Wait a moment, then try again.");
+export const hrPerfCommentRateLimit = perfRateLimit("hr-perf-comment", HR_PERF_AI_PER_MINUTE, "Too many drafts in a minute. Wait a moment, then try again.");
+export const hrPerfGapsRateLimit = perfRateLimit("hr-perf-gaps", HR_PERF_AI_PER_MINUTE, "Too many checks in a minute. Wait a moment, then try again.");
+export const hrPerfExportRateLimit = perfRateLimit("hr-perf-export", HR_PERF_EXPORTS_PER_MINUTE, "Too many exports in a minute. Wait a moment, then try again.", "closed");
+
+/** Programme phase 7. HR cases and private reports spend the SAME buckets with the same words, on purpose: a counter or a refusal must
+ *  not tell which of the two somebody used. Expenses have their own. */
+export const HR_SUPPORT_WRITES_PER_MINUTE = 60;
+export const HR_SUPPORT_UPLOADS_PER_MINUTE = 20;
+export const HR_SUPPORT_DOWNLOADS_PER_MINUTE = 60;
+export const HR_SUPPORT_SEARCHES_PER_MINUTE = 60;
+export const HR_SUPPORT_AI_PER_MINUTE = 10;
+const supportRateLimit = (bucket: string, limit: number, message: string, failMode: "open" | "closed" = "open") =>
+  hrSharedRateLimit({
+    bucket,
+    windowMs: 60_000,
+    limit,
+    failMode,
+    handler: (_req, _res, next) => {
+      next(new AppError(429, message, { code: "HR_SUPPORT_RATE_LIMITED" }));
+    }
+  });
+export const hrSupportWriteRateLimit = supportRateLimit("hr-support-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many changes in a minute. Wait a moment, then try again.");
+export const hrSupportUploadRateLimit = supportRateLimit("hr-support-upload", HR_SUPPORT_UPLOADS_PER_MINUTE, "Too many messages in a minute. Wait a moment, then try again.");
+export const hrSupportDownloadRateLimit = supportRateLimit("hr-support-download", HR_SUPPORT_DOWNLOADS_PER_MINUTE, "Too many files opened in a minute. Wait a moment, then try again.", "closed");
+export const hrSupportSearchRateLimit = supportRateLimit("hr-support-search", HR_SUPPORT_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
+export const hrSupportAiRateLimit = supportRateLimit("hr-support-ai", HR_SUPPORT_AI_PER_MINUTE, "Too many questions in a minute. Wait a moment, then try again.");
+export const hrExpenseWriteRateLimit = supportRateLimit("hr-expense-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many changes in a minute. Wait a moment, then try again.");
+export const rosterWriteRateLimit = supportRateLimit("attendance-roster-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many changes in a minute. Wait a moment, then try again.");
+export const hrExpenseUploadRateLimit = supportRateLimit("hr-expense-upload", HR_SUPPORT_UPLOADS_PER_MINUTE, "Too many receipts in a minute. Wait a moment, then try again.");
+export const hrExpenseDownloadRateLimit = supportRateLimit("hr-expense-download", HR_SUPPORT_DOWNLOADS_PER_MINUTE, "Too many files opened in a minute. Wait a moment, then try again.", "closed");
+export const hrExpenseAiRateLimit = supportRateLimit("hr-expense-ai", HR_SUPPORT_AI_PER_MINUTE, "Too many receipts read in a minute. Wait a moment, then try again.");
 
 const busy = () => new AppError(503, "Many documents are being uploaded right now. Try again in a few seconds.", { code: HR_DOCUMENT_BUSY_CODE });
 
@@ -237,3 +394,23 @@ export async function hrDocumentUploadSlot<T>(res: Response, work: () => Promise
 export function hrDocumentUploadLoad(): { admitted: number; running: number; waiting: number; users: number } {
   return { admitted, running, waiting: waiting.length, users: admittedPerUser.size };
 }
+
+/** The AI helpers of announcements and surveys. */
+export const hrCultureAiRateLimit = supportRateLimit("hr-culture-ai", HR_SUPPORT_AI_PER_MINUTE, "Too many AI drafts in a minute. Wait a moment, then try again.");
+/** Programme phase 8: exits and pay. Files fail closed. */
+export const hrExitSearchRateLimit = supportRateLimit("hr-exit-search", HR_SUPPORT_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
+export const hrExitAiRateLimit = supportRateLimit("hr-exit-ai", HR_SUPPORT_AI_PER_MINUTE, "Too many AI drafts in a minute. Wait a moment, then try again.");
+export const hrExitDownloadRateLimit = supportRateLimit("hr-exit-download", HR_SUPPORT_AI_PER_MINUTE, "Too many files in a minute. Wait a moment, then try again.", "closed");
+export const hrPayWriteRateLimit = supportRateLimit("hr-pay-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many pay changes in a minute. Wait a moment, then try again.");
+/** Openings of figures: one person's pay, or the lines of a review. */
+export const hrPayReadRateLimit = supportRateLimit("hr-pay-read", 60, "Too many pay records opened in a minute. Wait a moment, then try again.", "closed");
+export const hrPayDownloadRateLimit = supportRateLimit("hr-pay-download", HR_SUPPORT_AI_PER_MINUTE, "Too many files in a minute. Wait a moment, then try again.", "closed");
+
+/** Programme phase 9: reports and scheduled reports. Files fail closed. */
+export const HR_INSIGHTS_READS_PER_MINUTE = 120;
+/** One page is up to thirty queries. */
+export const hrInsightsReadRateLimit = supportRateLimit("hr-insights-read", HR_INSIGHTS_READS_PER_MINUTE, "Too many reports opened in a minute. Wait a moment, then try again.");
+export const hrInsightsWriteRateLimit = supportRateLimit("hr-insights-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many changes in a minute. Wait a moment, then try again.");
+export const hrInsightsSearchRateLimit = supportRateLimit("hr-insights-search", HR_SUPPORT_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
+export const hrInsightsDownloadRateLimit = supportRateLimit("hr-insights-download", HR_SUPPORT_DOWNLOADS_PER_MINUTE, "Too many files in a minute. Wait a moment, then try again.", "closed");
+export const hrInsightsAiRateLimit = supportRateLimit("hr-insights-ai", HR_SUPPORT_AI_PER_MINUTE, "Too many requests to AI in a minute. Wait a moment, then try again.");

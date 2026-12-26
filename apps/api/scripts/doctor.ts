@@ -673,6 +673,24 @@ async function checkFaceReadiness(env: { APP_BASE_URL: string; UPLOAD_DIR: strin
   }
 
   await checkOutboundEgressPosture(env!);
+  checkHrTestConnections(env!);
+}
+
+/** The made-up hiring services answer as if they were real: a check that nobody made, a letter that nobody signed. */
+function checkHrTestConnections(env: typeof import("../src/config/env.js")["env"]): void {
+  info("\nTest connections for hiring (HR_TEST_CONNECTIONS)...");
+  if (/^\s*(true|1)\s*$/i.test(process.env.HR_TEST_CONNECTIONS ?? "")) {
+    warn(`HR_TEST_CONNECTIONS=${process.env.HR_TEST_CONNECTIONS} names no workspace, so nobody is offered them. Write the short names of the workspaces, or remove it.`);
+  }
+  if (env.HR_TEST_CONNECTIONS.length === 0) {
+    ok("No workspace is offered the made-up job board, background check and e-signature");
+    return;
+  }
+  warn(
+    `The made-up job board, background check and e-signature are offered to: ${env.HR_TEST_CONNECTIONS.join(", ")}.\n` +
+      `  Their results look real. Make sure that no real person is hired in these workspaces, and empty HR_TEST_CONNECTIONS\n` +
+      `  when you have finished trying them.`
+  );
 }
 
 /**

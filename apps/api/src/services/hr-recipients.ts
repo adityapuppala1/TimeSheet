@@ -12,13 +12,14 @@
  * (3b: MEDICAL documents only for hr:documents:sensitive holders; 4a: never their own checklist alone).
  */
 import type { Prisma } from "@prisma/client";
-import { permissions } from "@timesheet/shared";
+import { permissions, type RoleName } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { ACTIVE_PERSON_WHERE } from "./people-visibility.service.js";
 
 /** HR digest recipients per run: a bound, not a policy (a workspace has a handful of hr:manage holders). */
 export const HR_RECIPIENTS_MAX = 200;
 
-const ACTIVE_HUMAN: Prisma.UserWhereInput = { status: "ACTIVE", deletedAt: null, isAgent: false };
+const ACTIVE_HUMAN: Prisma.UserWhereInput = ACTIVE_PERSON_WHERE;
 
 /** A role granting `key`. */
 export const grants = (key: string): Prisma.RoleWhereInput => ({ permissions: { some: { permission: { key } } } });
@@ -27,6 +28,9 @@ export const grants = (key: string): Prisma.RoleWhereInput => ({ permissions: { 
 export function holdsRoleWhere(role: Prisma.RoleWhereInput): Prisma.UserWhereInput {
   return { OR: [{ role }, { userRoles: { some: { role } } }] };
 }
+
+/** Active people holding one of these roles, whichever role they act as now. */
+export const holderWhere = (roleNames: readonly RoleName[]): Prisma.UserWhereInput => ({ ...ACTIVE_HUMAN, ...holdsRoleWhere({ name: { in: [...roleNames] } }) });
 
 /** The digest's recipients hold ONE role that can see AND act (hr:view and hr:manage), as approveRoleWhere in
  *  hr-change.service.ts: someone who could act but not open the list is told nothing. */

@@ -46,6 +46,11 @@ export interface ProjectBudget {
    *  never added to it: there is no exchange rate here, and a sum across currencies is a number in
    *  no unit at all. Empty when everything was billed in the budget's currency. */
   otherCurrencyBurn: CurrencyAmount[];
+  /** Billable lines of approved and paid expense claims in `currency` (HRMS programme phase 7 D29). Beside `burn`, which stays approved
+   *  time; `burnPct`, the forecast and the alert count both. A total only: no claim and no person is named on project pages. */
+  expenses: number;
+  /** The same in any other currency, largest first, never added. */
+  otherCurrencyExpenses: CurrencyAmount[];
   burnPct: number | null;
   billableHours: number;
   /** Approved hours explicitly marked non-billable — surfaced so "where did the time go" has an
@@ -102,6 +107,16 @@ function splitBurn(
   return { burn, otherCurrencyBurn, billableHours };
 }
 
+/** One project's billable expenses: what is in the budget's currency, and every other currency apart. */
+function splitExpenses(groups: Array<{ currency: string; _sum: { billableTotal: unknown } }>, budgetCurrency: string): { expenses: number; otherCurrencyExpenses: CurrencyAmount[] } {
+  const amounts = groups.map((g) => ({ currency: g.currency, amount: Number(g._sum.billableTotal ?? 0) })).filter((g) => g.amount > 0);
+  const isOwn = (g: CurrencyAmount) => g.currency === budgetCurrency.toUpperCase();
+  return {
+    expenses: amounts.find(isOwn)?.amount ?? 0,
+    otherCurrencyExpenses: amounts.filter((g) => !isOwn(g)).sort((a, b) => b.amount - a.amount || a.currency.localeCompare(b.currency))
+  };
+}
+
 export async function computeProjectBudgets(
   projectIds: string[],
   progressByProject: Map<string, number>
@@ -109,7 +124,7 @@ export async function computeProjectBudgets(
   const out = new Map<string, ProjectBudget>();
   if (projectIds.length === 0) return out;
 
-  const [projects, billable, nonBillable, unrated, defaults, agentSpend] = await Promise.all([
+  const [projects, billable, nonBillable, unrated, defaults, agentSpend, claimed] = await Promise.all([
     prisma.project.findMany({
       where: { id: { in: projectIds } },
       select: { id: true, budgetAmount: true, budgetCurrency: true, billingCurrency: true, budgetAlertPct: true }
@@ -148,6 +163,12 @@ export async function computeProjectBudgets(
       where: { projectId: { in: projectIds } },
       _sum: { costUsd: true },
       _count: true
+    }),
+    // Totals the server added up when each claim was sent, per project and currency.
+    prisma.hrExpenseClaim.groupBy({
+      by: ["projectId", "currency"],
+      where: { projectId: { in: projectIds }, status: { in: ["APPROVED", "PAID"] } },
+      _sum: { billableTotal: true }
     })
   ]);
 
@@ -167,11 +188,13 @@ export async function computeProjectBudgets(
     );
     const budget = project.budgetAmount ? Number(project.budgetAmount) : null;
     const progressPct = progressByProject.get(project.id) ?? 0;
+    const { expenses, otherCurrencyExpenses } = splitExpenses(claimed.filter((c) => c.projectId === project.id), currency);
 
-    const burnPct = budget && budget > 0 ? Math.round((burn / budget) * 100) : null;
+    const burnPct = budget && budget > 0 ? Math.round(((burn + expenses) / budget) * 100) : null;
     const forecast =
       budget !== null && progressPct >= MIN_PROGRESS_FOR_FORECAST_PCT && burn > 0
-        ? Math.round((burn / progressPct) * 100)
+        ? // Only time grows with the work left; expenses are what they are.
+          Math.round((burn / progressPct) * 100 + expenses)
         : null;
 
     out.set(project.id, {
@@ -181,6 +204,8 @@ export async function computeProjectBudgets(
       budgetAlertPct: project.budgetAlertPct,
       burn: Number(burn.toFixed(2)),
       otherCurrencyBurn,
+      expenses: Number(expenses.toFixed(2)),
+      otherCurrencyExpenses,
       burnPct,
       billableHours: Number(billableHours.toFixed(2)),
       nonBillableHours: Number((nonBillableBy.get(project.id) ?? 0).toFixed(2)),
@@ -334,12 +359,16 @@ export interface CurrencyBurnTotal {
   budget: number;
   /** Burn of those same budgeted projects — never of an unbudgeted one. */
   burn: number;
-  /** burn ÷ budget, or null when the budget is zero. */
+  /** Expenses of those same budgeted projects, beside `burn`. */
+  expenses: number;
+  /** (burn + expenses) ÷ budget, or null when the budget is zero. */
   burnPct: number | null;
   budgetedProjects: number;
   /** Burn in this currency that no budget in this currency covers: projects with no budget, and
    *  burn billed in this currency on a project budgeted in another. Reported, never in the ratio. */
   unbudgetedBurn: number;
+  /** The same for expenses. */
+  unbudgetedExpenses: number;
 }
 
 /**
@@ -354,24 +383,31 @@ export interface CurrencyBurnTotal {
  * currency's `unbudgetedBurn`: it is real burn in that currency, and no budget in it covers it.
  */
 export function burnTotalsByCurrency(
-  rows: Iterable<Pick<ProjectBudget, "budget" | "burn" | "currency"> & { otherCurrencyBurn?: CurrencyAmount[] }>
+  rows: Iterable<Pick<ProjectBudget, "budget" | "burn" | "currency"> & { otherCurrencyBurn?: CurrencyAmount[]; expenses?: number; otherCurrencyExpenses?: CurrencyAmount[] }>
 ): CurrencyBurnTotal[] {
   const totals = new Map<string, CurrencyBurnTotal>();
   const totalFor = (currency: string) =>
-    totals.get(currency) ?? { currency, budget: 0, burn: 0, burnPct: null, budgetedProjects: 0, unbudgetedBurn: 0 };
+    totals.get(currency) ?? { currency, budget: 0, burn: 0, expenses: 0, burnPct: null, budgetedProjects: 0, unbudgetedBurn: 0, unbudgetedExpenses: 0 };
   for (const row of rows) {
     const t = totalFor(row.currency);
     if (row.budget !== null && row.budget > 0) {
       t.budget += row.budget;
       t.burn += row.burn;
+      t.expenses += row.expenses ?? 0;
       t.budgetedProjects += 1;
     } else {
       t.unbudgetedBurn += row.burn;
+      t.unbudgetedExpenses += row.expenses ?? 0;
     }
     totals.set(row.currency, t);
     for (const other of row.otherCurrencyBurn ?? []) {
       const o = totalFor(other.currency);
       o.unbudgetedBurn += other.amount;
+      totals.set(other.currency, o);
+    }
+    for (const other of row.otherCurrencyExpenses ?? []) {
+      const o = totalFor(other.currency);
+      o.unbudgetedExpenses += other.amount;
       totals.set(other.currency, o);
     }
   }
@@ -380,8 +416,10 @@ export function burnTotalsByCurrency(
       ...t,
       budget: Number(t.budget.toFixed(2)),
       burn: Number(t.burn.toFixed(2)),
+      expenses: Number(t.expenses.toFixed(2)),
       unbudgetedBurn: Number(t.unbudgetedBurn.toFixed(2)),
-      burnPct: t.budget > 0 ? Math.round((t.burn / t.budget) * 100) : null
+      unbudgetedExpenses: Number(t.unbudgetedExpenses.toFixed(2)),
+      burnPct: t.budget > 0 ? Math.round(((t.burn + t.expenses) / t.budget) * 100) : null
     }))
     .sort((a, b) => b.budget - a.budget || a.currency.localeCompare(b.currency));
 }

@@ -20,6 +20,7 @@
  */
 import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { hasModule } from "./module-access.service.js";
 import { ticketProjectScope } from "./ticket.service.js";
 
 export const SEARCH_MIN_LENGTH = 2;
@@ -84,7 +85,11 @@ export async function quickSearch(req: any, rawQuery: string): Promise<QuickSear
   const scope = await ticketProjectScope(req);
   const projectWhere = scope.unrestricted ? {} : { id: { in: scope.projectIds } };
   const ticketProjectWhere = scope.unrestricted ? {} : { projectId: { in: scope.projectIds } };
-  const canSeeTickets = Boolean(req.user?.permissions?.includes(permissions.TICKETS_VIEW));
+  const holdsTickets = Boolean(req.user?.permissions?.includes(permissions.TICKETS_VIEW));
+  // "Roles & access": a module the role has lost has no results. Projects stay, as the forms need their names.
+  const canSeeTickets = holdsTickets && hasModule(req.user, "tickets.items");
+  const canSeeDocs = holdsTickets && hasModule(req.user, "planning.requirements");
+  const canSeeChanges = hasModule(req.user, "changes.requests");
   const canManageUsers = Boolean(req.user?.permissions?.includes(permissions.USERS_MANAGE));
 
   const [projects, tickets, people, changes, docs] = await Promise.all([
@@ -131,17 +136,19 @@ export async function quickSearch(req: any, rawQuery: string): Promise<QuickSear
       : Promise.resolve([]),
     // Changes read through the SAME ticket scope the change routes enforce — a change is a ticket
     // and can never be more visible than the ticket it wraps.
-    prisma.changeRequest.findMany({
-      where: {
-        ticket: { deletedAt: null, ...ticketProjectWhere, OR: [{ key: { contains: q } }, { title: { contains: q } }] }
-      },
-      select: { id: true, state: true, ticket: { select: { key: true, title: true } } },
-      orderBy: { ticket: { updatedAt: "desc" } },
-      take: SEARCH_LIMIT
-    }),
+    canSeeChanges
+      ? prisma.changeRequest.findMany({
+          where: {
+            ticket: { deletedAt: null, ...ticketProjectWhere, OR: [{ key: { contains: q } }, { title: { contains: q } }] }
+          },
+          select: { id: true, state: true, ticket: { select: { key: true, title: true } } },
+          orderBy: { ticket: { updatedAt: "desc" } },
+          take: SEARCH_LIMIT
+        })
+      : Promise.resolve([]),
     // Requirements documents: the Studio needs tickets:view and lists documents unscoped (they are
     // workspace documents, optionally attached to a project) — the palette mirrors exactly that.
-    canSeeTickets
+    canSeeDocs
       ? prisma.requirementsDocument.findMany({
           where: { title: { contains: q } },
           select: { id: true, title: true, status: true },

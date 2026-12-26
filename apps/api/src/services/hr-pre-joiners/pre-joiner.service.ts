@@ -71,6 +71,7 @@ import type { HrActor } from "../hr-change/registry.js";
 import { HR_CHECKLIST_ACTIVE_HUMAN_WHERE } from "../hr-checklists/checklist-rules.js";
 import { cancelHrPreJoinerRunsTx, syncHrPreJoinerChecklistSafely } from "../hr-checklists/pre-joiner-subject.js";
 import { hrChecklistToday } from "../hr-checklists/run-views.js";
+import { closeHrJoiningTx, followHrPreJoinerEditTx } from "../hr-joining/conversion.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
 import { seatHeadroom, type SeatHeadroom } from "../seats.service.js";
 import {
@@ -301,6 +302,7 @@ export async function updateHrPreJoiner(actor: HrActor, preJoinerId: string, bod
     if (fields.length > 0) {
       const data = await checkedChanges(tx, input, fields, current.id, today);
       await tx.hrPreJoiner.update({ where: { id: current.id }, data: { ...data, updatedById: actorId }, select: { id: true } });
+      await followHrPreJoinerEditTx(tx, current.id, fields);
       await auditTx(tx, actorId, "hr.pre_joiner_updated", HR_PRE_JOINER_ENTITY, current.id, { preJoinerId: current.id, fields }, ipOf(actor.ip));
     }
     const view = await hrPreJoinerViewOf(tx, actor, current.id, { hrms, seats, today });
@@ -361,6 +363,8 @@ export async function withdrawHrPreJoiner(actor: HrActor, preJoinerId: string, b
     });
     // D10/D13: the pre-joiner row is held; the cancel locks each open run FOR UPDATE after it.
     await cancelHrPreJoinerRunsTx(tx, current.id, actorId, actor.ip);
+    // Programme phase 5 D13: their link, sealed details, reserved equipment and draft letters go with it.
+    await closeHrJoiningTx(tx, current.id, actorId);
     await auditTx(tx, actorId, "hr.pre_joiner_withdrawn", HR_PRE_JOINER_ENTITY, current.id, { preJoinerId: current.id, reason }, ipOf(actor.ip));
     return hrPreJoinerViewOf(tx, actor, current.id, { hrms, seats: null, today });
   });

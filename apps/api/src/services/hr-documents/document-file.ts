@@ -33,7 +33,7 @@ import { HR_DOCUMENT_EXTENSIONS, HR_DOCUMENT_MAX_BYTES, type HrDocumentMime } fr
 import { AppError } from "../../middleware/error.js";
 
 /** D3: decompression-bomb guard, checked by sharp from the image header before decoding. */
-const HR_IMAGE_MAX_PIXELS = 40_000_000;
+export const HR_IMAGE_MAX_PIXELS = 40_000_000;
 /** Round 3 compression: the long edge at most this many pixels (never enlarged), lossy formats at this quality. */
 export const HR_IMAGE_MAX_EDGE = 2000;
 const IMAGE_QUALITY = 80;
@@ -147,15 +147,22 @@ export async function normaliseHrUpload(buffer: Buffer, mime: HrDocumentMime): P
   return output;
 }
 
+/** From the header only (no pixel decode), so it runs without a pixel limit: a photo over ours gets the clear "too many pixels"
+ *  answer instead of the generic decode failure. Before ANY decode of an upload, a measuring one included. */
+export async function readHrImageHeader(buffer: Buffer): Promise<{ format?: string; isPalette?: boolean }> {
+  const { format, isPalette, width = 0, height = 0 } = await sharp(buffer, { limitInputPixels: false }).metadata().catch(() => {
+    throw imageInvalid();
+  });
+  if (width * height > HR_IMAGE_MAX_PIXELS) throw imageTooManyPixels();
+  return { format, isPalette };
+}
+
 async function reencodeImage(buffer: Buffer, mime: Exclude<HrDocumentMime, "application/pdf">): Promise<Buffer> {
   try {
-    // metadata() reads the header only (no pixel decode), so it runs without the pixel limit: a photo over the
-    // limit gets the clear "too many pixels" answer instead of the generic decode failure.
-    const { format, isPalette, width, height } = await sharp(buffer).metadata();
+    const { format, isPalette } = await readHrImageHeader(buffer);
     // The sniffed type and what libvips actually decodes must agree: a file that starts like one
     // format and decodes as another is refused rather than silently re-labelled.
     if (format !== SHARP_FORMAT[mime]) throw imageInvalid();
-    if ((width ?? 0) * (height ?? 0) > HR_IMAGE_MAX_PIXELS) throw imageTooManyPixels();
     const compressed = await encode(buffer, mime, isPalette === true, true);
     if (compressed.length < buffer.length) return compressed;
     // Not smaller: the plain re-encode (no resize) may be; keep whichever is smaller. Never the raw upload (D3).

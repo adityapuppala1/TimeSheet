@@ -18,6 +18,7 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import { securityFindingSeverities, securityFindingTypes, testRunStatuses, type SecurityFindingType } from "@timesheet/shared";
 import { getTenantClient, prisma } from "../config/prisma.js";
+import { assertInPlan } from "../services/module-access.service.js";
 import { tenantContext } from "../config/tenant-context.js";
 import { resolveActiveOrgBySlug } from "../middleware/tenant.js";
 import { AppError } from "../middleware/error.js";
@@ -49,6 +50,8 @@ async function requireValidIngestionToken(req: Request): Promise<void> {
   if (!constantTimeEqual(bearerToken, decryptSecret(settings.encryptedToken))) {
     throw new AppError(401, "Invalid ingestion token.");
   }
+  // Findings become tickets, and test runs and builds hang on them.
+  await assertInPlan("tickets.items");
 }
 
 /** Resolves a webhook-supplied ticket reference (key like "WEB-123", preferred, or a raw id) to

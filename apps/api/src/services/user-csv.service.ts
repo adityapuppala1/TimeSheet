@@ -17,7 +17,7 @@
  * Every check here runs PER ROW and answers with messages, never a throw: one bad date must not
  * block the other 499 people in the file.
  */
-import { roles, type RoleName } from "@timesheet/shared";
+import { accountTypeLabels, accountTypes, roles, type AccountType, type RoleName } from "@timesheet/shared";
 import { normalizePhoneNumber } from "../utils/phone.js";
 
 export type UserCsvKey =
@@ -25,6 +25,7 @@ export type UserCsvKey =
   | "email"
   | "role"
   | "status"
+  | "accountType"
   | "designation"
   | "department"
   | "managerEmail"
@@ -58,6 +59,7 @@ export const USER_CSV_FIELDS: readonly UserCsvField[] = [
   { key: "email", header: "Email", aliases: ["email address", "e-mail"] },
   { key: "role", header: "Role" },
   { key: "status", header: "Status" },
+  { key: "accountType", header: "Account type", aliases: ["account kind"] },
   { key: "designation", header: "Job title", aliases: ["designation", "title"] },
   { key: "department", header: "Department", aliases: ["dept", "team"] },
   { key: "managerEmail", header: "Manager email", aliases: ["reports to email"] },
@@ -119,6 +121,7 @@ export function userCsvHeader(isSuperAdmin: boolean): string[] {
     "Role",
     "Also grants",
     "Status",
+    "Account type",
     "Job title",
     "Department",
     "Manager",
@@ -149,6 +152,7 @@ export interface UserCsvExportPerson {
   role: string;
   alsoGrants: string;
   status: string;
+  accountType: AccountType;
   designation: string | null;
   department?: string | null;
   managerName: string | null;
@@ -178,6 +182,7 @@ export function userCsvCells(p: UserCsvExportPerson, isSuperAdmin: boolean): str
     p.role,
     p.alsoGrants,
     p.status,
+    accountTypeLabels[p.accountType] ?? "",
     p.designation ?? "",
     p.department ?? "",
     p.managerName ?? "",
@@ -210,6 +215,8 @@ export interface UserCsvRow {
   email: string;
   role: RoleName;
   status?: UserStatusValue;
+  /** Absent when the file has no such column or cell: a new person is then an employee, an existing one keeps theirs. */
+  accountType?: AccountType;
   designation?: string;
   department?: string;
   managerEmail?: string;
@@ -285,6 +292,15 @@ const FIELD_CHECKS: ReadonlyArray<[UserCsvKey, (value: string, row: UserCsvRow, 
       const status = enumWord(value);
       if (!(USER_STATUSES as readonly string[]).includes(status)) return { error: `Unknown status "${value}". Use ACTIVE, INACTIVE or PENDING_VERIFICATION.` };
       row.status = status as UserStatusValue;
+    }
+  ],
+  [
+    // SYSTEM is read (the export writes it) but never set: user.controller.ts refuses it for a new account.
+    "accountType",
+    (value, row) => {
+      const type = enumWord(value);
+      if (!(accountTypes as readonly string[]).includes(type)) return { error: `Unknown account type "${value}". Use Employee or External.` };
+      row.accountType = type as AccountType;
     }
   ],
   [
@@ -461,7 +477,7 @@ export function duplicateInFile(rows: ReadonlyArray<UserCsvRow | null>): Map<num
   return out;
 }
 
-/** The profile fields a row sets (everything but name, email, role, status, password and manager). */
+/** The profile fields a row sets (everything but name, email, role, status, account type, password and manager). */
 export function profileData(row: UserCsvRow, siteId: string | undefined) {
   const day = (s: string) => new Date(`${s}T00:00:00Z`);
   return {

@@ -32,7 +32,8 @@ import { platformToday } from "../utils/date-window.js";
 // tier higher than the pricing page says.
 import { assertPlanningEnabled, assertResourcesEnabled, getPlanningSettings } from "../services/planning.service.js";
 import { ticketProjectScope } from "../services/ticket.service.js";
-import { findConflicts, loadAgentWorkload, loadWorkload, type BookingSpan } from "../services/workload.service.js";
+import { findConflicts, loadAgentWorkload, countNotEmployeesWithWork, loadWorkload, type BookingSpan } from "../services/workload.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "../services/people-visibility.service.js";
 
 export const resourceRouter = Router();
 resourceRouter.use(requireAuth);
@@ -84,7 +85,7 @@ resourceRouter.get("/workload", requirePermission(permissions.RESOURCES_MANAGE),
   const { buckets, rows, workingDays, groups } = await loadWorkload({ from, to, granularity, projectId, groupBy });
   // The agent series, over the same buckets. A separate list rather than extra rows: an agent has no
   // capacity, so every column of a `WorkloadRow` would be meaningless for one — see the service.
-  const agentRows = await loadAgentWorkload({ from, to, buckets, projectId });
+  const [agentRows, notEmployees] = await Promise.all([loadAgentWorkload({ from, to, buckets, projectId }), countNotEmployeesWithWork({ from, to, projectId })]);
 
   res.json({
     from: dayKey(from),
@@ -97,6 +98,8 @@ resourceRouter.get("/workload", requirePermission(permissions.RESOURCES_MANAGE),
     agentRows,
     summary: {
       people: rows.length,
+      /** People with work in the window who are not employees: in no row and in no figure here. */
+      notEmployees,
       overAllocated: rows.filter((r) => r.totals.overAllocatedBuckets > 0).length,
       // "Nobody is booked at all" is a genuinely useful signal on a board that looks empty —
       // it distinguishes "no capacity problem" from "nobody has planned anything yet".
@@ -318,7 +321,7 @@ resourceRouter.get("/capacity", requirePermission(permissions.RESOURCES_MANAGE),
   await assertResourcesEnabled();
   const settings = await getPlanningSettings();
   const people = await prisma.user.findMany({
-    where: { deletedAt: null, status: "ACTIVE" },
+    where: ACTIVE_EMPLOYEE_WHERE,
     select: { ...USER_SUMMARY, designation: true, weeklyCapacityHours: true, plannedUtilizationPct: true },
     orderBy: { name: "asc" }
   });

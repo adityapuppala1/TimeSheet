@@ -1014,6 +1014,8 @@ export async function findCoveredUnenrolledUserIds(): Promise<string[]> {
     where: {
       status: "ACTIVE",
       deletedAt: null,
+      // A service account has no face. An external person signs in and approves, so they stay covered.
+      accountType: { not: "SYSTEM" },
       faceEnrollment: null,
       ...(settings.enforcementMode === "ALL" ? {} : { faceVerificationRequired: true })
     },
@@ -1064,6 +1066,7 @@ export async function listEnrollmentGaps(): Promise<EnrollmentGap[]> {
     where: {
       status: "ACTIVE",
       deletedAt: null,
+      accountType: { not: "SYSTEM" },
       // Same coverage test as findCoveredUnenrolledUserIds / GET /face/analytics: in SELECTED mode
       // only individually-flagged users are covered, so listing everyone would invent a gap.
       ...(settings.enforcementMode === "ALL" ? {} : { faceVerificationRequired: true })

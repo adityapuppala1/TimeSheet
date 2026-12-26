@@ -12,6 +12,7 @@
  */
 import { Router } from "express";
 import { prisma } from "../config/prisma.js";
+import { assertInPlan } from "../services/module-access.service.js";
 import { AppError } from "../middleware/error.js";
 import { requireApiGrant, type PublicApiRequest } from "../middleware/public-api-auth.js";
 import { assertIngestAllowed, ingestPunch, publicStatus } from "../services/attendance-ingest.service.js";
@@ -119,6 +120,7 @@ publicAttendanceRouter.get("/attendance", requireApiGrant("attendance:read"), as
  */
 publicAttendanceRouter.get("/attendance/payroll", requireApiGrant("attendance:read"), async (req: PublicApiRequest, res) => {
   await assertIngestAllowed("API");
+  await assertInPlan("payroll.attendance");
   const month = typeof req.query.month === "string" ? req.query.month : "";
   const employee = typeof req.query.employee === "string" ? req.query.employee : undefined;
   // HRMS plan 7 D2, D8: the same people as the app (leavers with the payroll module on), never the HR columns.

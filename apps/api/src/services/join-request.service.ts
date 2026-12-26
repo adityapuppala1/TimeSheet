@@ -19,11 +19,12 @@
  *  - expiry is lazy — a PENDING row past `expiresAt` is written EXPIRED the next time anything reads
  *    it, so no job has to run for the Requests tab to be right.
  */
-import type { RoleName } from "@prisma/client";
+import type { AccountType, RoleName } from "@prisma/client";
 import { controlPrisma } from "../config/control-prisma.js";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
+import { newAccountType } from "./account-type.service.js";
 import { hashPassword, opaqueToken } from "../utils/security.js";
 import { audit } from "./audit.service.js";
 import { syncSubscriptionSeats } from "./billing-sync.service.js";
@@ -164,7 +165,7 @@ async function workspaceOrThrow(orgId: string) {
 export async function approveJoinRequest(
   id: string,
   actor: { id: string; role: string },
-  options: { orgId: string; role?: RoleName; now?: Date }
+  options: { orgId: string; role?: RoleName; accountType?: AccountType; now?: Date }
 ): Promise<{ userId: string; linked: boolean }> {
   const now = options.now ?? new Date();
   const role: RoleName = options.role ?? "EMPLOYEE";
@@ -176,6 +177,9 @@ export async function approveJoinRequest(
   // before anything is read or written; the linked-member path below grants nothing either way.
   const grantRefused = grantRefusal(actor, [role], await resolveGrantContext([role], { id: null }));
   if (grantRefused) throw new AppError(403, grantRefused);
+
+  // Employee unless a super admin says External. A linked member keeps the type they have.
+  const accountType = newAccountType(actor, options.accountType);
 
   const row = await loadPending(id, now);
   const org = await workspaceOrThrow(options.orgId);
@@ -219,6 +223,7 @@ export async function approveJoinRequest(
           status: "ACTIVE",
           passwordHash,
           mustChangePassword: false,
+          accountType,
           // They proved the address to the signup page before they could ask.
           emailVerifiedAt: now,
           notificationPreference: { create: {} }
@@ -235,7 +240,7 @@ export async function approveJoinRequest(
     throw error;
   }
 
-  await audit(actor.id, "join_request.approved", "JoinRequest", id, { userId, role });
+  await audit(actor.id, "join_request.approved", "JoinRequest", id, { userId, role, ...(accountType ? { accountType } : {}) });
   await syncSubscriptionSeats(options.orgId);
   await rememberWorkspaceMembership(options.orgId, row.email);
   // A workspace that refuses passwords at sign-in (SSO only, or password login switched off) gets the

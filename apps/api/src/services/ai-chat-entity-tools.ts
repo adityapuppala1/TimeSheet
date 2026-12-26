@@ -21,11 +21,14 @@
  */
 import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
+import { PERSON_WHERE } from "./people-visibility.service.js";
 import { clip } from "./ai-chat-clip.js";
 import { gated, isRefused } from "./ai-chat-people-tools.js";
 import type { AiChatTool, AiChatToolContext } from "./ai-chat-tools.js";
 import { assertSprintsEnabled } from "./planning.service.js";
 import { ticketProjectScope } from "./ticket.service.js";
+import { hasModule } from "./module-access.service.js";
+import { hrDataHasOwnProvider } from "./hr-ai-provider.js";
 
 export const ENTITY_KINDS = ["person", "project", "ticket", "sprint"] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
@@ -42,16 +45,21 @@ export interface EntityMatch {
 const MAX_PER_KIND = 8;
 const NL = "\n";
 
+/** The switch in "Roles & access" for a kind. People and projects have none here. */
+const KIND_MODULE: Partial<Record<EntityKind, string>> = { ticket: "tickets.items", sprint: "planning.sprints" };
+
 /** The visibility rule for a kind, as a Prisma where fragment. `null` means "this kind is closed to
  *  this person" (e.g. the Sprints module is off) — the caller treats it as no rows. */
 export async function entityWhere(kind: EntityKind, ctx: AiChatToolContext): Promise<Record<string, unknown> | null> {
   if (kind === "person") {
     // Checked as a PERMISSION, like find_people and user.controller.ts — a role name says nothing
     // about a customised role.
-    if (ctx.req.user.permissions.includes(permissions.USERS_MANAGE)) return { deletedAt: null, isAgent: false };
+    if (ctx.req.user.permissions.includes(permissions.USERS_MANAGE)) return { deletedAt: null, ...PERSON_WHERE };
     const me = ctx.req.user.id;
-    return { deletedAt: null, isAgent: false, OR: [{ id: me }, { managerId: me }, { reports: { some: { id: me } } }] };
+    return { deletedAt: null, ...PERSON_WHERE, OR: [{ id: me }, { managerId: me }, { reports: { some: { id: me } } }] };
   }
+  const needs = KIND_MODULE[kind];
+  if (needs && !hasModule(ctx.req.user, needs)) return null;
   if (kind === "sprint") {
     const on = await gated(assertSprintsEnabled);
     if (isRefused(on)) return null;
@@ -74,6 +82,7 @@ export async function findEntities(kind: EntityKind, ctx: AiChatToolContext, mat
       orderBy: { name: "asc" },
       take: MAX_PER_KIND
     });
+    if (await hrDataHasOwnProvider()) return rows.map((r) => ({ kind, id: r.id, label: r.name }));
     return rows.map((r) => ({ kind, id: r.id, label: r.name, detail: [r.designation, r.manager ? `reports to ${r.manager.name}` : null].filter(Boolean).join(", ") || undefined }));
   }
   if (kind === "project") {

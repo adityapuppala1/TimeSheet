@@ -27,6 +27,7 @@ import { getHrmsSettings } from "../hrms-settings.service.js";
 import { templates } from "../mail-templates.js";
 import { dispatchNotification, type NotificationCategory } from "../notify.service.js";
 import { payrollMonthLabel } from "../payroll-month-guard.service.js";
+import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
 
 const LOG = "[hr.payroll]";
 const OUTCOME = "hr.payroll" satisfies NotificationCategory;
@@ -40,7 +41,7 @@ interface Person {
   name: string;
 }
 
-const ACTIVE_HUMAN = { status: "ACTIVE", deletedAt: null, isAgent: false } as const;
+const ACTIVE_HUMAN = ACTIVE_PERSON_WHERE;
 
 /** Active humans holding (any held role) a role granted `key`. */
 function holdersWhere(key: string): Prisma.UserWhereInput {

@@ -14,7 +14,7 @@ import type { ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
 import { isHrLockContention } from "../services/hr-change/hr-change.service.js";
 import { errorCodeOf } from "../utils/error-code.js";
-import { redactUrlForLog } from "../utils/log-redact.js";
+import { leftOutOfAccessLog, redactUrlForLog } from "../utils/log-redact.js";
 import { AppError } from "./error.js";
 
 export function hrRouteErrors(tag: string): ErrorRequestHandler {
@@ -23,7 +23,9 @@ export function hrRouteErrors(tag: string): ErrorRequestHandler {
     if (isHrLockContention(error)) {
       return next(new AppError(409, "Someone else is acting on this request. Try again.", { code: "HR_REQUEST_BUSY" }));
     }
-    console.error(`[${tag}] ${req.method} ${redactUrlForLog(req.originalUrl)} failed: ${errorCodeOf(error)}`);
+    // A route that has no access log line is not named here either: the method and the time would say the same as that line.
+    const what = leftOutOfAccessLog(req.originalUrl) ? "a request" : `${req.method} ${redactUrlForLog(req.originalUrl)}`;
+    console.error(`[${tag}] ${what} failed: ${errorCodeOf(error)}`);
     next(new AppError(500, "Something went wrong with this HR request. Try again.", { code: "HR_INTERNAL" }));
   };
 }

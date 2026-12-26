@@ -38,7 +38,8 @@ interface EscalationDirectory {
 /**
  * Who an overdue entry by `authorId` escalates to — only ever somebody who may DECIDE it, by the
  * rule in timesheet-approval-scope.service.ts: never the author, never someone the decision route
- * would refuse, and only an active, non-agent approver. Preference order among those:
+ * would refuse, and only an active, non-agent approver. Those whose ACTIVE role approves come first; somebody
+ * who only holds such a role, and works in another one, is asked when there is nobody else. Preference order:
  * 1. the author's manager's manager;
  * 2. an ADMIN / SUPER_ADMIN;
  * 3. any other eligible approver.
@@ -56,12 +57,14 @@ function findEscalationTarget(directory: EscalationDirectory, authorId: string):
     authorId
   );
   const byId = new Map(directory.approvers.map((a) => [a.id, a]));
+  const now = eligible.filter((id) => (byId.get(id)?.role.permissions.length ?? 0) > 0);
+  const candidates = now.length > 0 ? now : eligible;
   const managerId = directory.rows.get(authorId)?.managerId;
   const grandManagerId = managerId ? directory.rows.get(managerId)?.managerId : null;
   const pick =
-    (grandManagerId && eligible.includes(grandManagerId) ? grandManagerId : undefined) ??
-    eligible.find((id) => ["ADMIN", "SUPER_ADMIN"].includes(byId.get(id)?.role.name ?? "")) ??
-    eligible[0];
+    (grandManagerId && candidates.includes(grandManagerId) ? grandManagerId : undefined) ??
+    candidates.find((id) => ["ADMIN", "SUPER_ADMIN"].includes(byId.get(id)?.role.name ?? "")) ??
+    candidates[0];
   const target = pick ? byId.get(pick) : undefined;
   return target ? { id: target.id, name: target.name, email: target.email } : null;
 }

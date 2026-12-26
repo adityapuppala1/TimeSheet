@@ -13,7 +13,7 @@ import { checkUserCsvRow, duplicateInFile, mapUserCsvRecord, profileData, userCs
 import { todayKeyFor } from "../services/attendance-day-status.js";
 import { serverTimezone } from "../config/env.js";
 import { z } from "zod";
-import { isHrRole, permissions, resolveHeldRoles, roles, type RoleName } from "@timesheet/shared";
+import { accountTypes, permissions, resolveHeldRoles, roles, type AccountType, type RoleName } from "@timesheet/shared";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { issueSetPasswordLink } from "../services/set-password-link.service.js";
@@ -21,6 +21,7 @@ import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
+import { accountTypeChange, accountTypeImpact, assertEmployedFrom, assertMaySetAccountType, auditAccountTypeChange, newAccountType } from "../services/account-type.service.js";
 import { dispatchTransactional } from "../services/notify.service.js";
 import { templates } from "../services/mail-templates.js";
 import { csvCell, CSV_EOL, UTF8_BOM } from "../utils/csv.js";
@@ -41,6 +42,7 @@ import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
 import { syncHrChecklistSubjectSafely } from "../services/hr-checklists/checklist-sync.js";
 import { deactivateUserTx, revokeUserAccess, type UserAccessCause } from "../services/user-access.service.js";
 import { assertNotReactivatingErased } from "../services/hr-erased.js";
+import { signInResetBy } from "../services/sign-in-reset.js";
 import {
   ANY_ROLE,
   checkedProfileFields,
@@ -55,11 +57,15 @@ import {
   assertMayActOn,
   assertMayGrant,
   assertNotLastSuperAdmin,
+  assertMayDropOwnRoles,
   assertNotSelfLockout,
   AUTHORITY_TARGET_SELECT,
   grantRefusal,
+  isHrDataRole,
   loadAuthorityTarget,
   resolveGrantContext,
+  selfGrantedRoles,
+  selfRemovedRoles,
   toAuthorityTarget,
   type AuthorityTarget,
   type GrantContext
@@ -76,7 +82,7 @@ const USER_EXPORT_ROW_CAP = 10_000;
 const HR_GRANT_LINK_TTL_MS = 72 * 60 * 60 * 1000;
 
 /**
- * Separation of duties for an existing account that has just been NEWLY granted HR or HR_ADMIN: its
+ * Separation of duties for an existing account that has just been NEWLY granted HR, HR_ADMIN or RECRUITER: its
  * current password may be known to whoever set or reset it (an admin, the granting super admin), who
  * could then sign in and read HR data as the holder. So every session ends, and the holder is mailed a
  * single-use link to choose a password nobody in the granting chain knows (`mustChangePassword` is set
@@ -244,6 +250,7 @@ userRouter.get("/export.csv", async (req, res) => {
         role: u.role.name,
         alsoGrants: held,
         status: u.status,
+        accountType: u.accountType,
         designation: u.designation,
         department: u.department,
         managerName: u.manager?.name ?? null,
@@ -302,6 +309,7 @@ const pagedQuerySchema = z.object({
     roleId: z.string().optional(),
     designation: z.string().max(120).optional(),
     status: z.enum(["ACTIVE", "INACTIVE", "PENDING_VERIFICATION"]).optional(),
+    accountType: z.enum(accountTypes).optional(),
     online: z.enum(["online", "offline"]).optional(),
     sort: z.enum(["name", "email", "createdAt", "lastSeenAt", "role"]).default("name"),
     dir: z.enum(["asc", "desc"]).default("asc"),
@@ -323,6 +331,7 @@ function whereFromQuery(q: Record<string, unknown>) {
     deletedAt: null,
     ...(queryText(q.roleId) ? { roleId: queryText(q.roleId) } : {}),
     ...(q.status ? { status: q.status as "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION" } : {}),
+    ...(q.accountType ? { accountType: q.accountType as AccountType } : {}),
     ...(queryText(q.designation) ? { designation: queryText(q.designation) } : {}),
     ...(search
       ? {
@@ -430,7 +439,8 @@ const bulkActionSchema = z.object({
           search: z.string().max(120).optional(),
           roleId: z.string().optional(),
           designation: z.string().max(120).optional(),
-          status: z.enum(["ACTIVE", "INACTIVE", "PENDING_VERIFICATION"]).optional()
+          status: z.enum(["ACTIVE", "INACTIVE", "PENDING_VERIFICATION"]).optional(),
+          accountType: z.enum(accountTypes).optional()
         })
         .optional(),
       /** Only for RESET_PASSWORD. */
@@ -507,7 +517,7 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     // Hashed before the lock is taken: bcrypt is the slow part, and the lock should be short.
     const passwordHash = await hashPassword(nextPassword);
     await writeUnderActOnLock(actor, target.id, (tx) =>
-      tx.user.update({ where: { id: target.id }, data: { passwordHash, mustChangePassword: true } })
+      tx.user.update({ where: { id: target.id }, data: { passwordHash, mustChangePassword: true, ...signInResetBy(actor.id, target.id) } })
     );
     // Same reasoning as the emailed-reset path (auth.service.ts#resetPassword): the reason
     // an admin resets somebody's password is usually that the account is compromised, and
@@ -643,7 +653,8 @@ const CREATE_USER_KEYS = [
   "employeeCode",
   "phoneNumber",
   "faceVerificationRequired",
-  "githubUsername"
+  "githubUsername",
+  "accountType"
 ] as const satisfies ReadonlyArray<keyof CreateUserInput>;
 
 function createUserInputFrom(body: Record<string, unknown>): CreateUserInput {
@@ -678,7 +689,9 @@ userRouter.post(
         employeeCode: z.string().max(200).optional().nullable(),
         phoneNumber: z.string().max(200).optional().nullable(),
         faceVerificationRequired: z.boolean().optional(),
-        githubUsername: z.string().max(120).optional().nullable()
+        githubUsername: z.string().max(120).optional().nullable(),
+        // Absent = an employee; EXTERNAL needs a super admin, SYSTEM is refused (account-type.service.ts).
+        accountType: z.enum(accountTypes).optional()
       })
     })
   ),
@@ -731,7 +744,7 @@ type ImportResult = {
   userId?: string;
 };
 type ImportActor = { id: string; role: string };
-type ExistingAccount = { id: string; name: string; status: string; deletedAt: Date | null; role: { name: string }; userRoles?: Array<{ role: { name: string } }> };
+type ExistingAccount = { id: string; name: string; status: string; accountType?: string; deletedAt: Date | null; role: { name: string }; userRoles?: Array<{ role: { name: string } }> };
 
 const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
 /** Email is checked before any write, so a unique clash on a write is the employee ID. */
@@ -752,6 +765,7 @@ async function createImportedUser(
   // the forty employees in the same file. `grantCtx` is the file's, resolved once (see POST /bulk).
   const refusal = grantRefusal(actor, [row.role], grantCtx);
   if (refusal) throw new Error(refusal);
+  const accountType = newAccountType(actor, row.accountType);
   // Same policy as POST /users; one weak line fails that line only. (A password under the
   // minimum is still replaced by a generated one, as it always was.)
   const typed = row.password && row.password.length >= 8 ? row.password : null;
@@ -765,6 +779,7 @@ async function createImportedUser(
         email: row.email,
         roleId: role.id,
         status: row.status ?? "ACTIVE",
+        ...(accountType ? { accountType } : {}),
         passwordHash: await hashPassword(typed ?? generateTempPassword()),
         // Whether the CSV carried a password (the uploader knows it) or one was generated
         // (nobody knows it — an admin reset hands it over later), the person should choose
@@ -840,6 +855,17 @@ async function writeImportedUser(userId: string, data: ReturnType<typeof profile
   }, userBusy);
 }
 
+/** What an import never changes on an existing person, and the file has another value for. */
+function differsButKept(row: UserCsvRow, existing: ExistingAccount): string[] {
+  const pairs: Array<[string, string | undefined, string | undefined]> = [
+    ["name", row.name, existing.name],
+    ["role", row.role, existing.role.name],
+    ["status", row.status, existing.status],
+    ["account type", row.accountType, existing.accountType]
+  ];
+  return pairs.filter(([, sent, stored]) => sent && sent !== stored).map(([label]) => label);
+}
+
 /**
  * An existing person's DETAILS from a row (job title, employee ID, phone, employment type, site,
  * join date, birthday for a super admin, GitHub, face verification; the manager in pass 2). Only
@@ -871,11 +897,7 @@ async function updateImportedUser(
   warnings.push(...(await probationEndImportWarnings(existing.id, data, probation.needsRequest)));
   // Plan 6 C12: the same for an existing person's last working day.
   warnings.push(...(await lastDayImportWarnings(existing.id, data, probation.lastDayNeedsExit)));
-  const unchanged = [
-    row.name !== existing.name ? "name" : null,
-    row.role !== existing.role.name ? "role" : null,
-    row.status && row.status !== existing.status ? "status" : null
-  ].filter(Boolean);
+  const unchanged = differsButKept(row, existing);
   if (unchanged.length) warnings.push(`The ${unchanged.join(", ")} in the file differ but were not changed: an import only fills in details. Use Edit for those.`);
   if (row.password) warnings.push("Password ignored for an existing person: use Reset password.");
   if (Object.keys(data).length === 0) return warnings;
@@ -908,7 +930,7 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
   const existingByRow = new Map<number, ExistingAccount>();
   await forEachInOrder(checks, async (check, i) => {
     if (!check.row || dupes.has(i)) return;
-    const found = await prisma.user.findUnique({ where: { email: check.row.email }, select: { ...AUTHORITY_TARGET_SELECT, name: true } });
+    const found = await prisma.user.findUnique({ where: { email: check.row.email }, select: { ...AUTHORITY_TARGET_SELECT, name: true, accountType: true } });
     if (found) existingByRow.set(i, found as ExistingAccount);
   });
   const siteIdFor = await siteLookup(checks.map((c) => c.row));
@@ -1039,6 +1061,8 @@ const patchSchema = z.object({
     name: z.string().min(2).optional(),
     email: z.string().email().optional(),
     status: z.enum(["ACTIVE", "INACTIVE", "PENDING_VERIFICATION"]).optional(),
+    // Super admins only, EMPLOYEE <-> EXTERNAL only (account-type.service.ts). Re-sending the stored value is no change.
+    accountType: z.enum(accountTypes).optional(),
     role: z.string().optional(),
     // SUPER_ADMIN-only (checked in the handler) — every role this account may hold/switch into.
     // Omitted: the plain `role` field above means "exactly this one role", same as before this
@@ -1093,7 +1117,7 @@ function heldRolesAfterPatch(currentHeld: RoleName[], body: { role?: string; rol
 
 /**
  * The two ways a PATCH can take access away for good: you, from yourself (deactivating your own
- * account, or dropping a role you hold), and anyone, from the workspace's last active super admin.
+ * account, or dropping SUPER_ADMIN; dropping any other role of your own takes a super admin), and anyone, from the workspace's last active super admin.
  * Echoing your own unchanged role and ACTIVE status back — which the edit dialog always does — is
  * neither, and passes.
  */
@@ -1103,8 +1127,7 @@ async function assertPatchKeepsAccess(
   after: { heldRoles: RoleName[] | null; status?: string }
 ): Promise<void> {
   if (after.status && after.status !== "ACTIVE") assertNotSelfLockout(actor, target.id, "deactivate");
-  const dropsARole = after.heldRoles !== null && target.heldRoles.some((role) => !after.heldRoles!.includes(role));
-  if (dropsARole) assertNotSelfLockout(actor, target.id, "demote");
+  assertMayDropOwnRoles(actor, target.id, selfRemovedRoles(actor, target, after.heldRoles));
   await assertNotLastSuperAdmin(target, after);
 }
 
@@ -1118,6 +1141,7 @@ function assertRoleSetShape(actor: { role: string }, body: { role?: string; role
 
 type PatchData = {
   name?: string;
+  accountType?: AccountType;
   email?: string;
   employmentType?: "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERN" | null;
   siteId?: string | null;
@@ -1207,7 +1231,7 @@ const dateOfBirthNeedsRequestError = () =>
  *  holder decides. Re-sending the stored value is no change. */
 function assertProbationEndUnchanged(needsRequest: boolean, stored: Date | null, sent: Date | null | undefined): void {
   if (!needsRequest || sameDay(stored, sent)) return;
-  throw new AppError(409, "With People (HR) on, a probation end date changes through an extension request: Attendance > Organisation > Probation.", {
+  throw new AppError(409, "With People (HR) on, a probation end date changes through an extension request: People > Probation.", {
     code: "HR_FIELD_NEEDS_REQUEST"
   });
 }
@@ -1349,6 +1373,23 @@ async function syncChecklistsAfterPatch(body: Record<string, unknown>, userId: s
   if ("joinDate" in body || "managerId" in body) await syncHrChecklistSubjectSafely(userId);
 }
 
+/** Their own audit actions, with the role names only: a super admin who changes their own roles is worth finding on its own. */
+async function auditSelfGrant(actorId: string, userId: string, granted: string[], removed: string[]): Promise<void> {
+  if (granted.length > 0) await audit(actorId, "user.self_role_granted", "User", userId, { roles: granted });
+  if (removed.length > 0) await audit(actorId, "user.self_role_removed", "User", userId, { roles: removed });
+}
+
+const typeFields = (change: ReturnType<typeof accountTypeChange>): Pick<PatchData, "accountType"> => (change ? { accountType: change.to } : {});
+
+/**
+ * The manager a PATCH leaves. Only a CHANGE is checked: the edit dialog sends the current manager back on every save, and refusing
+ * that because the manager was deactivated since would block fixing a typo in a name.
+ */
+async function checkedManagerId(targetId: string, sent: string | null | undefined, current: string | null): Promise<string | null> {
+  if (sent && sent !== current) await assertValidManager(targetId, sent);
+  return sent ?? null;
+}
+
 userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   const targetId = String(req.params.id);
   assertRoleSetShape(req.user!, req.body);
@@ -1381,15 +1422,13 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   if ("siteId" in req.body) data.siteId = await checkedSiteId(req.body.siteId);
   Object.assign(data, celebrationPatchFields(req.body, req.user!.role));
   Object.assign(data, await checkedProfileFields(req.body, targetId));
-  if ("managerId" in req.body) {
-    // Only a CHANGE is checked: the edit dialog sends the current manager back on every save, and
-    // refusing that because the manager was deactivated since would block fixing a typo in a name.
-    if (req.body.managerId && req.body.managerId !== row.managerId) await assertValidManager(targetId, req.body.managerId);
-    data.managerId = req.body.managerId ?? null;
-  }
+  if ("managerId" in req.body) data.managerId = await checkedManagerId(targetId, req.body.managerId, row.managerId);
 
   // A NEW HR role on an existing account re-keys it (rekeyNewHrHolder); re-sending held roles does not.
-  const grantsHrRole = (newHeldRoleNames ?? []).some((role) => isHrRole(role) && !target.heldRoles.includes(role));
+  // Not when a super admin grants it to themselves: nobody else ever knew that password, and replacing it would sign them out.
+  const selfGranted = selfGrantedRoles(req.user!, target, newHeldRoleNames ?? null);
+  const selfRemoved = selfRemovedRoles(req.user!, target, newHeldRoleNames ?? null);
+  const grantsHrRole = targetId !== req.user!.id && (newHeldRoleNames ?? []).some((role) => isHrDataRole(role) && !target.heldRoles.includes(role));
   if (grantsHrRole) {
     // mustChangePassword only prompts at sign-in, so the old password would still open the account
     // until the holder used the link. Replace it with a random one nobody is shown.
@@ -1403,6 +1442,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // the join-date freeze (review SF1) with it.
   const probationRules = await probationPatchRules(data);
   let probationEndFrozen = false;
+  let typeChange: ReturnType<typeof accountTypeChange> = null;
   // Plan 6 C12: likewise for a last working day (People (HR) offboarding on), read before the transaction.
   const lastDayExitOnly = await lastDayNeedsExit(data.lastWorkingDate !== undefined);
 
@@ -1429,12 +1469,16 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       await lockProfileSubject(tx, targetId, undefined, ...managerLock);
       const locked = await tx.user.findUnique({
         where: { id: targetId },
-        select: { ...AUTHORITY_TARGET_SELECT, email: true, dateOfBirth: dateOfBirthNeedsRequest, lastWorkingDate: lastDayExitOnly, ...PROBATION_FREEZE_SELECT }
+        select: { ...AUTHORITY_TARGET_SELECT, email: true, accountType: true, isAgent: true, dateOfBirth: dateOfBirthNeedsRequest, lastWorkingDate: lastDayExitOnly, ...PROBATION_FREEZE_SELECT }
       });
       if (!locked) throw new AppError(404, "User not found");
       if (!sameRoleSet(toAuthorityTarget(locked).heldRoles, target.heldRoles)) {
         throw new AppError(409, "This person's roles changed while you were editing. Reload and try again.");
       }
+      // Over the locked row, so the audit names what the change really replaced.
+      typeChange = accountTypeChange(req.user!, locked, req.body.accountType);
+      assertEmployedFrom(typeChange, data.joinDate);
+      Object.assign(data, typeFields(typeChange));
       // Plan 6 D20: an erased former employee is never reactivated (under this lock, which the erase's apply also takes).
       await assertNotReactivatingErased(tx, targetId, locked.status, data.status);
       // D9: compared under the lock, so an approved change that landed meanwhile counts as stored.
@@ -1454,8 +1498,9 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       if (data.email && data.email.toLowerCase() !== locked.email.toLowerCase()) {
         await guardWorkEmailChange(tx, locked.id, locked.email, new Date());
       }
+      const resets = grantsHrRole || (data.email !== undefined && data.email.toLowerCase() !== locked.email.toLowerCase());
       const updated = await tx.user
-        .update({ where: { id: targetId }, data, include: { role: true }, omit: { gender: false } })
+        .update({ where: { id: targetId }, data: { ...data, ...(resets ? signInResetBy(req.user!.id, targetId) : {}) }, include: { role: true }, omit: { gender: false } })
         .catch((e: unknown) => {
           throw employeeCodeClash(e, data.employeeCode);
         });
@@ -1463,6 +1508,8 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       return updated;
     }, userBusy);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
+  await auditSelfGrant(req.user!.id, user.id, selfGranted, selfRemoved);
+  await auditAccountTypeChange(req.user!.id, user.id, typeChange);
   await auditProbationEndFrozen(req.user!.id, user.id, probationEndFrozen);
   // After the transaction above committed (plan 4a D8, D11); it never throws: the save stands.
   await syncChecklistsAfterPatch(req.body, user.id);
@@ -1484,6 +1531,12 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
 
   // Never the raw row: it carries the password hash and the two-factor secrets.
   res.json({ ...withoutUserSecrets(user), ...rekeyReport });
+});
+
+/** What the edit dialog warns about before a super admin changes the account type. Counts only. */
+userRouter.get("/:id/account-type-impact", async (req, res) => {
+  assertMaySetAccountType(req.user!);
+  res.json(await accountTypeImpact(String(req.params.id)));
 });
 
 /** 7.0.0 celebrations fields for the edit dialog: join date; the full birthday for super admins only. */
@@ -1539,7 +1592,7 @@ userRouter.post("/:id/reset-password", async (req, res) => {
     tx.user.update({
       where: { id: String(req.params.id) },
       // Admin-known passwords are temporary by definition — prompt the person to pick their own.
-      data: { passwordHash, mustChangePassword: true }
+      data: { passwordHash, mustChangePassword: true, ...signInResetBy(req.user!.id, String(req.params.id)) }
     })
   );
   // See the bulk RESET_PASSWORD case: a new hash on its own does not evict whoever prompted the

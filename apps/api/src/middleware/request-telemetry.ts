@@ -36,8 +36,16 @@ import {
  * that does no work. `/api/maintenance/api-performance*` is excluded for the same reason in
  * reverse: this panel polls itself, and an observer that dominates its own slowest-endpoints table
  * is measuring the wrong thing.
+ *
+ * `/api/hr/private-cases` is never recorded (programme phase 7 D16): a row holds the user and the route, and admins read this table,
+ * so it would say who sent or opened a private report. `/api/hr/performance/peer-requests` for the same reason (phase 6 D13): it would
+ * say who answered an anonymous feedback request. Compared without case and with repeated slashes folded, as Express routes.
  */
-const SKIP_PREFIXES = ["/api/health", "/api/maintenance/api-performance"];
+const SKIP_PREFIXES = ["/api/health", "/api/maintenance/api-performance", "/api/hr/private-cases", "/api/hr/performance/peer-requests", "/api/hr/surveys/mine"];
+const isSkipped = (url: string) => {
+  const path = url.replaceAll(/\/{2,}/g, "/").toLowerCase();
+  return SKIP_PREFIXES.some((prefix) => path.startsWith(prefix));
+};
 
 /** Segments that are plainly identifiers rather than route vocabulary: UUIDs, integers, long hex
  *  (tokens/hashes), and cuid-ish keys. Used only when Express could not supply a pattern. */
@@ -86,7 +94,7 @@ export function recordApiRequest(req: Request, res: Response, next: NextFunction
   // CORS preflights carry no user, no handler and no database work — recording them would double
   // the row count of every browser-driven endpoint with rows that answer nothing.
   if (req.method === "OPTIONS") return next();
-  if (SKIP_PREFIXES.some((prefix) => req.originalUrl.startsWith(prefix))) return next();
+  if (isSkipped(req.originalUrl)) return next();
   if (!shouldSample()) return next();
 
   const ctx = tenantContext.getStore();

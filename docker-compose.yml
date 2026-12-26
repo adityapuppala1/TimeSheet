@@ -130,6 +130,8 @@ services:
       # 169.254.169.254 metadata service. Set true only for an on-prem LAN deployment whose
       # webhook receivers are genuinely internal. See utils/egress.ts.
       ALLOW_PRIVATE_NETWORK_EGRESS: ${ALLOW_PRIVATE_NETWORK_EGRESS:-false}
+      # The workspaces that are offered the made-up job board, background check and e-signature. See .env.example.
+      HR_TEST_CONNECTIONS: ${HR_TEST_CONNECTIONS:-}
       # Relocatable file storage (docs/DEPLOYMENT.md → "Relocating file storage"). Empty = today's
       # layout under UPLOAD_DIR, unchanged. A path set here must live inside a mounted volume or
       # it is written into the container's ephemeral layer and lost on the next `up --build` —
@@ -274,8 +276,25 @@ services:
       - api
     restart: unless-stopped
 
+  # Virus scanner for uploads, started only with `docker compose --profile scanner up -d`. Then set
+  # CLAMAV_HOST=clamav and switch scanning on in Workspace settings. It needs about 2 GB of memory and
+  # publishes no port: only the api reaches it. The two Alert settings are off by default in ClamAV, which
+  # then answers "OK" for files it could not look inside. See docs/DEPLOYMENT.md, "Virus scanning of uploads".
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["scanner"]
+    environment:
+      CLAMD_CONF_AlertEncrypted: "yes"
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_StreamMaxLength: 110M
+      CLAMD_CONF_MaxFileSize: 110M
+    volumes:
+      - clamav-signatures:/var/lib/clamav
+    restart: unless-stopped
+
 volumes:
   mysql-data:
   api-uploads:
+  clamav-signatures:
   api-hr-private:
   api-models:

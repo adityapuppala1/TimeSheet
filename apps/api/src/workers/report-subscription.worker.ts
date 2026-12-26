@@ -23,13 +23,17 @@ import { getPlanningSettings } from "../services/planning.service.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { tenantBaseUrl } from "../services/workspace-directory.service.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
+import { sendDueHrReports } from "../services/hr-insights/delivery-sender.js";
+import { errorCodeOf } from "../utils/error-code.js";
 import { permissions } from "@timesheet/shared";
 import type { RequestUser } from "../middleware/auth.js";
-import { emailBlocks } from "../services/mail-templates.js";
+import { emailBlocks, templates } from "../services/mail-templates.js";
+import { renderEmailTemplate } from "../services/template-store.service.js";
 import { loadRequestUser } from "../services/principal.service.js";
 import { dashboardProjectIds } from "../services/dashboard-scope.service.js";
+import { hasModule } from "../services/module-access.service.js";
 
-const { escape } = emailBlocks;
+const { dataTable, escape } = emailBlocks;
 
 let started = false;
 let running = false;
@@ -51,59 +55,44 @@ function alreadySent(sub: { cadence: string; lastSentAt: Date | null }, now: Dat
   return elapsedMs < window * 3_600_000;
 }
 
-const CELL = "padding:8px 12px;border-bottom:1px solid #e2e8f0";
+type Tile = Awaited<ReturnType<typeof resolveDashboard>>[number];
 
-/** One widget's row. `value` is already-escaped HTML; the title is escaped here. */
-const row = (title: string, value: string, labelStyle = "", valueStyle = "") =>
-  `<tr><td style="${CELL}${labelStyle}"><strong>${escape(title)}</strong></td>
-                <td style="${CELL}${valueStyle}">${value}</td></tr>`;
+/** One figure, escaped. */
+function figureOf(tile: Tile): string {
+  if (tile.unavailable) return `<span class="ts-muted" style="color:#64748B">${escape(tile.unavailable)}</span>`;
+  const hint = tile.hint ? ` <span class="ts-muted" style="color:#64748B">(${escape(tile.hint)})</span>` : "";
+  return `${escape(String(tile.value ?? "—"))}${escape(tile.unit ?? "")}${hint}`;
+}
+const pointOf = (p: NonNullable<Tile["points"]>[number]) => [escape(p.label), escape(p.secondary === undefined ? String(p.value) : `${p.value} / ${p.secondary}`)];
 
-/** A STAT/SERIES/TABLE widget's value cell, escaped. */
-function widgetValue(w: Awaited<ReturnType<typeof resolveDashboard>>[number]): string | null {
-  if (w.shape === "STAT") {
-    const hint = w.hint ? ` <span style="color:#64748b">(${escape(w.hint)})</span>` : "";
-    return `${escape(String(w.value ?? "—"))}${escape(w.unit ?? "")}${hint}`;
-  }
-  if (w.points) {
-    const summary = w.points.map((p) => escape(`${p.label}: ${p.value}${p.secondary === undefined ? "" : `/${p.secondary}`}`)).join(" · ");
-    return summary || "—";
-  }
-  if (w.rows) {
-    const list = w.rows
-      .slice(0, 5)
-      .map((r) => escape(Object.values(r).filter(Boolean).join(" — ")))
-      .join("<br>");
-    return list || "—";
-  }
-  return null;
+/** A tile with rows of its own, as a table under its title. */
+function tileTable(tile: Tile): string {
+  if (tile.points) return dataTable({ caption: tile.title, head: ["Group", "Figure"], rows: tile.points.map(pointOf), empty: "Nothing in range." });
+  const rows = (tile.rows ?? []).slice(0, 5);
+  const head = Object.keys(rows[0] ?? {});
+  return dataTable({ caption: tile.title, head, align: head.map(() => "l" as const), rows: rows.map((r) => head.map((key) => escape(r[key] ?? "—"))), empty: "Nothing to show." });
 }
 
 /**
- * Plain, table-based HTML — the only thing every email client renders the same way.
+ * The tiles as the tables every digest uses: single figures together, then one table per list.
  *
- * EVERY interpolated value is escaped. Widget titles, the dashboard's name and table rows are user
- * data — ticket titles in particular can arrive verbatim from an inbound email's subject line — and
- * they went into the mail raw while the weekly digest escaped the same kind of data. The only markup
- * here is the template's own.
+ * EVERY interpolated value is escaped. Titles and table rows are user data — ticket titles in particular can arrive verbatim from
+ * an inbound email's subject line. The only markup here is the template's own.
  */
-function renderHtml(dashboardName: string, widgets: Awaited<ReturnType<typeof resolveDashboard>>, appUrl: string): string {
-  const cells = widgets
-    .map((w) => {
-      if (w.unavailable) return row(w.title, escape(w.unavailable), "", ";color:#64748b");
-      const value = widgetValue(w);
-      if (value === null) return "";
-      return row(w.title, value, w.rows && w.shape !== "STAT" ? ";vertical-align:top" : "");
-    })
-    .join("");
+function tilesHtml(tiles: readonly Tile[]): string {
+  const single = (t: Tile) => Boolean(t.unavailable) || t.shape === "STAT" || (!t.points && !t.rows);
+  const figures = tiles.filter(single);
+  const table = figures.length === 0 ? "" : dataTable({ head: ["Figure", "Now"], rows: figures.map((t) => [escape(t.title), figureOf(t)]) });
+  return table + tiles.filter((t) => !single(t)).map(tileTable).join("");
+}
 
-  return `<div style="font-family:Inter,Segoe UI,sans-serif;max-width:640px">
-    <h2 style="margin:0 0 4px">${escape(dashboardName)}</h2>
-    <p style="margin:0 0 16px;color:#64748b;font-size:13px">Scheduled report from TimeSphere.</p>
-    <table style="width:100%;border-collapse:collapse;font-size:14px">${cells}</table>
-    <p style="margin-top:20px;font-size:12px;color:#64748b">
-      <a href="${escape(appUrl)}/app/dashboards" style="color:#0e7490">Open the live dashboard</a>
-    </p>
-  </div>`;
+/** Built from the editable template: Workspace settings, Email templates, Scheduled dashboard. */
+async function mailOf(reportName: string, dashboardName: string, tiles: readonly Tile[]) {
+  const vars = { reportName, dashboardName, tablesHtml: tilesHtml(tiles) };
+  return renderEmailTemplate("report.scheduled", { ...vars, appUrl: tenantBaseUrl() }, {
+    subject: `${reportName} — ${dashboardName}`.replace(/[\r\n]+/g, " "),
+    html: templates.scheduledReport(vars)
+  });
 }
 
 /**
@@ -117,6 +106,7 @@ function ownerRefusal(owner: RequestUser | null): string | null {
   if (!owner.permissions.includes(permissions.REPORTS_VIEW)) {
     return "Paused: the person who set this up no longer has permission to view reports (reports:view).";
   }
+  if (!hasModule(owner, "dashboards")) return "Paused: dashboards are switched off for the role of the person who set this up.";
   return null;
 }
 
@@ -152,11 +142,14 @@ function clipSendError(note: string | null): string | null {
 
 /** One org's tick. Exported (with `now`) so the delivery rules can be driven directly in tests. */
 export async function tickForOneOrg(now: Date = new Date()) {
+  // HR reports need neither planning nor reports:view (HRMS programme phase 9 D17).
+  await sendDueHrReports(now).catch((error: unknown) => console.error(`[reports] HR reports failed: ${errorCodeOf(error)}`));
   const planning = await getPlanningSettings();
   if (!planning.enablePlanning) return;
 
   const subscriptions = await prisma.reportSubscription.findMany({
-    where: { isActive: true, hourUtc: now.getUTCHours() },
+    // A row without a dashboard is an HR report, sent above.
+    where: { isActive: true, hourUtc: now.getUTCHours(), dashboardId: { not: null } },
     include: { dashboard: true }
   });
 
@@ -199,7 +192,10 @@ async function deliver(
   const widgets = await resolveDashboard({
     widgets: (sub.dashboard.widgets as unknown as never[]) ?? [],
     projectIds,
-    viewerId: owner.id
+    viewerId: owner.id,
+    deniedModules: owner.deniedModules,
+    // The readers are plain addresses, and the email log is open to people without HR access.
+    hrViewer: null
   });
 
   const { kept: recipients, dropped } = await deliverableRecipients((sub.recipients as unknown as string[]) ?? []);
@@ -210,12 +206,12 @@ async function deliver(
   // deployment-wide value sent every workspace's scheduled report to the DEFAULT workspace's
   // address — this tick runs inside `runForEveryOrg`, so the active tenant is the right answer
   // and is already in scope. See services/workspace-directory.service.ts#tenantBaseUrl.
-  const html = renderHtml(sub.dashboard.name, widgets, tenantBaseUrl());
+  const mail = await mailOf(sub.name, sub.dashboard.name, widgets);
 
   for (const to of recipients) {
     // `template` names the send in EmailLog, so a scheduled report is distinguishable from
     // a transactional one when someone asks why an address received mail.
-    await sendMail({ to, subject: `${sub.name} — ${sub.dashboard.name}`, html, template: "report.scheduled" });
+    await sendMail({ to, subject: mail.subject, html: mail.html, template: "report.scheduled" });
   }
 
   // A skipped address is said on the row, so the owner can tidy the list rather than wonder why

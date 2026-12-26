@@ -56,10 +56,12 @@ import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { shiftsForUsersInRange, workWindowLookup } from "./attendance-shift.service.js";
 import { assertTeamScope, loadHolidays, peopleWhere, workspaceBaseOf } from "./attendance-team.service.js";
 import { isLatePunch, type WorkWindow } from "./attendance-work-window.js";
+import { recordOwnDecision } from "./admin-notices.js";
 import { audit } from "./audit.service.js";
+import { holderWhere } from "./hr-recipients.js";
 import { inPolicyScope, leaveYearBounds, leaveYearOf } from "./leave-calc.js";
 import { settleLateMovement } from "./leave-settlement.service.js";
-import { coverableDays, isLeaveOn, lockPerson } from "./leave.service.js";
+import { anotherActiveHolder, coverableDays, isLeaveOn, lockPerson } from "./leave.service.js";
 import { templates } from "./mail-templates.js";
 import { dispatchNotification } from "./notify.service.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
@@ -574,7 +576,7 @@ async function notifyNear(p: LatePerson, month: string, lateCount: number, rules
  */
 async function notifyReviewers(now: Date): Promise<number> {
   const admins = await prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, role: { name: "SUPER_ADMIN" } },
+    where: holderWhere(["SUPER_ADMIN"]),
     select: { id: true, name: true, timezone: true }
   });
   let sent = 0;
@@ -595,11 +597,13 @@ async function notifyReviewer(a: { id: string; name: string | null; timezone: st
   const parts = zonedParts(now, a.timezone, serverTimezone);
   if (parts.hour < REVIEW_FROM_HOUR) return false;
   const last = await prisma.attendanceInsightDismissal.findFirst({ where: { userId: a.id, insightId: REVIEW_CLAIM_ID }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
-  const fresh = await prisma.attendanceLateMark.count({ where: { status: "PROPOSED", ...(last ? { updatedAt: { gt: last.createdAt } } : {}) } });
+  // The people the review list shows (listLateMarks): a mark of somebody else cannot be acted on there.
+  const user = COUNTED_PEOPLE;
+  const fresh = await prisma.attendanceLateMark.count({ where: { user, status: "PROPOSED", ...(last ? { updatedAt: { gt: last.createdAt } } : {}) } });
   if (fresh === 0 || !(await claimSlot(a.id, REVIEW_CLAIM_ID, parts.dateKey))) return false;
   const [pending, needsReview] = await Promise.all([
-    prisma.attendanceLateMark.count({ where: { status: "PROPOSED" } }),
-    prisma.attendanceLateMark.count({ where: { status: "CONFIRMED", needsReview: true } })
+    prisma.attendanceLateMark.count({ where: { user, status: "PROPOSED" } }),
+    prisma.attendanceLateMark.count({ where: { user, status: "CONFIRMED", needsReview: true } })
   ]);
   const needsReviewText = needsReviewSentence(needsReview);
   const title = `${pending} late-mark ${pending === 1 ? "proposal" : "proposals"} waiting for review`;
@@ -791,9 +795,23 @@ function requireReason(raw: unknown, what: string): string {
   return reason;
 }
 
-async function loadForDecision(id: string) {
+/** Nobody decides their own late marks while another super admin is there to do it. The check is on the person. */
+async function assertNotOwnMark(actorId: string, userId: string): Promise<void> {
+  if (actorId === userId && (await anotherActiveHolder(actorId, ["SUPER_ADMIN"]))) {
+    throw new AppError(403, "You can't decide your own late marks. Ask another super admin.", { code: "LATE_MARK_OWN" });
+  }
+}
+
+/** Their own late mark, which nobody else could decide (assertNotOwnMark let it through): on record, and the others are told. */
+async function noteOwnMark(actor: { id: string; name?: string | null }, mark: { id: string; userId: string }, decision: "CONFIRMED" | "WAIVED" | "REVERSED" | "KEPT"): Promise<void> {
+  if (actor.id !== mark.userId) return;
+  await recordOwnDecision(actor, { action: "attendance.late_mark_self_decided", entity: "AttendanceLateMark", entityId: mark.id, decision, what: "late mark" });
+}
+
+async function loadForDecision(actorId: string, id: string) {
   const mark = await prisma.attendanceLateMark.findUnique({ where: { id } });
   if (!mark) throw new AppError(404, NOT_FOUND);
+  await assertNotOwnMark(actorId, mark.userId);
   const person = await prisma.user.findUnique({ where: { id: mark.userId }, select: { id: true, name: true, timezone: true, createdAt: true, joinDate: true, employmentType: true, siteId: true, gender: true } });
   if (!person) throw new AppError(404, NOT_FOUND);
   return { mark, person };
@@ -814,7 +832,7 @@ const changed = () => new AppError(409, "This proposal changed while you were de
  */
 export async function confirmLateMark(actor: { id: string; role: string; name?: string | null }, id: string, note: string | null = null, now: Date = new Date()): Promise<PublicLateMark> {
   assertDecider(actor);
-  const { mark, person } = await loadForDecision(id);
+  const { mark, person } = await loadForDecision(actor.id, id);
   if (mark.status !== "PROPOSED") throw new AppError(409, `This proposal is already ${statusWord[mark.status as LateMarkStatus]}.`, { code: "LATE_MARK_NOT_PROPOSED" });
   await assertMonthOpen(mark.userId, `${mark.month}-01`);
   const settings = await getAttendanceSettings();
@@ -868,6 +886,7 @@ export async function confirmLateMark(actor: { id: string; role: string; name?: 
     unpaidDays: unpaid,
     ...(cleanNote ? { note: cleanNote } : {})
   });
+  await noteOwnMark(actor, mark, "CONFIRMED");
   const text = deductionText(deducted, unpaid, type?.name ?? null);
   await tellPerson(person, mark.month, "confirmed", text, actor, cleanNote, true);
   return reload(id);
@@ -877,7 +896,7 @@ export async function confirmLateMark(actor: { id: string; role: string; name?: 
 export async function waiveLateMark(actor: { id: string; role: string; name?: string | null }, id: string, rawReason: unknown): Promise<PublicLateMark> {
   assertDecider(actor);
   const reason = requireReason(rawReason, "waiving it");
-  const { mark, person } = await loadForDecision(id);
+  const { mark, person } = await loadForDecision(actor.id, id);
   if (mark.status !== "PROPOSED") throw new AppError(409, `This proposal is already ${statusWord[mark.status as LateMarkStatus]}.`, { code: "LATE_MARK_NOT_PROPOSED" });
   await assertMonthOpen(mark.userId, `${mark.month}-01`);
   const { count } = await prisma.attendanceLateMark.updateMany({
@@ -886,6 +905,7 @@ export async function waiveLateMark(actor: { id: string; role: string; name?: st
   });
   if (count !== 1) throw changed();
   await audit(actor.id, "attendance.late_mark_waived", "AttendanceLateMark", id, { targetUserId: mark.userId, month: mark.month, sequence: mark.sequence, reason });
+  await noteOwnMark(actor, mark, "WAIVED");
   await tellPerson(person, mark.month, "waived", "nothing", actor, reason, false);
   return reload(id);
 }
@@ -894,7 +914,7 @@ export async function waiveLateMark(actor: { id: string; role: string; name?: st
 export async function reverseLateMark(actor: { id: string; role: string; name?: string | null }, id: string, rawReason: unknown, now: Date = new Date()): Promise<PublicLateMark> {
   assertDecider(actor);
   const reason = requireReason(rawReason, "reversing it");
-  const { mark, person } = await loadForDecision(id);
+  const { mark, person } = await loadForDecision(actor.id, id);
   if (mark.status !== "CONFIRMED") throw new AppError(409, `Only a confirmed deduction can be reversed; this one is ${statusWord[mark.status as LateMarkStatus]}.`, { code: "LATE_MARK_NOT_CONFIRMED" });
   await assertMonthOpen(mark.userId, `${mark.month}-01`);
   const deducted = num(mark.deductedDays);
@@ -932,6 +952,7 @@ export async function reverseLateMark(actor: { id: string; role: string; name?: 
     clearedUnpaidDays: num(mark.unpaidDays),
     reason
   });
+  await noteOwnMark(actor, mark, "REVERSED");
   await tellPerson(person, mark.month, "reversed", deductionText(type ? deducted : 0, num(mark.unpaidDays), type?.name ?? null), actor, reason, true);
   return reload(id);
 }
@@ -946,7 +967,7 @@ export async function reverseLateMark(actor: { id: string; role: string; name?: 
 export async function keepLateMark(actor: { id: string; role: string; name?: string | null }, id: string, rawReason: unknown, now: Date = new Date()): Promise<PublicLateMark> {
   assertDecider(actor);
   const reason = requireReason(rawReason, "keeping it");
-  const { mark } = await loadForDecision(id);
+  const { mark } = await loadForDecision(actor.id, id);
   if (mark.status !== "CONFIRMED" || !mark.needsReview) {
     throw new AppError(409, "Only a confirmed deduction flagged for review can be kept as is.", { code: "LATE_MARK_NOT_FLAGGED" });
   }
@@ -963,6 +984,7 @@ export async function keepLateMark(actor: { id: string; role: string; name?: str
     unpaidDays: num(mark.unpaidDays),
     reason
   });
+  await noteOwnMark(actor, mark, "KEPT");
   return reload(id);
 }
 

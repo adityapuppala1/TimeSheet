@@ -16,7 +16,7 @@ import type { Prisma } from "@prisma/client";
 import { absenceByPerson, mergedTimeOffHours } from "./leave-capacity.service.js";
 import { prisma } from "../config/prisma.js";
 import { platformToday } from "../utils/date-window.js";
-import { COUNTED_PEOPLE, resolveVisiblePeopleNames } from "./people-visibility.service.js";
+import { COUNTED_PEOPLE, EXTERNAL_PEOPLE, resolveVisiblePeopleNames } from "./people-visibility.service.js";
 import { workingDaysBetween } from "./plan-schedule.service.js";
 import { bookedHoursInRange, capacityForBucket } from "./workload.service.js";
 import { getPlanningSettings } from "./planning.service.js";
@@ -154,6 +154,8 @@ export interface TimesheetAnalytics {
    *  so have no `utilisation` row. `totals.people` still counts them — it answers "how many people's
    *  work is in these numbers", and their work IS in them. */
   hiddenInactivePeople: number;
+  /** The same for people who are not employees (External): not in the count above, because they are not inactive. */
+  hiddenNotEmployees: number;
   /** True when the approval-latency sample hit its row ceiling (the newest `REPORT_ROW_LIMIT`
    *  reviewed entries are measured). Every other figure is aggregated in the database and is whole. */
   truncated: boolean;
@@ -174,6 +176,12 @@ const LATENCY_SELECT = {
 type LatencyRow = Prisma.TimesheetGetPayload<{ select: typeof LATENCY_SELECT }>;
 
 const PERSON_SELECT = { id: true, name: true, weeklyCapacityHours: true, plannedUtilizationPct: true, createdAt: true, holidayCalendarId: true } as const;
+
+/** How many people behind the hours have no row, by reason. */
+async function hiddenPeople(ids: string[]): Promise<{ hiddenInactivePeople: number; hiddenNotEmployees: number }> {
+  const hiddenNotEmployees = ids.length ? await prisma.user.count({ where: { id: { in: ids }, ...EXTERNAL_PEOPLE } }) : 0;
+  return { hiddenInactivePeople: ids.length - hiddenNotEmployees, hiddenNotEmployees };
+}
 
 /**
  * The people a utilisation table covers: everyone in scope who is still counted (not deactivated,
@@ -452,7 +460,7 @@ export async function buildTimesheetAnalytics(
         rejectedEntries: excludedEntries("REJECTED")
       }
     },
-    hiddenInactivePeople: loggedIds.filter((id) => !shownIds.has(id)).length,
+    ...(await hiddenPeople(loggedIds.filter((id) => !shownIds.has(id)))),
     truncated
   };
 }

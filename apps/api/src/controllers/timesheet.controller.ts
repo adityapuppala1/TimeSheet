@@ -43,13 +43,15 @@ import { parseDayWindow, workDateFilter } from "../utils/date-window.js";
 import { assertWorkDateInWindow } from "../utils/timesheet-window.js";
 import { assertMissedDayReason, saveMissedDayReason } from "../services/missed-day-reason.service.js";
 import { getTimesheetBackdateDays } from "../services/timesheet-policy.service.js";
-import { assertMonthOpen, isPayrollLockOn, lockedMonthsAmong, payrollMonthLabel, PAYROLL_MONTH_LOCKED } from "../services/payroll-month-guard.service.js";
+import { assertMonthOpen, lockedMonthsAmong, payrollGuardReach, payrollMonthLabel, PAYROLL_MONTH_LOCKED } from "../services/payroll-month-guard.service.js";
+import { assertModule, hasModule } from "../services/module-access.service.js";
 import { userClock } from "../services/user-clock.service.js";
 import {
   approvalScopeWhere,
   assertMayDecide,
   awaitingReviewWhere,
   loadApprovalAuthority,
+  reviewerToTell,
   type ApprovalAuthority
 } from "../services/timesheet-approval-scope.service.js";
 
@@ -118,12 +120,13 @@ const RANGE_LIMIT = 2_000;
 /** Moved to services/team-scope.service.ts so attendance can share it without importing a router. */
 export { teamScopeUserIds } from "../services/team-scope.service.js";
 import { teamScopeUserIds } from "../services/team-scope.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "../services/people-visibility.service.js";
 
 /**
  * GET /timesheets/team-roster — the people the viewer's team views cover (same scope as
  * `scope=team`), so the home page's "filled / not filled" grid can show someone who logged
  * NOTHING in the window. Entries alone can never say that: a person with no rows is invisible.
- * Active humans only — agents and deactivated accounts are not expected to fill a timesheet.
+ * Active employees only — agents, external and system accounts and deactivated people are not expected to fill a timesheet.
  */
 timesheetRouter.get("/team-roster", async (req, res) => {
   // The SAME scope the entries request uses (`scope=team`): everyone for users:manage, otherwise
@@ -131,15 +134,27 @@ timesheetRouter.get("/team-roster", async (req, res) => {
   // function, so the people shown and the entries shown can never disagree about who is visible.
   const scoped = await teamScopeUserIds(req.user!);
   const users = await prisma.user.findMany({
-    where: { id: scoped, deletedAt: null, status: "ACTIVE", isAgent: false },
+    where: { id: scoped, ...ACTIVE_EMPLOYEE_WHERE },
     select: { id: true, name: true, managerId: true, manager: { select: { name: true } } },
     orderBy: { name: "asc" }
   });
   res.json(users.map((u) => ({ id: u.id, name: u.name, managerId: u.managerId, managerName: u.manager?.name ?? null })));
 });
 
+/**
+ * This list and one entry belong to two modules: the person's own hours ("Log time"), and other people's ("Approve time"). With both
+ * off the guard refuses the address; "Timesheet reports" does not open it, because the report pages have routes of their own
+ * (/reports). It only keeps other people's entries in a list that is open anyway: whoever reads the reports sees those hours there.
+ */
+const entrySides = (user: { deniedModules?: readonly string[] }) => ({
+  own: hasModule(user, "timesheets.log"),
+  others: hasModule(user, "timesheets.approvals") || hasModule(user, "reports.timesheets")
+});
+
 timesheetRouter.get("/", async (req, res) => {
-  const canViewAll = req.user!.permissions.includes(permissions.REPORTS_VIEW);
+  const { own, others } = entrySides(req.user!);
+  if (!own && !others) assertModule(req.user, "timesheets.log");
+  const canViewAll = others && req.user!.permissions.includes(permissions.REPORTS_VIEW);
   const requestedUserId = typeof req.query.userId === "string" && req.query.userId ? req.query.userId : undefined;
   const status = typeof req.query.status === "string" && req.query.status ? (req.query.status as any) : undefined;
   const workDate = workDateFilter(parseDayWindow(req.query));
@@ -151,7 +166,7 @@ timesheetRouter.get("/", async (req, res) => {
   const userId = scoped ?? (canViewAll ? requestedUserId : req.user!.id);
 
   const timesheets = await prisma.timesheet.findMany({
-    where: { userId, status, deletedAt: null, workDate },
+    where: { userId, status, deletedAt: null, workDate, ...(own && others ? {} : { AND: [{ userId: own ? req.user!.id : { not: req.user!.id } }] }) },
     include: {
       project: true,
       module: true,
@@ -356,9 +371,11 @@ async function loadVisibleEntry(req: any, id: string) {
   const entry = await prisma.timesheet.findFirst({ where: { id, deletedAt: null }, include: ENTRY_DETAIL_INCLUDE });
   if (!entry) return null;
   const isOwner = entry.userId === req.user.id;
+  const sides = entrySides(req.user);
+  if (isOwner) return sides.own ? entry : null;
   const canViewOthers =
     req.user.permissions.includes(permissions.REPORTS_VIEW) || req.user.permissions.includes(permissions.TIMESHEETS_APPROVE);
-  return isOwner || canViewOthers ? entry : null;
+  return sides.others && canViewOthers ? entry : null;
 }
 
 /**
@@ -479,8 +496,9 @@ async function announceSubmission(
     ticket?: { key: string; title: string } | null;
   },
   author: { id: string; name: string },
-  manager: { id: string; name: string } | null
+  reportsTo: { id: string; name: string } | null
 ): Promise<void> {
+  const manager = await reviewerToTell(author.id, reportsTo);
   const dateLabel = entry.workDate.toISOString().slice(0, 10);
   const hours = Number(entry.totalHours);
   const project = entry.project?.name ?? "";
@@ -798,13 +816,13 @@ async function loadUndecided(id: string, verb: "approve" | "reject", authority: 
  * The bulk route's payroll-lock check, over the WHOLE selection before any row is decided: a batch
  * that touches a locked month is refused outright, naming the locked days, rather than deciding the
  * open rows and reporting the rest. (The per-row check in loadUndecided still runs, for a lock taken
- * mid-batch.) No query at all while the lock feature is off.
+ * mid-batch.) No query at all while the lock feature is off, unless HRMS payroll may have locked a month.
  */
 async function assertBatchMonthsOpen(ids: readonly string[]): Promise<void> {
-  if (!(await isPayrollLockOn())) return;
+  if ((await payrollGuardReach()) === "NONE") return;
   const entries = await prisma.timesheet.findMany({ where: { id: { in: [...ids] }, deletedAt: null }, select: { workDate: true } });
   const dates = [...new Set(entries.map((e) => e.workDate.toISOString().slice(0, 10)))].sort();
-  const locked = await lockedMonthsAmong(dates.map((d) => d.slice(0, 7)), { payrollLockEnabled: true });
+  const locked = await lockedMonthsAmong(dates.map((d) => d.slice(0, 7)));
   const lockedDates = dates.filter((d) => locked.has(d.slice(0, 7)));
   if (lockedDates.length === 0) return;
   const months = [...new Set(lockedDates.map((d) => d.slice(0, 7)))];
@@ -1546,10 +1564,11 @@ timesheetRouter.patch("/:id", requirePermission(permissions.TIMESHEETS_WRITE), v
       // The author changed something ALREADY IN the approval queue. This is the counterpart of
       // widening their edit window past submission: the approver may have read this entry
       // already, so the thing they are being asked to decide on must not change behind them.
-      const author = await prisma.user.findUnique({ where: { id: updated.userId }, select: { managerId: true } });
-      if (author?.managerId) {
+      const author = await prisma.user.findUnique({ where: { id: updated.userId }, select: { manager: { select: { id: true, name: true } } } });
+      const reviewer = await reviewerToTell(updated.userId, author?.manager ?? null);
+      if (reviewer) {
         await dispatchNotification({
-          userId: author.managerId,
+          userId: reviewer.id,
           category: "timesheet.updated",
           title: `${editor} edited a timesheet awaiting your review`,
           body: `The ${Number(updated.totalHours).toFixed(2)}h entry for ${dateLabel} on ${updated.project.name} changed after it was submitted.`,

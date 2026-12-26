@@ -1,11 +1,11 @@
 /**
  * WHAT: the PROFILE_SENSITIVE maker-checker handler (spec 3.4, C9, S1; plan 2 Task 3). It plugs the
- * six sensitive HR profile fields into the 1b engine (services/hr-change/), which validates, seals,
+ * seven sensitive HR profile fields into the 1b engine (services/hr-change/), which validates, seals,
  * locks, judges the checker and audits; this file only says what the current value is, how each
  * field is masked, what to flag for the checker, and how an approved change is written. Registered at
  * load; services/hr-change/handlers/index.ts imports it once.
  *
- * D3, ONE HANDLER, SIX FIELDS: legalName | dateOfBirth | pan | aadhaarLast4 | uan | bank. The bank
+ * D3, ONE HANDLER, SEVEN FIELDS: legalName | dateOfBirth | pan | aadhaarLast4 | uan | esiNumber | bank. The bank
  * account, IFSC, bank name and account holder are ONE field, `bank`: one request, one approval, one
  * pending key. A request never clears a value in v1 (replace only: the payload schema has no null).
  *
@@ -13,7 +13,7 @@
  * unchanged (never the maker, never the subject).
  *
  * THE AAD (D1): every ciphertext written here is bound to { tenant orgId, "EmployeeProfile", the
- * subject's canonical userId, "pan" | "uan" | "bankAccount" } (profile-fields.ts#profileAad); the
+ * subject's canonical userId, "pan" | "uan" | "esi" | "bankAccount" } (profile-fields.ts#profileAad); the
  * orgId is always requireTenantContext()'s. readBefore (profile.service.ts#readSensitiveDisplay)
  * decrypts under the row's own userId, the same id.
  *
@@ -54,8 +54,8 @@ import { assertDateOfBirthNotInFuture, readSensitiveDisplay } from "./profile.se
 
 const isSensitiveField = (field: string): field is HrProfileSensitiveField => Object.hasOwn(HR_PROFILE_FIELD_LABELS, field);
 
-/** The EmployeeProfile columns one approved change writes (never the date of birth: that is on User). */
-function profileColumns(change: Exclude<HrSensitiveChange, { field: "dateOfBirth" }>, orgId: string, userId: string): Prisma.EmployeeProfileUncheckedUpdateInput {
+/** The EmployeeProfile columns one approved change writes (never the date of birth: that is on User). Exported for JOINING_DETAILS. */
+export function profileColumns(change: Exclude<HrSensitiveChange, { field: "dateOfBirth" }>, orgId: string, userId: string): Prisma.EmployeeProfileUncheckedUpdateInput {
   const ring = getHrKeyRing();
   switch (change.field) {
     case "legalName":
@@ -66,6 +66,8 @@ function profileColumns(change: Exclude<HrSensitiveChange, { field: "dateOfBirth
       return { panEnc: encryptHrField(change.value, profileAad(orgId, userId, "pan"), ring), panLast4: change.value.slice(-4) };
     case "uan":
       return { uanEnc: encryptHrField(change.value, profileAad(orgId, userId, "uan"), ring), uanLast4: change.value.slice(-4) };
+    case "esiNumber":
+      return { esiEnc: encryptHrField(change.value, profileAad(orgId, userId, "esi"), ring), esiLast4: change.value.slice(-4) };
     case "bank": {
       const account = digitsOnly(change.value.accountNumber);
       return {

@@ -13,7 +13,8 @@ import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
-import { automatedDropSummary, getGlobalEmailIntakeSettings, testImapConnection } from "../services/email-intake.service.js";
+import { isSubModuleAllowed } from "../services/module-access.service.js";
+import { automatedDropSummary, getGlobalEmailIntakeSettings, INTAKE_PAUSED, testImapConnection } from "../services/email-intake.service.js";
 import { decryptSecret, encryptSecret } from "../utils/encryption.js";
 
 export const emailIntakeRouter = Router();
@@ -21,14 +22,17 @@ emailIntakeRouter.use(requireAuth, requireSuperAdmin);
 
 function serializeSettings(settings: Awaited<ReturnType<typeof getGlobalEmailIntakeSettings>>) {
   const { imapPassword, ...rest } = settings;
-  return { ...rest, imapPasswordSet: Boolean(imapPassword) };
+  // The worker's own mark that intake is off is not a failed poll.
+  const isPaused = rest.lastPollError === INTAKE_PAUSED;
+  return { ...rest, lastPollError: isPaused ? null : rest.lastPollError, lastPolledAt: isPaused ? null : rest.lastPolledAt, imapPasswordSet: Boolean(imapPassword) };
 }
 
 // Carries the loop guard's running drop count beside the last-poll status, so mail the guard
-// discarded is something an admin can see rather than a console line nobody reads.
+// discarded is something an admin can see rather than a console line nobody reads. `notInPlan`: mail stays unread because the
+// plan leaves tickets out, which nobody here can switch on.
 emailIntakeRouter.get("/settings", async (_req, res) => {
-  const [settings, automatedDrops] = await Promise.all([getGlobalEmailIntakeSettings(), automatedDropSummary()]);
-  res.json({ ...serializeSettings(settings), automatedDrops });
+  const [settings, automatedDrops, inPlan] = await Promise.all([getGlobalEmailIntakeSettings(), automatedDropSummary(), isSubModuleAllowed("tickets.items")]);
+  res.json({ ...serializeSettings(settings), automatedDrops, notInPlan: !inPlan });
 });
 
 const settingsSchema = z.object({

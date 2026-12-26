@@ -60,6 +60,8 @@ async function locationlessSiteEvidence(rule: Parameters<typeof locationlessSite
 }
 import { applyLeave, assertLeaveOn, getBalances, listMyRequests, withoutPrivateText } from "./leave.service.js";
 import { weekOf, whoIsOff } from "./leave-who-is-off.service.js";
+import { EMPLOYEE_WHERE } from "./people-visibility.service.js";
+import { isToolModuleOpen } from "./module-access-tools.js";
 
 /** The subset of GlobalMcpSettings the enablement rules read. Structural rather than the Prisma
  *  row type so tests can build one without a database. */
@@ -424,7 +426,7 @@ const TOOLS: readonly McpToolRegistration[] = [
       // The scope IS the query, exactly as in team.controller.ts's /reports: `managerId` is the
       // filter, so there is no window in which somebody else's report could be aggregated.
       const reports = await prisma.user.findMany({
-        where: { managerId: ctx.user.id, deletedAt: null },
+        where: { managerId: ctx.user.id, deletedAt: null, ...EMPLOYEE_WHERE },
         select: {
           name: true,
           email: true,
@@ -1070,6 +1072,10 @@ export async function invokeMcpTool(
 
   // Non-null after `unavailableReason` returned null — its first check is existence.
   const spec = TOOLS.find((t) => t.name === name)!;
+
+  if (!isToolModuleOpen(name, ctx.user)) {
+    await deny("module_off", new McpToolDenied(403, `The role of ${ctx.user.name} can't use the module ${name} belongs to.`, { code: "MODULE_OFF_FOR_ROLE" }));
+  }
 
   if (spec.permission) {
     try {

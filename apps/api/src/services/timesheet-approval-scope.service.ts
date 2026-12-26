@@ -41,6 +41,8 @@ import type { Prisma } from "@prisma/client";
 import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
+import { grants, holdsRoleWhere } from "./hr-recipients.js";
+import { approverWithModule, keepWithModule } from "./module-access.service.js";
 import { loadReportingRows, type ReportingRow } from "./reporting-line.service.js";
 
 type ReportingLinks = ReadonlyMap<string, Pick<ReportingRow, "managerId"> & Partial<Pick<ReportingRow, "deletedAt">>>;
@@ -101,26 +103,57 @@ export function approvalAuthorityFor(rows: ReportingLinks, approverIds: readonly
   };
 }
 
+interface TimesheetApprover {
+  id: string;
+  name: string;
+  email: string;
+  role: { name: string; permissions: { roleId: string }[] };
+}
+
 /**
- * Everyone who could decide a timesheet today: ACTIVE, not deleted, not an agent identity, and
- * holding `timesheets:approve` on their active role (the same permissions `requireAuth` builds).
+ * Everyone who holds the right to decide a timesheet: ACTIVE, not deleted, not an agent identity, and
+ * holding a role that grants `timesheets:approve`, whether they act as it now or not: somebody who switched to another role
+ * can switch back, so they are still there to decide. `role.permissions` is empty when the role they act as is not one of them.
  * Oldest account first, so "the first eligible person" is a stable answer.
  */
-export async function loadApprovers(): Promise<Array<{ id: string; name: string; email: string; role: { name: string } }>> {
+async function loadApprovalHolders(): Promise<TimesheetApprover[]> {
   return prisma.user.findMany({
     where: {
       status: "ACTIVE",
       deletedAt: null,
       isAgent: false,
-      role: { permissions: { some: { permission: { key: permissions.TIMESHEETS_APPROVE } } } }
+      ...holdsRoleWhere(grants(permissions.TIMESHEETS_APPROVE))
     },
-    select: { id: true, name: true, email: true, role: { select: { name: true } } },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: { select: { name: true, permissions: { where: { permission: { key: permissions.TIMESHEETS_APPROVE } }, select: { roleId: true }, take: 1 } } }
+    },
     orderBy: { createdAt: "asc" }
   });
 }
 
-export async function loadApprovalAuthority(reviewerId: string): Promise<ApprovalAuthority> {
+/** The holders who can decide today: somebody whose roles have all lost "Approve time" ("Roles & access") can't, and is not asked. */
+export async function loadApprovers(): Promise<TimesheetApprover[]> {
+  const holders = await loadApprovalHolders();
+  const able = new Set(await keepWithModule(holders.map((h) => h.id), "timesheets.approvals"));
+  return holders.filter((h) => able.has(h.id));
+}
+
+/** Who is asked to review a new submission: the manager, or when they lost "Approve time" the first other person who may decide it. */
+export async function reviewerToTell(authorId: string, manager: { id: string; name: string } | null): Promise<{ id: string; name: string } | null> {
+  if (!manager || (await approverWithModule(manager.id, "timesheets.approvals")) !== null) return manager;
   const [rows, approvers] = await Promise.all([loadReportingRows(), loadApprovers()]);
+  const [first] = othersWhoMayDecide(rows, approvers.map((a) => a.id), authorId);
+  const other = approvers.find((a) => a.id === first);
+  return other ? { id: other.id, name: other.name } : null;
+}
+
+/** From every holder of the right, NOT from loadApprovers: switching "Approve time" off for the others must never leave somebody as
+ *  the "only approver" of their own hours. Such an entry waits, and the preview of "Roles & access" says whose. */
+export async function loadApprovalAuthority(reviewerId: string): Promise<ApprovalAuthority> {
+  const [rows, approvers] = await Promise.all([loadReportingRows(), loadApprovalHolders()]);
   return approvalAuthorityFor(
     rows,
     approvers.map((a) => a.id),

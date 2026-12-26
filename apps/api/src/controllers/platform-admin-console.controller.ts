@@ -73,6 +73,7 @@ import { ALERT_SEVERITIES, deliverAlertWebhook, getAlertsOverview, runAlertDiges
 import { getFleetSchemaDrift } from "../services/tenant-schema-check.service.js";
 import { getOrgTimeline } from "../services/platform-org-timeline.service.js";
 import { getOrgFeatureOverrides, setOrgFeatureOverrides } from "../services/platform-feature-overrides.service.js";
+import { getOrgPlanAccess, getPlanAccess, previewOrgPlanAccess, previewPlanAccess, saveOrgPlanAccess, savePlanAccess } from "../services/plan-access.service.js";
 import { getTenantDbTrend, runMaintenanceOperation, sampleAllTenantDatabases } from "../services/tenant-db-metrics.service.js";
 import { adviseWorkspace, decideAdvice, getPlatformAiSettings, listAdvice, updatePlatformAiSettings, ADVISOR_ACTIONS } from "../services/platform-ai.service.js";
 import { DESTINATION_FIELDS, describeSecret, encryptDestinationSecret, testDestination, type BackupDestinationKind, type DestinationRecord } from "../services/backup-destination.service.js";
@@ -2001,7 +2002,7 @@ const featureOverrideSchema = z.object({
   body: z
     .object({
       /**
-       * Replace, not merge — `{}` clears every override. See the service for why merging leaves
+       * Replace, not merge — `{}` clears every override of this card. See the service for why merging leaves
        * keys nobody can see and therefore nobody can remove.
        *
        * THIS SCHEMA CHECKS SHAPE ONLY: is the value a boolean or a number. Whether a number is
@@ -2014,6 +2015,8 @@ const featureOverrideSchema = z.object({
        * here.
        */
       overrides: z.record(z.string().max(64), z.union([z.boolean(), z.number()])).default({}),
+      /** From the GET. Another one stored means somebody saved in between: 409. */
+      version: z.string().min(1).max(64),
       /** Required only when something is being GRANTED beyond the plan. The service names which. */
       acknowledgeGrants: z.boolean().default(false)
     })
@@ -2041,10 +2044,36 @@ platformAdminConsoleRouter.put("/organizations/:orgId/feature-overrides", operat
     await setOrgFeatureOverrides({
       orgId: String(req.params.orgId),
       overrides: req.body.overrides ?? {},
+      version: req.body.version,
       acknowledgeGrants: Boolean(req.body.acknowledgeGrants),
       actorLabel: actorLabel(req),
       reason: req.platformReason,
       ipAddress: req.ip
     })
   );
+});
+
+/**
+ * Modules by plan, and one workspace's exceptions (services/plan-access.service.ts, which reads the bodies).
+ * What a plan includes changes what customers get for their money, so a tier is `platform:billing`, like the rest of its row.
+ * One workspace's exception is `platform:operate` with a written reason, like the feature overrides above. Reading and
+ * previewing change nothing and are open to every operator.
+ */
+platformAdminConsoleRouter.get("/plan-access", async (_req, res) => {
+  res.json(await getPlanAccess());
+});
+platformAdminConsoleRouter.post("/plan-access/:tier/preview", async (req, res) => {
+  res.json(await previewPlanAccess(req.params.tier, req.body));
+});
+platformAdminConsoleRouter.put("/plan-access/:tier", billing, async (req, res) => {
+  res.json(await savePlanAccess(req.params.tier, req.body, platformAuditFor(req)));
+});
+platformAdminConsoleRouter.get("/organizations/:orgId/plan-access", async (req, res) => {
+  res.json(await getOrgPlanAccess(req.params.orgId));
+});
+platformAdminConsoleRouter.post("/organizations/:orgId/plan-access/preview", async (req, res) => {
+  res.json(await previewOrgPlanAccess(req.params.orgId, req.body));
+});
+platformAdminConsoleRouter.put("/organizations/:orgId/plan-access", operate, requirePlatformReason, async (req, res) => {
+  res.json(await saveOrgPlanAccess(req.params.orgId, req.body, platformAuditFor(req)));
 });

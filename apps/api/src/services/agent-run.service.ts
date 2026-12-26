@@ -29,6 +29,8 @@ import { audit } from "./audit.service.js";
 import { findCapability, levelRank } from "./ai-capability.registry.js";
 import { resolveAutonomy } from "./ai-autonomy.service.js";
 import { recordAgentWork } from "./agent-ledger.service.js";
+import type { RequestUser } from "../middleware/auth.js";
+import { moduleLostForRun, moduleOffForRun } from "./module-access.service.js";
 import { loadRequestUser } from "./principal.service.js";
 import { describeDecisionFailure, getGlobalAISettings, planAgentStep, redactSecrets } from "./ai.service.js";
 import { invokeMcpTool, MCP_TOOLS, type McpEnablementSettings, type McpToolContext } from "./mcp-tools.js";
@@ -97,6 +99,62 @@ export interface QueueRunParams {
   flowId?: string | null;
 }
 
+/** What a run needs to be switched on for the people behind it. */
+const RUN_MODULES = ["ai.agents", "ai.workflows"] as const;
+const runModules = (capability: string) => (capability === "assignment_rebalance" ? [...RUN_MODULES, "planning.suggestions"] : RUN_MODULES);
+
+/**
+ * "Roles & access" for work nobody is watching: whom it acts as, and whoever built the workflow behind it. An AI teammate's own
+ * account ignores role choices, so without the second look a workflow would go on for a person who has lost workflows. Somebody who
+ * starts a run is judged by the role they work in; the author of a workflow by any role they hold (moduleLostForRun).
+ */
+async function runRefusal(actor: RequestUser, run: { capability: string; flowId?: string | null }): Promise<string | null> {
+  const keys = runModules(run.capability);
+  if (!run.flowId) return moduleOffForRun(actor, keys);
+  const flow = await prisma.automationFlow.findUnique({ where: { id: run.flowId }, select: { createdById: true } });
+  const authorId = flow?.createdById ?? null;
+  const own = actor.id === authorId ? null : moduleOffForRun(actor, keys);
+  return own ?? (authorId ? moduleLostForRun(authorId, keys) : null);
+}
+
+/**
+ * THE PER-AGENT DAILY SPEND CEILING (V8 phase 3).
+ *
+ * `AgentProfile.maxCostUsdPerDay` is a ceiling shared by every run of one teammate, sitting under
+ * the per-run cap above, the org's monthly budget, and the tier's hard platform cap. Enforced
+ * here, beside the run-count check, for the same reason that one is: refusing to queue is the only
+ * refusal that costs nothing.
+ *
+ * Checked only when the actor IS an agent identity, so an ordinary person's runs are untouched —
+ * and by summing `AgentRun.costUsd` for that identity since local midnight, which is the same
+ * figure the roster page displays. A ceiling the product shows and does not apply is worse than no
+ * ceiling, because it is read as a guarantee.
+ */
+async function assertAgentMayRun(identityUserId: string): Promise<void> {
+  const profile = await prisma.agentProfile.findFirst({
+    where: { identityUserId, deletedAt: null },
+    select: { name: true, enabled: true, maxCostUsdPerDay: true }
+  });
+  if (profile && !profile.enabled) {
+    throw new AppError(403, `"${profile.name}" is switched off.`);
+  }
+  if (profile?.maxCostUsdPerDay == null) return;
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const spent = await prisma.agentRun.aggregate({
+    _sum: { costUsd: true },
+    where: { onBehalfOfId: identityUserId, createdAt: { gte: midnight } }
+  });
+  const used = Number(spent._sum.costUsd ?? 0);
+  const ceiling = Number(profile.maxCostUsdPerDay);
+  if (used >= ceiling) {
+    throw new AppError(
+      429,
+      `"${profile.name}" has spent $${used.toFixed(4)} today, which is its daily ceiling of $${ceiling.toFixed(2)}.`
+    );
+  }
+}
+
 /**
  * Put a run on the queue, or return the one already there.
  *
@@ -114,6 +172,8 @@ export async function queueAgentRun(params: QueueRunParams): Promise<{ runId: st
 
   const actor = await loadRequestUser(params.onBehalfOfId);
   if (!actor) throw new AppError(422, "An agent run must act as an active person in this workspace.");
+  const refusal = await runRefusal(actor, params);
+  if (refusal) throw new AppError(403, refusal, { code: "MODULE_OFF_FOR_ROLE" });
 
   const autonomy = await resolveAutonomy(params.capability);
 
@@ -135,44 +195,7 @@ export async function queueAgentRun(params: QueueRunParams): Promise<{ runId: st
     }
   }
 
-  /**
-   * THE PER-AGENT DAILY SPEND CEILING (V8 phase 3).
-   *
-   * `AgentProfile.maxCostUsdPerDay` is a ceiling shared by every run of one teammate, sitting under
-   * the per-run cap above, the org's monthly budget, and the tier's hard platform cap. Enforced
-   * here, beside the run-count check, for the same reason that one is: refusing to queue is the only
-   * refusal that costs nothing.
-   *
-   * Checked only when the actor IS an agent identity, so an ordinary person's runs are untouched —
-   * and by summing `AgentRun.costUsd` for that identity since local midnight, which is the same
-   * figure the roster page displays. A ceiling the product shows and does not apply is worse than no
-   * ceiling, because it is read as a guarantee.
-   */
-  if (actor.isAgent) {
-    const profile = await prisma.agentProfile.findFirst({
-      where: { identityUserId: params.onBehalfOfId, deletedAt: null },
-      select: { name: true, enabled: true, maxCostUsdPerDay: true }
-    });
-    if (profile && !profile.enabled) {
-      throw new AppError(403, `"${profile.name}" is switched off.`);
-    }
-    if (profile?.maxCostUsdPerDay != null) {
-      const midnight = new Date();
-      midnight.setHours(0, 0, 0, 0);
-      const spent = await prisma.agentRun.aggregate({
-        _sum: { costUsd: true },
-        where: { onBehalfOfId: params.onBehalfOfId, createdAt: { gte: midnight } }
-      });
-      const used = Number(spent._sum.costUsd ?? 0);
-      const ceiling = Number(profile.maxCostUsdPerDay);
-      if (used >= ceiling) {
-        throw new AppError(
-          429,
-          `"${profile.name}" has spent $${used.toFixed(4)} today, which is its daily ceiling of $${ceiling.toFixed(2)}.`
-        );
-      }
-    }
-  }
+  if (actor.isAgent) await assertAgentMayRun(params.onBehalfOfId);
 
   try {
     const run = await prisma.agentRun.create({
@@ -313,6 +336,12 @@ export async function executeAgentRun(runId: string): Promise<void> {
   const actor = await loadRequestUser(run.onBehalfOfId);
   if (!actor) {
     await finish(runId, "FAILED", "The person this run acts as is no longer active.");
+    return;
+  }
+  // Asked again: the choice may have been made while the run was waiting.
+  const refusal = await runRefusal(actor, run);
+  if (refusal) {
+    await finish(runId, "FAILED", refusal);
     return;
   }
 

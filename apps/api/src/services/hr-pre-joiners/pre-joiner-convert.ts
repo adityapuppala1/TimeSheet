@@ -2,7 +2,7 @@
  * WHAT: "Convert to employee" (spec 3.6, G5, C6; plan 4b Task 6, D8, D9, D13): a pre-joiner who joins becomes an EMPLOYEE account,
  * EXACTLY ONCE, in one transaction that also moves their documents and joining checklist to it and seeds their HR profile.
  *
- * D8, THE INPUTS: { workEmail, employeeCode, joinDate, workPhone?, templateId? } (hrPreJoinerConvertSchema, strict). The account
+ * D8, THE INPUTS: { workEmail, employeeCode?, employeeCodeReason?, joinDate, workPhone?, templateId? } (hrPreJoinerConvertSchema, strict). The account
  * copies name, designation, department, managerId, siteId and employmentType from the pre-joiner, with role EMPLOYEE only (the
  * service is called with allowedRoles ["EMPLOYEE"]: conversion grants no HR data rights, so it needs no users:manage), status
  * ACTIVE, phoneNumber = workPhone (the personal phone is never copied, D2) and joinDate. The refusals, each fixed text that never
@@ -19,6 +19,11 @@
  *     HR_PRE_JOINER_MANAGER_INVALID; the employee ID's and the work phone's CSV rules are checked first (422
  *     HR_PRE_JOINER_CODE_INVALID / HR_PRE_JOINER_PHONE_INVALID), so their texts never reach the caller either.
  *
+ * THE EMPLOYEE CODE (programme phase 1 D5). While a number series applies to the employment type, the body leaves employeeCode out
+ * and the transaction takes the next code (hr-organisation/number-series.service.ts). Typing one is then an override: 403
+ * HR_CODE_OVERRIDE_FORBIDDEN without hr:config, 422 HR_CODE_OVERRIDE_REASON without a reason; it is audited as
+ * hr.employee_code_overridden. With no series on, the code is required (422 HR_PRE_JOINER_CODE_INVALID) and a reason is ignored.
+ *
  * D9, THE STEPS:
  *   1. Before the transaction, no write: the gates, the parse, an early read with the D8 checks, the template check, and
  *      prepareUserCreate (the seat check reads the control plane HERE: it is never called while a row is locked).
@@ -32,7 +37,7 @@
  *      c. gap fix D4: the manager's User row LOCK IN SHARE MODE (where the insert's foreign key takes it anyway), then re-read: no
  *         longer an active human is 422 HR_PRE_JOINER_MANAGER_INVALID and nothing is written. The early check ran before the
  *         transaction, so a deactivation committed in between used to slip through; holding the share lock, no deactivation can
- *         commit until this transaction does. Then insertUserTx (strictIndex: an unnamed P2002 is contention, never guessed to be
+ *         commit until this transaction does. Then an automatic code: the number series row FOR UPDATE. Then insertUserTx (strictIndex: an unnamed P2002 is contention, never guessed to be
  *         the employee ID): the User row (its foreign keys share-lock the manager, role and site rows), the held role and user.created;
  *      d. EmployeeProfile with the personal email, when the pre-joiner had one (D2: it moves to the profile);
  *      e. moveHrPreJoinerDocumentsTx: every document row of the pre-joiner, deleted and purged ones too, becomes the user's;
@@ -42,13 +47,14 @@
  *      h. auditTx hr.pre_joiner_converted { preJoinerId, userId, runId, checklistStarted, documents } (ids and counts only);
  *      i. the result view, built inside the transaction with { hrms, seats: null, today } (no control-plane read under the lock).
  *   3. Contention (1205/1213, P2028/P2034) is 409 HR_REQUEST_BUSY. A P2002 maps by its own index only: User_email_key ->
- *      HR_PRE_JOINER_EMAIL_TAKEN, User_employeeCode_key -> HR_PRE_JOINER_CODE_TAKEN (insertUserTx answers these two as USER_* codes,
+ *      HR_PRE_JOINER_EMAIL_TAKEN, User_employeeCode_key -> HR_PRE_JOINER_CODE_TAKEN, or HR_REQUEST_BUSY for an automatic code (insertUserTx answers these two as USER_* codes,
  *      mapped the same way), HrChecklistRun_openKey_key -> HR_CHECKLIST_RUN_EXISTS, anything else -> 409 HR_REQUEST_BUSY.
  *   4. After the commit, awaited but never failing the request: finishUserCreate (the seat sync, the workspace index, the
  *      user.invite set-password mail to the WORK address and its audit row). Then runInBackground(noticeHrChecklistAssigned) to the
  *      new assignees (the user for the EMPLOYEE tasks; everyone on a run started now).
  *
- * D13 LOCK ORDER: pre-joiner X -> template S (a start) -> the actor's User row S (a start) -> User insert (foreign-key S on the
+ * D13 LOCK ORDER: pre-joiner X -> template S (a start) -> the actor's User row S (a start) -> the manager's User row S -> the number
+ * series row X (an automatic code; a settings save is the only other path that takes it) -> User insert (foreign-key S on the
  * manager, role and site rows) -> document rows X -> run X (the move) -> task rows X. The user insert comes before the run move;
  * that is safe only because no path holds a run X and then wants a User row FOR UPDATE: keep it that way. Conversion never locks
  * an HrDocumentType row and never takes an existing User row FOR UPDATE.
@@ -66,6 +72,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import {
+  type HrChecklistAction,
   hrPreJoinerConvertSchema,
   permissions,
   type EmploymentTypeKey,
@@ -77,6 +84,7 @@ import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
 import { errorCodeOf } from "../../utils/error-code.js";
 import { runInBackground } from "../../utils/run-in-background.js";
+import { isUniqueViolation, uniqueIndexNames } from "../../utils/unique-index.js";
 import { auditTx } from "../audit.service.js";
 import { HR_TX_OPTIONS, isHrLockContention } from "../hr-change/hr-change.service.js";
 import type { HrActor } from "../hr-change/registry.js";
@@ -88,8 +96,13 @@ import { hrChecklistRunExists, hrChecklistTemplateArchived, startHrChecklistRunT
 import { hrChecklistToday } from "../hr-checklists/run-views.js";
 import { hrChecklistTemplateNotFound } from "../hr-checklists/template.service.js";
 import { moveHrPreJoinerDocumentsTx } from "../hr-documents/document.service.js";
+import { tellPositionNotFilled } from "../hr-offers/notices.js";
+import { catchUpHrChecklist, hrJoinerPageFacts } from "../hr-checklists/checklist-catch-up.js";
+import { hrJoinerProfileTx, moveHrJoiningToUserTx, raiseHrJoiningDetails } from "../hr-joining/conversion.js";
+import { fillHrOfferPositionTx } from "../hr-offers/position.js";
+import { hrCodesAreAutomatic, takeHrEmployeeCodeTx } from "../hr-organisation/number-series.service.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
-import { finishUserCreate, insertUserTx, prepareUserCreate, type PreparedUserCreate } from "../user-create.service.js";
+import { finishUserCreate, insertUserTx, prepareUserCreate, withEmployeeCode, type PreparedUserCreate } from "../user-create.service.js";
 import { cleanProfileFields } from "../user-csv.service.js";
 import {
   HR_PRE_JOINER_ENTITY,
@@ -129,6 +142,9 @@ const notAccepted = () => new AppError(409, "Mark the offer as accepted first.",
 const emailTaken = () => new AppError(409, "This work email already belongs to an account.", { code: "HR_PRE_JOINER_EMAIL_TAKEN" });
 const codeTaken = () => new AppError(409, "This employee ID is already used by someone else.", { code: "HR_PRE_JOINER_CODE_TAKEN" });
 const codeInvalid = () => new AppError(422, "Enter an employee ID of 1 to 64 characters.", { code: "HR_PRE_JOINER_CODE_INVALID" });
+const codeOverrideForbidden = () =>
+  new AppError(403, "Employee IDs are given automatically. Only someone who manages HR settings can type one.", { code: "HR_CODE_OVERRIDE_FORBIDDEN" });
+const codeOverrideReason = () => new AppError(422, "Type the employee ID and the reason for not using the automatic one.", { code: "HR_CODE_OVERRIDE_REASON" });
 const phoneInvalid = () => new AppError(422, "Enter the work phone with its country code, for example +91 98765 43210.", { code: "HR_PRE_JOINER_PHONE_INVALID" });
 const joinDateRange = () => new AppError(422, "Choose a join date within 30 days of today.", { code: "HR_PRE_JOINER_JOIN_DATE_RANGE" });
 const hasChecklist = hrPreJoinerHasChecklist;
@@ -198,9 +214,28 @@ async function assertStartableTemplate(templateId: string): Promise<void> {
 
 /** The employee ID's and the work phone's CSV rules (cleanProfileFields), checked here so prepareUserCreate's texts, which can quote
  *  the value, never reach the caller. */
-function assertProfileFields(input: HrPreJoinerConvertInput): void {
-  if (cleanProfileFields({ employeeCode: input.employeeCode }).errors.length > 0) throw codeInvalid();
+function assertProfileFields(input: HrPreJoinerConvertInput, automaticCode: boolean): void {
+  if (!automaticCode && cleanProfileFields({ employeeCode: input.employeeCode }).errors.length > 0) throw codeInvalid();
   if (input.workPhone !== null && cleanProfileFields({ phoneNumber: input.workPhone }).errors.length > 0) throw phoneInvalid();
+}
+
+interface CodePlan {
+  /** The account gets the next code of its number series, inside the transaction. */
+  automatic: boolean;
+  /** HR typed a code although codes are automatic: why. null when it is not an override. */
+  overrideReason: string | null;
+}
+
+/** Programme phase 1 D5: automatic, typed because codes are not automatic, or typed over an automatic one (hr:config, with a reason). */
+async function employeeCodePlan(actor: HrActor, row: HrPreJoinerRow, input: HrPreJoinerConvertInput): Promise<CodePlan> {
+  if (!(await hrCodesAreAutomatic(prisma, row.employmentType))) {
+    if (input.employeeCode === undefined) throw codeInvalid();
+    return { automatic: false, overrideReason: null };
+  }
+  if (input.employeeCode === undefined && input.employeeCodeReason === undefined) return { automatic: true, overrideReason: null };
+  if (!holds(actor, permissions.HR_CONFIG)) throw codeOverrideForbidden();
+  if (input.employeeCode === undefined || input.employeeCodeReason === undefined) throw codeOverrideReason();
+  return { automatic: false, overrideReason: input.employeeCodeReason };
 }
 
 /** prepareUserCreate's refusal as conversion's own fixed text (D8): mapped by CODE, never relayed when it could quote input. */
@@ -264,6 +299,7 @@ interface ConvertPlan {
   early: HrPreJoinerRow;
   input: HrPreJoinerConvertInput;
   prepared: PreparedUserCreate;
+  employeeCode: CodePlan;
   hrms: Awaited<ReturnType<typeof assertHrmsModuleEnabled>>;
   today: string;
 }
@@ -322,11 +358,18 @@ async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
 
   const run = await joiningRunTx(tx, plan);
   await assertManagerStillActive(tx, plan.managerId);
-  const user = await insertUserTx(tx, plan.prepared, actorId, { strictIndex: true });
-  if (personal?.personalEmail) {
-    await tx.employeeProfile.create({ data: { userId: user.id, personalEmail: personal.personalEmail, updatedById: actorId }, select: { userId: true } });
+  // The number series is locked last, just before the insert, so conversions wait on each other as briefly as possible.
+  const prepared = plan.employeeCode.automatic
+    ? withEmployeeCode(plan.prepared, await takeHrEmployeeCodeTx(tx, { employmentType: early.employmentType, department: early.department, joinDate: input.joinDate }))
+    : plan.prepared;
+  const user = await insertUserTx(tx, prepared, actorId, { strictIndex: true });
+  // Programme phase 5 D11: with what they gave on the joining page that nobody has to approve.
+  const given = await hrJoinerProfileTx(tx, current.id);
+  if (personal?.personalEmail || Object.keys(given).length > 0) {
+    await tx.employeeProfile.create({ data: { userId: user.id, personalEmail: personal?.personalEmail ?? null, ...given, updatedById: actorId }, select: { userId: true } });
   }
   const documents = await moveHrPreJoinerDocumentsTx(tx, current.id, user.id);
+  const detailsDue = await moveHrJoiningToUserTx(tx, current.id, user.id);
   const moved = run.runId === null ? { assigneeIds: [] } : await moveHrChecklistRunToUserTx(tx, run.runId, current.id, user.id, input.joinDate, actorId);
 
   await tx.hrPreJoiner.update({
@@ -338,12 +381,16 @@ async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
       convertedById: actorId,
       updatedById: actorId,
       plannedJoinDate: dayDate(input.joinDate),
+      employeeCodeReason: plan.employeeCode.overrideReason,
       // D2: the personal email now lives on the profile; the personal phone is never kept.
       personalEmail: null,
       phone: null
     },
     select: { id: true }
   });
+  // Hiring phase 4 D27: the position of the offer that brought them, if it is still free. Never a reason to refuse the conversion.
+  const provenance = plan.actor.ip ? { ipAddress: plan.actor.ip } : undefined;
+  const positionNotFilled = await fillHrOfferPositionTx(tx, current.id, user.id, actorId, provenance);
   await auditTx(
     tx,
     actorId,
@@ -353,28 +400,31 @@ async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
     { preJoinerId: current.id, userId: user.id, runId: run.runId, checklistStarted: run.started, documents },
     plan.actor.ip ? { ipAddress: plan.actor.ip } : undefined
   );
+  // Never the code or the reason: the reason is on the pre-joiner row.
+  if (plan.employeeCode.overrideReason !== null) {
+    await auditTx(tx, actorId, "hr.employee_code_overridden", HR_PRE_JOINER_ENTITY, current.id, { preJoinerId: current.id, userId: user.id }, plan.actor.ip ? { ipAddress: plan.actor.ip } : undefined);
+  }
   const view = await hrPreJoinerViewOf(tx, plan.actor, current.id, { hrms: plan.hrms, seats: null, today: plan.today });
   return {
     user,
     result: { preJoiner: view, userId: user.id, checklistRunId: run.runId, checklistStarted: run.started, documentsMoved: documents },
-    assigneeIds: [...run.assigneeIds, ...moved.assigneeIds]
+    assigneeIds: [...run.assigneeIds, ...moved.assigneeIds],
+    positionNotFilled,
+    detailsDue
   };
 }
 
-/** The unique index a P2002 names (meta.target, or the MariaDB adapter's meta.driverAdapterError.cause.constraint), names only. */
-function uniqueIndexNames(error: unknown): string[] {
-  const meta = (error as { meta?: { target?: unknown; driverAdapterError?: { cause?: { constraint?: { index?: unknown; fields?: unknown } } } } } | null)?.meta;
-  const constraint = meta?.driverAdapterError?.cause?.constraint;
-  return [meta?.target, constraint?.index, constraint?.fields].flat().filter((v): v is string => typeof v === "string");
-}
+const CODE_INDEX = ["User_employeeCode_key", "employeeCode"];
 
-/** D9 step 3: what a failed transaction answers. */
-function transactionRefusal(error: unknown): unknown {
+/** D9 step 3: what a failed transaction answers. HR did not type an automatic code, so one taken in the last moment is "busy": a
+ *  retry gives the next one. */
+function transactionRefusal(error: unknown, automaticCode: boolean): unknown {
   if (isHrLockContention(error)) return hrPreJoinerBusy();
-  if ((error as { code?: unknown } | null)?.code === "P2002") {
+  if (automaticCode && (error as { code?: unknown } | null)?.code === "USER_EMPLOYEE_CODE_TAKEN") return hrPreJoinerBusy();
+  if (isUniqueViolation(error)) {
     const names = uniqueIndexNames(error);
     if (names.some((n) => n === "User_email_key" || n === "email")) return emailTaken();
-    if (names.some((n) => n === "User_employeeCode_key" || n === "employeeCode")) return codeTaken();
+    if (names.some((n) => CODE_INDEX.includes(n))) return automaticCode ? hrPreJoinerBusy() : codeTaken();
     if (names.some((n) => n === "HrChecklistRun_openKey_key" || n === "openKey")) return hrChecklistRunExists();
     return hrPreJoinerBusy();
   }
@@ -413,20 +463,24 @@ export async function convertHrPreJoiner(actor: HrActor, preJoinerId: string, bo
     if ((await joiningRunOf(prisma, early.id)) !== null) throw hasChecklist();
     await assertStartableTemplate(input.templateId);
   }
-  assertProfileFields(input);
+  const employeeCode = await employeeCodePlan(actor, early, input);
+  assertProfileFields(input, employeeCode.automatic);
   const prepared = await preparedAccount({ ...actor, id: actorId }, early, input, ids);
+
+  // Phase 5 D14: what the joining page shows as done, read before the conversion moves or removes it.
+  const onPage = await hrJoinerPageFacts(early.id);
 
   let done: Awaited<ReturnType<typeof convertTx>>;
   try {
-    done = await prisma.$transaction((tx) => convertTx(tx, { actor, actorId, managerId: ids.managerId, early, input, prepared, hrms, today }), HR_TX_OPTIONS);
+    done = await prisma.$transaction((tx) => convertTx(tx, { actor, actorId, managerId: ids.managerId, early, input, prepared, employeeCode, hrms, today }), HR_TX_OPTIONS);
   } catch (error) {
-    throw transactionRefusal(error);
+    throw transactionRefusal(error, employeeCode.automatic);
   }
-  return afterCommit(prepared, done, actorId);
+  return afterCommit(prepared, done, actorId, onPage);
 }
 
 /** D9 step 4: the account exists from here on, so nothing may fail the request. */
-async function afterCommit(prepared: PreparedUserCreate, done: Awaited<ReturnType<typeof convertTx>>, actorId: string): Promise<HrPreJoinerConvertResult> {
+async function afterCommit(prepared: PreparedUserCreate, done: Awaited<ReturnType<typeof convertTx>>, actorId: string, onPage: readonly HrChecklistAction[]): Promise<HrPreJoinerConvertResult> {
   let sent = false;
   try {
     sent = (await finishUserCreate(prepared, done.user, actorId)).welcomeEmail.sent;
@@ -434,6 +488,11 @@ async function afterCommit(prepared: PreparedUserCreate, done: Awaited<ReturnTyp
     // finishUserCreate never throws; this is the belt to its braces. The user id and a code only (D2).
     console.error(`[hr-pre-joiner-convert] finish for user ${done.user.id} failed: ${errorCodeOf(error)}`);
   }
+  // Never throws. Awaited, so the checklist HR opens next is up to date.
+  if (done.result.checklistRunId !== null) await catchUpHrChecklist({ userId: done.user.id }, onPage);
   if (done.assigneeIds.length > 0) runInBackground(noticeHrChecklistAssigned(KIND, done.assigneeIds), "hr-checklist-notice");
+  // The sealed details need a second person: one request, raised again by the worker when it cannot be made now.
+  if (done.detailsDue) runInBackground(raiseHrJoiningDetails(done.result.preJoiner.id), "hr-joining");
+  if (done.positionNotFilled) runInBackground(tellPositionNotFilled(done.positionNotFilled), "hr-offers");
   return { ...done.result, inviteEmail: { sent } };
 }

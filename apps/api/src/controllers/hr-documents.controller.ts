@@ -16,6 +16,9 @@
  *     POST   /:documentId/verify              hr:manage            verifyHrDocument
  *     POST   /:documentId/reject              hr:manage            rejectHrDocument
  *     POST   /:documentId/purge               hr:manage            requestHrDocumentPurge
+ *     POST   /:documentId/change-requests/replace   signed in, upload limiter, multipart   requestHrDocumentReplace (the owner only;
+ *                                                                    the service decides)
+ *     POST   /:documentId/change-requests/remove    signed in      requestHrDocumentRemoval (the same)
  *     DELETE /:documentId                     signed in            deleteHrDocument (the service decides: HR only since round 3)
  *     POST   /:documentId/versions            signed in, upload limiter, multipart   uploadHrDocumentVersion (owner or hr:manage;
  *                                                                    the service decides)
@@ -81,6 +84,7 @@ import {
   HR_DOCUMENT_MAX_BYTES,
   HR_UNKNOWN_KEY_MESSAGE,
   hrDocumentReasonSchema,
+  hrDocumentReplaceFieldsSchema,
   hrDocumentTypeInputSchema,
   hrDocumentUploadFieldsSchema,
   hrStrictObject,
@@ -95,11 +99,13 @@ import {
   hrDocumentDownloadRateLimit,
   hrDocumentUploadAdmission,
   hrDocumentUploadRateLimit,
+  hrWriteRateLimit,
   hrDocumentUploadSlot
 } from "../middleware/hr-document-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
-import { hrDocumentUpload, preserveTenantContext } from "../middleware/upload.js";
+import { hrDocumentReplaceUpload, hrDocumentUpload, preserveTenantContext } from "../middleware/upload.js";
 import type { HrActor } from "../services/hr-change/registry.js";
+import { requestHrDocumentRemoval, requestHrDocumentReplace } from "../services/hr-documents/document-change.handler.js";
 import { listExpiringHrDocuments } from "../services/hr-documents/document-expiry.js";
 import { requestHrDocumentPurge } from "../services/hr-documents/document-purge.handler.js";
 import { getHrDocumentStorage } from "../services/hr-documents/document-quota.js";
@@ -175,7 +181,7 @@ const queueQuery = hrStrictObject({
 /** The service actor: the signed-in user's id, role and resolved keys, and req.ip. Shared with hr-policy-library.controller.ts. */
 export function hrActorOf(req: Request): HrActor {
   const user = req.user!;
-  return { id: user.id, role: user.role, permissions: user.permissions ?? [], ip: req.ip };
+  return { id: user.id, role: user.role, permissions: user.permissions ?? [], deniedModules: user.deniedModules, ip: req.ip };
 }
 const actorOf = hrActorOf;
 
@@ -273,6 +279,7 @@ export function hrUploadChain(parser: multer.Multer): RequestHandler[] {
   return [hrDocumentUploadRateLimit, requireMultipart, refuseDeclaredOversize, requireDocumentsModule, hrDocumentUploadAdmission, parseUploadForm];
 }
 const uploadChain = hrUploadChain(hrDocumentUpload);
+const replaceChain = hrUploadChain(hrDocumentReplaceUpload);
 
 /** The client hung up (while the upload waited for a slot, say): nobody is left to answer. */
 const clientGone = (req: Request, res: Response) => req.socket.destroyed || res.destroyed;
@@ -416,6 +423,21 @@ hrDocumentsRouter.post("/:documentId/reject", requireHrAccess(permissions.HR_MAN
 hrDocumentsRouter.post("/:documentId/purge", requireHrAccess(permissions.HR_MANAGE), async (req, res) => {
   const body = hrDocumentReasonSchema.parse(bodyOf(req));
   res.json(await requestHrDocumentPurge(actorOf(req), documentIdOf(req), body));
+});
+
+// HR document changes R10: the owner asks, HR decides through /hr/approvals. Signed in only: the service judges the owner.
+hrDocumentsRouter.post("/:documentId/change-requests/replace", ...replaceChain, async (req, res) => {
+  await runHrUpload(
+    req,
+    res,
+    (raw) => hrDocumentReplaceFieldsSchema.parse(raw),
+    (upload) => requestHrDocumentReplace(actorOf(req), documentIdOf(req), upload)
+  );
+});
+
+hrDocumentsRouter.post("/:documentId/change-requests/remove", hrWriteRateLimit("documentRequests"), async (req, res) => {
+  const body = hrDocumentReasonSchema.parse(bodyOf(req));
+  res.json(await requestHrDocumentRemoval(actorOf(req), documentIdOf(req), body));
 });
 
 // Signed in only: the service answers the owner (self rules), hr:manage (hr rules), 403 or the 404 of a hidden document.

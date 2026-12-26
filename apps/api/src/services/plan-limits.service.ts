@@ -6,8 +6,9 @@
  * platform admin lowers a tier's limit (or an org's override) mid-month, that must take effect
  * on the very next check, not after some cache/reconciliation job catches up.
  */
+import { PLAN_TIER_LIMITS, PLAN_TIER_SUB_MODULE_DENIES, withExceptions } from "@timesheet/shared";
 import { controlPrisma } from "../config/control-prisma.js";
-import { readFeatureOverrides, resolveEntitlement } from "../utils/feature-overrides.js";
+import { planChoiceOf, planExceptionsOf, readFeatureOverrides, resolveEntitlement } from "../utils/feature-overrides.js";
 
 /**
  * The tier a workspace is entitled to RIGHT NOW, which is not always what it has paid for.
@@ -122,7 +123,19 @@ export type PlanningCapability =
   | "hrmsDocumentsEnabled"
   | "hrmsOnboardingEnabled"
   | "hrmsOffboardingEnabled"
-  | "hrmsPayrollEnabled";
+  | "hrmsPayrollEnabled"
+  | "hrmsPositionsEnabled"
+  | "hrmsHiringEnabled"
+  | "hrmsPerformanceEnabled"
+  | "hrmsPerformanceAdvancedEnabled"
+  | "hrmsHelpdeskEnabled"
+  | "hrmsExpensesEnabled"
+  | "hrmsAssetsEnabled"
+  | "hrmsPayEnabled"
+  | "hrmsAnnouncementsEnabled"
+  | "hrmsSurveysEnabled"
+  | "hrmsTrainingEnabled"
+  | "hrmsConnectorsEnabled";
 
 export type PlanningQuota =
   | "maxPortfolios"
@@ -132,6 +145,7 @@ export type PlanningQuota =
   | "maxDashboards"
   | "maxGoals"
   | "maxChangePolicies"
+  | "maxOpenJobs"
   | "hrDocumentStorageMb"
   | "storageLimitMb";
 
@@ -139,6 +153,17 @@ export type PlanningQuota =
 export async function isPlanningCapabilityAllowed(orgId: string, capability: PlanningCapability): Promise<boolean> {
   const { tierLimit, overrides } = await getOrgAndTierLimit(orgId);
   return Boolean(resolveEntitlement(tierLimit, overrides, capability));
+}
+
+/** The modules and sub-modules this workspace's plan leaves out: the tier's list with the workspace's own exceptions on top.
+ *  Keys of the shared access catalogue. Read together with the role choices, and cached there (module-access.service.ts).
+ *  An install whose plans were never seeded gets the shipped ones, as for backups (backup.service.ts). A read that FAILS is thrown. */
+export async function getSubModuleDenies(orgId: string): Promise<string[]> {
+  const org = await controlPrisma.organization.findUniqueOrThrow({ where: { id: orgId } });
+  const tier = effectiveTier(org);
+  const stored = await controlPrisma.planTierLimit.findUnique({ where: { tier } });
+  const row = stored ?? { ...PLAN_TIER_LIMITS[tier], subModuleDenies: PLAN_TIER_SUB_MODULE_DENIES[tier] };
+  return [...withExceptions(planChoiceOf(row), planExceptionsOf(org)).denies];
 }
 
 /** Every capability at once — for the settings screen, which needs to render the whole matrix
@@ -169,6 +194,18 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     hrmsOnboardingEnabled: Boolean(value("hrmsOnboardingEnabled")),
     hrmsOffboardingEnabled: Boolean(value("hrmsOffboardingEnabled")),
     hrmsPayrollEnabled: Boolean(value("hrmsPayrollEnabled")),
+    hrmsPositionsEnabled: Boolean(value("hrmsPositionsEnabled")),
+    hrmsHiringEnabled: Boolean(value("hrmsHiringEnabled")),
+    hrmsPerformanceEnabled: Boolean(value("hrmsPerformanceEnabled")),
+    hrmsPerformanceAdvancedEnabled: Boolean(value("hrmsPerformanceAdvancedEnabled")),
+    hrmsHelpdeskEnabled: Boolean(value("hrmsHelpdeskEnabled")),
+    hrmsExpensesEnabled: Boolean(value("hrmsExpensesEnabled")),
+    hrmsAssetsEnabled: Boolean(value("hrmsAssetsEnabled")),
+    hrmsPayEnabled: Boolean(value("hrmsPayEnabled")),
+    hrmsAnnouncementsEnabled: Boolean(value("hrmsAnnouncementsEnabled")),
+    hrmsSurveysEnabled: Boolean(value("hrmsSurveysEnabled")),
+    hrmsTrainingEnabled: Boolean(value("hrmsTrainingEnabled")),
+    hrmsConnectorsEnabled: Boolean(value("hrmsConnectorsEnabled")),
     maxPortfolios: value<number>("maxPortfolios"),
     maxRequestForms: value<number>("maxRequestForms"),
     maxBlueprints: value<number>("maxBlueprints"),
@@ -176,6 +213,7 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     maxDashboards: value<number>("maxDashboards"),
     maxGoals: value<number>("maxGoals"),
     maxChangePolicies: value<number>("maxChangePolicies"),
+    maxOpenJobs: value<number>("maxOpenJobs"),
     hrDocumentStorageMb: value<number>("hrDocumentStorageMb"),
     storageLimitMb: value<number>("storageLimitMb")
   };

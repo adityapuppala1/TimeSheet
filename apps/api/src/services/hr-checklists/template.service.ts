@@ -47,6 +47,8 @@ import {
   hrStrictObject,
   isHealthHrDocumentType,
   permissions,
+  HR_CHECKLIST_ACTION_KIND,
+  type HrChecklistAction,
   type HrChecklistKind as SharedHrChecklistKind,
   type HrChecklistOwnerRole as SharedHrChecklistOwnerRole,
   type HrChecklistTemplateDetailView,
@@ -134,6 +136,7 @@ const TASK_SELECT = {
   offsetDays: true,
   required: true,
   requiresDocumentTypeId: true,
+  action: true,
   sortOrder: true
 } as const satisfies Prisma.HrChecklistTemplateTaskSelect;
 
@@ -189,7 +192,8 @@ async function taskViews(db: Prisma.TransactionClient, actor: HrActor, tasks: re
     owner: t.ownerUserId === null ? null : (ownerById.get(lower(t.ownerUserId)) ?? null),
     offsetDays: t.offsetDays,
     required: t.required,
-    requiresDocumentType: t.requiresDocumentTypeId === null ? null : (typeById.get(lower(t.requiresDocumentTypeId)) ?? null)
+    requiresDocumentType: t.requiresDocumentTypeId === null ? null : (typeById.get(lower(t.requiresDocumentTypeId)) ?? null),
+    action: t.action as HrChecklistAction | null
   }));
 }
 
@@ -342,6 +346,7 @@ async function checkedTaskData(tx: Prisma.TransactionClient, input: HrChecklistT
       offsetDays: t.offsetDays,
       required: t.required,
       requiresDocumentTypeId,
+      action: t.action ?? null,
       sortOrder: i + 1
     };
   });
@@ -358,7 +363,7 @@ async function assertNameFree(tx: Prisma.TransactionClient, kind: SharedHrCheckl
 
 /** A task's stored content at a position, for the edit's "did the list change" comparison. */
 const taskKey = (t: TaskData, position: number) =>
-  JSON.stringify([t.title, t.description, t.ownerRole, t.ownerUserId, t.offsetDays, t.required, t.requiresDocumentTypeId, position]);
+  JSON.stringify([t.title, t.description, t.ownerRole, t.ownerUserId, t.offsetDays, t.required, t.requiresDocumentTypeId, t.action, position]);
 
 /** The changed field NAMES of an edit (name, description, tasks), never their values. */
 function changedFields(current: TemplateRow, stored: readonly TemplateTaskRow[], input: HrChecklistTemplateInput, next: readonly TaskData[]): string[] {
@@ -370,12 +375,22 @@ function changedFields(current: TemplateRow, stored: readonly TemplateTaskRow[],
   return fields;
 }
 
+/** The whole template, strictly. */
+function parseTemplate(body: unknown): HrChecklistTemplateInput {
+  const input = hrChecklistTemplateInputSchema.parse(body);
+  // Programme phase 5 D14: an action belongs to one kind of checklist.
+  if (input.tasks.some((t) => t.action && HR_CHECKLIST_ACTION_KIND[t.action] !== input.kind)) {
+    throw new AppError(422, "This kind of checklist cannot open that part of the app.", { code: "HR_CHECKLIST_ACTION_KIND" });
+  }
+  return input;
+}
+
 /** hrChecklistTemplateInputSchema; owners and document types checked (above); (kind, name) taken -> 409 HR_CHECKLIST_TEMPLATE_EXISTS
  *  "A checklist template with this name already exists." (P2002 too). Audit hr.checklist_template_created { templateId }. */
 export async function createHrChecklistTemplate(actor: HrActor, body: unknown): Promise<HrChecklistTemplateDetailView> {
   assertMayConfigure(actor);
   // validate() discards its parse: parse here (strict, fixed messages).
-  const input = hrChecklistTemplateInputSchema.parse(body);
+  const input = parseTemplate(body);
   const spec = requireHrChecklistKind(input.kind);
   assertOwnerRoles(spec, input);
   const status = await moduleGate(spec.module);
@@ -400,7 +415,7 @@ export async function createHrChecklistTemplate(actor: HrActor, body: unknown): 
  *  An edit that changes nothing writes nothing (no version, no audit row). */
 export async function updateHrChecklistTemplate(actor: HrActor, templateId: string, body: unknown): Promise<HrChecklistTemplateDetailView> {
   assertMayConfigure(actor);
-  const input = hrChecklistTemplateInputSchema.parse(body);
+  const input = parseTemplate(body);
   const spec = requireHrChecklistKind(input.kind);
   // The same order as archive: 404 (a plain read; checked again under the lock), then the module, then the actor.
   if (!validId(templateId)) throw notFound();

@@ -4,6 +4,8 @@
  *
  *   GET  /approvals?scope=&cursor=&take=  hr:view            listHrChangeRequests
  *   GET  /approvals/:id                   hr:view            getHrChangeRequestView
+ *   GET  /approvals/:id/document          signed in          getHrDocumentChange (a DOCUMENT_CHANGE's two documents; 404
+ *                                                            unless the caller made the request or may see it)
  *   POST /approvals/:id/reveal            hr:sensitive:view  revealHrChangeRequest (per-user rate limit)
  *   POST /approvals/:id/approve           hr:approve         approveHrChangeRequest
  *   POST /approvals/:id/reject            hr:approve         rejectHrChangeRequest
@@ -42,8 +44,10 @@ import {
   rejectHrChangeRequest,
   revealHrChangeRequest
 } from "../services/hr-change/hr-change.service.js";
+import { getHrDocumentChange } from "../services/hr-documents/document-change.handler.js";
 import type { HrActor } from "../services/hr-change/registry.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
+import { hrChangeKindOpen } from "../services/module-access-kinds.js";
 import { hrRevealRateLimit } from "../middleware/hr-reveal-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 
@@ -76,7 +80,7 @@ const listQuery = z.strictObject({
 
 function actorOf(req: Request): HrActor {
   const user = req.user!;
-  return { id: user.id, role: user.role, permissions: user.permissions ?? [], ip: req.ip };
+  return { id: user.id, role: user.role, permissions: user.permissions ?? [], deniedModules: user.deniedModules, ip: req.ip };
 }
 
 /** The route id, already checked to look like a UUID by the "id" param handler. */
@@ -107,6 +111,8 @@ hrApprovalsRouter.param("id", (_req, _res, next, id: unknown) => {
   next(typeof id === "string" && UUID.test(id) ? undefined : new AppError(404, "Request not found", { code: "HR_REQUEST_NOT_FOUND" }));
 });
 
+hrApprovalsRouter.use("/:id", hrChangeKindOpen);
+
 hrApprovalsRouter.get("/", requireHrAccess(permissions.HR_VIEW), async (req, res) => {
   const query = listQuery.parse(req.query);
   res.json(await listHrChangeRequests(actorOf(req), query));
@@ -114,6 +120,11 @@ hrApprovalsRouter.get("/", requireHrAccess(permissions.HR_VIEW), async (req, res
 
 hrApprovalsRouter.get("/:id", requireHrAccess(permissions.HR_VIEW), async (req, res) => {
   res.json(await getHrChangeRequestView(actorOf(req), idOf(req)));
+});
+
+// Signed in only: the engine answers 404 to anyone who may not see the request.
+hrApprovalsRouter.get("/:id/document", async (req, res) => {
+  res.json(await getHrDocumentChange(actorOf(req), idOf(req)));
 });
 
 hrApprovalsRouter.post("/:id/reveal", requireHrAccess(permissions.HR_SENSITIVE_VIEW), hrRevealRateLimit, async (req, res) => {

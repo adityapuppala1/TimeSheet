@@ -199,10 +199,8 @@ function factsOf(p: PersonRow): ProbationFacts {
   };
 }
 
-async function settingsOf() {
-  const s = await getAttendanceSettings();
-  return { months: Number(s.probationMonths ?? 3), reminderDays: Number(s.probationReminderDays ?? 14) };
-}
+const rulesOf = (s: { probationMonths?: number | null; probationReminderDays?: number | null }) => ({ months: Number(s.probationMonths ?? 3), reminderDays: Number(s.probationReminderDays ?? 14) });
+const settingsOf = async () => rulesOf(await getAttendanceSettings());
 
 function publicProbation(p: PersonRow, months: number, today: string, reminderDays: number, managerName: string | null) {
   const facts = factsOf(p);
@@ -242,6 +240,24 @@ async function listExtras(actor: ProbationActor, rows: readonly ProbationView[],
   if (!(await isHrmsModuleOn("core"))) return null;
   const people = rows.map((r) => ({ userId: r.userId, joinDate: r.joinDate, endDate: r.endDate, confirmed: r.status === "CONFIRMED", settled: r.settled }));
   return hrProbationListExtras(actor, people, today);
+}
+
+/** The probations the list shows as due or overdue, by end date (programme phase 9). Empty while probation is off. The caller has checked who asks. */
+export async function listProbationDue(now: Date = new Date()): Promise<Array<{ managerId: string | null; endDate: string }>> {
+  const settings = await prisma.globalAttendanceSettings.findUnique({ where: { id: "global" }, select: { probationEnabled: true, probationMonths: true, probationReminderDays: true } });
+  if (!settings?.probationEnabled || !(await isPlanningCapabilityAllowed(requireTenantContext().orgId, "hrPoliciesEnabled"))) return [];
+  const { months, reminderDays } = rulesOf(settings);
+  const today = todayKeyFor(now, null, serverTimezone);
+  const people = await prisma.user.findMany({
+    where: { ...COUNTED_PEOPLE, OR: [{ joinDate: { not: null } }, { probationEndDate: { not: null } }], probationConfirmedAt: null },
+    select: { managerId: true, joinDate: true, probationEndDate: true }
+  });
+  return people
+    .flatMap((p) => {
+      const { status, settled, endDate } = probationState({ joinDate: p.joinDate ? toKey(p.joinDate) : null, probationEndDate: p.probationEndDate ? toKey(p.probationEndDate) : null, confirmedAt: null }, months, today, reminderDays);
+      return !settled && endDate !== null && (status === "DUE" || status === "OVERDUE") ? [{ managerId: p.managerId, endDate }] : [];
+    })
+    .sort((a, b) => a.endDate.localeCompare(b.endDate));
 }
 
 /**
@@ -485,7 +501,7 @@ export async function runProbationReminders(now: Date = new Date()): Promise<num
         category: "hr.probation_reminder",
         title: subject,
         body: message,
-        link: "/app/attendance/org?view=probation",
+        link: "/app/people/probation",
         email: { templateKey: "hr.probation", vars: { name: r.name, subject, message }, fallback: { subject, html: templates.hrNotice({ name: r.name, subject, message }) } },
         metadata: { probationUserId: p.id }
       });

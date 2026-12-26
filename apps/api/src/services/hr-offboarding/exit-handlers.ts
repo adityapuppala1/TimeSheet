@@ -39,7 +39,7 @@
  * NEVER LOGGED, AUDITED OR MAILED: the request reason (it stays on the request, shown to the maker, the checkers and hr:view;
  * never to the subject, D5). The audit rows carry ids, codes, booleans and days.
  */
-import type { Prisma } from "@prisma/client";
+import type { HrChangeKind, Prisma } from "@prisma/client";
 import { z } from "zod";
 import {
   hrExitInitiateRequestSchema,
@@ -47,7 +47,6 @@ import {
   hrExitLastDayRequestSchema,
   hrExitReasonOnlySchema,
   permissions,
-  type HrChangeKind,
   type HrChangeRequestView,
   type HrExitInitiateType,
   type HrExitType

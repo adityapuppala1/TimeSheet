@@ -18,7 +18,8 @@
  * plan 6 D5; neither ciphertext is selected); notice days, the policy last day and "notice short by (days)" (policy last
  * day minus last working day, 0 when not positive, blank without an exit); the encashable leave days
  * (leave-liability.service.ts#computeForecasts as of the last working day, blank with no exit encashment rule); paid
- * days and loss of pay days in the month; the F&F status label.
+ * days and loss of pay days in the month; the F&F status label, which also says when the account is not tagged as an
+ * employee (External): the line stays, because what is owed is still owed.
  *
  * Audited hr.payroll_fnf_exported { month, rows } (counts only). UTF-8 BOM, CRLF, csvCell on every cell.
  */
@@ -33,6 +34,7 @@ import { isHrmsModuleOn } from "../hrms-settings.service.js";
 import { computeForecasts, liabilityConfigOf, type LiabilityPerson } from "../leave-liability.service.js";
 import { isLeaveOn } from "../leave.service.js";
 import { computePayrollMonth, monthRange, personStatusOf, type PayrollRow } from "../payroll-export.service.js";
+import { isEmployee } from "../people-visibility.service.js";
 import { isPlanningCapabilityAllowed } from "../plan-limits.service.js";
 import { formatPayrollNumber } from "./payroll-columns.js";
 import { payrollMonthSource } from "./payroll-render.js";
@@ -88,10 +90,20 @@ const PERSON_SELECT = {
   managerId: true,
   holidayCalendarId: true,
   department: true,
-  lastWorkingDate: true
+  lastWorkingDate: true,
+  accountType: true
 } as const;
 
-type FnfPerson = LiabilityPerson & { employeeCode: string | null };
+type FnfPerson = LiabilityPerson & { employeeCode: string | null; accountType?: string };
+
+/** On the line of a leaver whose account is not tagged as an employee: they are still settled, and payroll no longer counts them. */
+export const NOT_EMPLOYEE_MARK = "not tagged as an employee";
+
+function statusCell(exit: ExitFacts | undefined, person: FnfPerson | undefined): string {
+  const status = exit ? HR_EXIT_FNF_STATUS_LABELS[exit.fnfStatus] : "";
+  if (!person || isEmployee(person)) return status;
+  return status ? `${status} (${NOT_EMPLOYEE_MARK})` : "Not tagged as an employee";
+}
 
 /**
  * Encashable leave days per person as of their own last working day, or null for everyone when there is no exit
@@ -207,7 +219,7 @@ export async function renderFnfCsv(month: string, now: Date = new Date()): Promi
       num(encashable.get(id)),
       num(r?.payableDays),
       num(r?.lossOfPayDays),
-      x ? HR_EXIT_FNF_STATUS_LABELS[x.fnfStatus] : ""
+      statusCell(x, p)
     ];
     return { code: (cells[0] as string | null) ?? null, name: String(cells[1]), cells };
   });

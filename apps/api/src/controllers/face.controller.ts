@@ -26,6 +26,7 @@ import { AppError } from "../middleware/error.js";
 import { FACE_ENROLL_MAX_FRAMES, FACE_VERIFY_MAX_FRAMES, faceCaptureUpload, preserveTenantContext } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
+import { assertModule } from "../services/module-access.service.js";
 import { dispatchNotification } from "../services/notify.service.js";
 import { FACE_REVIEW_LINK, identityAlertRecipients } from "../services/face-alerts.service.js";
 import { templates } from "../services/mail-templates.js";
@@ -670,6 +671,7 @@ faceRouter.delete("/enrollment", async (req, res) => {
 /** Admin-side deletion for someone else (offboarding, or an employee asking in writing). */
 faceRouter.delete("/enrollment/:userId", requireAdmin, async (req, res) => {
   const targetId = String(req.params.userId);
+  if (targetId !== req.user!.id) assertModule(req.user, "face");
   const enrollment = await prisma.faceEnrollment.findUnique({ where: { userId: targetId } });
   if (!enrollment) throw new AppError(404, "That user doesn't have a face enrollment.");
 
@@ -1083,6 +1085,7 @@ faceRouter.get("/analytics", requireAdmin, validate(analyticsQuerySchema), async
   const coveredWhere = {
     status: "ACTIVE" as const,
     deletedAt: null,
+    accountType: { not: "SYSTEM" as const },
     // Mirrors findCoveredUnenrolledUserIds: in SELECTED mode only individually-flagged users are
     // covered, so counting every active user would report a coverage gap that doesn't exist.
     ...(settings.enforcementMode === "ALL" ? {} : { faceVerificationRequired: true })
@@ -1389,6 +1392,13 @@ faceRouter.get("/evidence/timesheet/:id", requireAdmin, async (req, res) => {
   });
 });
 
+/** One's own picture always. Another person's needs an admin whose role still has the face check module. */
+function assertMaySeeFace(user: { deniedModules?: readonly string[] }, isOwner: boolean, isAdmin: boolean): void {
+  if (isOwner) return;
+  if (!isAdmin) throw new AppError(403, "Forbidden");
+  assertModule(user, "face");
+}
+
 /**
  * GET /face/image/attempt/:id — streams a stored capture. The whole reason this exists rather
  * than a static mount: authorisation. You may see an image only if it's your own face or you're
@@ -1403,7 +1413,7 @@ faceRouter.get("/image/attempt/:id", async (req, res) => {
 
   const isOwner = attempt.userId === req.user!.id;
   const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(req.user!.role);
-  if (!isOwner && !isAdmin) throw new AppError(403, "Forbidden");
+  assertMaySeeFace(req.user!, isOwner, isAdmin);
 
   await streamFaceImage(res, attempt.imagePath);
 });
@@ -1412,7 +1422,7 @@ faceRouter.get("/image/enrollment/:userId", async (req, res) => {
   const targetId = String(req.params.userId);
   const isOwner = targetId === req.user!.id;
   const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(req.user!.role);
-  if (!isOwner && !isAdmin) throw new AppError(403, "Forbidden");
+  assertMaySeeFace(req.user!, isOwner, isAdmin);
 
   const enrollment = await prisma.faceEnrollment.findUnique({
     where: { userId: targetId },

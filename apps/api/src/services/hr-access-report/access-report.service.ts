@@ -334,6 +334,7 @@ async function viewsOf(rows: readonly RawRow[]): Promise<HrAccessLogRow[]> {
         subject: subjectOf(row, action),
         detail: accessLogDetailOf(action, metaOf(row), documentId ? (docTypeBy.get(lower(documentId)) ?? null) : null),
         sensitive: info.sensitive,
+        holds: info.holds ?? null,
         ownData: isOwnRow(row),
         ip: row.ipAddress || null,
         // Gap fix A1: decoded here, never sent raw (the session panel's rule, utils/user-agent.ts).

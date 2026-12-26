@@ -28,6 +28,7 @@
 import { prisma } from "../config/prisma.js";
 import { emailBlocks } from "./mail-templates.js";
 import { dailyStatusTables, type FillScope } from "./weekly-digest-daily-status.service.js";
+import { ACTIVE_EMPLOYEE_WHERE, EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 const { dataTable, periodStrip, share, escape } = emailBlocks;
 
@@ -146,7 +147,18 @@ const hoursLabel = (n: number) => `${n.toFixed(1)}h`;
  * The personal half — what every recipient gets
  * ------------------------------------------------------------------ */
 
-async function personalTables(userId: string, periods: DigestPeriods): Promise<string> {
+/** What the reader's role still has ("Roles & access"): rows of a lost module are left out. */
+export interface DigestParts {
+  hours: boolean;
+  tickets: boolean;
+  changes: boolean;
+}
+const EVERYTHING: DigestParts = { hours: true, tickets: true, changes: true };
+/** Rows tagged with the part they belong to. */
+type PartRow = [part: keyof DigestParts, row: string[]];
+const rowsOf = (parts: DigestParts, rows: readonly PartRow[]) => rows.filter(([part]) => parts[part]).map(([, row]) => row);
+
+async function personalTables(userId: string, periods: DigestPeriods, parts: DigestParts): Promise<string> {
   const [week, month, year] = await Promise.all([
     totalsFor(periods.week, userId),
     totalsFor(periods.month, userId),
@@ -171,29 +183,35 @@ async function personalTables(userId: string, periods: DigestPeriods): Promise<s
     where: { assigneeId: userId, deletedAt: null, status: { notIn: ["RESOLVED", "CLOSED"] } }
   });
 
-  return (
-    periodStrip([
+  const strip = periodStrip([
       { label: periods.week.label, value: hoursLabel(week.hours), sub: `${week.ticketsResolved} resolved` },
       { label: "Month to date", value: hoursLabel(month.hours), sub: `${month.ticketsResolved} resolved` },
       { label: "Year to date", value: hoursLabel(year.hours), sub: `${year.ticketsResolved} resolved` }
-    ]) +
+    ]);
+  return (
+    // The strip mixes hours and tickets.
+    (parts.hours && parts.tickets ? strip : "") +
     dataTable({
       caption: "Your activity",
       head: ["", "Last week", "Month to date", "Year to date"],
-      rows: [
-        ["Approved hours", hoursLabel(week.hours), hoursLabel(month.hours), hoursLabel(year.hours)],
-        ["Tickets you raised", String(week.ticketsCreated), String(month.ticketsCreated), String(year.ticketsCreated)],
-        ["Tickets you resolved", String(week.ticketsResolved), String(month.ticketsResolved), String(year.ticketsResolved)],
-        ["Changes you raised", String(week.changesRaised), String(month.changesRaised), String(year.changesRaised)],
-        ["Changes you closed", String(week.changesClosed), String(month.changesClosed), String(year.changesClosed)],
+      rows: rowsOf(parts, [
+        ["hours", ["Approved hours", hoursLabel(week.hours), hoursLabel(month.hours), hoursLabel(year.hours)]],
+        ["tickets", ["Tickets you raised", String(week.ticketsCreated), String(month.ticketsCreated), String(year.ticketsCreated)]],
+        ["tickets", ["Tickets you resolved", String(week.ticketsResolved), String(month.ticketsResolved), String(year.ticketsResolved)]],
+        ["changes", ["Changes you raised", String(week.changesRaised), String(month.changesRaised), String(year.changesRaised)]],
+        ["changes", ["Changes you closed", String(week.changesClosed), String(month.changesClosed), String(year.changesClosed)]],
         // Open work is a SNAPSHOT, not a period total. The other two columns are dashes rather than a
         // repeated number, because repeating it under "month to date" would claim a measurement that
         // was never taken — and the note below says which column the figure belongs to.
-        ["Still assigned to you", String(openAssigned), "—", "—"]
-      ]
+        ["tickets", ["Still assigned to you", String(openAssigned), "—", "—"]]
+      ])
     }) +
     `<div style="font-size:11px;color:#64748B;margin:-2px 0 4px;">Hours count APPROVED timesheets only, the same basis as the portfolio and budget figures. "Still assigned to you" is a count as of this morning, not a total for a period. A change counts as closed only when it reaches CLOSED — cancelled and rejected changes are not delivered work.</div>` +
-    dataTable({
+    (parts.hours ? hoursByProjectTable() : "")
+  );
+
+  function hoursByProjectTable(): string {
+    return dataTable({
       caption: `Where your hours went — ${periods.week.label}`,
       head: ["Project", "Hours", "Share"],
       rows: byProject.map((r) => [
@@ -202,13 +220,32 @@ async function personalTables(userId: string, periods: DigestPeriods): Promise<s
         share(Number(r._sum.totalHours ?? 0), week.hours)
       ]),
       empty: "No approved hours last week."
-    })
-  );
+    });
+  }
 }
 
 /* ------------------------------------------------------------------ *
  * The team half — a manager's own reports, and nobody else's
  * ------------------------------------------------------------------ */
+
+const teamHeading = (week: Period) =>
+  `<div style="margin:26px 0 4px;font-size:13px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:#0F172A;">Your team — ${escape(week.label)}</div>`;
+
+/**
+ * One line for the people the per-person tables leave out because they are not employees (External), with their approved hours. Empty
+ * when they have none: a table that leaves hours out says so, and says nothing when there is nothing to say.
+ */
+async function externalHoursLine(week: Period, only: { managerId?: string } = {}): Promise<string> {
+  const rows = await prisma.timesheet.groupBy({
+    by: ["userId"],
+    where: { deletedAt: null, status: "APPROVED", workDate: { gte: week.from, lt: week.to }, user: { accountType: "EXTERNAL", ...only } },
+    _sum: { totalHours: true }
+  });
+  if (rows.length === 0) return "";
+  const hours = hoursLabel(rows.reduce((sum, r) => sum + Number(r._sum.totalHours ?? 0), 0));
+  const who = rows.length === 1 ? "1 person who is not an employee" : `${rows.length} people who are not employees`;
+  return `<div style="font-size:12px;color:#334155;margin:4px 0 8px;">Not in the table: ${who}, with ${hours} approved. Their hours count in the workspace and project totals.</div>`;
+}
 
 /**
  * WHY THIS EXISTS SEPARATELY FROM THE WORKSPACE HALF: a manager needs to see whether their people
@@ -223,11 +260,12 @@ async function personalTables(userId: string, periods: DigestPeriods): Promise<s
  */
 async function teamTables(managerId: string, periods: DigestPeriods): Promise<string> {
   const reports = await prisma.user.findMany({
-    where: { managerId, status: "ACTIVE", deletedAt: null, isAgent: false },
+    where: { managerId, ...ACTIVE_EMPLOYEE_WHERE },
     select: { id: true, name: true, email: true },
     orderBy: { name: "asc" }
   });
-  if (reports.length === 0) return "";
+  const external = await externalHoursLine(periods.week, { managerId });
+  if (reports.length === 0) return external && teamHeading(periods.week) + external;
 
   const ids = reports.map((r) => r.id);
 
@@ -261,7 +299,7 @@ async function teamTables(managerId: string, periods: DigestPeriods): Promise<st
   const loggedCount = reports.filter((r) => (hoursFor.get(r.id) ?? 0) > 0).length;
 
   return (
-    `<div style="margin:26px 0 4px;font-size:13px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:#0F172A;">Your team — ${escape(periods.week.label)}</div>` +
+    teamHeading(periods.week) +
     periodStrip([
       { label: "Team hours", value: hoursLabel(teamHours), sub: `${reports.length} report${reports.length === 1 ? "" : "s"}` },
       // The number a manager actually acts on: who did NOT file. Stated as a ratio rather than a
@@ -285,6 +323,7 @@ async function teamTables(managerId: string, periods: DigestPeriods): Promise<st
       }),
       empty: "No active reports."
     }) +
+    external +
     `<div style="font-size:11px;color:#64748B;margin:-2px 0 4px;">Your direct reports only. Hours are APPROVED timesheets for last week; "Open now" is a count as of this morning.</div>`
   );
 }
@@ -303,7 +342,7 @@ async function workspaceTables(periods: DigestPeriods): Promise<string> {
   const [byUser, byProject, openByPriority, totalOpen] = await Promise.all([
     prisma.timesheet.groupBy({
       by: ["userId"],
-      where: { deletedAt: null, status: "APPROVED", workDate: { gte: periods.week.from, lt: periods.week.to } },
+      where: { deletedAt: null, status: "APPROVED", workDate: { gte: periods.week.from, lt: periods.week.to }, user: EMPLOYEE_WHERE },
       _sum: { totalHours: true },
       orderBy: { _sum: { totalHours: "desc" } },
       take: 12
@@ -323,6 +362,7 @@ async function workspaceTables(periods: DigestPeriods): Promise<string> {
     prisma.ticket.count({ where: { deletedAt: null, status: { notIn: ["RESOLVED", "CLOSED"] } } })
   ]);
 
+  const external = await externalHoursLine(periods.week);
   const [users, projects] = await Promise.all([
     byUser.length
       ? prisma.user.findMany({ where: { id: { in: byUser.map((r) => r.userId) } }, select: { id: true, name: true } })
@@ -363,8 +403,9 @@ async function workspaceTables(periods: DigestPeriods): Promise<string> {
         hoursLabel(Number(r._sum.totalHours ?? 0)),
         share(Number(r._sum.totalHours ?? 0), week.hours)
       ]),
-      empty: "No approved hours anywhere last week."
+      empty: "No employee has approved hours last week."
     }) +
+    external +
     dataTable({
       caption: `By project — ${periods.week.label}`,
       head: ["Project", "Hours", "Share"],
@@ -416,14 +457,19 @@ export async function buildDigestTables(params: {
    * Omitted, the section is left out — the digest as it was.
    */
   fillScope?: FillScope;
+  parts?: DigestParts;
 }): Promise<string> {
-  let html = await personalTables(params.userId, params.periods);
+  const parts = params.parts ?? EVERYTHING;
+  let html = await personalTables(params.userId, params.periods, parts);
 
   // Straight after the personal figures: which days each person in view filled and which they did
   // not is the first thing the reader wants, and it reads as part of "your week", not an appendix.
-  if (params.fillScope) {
+  if (params.fillScope && parts.hours) {
     html += await dailyStatusTables({ userId: params.userId, period: params.periods.week, scope: params.fillScope });
   }
+
+  // The team and workspace tables mix hours, tickets and changes in one row, so they need all three.
+  if (!parts.hours || !parts.tickets || !parts.changes) return html;
 
   // A WORKSPACE recipient still gets their team section when they have reports — the workspace
   // table is 12 rows of everybody and does not answer "did MY people file this week".

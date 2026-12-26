@@ -25,9 +25,9 @@
  * Locks: everything here reads through the caller's transaction client, under the engine's User lock, PLAINLY (the apply
  * locks the HrExit row itself, D14). The settings and profile rows are read, never locked.
  */
-import type { Prisma } from "@prisma/client";
+import type { HrChangeKind, Prisma } from "@prisma/client";
 import { z } from "zod";
-import { HR_EXIT_DAY_MESSAGE, HR_EXIT_TYPE_LABELS, hrExitTypes, type HrChangeKind, type HrExitType } from "@timesheet/shared";
+import { HR_EXIT_DAY_MESSAGE, HR_EXIT_TYPE_LABELS, hrExitTypes, type HrExitType } from "@timesheet/shared";
 import { serverTimezone } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
@@ -35,15 +35,16 @@ import { todayKeyFor } from "../attendance-day-status.js";
 import { auditTx } from "../audit.service.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import { HR_EXIT_CREATING_KINDS, HR_EXIT_ENTITY, assertHrExitLastDay, hrExitNoticeDays } from "./exit-access.js";
+import { ensureExitClearance } from "../hr-exit-work/clearance.js";
 import { ensureExitChecklist } from "./exit-checklist.js";
 import { noticeHrExit } from "./exit-notices.js";
 import { hrExitOpen } from "./exit-writes.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "../people-visibility.service.js";
 
 /** Every exit handler's field (D7): one pending request per kind and person. */
 export const HR_EXIT_FIELD = "exit";
 /** The statuses of an open exit (D2). */
 export const HR_EXIT_OPEN_STATUSES = ["SUBMITTED", "ACCEPTED"] as const;
-const ACTIVE_HUMAN = { status: "ACTIVE", deletedAt: null, isAgent: false } as const;
 const HRMS_SETTINGS_ID = "global";
 const ID_MAX = 191;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -125,9 +126,9 @@ export function assertHrExitDay(day: string, today: string = hrExitToday()): voi
   assertHrExitLastDay(day, today);
 }
 
-/** The subject is an active human (the engine checks it at create; this holds at approval too). */
+/** The subject is an active employee (the engine checks it at create; this holds at approval too). */
 export async function assertHrExitActiveSubject(tx: Prisma.TransactionClient, userId: string): Promise<void> {
-  const person = await tx.user.findFirst({ where: { id: userId, ...ACTIVE_HUMAN }, select: { id: true } });
+  const person = await tx.user.findFirst({ where: { id: userId, ...ACTIVE_EMPLOYEE_WHERE }, select: { id: true } });
   if (!person) throw personNotFound();
 }
 
@@ -189,5 +190,6 @@ export async function hrExitIdOfRequest(requestId: string): Promise<string | nul
 /** D9, D16, after the acceptance committed: the exit checklist, then the notices (the subject included). Neither throws. */
 export async function afterHrExitAccepted(exitId: string, checkerId: string): Promise<void> {
   await ensureExitChecklist(exitId);
+  await ensureExitClearance(exitId);
   await noticeHrExit("accepted", exitId, checkerId);
 }

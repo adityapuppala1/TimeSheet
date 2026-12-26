@@ -20,6 +20,7 @@
  */
 import type { ChatIntegration, ChatPlatform } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { isSubModuleAllowed } from "./module-access.service.js";
 import { audit } from "./audit.service.js";
 import { classifyChatMessage, getGlobalAISettings, EXTERNAL_INTAKE_CONFIDENCE_CEILING } from "./ai.service.js";
 import { sendChatReply } from "./chat-outbound.service.js";
@@ -79,7 +80,7 @@ async function tryReply(integration: ChatIntegration, message: ParsedInboundChat
 
 export async function processInboundChatMessage(message: ParsedInboundChatMessage): Promise<ChatProcessResult> {
   const aiSettings = await getGlobalAISettings();
-  if (!aiSettings.aiEnabled || !aiSettings.chatIngestionEnabled) {
+  if (!aiSettings.aiEnabled || !aiSettings.chatIngestionEnabled || !(await isSubModuleAllowed("tickets.items"))) {
     return { created: false, reason: "CHAT_INTAKE_DISABLED" };
   }
 

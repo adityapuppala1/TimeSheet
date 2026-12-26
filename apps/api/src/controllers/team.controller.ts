@@ -11,7 +11,8 @@ import { prisma } from "../config/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { countApprovalSlaBreaches, countApprovalSlaBreachesBy } from "../services/approval-sla-breaches.service.js";
-import { COUNTED_PEOPLE } from "../services/people-visibility.service.js";
+import { COUNTED_PEOPLE, EXTERNAL_PEOPLE, isEmployee } from "../services/people-visibility.service.js";
+import { hasModule } from "../services/module-access.service.js";
 import { searchPeople } from "../services/people-search.service.js";
 import { ACTIVE_AUDIENCE_WHERE, AUDIENCE_MAX } from "../services/hr-policy-library/policy-audience.js";
 import { hrSharedRateLimit } from "../middleware/hr-shared-rate-limit.js";
@@ -68,7 +69,10 @@ teamRouter.get("/reports", async (req, res) => {
 
   // Aggregated in the database, over a stated window. This used to load every timesheet each
   // report had ever logged and count them in Node — the page got slower every week anybody worked.
-  const [byStatus, pendingNow, breachesByPerson] = ids.length
+  // Hours and counts of other people's entries belong to "Approve time", like the hours trend below. Without it only the people
+  // are shown, and nothing is counted.
+  const withFigures = hasModule(req.user, "timesheets.approvals");
+  const [byStatus, pendingNow, breachesByPerson] = ids.length && withFigures
     ? await Promise.all([
         prisma.timesheet.groupBy({
           by: ["userId", "status"],
@@ -84,6 +88,7 @@ teamRouter.get("/reports", async (req, res) => {
     : [[], [], new Map<string, number>()];
 
   const enriched = reports.map((person) => {
+    if (!withFigures) return { ...person, role: person.role.name, stats: null };
     const mine = byStatus.filter((g) => g.userId === person.id);
     const countOf = (status: string) => mine.find((g) => g.status === status)?._count._all ?? 0;
     const approvedHours = Number(mine.find((g) => g.status === "APPROVED")?._sum.totalHours ?? 0);
@@ -248,17 +253,17 @@ teamRouter.get("/escalations", async (req, res) => {
  * High-level approval SLA snapshot for the manager dashboard.
  */
 teamRouter.get("/sla-summary", async (req, res) => {
-  const myReportIds = (
-    await prisma.user.findMany({
-      // Same roster as `/reports` renders, so the card and the list beside it cannot disagree
-      // about who is on this team.
-      where: { managerId: req.user!.id, ...COUNTED_PEOPLE },
-      select: { id: true }
-    })
-  ).map((u) => u.id);
+  // Everybody whose entries wait for this manager, employee or not: an External person's submission has to be decided as well.
+  // The list beside the cards holds employees only, so the page says how many people it leaves out (`notEmployees`).
+  const myReports = await prisma.user.findMany({
+    where: { managerId: req.user!.id, OR: [COUNTED_PEOPLE, EXTERNAL_PEOPLE] },
+    select: { id: true, accountType: true }
+  });
+  const myReportIds = myReports.map((u) => u.id);
+  const notEmployees = myReports.filter((u) => !isEmployee(u)).length;
 
   if (myReportIds.length === 0) {
-    return res.json({ submitted: 0, breached: 0, breachedLastWeek: 0, approvedThisWeek: 0, approvedLastWeek: 0, openEscalations: 0 });
+    return res.json({ notEmployees, submitted: 0, breached: 0, breachedLastWeek: 0, approvedThisWeek: 0, approvedLastWeek: 0, openEscalations: 0 });
   }
 
   // "Now" figures (pending, open escalations) carry no comparison: their old "vs yesterday" was the
@@ -287,6 +292,7 @@ teamRouter.get("/sla-summary", async (req, res) => {
   ]);
 
   res.json({
+    notEmployees,
     submitted,
     /** Approval deadlines that fell today (IST) and passed before a decision, and the same day last week. */
     breached,

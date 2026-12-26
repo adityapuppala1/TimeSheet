@@ -90,6 +90,9 @@ export const attendanceSettingsBody = z
     punchInReminderHour: z.number().int().min(0).max(23),
     punchInReminderEnabled: z.boolean(),
     missedDayReasonEnabled: z.boolean(),
+    // Programme phase 9 D22: the weekly roster. Switching it off takes the published days to come away (settings-save.service.ts).
+    rosterEnabled: z.boolean(),
+    rosterSwapsEnabled: z.boolean(),
     // Punch/leave guards: the next-day nudge (person) and the weekly in-app digest (managers). ON by default.
     unexplainedDayNudgeEnabled: z.boolean(),
     // The 9 AM notification copy of that nudge (bell + email). OFF by default.

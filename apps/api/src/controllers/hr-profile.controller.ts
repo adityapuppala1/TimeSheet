@@ -58,8 +58,10 @@ import { getHrProfileView, listHrDirectory, revealHrProfileField, updateHrProfil
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DIRECTORY_TAKE_MAX = 50;
 const SEARCH_MAX = 100;
-/** What a subject sees on a profile page: PROFILE_SENSITIVE only (plan 2 D5). */
-const PROFILE_KINDS = ["PROFILE_SENSITIVE"] as const;
+/** What a subject sees on a profile page: changes to it (plan 2 D5), those given before joining included. */
+const PROFILE_KINDS = ["PROFILE_SENSITIVE", "JOINING_DETAILS"] as const;
+/** Their own list adds what they asked about their documents, so Cancel stays in reach when HR has replaced or deleted the document since. */
+const OWN_KINDS = [...PROFILE_KINDS, "DOCUMENT_CHANGE"] as const;
 
 const revealBody = z.strictObject({ field: z.enum(hrProfileSensitiveFields, "Choose a field to show.") });
 /** Query values stay strings (the service reads them as text); a repeated key arrives as an array and is refused. */
@@ -76,7 +78,7 @@ const directoryQuery = z.strictObject({
 
 function actorOf(req: Request): HrActor {
   const user = req.user!;
-  return { id: user.id, role: user.role, permissions: user.permissions ?? [], ip: req.ip };
+  return { id: user.id, role: user.role, permissions: user.permissions ?? [], deniedModules: user.deniedModules, ip: req.ip };
 }
 
 /** The caller's own id: the subject of every /profile/me route. */
@@ -130,7 +132,7 @@ hrProfileRouter.post("/me/requests", async (req, res) => {
 });
 
 hrProfileRouter.get("/me/requests", async (req, res) => {
-  res.json(await listSubjectHrChanges(actorOf(req), selfOf(req), PROFILE_KINDS));
+  res.json(await listSubjectHrChanges(actorOf(req), selfOf(req), OWN_KINDS));
 });
 
 hrProfileRouter.use(hrRouteErrors("hr-profile"));

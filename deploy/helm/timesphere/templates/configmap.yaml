@@ -35,6 +35,7 @@ data:
   # apps/api/src/utils/egress.ts. A cluster deployment is the case where leaving this open
   # matters most: the pod can reach the cloud metadata endpoint and every ClusterIP service.
   ALLOW_PRIVATE_NETWORK_EGRESS: {{ .Values.env.allowPrivateNetworkEgress | quote }}
+  HR_TEST_CONNECTIONS: {{ .Values.env.hrTestConnections | quote }}
   TENANT_DB_CONNECTION_LIMIT: {{ .Values.env.tenantDbConnectionLimit | quote }}
   ACCESS_TOKEN_TTL: {{ .Values.env.accessTokenTtl | quote }}
   REFRESH_TOKEN_TTL_DAYS: {{ .Values.env.refreshTokenTtlDays | quote }}

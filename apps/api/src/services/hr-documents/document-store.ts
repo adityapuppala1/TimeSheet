@@ -58,6 +58,24 @@ import {
 } from "../../utils/hr-crypto.js";
 
 export const HR_DOCUMENT_ENTITY = "HrDocument";
+/** Programme phase 3 D9: a candidate's resume, in the same tree and format under its own AAD entity. */
+export const HR_CANDIDATE_FILE_ENTITY = "HrCandidateFile";
+/** Programme phase 7 D4: files on HR cases, on private reports, and receipts. */
+export const HR_CASE_FILE_ENTITY = "HrCaseFile";
+export const HR_PRIVATE_CASE_FILE_ENTITY = "HrPrivateCaseFile";
+export const HR_RECEIPT_FILE_ENTITY = "HrReceiptFile";
+/** The certificate of a training. */
+export const HR_TRAINING_FILE_ENTITY = "HrTrainingCertificate";
+/** The report of a background check, or a signed letter. */
+export const HR_SERVICE_FILE_ENTITY = "HrServiceFile";
+export type HrFileEntity =
+  | typeof HR_DOCUMENT_ENTITY
+  | typeof HR_CANDIDATE_FILE_ENTITY
+  | typeof HR_CASE_FILE_ENTITY
+  | typeof HR_PRIVATE_CASE_FILE_ENTITY
+  | typeof HR_RECEIPT_FILE_ENTITY
+  | typeof HR_TRAINING_FILE_ENTITY
+  | typeof HR_SERVICE_FILE_ENTITY;
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
@@ -81,8 +99,8 @@ function storeDir(): string {
   return dirOverride ?? hrDocumentsDir();
 }
 
-export function hrDocumentAad(orgId: string, documentId: string, field: "file" | "dataKey"): HrAad {
-  return { orgId, entity: HR_DOCUMENT_ENTITY, id: documentId, field };
+export function hrDocumentAad(orgId: string, documentId: string, field: "file" | "dataKey", entity: HrFileEntity = HR_DOCUMENT_ENTITY): HrAad {
+  return { orgId, entity, id: documentId, field };
 }
 
 /** "<orgId>/<documentId>.bin"; throws Error unless both are UUIDs (isOrgSegment shape). */
@@ -222,7 +240,7 @@ export interface SealedHrFile {
 /** Ring first (503 HR_KEYS_MISSING before anything is written). New DEK; encryptHrFile; wrapHrDataKey; mkdir <dir>/<orgId> 0o700;
  *  write "<id>.bin.tmp-<random>" 0o600, fsync, link onto "<id>.bin" (never overwritten), fsync the directory; zero the DEK.
  *  Any filesystem failure, an existing target included, is 500 HR_DOCUMENT_WRITE_FAILED "This document's file could not be stored." */
-export async function writeHrDocumentFile(documentId: string, plaintext: Buffer): Promise<SealedHrFile> {
+export async function writeHrDocumentFile(documentId: string, plaintext: Buffer, entity: HrFileEntity = HR_DOCUMENT_ENTITY): Promise<SealedHrFile> {
   const ring = getHrKeyRing();
   const { orgId } = requireTenantContext();
   const storageKey = hrDocumentStorageKey(orgId, documentId);
@@ -232,8 +250,8 @@ export async function writeHrDocumentFile(documentId: string, plaintext: Buffer)
   let blob: Buffer;
   let dataKeyEnc: string;
   try {
-    blob = encryptHrFile(plaintext, dek, hrDocumentAad(orgId, documentId, "file"));
-    dataKeyEnc = wrapHrDataKey(dek, hrDocumentAad(orgId, documentId, "dataKey"), ring);
+    blob = encryptHrFile(plaintext, dek, hrDocumentAad(orgId, documentId, "file", entity));
+    dataKeyEnc = wrapHrDataKey(dek, hrDocumentAad(orgId, documentId, "dataKey", entity), ring);
   } finally {
     dek.fill(0);
   }
@@ -314,15 +332,15 @@ async function readRemoteBlob(orgId: string, documentId: string): Promise<Buffer
 
 /** unwrap -> read -> decrypt -> sha256 must equal row.sha256 (500 HR_DOCUMENT_CORRUPT). A missing file is 500 HR_DOCUMENT_FILE_MISSING
  *  "This document's file is missing from storage. Ask whoever runs the server to restore the HR storage backup." */
-export async function readHrDocumentFile(row: { id: string; storageKey: string; dataKeyEnc: string; sha256: string }): Promise<Buffer> {
+export async function readHrDocumentFile(row: { id: string; storageKey: string; dataKeyEnc: string; sha256: string }, entity: HrFileEntity = HR_DOCUMENT_ENTITY): Promise<Buffer> {
   const ring = getHrKeyRing();
   const { orgId } = requireTenantContext();
   const file = hrDocumentPath(row.storageKey, row.id);
-  const dek = unwrapHrDataKey(row.dataKeyEnc, hrDocumentAad(orgId, row.id, "dataKey"), ring);
+  const dek = unwrapHrDataKey(row.dataKeyEnc, hrDocumentAad(orgId, row.id, "dataKey", entity), ring);
   let plaintext: Buffer;
   try {
     const blob = (await readRemoteBlob(orgId, row.id)) ?? (await readBlob(file, row.id));
-    plaintext = decryptHrFile(blob, dek, hrDocumentAad(orgId, row.id, "file"));
+    plaintext = decryptHrFile(blob, dek, hrDocumentAad(orgId, row.id, "file", entity));
   } finally {
     dek.fill(0);
   }

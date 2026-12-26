@@ -18,6 +18,7 @@ import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
 import { zonedWallTimeToUtc } from "../utils/recipient-time.js";
 import { ingestPunch, parseInstant, type IngestResult } from "./attendance-ingest.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "./people-visibility.service.js";
 
 export const CSV_MAX_ROWS = 5000;
 export const CSV_MAX_CHARS = 1_000_000;
@@ -104,7 +105,7 @@ function personWhere(identifier: string, matchField: AttendanceMatchField) {
 
 async function findPerson(identifier: string, matchField: AttendanceMatchField) {
   const where = personWhere(identifier, matchField);
-  return prisma.user.findFirst({ where: { ...where, status: "ACTIVE", deletedAt: null }, select: { id: true, name: true, timezone: true } });
+  return prisma.user.findFirst({ where: { ...where, ...ACTIVE_EMPLOYEE_WHERE }, select: { id: true, name: true, timezone: true } });
 }
 
 interface RawRow {
@@ -119,7 +120,7 @@ interface RawRow {
 function validateRow(line: number, f: RawRow, person: CsvRow["person"]): CsvRow {
   const errors: string[] = [];
   if (!f.identifier) errors.push("identifier is empty");
-  else if (!person) errors.push("no active person matches this identifier");
+  else if (!person) errors.push("no active employee matches this identifier");
   const dateOk = realDate(f.date);
   if (!dateOk) errors.push("date must be YYYY-MM-DD");
   if (!f.punchIn) errors.push("punch_in is empty");

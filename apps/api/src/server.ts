@@ -41,6 +41,13 @@ import { startHrChecklistDigestWorker } from "./workers/hr-checklist-digest.work
 import { startHrProbationReviewWorker } from "./workers/hr-probation-review.worker.js";
 import { startHrExitWorker } from "./workers/hr-exit.worker.js";
 import { startHrPayrollWorker } from "./workers/hr-payroll.worker.js";
+import { startRosterSwapWorker } from "./workers/roster-swap.worker.js";
+import { startHrPerformanceWorker } from "./workers/hr-performance.worker.js";
+import { startHrHiringRetentionWorker } from "./workers/hr-hiring-retention.worker.js";
+import { startHrInterviewsOffersWorker } from "./workers/hr-interviews-offers.worker.js";
+import { startHrJoiningWorker } from "./workers/hr-joining.worker.js";
+import { startHrNewsWorker } from "./workers/hr-news.worker.js";
+import { startHrServicesWorker } from "./workers/hr-services.worker.js";
 import { startHrRetentionWorker } from "./workers/hr-retention.worker.js";
 import { startHrAccessLogRetentionWorker } from "./workers/hr-access-log-retention.worker.js";
 import { startWebhookRetryWorker } from "./workers/webhook-retry.worker.js";
@@ -267,6 +274,13 @@ server.on("listening", async () => {
   startHrExitWorker();
   startHrPayrollWorker();
   startHrRetentionWorker();
+  startHrHiringRetentionWorker();
+  startHrInterviewsOffersWorker();
+  startHrJoiningWorker();
+  startHrNewsWorker();
+  startHrServicesWorker();
+  startHrPerformanceWorker();
+  startRosterSwapWorker();
   startHrAccessLogRetentionWorker();
   startIdentityWeeklyDigestWorker();
   startWebhookRetryWorker();

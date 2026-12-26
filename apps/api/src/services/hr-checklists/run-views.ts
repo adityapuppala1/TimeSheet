@@ -40,6 +40,7 @@ import {
   hrStrictObject,
   isHealthHrDocumentType,
   permissions,
+  type HrChecklistAction,
   type HrChecklistDocumentState,
   type HrChecklistKind as SharedHrChecklistKind,
   type HrChecklistOwnerRole as SharedHrChecklistOwnerRole,
@@ -66,6 +67,7 @@ import { AppError } from "../../middleware/error.js";
 import { todayKeyFor } from "../attendance-day-status.js";
 import { sameUserId } from "../hr-change/eligibility.js";
 import type { HrActor } from "../hr-change/registry.js";
+import { isHrAssetKeeper } from "../hr-assets/keepers.js";
 import { visibleHrSubject } from "../hr-profile/profile.service.js";
 import { getHrmsStatus } from "../hrms-settings.service.js";
 import { isHrPreJoinerActive } from "../hr-pre-joiners/pre-joiner-rules.js";
@@ -95,6 +97,8 @@ const MY_TASKS_MAX = 200;
 const OPEN_TASK_STATUSES = ["TODO", "BLOCKED"] as const;
 /** On-file document statuses (D9): REJECTED counts for nothing, so it is never read. */
 const ON_FILE_STATUSES = ["PENDING", "VERIFIED", "NOT_REQUIRED"] as const;
+/** What opens the asset register. */
+const ASSET_ACTIONS: readonly (string | null)[] = ["ASSETS", "ASSETS_BACK"] satisfies HrChecklistAction[];
 const RUN_STATUS_OF = { open: "OPEN", done: "DONE", cancelled: "CANCELLED" } as const;
 
 const holds = (actor: HrActor, key: string) => actor.permissions.includes(key);
@@ -134,6 +138,7 @@ export const HR_CHECKLIST_TASK_SELECT = {
   dueDate: true,
   required: true,
   requiresDocumentTypeId: true,
+  action: true,
   sortOrder: true,
   status: true,
   note: true,
@@ -211,6 +216,8 @@ export interface HrChecklistLookups {
   documents: ReadonlyMap<string, HrChecklistDocumentState>;
   /** 4b D10: pre-joiner subjects by lower-cased id (name and active state only). Absent: none was read. */
   preJoiners?: ReadonlyMap<string, Person>;
+  /** Programme phase 5 D23: the viewer runs the asset register without an HR role. Read only when a task opens it. */
+  assetKeeper?: boolean;
 }
 
 export interface TaskViewContext extends HrChecklistLookups {
@@ -288,7 +295,9 @@ export async function loadHrChecklistLookups(
   const typeIds = [...new Set(items.map((i) => i.task.requiresDocumentTypeId).filter((id): id is string => id !== null))];
   const personIds = [...items.flatMap((i) => [i.task.assigneeId, i.task.doneById, i.subjectUserId]), ...extraPeople];
   const preJoinerRuns = [...items, ...extraPreJoiners.map((preJoinerId) => ({ subjectUserId: null, preJoinerId }))];
-  const [people, preJoiners, typeRows] = await Promise.all([
+  const asksKeeper = !holds(actor, permissions.HR_VIEW) && items.some((i) => ASSET_ACTIONS.includes(i.task.action));
+  const [assetKeeper, people, preJoiners, typeRows] = await Promise.all([
+    asksKeeper ? isHrAssetKeeper(actor, db) : false,
     loadPeople(db, personIds),
     loadPreJoiners(db, preJoinerRuns),
     typeIds.length === 0 ? Promise.resolve([]) : db.hrDocumentType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true, category: true } })
@@ -306,7 +315,7 @@ export async function loadHrChecklistLookups(
   ]);
   const documents = new Map<string, HrChecklistDocumentState>();
   for (const [key, docs] of [...userDocs, ...preJoinerDocs]) documents.set(key, hrChecklistDocumentState(docs));
-  return { people, types, documents, preJoiners };
+  return { people, types, documents, preJoiners, assetKeeper };
 }
 
 /* ------------------------------------------------------------------ *
@@ -363,6 +372,14 @@ function documentRequirement(row: TaskRow, ctx: TaskViewContext): HrChecklistTas
   return { typeName, state };
 }
 
+/** Programme phase 5 D14: what the task opens. The register refuses whoever is neither HR nor a keeper, so they are not sent there; the
+ *  person themselves goes to their own equipment. */
+function actionFor(row: TaskRow, ctx: TaskViewContext): HrChecklistAction | null {
+  if (!ASSET_ACTIONS.includes(row.action)) return row.action as HrChecklistAction | null;
+  const own = ctx.run.subjectUserId !== null && sameUserId(ctx.actor.id, ctx.run.subjectUserId);
+  return own || ctx.assetKeeper === true || holds(ctx.actor, permissions.HR_VIEW) ? (row.action as HrChecklistAction) : null;
+}
+
 /** The one task view builder (D9, D13): dueState, documentRequirement words, `can` from D5/D7 for this actor. Exported for Task 4. */
 export function hrChecklistTaskView(row: TaskRow, ctx: TaskViewContext): HrChecklistTaskView {
   const status = row.status as SharedHrChecklistTaskStatus;
@@ -385,6 +402,7 @@ export function hrChecklistTaskView(row: TaskRow, ctx: TaskViewContext): HrCheck
     doneAt: row.doneAt?.toISOString() ?? null,
     doneBy: doneBy?.ref ?? null,
     documentRequirement: documentRequirement(row, ctx),
+    action: actionFor(row, ctx),
     can: taskPowers(row, ctx)
   };
 }

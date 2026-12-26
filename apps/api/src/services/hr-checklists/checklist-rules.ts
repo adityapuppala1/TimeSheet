@@ -19,6 +19,7 @@ import {
   type HrChecklistTaskStatus as SharedHrChecklistTaskStatus
 } from "@timesheet/shared";
 import { sameUserId } from "../hr-change/eligibility.js";
+import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
 
 const DAY_MS = 86_400_000;
 const EPOCH = "1970-01-01";
@@ -57,7 +58,7 @@ export function hrChecklistDueState(status: SharedHrChecklistTaskStatus, dueDate
 
 /** The Prisma where of an active human (D4): ACTIVE (not deactivated, not awaiting verification), not deleted, not an AI agent.
  *  A plain object so this module stays Prisma-free; spread it into a UserWhereInput. */
-export const HR_CHECKLIST_ACTIVE_HUMAN_WHERE = { status: "ACTIVE", deletedAt: null, isAgent: false } as const;
+export const HR_CHECKLIST_ACTIVE_HUMAN_WHERE = ACTIVE_PERSON_WHERE;
 
 /** The same rule over a row already read. */
 export function isHrChecklistActiveHuman(user: { status: string; deletedAt: Date | null; isAgent: boolean }): boolean {

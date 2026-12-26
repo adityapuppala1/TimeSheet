@@ -5,8 +5,8 @@
  * email (User.email; the user decided colleagues may see it), the manager's id and name, and the reporting line (the manager
  * chain, top first, names only). NEVER the personal email, phone, HR profile fields, salary, documents or role.
  *
- * WHO IS FINDABLE: active humans only (ACTIVE_AUDIENCE_WHERE, the policy audience's filter: no inactive, deleted, agent or
- * "@system.local" service accounts). The tenant is the request's database (tenant context), so another workspace is
+ * WHO IS FINDABLE: active employees only (ACTIVE_AUDIENCE_WHERE, the policy audience's filter: no inactive or deleted accounts, no
+ * external and system ones). The tenant is the request's database (tenant context), so another workspace is
  * unreachable. A query shorter than PEOPLE_SEARCH_MIN_QUERY is an empty list; at most PEOPLE_SEARCH_MAX results.
  */
 import type { Prisma } from "@prisma/client";

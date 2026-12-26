@@ -13,6 +13,7 @@ import { dispatchNotification } from "../services/notify.service.js";
 import { templates } from "../services/mail-templates.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
+import { ACTIVE_EMPLOYEE_WHERE } from "../services/people-visibility.service.js";
 
 const REMINDER_OFFSET_DAYS = [3, 1] as const;
 
@@ -51,14 +52,14 @@ export async function processDeadlineReminders(now: Date = new Date()) {
     const loggedIds = new Set(recentEntries.map((entry) => entry.userId));
 
     const assignees = await prisma.userProjectAssignment.findMany({
-      where: { projectId: project.id, user: { status: "ACTIVE", deletedAt: null } },
+      where: { projectId: project.id, user: ACTIVE_EMPLOYEE_WHERE },
       select: { user: { select: { id: true, name: true } } }
     });
 
     const targets = assignees.length
       ? assignees.map((row) => row.user).filter((u) => !loggedIds.has(u.id))
       : await prisma.user.findMany({
-          where: { status: "ACTIVE", deletedAt: null, role: { name: "EMPLOYEE" } },
+          where: { ...ACTIVE_EMPLOYEE_WHERE, role: { name: "EMPLOYEE" } },
           select: { id: true, name: true }
         });
 

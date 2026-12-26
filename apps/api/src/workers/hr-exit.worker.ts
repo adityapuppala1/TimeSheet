@@ -14,13 +14,22 @@
  *   - It IGNORES the People (HR) switches (D1): an accepted exit is completed even after offboarding was switched off or
  *     the plan downgraded. The decision was made; a switch must never keep a leaver's access.
  *
+ * The same tick moves approval requests on (programme phase 2 D6): steps past their time limit, or waiting for someone who left.
+ * That sweep honours the module switches, and its failure never stops the exits. Then the support modules (programme phase 7:
+ * services/hr-support/ticks.ts): HR cases past their time, the committee's dates, and the text of new policies. Then leavers (phase 8: services/hr-exit-work/ticks.ts):
+ * settlement dates, clearance and their alerts. Neither throws.
+ *
  * "The end of the last working day" is midnight in the person's zone, else the workspace zone (gap fix C1, replacing plan 6
  * D17's server midnight): zones end a day at different hours, hence the hourly tick. This file logs the org slug and counts
  * only.
  */
 import cron from "node-cron";
 import { requireTenantContext } from "../config/tenant-context.js";
+import { escalateHrApprovals } from "../services/hr-approval-requests/approval-requests.service.js";
 import { runHrExitDeactivation } from "../services/hr-offboarding/exit-deactivation.js";
+import { runHrExitWorkHourly } from "../services/hr-exit-work/ticks.js";
+import { runHrPayHourly } from "../services/hr-pay/ticks.js";
+import { runHrSupportHourly } from "../services/hr-support/ticks.js";
 import { serverTimezone } from "../config/env.js";
 import { todayKeyFor } from "../services/attendance-day-status.js";
 import { claimJobPeriod, runOncePerTick } from "../services/job-claim.service.js";
@@ -52,6 +61,28 @@ export async function runHrExitForOrg(now: Date = new Date(), options: { reconci
   );
 }
 
+/** One org's approval sweep, logged by slug and count. Never throws: the exits above come first. */
+export async function runHrApprovalSweepForOrg(now: Date = new Date()): Promise<void> {
+  try {
+    const { moved } = await escalateHrApprovals(now);
+    if (moved > 0) console.info(`[hr-approvals] ${requireTenantContext().orgSlug}: ${moved} approval step(s) moved on.`);
+  } catch (error) {
+    console.error(`[hr-approvals] ${requireTenantContext().orgSlug}: the sweep failed: ${errorCodeOf(error)}`);
+  }
+}
+
+/** Exits first, so a step waiting for someone who leaves now moves on in the same tick. Neither stops the other. */
+async function runHrTickForOrg(now: Date, reconcile: boolean): Promise<void> {
+  try {
+    await runHrExitForOrg(now, { reconcile });
+  } finally {
+    await runHrApprovalSweepForOrg(now);
+    await runHrSupportHourly(now);
+    await runHrExitWorkHourly();
+    await runHrPayHourly();
+  }
+}
+
 /** Hourly at :30 (C1). */
 export function startHrExitWorker(): void {
   if (started) return;
@@ -63,7 +94,7 @@ export function startHrExitWorker(): void {
     runOncePerTick("hr-exit", "hour", async () => {
       const reconcile = await hrExitReconcileDue(now);
       await runForEveryOrg("hr-exit", async () => {
-        await runHrExitForOrg(now, { reconcile });
+        await runHrTickForOrg(now, reconcile);
       });
     })
       .catch((error) => console.error(`[hr-exit] run failed: ${errorCodeOf(error)}`))

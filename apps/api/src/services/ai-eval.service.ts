@@ -47,6 +47,7 @@ import {
   suggestStaleTicketNextAction
 } from "./ai.service.js";
 import { findCapability } from "./ai-capability.registry.js";
+import { isHrDataExample } from "./hr-ai-provider.js";
 
 /** A run this size already costs real money; past it you're paying to re-learn what you know. */
 export const MAX_ITEMS_PER_RUN = 100;
@@ -385,7 +386,7 @@ export function scoreContains(expected: string, actual: string): Score {
  * so grading passes through the same budget gate as the work it grades — a judge that could spend
  * outside the budget would be a hole in the exact control this runner exists to respect.
  */
-export async function scoreWithJudge(params: { expected: string; actual: string }): Promise<Score> {
+export async function scoreWithJudge(params: { expected: string; actual: string; hrData?: boolean }): Promise<Score> {
   const settings = await getGlobalAISettings();
   if (!settings.aiEvalJudgeEnabled) {
     // Degrade to the free check rather than failing the run — a scoring method being switched off
@@ -524,7 +525,7 @@ export async function executeEvalRun(runId: string): Promise<void> {
       }
 
       output = await replayer.invoke(parsed.data);
-      score = await scoreItem(item, output, replayer.structured);
+      score = await scoreItem(item, output, replayer.structured, isHrDataExample(run.dataset.feature, item.inputParamsJson));
     } catch (error) {
       const err = error as AppError & { statusCode?: number };
       // Layer 2: the capability's own budget gate fired. Everything scored so far is real and
@@ -572,9 +573,9 @@ async function monthSpend(): Promise<number> {
   return Number(agg._sum.costUsdEstimate ?? 0);
 }
 
-async function scoreItem(item: { expectedKind: string; expectedOutput: string }, output: string, structured: boolean): Promise<Score> {
+async function scoreItem(item: { expectedKind: string; expectedOutput: string }, output: string, structured: boolean, hrData: boolean): Promise<Score> {
   if (item.expectedKind === "EXACT_FIELDS") return scoreExactFields(item.expectedOutput, output);
-  if (item.expectedKind === "JUDGE") return scoreWithJudge({ expected: item.expectedOutput, actual: output });
+  if (item.expectedKind === "JUDGE") return scoreWithJudge({ expected: item.expectedOutput, actual: output, hrData });
   if (item.expectedKind === "CONTAINS") return scoreContains(item.expectedOutput, output);
   // Unknown kind — fall back to the strategy that fits the capability rather than erroring.
   return structured ? scoreExactFields(item.expectedOutput, output) : scoreContains(item.expectedOutput, output);

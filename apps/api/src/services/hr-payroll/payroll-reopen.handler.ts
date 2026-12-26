@@ -49,6 +49,7 @@ import { HR_WORKSPACE_SUBJECT_ID } from "../hr-change/workspace-subject.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
 import { computePayrollChanges, monthNotLocked } from "./payroll-changes.js";
 import { noticeLockOutcome } from "./payroll-notices.js";
+import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
 
 export interface PayrollReopenPayload {
   month: string;
@@ -156,7 +157,7 @@ async function reopenCheckerPool(): Promise<string[]> {
   const grants = (key: string): Prisma.RoleWhereInput => ({ permissions: { some: { permission: { key } } } });
   const role: Prisma.RoleWhereInput = { AND: [grants(permissions.HR_APPROVE), grants(permissions.HR_PAYROLL)] };
   const rows = await prisma.user.findMany({
-    where: { status: "ACTIVE", deletedAt: null, isAgent: false, OR: [{ role }, { userRoles: { some: { role } } }] },
+    where: { ...ACTIVE_PERSON_WHERE, OR: [{ role }, { userRoles: { some: { role } } }] },
     select: { id: true },
     orderBy: { id: "asc" }
   });

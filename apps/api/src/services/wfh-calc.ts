@@ -9,6 +9,8 @@
  *     request for a Saturday or a holiday costs nothing and is refused when it costs nothing at all.
  */
 
+import { isWorkday, type DayRules } from "./leave-calc.js";
+
 export type WorkModeValue = "OFFICE" | "REMOTE" | "HYBRID";
 export const WORK_MODES: readonly WorkModeValue[] = ["OFFICE", "REMOTE", "HYBRID"];
 
@@ -16,10 +18,6 @@ const dayMs = 86_400_000;
 
 function addDays(dateKey: string, days: number): string {
   return new Date(new Date(`${dateKey}T00:00:00Z`).getTime() + days * dayMs).toISOString().slice(0, 10);
-}
-
-function weekday(dateKey: string): number {
-  return new Date(`${dateKey}T00:00:00Z`).getUTCDay();
 }
 
 /** "2026-Q4" for any day in October-December 2026. */
@@ -62,18 +60,18 @@ export function wfhEligible(workMode: WorkModeValue | null | undefined, modes: r
 }
 
 /**
- * The working days in [startDate, endDate]: weekdays in `workingDays` that are not the person's
+ * The working days in [startDate, endDate]: weekdays in `workingDays` (or what the roster says of the day) that are not the person's
  * holidays. At most 120 calendar days are walked (a WFH request is days, not months).
  */
 export function wfhWorkingDays(
   startDate: string,
   endDate: string,
-  rules: { workingDays: readonly number[]; isHoliday: (dateKey: string) => boolean }
+  rules: Pick<DayRules, "workingDays" | "worksOn" | "isHoliday">
 ): string[] {
   const out: string[] = [];
   let walked = 0;
   for (let d = startDate; d <= endDate && walked < 120; d = addDays(d, 1), walked++) {
-    if (rules.workingDays.includes(weekday(d)) && !rules.isHoliday(d)) out.push(d);
+    if (isWorkday(d, rules) && !rules.isHoliday(d)) out.push(d);
   }
   return out;
 }

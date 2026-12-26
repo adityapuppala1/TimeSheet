@@ -35,7 +35,7 @@ export interface ProbationNoticePerson {
 
 const CATEGORY = "hr.probation" satisfies NotificationCategory;
 const PERSON_LINK = "/app/profile";
-const MANAGER_LINK = "/app/attendance/org?view=probation";
+const MANAGER_LINK = "/app/people/probation";
 const LOG = "[hr.probation]";
 
 interface Recipient {

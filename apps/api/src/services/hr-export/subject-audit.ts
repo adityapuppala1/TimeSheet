@@ -21,13 +21,22 @@ import { prisma } from "../../config/prisma.js";
 import { HR_APPROVER_ONLY_AUDIT_ACTIONS, canSeeHrAudit, hrAuditWhere, hrOwnSubjectRows, type HrOwnAuditRefs } from "../../utils/hr-audit-visibility.js";
 import { hrAuditRowsAboutSubjectWhere } from "../hr-retention/audit-scrub.js";
 
-/** Plan 6 D5: the person's own exit and retention case ids (plain reads; the person comes from the session, never input). */
+/** Plan 6 D5: the person's own exit and retention case ids; programme phase 5 D16: their hidden documents and background checks
+ *  (plain reads; the person comes from the session, never input). */
 export async function loadHrOwnAuditRefs(userId: string, db: Prisma.TransactionClient = prisma): Promise<HrOwnAuditRefs> {
-  const [exits, cases] = await Promise.all([
+  const [preJoiners, hiddenTypes, exits, cases] = await Promise.all([
+    db.hrPreJoiner.findMany({ where: { userId }, select: { id: true } }),
+    db.hrDocumentType.findMany({ where: { hiddenFromPerson: true }, select: { id: true } }),
     db.hrExit.findMany({ where: { userId }, select: { id: true } }),
     db.hrRetentionCase.findMany({ where: { subjectUserId: userId }, select: { id: true } })
   ]);
-  return { exitIds: exits.map((e) => e.id), retentionCaseIds: cases.map((c) => c.id) };
+  const theirs = { OR: [{ userId }, { preJoinerId: { in: preJoiners.map((p) => p.id) } }] };
+  const [documents, checks] = await Promise.all([
+    db.hrDocument.findMany({ where: { AND: [theirs, { typeId: { in: hiddenTypes.map((t) => t.id) } }] }, select: { id: true } }),
+    db.hrBackgroundCheck.findMany({ where: theirs, select: { id: true } })
+  ]);
+  const idsOf = (rows: readonly { id: string }[]) => rows.map((r) => r.id);
+  return { exitIds: idsOf(exits), retentionCaseIds: idsOf(cases), hiddenDocumentIds: idsOf(documents), backgroundCheckIds: idsOf(checks) };
 }
 
 /** The refs only when they can matter: without hr:view every hr.* row is hidden anyway, so nothing is read. */

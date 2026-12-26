@@ -7,7 +7,8 @@
  *   employee   /me/*            balances, ledger, own requests, apply, cancel, expected hours
  *   approver   /inbox*          the decisions waiting on me (decisionRight is the rule), single+bulk
  *   manager    /team            who in my team is off (Team Activity's visibility rule)
- *   admin      /admin/*         SUPER_ADMIN: leave settings, types, adjustments, manual accrual run
+ *   admin      /admin/*         the settings tab (SUPER_ADMIN, or HR_ADMIN with hr:config): leave settings, types, adjustments;
+ *                               balances and the manual accrual run stay with a SUPER_ADMIN
  *
  * Applying accepts JSON or multipart (field `document` carries a supporting file, stored through
  * attachment-storage.service.ts like every other upload). Days are computed server-side; a `days`
@@ -19,14 +20,16 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { requireAttendanceSettings } from "../middleware/hr-access.js";
 import { preserveTenantContext, upload } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
+import { changedSettings, superAdminOnly } from "../services/super-admin-settings.js";
 import { getLeavePunchOverlap } from "../services/attendance-leave-guards.service.js";
 import { processUpload } from "../services/attachment-storage.service.js";
 import { deleteStoredLeaveUpload } from "../services/leave-upload-cleanup.service.js";
 import { getAttendanceEntitlements, getAttendanceSettings, isoDate } from "../services/attendance-settings.service.js";
-import { LEAVE_YEAR_LOCKED_MESSAGE, leaveYearLocked, publicLeaveSettings, saveLeaveSettings } from "../services/settings-save.service.js";
+import { LEAVE_YEAR_LOCKED_MESSAGE, leaveSettingsFor, leaveYearLocked, publicLeaveSettings, saveLeaveSettings } from "../services/settings-save.service.js";
 
 export { LEAVE_YEAR_LOCKED_MESSAGE };
 import { spanDays } from "../services/attendance-team.service.js";
@@ -61,9 +64,9 @@ import {
 } from "../services/leave.service.js";
 import { adminCancelLeave } from "../services/admin-revoke.service.js";
 import { runLeaveAccrual } from "../workers/leave-accrual.worker.js";
-import { payrollCsv } from "../services/payroll-export.service.js";
+import { payrollCsv, payrollLeftOut } from "../services/payroll-export.service.js";
 import { getLockState, lockMonth, payrollExport, unlockMonth } from "../services/payroll-lock.service.js";
-import { assertLegacyLockAllowed, assertLegacyUnlockAllowed, assertPayrollAccess, payrollModeOf } from "../services/hr-payroll/payroll-access.js";
+import { assertLegacyLockAllowed, assertLegacyUnlockAllowed, assertTwoPersonLockKept, assertPayrollAccess, payrollModeOf } from "../services/hr-payroll/payroll-access.js";
 import { payrollComputeOptions } from "../services/hr-payroll/payroll-options.js";
 import { parseTeamFilters } from "../services/attendance-team-filters.service.js";
 import { coverageForApplicant, coverageForRequests, teamCalendarCoverage } from "../services/leave-coverage.service.js";
@@ -357,10 +360,10 @@ leaveRouter.get("/liability/people/:userId", requireAuth, async (req, res) => {
   res.json(await getPersonForecast(actorOf(req), String(req.params.userId), { asOf }));
 });
 
-/* ----------------------------- admin (SUPER_ADMIN) ----------------------------- */
+/* ----------------------------- admin (the settings tab: SUPER_ADMIN, or HR_ADMIN with hr:config) ----------------------------- */
 
 const admin = Router();
-admin.use(requireAuth, requireSuperAdmin);
+admin.use(requireAuth, requireAttendanceSettings);
 leaveRouter.use("/admin", admin);
 
 /** Reads need no entitlement (the settings tab renders its locked state); writes need the plan. */
@@ -384,7 +387,7 @@ admin.get("/settings", async (_req, res) => {
 
 admin.put("/settings", validate(z.object({ body: leaveSettingsBody })), async (req, res) => {
   await assertLeaveEntitled();
-  res.json(await saveLeaveSettings(req.user!.id, leaveSettingsBody.parse(req.body)));
+  res.json(await saveLeaveSettings(req.user!.id, await leaveSettingsFor(req.user!, leaveSettingsBody.parse(req.body))));
 });
 
 
@@ -410,7 +413,7 @@ admin.put("/comp-off", validate(z.object({ body: compOffSettingsBody })), async 
     update: { ...body, updatedById: req.user!.id },
     create: { id: "global", ...body, updatedById: req.user!.id }
   });
-  await audit(req.user!.id, "leave.compoff_settings_updated", "GlobalAttendanceSettings", "global", body);
+  await audit(req.user!.id, "leave.compoff_settings_updated", "GlobalAttendanceSettings", "global", { changed: changedSettings(body, current) });
   res.json(publicCompOffSettings(updated));
 });
 
@@ -422,14 +425,34 @@ function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === "P2002";
 }
 
+/** A leave type's fields for comparing: an empty list means the same as none (everyone, or no purposes). */
+const typeForDiff = (type: object) => Object.fromEntries(Object.entries(type).map(([key, value]) => [key, Array.isArray(value) && value.length === 0 ? null : value]));
+
+/** What an HR Admin may still change on a type that needs no approval; switching it off and switching approval on are theirs too. */
+const OPEN_WITHOUT_APPROVAL = new Set(["name", "colour", "sortOrder", "enabled"]);
+
+/**
+ * A type without approval lets people, the HR Admin included, approve their own leave, so only a super admin makes one: a new type of an HR
+ * Admin's needs approval, and theirs is never to switch approval off nor a type without it on. While a type needs no approval, what it gives
+ * (its days, accrual, pay, who can take it...) is a super admin's too. An unchanged value is left out of the write.
+ */
+function leaveTypeFor<T extends { requiresApproval?: boolean; enabled?: boolean }>(actor: { id: string; role: string }, body: T, existing: Parameters<typeof publicLeaveType>[0] | null): T {
+  if (actor.role === "SUPER_ADMIN" || (body.requiresApproval ?? existing?.requiresApproval)) return body;
+  if (existing === null || existing.requiresApproval) throw superAdminOnly(["requiresApproval"]);
+  if (body.enabled === true && !existing.enabled) throw superAdminOnly(["enabled"]);
+  const reserved = changedSettings(typeForDiff(body), typeForDiff(publicLeaveType(existing))).filter((field) => !OPEN_WITHOUT_APPROVAL.has(field));
+  if (reserved.length > 0) throw superAdminOnly(reserved, "Only a super admin can change this while the leave type needs no approval. Switch approval on first.");
+  return Object.fromEntries(Object.entries(body).filter(([field]) => OPEN_WITHOUT_APPROVAL.has(field))) as T;
+}
+
 admin.post("/types", validate(z.object({ body: leaveTypeBody })), async (req, res) => {
   await assertLeaveEntitled();
-  const body = leaveTypeBody.parse(req.body);
+  const body = leaveTypeFor(req.user!, leaveTypeBody.parse(req.body), null);
   await assertTypeHrRuleAllowed(body);
   await assertKnownScopeSites(body.scopeSiteIds);
   try {
     const created = await prisma.leaveType.create({ data: leaveTypeColumns(body) });
-    await audit(req.user!.id, "leave.type_created", "LeaveType", created.id, body);
+    await audit(req.user!.id, "leave.type_created", "LeaveType", created.id, { fields: Object.keys(body) });
     res.status(201).json(publicLeaveType(created));
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(409, "A leave type with that code already exists.");
@@ -440,15 +463,15 @@ admin.post("/types", validate(z.object({ body: leaveTypeBody })), async (req, re
 /** No DELETE: a type with history is disabled instead (LeaveType rows are Restrict-referenced). */
 admin.put("/types/:id", validate(z.object({ body: leaveTypeBody.partial() })), async (req, res) => {
   await assertLeaveEntitled();
-  const body = leaveTypeBody.partial().parse(req.body);
-  await assertTypeHrRuleAllowed(body);
   const id = String(req.params.id);
-  const existing = await prisma.leaveType.findUnique({ where: { id }, select: { id: true } });
+  const existing = await prisma.leaveType.findUnique({ where: { id } });
   if (!existing) throw new AppError(404, "Leave type not found");
+  const body = leaveTypeFor(req.user!, leaveTypeBody.partial().parse(req.body), existing);
+  await assertTypeHrRuleAllowed(body);
   await assertKnownScopeSites(body.scopeSiteIds);
   try {
     const updated = await prisma.leaveType.update({ where: { id }, data: leaveTypeColumns(body) });
-    await audit(req.user!.id, "leave.type_updated", "LeaveType", id, body);
+    await audit(req.user!.id, "leave.type_updated", "LeaveType", id, { fields: changedSettings(typeForDiff(body), typeForDiff(publicLeaveType(existing))) });
     res.json(publicLeaveType(updated));
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(409, "A leave type with that code already exists.");
@@ -458,10 +481,11 @@ admin.put("/types/:id", validate(z.object({ body: leaveTypeBody.partial() })), a
 
 admin.post("/adjustments", validate(z.object({ body: adjustmentBody })), async (req, res) => {
   await assertLeaveEntitled();
-  res.status(201).json(await adjustBalance(req.user!.id, adjustmentBody.parse(req.body)));
+  res.status(201).json(await adjustBalance(req.user!, adjustmentBody.parse(req.body)));
 });
 
-admin.get("/balances/:userId", async (req, res) => {
+// Not on the settings tab: somebody's balances and ledger, and the accrual run, stay a super admin's.
+admin.get("/balances/:userId", requireSuperAdmin, async (req, res) => {
   await assertLeaveOn();
   const { year } = yearQuery.parse(req.query);
   const userId = String(req.params.userId);
@@ -470,7 +494,7 @@ admin.get("/balances/:userId", async (req, res) => {
 });
 
 /** Posts what is due now (idempotent — the same keys the nightly run uses). Sends nothing. */
-admin.post("/accrual/run", async (req, res) => {
+admin.post("/accrual/run", requireSuperAdmin, async (req, res) => {
   await assertLeaveOn();
   const result = { ...(await runLeaveAccrual()), compOffExpired: await expireCompOffCredits() };
   await audit(req.user!.id, "leave.accrual_run", "LeaveBalanceLedger", undefined, result);
@@ -545,7 +569,8 @@ leaveRouter.get("/payroll", requireAuth, async (req, res) => {
   });
   if (format === "csv") return sendCsv(res, `payroll-${month}.csv`, payrollCsv(out.report));
   if (format === "summary") return sendCsv(res, `payroll-summary-${month}.csv`, out.summaryCsv);
-  res.json({ ...out.report, lock: await getLockState(month), lockedSnapshot: out.lock });
+  const leftOut = out.lock ? [] : await payrollLeftOut(month, payrollComputeOptions(mode));
+  res.json({ ...out.report, lock: await getLockState(month), lockedSnapshot: out.lock, leftOut });
 });
 
 /** ADMIN and SUPER_ADMIN: the daily attendance register (muster roll) as CSV, one column per day. */
@@ -581,6 +606,7 @@ leaveRouter.post("/payroll/lock", requireAuth, validate(z.object({ body: payroll
   assertPayrollAccess(req.user!, mode);
   assertLegacyLockAllowed(mode);
   const body = payrollLockBody.parse(req.body);
+  await assertTwoPersonLockKept("lock", body.month);
   res.json(await lockMonth(actorOf(req), body.month, { force: body.force, ...payrollComputeOptions(mode) }));
 });
 
@@ -590,5 +616,6 @@ leaveRouter.post("/payroll/unlock", requireAuth, validate(z.object({ body: payro
   assertPayrollAccess(req.user!, mode);
   assertLegacyUnlockAllowed(mode);
   const body = payrollUnlockBody.parse(req.body);
+  await assertTwoPersonLockKept("unlock", body.month);
   res.json(await unlockMonth(actorOf(req), body.month, body.reason));
 });

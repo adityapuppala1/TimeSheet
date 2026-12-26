@@ -20,6 +20,7 @@
  * nobody "tidies" this back into the middleware and rediscovers it.
  */
 import type { Request } from "express";
+import { AppError } from "../middleware/error.js";
 import { resolveActiveOrgBySlug } from "../middleware/tenant.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { getTenantClient } from "./prisma.js";
@@ -27,8 +28,10 @@ import { tenantContext } from "./tenant-context.js";
 
 /** `req` is threaded through to `resolveActiveOrgBySlug` so a caller who can prove they belong to a
  *  suspended workspace still gets the real 403 — see that function for why everyone else gets 404. */
-export async function withOrgTenant<T>(orgSlug: string, fn: () => Promise<T>, req?: Request): Promise<T> {
+export async function withOrgTenant<T>(orgSlug: string, fn: () => Promise<T>, req?: Request, { workingOnly = false }: { workingOnly?: boolean } = {}): Promise<T> {
   const org = await resolveActiveOrgBySlug(orgSlug, req);
+  // `workingOnly`: a workspace in GRACE is unknown here, as it is to every worker (workers/run-for-every-org.ts).
+  if (workingOnly && org.status !== "ACTIVE") throw new AppError(404, "Unknown workspace.");
   const dsn = decryptSecret(org.database!.encryptedDsn);
   const client = await getTenantClient(org.id, dsn);
   return tenantContext.run({ orgId: org.id, orgSlug: org.slug, client }, fn);

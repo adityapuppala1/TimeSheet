@@ -27,7 +27,7 @@ import { templates } from "../mail-templates.js";
 import { errorCodeOf } from "../../utils/error-code.js";
 import { sameUserId } from "./eligibility.js";
 import { HR_SUBJECT_HIDDEN_KINDS } from "../../utils/hr-audit-visibility.js";
-import type { HrChangeKind } from "@timesheet/shared";
+import type { HrChangeKind } from "@prisma/client";
 
 /** `kind` is the request's kind: a hidden kind (HR_SUBJECT_HIDDEN_KINDS) gets the fixed email copy below. */
 export type NoticeRow = { id: string; kind?: HrChangeKind; fieldLabel: string; subjectUserId: string; subjectName: string; makerId: string; makerName: string };
