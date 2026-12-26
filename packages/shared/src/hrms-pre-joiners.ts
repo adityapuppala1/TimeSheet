@@ -213,8 +213,11 @@ export const hrPreJoinerWithdrawSchema: z.ZodType<{ reason: HrPreJoinerWithdrawR
 export interface HrPreJoinerConvertInput {
   /** Lower-cased and trimmed; at most 191 characters (the User.email index). */
   workEmail: string;
-  /** Required (the spec: HR enters it; phase 7's payroll export keys on it). 1-64 characters. */
-  employeeCode: string;
+  /** 1-64 characters. Required while automatic employee codes are off. While they are on, leave it out and the API gives the
+   *  next code; typing one is an override that needs hr:config and `employeeCodeReason` (hrms-organisation.ts). */
+  employeeCode?: string;
+  /** Why the automatic code was not used. Only with `employeeCode`, only while automatic codes are on. */
+  employeeCodeReason?: string;
   /** YYYY-MM-DD; within 30 days of the server's today (the API checks that, D8). */
   joinDate: string;
   /** A work phone HR may type (the personal phone is never copied, D2). Blank is null. */
@@ -225,7 +228,8 @@ export interface HrPreJoinerConvertInput {
 
 export const hrPreJoinerConvertSchema: z.ZodType<HrPreJoinerConvertInput> = hrStrictObject({
   workEmail: email(HR_PRE_JOINER_WORK_EMAIL_MAX),
-  employeeCode: requiredText(1, HR_PRE_JOINER_EMPLOYEE_CODE_MAX, EMPLOYEE_CODE_MESSAGE),
+  employeeCode: requiredText(1, HR_PRE_JOINER_EMPLOYEE_CODE_MAX, EMPLOYEE_CODE_MESSAGE).optional(),
+  employeeCodeReason: requiredText(1, 200, "Give a reason of 200 characters or fewer.").optional(),
   joinDate: calendarDay,
   workPhone: optionalPhone.default(null),
   templateId: z.uuid(TEMPLATE_MESSAGE).optional()

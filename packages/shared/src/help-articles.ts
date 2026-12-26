@@ -59,6 +59,8 @@ export type HelpCategory = (typeof HELP_CATEGORIES)[number];
 const ADMIN: RoleName[] = ["ADMIN", "SUPER_ADMIN"];
 const APPROVERS: RoleName[] = ["MANAGER", "TEAM_LEAD", "ADMIN", "SUPER_ADMIN"];
 const SA: RoleName[] = ["SUPER_ADMIN"];
+/** Articles about the Attendance & Leave settings, which an HR Admin runs too. */
+const ATTENDANCE_SETTINGS: RoleName[] = ["ADMIN", "HR_ADMIN", "SUPER_ADMIN"];
 
 export const HELP_ARTICLES: HelpArticle[] = [
   /* ── Getting started ─────────────────────────────────────────────────────────────────────── */
@@ -308,7 +310,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Open Sidebar → Attendance → Organisation.",
       "Read the rates for the default window (the last 30 days).",
-      "Open the suggestions panel: rule-based tips always show; AI suggestions appear when the plan includes them and Attendance & Leave → Analytics & AI allows organisation insights."
+      "Open the suggestions panel: rule-based tips always show; AI suggestions appear when the plan includes them and organisation insights are switched on under Workspace Settings → AI → Capabilities & autonomy."
     ],
     notes:
       "Aggregates only: small groups are hidden, and no raw location or face data is exposed here. AI suggestions are cached for the frequency chosen in settings.",
@@ -318,21 +320,42 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: "attendance-setup",
     category: "Workspace settings",
     title: "Switch on and configure Attendance",
-    roles: ADMIN,
+    roles: ATTENDANCE_SETTINGS,
     where: "Workspace Settings → Attendance & Leave",
     when: "When you want punch-in, holiday calendars and missed-day reasons for the workspace.",
     steps: [
       "Check your plan: attendance is on Team and above; integrations and AI insights are Enterprise (a platform administrator can also grant them per workspace). Without it the tab shows an upgrade note and the server refuses the calls.",
-      "Open Workspace Settings → Attendance & Leave and switch Overview on (a super admin makes the changes; admins can read).",
+      "Open Workspace Settings → Attendance & Leave and switch Overview on (a super admin or an HR Admin makes the changes). AI insights, the weekly team summary, Sources & integrations and Import & export stay with a super admin.",
       "Punch-in: choose Off, Optional or Mandatory, and whether location and face verification are off, optional or required.",
       "Reminders: set the hour for the punch-in nudge. It goes to every active person, whatever their role, on a working day with no punch from any source. Choose which roles get the email in Workspace Settings → Email channels, on the Punch-in reminder row (every role is ticked by default).",
       "Working days & holidays: add a calendar (the first is the default), then its holidays; assign another calendar to people who follow a different one.",
       "Missed-day reasons: keep, edit or add reasons and mark which need a note. Deleting asks you to confirm. While the reason rule is on, at least one reason must stay enabled, and the rule cannot be switched on with none.",
-      "Privacy & retention: set the location consent wording and how many days raw location evidence is kept."
+      "Privacy & retention: set the location consent wording and how many days raw location evidence is kept.",
+      "Roster (optional): switch on Use a weekly roster so managers plan the week for the people who report to them, choose the Shifts used by the roster, and set Allow shift swaps. It is off at first. Switching it off later removes published days from tomorrow on and ends waiting swaps."
     ],
     notes:
       "Everything defaults to off for existing workspaces. Working days come from the Planning settings. Leave types, balances and approvals are in the Leave sections and need the leave-management entitlement (Enterprise by default).",
-    keywords: ["attendance", "settings", "enable", "holiday", "calendar", "reasons", "punch in mode", "plan", "tier", "retention"]
+    keywords: ["attendance", "settings", "enable", "holiday", "calendar", "reasons", "punch in mode", "plan", "tier", "retention", "roster", "shift swaps"]
+  },
+  {
+    id: "roles-and-access",
+    category: "Workspace settings",
+    title: "Choose what each role can use (Roles & access)",
+    roles: SA,
+    where: "Workspace Settings → Roles & access",
+    when: "When a role should not have a module, or part of one, at all: its menu entry, its pages and the actions behind them.",
+    steps: [
+      "Open Workspace Settings → Roles & access. Modules are the rows, grouped by area, and roles are the columns. On a phone, pick one role at a time.",
+      "Open a module to see its parts. Use Search modules, the area chips or the state filter to find one.",
+      "Press a cell to switch it off or back on for that role. If other modules depend on it, or it needs one that is off, you are asked first.",
+      "Open a module's details to see what it needs, what stops without it, what it works with, and the pages and emails it covers.",
+      "Press View as role to see what that role can use.",
+      "Press Review and save. The check shows how many people notice, what stops, approvals still waiting and what the role can use after saving. Then press Save changes.",
+      "To undo, open a role's name for Back to standard or Copy setup from, or press Standard for all, then save."
+    ],
+    notes:
+      "This only takes away: a role never gets something it did not already have, and super admins always have everything. Nothing is deleted, and switching a module back on brings its records back. Cells also say when a module is not in your plan, is switched off for the whole workspace, or is not available to that role. A change applies within a few seconds and the other super admins are told. If somebody else saved while you were working, your changes are kept: press Load the latest, check and save again. A person who opens a page their role no longer has sees a notice that it is not available for their role.",
+    keywords: ["roles", "access", "permissions", "module", "switch off", "hide menu", "not available for your role", "view as role", "restrict"]
   },
   {
     id: "attendance-sources",
@@ -597,7 +620,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: "attendance-kiosk-setup",
     category: "Timesheets",
     title: "Set up a punch-in kiosk (QR code)",
-    roles: ["SUPER_ADMIN"],
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
     where: "Workspace Settings → Attendance & Leave → Kiosk / QR punch",
     when: "When people should punch in at the office door by scanning a code with their own phone.",
     steps: [
@@ -605,7 +628,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Switch on Let people punch in by scanning a kiosk's QR code, and save.",
       "Add a kiosk: give it a name and, optionally, the work site it stands at. Copy the device token shown: it is shown only once.",
       "On the kiosk device (a tablet or a screen), open /kiosk on your workspace's address and paste the token. It shows a QR code that changes every 30 seconds, and straight after each scan.",
-      "Lost a device? Revoke it. Rotate gives a new token and stops the old one at once."
+      "Lost a device? Revoke it. Rotate gives a new token and stops the old one at once. When an HR Admin adds a kiosk or rotates its token, the super admins get a notice."
     ],
     notes:
       "Off by default and needs Attendance on. A kiosk punch counts as being at the kiosk's site, so the work-site rule never blocks or flags it; it records no location. When the face check is required for punch-in, people do it on their own phone after scanning, exactly as for a web punch. Codes are signed, last about a minute and work once, for one person: a photographed or forwarded code is refused; a code from one workspace never works in another.",
@@ -634,7 +657,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Dashboard; Attendance → Team → Leave calendar; Profile → Birthday and work anniversary",
     when: "When your workspace shows birthdays and work anniversaries, and you want to add yours or stay out of it.",
     steps: [
-      "A super admin switches it on under Workspace Settings → Attendance & Leave → Birthdays & anniversaries. Admins set each person's join date on People → Edit.",
+      "A super admin or an HR Admin switches it on under Workspace Settings → People (HR) → Birthdays and anniversaries. Admins set each person's join date on People → Edit.",
       "On your Profile, add your birthday under Birthday and work anniversary and press Save birthday.",
       "To stay out of the strip, switch off Show me in Celebrations and the This week strip.",
       "The Dashboard and the Team leave calendar show a This week strip with everyone in your workspace who has a day this week."
@@ -648,17 +671,17 @@ export const HELP_ARTICLES: HelpArticle[] = [
     category: "Timesheets",
     title: "The Celebrations page and sending wishes",
     roles: ["EMPLOYEE", "TEAM_LEAD", "MANAGER", "ADMIN", "SUPER_ADMIN"],
-    where: "Sidebar → Team → Celebrations (or See all on the This week strip)",
+    where: "Sidebar → People → Celebrations (or See all on the This week strip)",
     when: "When you want to see whose birthday or work anniversary is today, this week or in the next 30 days, read their message, or send them a wish.",
     steps: [
-      "Open Celebrations under Team in the sidebar, or press See all on the Dashboard's This week strip.",
+      "Open Celebrations under People in the sidebar, or press See all on the Dashboard's This week strip.",
       "Today shows anyone celebrating today with their message. If nobody is, Next up says who is next and in how many days.",
       "This week shows a card per person. Press Message & send a wish to turn the card over and read the full message and the wishes.",
       "Type a wish of up to 280 characters and press Send wish. You can send one wish per celebration and delete your own with the bin button.",
       "Coming up lists the next 30 days, grouped by week. Use the All, Birthdays and Work anniversaries tabs to filter. Switch between Cards, Table and Calendar; on a busy calendar day a stack of avatars opens the full list of people, and a person there shows their job title and a Send wishes button."
     ],
     notes:
-      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when it is on, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
+      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when Celebration messages is on under Workspace settings → AI → Capabilities & autonomy, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
     keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"],
     screenshot: "celebrations.png"
   },
@@ -840,7 +863,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Sidebar → Attendance → Team → Insights; settings under Attendance & Leave → Absence insights",
     when: "When you want to spot repeated short absences or a habit of absences next to weekends and holidays.",
     steps: [
-      "A super admin switches on Absence score (Bradford factor) under Workspace Settings → Attendance & Leave → Absence insights, and sets the three band names and thresholds (review, concern, serious).",
+      "A super admin or an HR Admin switches on Absence score (Bradford factor) under Workspace Settings → Attendance & Leave → Absence insights, and sets the three band names and thresholds (review, concern, serious).",
       "Choose whether Count unapproved absences and Let people see their own score.",
       "Switch on Absence pattern around weekends and holidays and set Look back (days), the share of absences (%) and the minimum number of such days.",
       "Managers and admins read scores and pattern flags under Team → Insights; both also feed Needs attention. Mark a leave type Counts toward absence score under Leave types."
@@ -857,7 +880,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Attendance → Leave (when you open a request); Attendance → Team → Leave calendar",
     when: "When approving leave and you want to know whether the team will be short that day.",
     steps: [
-      "A super admin switches on Coverage warning for leave requests under Workspace Settings → Attendance & Leave → Absence insights.",
+      "A super admin or an HR Admin switches on Coverage warning for leave requests under Workspace Settings → Attendance & Leave → Absence insights.",
       "Choose Group people by, then Warn above a share of the group and/or Warn above a number of people, and the Smallest group to warn about.",
       "When you decide a request, a line says how many in the group are already off on those days. The Team calendar marks days over the threshold."
     ],
@@ -873,7 +896,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Sidebar → Attendance → Team → Insights (managers and admins); My attendance (your own forecast)",
     when: "When you need the value of unused leave, or want to avoid people losing days at the year end.",
     steps: [
-      "A super admin switches on Leave liability and lapse forecast under Workspace Settings → Attendance & Leave → Leave settings, and sets the First reminder (and optionally a second) in days before the year end.",
+      "A super admin or an HR Admin switches on Leave liability and lapse forecast under Workspace Settings → Attendance & Leave → Leave settings, and sets the First reminder (and optionally a second) in days before the year end.",
       "Everyone sees their own forecast on their leave balance: by the year end, how many days carry forward and how many lapse.",
       "Managers see the leave liability section on Team → Insights for their direct reports; admins see everyone and can export CSV. Pick an As of date to look back or ahead.",
       "People get an email at each reminder when days would lapse; managers get one digest for their team and admins one summary of totals."
@@ -906,13 +929,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Configuration → Email templates → Templates",
     when: "When you want to change the wording of an email the workspace sends, or check what a template says before it goes out.",
     steps: [
-      "Templates are grouped by area: Account & access, Billing, Timesheets & approvals, Attendance, Leave & HR, Tickets, Face verification, Digests & reports, and Workflows & changes. Click a group's heading to fold it away.",
+      "Templates are grouped by area: Account & access, Billing, Timesheets & approvals, Attendance, Leave, People & HR, Hiring & candidates, Onboarding & joining, Exits & probation, Pay & expenses, Tickets, Face verification, Digests & reports, and Workflows & changes. Click a group's heading to fold it away.",
       "Type in the search box to find a template by its name, description, variable or area. The list narrows as you type and the matching words are highlighted. Press / to jump to the search box and Esc to clear it.",
       "Click an area chip to show only that area. The number on each chip is how many templates it holds.",
       "Use the status filter to show only Customized, Using defaults, Disabled, Has sends, Never sent or Has failures templates. Use the sort menu to list by name, most sends or most failures instead of by area.",
       "Each card shows whether the template is customized, how many emails it has sent, how many failed, and the change since yesterday.",
       "Click a card to open the editor. Change the subject and body, check the preview, then save. Revert to defaults goes back to the shipped version.",
-      "Once the template is saved, Send test mails it to your own address, or to the address you type above the button."
+      "Once the template is saved, Send test mails it to your own address, or to the address you type above the button.",
+      "The email of a scheduled dashboard is report.scheduled, under Digests & reports."
     ],
     notes:
       "Variables in {{double_braces}} are filled in when the email is sent, and test sends use sample values. Test sends go only to the address you give, are counted as tests and never as real deliveries. Send all templates as test (top right) mails every template to the one address you enter.",
@@ -955,7 +979,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Back early? Press End beside the cover."
     ],
     notes:
-      "The audit log records every such decision as made on your behalf. Cover is one step only: if your cover is away too and hands their own approvals on, yours are not passed along. Nobody decides their own request, and you cannot hand approvals to yourself or set up a loop.",
+      "The audit log records every such decision as made on your behalf. Cover is one step only: if your cover is away too and hands their own approvals on, yours are not passed along. Covering for someone never lets you decide a request of your own, and you cannot hand approvals to yourself or set up a loop.",
     keywords: ["delegate", "delegation", "approval cover", "out of office", "away", "on behalf of", "covering manager"]
   },
   {
@@ -1012,7 +1036,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: "leave-setup",
     category: "Workspace settings",
     title: "Set up leave types, balances and holiday calendars",
-    roles: ADMIN,
+    roles: ATTENDANCE_SETTINGS,
     where: "Workspace Settings → Attendance & Leave",
     when: "Before you switch leave on for the workspace.",
     steps: [
@@ -1020,13 +1044,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Add leave types such as PL, CL and SL, each with its yearly allowance, accrual (monthly or all at once), carry-forward, whether half days are allowed and when a document is required.",
       "Add holiday calendars and their holidays; assign a calendar to people who follow a different one.",
       "Mark a holiday Optional if people choose it, and set \"Optional holidays per person per year\" on the calendar (empty = no limit). An optional holiday is a day off only for the people who opt in on their Holidays screen.",
-      "Choose who approves when there is no manager (any admin, or super admins only).",
-      "If an HRMS sends leave in on the signed webhook, choose whether its approvals are trusted (recorded as approved) or re-approved here (queued for your approvers).",
+      "Choose who approves when there is no manager (any admin, or super admins only). Only a super admin changes this.",
+      "If an HRMS sends leave in on the signed webhook, choose whether its approvals are trusted (recorded as approved) or re-approved here (queued for your approvers). Only a super admin changes this.",
       "Switch leave on. Balances start from the allowance and follow a ledger you can read.",
       "Optional: to offer comp-off, enable the Compensatory off (CO) leave type, then under Leave settings switch on Comp-off and set the hours for half and full days and an expiry if you want one."
     ],
     notes:
-      "API keys can be granted leave:read and leave:write. Reference: docs/API.md.",
+      "A super admin or an HR Admin makes these changes, but only a super admin can let requests of a leave type through without approval: a type an HR Admin adds always needs it. The same goes for approval of work from home and overtime. Nobody adjusts their own leave balance, except a super admin while there is no other super admin or HR Admin to ask. API keys can be granted leave:read and leave:write. Reference: docs/API.md.",
     keywords: ["leave types", "accrual", "carry forward", "balance", "ledger", "holiday calendar", "hrms", "leave settings", "PL", "CL", "SL"]
   },
   {
@@ -1218,7 +1242,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open Insights and set the range; every chart follows it. Weeks start Monday in India's time; resolution and first response are medians, with how many tickets they cover; SLA breaches are counted from each ticket's due date; cost is shown per currency, never added across currencies.",
       "Export a 22-column CSV, a real Excel workbook or a PDF from the report screens. Each names every filter it was cut to (project, person, module, ticket, dates), the PDF follows the on-screen grouping, and if a report hits the row cap the screen and every export keep the same newest rows.",
       "Schedule a dashboard to email daily/weekly/monthly — recipients need no account, and the report is built with YOUR access (the same projects the live dashboard shows you). It pauses, with the reason shown, if you leave or lose report access, and it skips the addresses of colleagues who have left. You can always see, pause, resume and delete your own schedules; resuming needs report access.",
-      "Charts name only people who are still active; a footnote says how many were left out. Downloads and scheduled emails still cover everybody, so a period you invoice or audit against stays complete."
+      "Charts name only people who are still active; a footnote says how many were left out. Downloads and scheduled emails still cover everybody, so a period you invoice or audit against stays complete.",
+      "HR reports can be put on a dashboard too: in Dashboards choose Edit or New, then pick one whose name starts with HR. Everyone sees only the HR figures their own access allows, whoever shared the dashboard, and small groups stay hidden. HR figures are never emailed: a scheduled dashboard says so in their place."
     ],
     screenshot: "insights.png",
     keywords: [
@@ -1259,6 +1284,26 @@ export const HELP_ARTICLES: HelpArticle[] = [
 
   /* ── People & roles ──────────────────────────────────────────────────────────────────────── */
   {
+    id: "account-types",
+    category: "People & roles",
+    title: "Tag an account as Employee, External or System",
+    roles: ADMIN,
+    where: "Sidebar → User management → a person's name → Work → Account type",
+    when: "Someone who isn't on your payroll needs an account (an auditor, a client, a contractor you don't pay through TimeSphere), or you wonder why an account is missing from attendance or payroll.",
+    steps: [
+      "Every account has a type. Employee is the normal one. Only employees count in attendance, leave, work from home, the roster, payroll, HR lists, headcount and reports.",
+      "External is for people who sign in but aren't employees. They keep their role, tickets, projects and approvals, but can't punch in, ask for leave, or claim comp-off, overtime or expenses.",
+      "System is for accounts the app itself uses, such as Email Intake or GitHub Integration, and for AI identities. The app sets it; nobody can choose or change it.",
+      "To change a type, a super admin opens the person, picks Employee or External under Account type and presses Save. Before you save, a notice lists what is open for them, such as leave requests, roster days, an exit, claims and equipment, and names every payroll month they drop out of.",
+      "To make an External person an employee, also enter the date under Employed from. Leave, attendance and payroll count from that day, and it is saved as their join date.",
+      "People who arrive through SCIM or single sign-on always start as Employee. Change the type afterwards if it is wrong. When you approve a request to join, a super admin can choose Employee or External right there.",
+      "In User management, an External or System badge shows next to the name, and the account type filter lists one kind. In People > People directory, tick Show external and system accounts to see them too."
+    ],
+    notes:
+      "A payroll month that is locked, or was locked before, keeps an External person who is in its saved figures. Every other open month leaves them out completely, days already worked included, so lock a month first if they should still be paid for it. The payroll export names the people it left out. Hours of External people still count in workspace, project and budget totals; reports by person leave them out and say so. Requests that were already waiting can still be decided or cancelled, and an exit already under way can still be finished. Every change is in the audit log. In a CSV, the Account type column is read for new people only, and only a super admin can add external ones.",
+    keywords: ["account type", "external", "system account", "contractor", "auditor", "client", "not an employee", "exclude from payroll", "exclude from attendance", "email intake", "chat intake", "service account", "headcount"]
+  },
+  {
     id: "create-users",
     category: "People & roles",
     title: "Creating and managing users",
@@ -1267,7 +1312,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "Adding people, changing roles, deactivating leavers.",
     steps: [
       "Add a user with name, email and role — they receive a one-time password and must choose their own the first time they sign in with it; nothing else opens until they do. A password you type yourself can't be a common one or built from their email address.",
-      "Only a super admin can change, reset, sign out, deactivate or delete a super admin, or make anyone a super admin. Nobody can deactivate, delete or demote their own account here, and the workspace's last active super admin can't be removed.",
+      "Only a super admin can change, reset, sign out, deactivate or delete a super admin, or make anyone a super admin. Nobody can deactivate or delete their own account here. A super admin can take any role off their own account again except super admin. The workspace's last active super admin can't be removed.",
       "Reactivating someone takes a seat, just as adding them does — at your plan's limit, free a seat first. A manager must be an active person, and reporting lines can't go round in a loop. AI agent identities are not people: they aren't counted on charts, the team page or the org chart, and don't get timesheet reminders.",
       "Bulk-add via CSV upload when onboarding a team.",
       "Deactivate instead of delete: history is preserved, sign-in is blocked. Force-logout ends someone's sessions immediately.",
@@ -1286,7 +1331,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Employees log time and raise tickets; team leads and managers also approve and see their people's work.",
       "Admins manage users, projects and most settings; the super admin holds workspace-wide settings, billing and AI controls.",
       "Hold more than one role? The profile menu gains Switch role — the app re-scopes instantly, no sign-out needed.",
-      "Only a super admin can grant the super admin role. Someone who holds it while switched into another role still counts as a super admin, and a workspace always keeps at least one active."
+      "Only a super admin can grant the super admin role. A super admin can give anyone any role, themselves included, for example to switch to it and check what that role sees; each role they give themselves, or take off again, is in the audit log. Holding two roles does not let you decide your own leave, attendance, hours or HR request. A super admin may do so only while nobody else could, and the audit log says so. For leave and attendance the queue then says Yours: nobody else can decide this, and the other admins and HR Admins get a notice. Change requests are different: a super admin may approve one they raised. Someone who holds it while switched into another role still counts as a super admin, and a workspace always keeps at least one active."
     ],
     keywords: ["roles", "permissions", "rbac", "switch role", "admin", "manager", "employee", "access"]
   },
@@ -1300,7 +1345,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Super admins — or, in a workspace without one, its admins — get a bell notification and an email when a request arrives. Open User management → Requests — the tab shows how many are waiting.",
       "Each request shows the person's name, the address they proved they own, their message, when they asked and how long it has left.",
-      "Approve: choose a role — Employee, unless you are a super admin and pick another. The line under the role says how many seats approving uses; at your plan's limit, free a seat or upgrade first.",
+      "Approve: choose a role — Employee, unless you are a super admin and pick another. A super admin can also set the account type to External for someone who is not an employee. The line under the role says how many seats approving uses; at your plan's limit, free a seat or upgrade first.",
       "They are emailed a link to choose their own password. It works once and expires after 72 hours; after that, Forgot password on the sign-in page still works. In a workspace that signs in through SSO only, the email is a link to sign in with their company account instead.",
       "Decline: optionally leave a note. It is emailed to them with the decision.",
       "Decided requests — approved, declined and expired — stay listed below with who decided and when."
@@ -1497,11 +1542,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Add providers under Providers — Anthropic, or any OpenAI-compatible endpoint (OpenAI, Groq, Mistral, Ollama…), each with its own key and model.",
       "Order them: every call tries the top enabled provider and falls through on failure. Test fires a real tiny request.",
       "Set the monthly budget ceiling — enforced live, per call.",
+      "HR data uses, at the end of Providers, can keep HR data with one provider. With one chosen, HR features never send HR data to another: if that provider does not answer, they stop and say so. One exception: what somebody types into Ask AI goes to the usual provider until HR data has been looked up in that conversation. From then on, and until they clear their Ask AI history, everything they ask goes to the chosen one. Same as the rest is the default.",
       "Flip each capability's own switch; nothing calls out until you do.",
       "The quality loop lives here too: captured interactions, golden datasets, prompt versions and eval runs."
     ],
     screenshot: "settings-ai.png",
-    keywords: ["ai settings", "byok", "provider", "key", "budget", "ollama", "anthropic", "openai", "quality", "evals", "prompt"]
+    keywords: ["ai settings", "byok", "provider", "key", "budget", "ollama", "anthropic", "openai", "quality", "evals", "prompt", "hr data", "hr data uses"]
   },
   {
     id: "ai-native-model",
@@ -1525,7 +1571,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: "settings-map",
     category: "Workspace settings",
     title: "Workspace settings: what lives where",
-    roles: SA,
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
     where: "Sidebar → Workspace settings",
     when: "The map, so you open the right tab first time.",
     steps: [
@@ -1535,6 +1581,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Ticketing / Planning / Change management — types, workflows, rules, matrices.",
       "AI / Chat integrations / Security & DevOps / Face verification — capabilities, chat platforms, git + CI + malware scanning, identity checks.",
       "Single sign-on (with SCIM) / Billing / Public API / MCP server — identity, plan, machine access.",
+      "Attendance & Leave / People (HR) — the two tabs an HR Admin can also open and change. An HR Admin sees no other tab.",
       "Maintenance / Storage & logs / BCC & forms — operations."
     ],
     keywords: ["settings", "workspace", "tabs", "where", "configure", "admin"]
@@ -1584,7 +1631,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Git provider: bring your own GitHub OAuth App; tickets then get repo/branch/PR pickers.",
       "CI webhooks: GitHub Actions, GitLab, Jenkins and friends push test runs and security findings. A finding is routed by the file it names — see Route findings by file path below — so it lands on the module that owns the code rather than on whoever happens to be first in the list.",
-      "Malware scanning: the switch scans EVERY upload before it is stored. It fails closed — with it on and the scanner down, uploads are refused — so use Test scanner beside it before flipping."
+      "Malware scanning (on the Ticketing tab): the switch scans EVERY upload before it is stored. It fails closed — with it on and the scanner down, uploads are refused — and a file nobody can look inside (one with a password, or an archive too large to check in full) is refused too. Test the scanner sends it harmless samples and says what to change; TimeSphere runs the same test before it switches scanning on."
     ],
     // The TAB, not the insights page. This article named `security.png` for a while, which is the
     // "Security & DevOps insights" screen — where findings are READ, not where any of the switches
@@ -1712,11 +1759,28 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "Running the SaaS side: organizations, plan tiers, domains and cross-org analytics.",
     steps: [
       "Organizations: create, suspend and archive tenants — each gets a physically separate database.",
-      "Plan tiers: edit every entitlement live — seats, AI budget ceilings, allowed SSO providers and chat platforms per tier.",
+      "Plan tiers: choose the modules and parts of each plan, and edit seats, AI budget ceilings, allowed SSO providers and chat platforms.",
       "Domains: add a customer's custom domain and verify it by DNS TXT record.",
       "Analytics: aggregate numbers only — outbound mail health, adoption, never row-level tenant content."
     ],
     keywords: ["platform admin", "console", "organizations", "tenants", "plan tiers", "domains", "multi-tenant", "saas"]
+  },
+  {
+    id: "platform-admin-modules",
+    category: "Platform & operations",
+    title: "Choose which modules a plan includes",
+    roles: SA,
+    where: "/platform-admin → Plan tiers → Modules by plan, and a workspace's page → Modules",
+    when: "Leaving a module, or one part of it, out of a plan, or giving one workspace something different from its plan.",
+    steps: [
+      "Open Plan tiers. Under Modules by plan the plans are the columns and the modules are the rows. On a phone, pick one plan at a time. Open a module to see its parts.",
+      "Press a cell to switch it. If something else needs it, or it needs something else, you are asked first. Nothing applies until you save.",
+      "Press Review and save. It shows what stops, what comes back and how many workspaces on the plan are affected. Then save.",
+      "To treat one workspace differently, open it from Organizations and find Modules. Each row follows the plan, or is on or off for this workspace. Giving more than the plan includes needs a tick, and every save asks for a reason.",
+      "The change reaches the workspaces within a few seconds. In Workspace Settings → Roles & access they see Not in your plan, and the pages say so too."
+    ],
+    notes: "Nothing is deleted: switch a module on again and its data is back. Administration and the parts that are always on can't be left out. Changing a plan needs an owner, operations or billing account; changing one workspace needs an owner or operations account. The public price list leaves out what you take away from a plan.",
+    keywords: ["modules", "sub-modules", "plan", "tier", "entitlements", "exception", "override", "not in your plan", "switch off", "feature"]
   },
   {
     id: "platform-admin-provision",
@@ -1964,7 +2028,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Edit an everyday detail such as an address or an emergency contact, then Save. It changes straight away.",
       "Sensitive details (bank account, PAN, legal name and similar) always show hidden, with only the last few characters visible. Click Show to see one. Each time you do, the app records that you looked, never the value.",
       "A locked detail shows its value with Request change. That sends it to HR through the change request described in \"Change your bank details, PAN or legal name\"; what you may edit directly is exactly what it was before.",
-      "Documents lets you view and upload your own documents; you cannot delete them or see their version history (HR can). Policies lists the policies waiting for you to read and accept.",
+      "Documents lets you view and upload your own documents. Once one is on file, you ask HR to replace or remove it (see \"Upload your HR documents and ask for changes\"). Policies lists the policies waiting for you to read and accept.",
       "Use Download my data in the page header to get a copy of your record (see \"Download a copy of your HR data\")."
     ],
     notes: "Old links to My HR profile (in notifications and emails) open My profile on the same tab. Everyone has an HR record, so My profile needs no special permission. If People (HR) is switched off for your workspace you can still read your record and download it; you just cannot change it. Which parts of People (HR) your workspace has depends on its plan: Team plans include profiles, documents, policies and onboarding; Enterprise adds exits and the payroll hand-off.",
@@ -1989,18 +2053,20 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     id: "hr-my-documents",
     category: "People (HR)",
-    title: "Upload your HR documents and track their checks",
+    title: "Upload your HR documents and ask for changes",
     where: "My HR profile → Documents",
-    when: "HR asked for a document (ID proof, certificate, signed form) or you want to see which ones are checked.",
+    when: "HR asked for a document (ID proof, certificate, signed form) you want to see which ones are checked, or one on file is out of date or wrong.",
     steps: [
-      "Open My HR profile → Documents. Your uploaded documents are listed with their status.",
-      "Choose Upload a document, pick the type and the file, and confirm. PDF, PNG, JPEG and WebP files up to 10 MB are accepted.",
+      "Open My HR profile → Documents. Your documents are grouped by kind, each with its status. Not uploaded yet lists what you can still add.",
+      "Choose Upload beside a type, pick the file and confirm. PDF, PNG, JPEG and WebP files up to 10 MB are accepted. Most types hold one document per person. Where a type takes several, such as certificates, give each one a short name so you can tell them apart.",
       "The status starts as Pending. Someone in HR, never you and never the person who uploaded it, checks it and marks it Verified or Rejected. You get a notice either way.",
       "Choose View to open a document in a side panel: PDFs show in the browser's PDF viewer and images inline. Download saves a copy.",
-      "To replace a file (a renewed passport, a clearer scan, or after a rejection), open the ⋯ menu or the viewer and choose New version. The new version starts a new check; the earlier one is kept for HR's records."
+      "If HR did not accept a document, its card shows the reason. Choose Upload a new copy to send a better one.",
+      "To change a document that is on file, such as a renewed passport, choose Ask to replace, add the new file and say why. To take one off your record, choose Ask to remove and say why. HR decides; the current document stays until then.",
+      "To take a request back before HR decides, choose Cancel request on the document's card."
     ],
-    notes: "You cannot delete your documents yourself and you only ever see the current version; HR can delete one, see every version and bring an earlier one back. Images are compressed when stored (at most 2000 pixels on the long edge), and the viewer shows how much was saved, such as Compressed 3.4 MB → 556 KB; PDFs are stored as they are. Word files are not accepted: save them as PDF first. Files are stored encrypted and the original file name is never kept, so a name such as an ID number cannot leak. Medical documents are visible to HR only if your workspace allows it, and never to your manager. A type that needs no check shows as On file instead of Verified. Documents are part of the plans that include the documents module; if it is off you can still view and download what you already uploaded.",
-    keywords: ["document", "upload", "verify", "verified", "rejected", "id proof", "certificate", "pending", "file", "expiry", "view", "preview", "new version", "replace", "compress"]
+    notes: "You cannot replace or delete a document on file by yourself, and you only ever see the current version; HR can see every version and bring an earlier one back. One document can have one open request at a time. If HR says no, or the request is cancelled or runs out after 14 days, the new file you sent is destroyed and nothing changes. Images are compressed when stored (at most 2000 pixels on the long edge), and the viewer shows how much was saved, such as Compressed 3.4 MB → 556 KB; PDFs are stored as they are. Word files are not accepted: save them as PDF first. Files are stored encrypted and the original file name is never kept, so a name such as an ID number cannot leak. Medical documents are visible to HR only if your workspace allows it, and never to your manager. A type that needs no check shows as On file instead of Verified. Documents are part of the plans that include the documents module; if it is off you can still view and download what you already uploaded.",
+    keywords: ["document", "upload", "verify", "verified", "rejected", "id proof", "certificate", "pending", "file", "expiry", "view", "preview", "new version", "replace", "remove", "ask to replace", "change request", "compress"]
   },
   {
     id: "hr-policies-ack",
@@ -2033,6 +2099,21 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["task", "checklist", "onboarding task", "exit task", "assigned", "my work", "mark done", "overdue"]
   },
   {
+    id: "hr-my-equipment",
+    category: "People (HR)",
+    title: "See the company equipment you have and confirm you received it",
+    where: "My assets, under My space",
+    when: "Equipment was issued to you, something about it is wrong, or you want to see what you have to return.",
+    steps: [
+      "Open My assets. Each item shows its model, asset number, type, serial number, the day it was issued, its condition and, for a loan, the day it is due back.",
+      "For a new item, read the text under it and choose Confirm receipt.",
+      "If it is not what you got, choose Something is not right, write what is wrong and choose Tell HR.",
+      "Returned lists what you gave back. If you are leaving, the page also says by when to return everything."
+    ],
+    notes: "Once you have confirmed an item you cannot change the answer: tell HR if something is not right afterwards. A reminder to confirm is sent once, three days after the item was issued. Assets is a module of Team and Enterprise plans.",
+    keywords: ["my assets", "equipment", "laptop", "phone", "confirm receipt", "return", "issued to me", "something is not right"]
+  },
+  {
     id: "hr-resign",
     category: "People (HR)",
     title: "Resign, and follow your notice period and last day",
@@ -2045,7 +2126,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "The card shows the type, status and dates while it moves along. You can withdraw the resignation yourself while it is still Submitted.",
       "After the end of your last working day, in your own time zone, your account is switched off and you are signed out. This is checked every hour."
     ],
-    notes: "A last day earlier than your notice period allows is not refused outright: HR needs a second person to approve a waiver of the notice, so it can take longer to be accepted. You never see HR's notes, the exit interview or whether you would be rehired. If HR started an exit for you, the card shows its type and dates once it is approved. Exits are part of Enterprise plans.",
+    notes: "A last day earlier than your notice period allows is not refused outright: HR needs a second person to approve a waiver of the notice, so it can take longer to be accepted. You never see HR's notes, the exit interview or whether you would be rehired. If HR started an exit for you, the card shows its type and dates once it is approved. Once your exit is accepted, the Before you leave card on My HR profile shows what is still open. Exits are part of Enterprise plans.",
     keywords: ["resign", "resignation", "notice period", "last working day", "last day", "exit", "withdraw", "leaving", "quit"]
   },
   {
@@ -2115,7 +2196,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "People > People directory",
     when: "You need to look up someone's HR record, or see a sensitive value HR is allowed to see.",
     steps: [
-      "Open People > People directory. Search by name or employee code, and filter by status, department or other filters on the page.",
+      "Open People > People directory. Search by name, email or employee code. Tick a box to include deactivated people, or external and system accounts; without the second, only employees are listed.",
       "Open a person to see their profile, documents, policies, checklists and exit.",
       "Sensitive fields (bank account, PAN, legal name) are hidden. If you hold the permission to view sensitive data, a Show button appears; click it to see one value for a short time.",
       "Every Show is recorded: who looked, at whose data and when, never the value."
@@ -2134,6 +2215,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open People > HR approvals. Requests are listed with their kind, the person and how long they have waited.",
       "Open one. Sensitive values show hidden. If you may reveal them and need to compare, use Show; it is recorded.",
       "Choose Approve or Reject. A rejection needs a reason that the requester can read.",
+      "For a document change, the request shows the current file and, for a replacement, the new one. Choose View to compare them before you decide. Approving puts the new file in place or removes the document.",
       "To make a request yourself, use the person's page. Probation requests are made from the Probation view."
     ],
     notes: "The person who asked can never approve it, and neither can the person it is about. If nobody else can approve, only a super admin may, and only if the workspace allowed that fallback and no other approver exists. Approval is checked again at the moment it is applied: a request that no longer matches the record (for example the person's details changed since) is refused with a message to ask again. Requests about you, such as your own exit or probation, never appear in your inbox. A request expires after 14 days.",
@@ -2148,14 +2230,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "People have uploaded documents that need checking, or you want to see what is about to expire.",
     steps: [
       "Open People > HR documents. The list shows each document's person, type and status.",
-      "Open a Pending document, check it, then choose Verify or Don't accept. A rejection needs a reason; the person is told.",
+      "Choose View on a Pending document to open it, check it, then choose Verify or Don't accept in the same panel. A rejection needs a reason; the person is told.",
       "Use the Waiting to be checked and Expiring tabs; Expiring shows documents whose expiry date is coming up. Reminders go out by email without naming the document type or date.",
       "On a person's Documents tab, choose View to open a document in a side panel. The panel shows its status, how much the upload was compressed, and Download, New version and Delete.",
       "The panel's Version history lists every version with who uploaded it and when, its status, who checked it and the reason. Choose View to open an older one, or Restore to make it the current version again.",
       "Delete is in the ⋯ menu. A deleted document leaves the list but is kept: tick Show deleted and choose Restore from the ⋯ menu to bring it back. To remove it for good, choose Request purge.",
       "To set up what people must upload, see \"Edit checklist templates and document types\"."
     ],
-    notes: "Only HR with HR manage access and super admins can delete documents, see version history and restore versions; employees can view, download and upload new versions of their own documents but cannot delete them or see older versions. Restricted and medical types keep their extra permission. You cannot check a document you uploaded or one about yourself, and a decision is final: the person uploads a new version instead. You can upload on someone's behalf from their own page, but not on your own record: use My HR profile for that. Medical documents need an extra permission. Files stay encrypted, and the original file name is never kept. The workspace has a storage quota; if an upload is refused for size, free space by purging deleted files or ask your admin.",
+    notes: "Only HR with HR manage access and super admins can delete documents, see version history and restore versions; employees can view, download and add their own documents, and ask for one on file to be replaced or removed; those requests are decided in People > HR approvals. Restricted and medical types keep their extra permission. You cannot check a document you uploaded or one about yourself, and a decision is final: after a rejection the person uploads a new copy. You can upload on someone's behalf from their own page, but not on your own record: use My HR profile for that. Medical documents need an extra permission. Files stay encrypted, and the original file name is never kept. The workspace has a storage quota; if an upload is refused for size, free space by purging deleted files or ask your admin.",
     keywords: ["verify document", "reject document", "expiry", "expiring", "document check", "upload for", "storage", "quota", "medical", "view document", "version history", "restore version", "delete document", "compression"]
   },
   {
@@ -2169,12 +2251,84 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Open People > Onboarding and choose Add joiner and enter name, personal email, phone and planned join date. Status starts as Offered.",
       "Choose Mark offer accepted when they accept. This needs a free seat on your plan; if none is free the app tells you.",
       "Optionally start their joining checklist, and upload their documents from the joiner's page.",
-      "When they join, choose Convert to employee. Enter their work email, employee code and join date, and pick a checklist template if you want one.",
-      "The joiner becomes an employee, receives a one-time password and must choose their own on first sign-in. Their joiner documents and checklist carry over.",
+      "When they join, choose Convert to employee. Enter their work email and join date, and pick a checklist template if you want one. If employee IDs are created automatically, the next one is shown; otherwise type the employee ID.",
+      "The joiner becomes an employee and gets an email at their work address with a link to choose a password. Their joiner documents and checklist carry over.",
       "If they do not join, choose Withdraw."
     ],
     notes: "A joiner is not yet a user, so their personal contact details are personal data of someone outside the workspace. Only people with HR view access can see them. Converting happens once: a joiner already converted cannot be converted again. Starting this needs HR manage and view permissions. To answer a candidate who asks for their data, choose Download candidate data on the joiner's page (JSON or PDF; needs HR view and manage, and not for someone who has already joined). HR hands the file over: TimeSphere never sends it to the candidate, and each download is recorded in the data access log. If it says We couldn't check your allowance just now, try again in a moment. The onboarding module is part of Team and Enterprise plans.",
     keywords: ["pre-joiner", "joiner", "offer", "onboarding", "convert", "new hire", "employee code", "join date", "seat", "candidate"]
+  },
+  {
+    id: "hr-joiner-page",
+    category: "People (HR)",
+    title: "Send a joiner their private joining page and follow it",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Onboarding > the joiner's page > Portal",
+    when: "Someone has accepted and you want their details, documents and policy acceptances before the first day.",
+    steps: [
+      "Once: a super admin or an HR Admin switches on Joiner portal in Workspace Settings > People (HR) > Onboarding and letters. The same section sets how many days a link works, what is asked by employment type, the first week, office information and guides, and whether the link is sent by itself when an offer is accepted.",
+      "Open the joiner, go to the Portal tab and choose Send the link. It goes to their personal email.",
+      "Choose Send a new link to send it again. Leave Stop the links sent before ticked to end the earlier ones. End access stops every link at once; what they filled in is kept.",
+      "Follow Steps, Details they gave and Files they sent. Bank and ID numbers are shown masked. Check and verify the files in HR documents.",
+      "If something is wrong, choose Ask for something again, tick the parts, give a reason and choose Send back. Those parts are emptied; the reason is shown on their page, never in the email.",
+      "Answer their questions with Send answer, here or in Questions from joiners on People > Onboarding.",
+      "If they tell you they cannot join, a notice appears on this tab. Nothing is cancelled by it: withdraw them on the Overview tab if this is so."
+    ],
+    notes: "The joiner needs no login and takes no seat. On their page they see their steps (personal details, emergency contact, documents, bank details and policies, as asked), questions to HR, their first week and first day, and I cannot join. They cannot open the files they sent. If AI is on and you wrote guides or office information, they can also get an AI answer from those. A link is only for a joiner who has accepted, has a personal email and has not joined. Sending needs HR manage and view permissions. The onboarding module is part of Team and Enterprise plans.",
+    keywords: ["joining page", "private link", "portal", "joiner", "send the link", "end access", "send back", "cannot join", "pre-boarding", "documents before joining"]
+  },
+  {
+    id: "hr-joiner-to-employee",
+    category: "People (HR)",
+    title: "Take a joiner to their first day: conversion, detail approval and checklist steps",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Onboarding > the joiner's page, then People > HR approvals",
+    when: "The joiner starts, and what they gave has to reach their account.",
+    steps: [
+      "Open the joiner and choose Convert to employee. Their joining page links stop working.",
+      "Their documents, policy acceptances, joining plan, background check, letters, reserved equipment and joining checklist move to the new account.",
+      "Parent's name, addresses, nationality, marital status, blood group and emergency contacts go to their profile without approval.",
+      "Legal name, date of birth, bank and ID numbers wait for a second person: open People > HR approvals and approve or reject the request. A field that is on their profile already is not overwritten.",
+      "Work through the joining checklist. A task with Open: leads to the part it is about, such as Issue equipment, Choose a buddy or Issue the appointment letter.",
+      "Set the buddy, first week and 30, 60 and 90 day goals on the Plan tab, or on the employee's page with Edit plan. Their manager can also do this from My joiners."
+    ],
+    notes: "A checklist task with such a step is ticked by the system when the step is done, also when it was done before the checklist started or before conversion. A task you reopened by hand is not ticked again at the start or at conversion, but doing the step again can tick it. A task that needs a document is never ticked this way. Issue equipment is ticked when the person holds every type their designation gets; with no such list, mark it done yourself. Accepting policies after joining, in My HR profile, ticks the policies task once every policy asked of the person is accepted. If the details request is rejected, they enter those details again in My HR profile.",
+    keywords: ["convert", "conversion", "first day", "approve details", "second person", "bank details", "checklist step", "ticked", "buddy", "first week", "goals", "joining plan"]
+  },
+  {
+    id: "hr-joining-letters",
+    category: "People (HR)",
+    title: "Write and issue appointment and confirmation letters",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Onboarding > the joiner's page > Letters, or the employee's page under People > Directory",
+    when: "You need an appointment letter for a joiner or employee, or a confirmation letter for an employee.",
+    steps: [
+      "Open the person and choose New letter.",
+      "Choose the Kind of letter. Pick a Template and choose Use its text if you want its wording instead of what is in the box.",
+      "Check the name, the dates, the skill category and the text. Values in {{double braces}} are filled in for you. Choose Save draft.",
+      "Open the draft and read it. If it says which values are missing, choose Edit and fill them in.",
+      "Choose Issue. The text and values are fixed from then on, and a PDF copy goes to the person's documents.",
+      "To change an issued letter, choose Revise, edit the new version and issue it. Download PDF gives the file; Delete draft removes a draft."
+    ],
+    notes: "Writing needs HR manage and view permissions, and nobody can write or issue their own letter. A letter that holds pay needs the right to see pay, to read it as well as to save or issue it. A confirmation letter is only for an employee. A super admin or an HR Admin edits templates in Workspace Settings > People (HR) > Onboarding and letters; ask your counsel what an appointment letter must state.",
+    keywords: ["appointment letter", "confirmation letter", "letter", "draft", "issue", "revise", "template", "pay in letter", "download pdf"]
+  },
+  {
+    id: "hr-equipment",
+    category: "People (HR)",
+    title: "Keep the asset register: add, issue, take back and repair equipment",
+    where: "People > Assets",
+    when: "You are HR, or a keeper of equipment named in the HR settings, and equipment is bought, handed out, returned or broken.",
+    steps: [
+      "To add one, choose Add asset, then the type, make and model, serial number and condition. Leave Asset number empty to get the next one.",
+      "To add many, choose Import, then Download sample. Fill one row per asset, with a work email or employee code as holder for what is already out. Choose Check the file, then Import. Nothing is added while there are errors.",
+      "To hand one out, open it and choose Issue: pick the person, the day (today or up to 30 days back) and, for a loan, Due back. They are asked to confirm. For a joiner who has accepted, use Reserve.",
+      "When it comes back, choose Take back with its condition. Tick Send it to repair instead of stock if it is broken.",
+      "Use Send to repair, Put back in stock, Mark as lost or Retire as things change. Delete is only for an entry made by mistake that was never reserved or issued.",
+      "Other lists > Not returned shows what people who left still hold. Open one and choose Remind, or take it back or mark it as lost."
+    ],
+    notes: "HR needs view permission to read and manage permission to change. Keepers are off until a super admin or an HR Admin switches them on in Workspace Settings > People (HR) > Assets; they run the register but see no purchase cost and cannot change types or settings. A reminder can be sent once a day; someone who left gets it at their personal email, if there is one. An import takes up to 500 rows. With the module switched off you can still release, take back, restock, mark as lost and retire. Assets is part of Team and Enterprise plans.",
+    keywords: ["assets", "asset register", "equipment", "laptop", "add asset", "import", "issue", "take back", "return", "repair", "not returned", "keeper", "lost", "retire"]
   },
   {
     id: "hr-checklists",
@@ -2198,10 +2352,10 @@ export const HELP_ARTICLES: HelpArticle[] = [
     category: "People (HR)",
     title: "Confirm, extend or end someone's probation",
     roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
-    where: "Attendance > Organisation > Probation (also linked from People > People directory)",
+    where: "People > Probation (also linked from People > People directory)",
     when: "A probation review has come in, or a probation end date is close.",
     steps: [
-      "Open Attendance > Organisation > Probation (the Organisation tab shows for HR when probation tracking is on in Workspace Settings > Attendance & Leave) and read the manager's reviews. Reviews are advice; you decide.",
+      "Open People > Probation (it shows for HR when a super admin or an HR Admin has switched probation tracking on in Workspace Settings > People (HR) > Probation tracking) and read the manager's reviews. Reviews are advice; you decide.",
       "To confirm, choose Confirm probation. The person is told.",
       "To extend, choose Request extension and pick the new end date (it must be later than the current one and within a year of today). A second person with approval rights has to approve it, like any sensitive request.",
       "To end employment during probation, choose End employment. It becomes an exit of type Ended during probation, after a second person approves it.",
@@ -2218,7 +2372,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "People > Exits",
     when: "Someone is leaving: they resigned, you are ending their contract, or you need to finish the paperwork.",
     steps: [
-      "Open People > Exits. Open exits are listed with type, status, last day and notice.",
+      "Open People > Exits. The tabs are Open, Left, Withdrawn, Clearance, Settlement and Numbers, with tiles for open exits, settlements due or overdue and late clearances. Open exits are listed with type, status, last day and notice.",
       "To record a resignation for someone, choose Record an exit, pick Resignation and enter the date their letter was handed in (up to 30 days back). You can pick any active person, including managers, admins and other HR people. Usually the person submits their own resignation from My HR profile.",
       "To accept one, open it and choose Accept, with the last working day. If their manager has not accepted yet, the app asks \"Accept without the manager?\" and you confirm.",
       "If the last day is earlier than the notice period allows, choose Ask for a notice waiver. A second person approves it.",
@@ -2227,7 +2381,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "When the last day is near, choose Mark inputs handed off, then Ask for sign-off, for the full and final settlement. A second person signs off.",
       "Once the last working day is over in the person's own time zone (checked every hour, not at a fixed time), the account is deactivated and their sessions end."
     ],
-    notes: "You cannot act on your own exit, and your own exit never appears in the list for you. The workspace's only active super admin cannot have an exit recorded: make someone else a super admin first. An exit that is no longer open is refused with \"already decided or withdrawn\". After acceptance you can rescind it before the last day: a resignation by any HR manager, an HR-started exit by an approver who did not ask for it. Rescinding clears the last day. Once a person's records are erased under retention, exit changes for them are refused. Exits are part of Enterprise plans.",
+    notes: "You cannot act on your own exit, and your own exit never appears in the list for you. The workspace's only active super admin cannot have an exit recorded: make someone else a super admin first. An exit that is no longer open is refused with \"already decided or withdrawn\". After acceptance you can rescind it before the last day: a resignation by any HR manager, an HR-started exit by an approver who did not ask for it. Rescinding clears the last day. Once a person's records are erased under retention, exit changes for them are refused. After acceptance, the exit page also has the Clearance, Letters, Final settlement and Position cards. Exits are part of Enterprise plans.",
     keywords: ["exit", "resignation", "termination", "notice period", "waiver", "last day", "exit interview", "full and final", "f&f", "rehire", "offboarding", "deactivate"]
   },
   {
@@ -2243,10 +2397,10 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Choose Send for lock approval. The state becomes Waiting for lock approval.",
       "A second person with approval rights opens the month. They see who joined and who left in the month (their own row is highlighted if they are in it), then approve or send it back with a reason. You can cancel your own request.",
       "On approval the month becomes Locked, with a version number. The figures are saved and cannot change.",
-      "Choose Export, pick your provider's format, and download the file. Bank and PAN columns appear only if the workspace allows them and you have permission; every such download is recorded and the other approvers are told.",
+      "Choose Export, pick your provider's format, and download the file. Bank and PAN columns appear only if the workspace allows them and you have permission; every such download is recorded and the other approvers are told. With Pay records, people who may see pay can also tick Include pay, if the pay settings allow it; it cannot go into a file of corrections.",
       "If a locked month must change, choose Ask to re-open on the locked month. A second person approves it, the month goes back to Open, and the next lock is a new version. Changes after a lock are shown as corrections, and the full and final inputs file covers leavers."
     ],
-    notes: "TimeSphere sends days, not pay: it never calculates salary or produces a payslip. You can never approve the lock you asked for, even as super admin. If you lock or re-open a month you are in yourself and your own figures changed since the last lock, someone else must approve. If no approver is left, the month shows No one can approve this: turn on Let a super admin approve in HR settings or give the approver role to someone else; with that setting on it shows Only a super admin can approve this (fallback). If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
+    notes: "TimeSphere never calculates salary or produces a payslip: it sends days, and with Include pay the pay records as they were typed, which are not part of the locked month. You can never approve the lock you asked for, even as super admin. If you lock or re-open a month you are in yourself and your own figures changed since the last lock, someone else must approve. If no approver is left, the month shows No one can approve this: ask a super admin to turn on Let a super admin approve in Workspace Settings > People (HR) or give the approver role to someone else; with that setting on it shows Only a super admin can approve this (fallback). If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
     keywords: ["payroll", "lock month", "re-open", "export", "provider", "payslip", "loss of pay", "f&f", "leavers", "bank", "pan", "hand-off", "two person"]
   },
   {
@@ -2274,18 +2428,551 @@ export const HELP_ARTICLES: HelpArticle[] = [
     category: "People (HR)",
     title: "Switch on People (HR) and set notice, probation, retention and payroll rules",
     roles: ["HR_ADMIN", "SUPER_ADMIN"],
-    where: "People > HR settings",
+    where: "Workspace Settings > People (HR)",
     when: "You are setting up People (HR) for the first time or changing a workspace rule.",
     steps: [
-      "Open People > HR settings (a super admin can also reach it from Workspace Settings > People (HR)).",
-      "Switch on the modules your plan includes: core, documents, onboarding, offboarding and payroll. A module your plan does not include shows as not included.",
-      "Set the notice period by employment type, and probation: whether it is on, the number of months and the review checkpoints in days.",
-      "Set how many years HR records are kept after someone leaves, and whether payroll exports may include bank and PAN.",
-      "Choose whether a super admin may stand in as the second person when no one else can approve.",
+      "A super admin or an HR Admin opens Workspace Settings > People (HR). The page is a set of sections: open the one you need.",
+      "In Modules, switch on People (HR) first (only a super admin can switch People (HR), Payroll hand-off or HR help off again), then what your plan includes: HR documents, Onboarding, Offboarding, Payroll hand-off, Positions, Hiring, Performance, HR help, Expenses, Assets and Pay records. A module your plan does not include shows Not in your plan.",
+      "In Exits and probation, set the notice period by employment type and the probation review days, then Save notice and probation. Clearance and the final settlement rule are in the same section. Whether probation is on and how many months it lasts is changed in the Probation tracking section.",
+      "In Record retention, set how many years HR records are kept after someone leaves. In Approval and payroll policy, choose whether payroll exports may include bank and PAN. Only a super admin changes that and how long the data access log is kept.",
+      "Choose whether a super admin may stand in as the second person when no one else can approve (only a super admin changes this).",
+      "For hiring, choose whether every request must name a position, and who may submit a request that is over budget.",
+      "The other sections hold the settings of each part, such as Numbering, Approval chains and Hiring. Exit encashment and birthdays and anniversaries are here too. AI in People is under Workspace Settings > AI > Capabilities & autonomy.",
       "Save. Changes apply to future requests, not to ones already pending."
     ],
-    notes: "Plans: Team includes core, documents and onboarding; Enterprise adds probation reviews (they need the HR policies plan feature), offboarding and payroll. Switching a module off pauses changes; reads and Download my data keep working. The default retention period is a placeholder: confirm it with your counsel before relying on it. An exit's notice end is stored when it is submitted, so a later change does not move a pending exit. In the same way, changing the number of probation months only applies to people who start probation afterwards: everyone already on probation keeps the end date they had.",
+    notes: "Plans: Team includes core, documents, onboarding, hiring, performance, HR help, assets and announcements; Enterprise adds positions, probation reviews (they need the HR policies plan feature), offboarding, payroll, expenses, pay records, surveys, training, outside services, and peer feedback, calibration and improvement plans. Switching a module off pauses changes; reads and Download my data keep working. The default retention period is a placeholder: confirm it with your counsel before relying on it. An exit's notice end is stored when it is submitted, so a later change does not move a pending exit. In the same way, changing the number of probation months only applies to people who start probation afterwards: everyone already on probation keeps the end date they had.",
     keywords: ["settings", "switch on", "enable", "modules", "notice period", "probation months", "retention", "payroll format", "bank in export", "hrms setup"]
+  },
+  {
+    id: "my-approvals",
+    category: "Timesheets",
+    title: "See everything waiting for your decision in one place",
+    roles: ["MANAGER", "HR", "HR_ADMIN", "ADMIN", "SUPER_ADMIN"],
+    where: "My approvals",
+    when: "You approve timesheets, leave, corrections, overtime, work from home or HR changes and do not want to open each page.",
+    steps: [
+      "Open My approvals in the Team section of the menu. You see only the kinds of request you can decide.",
+      "Use the tabs to show one kind. Each row says who asked, what for and how long it has waited.",
+      "Choose Approve or Reject. A rejection needs a reason that the requester can read."
+    ],
+    notes: "The separate approval pages still work and show the same requests, so a decision in one place shows in the other. If one kind cannot be loaded, the page says so and still lists the rest.",
+    keywords: ["approvals", "inbox", "pending", "approve", "reject", "waiting", "decision", "timesheet", "leave", "comp-off", "overtime", "work from home"]
+  },
+  {
+    id: "hr-organisation",
+    category: "People (HR)",
+    title: "Set up departments, designations and grades",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Organisation",
+    when: "You want one agreed list of departments and job titles, with a head for each department.",
+    steps: [
+      "Open People > Organisation. Add your grades first, then designations, then departments.",
+      "For a department, enter a name and a short code, and choose who heads it, its cost centre and the department it is part of, if any.",
+      "The panel at the top lists department and job title text on people's records that matches nothing yet. Match each one to an existing entry, or create a new one from it.",
+      "To undo a match, remove the spelling: on the Departments tab open the department, and on the Designations tab use the spelling under its name.",
+      "Archive an entry you no longer use. Turn on Show archived to restore it."
+    ],
+    notes: "Matching never changes a person's record: it only tells TimeSphere that two spellings mean the same department or title. HR can see this page; changing it needs the HR configuration permission, which HR Admin has.",
+    keywords: ["organisation", "department", "designation", "job title", "grade", "department head", "cost centre", "spelling", "alias", "unmatched", "archive"]
+  },
+  {
+    id: "hr-positions",
+    category: "People (HR)",
+    title: "Keep a list of approved positions and who holds them",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Organisation > Positions",
+    when: "You want to know which jobs the company has approved, which are vacant and for how long.",
+    steps: [
+      "Set up departments and designations first: a position needs both.",
+      "Choose Add position, fill in the form and save. It is a draft: open it and choose Submit for approval. It opens once everyone in the approval chain has agreed.",
+      "To enter positions that already exist, HR Admin chooses Record an existing position, or creates one for each person who has none. Neither needs approval.",
+      "Open a position to assign or remove its holder. When the holder leaves the company, the position becomes vacant without any action.",
+      "Freeze a vacant position to stop hiring for it, or close it for good.",
+      "Choose Position chart to see who reports to whom by position, vacancies included."
+    ],
+    notes: "One person holds one position. A position with an open hiring request cannot be frozen or closed, and one that others report to cannot be closed. Positions are part of the Enterprise plan and are off until a super admin or an HR Admin switches them on in Workspace Settings > People (HR) > Modules.",
+    keywords: ["position", "vacant", "vacancy", "holder", "freeze", "close", "position chart", "budgeted", "approved headcount", "org chart"]
+  },
+  {
+    id: "hr-headcount-plan",
+    category: "People (HR)",
+    title: "Set the approved headcount for each department",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Organisation > Headcount plan",
+    when: "You want hiring requests to show whether they fit the numbers the company agreed.",
+    steps: [
+      "Open People > Organisation and choose Headcount plan. Pick the year.",
+      "Enter how many people each department may have in each quarter, and save. HR can read the plan; HR Admin changes it.",
+      "Leave a quarter empty if it is not planned. Zero means nobody is approved for it."
+    ],
+    notes: "A request for a position is in budget when the position is marked Budgeted. A request without a position is in budget when the department's people, its openings already requested and the new openings fit the plan for the quarter of the hire-by date. A quarter with no plan counts as not in budget. In Workspace Settings > People (HR), a super admin or an HR Admin chooses who may submit a request that is over budget.",
+    keywords: ["headcount", "plan", "budget", "quarter", "in budget", "over budget", "openings", "workforce plan"]
+  },
+  {
+    id: "hr-hiring-requests",
+    category: "People (HR)",
+    title: "Ask for approval to hire someone",
+    where: "Hiring > Requisitions",
+    when: "People report to you, or you head a department, and you need a new or replacement person.",
+    steps: [
+      "Open Hiring > Requisitions and choose New hiring request.",
+      "Pick the vacant position, or enter a title and department. Fill in the hire-by date, the reason, the experience and skills you need, and the hiring manager.",
+      "Write the job description. If Draft with AI is shown, it writes a first version from the title, department, employment type, experience and skills. Read it and edit it before you use it.",
+      "Who will approve shows each person who will be asked and whether the request is in budget. Save a draft, or choose Submit for approval.",
+      "Approvers find it in My approvals. You are told when it is approved or rejected. A rejection always has a reason: edit the request and submit it again.",
+      "Withdraw a request to change it while it waits. Cancel an approved request you no longer need."
+    ],
+    notes: "You see requests you raised, those where you are the hiring manager and those you were asked to approve. HR sees all of them. Nobody can approve a request they raised or submitted for someone else. If an approver does not answer in time or has left, the request goes to the fallback person. Hiring is part of the Team and Enterprise plans and is off until a super admin switches it on.",
+    keywords: ["hire", "hiring", "requisition", "request", "recruit", "replacement", "job description", "ai draft", "opening", "vacancy", "approve hire"]
+  },
+  {
+    id: "hr-jobs",
+    category: "People (HR)",
+    title: "Open a job and move candidates through it",
+    roles: ["RECRUITER", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "Hiring > Jobs",
+    when: "A hiring request is approved and you are ready to look for people.",
+    steps: [
+      "Open Hiring > Jobs and choose Open a job, then pick the approved request. Its title, skills and description are filled in.",
+      "Check the text candidates will read, set the location, work mode and pipeline, and add questions if you need them. Choose who can see the job: the careers page, only people with the link, or only people in the company. Save, then choose Open job.",
+      "Share link gives you an address to post elsewhere. Pick a source first, so you can see later where people came from.",
+      "Candidates appear on the board in the order they applied. Drag a card, or use its Move to menu. The table shows everyone.",
+      "Add candidate enters one person. To add many at once, use Import on the Candidates page with a CSV file: it shows problems row by row before anything is added.",
+      "Put the job on hold to stop new applications for a while, or close it when you are done. Closing rejects nobody: it tells you how many people still need an answer."
+    ],
+    notes: "Waiting on us means a candidate has been in a stage longer than its reply days. Recruiters work on their own jobs, HR can see all jobs, and HR Admin can also change them. Team allows 5 open jobs at once, and jobs on hold count. Enterprise has no limit. A closed job cannot be opened again. An accepted offer adds the person as a joiner. If you move someone to Hired without an offer, add them in People > Onboarding yourself.",
+    keywords: ["job", "vacancy", "recruiter", "candidate", "pipeline", "board", "stage", "share link", "import candidates", "close job", "on hold", "ats"]
+  },
+  {
+    id: "hr-candidate-review",
+    category: "People (HR)",
+    title: "Review a candidate",
+    where: "Hiring > Candidates",
+    when: "You are the recruiter or the hiring manager for a job and someone has applied.",
+    steps: [
+      "Open Hiring > Jobs, choose the job, then choose the person's name.",
+      "Read the résumé, their answers and the timeline. Notes are for the hiring team only and are never sent to the candidate.",
+      "If Read the résumé is shown under Evidence for each requirement, it lists what the résumé says about each skill, with the page and line. Not found means ask in the interview, not reject.",
+      "Move the person to the next stage. If somebody moved them first, you are told and nothing is changed.",
+      "The recruiter can choose Reject, with a reason from the list. The reason and your note stay inside the company. Choose whether the candidate gets an email.",
+      "Reopen brings back someone who was rejected or withdrew."
+    ],
+    notes: "Hiring managers see candidates for their own jobs only, without the email, phone and expected pay fields. The résumé file itself may still show them. AI never scores, ranks or rejects anyone. Names and colleges are removed before it reads a résumé, though this cannot remove every clue about who someone is.",
+    keywords: ["candidate", "résumé", "resume", "cv", "applicant", "reject", "shortlist", "hiring manager", "evidence", "note", "interview"]
+  },
+  {
+    id: "hr-bulk-resumes",
+    category: "People (HR)",
+    title: "Upload many résumés at once",
+    where: "Hiring > Candidates > Upload résumés",
+    when: "You have a folder or a zip of résumés for one job.",
+    steps: [
+      "Open Hiring > Candidates, or the job itself, and choose Upload résumés. Choose the job and confirm that these people know their details are being used here.",
+      "Choose or drop up to 50 PDF or Word (.docx) files of up to 5 MB each, or one zip of up to 50 MB.",
+      "You can use other pages while files are sent. Keep the tab open until everything is sent. After that you can close it: the files are still read.",
+      "Check the list. Each row shows the name, email and phone that were found, and how. Choose Edit to correct a row, or Remove to leave a file out.",
+      "Somebody who already applied for the job cannot be chosen. A row with the same email or the same file as an earlier one is marked and starts unticked.",
+      "Say where they came from, then choose Add candidates. Nobody is a candidate before that."
+    ],
+    notes: "An upload you have not finished is listed on the Candidates page, and only you can see it. Files you never add are deleted after 7 days. Without AI, the name, email and phone are looked for in the text of the file. If nothing is found, the name comes from the file name and you type the rest. Files that are damaged, hold macros or are not PDF or Word are listed with the reason. A person needs an email address before they can be added.",
+    keywords: ["bulk", "résumé", "resume", "cv", "upload", "zip", "many candidates", "import", "folder", "duplicate"]
+  },
+  {
+    id: "hr-refer",
+    category: "People (HR)",
+    title: "Refer someone for a job",
+    where: "Hiring > Refer someone",
+    when: "You know someone who would suit an open job.",
+    steps: [
+      "Ask the person first. They need to agree to be referred.",
+      "Open Refer someone, find the job and choose Refer someone.",
+      "Add their résumé (PDF or Word, up to 5 MB), name and email, and say how you know them.",
+      "Send the referral. They get an email saying you referred them.",
+      "Come back to the page to see whether your referral is received, in progress, hired or closed."
+    ],
+    notes: "You do not see the stage or the reason for a decision, because those are private to the candidate and the hiring team. Refer someone appears only while a job is open to referrals.",
+    keywords: ["refer", "referral", "friend", "recommend", "open jobs", "internal jobs"]
+  },
+  {
+    id: "hr-careers-page",
+    category: "People (HR)",
+    title: "Set up hiring and the careers page",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > People (HR) > Hiring",
+    when: "You are starting to hire in TimeSphere, or want to change stages, reasons or the public page.",
+    steps: [
+      "A super admin or an HR Admin opens Workspace Settings > People (HR) and then the Hiring section.",
+      "Set the stages of each pipeline. Reply days decide when a candidate counts as waiting on us.",
+      "Edit the reasons for not selecting someone, and add your own sources, such as an agency.",
+      "Write the headline, the introduction, how you hire and the candidate privacy notice. Then switch the careers page on.",
+      "Set how many days candidates are kept after a job closes, how long the talent pool is kept, and when someone may apply for the same job again.",
+      "Save, then open the careers page link to see what candidates see."
+    ],
+    notes: "Have your legal adviser check the privacy notice: the text provided is only a starting point. The page needs no login. Uploads are limited in number and size, checked for viruses and stored encrypted. An open job keeps the stages it opened with. A stage, reason or source already in use can be renamed or archived, not removed. Give people the Recruiter role in Users.",
+    keywords: ["careers page", "career site", "pipeline", "stages", "rejection reasons", "sources", "privacy notice", "talent pool", "recruiter role", "hiring settings"]
+  },
+  {
+    id: "hr-candidate-privacy",
+    category: "People (HR)",
+    title: "Export, correct or erase a candidate's data",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Hiring > Candidates",
+    when: "A candidate asks for a copy of their data, a correction or deletion.",
+    steps: [
+      "Open Hiring > Candidates, search for the person and open their page.",
+      "To correct something, choose Edit under Details.",
+      "Under Privacy, choose Export data to download what is held about them.",
+      "Choose Erase candidate to delete their files, personal details and notes for every job they applied for, and their rows in résumé uploads that are not finished. This cannot be undone."
+    ],
+    notes: "Candidates are also erased automatically, a set number of days after every job they applied for has closed. People who asked to hear about other jobs are kept longer. The counts stay, without anyone's details, so your hiring numbers still add up. In an unfinished résumé upload, a person is found by the email or phone read from their file. A file that has not been read yet, or shows neither, cannot be matched: it is deleted with its upload within 7 days, or remove it there yourself. If the same person appears twice with one phone number, check first, then use Merge.",
+    keywords: ["erase candidate", "delete candidate", "dpdp", "privacy", "export", "retention", "right to erasure", "merge", "duplicate", "candidate data"]
+  },
+  {
+    id: "hr-my-interviews",
+    category: "People (HR)",
+    title: "Interview somebody and give feedback",
+    where: "My interviews",
+    when: "Someone has put you on an interview, or you still owe feedback.",
+    steps: [
+      "Open My interviews. It shows Feedback to give and Coming up. Open an interview to see the round, the time, the call link or place, the guidance and the skills to rate.",
+      "Choose View résumé to read it. Questions to ask has Suggest questions, if AI is switched on for it.",
+      "Take notes in Your rough notes while you talk, and choose Save draft to keep them.",
+      "Rate each skill from 1 to 5 and write one example under Evidence, or mark it Not covered. Add strengths, concerns and your recommendation. You can submit from the time the interview starts.",
+      "Choose Submit feedback. It is then locked and your rough notes are deleted."
+    ],
+    notes: "Anyone can interview: you need no HR role. You see the name, headline, years of experience and résumé, not contact details or pay, though the résumé file itself may show contact details. The résumé closes once you submit. Only you see your draft and rough notes. You see other people's feedback only after you submit yours. After that, the people who can see the job read it, among them its recruiter, its hiring manager and HR. Feedback is due 24 hours after the interview ends unless your company changed that, and you get up to three daily reminders. To correct submitted feedback, ask HR Admin to reopen it. Tidy my notes, if shown, rewrites only your own notes; AI never sets a rating or a recommendation.",
+    keywords: ["interview", "feedback", "scorecard", "rate candidate", "recommendation", "interviewer", "rough notes", "my interviews"]
+  },
+  {
+    id: "hr-interview-setup",
+    category: "People (HR)",
+    title: "Set up an interview",
+    roles: ["RECRUITER", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "Hiring > Candidates",
+    when: "You are the recruiter of a job, or HR Admin, and a candidate is ready to be interviewed.",
+    steps: [
+      "To change the rounds of a job, open it under Hiring > Jobs and choose Interview plan. Name each round, say how it is held, how long it lasts and which skills to rate, then choose Save plan.",
+      "Open the candidate's page and choose Schedule next to the round.",
+      "Set the date and time, time zone, minutes, how it is held and the video call link or place. Choose up to 6 interviewers.",
+      "Tick Email the candidate the invitation if they should get one, then choose Schedule interview. Interviewers always get their invitation.",
+      "If somebody is already in another interview then, you are told. Choose another time, or choose Arrange anyway.",
+      "Later you can use Change, Cancel interview or Did not take place. Remind nudges someone who owes feedback."
+    ],
+    notes: "Invitations carry a calendar file. The interviewers' email has the job and round, not the candidate's name. A round with an interview cannot be removed, and changing the plan does not touch interviews already arranged. An interview cannot be changed after somebody has submitted feedback. You do not see other people's feedback while you still owe your own. An upcoming interview must be cancelled before you reject the candidate, move them to Hired or send an offer. Interviews are part of hiring, on the Team and Enterprise plans.",
+    keywords: ["schedule interview", "arrange interview", "interview plan", "rounds", "invitation", "calendar", "cancel interview", "reschedule", "no show", "interviewers"]
+  },
+  {
+    id: "hr-interview-offer-settings",
+    category: "People (HR)",
+    title: "Set the starting rules for interviews and offers",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > People (HR) > Interviews and offers",
+    when: "You want your own interview rounds, offer letter or approval rules.",
+    steps: [
+      "A super admin or an HR Admin opens Workspace Settings > People (HR) and then the Interviews and offers section.",
+      "Set the default interview rounds. A pipeline can have its own rounds.",
+      "Set the hours to give feedback, the days to accept an offer, the currency and the minimum basic pay.",
+      "Choose whether offers need approval and whether approvers see the pay. Only a super admin changes these two.",
+      "Edit the offer letter templates, or add one, and choose Save.",
+      "For the approval steps of an offer, use Approval chains."
+    ],
+    notes: "You start with two rounds, Skills and Team and values; 24 hours for feedback; 7 days to accept; offers need approval; approvers do not see pay; minimum basic pay 50 percent, which only warns. A job takes a copy of the rounds when it is opened. Have your legal adviser check your offer letter. Offers cannot be made until HR encryption keys are set up.",
+    keywords: ["offer letter template", "interview rounds", "offer approval", "feedback hours", "days to accept", "approvers see pay", "basic pay", "interview settings"]
+  },
+  {
+    id: "hr-offers",
+    category: "People (HR)",
+    title: "Make and send a job offer",
+    roles: ["RECRUITER", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "Hiring > Offers",
+    when: "You want to offer a candidate the job, or follow an offer already made.",
+    steps: [
+      "Open the candidate's page and choose Prepare offer. Hiring managers choose Recommend an offer instead, and the recruiter is told.",
+      "Fill in the designation, joining date, manager, site (if your company has sites), employment type, last day to accept, the name in the letter and the pay lines. Read Offer check and the letter preview, then choose Save draft.",
+      "Open the offer and choose Submit. The terms, pay and letter are frozen. If offers need approval, approvers find it in My approvals.",
+      "Once approved, choose Send offer. The candidate gets an email with a private link.",
+      "The candidate reads the letter and accepts, by typing their full name and ticking I accept this offer, or declines. If they answer on paper or by phone, choose Record the answer.",
+      "Use Extend expiry to give more time, Revise to change an offer that was approved or sent, or Withdraw to stop it."
+    ],
+    notes: "You need to be the job's recruiter, HR Admin, or HR with access to sensitive documents. Pay is seen only by the recruiter and HR with sensitive access; hiring managers do not see it, and approvers only if your company switched that on. Once an offer is sent, sending it again, extending or revising it stops the old link. A revised offer needs approval again if your company approves offers. When someone accepts, they are marked hired and added as a joiner in People > Onboarding (switch Onboarding on to work on it), and the accepted letter is filed with their documents. No seat is used yet. The letter takes Latin letters only. A warning in Offer check does not stop you. AI wording help works on the blank letter and never sees a name or an amount. Offers are part of the Team and Enterprise plans.",
+    keywords: ["offer", "offer letter", "send offer", "approve offer", "salary", "pay", "accept offer", "decline", "withdraw offer", "extend offer", "revise offer"]
+  },
+  {
+    id: "hr-post-job-check-sign",
+    category: "People (HR)",
+    title: "Note where a job is posted, record a background check, or get an offer signed",
+    roles: ["RECRUITER", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "Hiring > a job, a candidate or an offer",
+    when: "You use a job board, a company that does background checks, or a signature on paper or online.",
+    steps: [
+      "Job board: open the job and choose Postings. Copy the text and the link, post them on the board, then choose Record a posting and add the board, the day and the link.",
+      "When the posting is offline again, choose Mark as taken down. The page tells you when the job changed after it was posted.",
+      "Background check: open the candidate's page and find Background check. Choose Record a check, pick what is checked, and say when and how the person agreed. Without their agreement nothing can start.",
+      "When the answer is there, choose Record the result, then Upload the report.",
+      "Signature: open an offer that was sent and find Signature. Choose Record a letter sent by hand, and Upload the signed letter when it comes back.",
+      "Read the signed letter, then choose Record the answer on the offer. A signed letter does not accept the offer by itself.",
+      "If the person takes their consent back, choose Consent withdrawn on the check. The check stops, its result and report are deleted here, and a connected service is asked to delete them too. Only the dates stay.",
+      "If a service is connected, a button with its name does the sending, and its answers appear in the same place. History shows every step."
+    ],
+    notes: "When you reject an application, or the person withdraws it, a check that is still going on stops by itself. A posting at a connected board comes down when the last day to apply has passed. People who apply on a connected board get one email with your privacy notice; if the board sent a file that could not be accepted, their page says Résumé missing. A check, its result and its report are seen only by HR with access to sensitive documents, never by the hiring team or a workspace admin. Signed letters are seen by whoever may see the pay of the offer. Files are stored encrypted, and each opening is on record. All of it is removed when the candidate's data is removed. A result never rejects anybody: the decision is yours. Outside services is part of the Enterprise plan and needs Hiring.",
+    keywords: ["job board", "naukri", "linkedin", "post a job", "background check", "background verification", "BGV", "consent", "e-signature", "esign", "signed offer", "signed letter", "report"]
+  },
+  {
+    id: "hr-connect-services",
+    category: "People (HR)",
+    title: "Connect a job board, background checks or e-signature",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > People (HR) > Outside services",
+    when: "You want the application to send postings, checks or letters to a service, or to see whether a connection works.",
+    steps: [
+      "Switch on Hiring and then Outside services in Modules. Everything works by hand from then on.",
+      "Open the Outside services section. Services that need an agreement first lists the vendors and what to ask them for.",
+      "A super admin chooses Connect, picks the service, fills in its keys and chooses Connect and test.",
+      "Copy the signing key: it is shown only once. Give it to the service together with the address for its messages.",
+      "Use Test the connection at any time. Log shows what was sent and received, without names or results.",
+      "New signing key replaces the key at once. Disconnect deletes the keys; what was still open there is then followed by hand.",
+      "Still to delete at the service lists what a service has not confirmed as deleted or taken down. The application goes on asking for about a week. Then it tells you: find the item there by its reference, delete it, and choose Mark as done."
+    ],
+    notes: "People who apply on a job board are held back until the candidate privacy notice is written in the hiring settings. When you change the address of a service, type its key again. With a new key you may be asked whether it is the same account: items of another account can't be reached any more, so you follow and delete them by hand. No vendor is built in yet: each one needs your own account and its API papers first. Only a super admin can connect, change keys or disconnect; an HR Admin sees the state and the log. Keys are stored encrypted and are never shown again. On a test server a choice named Test connection (no real service) may appear. It makes everything up, so never use it for real candidates.",
+    keywords: ["connector", "integration", "api key", "webhook", "signing key", "vendor", "naukri", "connect service", "test connection", "disconnect"]
+  },
+  {
+    id: "hr-my-goals",
+    category: "People (HR)",
+    title: "Write and follow your goals",
+    where: "My goals",
+    when: "A review cycle that includes you has opened.",
+    steps: [
+      "Open My goals and choose Add goal. Say what the goal is, how it is measured, its weight in percent and its due date.",
+      "You can link a goal to a company goal or to one of your projects under Supports.",
+      "Make the weights add up to 100, with dates inside the cycle's period, then choose Send for approval.",
+      "Your manager approves the goals or sends them back with a note. Until they decide, you can choose Take back.",
+      "After approval, choose Check in on a goal to record progress and whether it is On track, At risk or Off track.",
+      "To change approved goals, choose Propose a change, edit them, then choose Send change and say why. The approved goals stay until your manager agrees."
+    ],
+    notes: "You can have up to 12 goals. Your manager and HR Admin see the sheet once you send it; HR with view access can too. Check-ins are added, not edited, and stop once your manager review is submitted. If Draft a measure is shown, AI suggests the measure and leaves numbers it does not know for you to fill in. Performance is part of the Team and Enterprise plans.",
+    keywords: ["goals", "goal sheet", "objectives", "okr", "targets", "weight", "check in", "propose change", "my goals"]
+  },
+  {
+    id: "hr-my-review",
+    category: "People (HR)",
+    title: "Write your self review, give feedback and read your result",
+    where: "My reviews",
+    when: "Your self review is due, someone asked for your feedback, or your result is published.",
+    steps: [
+      "Open My reviews and choose Open beside the cycle. Rate each goal and competency, say what you achieved and add your comments.",
+      "Choose Save draft as you go, then Submit self review.",
+      "If a colleague's feedback is asked of you, open it, read who will see your answer, then choose Send feedback or Decline.",
+      "When HR publishes the results, open your review to read your manager's ratings and comments.",
+      "Choose I have read this, with a comment if you wish. It means you have read it, not that you agree."
+    ],
+    notes: "A step opens on its start date. A due date does not lock you out, except for anonymous peer feedback. Your manager sees your self review once you submit it, and you can write it until your manager review is submitted. You see nothing of the manager review before publishing, and never a promotion suggestion. HR Admin can reopen a self review, or take a published result back to correct it; you are told. Anonymous feedback never shows your name, but the manager knows who was asked.",
+    keywords: ["self review", "appraisal", "performance review", "my rating", "result", "peer feedback", "360", "acknowledge", "i have read this"]
+  },
+  {
+    id: "hr-team-reviews",
+    category: "People (HR)",
+    title: "Approve goals and review your team",
+    where: "Team reviews",
+    when: "You are the reviewer of someone in an open cycle.",
+    steps: [
+      "Open Team reviews. Use Show to find goals or reviews waiting for you.",
+      "Open a person's goals, then choose Approve goals, or Send back and say what should change.",
+      "If your plan has it and the cycle uses it, add up to 10 people under Ask someone for feedback and choose Ask for feedback. Anonymous feedback needs at least 3.",
+      "Write the manager review: rate each goal and competency with a reason, then strengths, what to improve and development.",
+      "Choose Save draft as you go, then Submit review."
+    ],
+    notes: "The manager review opens on its start date, once goals are approved (unless HR Admin left them out) and the self review is submitted or overdue. TimeSphere works out the score and rating; you do not type an overall rating. Tickets closed and approved hours are shown for context and do not change the score. The person sees your review only after HR publishes it. A promotion suggestion is seen by you and HR, never by the person. AI help, if on, drafts a comment or points out what your comments leave out. You check and submit; AI never gives a rating, and leave, health and complaints are never used. If HR returns your review, correct it and submit again.",
+    keywords: ["review my team", "manager review", "approve goals", "team reviews", "rate employee", "appraisal", "ask for feedback", "send back goals"]
+  },
+  {
+    id: "hr-review-cycles",
+    category: "People (HR)",
+    title: "Run a review cycle and calibration",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Performance",
+    when: "You are starting goals and reviews for a period, or finishing one.",
+    steps: [
+      "Set rating scales, competencies and reminders in Workspace Settings > People (HR) > Performance (a super admin or an HR Admin), or keep the ones provided. A super admin or an HR Admin switches Performance on in Modules.",
+      "Open People > Performance and choose New cycle. Check the dates, who is in it, and under More, peer feedback and calibration.",
+      "Choose Check who is included. People with no manager are left out unless you name a reviewer. Then choose Open cycle.",
+      "On the Progress tab, choose Remind for a step that is late, and hand over people whose reviewer changed or left (see Needs HR).",
+      "If calibration is on, use the Calibration tab. A change to a final rating needs a reason and is logged. Then choose Finish calibration.",
+      "Choose Publish results. Later, others who become ready can be published too. Choose Close cycle when you are done."
+    ],
+    notes: "HR Admin creates, opens, calibrates and publishes. HR can look, send reminders and export progress. After opening, only the name and dates can change. You cannot calibrate your own review. Nothing reaches a person until you publish. Closing marks unpublished people Not finished, and a closed cycle cannot be opened again. A leaver is never published. Rating spread hides groups too small to show without naming people. Performance is part of the Team and Enterprise plans; peer feedback and calibration are part of Enterprise only.",
+    keywords: ["review cycle", "new cycle", "appraisal cycle", "calibration", "publish results", "hand over", "reminders", "rating scale", "competencies", "bell curve"]
+  },
+  {
+    id: "hr-improvement-plans",
+    category: "People (HR)",
+    title: "Use an improvement plan",
+    where: "My reviews, or People > Performance > Improvement plans",
+    when: "Somebody needs clear targets, support and review dates, or you have been given a plan.",
+    steps: [
+      "The person's reviewer or HR Admin opens Improvement plans (from Team reviews or Performance) and chooses New plan, or chooses Start an improvement plan from a review, and writes why, the targets, the support and the dates. Choose Save draft.",
+      "HR Admin chooses Start plan. Only then does the person see it.",
+      "If the plan is yours, open My reviews, choose Open plan, read it and choose I have read this.",
+      "The plan's manager or HR Admin chooses Add review note on the review dates.",
+      "HR Admin can Extend the plan with a reason, and chooses Close plan with an outcome."
+    ],
+    notes: "I have read this means you have read it, not that you agree. Once started, the reason, targets and support stay as they were. The outcome is Targets met, Targets partly met, Targets not met or Stopped early. No outcome changes pay, probation or employment by itself. AI is not used on plans. Improvement plans are part of the Enterprise plan. A reviewer can draft a plan while the cycle is open, or within 180 days after the result is published.",
+    keywords: ["improvement plan", "pip", "performance plan", "targets", "support", "review note", "extend plan", "close plan"]
+  },
+  {
+    id: "hr-ask-help",
+    category: "People (HR)",
+    title: "Ask HR for help",
+    where: "HR help",
+    when: "You have a question about a policy, or need something from HR or another help team.",
+    steps: [
+      "Open HR help. If Ask a policy question is shown, type your question and choose Ask. An answer quotes a policy that applies to you; if none answers it, you are told to ask HR.",
+      "To ask a person, choose Raise a request. Pick a category, write a subject and what you need, choose how urgent it is, add files if needed, and choose Send request.",
+      "Open the request under My requests to read replies and answer them.",
+      "When it is resolved, check it. Choose Reopen if something is still open, or Close request. You can also rate how it went."
+    ],
+    notes: "A request can be read by you and by the people who work on its category: its owner and helpers, whoever it is assigned to and HR Admin. If a category has no owner or helpers, HR can read it too. Your manager cannot unless they are one of these. Do not put private details in the subject, because lists and search show it. For harassment, discrimination or another serious concern, report it privately instead. The request's status is Received, In progress, Waiting for you, Resolved or Closed. If it waits for you for 14 days it is resolved, and a resolved one closes after 7 days. You can reopen a resolved request, or a closed one for 30 days after it closes. Your company can change these numbers. AI answers are off unless your company switched them on, and are only as good as the policy text. HR help is part of the Team and Enterprise plans.",
+    keywords: ["hr help", "ask hr", "request", "helpdesk", "policy question", "payroll query", "letter request", "reopen", "urgent"]
+  },
+  {
+    id: "hr-cases",
+    category: "People (HR)",
+    title: "Answer HR help requests",
+    where: "People > HR cases",
+    when: "You own or help with a category, a request is assigned to you, or you manage the helpdesk.",
+    steps: [
+      "Open HR cases. Use Show and Category to find yours, or search by code or subject.",
+      "Open a request. Under Handling, choose who it is assigned to, its category and priority, and choose Save changes.",
+      "Write a reply and choose Send. Tick Ask the employee and stop the clock until they answer when you need something from them.",
+      "For colleagues only, tick Internal note: the employee never sees it, then choose Add note.",
+      "If Draft a reply is shown, read and edit the draft before you send it.",
+      "Say what was done and choose Resolve.",
+      "A super admin or an HR Admin sets categories, owners, target times and waiting days in Workspace Settings > People (HR) > Helpdesk."
+    ],
+    notes: "You need no HR role to own a category. Nobody handles their own request: you see it as the employee does. Target times count working days only and pause while you wait for the employee; an urgent request gets half. A passed target is escalated once. Internal notes are never shown to the employee. Draft a reply is offered only where AI is switched on for replies and for that category, and AI never gets notes, files or private reports. Keep AI off for categories about pay, bank, health or ID.",
+    keywords: ["hr cases", "helpdesk", "assign", "resolve", "internal note", "target time", "overdue", "categories", "owner", "draft a reply"]
+  },
+  {
+    id: "hr-private-report",
+    category: "People (HR)",
+    title: "Report harassment or a serious concern privately",
+    where: "HR help",
+    when: "Something serious has happened to you or around you, such as harassment or discrimination, and you want only the committee to see it.",
+    steps: [
+      "Open HR help and choose Report a concern privately. The page shows who your committee is. Read who can see a report before you write.",
+      "Choose what it is about. You can name the people in the company it is about, or describe them.",
+      "Say when and what happened, add files if you wish, tick I have read who can see this, and choose Send report.",
+      "Return through HR help, Open your private reports, to read messages and reply. You see whether it is Received, Being looked at or Closed.",
+      "Committee members read it from Committee in the menu, choose Start looking at it, and close it with an outcome and a closing message."
+    ],
+    notes: "Only you and the committee members named on your report can read it in TimeSphere. Managers, HR and admins cannot, unless they are on the committee. If you choose a committee member from the list as a person it is about, that member is shut out of it. The text and files are encrypted, and the committee can see each time a member opens them. Emails and notices only say that you have an update. AI, search, reports and downloads never include it. No system can promise more than this. Someone who runs the server or the platform and holds both the database and the encryption keys, or someone who controls or takes over your sign-in or a member's (a company sign-in administrator could), could still reach a report. Your company's mail service can see that an update email was sent, but not what it is about. Reports are not anonymous: the committee sees who sent it. If that worries you, speak to a committee member in person or use the outside contact, if the form shows one. You can also turn to someone you trust. If someone else resets your password, changes your sign-in email or removes your two-step sign-in, your private pages are locked until a committee member has spoken with you; you can still send a new report. A kind of report is open only when at least two committee members handle it. You do not see committee notes. A closed report is erased after the period your company set, 8 years unless changed.",
+    keywords: ["harassment", "sexual harassment", "posh", "grievance", "complaint", "discrimination", "bullying", "committee", "confidential", "report privately", "who can read"]
+  },
+  {
+    id: "hr-private-committee",
+    category: "People (HR)",
+    title: "Name the committee that reads private reports",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > People (HR) > Private reports",
+    when: "You are opening private reports, or someone joins or leaves the committee.",
+    steps: [
+      "A super admin or an HR Admin opens Workspace Settings > People (HR) and then the Private reports section.",
+      "A super admin names the members: under Add a person, choose the person, what they handle and their role, then choose Add member. Add at least two for each kind.",
+      "Under Who else to turn to, write an outside contact, such as the district's Local Committee or a phone number.",
+      "Set the dates for reminders and how long closed reports are kept, then choose Save.",
+      "To replace a member, add the new one first, then remove the old one."
+    ],
+    notes: "Setting up the committee does not let you read reports. Once the first two are set for a kind, you cannot add yourself or widen what you handle: another super admin must. A new member sees only later reports, unless a reader lets them into one. Removing a member ends their access, and every change is listed and told to the members. External members without an account are shown to employees and read nothing here. The dates are reminders, not legal advice: check them with your legal adviser. Only the 90 day inquiry date is set at the start.",
+    keywords: ["committee", "posh committee", "internal committee", "presiding officer", "external member", "private reports settings", "inquiry date"]
+  },
+  {
+    id: "hr-expense-claim",
+    category: "People (HR)",
+    title: "Claim an expense",
+    where: "My expenses",
+    when: "You spent your own money on work and want it paid back.",
+    steps: [
+      "Open My expenses and choose New claim. Give it a title, and a project if it belongs to one.",
+      "Choose Add receipt. Pick the category, date, amount and currency, attach up to 3 files, and choose Add expense.",
+      "If your company uses Read from receipt, choose Save draft first, then Read from receipt beside the expense. Check the shop, date, amount and currency it read, then choose Looks right, or Edit.",
+      "For another currency, use the company rate shown or type the rate. Tick Bill this to the client if it should be billed.",
+      "Read the checks and Who will approve, then choose Send for approval.",
+      "Follow it on My expenses. Choose Withdraw to change a claim that is still waiting."
+    ],
+    notes: "Files can be PDF, PNG, JPEG or WebP, up to 10 MB each. Your company sets the rules. At the start, a receipt is needed above 500, an expense older than 60 days needs a reason, and there are no limits. Going over a limit asks for a reason. Your manager approves first, then an HR approver, unless your company changed it. A claim that is sent back can be corrected and sent again. A sent claim is locked. Read from receipt is off unless your company switched it on, and is never used for receipts that can show health details. Expenses are part of the Enterprise plan.",
+    keywords: ["expense", "claim", "reimbursement", "receipt", "travel", "mileage", "hotel", "exchange rate", "bill to client", "my expenses"]
+  },
+  {
+    id: "hr-expense-pay",
+    category: "People (HR)",
+    title: "Approve and pay expense claims",
+    where: "My approvals, or My expenses > Pay expenses",
+    when: "A claim is waiting for your decision, or you pay approved claims.",
+    steps: [
+      "To approve, open My approvals, read the claim, its receipts and any reasons, then approve it, or reject it and say why.",
+      "To pay, open My expenses and choose Pay expenses. Choose claims of one currency and choose Create batch.",
+      "Choose Download CSV, and make the payments in your bank.",
+      "Enter Paid on and the bank reference, then choose Mark as paid. Choose Cancel batch if the payment will not go ahead.",
+      "To return an approved claim that is not in a batch, open it, say what to correct and choose Send back."
+    ],
+    notes: "Claims are paid by the finance people named in Workspace Settings > People (HR) > Expenses, who need no HR role; with nobody named, HR Admin pays. TimeSphere does not move money, and the CSV holds no bank details. Nobody can batch or mark paid their own claim, nor one they approved while another payer is there. A paid batch is final. The same settings page holds categories, limits, the receipt rule, the late rule and company exchange rates. Expenses are part of the Enterprise plan.",
+    keywords: ["approve expense", "pay expenses", "batch", "mark as paid", "finance", "csv", "send back", "expense settings"]
+  },
+  {
+    id: "hr-numbering",
+    category: "People (HR)",
+    title: "Create employee IDs automatically",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > People (HR) > Numbering",
+    when: "You want each new employee to get the next employee ID without anyone typing it.",
+    steps: [
+      "A super admin or an HR Admin opens Workspace Settings > People (HR) and then the Numbering section. Start with the Default series.",
+      "Set the prefix, separator, joining year, department code and number of digits. The preview shows the next ID.",
+      "Set the next number. If you already have employees, use the number after your highest one.",
+      "Switch the series on and save. Convert to employee now shows the next ID and fills it in.",
+      "To number interns or contractors differently, switch on the series for that employment type. The others keep using the Default series."
+    ],
+    notes: "An ID that is already in use is skipped, and two people converted at the same moment never get the same one. If numbering restarts each year, the joining date decides the year: someone converted in January who joined in December gets December's year. HR Admin can type a different ID when converting, and must give a reason. IDs people already have never change.",
+    keywords: ["employee id", "employee code", "numbering", "series", "prefix", "next number", "restart yearly", "automatic", "intern", "contract"]
+  },
+  {
+    id: "hr-approval-chains",
+    category: "People (HR)",
+    title: "Set who approves hiring requests, positions, offers and expenses",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > People (HR) > Approval chains",
+    when: "You want to decide who approves a hiring request, a new position, an offer or an expense claim, and in which order.",
+    steps: [
+      "A super admin or an HR Admin opens Workspace Settings > People (HR), then the Approval chains section, and picks a kind of request.",
+      "Add the steps in order: the reporting manager, the department head, an HR approver or a named person. Set when each step applies and after how many days it moves on.",
+      "Choose who is asked if a step finds nobody, then save.",
+      "Use the test beside the steps: pick a person to see who would be asked for them. The test sends nothing."
+    ],
+    notes: "Hiring requests, positions, offers and expense claims use their chains. A chain marked Not used yet is saved but no request goes through it yet. A change applies to new requests: one already waiting keeps the steps it started with. If a step is stuck, HR Admin can open the request and reassign it. Leave, timesheets and HR changes keep their own approval rules. The department head comes from People > Organisation.",
+    keywords: ["approval chain", "workflow", "steps", "approver", "department head", "escalate", "fallback", "who approves", "reassign", "hiring request", "position"]
+  },
+  {
+    id: "hr-ai-settings",
+    category: "People (HR)",
+    title: "Choose where AI may help in People",
+    roles: ["HR_ADMIN", "SUPER_ADMIN"],
+    where: "Workspace Settings > AI > Capabilities & autonomy",
+    when: "You want AI to help in People, or want to be sure it is off.",
+    steps: [
+      "A super admin opens Workspace Settings > AI > Capabilities & autonomy and finds the People capabilities. Everything is off until it is switched on.",
+      "Switch on what you want. Each kind of help has its own switch.",
+      "For matching, open People > Organisation and choose Suggest more with AI. Check each one: nothing is matched until you accept it.",
+      "For job descriptions, the hiring request form then shows Draft with AI. The person asking edits the text before submitting.",
+      "For candidates there are three switches: fill a form from a résumé, show where a résumé supports each skill, and draft an update email. A person checks each result before it is used.",
+      "For interviews and offers there are switches to suggest questions, tidy an interviewer's notes and improve offer letter wording.",
+      "For joining there are switches to check a photo of a certificate and to answer new joiners' questions from your joining guides.",
+      "For performance there are switches for goal wording, review comment drafts and what a review leaves out.",
+      "For HR help and expenses there are switches for policy answers, reply drafts, category suggestions and filling a claim from a receipt.",
+      "Handover notes drafts notes for a leaver's tickets and projects, and Themes in exit interviews groups what at least five interviews say.",
+      "Dashboard briefing writes Today in brief on the HR dashboard, and Questions to reports answers a question about the figures on the open page."
+    ],
+    notes: "For matching, AI is sent only the department and job title text and your own lists, not who has them. For a job description it is sent the title, department name, employment type, experience and skills, never the reason for the role, a person or pay. For candidates it is never sent expected pay, notes or answers, and it never scores, ranks or rejects anyone. The careers page tells candidates where AI helps. Interview, offer, performance, help and expense AI only drafts or suggests. It never gives a rating or a decision, and never reads private reports, internal notes, case files or health receipts. Offer wording never sees a name or an amount. It never approves a request or changes a record. Handover notes are sent the titles, status and start of the description of the chosen tickets and project names, never the leaver's name, reason or last day. Exit themes are sent answers with names removed, never quote anyone and are not kept. The briefing and questions are sent figures, not names or records; questions are not offered on attrition, rating spread, HR cases or expenses. The switch works only if AI is set up and allowed for the workspace.",
+    keywords: ["ai", "suggest", "department matching", "interview", "performance", "expenses", "hr help", "switch off ai", "privacy", "people ai", "job description", "résumé", "candidate"]
   },
   {
     id: "hr-templates",
@@ -2317,7 +3004,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "An erase needs a second person with approval rights. After approval it runs and is final.",
       "Below the queue, Needs an exit date lists former employees with no last working day. Choose Set exit date, pick the day (not in the future, not before they joined) and save; the change is recorded and they then follow the normal clock."
     ],
-    notes: "Erasing replaces personal details with anonymised placeholders and removes files; it cannot be undone. The clock starts at the person's exit day. People with no exit date are listed under Needs an exit date (up to 500 are shown) and are not reviewed until HR sets one. Other records follow the record retention period in HR settings; documents follow their own type's period. Confirm periods with your counsel. You never see a case about yourself.",
+    notes: "Erasing replaces personal details with anonymised placeholders and removes files; it cannot be undone. The clock starts at the person's exit day. People with no exit date are listed under Needs an exit date (up to 500 are shown) and are not reviewed until HR sets one. Other records follow the record retention period in Workspace Settings > People (HR) > Record retention; documents follow their own type's period. Confirm periods with your counsel. You never see a case about yourself.",
     keywords: ["retention", "erase", "delete", "anonymise", "hold", "former employee", "dpdp", "gdpr", "right to erasure", "records"]
   },
   {
@@ -2334,37 +3021,350 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Choose Load more for older rows.",
       "Choose Download CSV to save what the filters match (up to 10,000 rows, and ten downloads an hour; narrow the filters if it is more)."
     ],
-    notes: "The log shows what was accessed, never the value. Each row shows the time, who, what, whose data, a detail such as a field name or document type, the device (for example Chrome on Windows) and the IP address, each shown as Not recorded when unknown. Opening a person's HR profile, a candidate or an exit record is logged as Opened a person's HR profile, Opened a candidate's details or Opened an exit record, once an hour for each person you open; the People list itself is not logged. Rows about your own personal data are hidden from you; other HR admins, if there are any, can see them. Payroll files that include bank and PAN carry a Bank and PAN mark. Only HR admins can read it, and every visit and download of the log is itself recorded in the log. Ask AI can never read it. Rows are deleted after the number of years set in HR settings under Keep data access log rows for this many years (default 7, from 1 to 50); other audit records are not affected. If a download or reveal says We couldn't check your allowance just now, wait a moment and try again.",
+    notes: "The log shows what was accessed, never the value. Each row shows the time, who, what, whose data, a detail such as a field name or document type, the device (for example Chrome on Windows) and the IP address, each shown as Not recorded when unknown. Opening a person's HR profile, a candidate or an exit record is logged as Opened a person's HR profile, Opened a candidate's details or Opened an exit record, once an hour for each person you open; the People list itself is not logged. Rows about your own personal data are hidden from you; other HR admins, if there are any, can see them. Payroll files that include bank and PAN carry a Bank and PAN mark. Only HR admins can read it, and every visit and download of the log is itself recorded in the log. Ask AI can never read it. Rows are deleted after the number of years set in Workspace Settings > People (HR) > Record retention under Keep data access log rows for this many years (default 7, from 1 to 50); other audit records are not affected. If a download or reveal says We couldn't check your allowance just now, wait a moment and try again.",
     keywords: ["access log", "audit", "who opened", "reveal", "export log", "pii", "personal data", "data access", "report", "csv"]
   },
   {
     id: "hr-roles-setup",
     category: "People (HR)",
-    title: "Give someone the HR or HR Admin role, and what each can do",
+    title: "Give someone the HR, HR Admin or Recruiter role, and what each can do",
     roles: ["SUPER_ADMIN"],
     where: "Users → edit a user → Role",
     when: "You are choosing who runs People (HR) in your workspace.",
     steps: [
-      "Open Users and edit the person. Choose HR or HR Admin as their role (or add it as a held role).",
+      "Open Users and edit the person. Choose HR, HR Admin or Recruiter as their role (or add it as a held role).",
       "HR can view people and records, verify documents, manage onboarding, checklists, exits, probation and payroll, and read the policy library.",
-      "HR Admin can do everything HR can, and also approve sensitive requests, edit templates and settings, publish policies, review retention and read the data access log.",
+      "HR Admin can do everything HR can, and also approve sensitive requests, edit templates, publish policies, review retention and read the data access log.",
+      "Recruiter can open jobs from approved hiring requests and, for the jobs they run, work with candidates, arrange interviews and make offers. They see no employee records.",
       "Make sure at least two people hold an approval-capable role, so no change waits for someone who is away.",
-      "Check People > HR settings afterwards to switch on the modules you want."
+      "Ask the HR Admin, or a super admin, to check Workspace Settings > People (HR) and Attendance & Leave afterwards and switch on what you want."
     ],
-    notes: "HR and HR Admin people also keep everything an employee has. Managers see only their own team's probation reviews and resignations. A plain Admin role has no People (HR) access by default. Nobody can approve a change they asked for. If your workspace is small, you can allow the super admin to be the second person in HR settings.",
-    keywords: ["hr role", "hr admin", "assign role", "permissions", "who can", "approver", "second person", "roles", "set up"]
+    notes: "HR, HR Admin and Recruiter people also keep everything an employee has. Managers see only their own team's probation reviews and resignations. Some work needs no HR role: interviewing, reviewing your own team, owning a help category, sitting on the private report committee (no role opens a private report) and paying expenses when named as a finance person. HR Admin also runs review cycles. HR Admin and super admins change HR and attendance settings. Only a super admin decides who may see pay, who sits on the committee, who pays claims, whether a super admin may stand in as approver, and what AI may do. A plain Admin role has no People (HR) access by default. Nobody can approve a change they asked for. If your workspace is small, a super admin can allow themselves to be the second person in Workspace Settings > People (HR) > Approval and payroll policy.",
+    keywords: ["hr role", "hr admin", "recruiter", "assign role", "permissions", "who can", "approver", "second person", "roles", "set up"]
+  },
+  {
+    id: "hr-leavers-clearance",
+    category: "People (HR)",
+    title: "Clear someone who is leaving: what each department signs",
+    where: "Leavers (departments that sign); People > Exits > Clearance (HR)",
+    when: "Someone is leaving and IT, Finance, Admin or their manager has to confirm that nothing is left open, or HR wants to see who is late.",
+    steps: [
+      "A super admin or an HR Admin switches it on once: Workspace Settings > People (HR) > Exits and probation > Clearance, Ask departments to clear a leaver. It is off at first. There you choose the areas (Manager, IT, Finance, Admin), the people for each, what each one checks and how many days before the last day they are asked. The manager's area always goes to the person's own manager.",
+      "If you have something to sign, you are notified. Open Leavers in the Team section of the menu (My approvals also says how many leavers wait for you) and choose Open.",
+      "Under Your part, look at each check, such as Work handed over, Equipment returned or Expenses settled. Choose Sign off. If something is still open, write a note and choose Sign off with a note.",
+      "HR opens People > Exits > Clearance to see which areas are late, or the Clearance card on one exit, and can choose Remind (once a day for each area).",
+      "HR can sign any area, with a note when the area has its own people, and signs an area that has nobody named. Reopen, with a reason, is for HR or whoever signed, until the settlement is signed off.",
+      "For someone whose exit was accepted before clearance was on, choose Start clearance on the exit."
+    ],
+    notes: "Nobody signs their own clearance. Named people see a leaver only from the day they are asked, and they see their own part and whether the other areas have signed. Changing the clearance settings does not change exits already running. Open clearance does not stop the final settlement or the exit letters. Exits are part of Enterprise plans.",
+    keywords: ["clearance", "no dues", "sign off", "leaver", "leavers", "it", "finance", "admin", "department", "exit", "remind", "reopen"]
+  },
+  {
+    id: "hr-settlement-letters",
+    category: "People (HR)",
+    title: "Follow the final settlement date and issue exit letters",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Exits > Settlement",
+    when: "Someone's last day is near or past and you have to settle on time and give them a relieving or experience letter.",
+    steps: [
+      "A super admin or an HR Admin sets the rule once in Workspace Settings > People (HR) > Exits and probation > Final settlement: how many days after the last working day it is due (2 working days at first), counted as working or calendar days, and how early to warn.",
+      "Open People > Exits > Settlement to see what is due and overdue. HR and the people named for Finance are reminded as the date nears and after it passes.",
+      "When the sign-off is done and the money is paid, open the exit and choose Set the paid day on the Final settlement card. This needs the payroll permission; the day is today or earlier and can be taken back.",
+      "For letters, open the exit and choose Make on Relieving letter or Experience letter. Pick the Template and Letter date, then Save draft.",
+      "From the last working day on, choose Issue letter, then Download PDF. A copy is filed under the person's Documents; if they can no longer sign in, pass the PDF on yourself.",
+      "On the Position card, choose Start a replacement request if the job should be filled again."
+    ],
+    notes: "No amount is stored or worked out: your payroll provider does the sum. A draft letter can be made once the exit is accepted. Open clearance shows a warning and stops neither the settlement nor the letter. The letters do not print the reason for leaving, the exit type or rehire eligibility. Letters need the Onboarding module switched on. Exits are part of Enterprise plans.",
+    keywords: ["full and final", "f&f", "settlement", "paid day", "due date", "overdue", "relieving letter", "experience letter", "exit letter", "replacement"]
+  },
+  {
+    id: "hr-handover",
+    category: "People (HR)",
+    title: "Hand over a leaver's work",
+    where: "My HR profile → Before you leave → Open your handover list; or Leavers → Handover list",
+    when: "You are leaving, or someone in your team is, and their open tickets, projects, team members or approvals need a new owner.",
+    steps: [
+      "If you are leaving, open your handover list and suggest who takes over each item. Choose Save my plan.",
+      "If you are the manager or HR, open the list from Leavers or the exit. Go through the tabs: Tickets, Projects, Team members, Approvals.",
+      "Choose Use suggested or pick someone under Someone else. Use Add note to say where things stand.",
+      "Choose Hand over on the selected items. Each new owner gets one notice.",
+      "Work listed under Also named in is changed on its own page."
+    ],
+    notes: "Nothing moves until the manager or HR hands it over, not even on the last day; the leaver only suggests. A new owner must be active and not leaving, and for a ticket a member of its project. Adding a new project owner leaves the leaver on it. Moving team members needs the permission to manage users, and moving approvals the HR configuration permission. If AI handover notes are switched on, Draft notes writes a draft from the chosen tickets' titles, status and descriptions; edit and save each one.",
+    keywords: ["handover", "hand over", "transfer work", "reassign", "tickets", "projects", "reports", "approvals", "new owner", "knowledge transfer"]
+  },
+  {
+    id: "hr-when-you-leave",
+    category: "People (HR)",
+    title: "Before you leave: what is still open",
+    where: "My HR profile → Before you leave",
+    when: "Your exit has been accepted and you want to know what to finish before your last day.",
+    steps: [
+      "Open My HR profile. The Before you leave card shows your last working day and how many days are left.",
+      "Return what is listed under To return.",
+      "Under Expenses, send any claim not sent yet before your last day. After it, nobody can.",
+      "Check Final settlement for the day it is due, or the day it was paid, and which departments have cleared you.",
+      "If you still have open work, choose Open your handover list and suggest who takes over."
+    ],
+    notes: "The card shows once your exit is accepted. It does not show HR's notes or who signed a clearance. Your account is switched off after your last working day, so download anything you need first (My HR profile, Download my data). Exits are part of Enterprise plans.",
+    keywords: ["leaving", "before you leave", "last day", "assets", "expenses", "settlement", "clearance", "my exit", "handover"]
+  },
+  {
+    id: "hr-exit-numbers",
+    category: "People (HR)",
+    title: "See attrition, why people left and exit interview themes",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Exits > Numbers",
+    when: "You want to know how many people leave, from where and why.",
+    steps: [
+      "Open People > Exits > Numbers. It covers twelve months; change the To month to look at an earlier period.",
+      "Read the tiles Attrition, Resigned, Left within a year and Settled on time, then Why people left and Which department.",
+      "Choose Download CSV to take the figures away. The download is recorded.",
+      "If AI themes are switched on, choose Group the interviews to see what exit interviews have in common. It needs five interviews with written answers."
+    ],
+    notes: "Attrition is the number who left divided by the average headcount over the period. Small groups are combined, and with fewer than five leavers nothing is shown, so nobody can be picked out. The themes never quote anyone and are not kept.",
+    keywords: ["attrition", "turnover", "leavers", "exit interview", "themes", "why people leave", "numbers", "csv"]
+  },
+  {
+    id: "hr-pay-records",
+    category: "People (HR)",
+    title: "Keep pay records and change someone's pay",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Pay records",
+    when: "You want the agreed yearly pay of each person on record, or someone's pay has to change.",
+    steps: [
+      "A super admin or an HR Admin switches on Pay records in Workspace Settings > People (HR) > Modules (Enterprise plans; off at first).",
+      "In Workspace Settings > People (HR) > Pay records, set the Parts of pay, the currency and the least share of basic pay. Under Who can see pay, a super admin adds any HR staff by name.",
+      "Open People > Pay records. The People tab shows who has no record, what is waiting for approval and changes to come. The list shows no amounts; choose Open.",
+      "Choose Add pay or Change pay, give the From day, the Reason and the yearly amounts for each part, then Send for approval. For a new joiner you can start from the offer.",
+      "A second person who may approve and may see pay accepts it. On its first day the person is told that their pay record was updated, without an amount.",
+      "To correct a mistake, add a new record for the same day, or use Take out and say why it is wrong."
+    ],
+    notes: "HR Admin and Super Admin can see pay; HR staff see it only when added by name, and those added never approve. A plain Admin sees none. You cannot open or change your own record here; use My pay. The first day can be up to 366 days back or ahead, not before the joining date. Pay is stored encrypted and every opening is recorded. TimeSphere does not calculate salary, tax, PF or ESI and makes no payslips.",
+    keywords: ["pay", "salary", "compensation", "ctc", "pay record", "change pay", "raise", "revision", "encrypted", "who can see pay"]
+  },
+  {
+    id: "hr-pay-reviews",
+    category: "People (HR)",
+    title: "Run a pay review and propose raises",
+    roles: ["MANAGER", "TEAM_LEAD", "ADMIN", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Pay records > Pay reviews (HR); Team pay review (managers)",
+    when: "Many people's pay changes at once, for example the yearly raise.",
+    steps: [
+      "HR: choose New pay review. Give a name, the From day, currency and, if you like, a review cycle for ratings, a yearly budget and departments. Choose Start the review.",
+      "HR: to let managers propose, tick Managers propose for their own team, set Proposals until, and choose Ask the managers.",
+      "Managers: open Team pay review in the Team section. For each person who reports to you, choose No change, Raise or Promotion and enter the percent or the new yearly figure.",
+      "HR: to give many people the same percent, type it and choose Raise undecided by this %. It fills every undecided line of the review, on all pages of the list. Decide every line and clear any under Problems.",
+      "Choose Send for approval. Over budget, say why. Someone who did not prepare the review, wrote none of its lines and is not in it approves.",
+      "Pay records are written after approval, each taking effect on the From day. Use Export for a file, or Cancel review to stop.",
+      "HR: to record pay already agreed elsewhere, choose Load pay from a file (CSV), Check the file, then Load. It is approved once for the whole file."
+    ],
+    notes: "Managers see only their direct reports, only once asked and until the closing day, with no budget or totals. This needs the pay setting that lets managers see their team's pay (off at first). Nobody reads the proposal about themselves, and someone who is in a review sees no totals for it. A review only raises pay; to lower one person's pay, change their record. A line is left out if the person has left or is leaving, or their pay changed meanwhile. A promotion sets the new designation on the first day; check the position and grade yourself. Pay records are part of Enterprise plans.",
+    keywords: ["pay review", "appraisal", "raise", "increment", "salary revision", "budget", "propose", "team pay", "promotion", "load pay", "csv"]
+  },
+  {
+    id: "hr-my-pay",
+    category: "People (HR)",
+    title: "See your own pay record",
+    where: "My pay",
+    when: "You want to see your agreed yearly pay and what it was before.",
+    steps: [
+      "Open My pay in My space. It appears once you have a pay record that has started.",
+      "Your pay now shows the yearly total and its parts.",
+      "Earlier shows the records before it."
+    ],
+    notes: "These are yearly gross amounts, as agreed. Tax, PF, ESI and payslips are worked out by your payroll provider, not here. A change shows from its first day. If your workspace does not show people their own pay, the page says Pay records are not shown here; ask HR. Pay records are part of Enterprise plans.",
+    keywords: ["my pay", "my salary", "ctc", "salary", "payslip", "pay history", "compensation"]
+  },
+  {
+    id: "hr-news",
+    category: "People (HR)",
+    title: "Read the news from HR and confirm it",
+    where: "Announcements, under My space (new ones also show on Home)",
+    when: "HR published something for you, or asks you to confirm that you have read it.",
+    steps: [
+      "Open Announcements. New ones are marked New; those that wait for you say Please confirm.",
+      "Choose the title to read it. Opening it counts as read.",
+      "If HR asks for it, choose I have read this."
+    ],
+    notes: "You see what is meant for you today: when you move to another department, site or role, you see the news for it. If HR changes a text that matters, it may ask you to confirm again. HR sees who has read and who has confirmed. The page shows only when announcements are part of the plan and switched on.",
+    keywords: ["announcement", "news", "hr news", "confirm", "read", "home"]
+  },
+  {
+    id: "hr-write-news",
+    category: "People (HR)",
+    title: "Write an announcement and see who has read it",
+    where: "People > HR announcements",
+    when: "You want to tell everybody, or some departments, sites or roles, something.",
+    steps: [
+      "Choose New announcement and write the title and the text. Under Who is it for? choose the people; the form says how many that is today.",
+      "Set Publish on to have it start later, and Hide after to have it end by itself.",
+      "Switch on Ask people to confirm that they have read it for things that matter. Reminders go to those who have not.",
+      "Save the draft, read it once more, then choose Publish.",
+      "Open an announcement to see who has read and confirmed it. Remind now writes to those who have not; Withdraw takes it off the page and out of the notices."
+    ],
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    notes: "Help with the wording offers another version from AI. It adds nothing new, and nothing changes until you choose Use this text; publishing is always yours. Only employees count: outside people and system accounts never get HR news. The email names the title and links to the page. Editing a published text shows the new one at once; Ask everybody to confirm again sends it out once more. A withdrawn announcement can't come back, and an email that is out can't be called back. Reminder days are under Workspace settings > People (HR) > Announcements.",
+    keywords: ["announcement", "publish", "withdraw", "audience", "schedule", "reminder", "read count", "wording"]
+  },
+  {
+    id: "hr-answer-survey",
+    category: "People (HR)",
+    title: "Answer a survey, and what anonymous means",
+    where: "Surveys, under My space (open ones also show on Home)",
+    when: "HR asks for your opinion.",
+    steps: [
+      "Open Surveys and choose Answer.",
+      "Read the box above the first question. It says whether the survey is anonymous or HR sees your name.",
+      "Answer the questions. Those with a star must be answered.",
+      "Choose Send my answers. They can't be changed or read again afterwards."
+    ],
+    notes: "In an anonymous survey your answers are stored without your name, the time, an order or anything that joins them, and encrypted until the survey closes. Until then the app keeps that you have answered, so it stops reminding you; nobody can look that up in the app, and it is forgotten when the survey closes. HR reads the results only after that. A question with fewer than 5 answers shows nothing, and small departments are put together. HR does read what you write in your own words, so leave out details that only you would know. No system can promise more than this: somebody who has both an old copy of the database and the HR encryption key, or who runs the server, could still work out which answers are yours.",
+    keywords: ["survey", "anonymous", "questions", "opinion", "feedback", "privacy"]
+  },
+  {
+    id: "hr-run-survey",
+    category: "People (HR)",
+    title: "Run a survey and read the results",
+    where: "People > HR surveys",
+    when: "You want to ask people up to ten short questions.",
+    steps: [
+      "Choose New survey. Write the title and what you do with the answers.",
+      "Choose whether it is Anonymous. People read that promise first, and it can't be changed once the survey is open.",
+      "Add questions: a rating from 1 to 5, a choice, or own words. Choose who it is for, how to split the results and when it closes.",
+      "Save the draft, then choose Publish. Remind now writes to everybody who has not answered, without telling you who that is.",
+      "After it closes, open it to read the results. Find the themes asks AI to group the answers in own words."
+    ],
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    notes: "An anonymous survey needs at least 5 people. While it is open you see how many have answered in steps of 5, and its results show only after it has closed: looking earlier would show who said what. For the same reason a closed survey never opens again; an open one can only stay open longer. Groups under 5 answers are put together, and a question with fewer than 5 answers shows nothing. Answers in own words stand in a new order each time. AI reads at least 5 of them, without names, and nothing it writes is kept. Answers are encrypted until the survey closes; somebody with an old copy of the database and the HR encryption key, or who runs the server, could still link them to people. Without the Anonymous switch you see names, and people are told so before they answer.",
+    keywords: ["survey", "anonymous", "results", "themes", "small groups", "rating", "reminder", "close"]
+  },
+  {
+    id: "hr-my-training",
+    category: "People (HR)",
+    title: "Do your courses and add a certificate",
+    where: "My training, under My space",
+    when: "HR gave you a course, or a certificate of yours is about to end.",
+    steps: [
+      "Open My training. To do shows your courses with the day they are due.",
+      "Choose Open the course to go to it, or choose a session with free seats.",
+      "When you have done it, choose I have done it, or Add the certificate if the course needs one.",
+      "HR checks a certificate. If it comes back, the course says why, and you add a new file.",
+      "Under Helps with my goal you can link the course to a goal of your review."
+    ],
+    notes: "Certificates are PDF, PNG, JPEG or WebP files up to 10 MB and are stored encrypted. You and HR can open them; your manager sees only whether the course is done and when it ends. Before a certificate ends you get the course again. A reminder comes before the due date and once after it.",
+    keywords: ["training", "course", "certificate", "session", "seat", "due", "expiry", "goal"]
+  },
+  {
+    id: "hr-team-training",
+    category: "People (HR)",
+    title: "See how far your team is with its courses",
+    where: "Team training, under Team",
+    when: "You want to know who is late with a course or whose certificate ends soon.",
+    steps: [
+      "Open Team training. The tiles show how much is to do, overdue and ending.",
+      "Late or ending lists what needs you; Everything lists all courses of the people who report to you."
+    ],
+    roles: ["MANAGER", "TEAM_LEAD", "ADMIN", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    notes: "You see the course, the dates and the status, never the certificate or what HR wrote about it. You get a notice when somebody is late, unless HR has switched that off. On a review, Training in this period lists the courses of that person.",
+    keywords: ["team training", "overdue", "certificate", "course", "manager"]
+  },
+  {
+    id: "hr-training-register",
+    category: "People (HR)",
+    title: "Keep the training register",
+    where: "People > Training register",
+    when: "You set up courses, give them to people and check certificates.",
+    steps: [
+      "Choose New course: a title, who gives it, its web address, whether it needs a certificate and how long it stays valid.",
+      "Open the course and choose Give this course. Give it to people with a due date, or to a department or job title, where newcomers get it too.",
+      "Add a session for a date with a place and seats. People choose one themselves.",
+      "Under Who has what, filter by course, status or department. Open a row to check a certificate, mark a course as done or take it back.",
+      "Choose Export CSV for the rows you see."
+    ],
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    notes: "The register holds no course content, only a title, a link and dates. You can't check your own certificate or mark your own course as done from the register. A course you took back from somebody is not given to them again by a rule. Cancelling a session tells everybody who had a seat. Archive stops a course for new people and keeps what is done. The export is recorded in the audit log. Reports has Training by course and by department. Reminder days are under Workspace settings > People (HR) > Training register.",
+    keywords: ["training register", "course", "session", "seats", "assign", "certificate", "expiry", "csv", "export"]
+  },
+  {
+    id: "hr-dashboard",
+    category: "People (HR)",
+    title: "Read the HR dashboard",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > HR dashboard",
+    when: "You want headcount, joiners, leavers, vacancies and what needs attention in one place.",
+    steps: [
+      "Open People > HR dashboard and choose This month, Quarter or Year.",
+      "The tiles Headcount, Joiners, Leavers and Vacancies open their lists.",
+      "Read Today in brief, then Needs attention, and open what needs you.",
+      "HR people who manage records can choose Draft reminders or Remind, edit the text and Send. It goes in the app and by mail, once a day for each topic.",
+      "Choose Export for a CSV of the figures.",
+      "HR Admin and Super Admin also see Headcount trend, Attrition and Rating spread."
+    ],
+    notes: "A card for a module that is off shows Switched off. With the AI briefing on, Today in brief is marked AI summary and is written from the figures on the page only, with no names or records; otherwise it lists plain counts. A plain Admin has no HR dashboard. Personal cards also appear on My work, My team and the Hiring dashboard.",
+    keywords: ["hr dashboard", "headcount", "joiners", "leavers", "vacancies", "needs attention", "reminders", "briefing", "insights"]
+  },
+  {
+    id: "hr-reports",
+    category: "People (HR)",
+    title: "Run an HR report, download it or have it mailed on a schedule",
+    roles: ["HR", "HR_ADMIN", "RECRUITER", "SUPER_ADMIN"],
+    where: "People > Reports (recruiters: Hiring > Reports)",
+    when: "You need figures on people, hiring, performance, HR cases, assets, expenses or leavers.",
+    steps: [
+      "Open Reports and pick one under All reports. You see only the reports you may open.",
+      "Set the filters, such as period, department, site or employment type, and switch between chart and table.",
+      "Choose Download CSV. The download is recorded in the data access log.",
+      "To get it regularly, choose Send by mail: pick Daily, Weekly or Monthly, the time and Who gets it (only people who may open the report), then Schedule.",
+      "Under Scheduled, Pause, Resume or Remove your schedules."
+    ],
+    notes: "Reports give counts, never names, and small groups are combined. Recruiters see hiring reports for their own jobs. The mail carries a link and no figures, and access is checked each time: someone who may no longer open the report gets nothing. A report with custom dates cannot be scheduled. You can have up to 20 scheduled reports, each with up to 20 readers.",
+    keywords: ["hr report", "reports", "csv", "download", "scheduled mail", "send by mail", "schedule", "attrition", "time to fill", "funnel"]
+  },
+  {
+    id: "roster-plan",
+    category: "Timesheets",
+    title: "Plan your team's roster",
+    roles: ["MANAGER", "TEAM_LEAD", "ADMIN", "HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "Attendance > Roster > Team roster",
+    when: "Your team works different shifts and you want to set who works when.",
+    steps: [
+      "A super admin or an HR Admin switches on Use a weekly roster in Workspace Settings → Attendance & Leave → Roster and picks the shifts it uses. It is off at first.",
+      "Open Attendance > Roster > Team roster and choose the week (Monday to Sunday, up to 12 weeks ahead).",
+      "For each person and day choose a shift, Day off or Usual, or use Fill the row or Copy last week.",
+      "Use People needed to set how many you need on each shift and weekday.",
+      "Read the warnings, such as too few people, someone on leave, a holiday, under 11 hours of rest or no day off. They never stop you.",
+      "Choose Save draft, then Publish. Only people whose days change are told, in the app and by mail."
+    ],
+    notes: "You plan the people who report to you; HR people who manage records can plan any team, but never their own days. Only days from tomorrow on can change. Others do not see a draft. A published day counts before the usual shift for lateness, absence, overtime and the payroll export, while holidays and approved leave still win. People with no manager keep their usual shift.",
+    keywords: ["roster", "shift plan", "weekly roster", "schedule", "rota", "publish", "day off", "people needed", "shifts"]
+  },
+  {
+    id: "roster-my-swaps",
+    category: "Timesheets",
+    title: "See your roster and swap a shift",
+    where: "Attendance > Roster > My roster",
+    when: "You want to know which shifts you work, or to trade a day with a colleague.",
+    steps: [
+      "Open Attendance > Roster > My roster. My week shows whether the days are published or your usual shifts; Team this week shows your team mates' published days.",
+      "To swap, choose Ask to swap on a published day ahead, pick a colleague who has a different shift, optionally a day to take back, add a note and Send request.",
+      "Your colleague chooses Agree or Say no. Your manager or HR then approves it, or says why not, under Swap requests.",
+      "You can withdraw a request while it is still waiting."
+    ],
+    notes: "The Roster tab shows when your workspace uses a roster. A swap ends if the day starts or the roster for it changes. You can have one waiting swap for a day. Swaps can be switched off for the workspace.",
+    keywords: ["my roster", "my shift", "swap", "shift swap", "exchange shift", "roster", "which shift", "week"]
   }
 ];
 
 /** True when this article is visible to the given role. Absent `roles` means everyone.
- *  HR and HR_ADMIN also see every EMPLOYEE article: HR staff carry the EMPLOYEE baseline (they log
- *  time and raise tickets like anyone else, spec S8). The two names are inlined rather than taken
+ *  HR, HR_ADMIN and RECRUITER also see every EMPLOYEE article: they carry the EMPLOYEE baseline (they log
+ *  time and raise tickets like anyone else, spec S8). The names are inlined rather than taken
  *  from `HR_ROLES`: `index.ts` re-exports this file, so a VALUE import from it would be an ESM cycle. */
 export function helpArticleVisible(article: HelpArticle, role: RoleName): boolean {
   return (
     !article.roles ||
     article.roles.includes(role) ||
-    ((role === "HR" || role === "HR_ADMIN") && article.roles.includes("EMPLOYEE"))
+    ((role === "HR" || role === "HR_ADMIN" || role === "RECRUITER") && article.roles.includes("EMPLOYEE"))
   );
 }
 

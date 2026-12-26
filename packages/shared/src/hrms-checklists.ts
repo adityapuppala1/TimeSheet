@@ -19,6 +19,7 @@
  */
 import { z } from "zod";
 import type { HrPersonRef } from "./hrms.js";
+import { hrChecklistActions, type HrChecklistAction } from "./hrms-joining.js";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
 import { HR_PAYROLL_MONTH_PATTERN } from "./hrms-payroll.js";
@@ -82,6 +83,8 @@ export interface HrChecklistTemplateTaskInput {
   required: boolean;
   /** Never a MEDICAL or POLICY_ACK type (D9; the API checks that). */
   requiresDocumentTypeId: string | null;
+  /** Programme phase 5: the part of joining or leaving this task opens. Absent or null = none. */
+  action?: HrChecklistAction | null;
 }
 
 export interface HrChecklistTemplateInput {
@@ -148,7 +151,8 @@ const templateTaskSchema = hrStrictObject({
   ownerUserId: personId.nullable(),
   offsetDays: z.number(OFFSET_MESSAGE).int(OFFSET_MESSAGE).min(HR_CHECKLIST_OFFSET_MIN, OFFSET_MESSAGE).max(HR_CHECKLIST_OFFSET_MAX, OFFSET_MESSAGE),
   required: z.boolean(REQUIRED_MESSAGE),
-  requiresDocumentTypeId: z.uuid(DOCUMENT_TYPE_MESSAGE).nullable()
+  requiresDocumentTypeId: z.uuid(DOCUMENT_TYPE_MESSAGE).nullable(),
+  action: z.enum(hrChecklistActions, "Choose what the task opens from the list.").nullable().optional()
 }).superRefine((task, ctx) => {
   // D4: the manager and the person are resolved at start; only the named owners may name someone.
   if (task.ownerUserId !== null && !HR_CHECKLIST_NAMED_OWNER_ROLES.includes(task.ownerRole)) {
@@ -243,6 +247,7 @@ export interface HrChecklistTemplateTaskView {
   offsetDays: number;
   required: boolean;
   requiresDocumentType: { id: string; name: string } | null;
+  action: HrChecklistAction | null;
 }
 
 export interface HrChecklistTemplateView {
@@ -281,6 +286,7 @@ export interface HrChecklistTaskView {
   doneAt: string | null;
   doneBy: HrPersonRef | null;
   documentRequirement: { typeName: string; state: HrChecklistDocumentState } | null;
+  action: HrChecklistAction | null;
   can: { complete: boolean; block: boolean; unblock: boolean; skip: boolean; reopen: boolean; edit: boolean };
 }
 

@@ -9,9 +9,19 @@
 import type { Permission } from "./index.js";
 import type { HrPayrollProfile } from "./hrms-payroll.js";
 
-/** core = roles, profiles, maker-checker. The others each need core (and payroll also attendance). */
-export const hrmsModules = ["core", "documents", "onboarding", "offboarding", "payroll"] as const;
+/** core = roles, profiles, maker-checker. The others each need core (and payroll also attendance). positions and hiring (programme
+ *  phase 2) do not need each other: a requisition can stand on a title alone. */
+export const hrmsModules = ["core", "documents", "onboarding", "offboarding", "payroll", "positions", "hiring", "performance", "helpdesk", "expenses", "assets", "pay", "announcements", "surveys", "training", "connectors"] as const;
 export type HrmsModule = (typeof hrmsModules)[number];
+
+/** Modules whose contract and plan limits exist but whose feature does not yet. While a module is here its switch is hidden, the
+ *  API refuses to switch it on (409 HRMS_MODULE_NOT_READY), the pricing table leaves it out and the platform console says so.
+ *  The phase that builds a module deletes its line, and nothing else. */
+export const HRMS_MODULES_NOT_READY: readonly HrmsModule[] = [];
+export function isHrmsModuleReady(module: HrmsModule): boolean {
+  // eslint-disable-next-line sonarjs/no-empty-collection -- the next phase that adds a module puts it in the list first
+  return !HRMS_MODULES_NOT_READY.includes(module);
+}
 
 export interface HrmsStatus {
   /** What the plan includes after overrides; sub-modules also need core, payroll also needs attendance. */
@@ -27,9 +37,15 @@ export interface HrmsStatusView extends HrmsStatus {
   /** The workspace holds any HrChangeRequest row, so the "HR approvals" link stays reachable after a
    *  downgrade or a switch-off. false for a caller without hr:view. */
   hasChangeRequests: boolean;
+  /** Programme phase 5: the caller runs the asset register as a keeper (keepers on, and named). The menu shows it to them. Absent = false. */
+  assetKeeper?: boolean;
 }
 
 export type EmploymentTypeKey = "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERN";
+
+/** Who may submit a requisition that is not in budget. Its approval chain applies either way. */
+export const hrOverBudgetRules = ["ANYONE", "HR_ADMIN_ONLY"] as const;
+export type HrOverBudgetRule = (typeof hrOverBudgetRules)[number];
 
 export interface HrmsSettingsView {
   enabled: boolean;
@@ -37,6 +53,25 @@ export interface HrmsSettingsView {
   onboardingEnabled: boolean;
   offboardingEnabled: boolean;
   payrollEnabled: boolean;
+  /** Programme phase 2. */
+  positionsEnabled: boolean;
+  hiringEnabled: boolean;
+  /** Programme phases 5 to 7. */
+  performanceEnabled: boolean;
+  helpdeskEnabled: boolean;
+  expensesEnabled: boolean;
+  assetsEnabled: boolean;
+  /** Programme phase 8. */
+  payEnabled: boolean;
+  /** News from HR, short surveys and the training register. */
+  announcementsEnabled: boolean;
+  surveysEnabled: boolean;
+  trainingEnabled: boolean;
+  /** Job boards, background checks and e-signature. Needs hiring. */
+  connectorsEnabled: boolean;
+  /** A requisition must name an approved position. Has no effect while positions are off. */
+  positionRequired: boolean;
+  overBudgetRule: HrOverBudgetRule;
   /** Notice period in days per employment type; a missing type has no notice rule. */
   noticeDaysByType: Partial<Record<EmploymentTypeKey, number>>;
   /** Days after joining at which a probation review is due, strictly increasing. */
@@ -61,8 +96,22 @@ export interface HrmsSettingsView {
  *  send one keeps the stored value. */
 export type HrmsSettingsInput = Omit<
   HrmsSettingsView,
-  "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile" | "accessLogRetentionYears"
+  "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile" | "accessLogRetentionYears" | "positionsEnabled" | "hiringEnabled" | "performanceEnabled" | "helpdeskEnabled" | "expensesEnabled" | "assetsEnabled" | "payEnabled" | "announcementsEnabled" | "surveysEnabled" | "trainingEnabled" | "connectorsEnabled" | "positionRequired" | "overBudgetRule"
 > & {
+  /** Programme phase 2: optional, so an older client keeps the stored values. */
+  positionsEnabled?: boolean;
+  hiringEnabled?: boolean;
+  performanceEnabled?: boolean;
+  helpdeskEnabled?: boolean;
+  expensesEnabled?: boolean;
+  assetsEnabled?: boolean;
+  payEnabled?: boolean;
+  announcementsEnabled?: boolean;
+  surveysEnabled?: boolean;
+  trainingEnabled?: boolean;
+  connectorsEnabled?: boolean;
+  positionRequired?: boolean;
+  overBudgetRule?: HrOverBudgetRule;
   hrRecordRetentionYears?: number;
   payrollExportProfile?: HrPayrollProfile;
   /** Gap fix A5: optional like the two above. */
@@ -87,9 +136,18 @@ export const hrChangeKinds = [
   "FNF_SIGNOFF",
   // Phase 6 (plan 6): appended LAST by 20261215160000_hrms_offboarding (an ENUM append is metadata-only).
   "EXIT_INITIATE",
-  "RETENTION_ERASE"
+  "RETENTION_ERASE",
+  // Programme phase 5: its migration (20261229100000_hrms_joining) appended it LAST.
+  "JOINING_DETAILS",
+  // Programme phase 8: 20270101100000_hrms_exits_pay appended them LAST.
+  "PAY_RECORD",
+  "PAY_ROUND",
+  // HR document changes: 20270110100000_hr_document_changes appended it LAST.
+  "DOCUMENT_CHANGE"
 ] as const;
 export type HrChangeKind = (typeof hrChangeKinds)[number];
+/** Kinds about pay: the note of the decision is stored sealed, as their figures are. */
+export const HR_SEALED_NOTE_KINDS: readonly HrChangeKind[] = ["PAY_RECORD", "PAY_ROUND"];
 
 export const hrChangeStatuses = ["PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED"] as const;
 export type HrChangeStatus = (typeof hrChangeStatuses)[number];
@@ -107,7 +165,11 @@ export const HR_CHANGE_KIND_LABELS: Record<HrChangeKind, string> = {
   DOCUMENT_PURGE: "Document purge",
   FNF_SIGNOFF: "Full and final sign-off",
   EXIT_INITIATE: "Exit started by HR",
-  RETENTION_ERASE: "HR record erasure"
+  RETENTION_ERASE: "HR record erasure",
+  JOINING_DETAILS: "Details given before joining",
+  PAY_RECORD: "Pay change",
+  PAY_ROUND: "Pay review",
+  DOCUMENT_CHANGE: "Document change"
 };
 
 /** The fixed warnings a handler may put on a request for the checker (plan 2 D10). The row stores
@@ -185,13 +247,13 @@ export interface HrRevealedValues {
   after: string;
 }
 
-type HrmsViewer = { role?: string; permissions?: readonly string[] | null } | null | undefined;
+export type HrmsViewer = { role?: string; permissions?: readonly string[] | null } | null | undefined;
 
 const HR_VIEW = "hr:view" satisfies Permission;
 const HR_CONFIG = "hr:config" satisfies Permission;
 
-/** Permission-only: the exact key in the resolved list; a missing list denies. No role name is
- *  ever a gate: SUPER_ADMIN passes through its seeded hr:* grants like anyone else. */
+/** Permission-only: the exact key in the resolved list; a missing list denies. SUPER_ADMIN passes through its seeded hr:*
+ *  grants like anyone else. A role name counts only in the two helpers for settings below, where it narrows and never opens. */
 function holds(user: HrmsViewer, key: Permission): boolean {
   return Array.isArray(user?.permissions) && user.permissions.includes(key);
 }
@@ -205,3 +267,43 @@ export function canViewHrms(user: HrmsViewer): boolean {
 export function canConfigureHrms(user: HrmsViewer): boolean {
   return holds(user, HR_CONFIG);
 }
+
+/**
+ * May change the settings of the HR modules (switches, numbering, approval chains, the settings of each part, the committee):
+ * the active role is SUPER_ADMIN or HR_ADMIN and holds "hr:config". HR's own work with hr:config (document types, policies, templates,
+ * retention, review cycles) is canConfigureHrms. A few fields stay with a super admin: canChangeHrReachSettings.
+ */
+export function canChangeHrSettings(user: HrmsViewer): boolean {
+  return (user?.role === "SUPER_ADMIN" || user?.role === "HR_ADMIN") && holds(user, HR_CONFIG);
+}
+
+/** May also change what decides the reach of HR itself (SUPER_ADMIN_ONLY_SETTINGS, the private-report committee's members): a super admin. */
+export function canChangeHrReachSettings(user: HrmsViewer): boolean {
+  return user?.role === "SUPER_ADMIN" && holds(user, HR_CONFIG);
+}
+
+/**
+ * Fields inside a settings form that only a super admin changes; an HR Admin sees them, with one sentence why. Each would widen what the
+ * HR Admin can see or do, takes an approval away, or is an AI switch. The server refuses a changed value and accepts an unchanged one
+ * (apps/api/src/services/super-admin-settings.ts). The helpdesk's per-category `aiAllowed` follows the same rule.
+ */
+export const SUPER_ADMIN_ONLY_SETTINGS = {
+  hrms: ["checkerFallbackToSuperAdmin", "accessLogRetentionYears", "includeBankInPayrollExport"],
+  pay: ["staffIds", "managersSeePay", "employeesSeePay", "includeInPayrollExport"],
+  expenses: ["payerIds"],
+  offers: ["offerApproval", "approversSeePay"],
+  leave: ["trustExternalApprovals", "leaveApprovalFallback"],
+  attendance: ["aiInsightsSelf", "aiInsightsManager", "aiInsightsOrg", "aiInsightsFrequency", "aiAttendanceSummaryEnabled", "wfhRequiresApproval", "overtimeRequireApproval"]
+} as const;
+
+/**
+ * Switches an HR Admin may turn on and only a super admin turns off. Payroll (and People itself, which carries it) and the month lock keep
+ * the two-person lock in force; HR help carries the private reports, which may be about HR. A leave type's `requiresApproval` follows the
+ * same rule, one type at a time.
+ */
+export const SUPER_ADMIN_ONLY_TO_SWITCH_OFF = {
+  hrms: ["enabled", "payrollEnabled", "helpdeskEnabled"],
+  attendance: ["payrollLockEnabled"]
+} as const;
+
+export const SUPER_ADMIN_ONLY_MESSAGE = "Only a super admin can change this setting.";

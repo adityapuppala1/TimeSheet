@@ -9,7 +9,7 @@ datasource db {
 /// HR and HR_ADMIN (HRMS) are APPENDED, not slotted in by privilege: MySQL stores an ENUM as its
 /// index, so appending keeps every existing value's stored index. The privilege order lives in the
 /// shared `roles` list and deliberately differs. Widened on upgrade (both `Role.name` and
-/// `JoinRequest.roleGranted`) by migrations/20261214100000_hrms_roles.
+/// `JoinRequest.roleGranted`) by migrations/20261214100000_hrms_roles, and for RECRUITER by 20261227100000_hrms_hiring.
 enum RoleName {
   SUPER_ADMIN
   ADMIN
@@ -18,12 +18,23 @@ enum RoleName {
   EMPLOYEE
   HR
   HR_ADMIN
+  RECRUITER
 }
 
 enum UserStatus {
   ACTIVE
   INACTIVE
   PENDING_VERIFICATION
+}
+
+/// Who an account belongs to. Only EMPLOYEE counts in payroll, attendance, leave, HR lists and reports
+/// (EMPLOYEE_WHERE in services/people-visibility.service.ts). EXTERNAL: an auditor, a client, a test account; signs in and
+/// works like anybody, with no HR record. SYSTEM: a service account or an AI identity; set by the code that creates it,
+/// never by hand. Contract and intern staff are EMPLOYEE (that is `employmentType`).
+enum AccountType {
+  EMPLOYEE
+  EXTERNAL
+  SYSTEM
 }
 
 /// Where a request to join this workspace stands (signup Phase 1). EXPIRED is written lazily — a
@@ -157,6 +168,8 @@ model User {
   /// reset flow). A GATE for password sessions (security audit #11): until it clears, requireAuth
   /// allows only the forced change-password screen. SSO and LDAP sessions are not gated.
   mustChangePassword       Boolean            @default(false)
+  /// Somebody else reset how this account signs in: private HR reports stay shut on it until a committee member unlocks it.
+  signInResetByOtherAt     DateTime?
   /// Two-factor sign-in (TOTP). `mfaSecret` is encrypted (utils/encryption.ts) because the server has
   /// to read it back to check a code; `mfaPendingSecret` holds a secret between "set up" and the first
   /// confirmed code, so an abandoned setup never turns two-factor on. `mfaLastStep` is the last
@@ -179,6 +192,8 @@ model User {
   /// A third consequence: it has no mailbox, so the mail choke point skips it rather than posting
   /// digests to a synthesised address.
   isAgent                  Boolean            @default(false)
+  /// Who this account belongs to; see AccountType. `isAgent` rows are always SYSTEM.
+  accountType              AccountType        @default(EMPLOYEE)
   status                   UserStatus         @default(PENDING_VERIFICATION)
   roleId                   String
   role                     Role               @relation(fields: [roleId], references: [id])
@@ -1415,6 +1430,12 @@ model GlobalAISettings {
   emailIngestionEnabled        Boolean @default(false)
   chatIngestionEnabled         Boolean @default(false)
   weeklyDigestEnabled          Boolean @default(false)
+  /// Birthday and work-anniversary messages written by AI (Celebrations page). On at first: they came with the page before this
+  /// switch existed. Off, the hand-written messages are used.
+  celebrationMessagesEnabled   Boolean @default(true)
+  /// "HR data uses" (AI tab): the one AIProviderConfig that may receive HR data. null: the same providers as everything else.
+  /// No FK on purpose: a row that is gone must stop HR AI, never quietly send HR data elsewhere (services/hr-ai-provider.ts).
+  hrDataProviderId             String? @db.VarChar(191)
   /// Gates ai.service.ts#classifyCiFailure — an AI-authored root-cause comment posted on a
   /// ticket when a CI test run fails with `failureText` attached (see
   /// devops-webhook.controller.ts's /test-runs route). Separate from `autoReopenEnabled`
@@ -2571,6 +2592,10 @@ model GlobalNotificationSettings {
   remindOnWeekdaysOnly     Boolean @default(true)
   /// BCC every active SUPER_ADMIN on every outbound email.
   bccSuperAdminOnAllEmails Boolean @default(false)
+
+  /// Roles & access (20270105100000_role_module_access): `{ "leave.wfh": ["MANAGER"], ... }`, a key of the shared access
+  /// catalogue mapped to the roles that must NOT reach it. Null or a missing key takes nothing away. It can only remove access.
+  roleModuleDenies Json?
 
   /// Per-role email suppression, layered UNDER the per-category booleans above. Shape:
   /// `{ "emailDailyReminder": ["MANAGER", "SUPER_ADMIN"], ... }` — a category key mapped to the
@@ -6341,6 +6366,29 @@ model HrmsSettings {
   /// HRMS gap fix A5: years a data access log row is kept (1-50); the nightly worker deletes only the access log's own
   /// actions past it (workers/hr-access-log-retention.worker.ts). Migration 20261216120000_hrms_access_log_hardening.
   accessLogRetentionYears     Int      @default(7)
+  /// Programme phase 1 D7: the People AI switches, one boolean per HrAiFeature. Null or malformed reads as all off.
+  /// Migration 20261225100000_hrms_organisation.
+  aiFeatures                  Json?
+  /// Programme phase 2 D1, D2. Migration 20261226100000_hrms_positions.
+  positionsEnabled            Boolean  @default(false)
+  hiringEnabled               Boolean  @default(false)
+  /// Programme phases 5 to 7. Migration 20261227200000_hrms_modules_wiring.
+  performanceEnabled          Boolean  @default(false)
+  helpdeskEnabled             Boolean  @default(false)
+  expensesEnabled             Boolean  @default(false)
+  assetsEnabled               Boolean  @default(false)
+  /// Programme phase 8. Migration 20270101100000_hrms_exits_pay.
+  payEnabled                  Boolean  @default(false)
+  /// Announcements, surveys and the training register. Migration 20270107100000_hr_announcements_surveys_training.
+  announcementsEnabled        Boolean  @default(false)
+  surveysEnabled              Boolean  @default(false)
+  trainingEnabled             Boolean  @default(false)
+  /// Job boards, background checks and e-signature. Migration 20270108100000_hr_outside_services.
+  connectorsEnabled           Boolean  @default(false)
+  /// A requisition must name a position. No effect while positions are off.
+  positionRequired            Boolean  @default(false)
+  /// ANYONE or HR_ADMIN_ONLY; anything else reads as ANYONE.
+  overBudgetRule              String   @default("ANYONE") @db.VarChar(16)
   /// Who saved last. A plain id, not a relation: the row must outlive the account.
   updatedById                 String?  @db.VarChar(191)
   createdAt                   DateTime @default(now())
@@ -6376,6 +6424,13 @@ enum HrChangeKind {
   /// Phase 6 (plan 6 D7, D10), appended last by 20261215160000_hrms_offboarding.
   EXIT_INITIATE
   RETENTION_ERASE
+  /// Programme phase 5 D12, appended last by 20261229100000_hrms_joining.
+  JOINING_DETAILS
+  /// Programme phase 8 D18, appended last by 20270101100000_hrms_exits_pay.
+  PAY_RECORD
+  PAY_ROUND
+  /// HR document changes, appended last by 20270110100000_hr_document_changes.
+  DOCUMENT_CHANGE
 }
 
 enum HrChangeStatus {
@@ -6392,46 +6447,49 @@ enum HrChangeStatus {
 /// payloadEnc/beforeEnc are hr-crypto ciphertext with AAD {orgId, "HrChangeRequest", id,
 /// "payload"/"before"}; lists show only the masked copies, so they never decrypt.
 model HrChangeRequest {
-  id            String         @id @default(uuid()) @db.VarChar(191)
-  kind          HrChangeKind
-  subjectUserId String         @db.VarChar(191)
+  id              String         @id @default(uuid()) @db.VarChar(191)
+  kind            HrChangeKind
+  subjectUserId   String         @db.VarChar(191)
   /// The handler's field name, "-" when the kind has no field.
-  field         String         @db.VarChar(64)
+  field           String         @db.VarChar(64)
   /// Stored so a list never needs the handler (a kind may have none registered, D1).
-  fieldLabel    String         @db.VarChar(80)
+  fieldLabel      String         @db.VarChar(80)
   /// Sealed envelope {v, salt, payload} (envelope.ts).
-  payloadEnc    String         @db.Text
-  beforeEnc     String?        @db.Text
+  payloadEnc      String         @db.Text
+  beforeEnc       String?        @db.Text
   /// sha256(salt | canonicalJson(payload)), computed once at creation (D5); the salt lives only
   /// inside payloadEnc. Approve must send it back (S2).
-  payloadHash   String         @db.Char(64)
-  beforeMasked  String?        @db.VarChar(120)
-  afterMasked   String?        @db.VarChar(120)
-  reason        String         @db.VarChar(500)
-  makerId       String         @db.VarChar(191)
-  checkerId     String?        @db.VarChar(191)
-  status        HrChangeStatus @default(PENDING)
-  decisionNote  String?        @db.VarChar(500)
+  payloadHash     String         @db.Char(64)
+  beforeMasked    String?        @db.VarChar(120)
+  afterMasked     String?        @db.VarChar(120)
+  reason          String         @db.VarChar(500)
+  makerId         String         @db.VarChar(191)
+  checkerId       String?        @db.VarChar(191)
+  status          HrChangeStatus @default(PENDING)
+  decisionNote    String?        @db.VarChar(500)
+  /// The note of a decision about pay, sealed (HR_SEALED_NOTE_KINDS); decisionNote is then NULL. Older notes stay in decisionNote.
+  /// Never served as it is (TENANT_CLIENT_OMIT).
+  decisionNoteEnc String?        @db.Text
   /// A super admin decided it because no other hr:approve holder existed (S2).
-  viaFallback   Boolean        @default(false)
+  viaFallback     Boolean        @default(false)
   /// A handler's fixed warning for the checker (plan 2 D10: the bank account is on another person's
   /// HR record). Never names who.
-  flag          String?        @db.VarChar(160)
+  flag            String?        @db.VarChar(160)
   /// A handler's keyed blind index of the requested value (plan 2 D10: the bank account), set only
   /// while PENDING and cleared with pendingKey, so two people's pending requests for the same account
   /// flag each other. Never plaintext, never served (TENANT_CLIENT_OMIT). Re-keyed by hr:rekey (Task 6).
-  matchIdx      String?        @db.VarChar(80)
+  matchIdx        String?        @db.VarChar(80)
   /// "<kind>:<subjectUserId>:<field>" while PENDING, NULL after any decision (S7): one pending
   /// request per (kind, subject, field), enforced by the unique key. When that text would exceed
   /// 191 characters it is stored as "sha256:<hex of the same text>" instead
   /// (hr-change.service.ts#hrPendingKey).
-  pendingKey    String?        @unique @db.VarChar(191)
-  createdAt     DateTime       @default(now())
-  decidedAt     DateTime?
-  expiresAt     DateTime
+  pendingKey      String?        @unique @db.VarChar(191)
+  createdAt       DateTime       @default(now())
+  decidedAt       DateTime?
+  expiresAt       DateTime
   /// Plan 6 D11: the retention erase removed this request's details (reason "Erased", payload and masks cleared).
   /// The engine then answers a view or a reveal with 409 HR_REQUEST_ERASED. Migration 20261215160000_hrms_offboarding.
-  erasedAt      DateTime?
+  erasedAt        DateTime?
 
   /// The expiry sweep and the pending counts.
   @@index([status, expiresAt])
@@ -6474,6 +6532,11 @@ model EmployeeProfile {
   bankIfsc           String?   @db.VarChar(11)
   bankName           String?   @db.VarChar(120)
   accountHolderName  String?   @db.VarChar(120)
+  /// Programme phase 5 D12. Migration 20261229100000_hrms_joining.
+  parentName         String?   @db.VarChar(120)
+  skillCategory      String?   @db.VarChar(16)
+  esiEnc             String?   @db.Text
+  esiLast4           String?   @db.VarChar(4)
   /// S1: the work email before the last change, and when it changed (bank cooling, dual notices).
   previousWorkEmail  String?   @db.VarChar(191)
   workEmailChangedAt DateTime?
@@ -6525,6 +6588,10 @@ model HrDocumentType {
   /// An upload needs maskedCopyConfirmed "true" (D6).
   maskedCopyOnly          Boolean            @default(false)
   sensitive               Boolean            @default(false)
+  /// Programme phase 5 D16: the person does not see such a document in their own list or export.
+  hiddenFromPerson        Boolean            @default(false)
+  /// A person may hold several documents of this type, each with a label. Off: at most one (migration 20270110100000).
+  allowSeveral            Boolean            @default(false)
   /// 3b enforces it; 3a only stores it.
   retentionYearsAfterExit Int                @default(8)
   sortOrder               Int                @default(0)
@@ -6543,60 +6610,68 @@ model HrDocumentType {
 /// The uploader's file name is never stored (D4).
 model HrDocument {
   /// Generated by the service before the file is written (the file's AAD needs it): no default.
-  id                 String           @id @db.VarChar(191)
+  id                     String           @id @db.VarChar(191)
   /// The owner when a user: exactly one of userId and preJoinerId on a person's document (plan 4b D12);
   /// neither on a 3b policy file (D1). Nullable since 3a, so 4b's pre-joiner documents needed no column.
-  userId             String?          @db.VarChar(191)
+  userId                 String?          @db.VarChar(191)
   /// Phase 4b. The AAD is keyed by the document id, never the owner, so 4b moves documents without re-encryption.
-  preJoinerId        String?          @db.VarChar(191)
-  typeId             String           @db.VarChar(191)
+  preJoinerId            String?          @db.VarChar(191)
+  typeId                 String           @db.VarChar(191)
   /// Generated `<type-name-slug>-<YYYY-MM-DD>.<ext>` (D4), never the uploader's; also the download name.
-  fileName           String           @db.VarChar(120)
+  fileName               String           @db.VarChar(120)
   /// The sniffed type (D3), never the client's declared one.
-  mime               String           @db.VarChar(40)
-  sizeBytes          Int
+  mime                   String           @db.VarChar(40)
+  sizeBytes              Int
   /// Hex sha256 of the stored plaintext: duplicate detection and the post-decrypt integrity check (D14).
   /// Omitted; nulled on purge.
-  sha256             String?          @db.Char(64)
+  sha256                 String?          @db.Char(64)
   /// "<orgId>/<id>.bin" under STORAGE_HR_DIR. Omitted; nulled once the purged file is unlinked (D10).
-  storageKey         String?          @db.VarChar(120)
+  storageKey             String?          @db.VarChar(120)
   /// The wrapped data key. Omitted; nulled on purge (crypto-shred, D10). Re-wrapped by hr:rekey.
-  dataKeyEnc         String?          @db.Text
-  status             HrDocumentStatus
+  dataKeyEnc             String?          @db.Text
+  status                 HrDocumentStatus
   /// Shown in-app only, on the document row; never in an email (D16).
-  rejectReason       String?          @db.VarChar(500)
-  expiresOn          DateTime?        @db.Date
+  rejectReason           String?          @db.VarChar(500)
+  expiresOn              DateTime?        @db.Date
   /// 3b D9: the smallest expiry reminder stage already sent (30 or 7); claimed before the notice goes.
-  expiryRemindedDays Int?             @db.TinyInt
+  expiryRemindedDays     Int?             @db.TinyInt
   /// Gap fix D2 (migration 20261216130000): failed sends of the claimed stage. A failed notice gives its claim back
   /// while this stays under the bound (document-expiry.ts); a sent one resets it to 0.
-  expiryReminderAttempts Int          @default(0) @db.TinyInt
-  uploadedById       String           @db.VarChar(191)
+  expiryReminderAttempts Int              @default(0) @db.TinyInt
+  uploadedById           String           @db.VarChar(191)
   /// Who verified or rejected it (spec's verifiedById; a rejection records who too, D9).
-  decidedById        String?          @db.VarChar(191)
-  decidedAt          DateTime?
+  decidedById            String?          @db.VarChar(191)
+  decidedAt              DateTime?
   /// Soft delete: the row and bytes stay; the document leaves every list and download (D10).
-  deletedAt          DateTime?
-  deletedById        String?          @db.VarChar(191)
+  deletedAt              DateTime?
+  deletedById            String?          @db.VarChar(191)
   /// Set by an approved DOCUMENT_PURGE request (D10).
-  purgedAt           DateTime?
-  purgedById         String?          @db.VarChar(191)
+  purgedAt               DateTime?
+  purgedById             String?          @db.VarChar(191)
   /// HRMS round 3 (migration 20261222100000): versions. Every version is its own row (own file, own data key, own
   /// status), so the queue, expiry, quota, purge, conversion and the storage migration keep working per row. The rows of
   /// one document share versionGroupId (the first version's id; back-filled to id for existing rows; null on a policy file,
   /// which never has versions). Exactly one row per group is current: lists, the queue and the expiry sweep read only those.
   /// The database enforces it: the migration adds a STORED generated column `currentGroupKey` (IF(isCurrent, versionGroupId,
   /// NULL)) with a UNIQUE index. It is deliberately not modelled here (Prisma cannot model generated columns); never write it.
-  versionGroupId     String?          @db.VarChar(191)
-  version            Int              @default(1)
-  isCurrent          Boolean          @default(true)
+  versionGroupId         String?          @db.VarChar(191)
+  version                Int              @default(1)
+  isCurrent              Boolean          @default(true)
   /// The uploaded size before server-side compression (null on rows stored before it existed). sizeBytes is what is stored.
-  uploadedSizeBytes  Int?
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  uploadedSizeBytes      Int?
+  /// Tells a person's documents of one allowSeveral type apart ("Post graduate degree"). A new version keeps it. Null on
+  /// older and system-filed rows. Never in an audit row, notice, email or AI feature.
+  label                  String?          @db.VarChar(60)
+  /// The current document this row would replace, while a DOCUMENT_CHANGE request waits. Such a row is a proposal: not
+  /// current, no versionGroupId, in no list, queue, history or sweep (services/hr-documents/document-change.handler.ts).
+  proposedFor            String?          @db.VarChar(191)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
 
   /// A document's versions, newest first.
   @@index([versionGroupId, version])
+  /// The proposal of a document.
+  @@index([proposedFor])
   /// A person's documents.
   @@index([userId, deletedAt])
   /// The verification queue.
@@ -6792,6 +6867,8 @@ model HrChecklistTemplateTask {
   required               Boolean              @default(true)
   /// Never MEDICAL or POLICY_ACK (D9).
   requiresDocumentTypeId String?              @db.VarChar(191)
+  /// HrChecklistAction (programme phase 5 D14): what the task opens.
+  action                 String?              @db.VarChar(24)
   sortOrder              Int
 
   @@index([templateId, sortOrder])
@@ -6854,6 +6931,8 @@ model HrChecklistTask {
   dueDate                DateTime                  @db.Date
   required               Boolean
   requiresDocumentTypeId String?                   @db.VarChar(191)
+  /// HrChecklistAction (programme phase 5 D14): the system ticks the task when that part is done.
+  action                 String?                   @db.VarChar(24)
   sortOrder              Int
   status                 HrChecklistTaskStatus     @default(TODO)
   /// Free text (D14).
@@ -6892,33 +6971,36 @@ enum HrPreJoinerWithdrawReason {
 /// No FKs (1b D6): managerId, siteId, userId and the actor ids are plain ids. personalEmail and phone are personal data of a
 /// non-user (D2): omitted by default (TENANT_CLIENT_OMIT), nulled at conversion, never logged, audited or mailed.
 model HrPreJoiner {
-  id              String                     @id @default(uuid()) @db.VarChar(191)
-  name            String                     @db.VarChar(120)
+  id                 String                     @id @default(uuid()) @db.VarChar(191)
+  name               String                     @db.VarChar(120)
   /// D2: omitted; the detail view and conversion name it. Copied to EmployeeProfile.personalEmail, then nulled, at conversion.
-  personalEmail   String?                    @db.VarChar(254)
+  personalEmail      String?                    @db.VarChar(254)
   /// D2: omitted; the detail view names it. Never copied to User.phoneNumber; nulled at conversion.
-  phone           String?                    @db.VarChar(40)
-  plannedJoinDate DateTime                   @db.Date
-  designation     String?                    @db.VarChar(120)
-  department      String?                    @db.VarChar(80)
-  managerId       String?                    @db.VarChar(191)
-  siteId          String?                    @db.VarChar(191)
-  employmentType  EmploymentType?
-  status          HrPreJoinerStatus          @default(OFFERED)
+  phone              String?                    @db.VarChar(40)
+  plannedJoinDate    DateTime                   @db.Date
+  designation        String?                    @db.VarChar(120)
+  department         String?                    @db.VarChar(80)
+  managerId          String?                    @db.VarChar(191)
+  siteId             String?                    @db.VarChar(191)
+  employmentType     EmploymentType?
+  status             HrPreJoinerStatus          @default(OFFERED)
   /// Set on conversion: the account this person became. Unique: one account per pre-joiner (D9).
-  userId          String?                    @unique @db.VarChar(191)
-  acceptedAt      DateTime?
-  joinedAt        DateTime?
-  withdrawnAt     DateTime?
-  withdrawReason  HrPreJoinerWithdrawReason?
-  createdById     String                     @db.VarChar(191)
-  updatedById     String?                    @db.VarChar(191)
-  convertedById   String?                    @db.VarChar(191)
-  createdAt       DateTime                   @default(now())
-  updatedAt       DateTime                   @updatedAt
+  userId             String?                    @unique @db.VarChar(191)
+  acceptedAt         DateTime?
+  joinedAt           DateTime?
+  withdrawnAt        DateTime?
+  withdrawReason     HrPreJoinerWithdrawReason?
+  createdById        String                     @db.VarChar(191)
+  updatedById        String?                    @db.VarChar(191)
+  convertedById      String?                    @db.VarChar(191)
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
   /// Plan 6 D10, D11: a candidate's record (or a JOINED one with its user's) was erased under the retention policy:
   /// name "Former candidate", contact and role details cleared. Migration 20261215160000_hrms_offboarding.
-  erasedAt        DateTime?
+  erasedAt           DateTime?
+  /// Programme phase 1 D5: why HR typed an employee ID while automatic codes were on. Free text: never audited or logged.
+  /// Migration 20261225100000_hrms_organisation.
+  employeeCodeReason String?                    @db.VarChar(200)
 
   /// The Upcoming list, by planned date (D18).
   @@index([status, plannedJoinDate])
@@ -7062,6 +7144,18 @@ model HrExit {
   fnfHandedOffById      String?         @db.VarChar(191)
   fnfSignedOffAt        DateTime?
   fnfSignedOffById      String?         @db.VarChar(191)
+  /// Programme phase 8 D7: { areas: [{ area, ownerIds, checks }], askDaysBefore }, copied on acceptance.
+  clearanceRules        Json?
+  clearanceAskedOn      DateTime?       @db.Date
+  /// Programme phase 8 D9: the rule this exit started with, WORKING or CALENDAR days, and what follows from it.
+  fnfDays               Int?
+  fnfDayKind            String?         @db.VarChar(8)
+  fnfDueOn              DateTime?       @db.Date
+  fnfPaidOn             DateTime?       @db.Date
+  fnfPaidById           String?         @db.VarChar(191)
+  fnfRemindedOn         DateTime?       @db.Date
+  /// Raised by every settlement write; the page sends it back.
+  settlementVersion     Int             @default(1)
   /// D11: the retention erase cleared the reason, the interview and the rehire answer.
   erasedAt              DateTime?
   createdAt             DateTime        @default(now())
@@ -7071,6 +7165,8 @@ model HrExit {
   @@index([status, lastWorkingDate])
   /// Every per-person read (my exit, the open-exit checks).
   @@index([userId, status])
+  /// Programme phase 8 D10: the settlement alerts.
+  @@index([fnfPaidOn, fnfDueOn])
 }
 
 /// A retention review case (section 7; plan 6 D10). Exactly one of subjectUserId / preJoinerId. No FKs (1b D6).
@@ -7373,6 +7469,10 @@ model GlobalAttendanceSettings {
 
   updatedById String?
   updatedAt   DateTime @updatedAt
+
+  /// --- Roster (programme phase 9). Migration 20270102100000_hrms_roster ---
+  rosterEnabled      Boolean @default(false)
+  rosterSwapsEnabled Boolean @default(true)
 }
 
 /// 7.x Bradford factor alert claims (absence-score.service.ts#runAbsenceScoreAlerts). ONE row per
@@ -8217,6 +8317,9 @@ model LeaveRequest {
   shortNotice       Boolean @default(false)
   /// Working days between the request date and the start, when the notice rule applied.
   noticeWorkingDays Int?
+  /// The days this request was counted on when it was made: {days, extra, roster} (leave-counted-days.ts). Payroll goes by them
+  /// where a roster decides a day now or did then. NULL = made before the column: payroll counts as it did.
+  countedDays       Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -8408,4 +8511,2244 @@ model CelebrationWish {
 
   @@unique([celebrantId, kind, date, authorId])
   @@index([authorId])
+}
+
+/// HRMS programme phase 1 (docs/superpowers/plans/2026-12-25-hrms-foundations.md). A department in the company's tree. People
+/// keep their free-text User.department: HrOrgText says which texts belong to which department (D3). Never deleted, only
+/// archived. No FKs in this group: headId and the actors are plain User ids (1b D6), and parentId, gradeId and targetId name
+/// rows that are never deleted and are checked under a lock (services/hr-organisation/). Migration 20261225100000_hrms_organisation.
+model HrDepartment {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  name        String    @db.VarChar(120)
+  /// Upper-case letters and digits; may be a part of an employee code.
+  code        String    @unique @db.VarChar(8)
+  parentId    String?   @db.VarChar(191)
+  headId      String?   @db.VarChar(191)
+  costCentre  String?   @db.VarChar(40)
+  archivedAt  DateTime?
+  createdById String    @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model HrGrade {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  name        String    @db.VarChar(60)
+  /// hrOrgTextKey(name). utf8mb4_bin, like HrOrgText.textKey.
+  nameKey     String    @unique @db.VarChar(191)
+  /// Lower is more junior.
+  rank        Int
+  archivedAt  DateTime?
+  createdById String    @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model HrDesignation {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  name        String    @db.VarChar(120)
+  gradeId     String?   @db.VarChar(191)
+  jobFamily   String?   @db.VarChar(80)
+  archivedAt  DateTime?
+  createdById String    @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+/// Every text a department or designation owns: its current name (isName) and its aliases. One table, so the unique key
+/// makes a text belong to exactly one of them, names and aliases together (D3).
+model HrOrgText {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  /// DEPARTMENT or DESIGNATION.
+  kind        String   @db.VarChar(16)
+  /// hrOrgTextKey(text). The column is utf8mb4_bin so the database compares it exactly as the code does.
+  textKey     String   @db.VarChar(191)
+  text        String   @db.VarChar(191)
+  /// HrDepartment.id or HrDesignation.id, by kind.
+  targetId    String   @db.VarChar(191)
+  isName      Boolean  @default(false)
+  createdById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+
+  @@unique([kind, textKey])
+  @@index([targetId])
+}
+
+/// Employee code numbering (D5), one row per scope (DEFAULT or an EmploymentType). No row = the off default. The row is locked
+/// FOR UPDATE inside the conversion that takes a number, so a rolled-back conversion gives it back.
+model HrNumberSeries {
+  scope             String   @id @db.VarChar(16)
+  enabled           Boolean  @default(false)
+  prefix            String   @db.VarChar(8)
+  separator         String   @db.VarChar(1)
+  /// NONE, YY or YYYY.
+  yearMode          String   @db.VarChar(4)
+  includeDepartment Boolean  @default(false)
+  digits            Int
+  nextNumber        Int
+  resetYearly       Boolean  @default(false)
+  /// The joining year the counter belongs to while it restarts yearly; null before the first code.
+  counterYear       Int?
+  updatedById       String   @db.VarChar(191)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+/// An approval chain (D6), one row per kind. No row = not configured. `steps` is HrChainStep[] (@timesheet/shared); a
+/// malformed value reads as not configured.
+model HrApprovalChain {
+  kind        String   @id @db.VarChar(16)
+  steps       Json
+  fallbackId  String   @db.VarChar(191)
+  updatedById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// HRMS programme phase 2 (docs/superpowers/plans/2026-12-25-hrms-positions.md). Plain ids, no FKs, as in phase 1. Migration
+/// 20261226100000_hrms_positions.
+///
+/// The next number of the position and requisition codes. The row is locked by the increment until the creating transaction
+/// ends, so a rolled-back create gives its number back.
+model HrCodeCounter {
+  /// POSITION, REQUISITION, JOB or OFFER.
+  scope      String @id @db.VarChar(16)
+  nextNumber Int
+}
+
+model HrPosition {
+  id               String    @id @default(uuid()) @db.VarChar(191)
+  code             String    @unique @db.VarChar(16)
+  title            String    @db.VarChar(120)
+  departmentId     String    @db.VarChar(191)
+  designationId    String    @db.VarChar(191)
+  /// null = the designation's grade.
+  gradeId          String?   @db.VarChar(191)
+  siteId           String?   @db.VarChar(191)
+  reportsToId      String?   @db.VarChar(191)
+  /// EmploymentTypeKey.
+  employmentType   String    @db.VarChar(16)
+  budgeted         Boolean   @default(false)
+  /// HrPositionStatus. Filled or vacant is derived: a holder who is not an active person counts as none.
+  status           String    @db.VarChar(16)
+  targetDate       DateTime? @db.Date
+  replacementForId String?   @db.VarChar(191)
+  /// Free text: never audited or logged; "Erased" once the replaced person's record is erased.
+  reason           String    @db.VarChar(500)
+  /// One person holds one position.
+  holderId         String?   @unique @db.VarChar(191)
+  /// The day it became vacant while it had no holder. null = filled, or not known.
+  vacantSince      DateTime? @db.Date
+  createdById      String    @db.VarChar(191)
+  updatedById      String?   @db.VarChar(191)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([departmentId, status])
+  @@index([reportsToId])
+  @@index([replacementForId])
+}
+
+/// Approved headcount per department and calendar quarter. No row = not planned.
+model HrHeadcountPlan {
+  id           String   @id @default(uuid()) @db.VarChar(191)
+  departmentId String   @db.VarChar(191)
+  year         Int
+  quarter      Int
+  approved     Int
+  updatedById  String   @db.VarChar(191)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([departmentId, year, quarter])
+}
+
+model HrRequisition {
+  id              String   @id @default(uuid()) @db.VarChar(191)
+  code            String   @unique @db.VarChar(16)
+  positionId      String?  @db.VarChar(191)
+  /// positionId while DRAFT, PENDING or APPROVED, else null: a position carries one open requisition.
+  openKey         String?  @unique @db.VarChar(191)
+  title           String   @db.VarChar(120)
+  departmentId    String   @db.VarChar(191)
+  siteId          String?  @db.VarChar(191)
+  openings        Int
+  employmentType  String   @db.VarChar(16)
+  /// NEW or REPLACEMENT.
+  reason          String   @db.VarChar(16)
+  replacesId      String?  @db.VarChar(191)
+  hireBy          DateTime @db.Date
+  experienceMin   Int
+  experienceMax   Int?
+  skills          Json
+  /// Free text: never audited, logged or given to AI.
+  justification   String   @db.Text
+  hiringManagerId String   @db.VarChar(191)
+  /// Phase 3: who will run the job. null = whoever opens it.
+  recruiterId     String?  @db.VarChar(191)
+  description     String   @db.Text
+  /// HrRequisitionStatus.
+  status          String   @db.VarChar(16)
+  /// Decided at submission.
+  inBudget        Boolean?
+  /// Phase 4: the pay range, AES (field budget). Omitted.
+  budgetEnc       String?  @db.Text
+  requestedById   String   @db.VarChar(191)
+  updatedById     String?  @db.VarChar(191)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([departmentId, status])
+  @@index([requestedById])
+  @@index([hiringManagerId])
+  @@index([recruiterId])
+  @@index([replacesId])
+  @@index([positionId])
+}
+
+/// One run of an approval chain (D4). The steps are copied from the chain at submission, so later changes to the chain do not
+/// touch it.
+model HrApprovalRequest {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  /// HrApprovalChainKind.
+  kind          String    @db.VarChar(16)
+  /// HrPosition.id or HrRequisition.id, by kind.
+  subjectId     String    @db.VarChar(191)
+  /// Whose request it is, and who sent it (HR may submit for someone). Neither may decide it.
+  requestedById String    @db.VarChar(191)
+  submittedById String    @db.VarChar(191)
+  inBudget      Boolean
+  /// The chain's fallback person at submission.
+  fallbackId    String?   @db.VarChar(191)
+  /// HrApprovalRequestStatus.
+  status        String    @db.VarChar(16)
+  /// "<kind>:<subjectId>" while PENDING, else null: one request at a time.
+  openKey       String?   @unique @db.VarChar(191)
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([subjectId])
+  @@index([requestedById])
+  @@index([status])
+}
+
+model HrApprovalStep {
+  id                String    @id @default(uuid()) @db.VarChar(191)
+  requestId         String    @db.VarChar(191)
+  sortOrder         Int
+  /// HrChainApprover and HrChainOutcome, as resolved.
+  approver          String    @db.VarChar(24)
+  outcome           String    @db.VarChar(24)
+  personId          String?   @db.VarChar(191)
+  /// Who it was first asked of, once it has moved.
+  movedFromId       String?   @db.VarChar(191)
+  escalateAfterDays Int
+  /// HrApprovalStepStatus.
+  status            String    @db.VarChar(16)
+  /// When it reached its person. null = never asked.
+  askedAt           DateTime?
+  /// After this it goes to the fallback. null when it cannot, or already has.
+  dueAt             DateTime?
+  decidedAt         DateTime?
+  /// Free text: never audited or logged.
+  note              String?   @db.VarChar(500)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([requestId, sortOrder])
+  @@index([personId, status])
+  @@index([movedFromId])
+  @@index([status, dueAt])
+}
+
+/// HRMS programme phase 3, Hiring core (docs/superpowers/plans/2026-12-25-hrms-hiring.md). Plain ids, no FKs, as in phase 2.
+/// Migration 20261227100000_hrms_hiring.
+///
+/// The one settings row ("default"). No row = the defaults of @timesheet/shared, version 0.
+model HrHiringSettings {
+  id                     String   @id @default("default") @db.VarChar(16)
+  /// Raised by every save: a save names the version it was loaded with.
+  version                Int
+  /// Each is an array or object of the shared schema, written only by the settings service.
+  pipelines              Json
+  rejectionReasons       Json
+  sources                Json
+  careers                Json
+  candidateRetentionDays Int
+  talentPoolDays         Int
+  reapplyDays            Int
+  updatedById            String?  @db.VarChar(191)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+/// A job, made from one approved requisition. An approved requisition can no longer be edited, so the fields marked "requisition"
+/// are copies that stay true; nothing on the job changes them.
+model HrJob {
+  id              String    @id @default(uuid()) @db.VarChar(191)
+  code            String    @unique @db.VarChar(16)
+  requisitionId   String    @unique @db.VarChar(191)
+  /// The public path: the title plus 128 random bits. Never changed.
+  slug            String    @unique @db.VarChar(120)
+  title           String    @db.VarChar(120)
+  /// Requisition.
+  departmentId    String    @db.VarChar(191)
+  /// Requisition.
+  hiringManagerId String    @db.VarChar(191)
+  /// Requisition.
+  openings        Int
+  /// Requisition.
+  employmentType  String    @db.VarChar(16)
+  /// Requisition.
+  hireBy          DateTime  @db.Date
+  recruiterId     String    @db.VarChar(191)
+  description     String    @db.Text
+  skills          Json
+  experienceMin   Int
+  experienceMax   Int?
+  location        String    @db.VarChar(120)
+  /// HrWorkMode, HrJobVisibility, HrJobStatus, HrJobCloseReason.
+  workMode        String    @db.VarChar(16)
+  visibility      String    @db.VarChar(16)
+  status          String    @db.VarChar(16)
+  closeReason     String?   @db.VarChar(16)
+  /// The last day to apply.
+  closesOn        DateTime? @db.Date
+  pipelineId      String    @db.VarChar(40)
+  /// The job's own copy of its stages, made when it is opened. null before that.
+  stages          Json?
+  questions       Json
+  /// Phase 4: { version, rounds }, the job's own rounds. null while nobody opened it or saved a plan.
+  interviewPlan   Json?
+  openedAt        DateTime?
+  closedAt        DateTime?
+  createdById     String    @db.VarChar(191)
+  updatedById     String?   @db.VarChar(191)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status, visibility])
+  @@index([recruiterId])
+  @@index([hiringManagerId])
+}
+
+/// One person outside the company. Not a user. Personal columns are empty once erased.
+model HrCandidate {
+  id         String    @id @default(uuid()) @db.VarChar(191)
+  /// Lower case: the only thing people are matched on. null once erased or merged.
+  email      String?   @unique @db.VarChar(254)
+  name       String    @db.VarChar(120)
+  phone      String?   @db.VarChar(30)
+  /// hrPhoneKey(phone): only ever shows a possible duplicate, never merges.
+  phoneKey   String?   @db.VarChar(10)
+  /// What they last said about being contacted for other jobs.
+  talentPool Boolean   @default(false)
+  erasedAt   DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([phoneKey])
+  @@index([talentPool])
+  @@index([erasedAt])
+}
+
+/// One person's application to one job.
+model HrApplication {
+  id                   String    @id @default(uuid()) @db.VarChar(191)
+  jobId                String    @db.VarChar(191)
+  candidateId          String    @db.VarChar(191)
+  /// "<jobId>:<candidateId>" while ACTIVE or HIRED, else null: one such application per person and job.
+  activeKey            String?   @unique @db.VarChar(191)
+  /// HrApplicationStatus.
+  status               String    @db.VarChar(16)
+  stageId              String    @db.VarChar(40)
+  /// When it entered that stage.
+  stageAt              DateTime
+  /// The furthest HrStageKind it has reached, for the funnel.
+  reachedKind          String    @db.VarChar(16)
+  /// A HrBuiltInSource or a workspace source id.
+  source               String    @db.VarChar(40)
+  appliedAt            DateTime
+  hiredAt              DateTime?
+  /// As sent with this application (D5). The person's own row holds what the hiring team uses.
+  sentName             String?   @db.VarChar(120)
+  sentPhone            String?   @db.VarChar(30)
+  currentCompany       String?   @db.VarChar(120)
+  currentTitle         String?   @db.VarChar(120)
+  experienceYears      Float?
+  noticeDays           Int?
+  location             String?   @db.VarChar(120)
+  /// Ciphertext (HrApplication, expectedPay).
+  expectedPayEnc       String?   @db.Text
+  /// [{ question, answer }], the question as it was asked.
+  answers              Json?
+  /// The notice they accepted (HrCandidateNotice.hash). null: added, imported or referred by somebody else.
+  noticeHash           String?   @db.VarChar(64)
+  noticeAcceptedAt     DateTime?
+  keepForOtherJobs     Boolean   @default(false)
+  /// Somebody a job board sent: the privacy notice has to go to them. null: not needed.
+  noticeDueAt          DateTime?
+  /// When it went. Set before it is sent, so that nobody gets it twice.
+  noticeSentAt         DateTime?
+  /// A file came with it and could not be accepted.
+  resumeRefused        Boolean   @default(false)
+  /// A salted hash, never the address.
+  ipHash               String?   @db.VarChar(64)
+  addedById            String?   @db.VarChar(191)
+  referredById         String?   @db.VarChar(191)
+  referralRelationship String?   @db.VarChar(120)
+  referralNote         String?   @db.Text
+  rejectionReasonId    String?   @db.VarChar(40)
+  rejectedAt           DateTime?
+  rejectedById         String?   @db.VarChar(191)
+  /// HrResumeEvidence. Quotes from the current résumé, cleared when it is replaced.
+  evidence             Json?
+  /// Set with the candidate's: an erased application counts in the numbers and is shown nowhere.
+  erasedAt             DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([jobId, status, appliedAt])
+  @@index([candidateId])
+  @@index([referredById])
+  @@index([appliedAt])
+}
+
+/// The timeline of an application.
+model HrApplicationEvent {
+  id            String   @id @default(uuid()) @db.VarChar(191)
+  applicationId String   @db.VarChar(191)
+  /// HrApplicationEventKind.
+  kind          String   @db.VarChar(16)
+  at            DateTime
+  /// null = the candidate, or the system.
+  byId          String?  @db.VarChar(191)
+  fromStageId   String?  @db.VarChar(40)
+  toStageId     String?  @db.VarChar(40)
+  /// Free text: never audited or logged; null once erased.
+  text          String?  @db.Text
+
+  @@index([applicationId, at])
+  @@index([byId])
+}
+
+/// A résumé, encrypted like an HR document (AAD entity HrCandidateFile, its own id). A replaced one is shredded: its data key goes
+/// at once, its bytes right after or by the daily sweep.
+model HrCandidateFile {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  applicationId String    @db.VarChar(191)
+  /// applicationId while it is the current one, else null.
+  currentKey    String?   @unique @db.VarChar(191)
+  mime          String    @db.VarChar(100)
+  sizeBytes     Int
+  sha256        String?   @db.VarChar(64)
+  storageKey    String?   @db.VarChar(191)
+  dataKeyEnc    String?   @db.Text
+  uploadedById  String?   @db.VarChar(191)
+  shreddedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([applicationId])
+  @@index([shreddedAt])
+}
+
+/// One bulk upload of resumes to one job, seen only by the person who started it. The files are HrCandidateFile rows whose
+/// applicationId is "batch:<id>" until the person saves them as candidates, so quota, re-key and shredding are the usual ones.
+model HrResumeBatch {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  jobId       String    @db.VarChar(191)
+  createdById String    @db.VarChar(191)
+  /// OPEN or CLOSED.
+  state       String    @db.VarChar(16)
+  /// The person confirmed that the candidates know.
+  confirmedAt DateTime
+  /// Somebody is unpacking or reading until then; an earlier time means that run died.
+  busyUntil   DateTime?
+  /// Everything not saved is removed then (workers/hr-hiring-retention.worker.ts).
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([createdById, state])
+  @@index([expiresAt])
+}
+
+/// One file of a bulk upload. Its id is the id of its HrCandidateFile.
+model HrResumeBatchItem {
+  id            String   @id @default(uuid()) @db.VarChar(191)
+  batchId       String   @db.VarChar(191)
+  position      Int
+  /// HrResumeItemState: WAITING, STORED, READY, REFUSED, SAVED.
+  state         String   @db.VarChar(16)
+  /// HrResumeItemReason, for a refused file.
+  reason        String?  @db.VarChar(24)
+  /// Ciphertext (HrResumeBatchItem, details): the file name and what was found in it. null once saved or removed.
+  detailsEnc    String?  @db.Text
+  applicationId String?  @db.VarChar(191)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([batchId, position])
+}
+
+/// The exact privacy notice texts candidates accepted, once each.
+model HrCandidateNotice {
+  hash      String   @id @db.VarChar(64)
+  text      String   @db.Text
+  createdAt DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// HRMS programme phase 4: interviews and offers (migration 20261228100000_hrms_interviews_offers,
+// docs/superpowers/plans/2026-12-25-hrms-interviews-offers.md). No FKs: people, jobs and applications are plain ids.
+// ---------------------------------------------------------------------------
+
+/// The interview and offer settings (D5, D12, D14, D20): one versioned row, the contract's defaults while it does not exist.
+model HrInterviewOfferSettings {
+  id               String   @id @default("default") @db.VarChar(16)
+  /// Raised by every save: a save names the version it was loaded with.
+  version          Int
+  /// Each is an array of the shared schema, written only by the settings service.
+  defaultRounds    Json
+  pipelineRounds   Json
+  feedbackDueHours Int
+  offerApproval    Boolean
+  approversSeePay  Boolean
+  offerDays        Int
+  currency         String   @db.VarChar(3)
+  minBasicPercent  Int
+  offerTemplates   Json
+  updatedById      String?  @db.VarChar(191)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// One interview of one application (D5 to D7). HELD is not stored: it is a SCHEDULED one whose end has passed.
+model HrInterview {
+  id                  String    @id @default(uuid()) @db.VarChar(191)
+  applicationId       String    @db.VarChar(191)
+  jobId               String    @db.VarChar(191)
+  roundId             String    @db.VarChar(40)
+  /// "<applicationId>:<roundId>" while SCHEDULED, else null: one interview per round.
+  openKey             String?   @unique @db.VarChar(191)
+  /// Copied from the round when it was arranged, with its guidance and skills: a later change never touches a scorecard.
+  roundName           String    @db.VarChar(60)
+  guidance            String    @db.Text
+  skills              Json
+  /// HrInterviewStatus.
+  status              String    @db.VarChar(16)
+  startsAt            DateTime
+  endsAt              DateTime
+  /// IANA name: the clock it was arranged in.
+  timeZone            String    @db.VarChar(80)
+  mode                String    @db.VarChar(16)
+  /// Free text: never audited or logged; null once erased.
+  link                String?   @db.VarChar(500)
+  place               String?   @db.VarChar(300)
+  note                String?   @db.Text
+  /// SEQUENCE of the .ics: raised by each change.
+  sequence            Int       @default(0)
+  /// The row version (seen).
+  version             Int       @default(1)
+  /// Whether the last email to the candidate left; null: none was asked for.
+  candidateTold       Boolean?
+  /// The candidate's calendar holds this interview.
+  candidateInvited    Boolean   @default(false)
+  noShow              String?   @db.VarChar(16)
+  cancelNote          String?   @db.VarChar(500)
+  feedbackDueAt       DateTime
+  /// The recruiter is told once (D12).
+  recruiterRemindedAt DateTime?
+  createdById         String    @db.VarChar(191)
+  updatedById         String?   @db.VarChar(191)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([applicationId])
+  @@index([jobId, status, startsAt])
+  @@index([status, endsAt])
+}
+
+/// Who interviews (D8): this row is the whole of their access. Deleted when they are taken off.
+model HrInterviewer {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  interviewId String    @db.VarChar(191)
+  userId      String    @db.VarChar(191)
+  /// Reminders of the worker, three at most.
+  reminders   Int       @default(0)
+  remindedAt  DateTime?
+  /// The last reminder by hand.
+  askedAt     DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([interviewId, userId])
+  @@index([userId])
+}
+
+/// Feedback (D9 to D11): one row per version. The latest without submittedAt is the writer's own draft; a submitted one never changes.
+model HrScorecard {
+  id             String    @id @default(uuid()) @db.VarChar(191)
+  interviewId    String    @db.VarChar(191)
+  interviewerId  String    @db.VarChar(191)
+  version        Int
+  /// [{ skill, notCovered, rating, evidence }]. Free text: never audited or logged.
+  skills         Json
+  strengths      String?   @db.Text
+  concerns       String?   @db.Text
+  recommendation String?   @db.VarChar(16)
+  /// The writer's own rough notes: shown to nobody else, deleted at submission.
+  notes          String?   @db.Text
+  submittedAt    DateTime?
+  reopenedAt     DateTime?
+  reopenedById   String?   @db.VarChar(191)
+  reopenedReason String?   @db.VarChar(500)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([interviewId, interviewerId, version])
+  @@index([interviewerId])
+}
+
+/// An offer (D13 to D25). Its terms, pay and letter are in its versions.
+model HrOffer {
+  id               String    @id @default(uuid()) @db.VarChar(191)
+  code             String    @unique @db.VarChar(16)
+  applicationId    String    @db.VarChar(191)
+  candidateId      String    @db.VarChar(191)
+  jobId            String    @db.VarChar(191)
+  departmentId     String    @db.VarChar(191)
+  positionId       String?   @db.VarChar(191)
+  /// applicationId while DRAFT, PENDING, APPROVED or SENT, else null: one live offer per application.
+  openKey          String?   @unique @db.VarChar(191)
+  /// HrOfferStatus.
+  status           String    @db.VarChar(16)
+  /// The present HrOfferVersion.
+  version          Int       @default(1)
+  /// The row version.
+  seen             Int       @default(1)
+  /// The day that counts: later than the version's after an extension.
+  expiresOn        DateTime  @db.Date
+  /// sha256 of the candidate's link token, which is stored nowhere. Omitted.
+  tokenHash        String?   @unique @db.VarChar(64)
+  sentAt           DateTime?
+  openedAt         DateTime?
+  answeredAt       DateTime?
+  /// Salted. Omitted.
+  answerIpHash     String?   @db.VarChar(64)
+  recordedById     String?   @db.VarChar(191)
+  recordedHow      String?   @db.VarChar(500)
+  declineReason    String?   @db.VarChar(16)
+  declineNote      String?   @db.VarChar(500)
+  withdrawNote     String?   @db.VarChar(500)
+  /// The pre-joiner that accepting made (D25).
+  preJoinerId      String?   @unique @db.VarChar(191)
+  /// At conversion; null without a position (D27).
+  positionFilled   Boolean?
+  letterDocumentId String?   @db.VarChar(191)
+  letterFiledAt    DateTime?
+  erasedAt         DateTime?
+  preparedById     String    @db.VarChar(191)
+  updatedById      String?   @db.VarChar(191)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([applicationId])
+  @@index([candidateId])
+  @@index([jobId, status])
+  @@index([status, expiresOn])
+  @@index([preparedById])
+}
+
+/// The terms of one version, frozen when it is submitted (D17).
+model HrOfferVersion {
+  id             String    @id @default(uuid()) @db.VarChar(191)
+  offerId        String    @db.VarChar(191)
+  version        Int
+  letterName     String    @db.VarChar(120)
+  designation    String    @db.VarChar(120)
+  gradeId        String?   @db.VarChar(191)
+  joiningDate    DateTime  @db.Date
+  siteId         String?   @db.VarChar(191)
+  managerId      String    @db.VarChar(191)
+  employmentType String    @db.VarChar(16)
+  contractEndsOn DateTime? @db.Date
+  expiresOn      DateTime  @db.Date
+  /// AES (utils/hr-crypto.ts), fields pay and letter. Omitted; read through /pay and /letter only.
+  payEnc         String?   @db.Text
+  letterEnc      String?   @db.MediumText
+  submittedAt    DateTime?
+  submittedById  String?   @db.VarChar(191)
+  sentAt         DateTime?
+  /// How this version ended, once it did.
+  outcome        String?   @db.VarChar(16)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([offerId, version])
+  @@index([submittedById])
+  @@index([managerId])
+}
+
+/// The history of an offer: what, when, who. Never a text.
+model HrOfferEvent {
+  id      String   @id @default(uuid()) @db.VarChar(191)
+  offerId String   @db.VarChar(191)
+  /// HrOfferEventKind.
+  kind    String   @db.VarChar(16)
+  at      DateTime
+  /// null = the candidate, or the system.
+  byId    String?  @db.VarChar(191)
+  version Int
+
+  @@index([offerId, at])
+  @@index([byId])
+}
+
+/// HRMS programme phase 7, Support (docs/superpowers/plans/2026-12-25-hrms-support.md). Plain ids, no FKs, statuses as text. Migration
+/// 20261231100000_hrms_support. HR cases, private reports and expense claims share no table.
+///
+/// One row ('default'); no row = the defaults of @timesheet/shared. `categories` is HrCaseCategory[].
+model HrHelpdeskSettings {
+  id             String   @id @db.VarChar(20)
+  version        Int
+  categories     Json
+  waitingDays    Int
+  closeAfterDays Int
+  reopenDays     Int
+  updatedById    String   @db.VarChar(191)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// An ordinary case. The subject is plain (list and search); everything else anyone wrote is ciphertext.
+model HrCase {
+  id               String    @id @default(uuid()) @db.VarChar(191)
+  code             String    @unique @db.VarChar(16)
+  personId         String    @db.VarChar(191)
+  /// The person, or whoever raised it for them.
+  raisedById       String    @db.VarChar(191)
+  /// Id inside HrHelpdeskSettings.categories.
+  categoryId       String    @db.VarChar(40)
+  subject          String    @db.VarChar(120)
+  detailsEnc       String?   @db.MediumText
+  priority         String    @db.VarChar(8)
+  status           String    @db.VarChar(12)
+  assigneeId       String?   @db.VarChar(191)
+  version          Int       @default(1)
+  /// The clock (D9), in working minutes. Running: dueAt. Stopped (WAITING, RESOLVED, CLOSED): minutesLeft, below zero when late.
+  targetMinutes    Int
+  dueAt            DateTime?
+  minutesLeft      Int?
+  waitingSince     DateTime?
+  remindedAt       DateTime?
+  escalatedAt      DateTime?
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  rating           Int?
+  ratingCommentEnc String?   @db.Text
+  /// The last thing the person, or the desk, can see. Compared with HrCaseSeen for "unread".
+  personNewsAt     DateTime?
+  deskNewsAt       DateTime?
+  erasedAt         DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([personId, createdAt])
+  @@index([status, dueAt])
+  @@index([categoryId, status])
+  @@index([assigneeId, status])
+  @@index([createdAt])
+}
+
+model HrCaseEvent {
+  id       String   @id @default(uuid()) @db.VarChar(191)
+  caseId   String   @db.VarChar(191)
+  /// Order within the case, from 1.
+  seq      Int
+  /// HrCaseEventKind.
+  kind     String   @db.VarChar(16)
+  at       DateTime
+  /// null = the system.
+  byId     String?  @db.VarChar(191)
+  textEnc  String?  @db.MediumText
+  /// Names as they were then.
+  fromText String?  @db.VarChar(191)
+  toText   String?  @db.VarChar(191)
+
+  @@unique([caseId, seq])
+  @@index([byId])
+}
+
+/// AAD entity HrCaseFile. eventId null = sent with the case itself.
+model HrCaseFile {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  caseId       String    @db.VarChar(191)
+  eventId      String?   @db.VarChar(191)
+  nameEnc      String?   @db.Text
+  mime         String    @db.VarChar(100)
+  sizeBytes    Int
+  sha256       String?   @db.VarChar(64)
+  storageKey   String?   @db.VarChar(191)
+  dataKeyEnc   String?   @db.Text
+  uploadedById String?   @db.VarChar(191)
+  shreddedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([caseId])
+  @@index([shreddedAt])
+}
+
+model HrCaseSeen {
+  id       String   @id @default(uuid()) @db.VarChar(191)
+  caseId   String   @db.VarChar(191)
+  personId String   @db.VarChar(191)
+  seenAt   DateTime
+
+  @@unique([caseId, personId])
+  @@index([personId])
+}
+
+/// The committee's settings, one row ('default'). Holds nothing about any report.
+model HrPrivateSettings {
+  id               String   @id @db.VarChar(20)
+  version          Int
+  poshDays         Json
+  remindBeforeDays Int
+  keepYears        Int
+  outsideHelp      String   @db.Text
+  updatedById      String   @db.VarChar(191)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Who handles private reports. Known to everyone. A removed member keeps their row (removedAt), so "the first two were set" stays known.
+model HrCommitteeMember {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  /// null = an external member by name only.
+  personId     String?   @db.VarChar(191)
+  externalName String?   @db.VarChar(120)
+  role         String    @db.VarChar(16)
+  kinds        Json
+  /// Every kind they ever handled.
+  everKinds    Json
+  since        DateTime  @default(now())
+  removedAt    DateTime?
+  /// personId while they are a member, else null.
+  liveKey      String?   @unique @db.VarChar(191)
+
+  @@index([removedAt])
+}
+
+model HrCommitteeChange {
+  id   String   @id @default(uuid()) @db.VarChar(191)
+  at   DateTime @default(now())
+  byId String   @db.VarChar(191)
+  /// ADDED, CHANGED, REMOVED or SETTINGS.
+  what String   @db.VarChar(16)
+  name String?  @db.VarChar(191)
+
+  @@index([at])
+}
+
+/// A private report. Only services/hr-private-cases/ may name this table and the four below it (hr-private-cases-boundary.test.ts). The
+/// kind, people, texts, dates and outcome are inside bodyEnc: without the keys a row says that a report exists and when it changed.
+model HrPrivateCase {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  /// Random: no gap to read.
+  code          String    @unique @db.VarChar(16)
+  status        String    @db.VarChar(16)
+  raisedByEnc   String?   @db.Text
+  raisedByIdx   String?   @db.VarChar(80)
+  bodyEnc       String?   @db.MediumText
+  version       Int       @default(1)
+  /// Changes only with the status: the version the person who raised it works with.
+  statusVersion Int       @default(1)
+  raiserNewsAt  DateTime?
+  raiserSeenAt  DateTime?
+  readerNewsAt  DateTime?
+  closedAt      DateTime?
+  keepUntil     DateTime? @db.Date
+  erasedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([raisedByIdx])
+  @@index([status])
+  @@index([keepUntil])
+}
+
+/// bodyEnc: { kind, by, text }.
+model HrPrivateCaseEvent {
+  id      String   @id @default(uuid()) @db.VarChar(191)
+  caseId  String   @db.VarChar(191)
+  seq     Int
+  at      DateTime
+  bodyEnc String   @db.MediumText
+
+  @@unique([caseId, seq])
+}
+
+/// Who may read a report besides the person who raised it. endedAt: they no longer may.
+model HrPrivateCaseReader {
+  id        String    @id @default(uuid()) @db.VarChar(191)
+  caseId    String    @db.VarChar(191)
+  personEnc String    @db.Text
+  personIdx String    @db.VarChar(80)
+  addedAt   DateTime  @default(now())
+  endedAt   DateTime?
+  seenAt    DateTime?
+
+  @@unique([caseId, personIdx])
+  @@index([personIdx])
+}
+
+/// AAD entity HrPrivateCaseFile. metaEnc: { name, mime, sha256, eventId, internal }. No uploader.
+model HrPrivateCaseFile {
+  id         String    @id @default(uuid()) @db.VarChar(191)
+  caseId     String    @db.VarChar(191)
+  metaEnc    String?   @db.Text
+  sizeBytes  Int
+  storageKey String?   @db.VarChar(191)
+  dataKeyEnc String?   @db.Text
+  shreddedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([caseId])
+  @@index([shreddedAt])
+}
+
+/// Every opening, written before anything is shown. entryEnc: { by, what }.
+model HrPrivateCaseAccess {
+  id       String   @id @default(uuid()) @db.VarChar(191)
+  caseId   String   @db.VarChar(191)
+  at       DateTime @default(now())
+  entryEnc String   @db.Text
+
+  @@index([caseId, at])
+}
+
+/// A company policy version's text in numbered sections, for answers from policies (D30). Made by the policy text worker.
+model HrPolicySection {
+  id        String @id @default(uuid()) @db.VarChar(191)
+  policyId  String @db.VarChar(191)
+  versionId String @db.VarChar(191)
+  seq       Int
+  heading   String @db.VarChar(200)
+  page      Int?
+  text      String @db.MediumText
+
+  @@unique([versionId, seq])
+  @@index([policyId])
+}
+
+/// Which versions have been read. READY, or NO_TEXT for a scan or an unreadable file.
+model HrPolicyText {
+  versionId String   @id @db.VarChar(191)
+  status    String   @db.VarChar(16)
+  readAt    DateTime @default(now())
+}
+
+/// One row ('default'); no row = the defaults. Amounts inside the JSON are decimal strings.
+model HrExpenseSettings {
+  id           String   @id @db.VarChar(20)
+  version      Int
+  currency     String   @db.VarChar(3)
+  categories   Json
+  receiptAbove String?  @db.VarChar(16)
+  windowDays   Int?
+  lateRule     String   @db.VarChar(8)
+  fixedRates   Json
+  payerIds     Json
+  updatedById  String   @db.VarChar(191)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// An expense claim. Money is DECIMAL, never a float; the totals are set by the server.
+model HrExpenseClaim {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  code          String    @unique @db.VarChar(16)
+  personId      String    @db.VarChar(191)
+  title         String    @db.VarChar(120)
+  projectId     String?   @db.VarChar(191)
+  status        String    @db.VarChar(12)
+  version       Int       @default(1)
+  currency      String    @db.VarChar(3)
+  /// null while a rate is missing.
+  total         Decimal?  @db.Decimal(16, 3)
+  billableTotal Decimal?  @db.Decimal(16, 3)
+  /// [{ currency, rate, fixed }]. Typed ones while a draft; every one, copied, once sent.
+  rates         Json
+  submittedAt   DateTime?
+  approvedAt    DateTime?
+  paidAt        DateTime?
+  returnedAt    DateTime?
+  returnedById  String?   @db.VarChar(191)
+  returnNote    String?   @db.Text
+  erasedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([personId, createdAt])
+  @@index([status, createdAt])
+  @@index([projectId, status])
+}
+
+model HrExpenseLine {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  claimId    String   @db.VarChar(191)
+  /// Made by the browser, unique within the claim.
+  lineId     String   @db.VarChar(40)
+  seq        Int
+  date       DateTime @db.Date
+  categoryId String   @db.VarChar(40)
+  amount     Decimal  @db.Decimal(16, 3)
+  currency   String   @db.VarChar(3)
+  /// To the claim's currency, copied when it is sent.
+  rate       Decimal? @db.Decimal(18, 8)
+  converted  Decimal? @db.Decimal(16, 3)
+  units      Decimal? @db.Decimal(8, 1)
+  note       String   @db.VarChar(300)
+  reason     String   @db.VarChar(500)
+  billable   Boolean  @default(false)
+
+  @@unique([claimId, lineId])
+  @@index([date])
+}
+
+/// AAD entity HrReceiptFile. sourceSha256: of the bytes as uploaded, to notice the same receipt twice.
+model HrExpenseReceipt {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  claimId      String    @db.VarChar(191)
+  lineId       String    @db.VarChar(40)
+  nameEnc      String?   @db.Text
+  mime         String    @db.VarChar(100)
+  sizeBytes    Int
+  sourceSha256 String?   @db.VarChar(64)
+  sha256       String?   @db.VarChar(64)
+  storageKey   String?   @db.VarChar(191)
+  dataKeyEnc   String?   @db.Text
+  shreddedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([claimId])
+  @@index([sourceSha256])
+  @@index([shreddedAt])
+}
+
+model HrExpenseBatch {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  code        String    @unique @db.VarChar(16)
+  status      String    @db.VarChar(12)
+  currency    String    @db.VarChar(3)
+  total       Decimal   @db.Decimal(16, 3)
+  createdById String    @db.VarChar(191)
+  paidOn      DateTime? @db.Date
+  reference   String?   @db.VarChar(80)
+  paidById    String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+}
+
+/// The claims of a batch. liveKey = claimId while the batch is OPEN or PAID: a claim is in one of those at most.
+model HrExpenseBatchClaim {
+  id      String  @id @default(uuid()) @db.VarChar(191)
+  batchId String  @db.VarChar(191)
+  claimId String  @db.VarChar(191)
+  liveKey String? @unique @db.VarChar(191)
+
+  @@index([batchId])
+  @@index([claimId])
+}
+
+// ---------------------------------------------------------------------------
+// HRMS programme phase 6, Performance (migration 20261230100000_hrms_performance;
+// docs/superpowers/plans/2026-12-25-hrms-performance.md). An entry is one person in one cycle. No FKs: people, departments,
+// goals and projects are plain ids. Days are "YYYY-MM-DD" text, compared as text, so no time zone ever moves one.
+// ---------------------------------------------------------------------------
+
+/// The performance settings (D5): one versioned row, the contract's defaults while it does not exist.
+model HrPerfSettings {
+  id          String   @id @default("default") @db.VarChar(16)
+  /// Raised by every save: a save names the version it was loaded with.
+  version     Int
+  /// HrPerfSettingsInput without its version, written only by the settings service through the shared schema.
+  data        Json
+  updatedById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// A review cycle (D6).
+model HrPerfCycle {
+  id             String    @id @default(uuid()) @db.VarChar(191)
+  name           String    @db.VarChar(80)
+  /// HrPerfCycleStatus.
+  status         String    @db.VarChar(16)
+  version        Int       @default(1)
+  periodStart    String    @db.VarChar(10)
+  periodEnd      String    @db.VarChar(10)
+  publishOn      String    @db.VarChar(10)
+  /// HrPerfCycleInput as saved. Once open only its name, phases and publishOn change.
+  config         Json
+  /// Frozen on opening (D5); null while a draft.
+  scale          Json?
+  competencies   Json?
+  /// Why calibration was reopened (D14): [{ at, byId, reason }].
+  calibrationLog Json?
+  createdById    String    @db.VarChar(191)
+  openedById     String?   @db.VarChar(191)
+  openedAt       DateTime?
+  closedById     String?   @db.VarChar(191)
+  closedAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, periodStart])
+}
+
+/// One person in one cycle. Its sheet and two review rows are made with it, so every draft save is an UPDATE.
+model HrPerfEntry {
+  id                     String    @id @default(uuid()) @db.VarChar(191)
+  cycleId                String    @db.VarChar(191)
+  userId                 String    @db.VarChar(191)
+  /// Written on opening and changed only by a hand-over (D3): a new manager does not become the reviewer by itself.
+  reviewerId             String    @db.VarChar(191)
+  /// HR named the reviewer on purpose: another manager is then no reason to look at it.
+  reviewerNamed          Boolean   @default(false)
+  /// HrPerfEntryState.
+  state                  String    @db.VarChar(16)
+  version                Int       @default(1)
+  /// As they were on opening.
+  departmentId           String?   @db.VarChar(191)
+  departmentName         String?   @db.VarChar(191)
+  gradeId                String?   @db.VarChar(191)
+  goalsLeftOut           Boolean   @default(false)
+  /// Null until the manager review is submitted, and again when it is returned.
+  finalRating            Int?
+  /// Calibration is finished for this person (D14).
+  lockedAt               DateTime?
+  publishedAt            DateTime?
+  acknowledgedAt         DateTime?
+  acknowledgementComment String?   @db.Text
+  /// What HR did here and why: [{ what, reason, at, byId }].
+  hrNotes                Json?
+  /// The manager HR was last told about (D3): told once per change.
+  managerToldId          String?   @db.VarChar(191)
+  /// Set when its texts and ratings were erased (D22).
+  erasedAt               DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@unique([cycleId, userId])
+  @@index([userId])
+  @@index([reviewerId])
+}
+
+/// The goal sheet (D8). `goals` is the person's own copy, `sentGoals` what was last sent: a returned sheet has both.
+model HrPerfSheet {
+  entryId     String    @id @db.VarChar(191)
+  /// HrPerfSheetStatus.
+  status      String    @db.VarChar(16)
+  version     Int       @default(0)
+  goals       Json?
+  sentGoals   Json?
+  savedAt     DateTime?
+  submittedAt DateTime?
+  decidedAt   DateTime?
+  decidedById String?   @db.VarChar(191)
+  /// Why it was sent back or reopened.
+  note        String?   @db.Text
+}
+
+/// A proposed change of approved goals (D8). PENDING, APPROVED, RETURNED or WITHDRAWN; one PENDING per entry, under the entry's lock.
+model HrPerfGoalChange {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  entryId     String    @db.VarChar(191)
+  status      String    @db.VarChar(16)
+  reason      String?   @db.Text
+  beforeGoals Json?
+  afterGoals  Json?
+  requestedAt DateTime  @default(now())
+  decidedAt   DateTime?
+  decidedById String?   @db.VarChar(191)
+  note        String?   @db.Text
+
+  @@index([entryId, status])
+}
+
+/// Where a goal stands (D9): added, never edited.
+model HrPerfCheckIn {
+  id        String   @id @default(uuid()) @db.VarChar(191)
+  entryId   String   @db.VarChar(191)
+  goalId    String   @db.VarChar(40)
+  byId      String   @db.VarChar(191)
+  progress  Int?
+  /// HrPerfCheckInStatus.
+  status    String   @db.VarChar(16)
+  comment   String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([entryId, createdAt])
+}
+
+/// The self review and the manager review: one row each per entry.
+model HrPerfReview {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  entryId      String    @db.VarChar(191)
+  /// SELF or MANAGER.
+  kind         String    @db.VarChar(16)
+  /// DRAFT or SUBMITTED.
+  status       String    @db.VarChar(16)
+  version      Int       @default(0)
+  /// HrPerfSelfContent or HrPerfReviewContent.
+  content      Json?
+  /// HrPerfScore, worked out by the server on submit; null while a draft.
+  score        Json?
+  /// HrPerfWorkFacts as they were on submit. Never an input of the score.
+  workFacts    Json?
+  /// Who submitted it.
+  byId         String?   @db.VarChar(191)
+  /// Null until the first save.
+  savedAt      DateTime?
+  submittedAt  DateTime?
+  /// Why HR returned it.
+  returnedNote String?   @db.Text
+
+  @@unique([entryId, kind])
+}
+
+/// Feedback asked of a peer (D13). authorId is for their own draft and export; an anonymous cycle never shows it to anybody else.
+/// No time of answering on purpose.
+model HrPerfPeerRequest {
+  id           String  @id @default(uuid()) @db.VarChar(191)
+  entryId      String  @db.VarChar(191)
+  cycleId      String  @db.VarChar(191)
+  authorId     String  @db.VarChar(191)
+  /// OPEN, SUBMITTED or DECLINED.
+  status       String  @db.VarChar(16)
+  version      Int     @default(0)
+  strengths    String? @db.Text
+  improvements String? @db.Text
+
+  @@unique([entryId, authorId])
+  @@index([authorId])
+  @@index([cycleId, status])
+}
+
+/// Every change of a final rating (D14). Never edited.
+model HrPerfRatingChange {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  entryId    String   @db.VarChar(191)
+  byId       String   @db.VarChar(191)
+  fromRating Int?
+  toRating   Int?
+  reason     String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([entryId, createdAt])
+}
+
+/// A reminder that was claimed (D19): the row goes first, so two replicas send once. recipientId "*" is HR's own, once a day per step.
+model HrPerfReminder {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  cycleId     String   @db.VarChar(191)
+  recipientId String   @db.VarChar(191)
+  step        String   @db.VarChar(16)
+  day         String   @db.VarChar(10)
+  createdAt   DateTime @default(now())
+
+  @@unique([cycleId, recipientId, step, day])
+}
+
+/// An improvement plan (D17). Its outcome starts nothing.
+model HrImprovementPlan {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  userId      String    @db.VarChar(191)
+  managerId   String    @db.VarChar(191)
+  /// HrImprovementPlanStatus.
+  status      String    @db.VarChar(16)
+  version     Int       @default(1)
+  startsOn    String    @db.VarChar(10)
+  endsOn      String    @db.VarChar(10)
+  reviewDates Json
+  reason      String?   @db.Text
+  targets     Json?
+  support     String?   @db.Text
+  createdById String    @db.VarChar(191)
+  startedById String?   @db.VarChar(191)
+  startedAt   DateTime?
+  /// The person has read it.
+  readAt      DateTime?
+  /// Why it was made longer: [{ at, byId, endsOn, reason }].
+  extensions  Json?
+  /// HrImprovementOutcome.
+  outcome     String?   @db.VarChar(16)
+  outcomeNote String?   @db.Text
+  closedById  String?   @db.VarChar(191)
+  closedAt    DateTime?
+  erasedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([userId, status])
+  @@index([managerId, status])
+  @@index([status, startsOn])
+}
+
+/// What was discussed on a review date of a plan. Never edited.
+model HrImprovementPlanNote {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  planId     String   @db.VarChar(191)
+  reviewDate String   @db.VarChar(10)
+  byId       String   @db.VarChar(191)
+  /// HrPerfCheckInStatus.
+  progress   String?  @db.VarChar(16)
+  note       String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([planId, reviewDate])
+}
+
+/// Programme phase 5, Joining and assets (docs/superpowers/plans/2026-12-25-hrms-joining.md D2). Migration 20261229100000_hrms_joining.
+/// No foreign keys (1b D6): people and joiners are plain ids. Statuses are text, checked by the services.
+
+/// One mailed link to the joiner's page (D5). Several may live at once.
+model HrJoinerLink {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  preJoinerId String    @db.VarChar(191)
+  /// SHA-256 of the token. Omitted.
+  tokenHash   String    @unique @db.VarChar(64)
+  /// The last day it works, in the workspace's day.
+  expiresOn   DateTime  @db.Date
+  /// Why it was mailed: LINK, REMINDER, AGAIN or ANSWER.
+  reason      String    @db.VarChar(16)
+  /// null: its mail has not left, so nobody holds it.
+  mailedAt    DateTime?
+  endedAt     DateTime?
+  createdById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+
+  @@index([preJoinerId, endedAt])
+}
+
+/// What the page asks one joiner, and what is still to be mailed to them.
+model HrJoinerPortal {
+  preJoinerId    String    @id @db.VarChar(191)
+  /// EmploymentTypeKey the rules were copied for.
+  employmentType String    @db.VarChar(16)
+  /// Copied from the settings (D8): { fields, documents, askPolicies }.
+  rules          Json
+  openedAt       DateTime?
+  /// What HR sent back: { [field]: { reason, at } }.
+  again          Json?
+  cannotJoinAt   DateTime?
+  /// Sealed. Omitted.
+  cannotJoinEnc  String?   @db.Text
+  remindedAt     DateTime?
+  /// Mails still to send: LINK, REMINDER, AGAIN, ANSWER, BANK.
+  mailsDue       Json?
+  /// The next try. null: none is due, or it was given up.
+  mailDueAt      DateTime?
+  mailAttempts   Int       @default(0)
+  /// HR ended the access. No mail that carries a link goes out until HR sends a new one.
+  accessEndedAt  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([mailDueAt])
+}
+
+/// What the joiner typed, as one sealed JSON. After conversion only the sealed fields, until a second person decided (D12).
+model HrJoinerDetails {
+  preJoinerId String    @id @db.VarChar(191)
+  /// Set by the conversion.
+  userId      String?   @unique @db.VarChar(191)
+  /// Omitted.
+  dataEnc     String    @db.MediumText
+  /// Names of the fields given.
+  given       Json
+  /// OPEN before the conversion; DUE: the request is still to be raised; WAITING: requestId decides; FAILED: it was given up.
+  state       String    @db.VarChar(16)
+  requestId   String?   @db.VarChar(191)
+  /// DUE: the next try.
+  tryAt       DateTime?
+  /// DUE: the tries so far.
+  attempts    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([state, tryAt])
+}
+
+model HrJoinerPolicyRead {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  preJoinerId String    @db.VarChar(191)
+  policyId    String    @db.VarChar(191)
+  versionId   String    @db.VarChar(191)
+  openedAt    DateTime?
+  acceptedAt  DateTime?
+
+  @@unique([preJoinerId, versionId])
+}
+
+model HrJoinerQuestion {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  preJoinerId  String    @db.VarChar(191)
+  /// Sealed, as the answer. Omitted.
+  textEnc      String    @db.Text
+  askedAt      DateTime  @default(now())
+  answerEnc    String?   @db.Text
+  answeredAt   DateTime?
+  answeredById String?   @db.VarChar(191)
+
+  @@index([preJoinerId, askedAt])
+  @@index([answeredAt, askedAt])
+}
+
+/// Hints about a photo (D21). They never refuse a file.
+model HrDocumentHint {
+  documentId String    @id @db.VarChar(191)
+  /// HrPhotoHint[], by code.
+  photo      Json
+  /// HrPhotoHint[], by the AI check. null: not checked.
+  ai         Json?
+  checkedAt  DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+/// Buddy, first week and goals (D15). preJoinerId stays after the conversion.
+model HrJoiningPlan {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  preJoinerId String?  @unique @db.VarChar(191)
+  userId      String?  @unique @db.VarChar(191)
+  buddyId     String?  @db.VarChar(191)
+  /// [{ id, day, title, withPersonId }]
+  firstWeek   Json
+  /// [{ id, dueDay, title, doneAt, doneById }]
+  goals       Json
+  version     Int      @default(1)
+  createdById String   @db.VarChar(191)
+  updatedById String?  @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([buddyId])
+}
+
+model HrBackgroundCheck {
+  id               String    @id @default(uuid()) @db.VarChar(191)
+  preJoinerId      String?   @unique @db.VarChar(191)
+  userId           String?   @unique @db.VarChar(191)
+  /// HrBackgroundStatus.
+  status           String    @db.VarChar(16)
+  provider         String    @db.VarChar(120)
+  agreedAt         DateTime?
+  /// Sealed. Omitted.
+  noteEnc          String?   @db.Text
+  reportDocumentId String?   @db.VarChar(191)
+  version          Int       @default(1)
+  updatedById      String    @db.VarChar(191)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+/// One version of a staff letter (D17, D18). The versions of a letter share its code.
+model HrLetter {
+  id             String    @id @default(uuid()) @db.VarChar(191)
+  code           String    @db.VarChar(16)
+  version        Int
+  /// The code while DRAFT: one draft of a letter at a time.
+  draftKey       String?   @unique @db.VarChar(16)
+  /// HrStaffLetterKind.
+  kind           String    @db.VarChar(16)
+  /// HrStaffLetterStatus.
+  status         String    @db.VarChar(16)
+  /// The row version, for `seen`.
+  seen           Int       @default(1)
+  preJoinerId    String?   @db.VarChar(191)
+  userId         String?   @db.VarChar(191)
+  personName     String    @db.VarChar(120)
+  letterDate     DateTime  @db.Date
+  skillCategory  String?   @db.VarChar(16)
+  contractEndsOn DateTime? @db.Date
+  confirmedOn    DateTime? @db.Date
+  usesPay        Boolean   @default(false)
+  /// { body, parts? }, sealed. Omitted, as the pay.
+  letterEnc      String?   @db.MediumText
+  payEnc         String?   @db.Text
+  issuedAt       DateTime?
+  issuedById     String?   @db.VarChar(191)
+  documentId     String?   @db.VarChar(191)
+  filedAt        DateTime?
+  /// The last try to file it. null: never tried.
+  filingTriedAt  DateTime?
+  erasedAt       DateTime?
+  createdById    String    @db.VarChar(191)
+  updatedById    String?   @db.VarChar(191)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([code, version])
+  @@index([userId])
+  @@index([preJoinerId])
+  @@index([status, filedAt])
+}
+
+model HrJoiningSettings {
+  id               String   @id @default("default") @db.VarChar(16)
+  version          Int
+  portalEnabled    Boolean
+  sendAfterOffer   Boolean
+  linkDays         Int
+  remindDaysBefore Int
+  rules            Json
+  askPolicies      Boolean
+  firstWeek        Json
+  goals            Json
+  offices          Json
+  guides           Json
+  companyAddress   String   @db.VarChar(400)
+  labourId         String   @db.VarChar(40)
+  letterTemplates  Json
+  updatedById      String?  @db.VarChar(191)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Whether a model could read a test image (D21). Once per model.
+model HrImageModelCheck {
+  model     String   @id @db.VarChar(191)
+  ok        Boolean
+  checkedAt DateTime
+}
+
+model HrAssetType {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  name        String    @unique @db.VarChar(60)
+  prefix      String    @db.VarChar(8)
+  needsSerial Boolean
+  archivedAt  DateTime?
+  createdById String?   @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model HrAsset {
+  id                  String    @id @default(uuid()) @db.VarChar(191)
+  code                String    @unique @db.VarChar(40)
+  typeId              String    @db.VarChar(191)
+  model               String    @db.VarChar(120)
+  serial              String    @db.VarChar(80)
+  /// "<typeId>:<serial>", or null without one: a serial number is unique within its type.
+  serialKey           String?   @unique @db.VarChar(191)
+  purchasedOn         DateTime? @db.Date
+  /// Whole units of `currency`.
+  cost                Int?
+  currency            String    @db.VarChar(3)
+  warrantyEndsOn      DateTime? @db.Date
+  /// HrAssetCondition.
+  condition           String    @db.VarChar(16)
+  /// HrAssetStatus.
+  status              String    @db.VarChar(16)
+  statusAt            DateTime
+  siteId              String?   @db.VarChar(191)
+  note                String    @db.VarChar(500)
+  reservedUserId      String?   @db.VarChar(191)
+  reservedPreJoinerId String?   @db.VarChar(191)
+  version             Int       @default(1)
+  createdById         String    @db.VarChar(191)
+  updatedById         String?   @db.VarChar(191)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([typeId, status])
+  @@index([status, warrantyEndsOn])
+  @@index([siteId])
+  @@index([reservedUserId])
+  @@index([reservedPreJoinerId])
+}
+
+/// One person having one asset, from the day it was issued.
+model HrAssetIssue {
+  id                String    @id @default(uuid()) @db.VarChar(191)
+  assetId           String    @db.VarChar(191)
+  /// The asset's id while it is out: one open issue per asset.
+  openKey           String?   @unique @db.VarChar(191)
+  userId            String    @db.VarChar(191)
+  issuedOn          DateTime  @db.Date
+  issuedById        String?   @db.VarChar(191)
+  conditionOut      String    @db.VarChar(16)
+  note              String    @db.VarChar(500)
+  dueBackOn         DateTime? @db.Date
+  /// What they were asked to confirm.
+  confirmText       String    @db.VarChar(500)
+  /// HrAssetConfirmState.
+  confirmState      String    @db.VarChar(16)
+  confirmedAt       DateTime?
+  confirmNote       String    @db.VarChar(500)
+  /// The one reminder to confirm.
+  confirmRemindedAt DateTime?
+  /// Asked to bring it back: once a day.
+  remindedOn        DateTime? @db.Date
+  returnedOn        DateTime? @db.Date
+  receivedById      String?   @db.VarChar(191)
+  conditionIn       String?   @db.VarChar(16)
+  /// RETURNED, REPAIR or LOST.
+  ended             String?   @db.VarChar(16)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([assetId, issuedOn])
+  @@index([userId, openKey])
+  @@index([confirmState, createdAt])
+}
+
+model HrAssetEvent {
+  id      String   @id @default(uuid()) @db.VarChar(191)
+  assetId String   @db.VarChar(191)
+  /// HrAssetEventKind.
+  kind    String   @db.VarChar(16)
+  at      DateTime
+  /// null: the system.
+  byId    String?  @db.VarChar(191)
+  note    String   @db.VarChar(500)
+
+  @@index([assetId, at])
+}
+
+model HrAssetSettings {
+  id             String   @id @default("default") @db.VarChar(16)
+  version        Int
+  keepersEnabled Boolean  @default(false)
+  keeperIds      Json
+  confirmText    String   @db.VarChar(500)
+  warrantyDays   Int
+  currency       String   @db.VarChar(3)
+  packs          Json
+  updatedById    String?  @db.VarChar(191)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// One area's sign-off of one exit (D7). What is still open is read live, never stored. Migration 20270101100000_hrms_exits_pay.
+model HrExitClearance {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  exitId      String    @db.VarChar(191)
+  area        String    @db.VarChar(12)
+  state       String    @default("OPEN") @db.VarChar(12)
+  version     Int       @default(1)
+  /// Sealed. Omitted (TENANT_CLIENT_OMIT).
+  noteEnc     String?   @db.Text
+  clearedById String?   @db.VarChar(191)
+  clearedAt   DateTime?
+  remindedOn  DateTime? @db.Date
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([exitId, area])
+  @@index([state, area])
+}
+
+/// A plan for one ticket, project, team member or approval of a leaver (D11). `note` is text people wrote: the eraser empties it.
+model HrExitHandover {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  exitId      String    @db.VarChar(191)
+  kind        String    @db.VarChar(12)
+  itemId      String    @db.VarChar(191)
+  version     Int       @default(1)
+  newOwnerId  String?   @db.VarChar(191)
+  note        String?   @db.VarChar(500)
+  plannedById String    @db.VarChar(191)
+  doneAt      DateTime?
+  doneById    String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([exitId, kind, itemId])
+  @@index([newOwnerId])
+}
+
+/// One row. `areas` is [{ area, on, ownerIds, checks }]. Running exits keep their own copy (HrExit.clearanceRules).
+model HrExitSettings {
+  id                 String   @id @db.VarChar(20)
+  version            Int
+  clearanceOn        Boolean  @default(false)
+  areas              Json
+  askDaysBefore      Int
+  settlementDays     Int
+  settlementDayKind  String   @db.VarChar(8)
+  settlementWarnDays Int
+  updatedById        String   @db.VarChar(191)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+/// One row per person with pay: what every pay write locks. `id` is the User id. `version` goes up with every record added or taken out.
+model HrPayPerson {
+  id        String    @id @db.VarChar(191)
+  version   Int       @default(0)
+  erasedAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+/// One person's yearly pay from a day on (D16). Never edited: a correction replaces it, and the old row stays with `endedAs`.
+model HrPayRecord {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  userId        String    @db.VarChar(191)
+  effectiveFrom DateTime  @db.Date
+  /// `<userId>:<day>` while it counts, NULL once replaced or taken out; longer than 191: sha256.
+  liveKey       String?   @unique @db.VarChar(191)
+  /// Sealed. NULL once erased. Omitted (TENANT_CLIENT_OMIT).
+  payEnc        String?   @db.Text
+  /// Sealed. Omitted (TENANT_CLIENT_OMIT).
+  noteEnc       String?   @db.Text
+  reason        String    @db.VarChar(16)
+  source        String    @db.VarChar(8)
+  offerId       String?   @db.VarChar(191)
+  roundId       String?   @db.VarChar(191)
+  requestId     String    @db.VarChar(191)
+  preparedById  String    @db.VarChar(191)
+  approvedById  String    @db.VarChar(191)
+  approvedAt    DateTime
+  /// REPLACED or REMOVED.
+  endedAs       String?   @db.VarChar(8)
+  endedAt       DateTime?
+  endRequestId  String?   @db.VarChar(191)
+  /// The notice of the first day was sent.
+  toldOn        DateTime? @db.Date
+  erasedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([roundId, userId])
+  @@index([userId, effectiveFrom])
+  @@index([effectiveFrom, toldOn])
+  @@index([approvedAt])
+}
+
+/// A pay review, or the first load from a file (D20, D21). The budget is sealed; its use is added up from the lines.
+model HrPayRound {
+  id                String    @id @default(uuid()) @db.VarChar(191)
+  name              String    @db.VarChar(80)
+  kind              String    @db.VarChar(8)
+  status            String    @db.VarChar(12)
+  version           Int       @default(1)
+  effectiveFrom     DateTime  @db.Date
+  currency          String    @db.VarChar(3)
+  cycleId           String?   @db.VarChar(191)
+  departmentIds     Json
+  /// Sealed whole yearly amount. Omitted (TENANT_CLIENT_OMIT).
+  budgetEnc         String?   @db.Text
+  /// Sealed. Omitted (TENANT_CLIENT_OMIT).
+  overBudgetNoteEnc String?   @db.Text
+  managersPropose   Boolean   @default(false)
+  proposeBy         DateTime? @db.Date
+  askedAt           DateTime?
+  requestId         String?   @db.VarChar(191)
+  createdById       String    @db.VarChar(191)
+  submittedById     String?   @db.VarChar(191)
+  approvedById      String?   @db.VarChar(191)
+  approvedAt        DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([status, createdAt])
+}
+
+/// One person in a pay review.
+model HrPayRoundLine {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  roundId       String    @db.VarChar(191)
+  userId        String    @db.VarChar(191)
+  version       Int       @default(1)
+  /// The record it was compared with.
+  baseRecordId  String?   @db.VarChar(191)
+  decision      String    @default("OPEN") @db.VarChar(12)
+  effectiveFrom DateTime? @db.Date
+  /// Sealed. NULL once erased. Omitted (TENANT_CLIENT_OMIT).
+  payEnc        String?   @db.Text
+  /// Sealed. Omitted (TENANT_CLIENT_OMIT).
+  noteEnc       String?   @db.Text
+  designationId String?   @db.VarChar(191)
+  /// Everybody who ever wrote this line: none of them approves.
+  writerIds     Json
+  applied       Boolean?
+  /// HrPayRowProblem.
+  leftOut       String?   @db.VarChar(20)
+  promotedAt    DateTime?
+  erasedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([roundId, userId])
+  @@index([userId])
+  @@index([roundId, applied])
+}
+
+/// One row. `staffIds` may see and prepare pay without hr:pay, never approve it. The basic pay share is in HrInterviewOfferSettings.
+model HrPaySettings {
+  id                     String   @id @db.VarChar(20)
+  version                Int
+  components             Json
+  currency               String   @db.VarChar(3)
+  staffIds               Json
+  managersSeePay         Boolean  @default(false)
+  employeesSeePay        Boolean  @default(true)
+  includeInPayrollExport Boolean  @default(false)
+  updatedById            String   @db.VarChar(191)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+/// Programme phase 9 (20270102100000_hrms_roster). One per team. Its row is the lock for everything the roster of that team writes.
+model AttendanceRosterTeam {
+  managerId    String   @id @db.VarChar(191)
+  needsVersion Int      @default(0)
+  needs        Json
+  updatedById  String?  @db.VarChar(191)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model AttendanceRosterWeek {
+  id            String    @id @default(cuid())
+  managerId     String    @db.VarChar(191)
+  weekStart     DateTime  @db.Date
+  version       Int       @default(0)
+  /// [{ personId, date, kind, shiftId }], changed days only. Null: no draft.
+  draft         Json?
+  publishedAt   DateTime?
+  publishedById String?   @db.VarChar(191)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([managerId, weekStart])
+}
+
+/// Published days only. kind: SHIFT | OFF. The times are a copy, so a changed or deleted shift changes no past day.
+model AttendanceRosterDay {
+  id            String   @id @default(cuid())
+  userId        String   @db.VarChar(191)
+  date          DateTime @db.Date
+  managerId     String   @db.VarChar(191)
+  kind          String   @db.VarChar(10)
+  shiftId       String?  @db.VarChar(191)
+  shiftName     String?  @db.VarChar(80)
+  startMinute   Int?
+  endMinute     Int?
+  breakMinutes  Int?
+  graceMinutes  Int?
+  shiftWeekdays Json?
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@index([managerId, date])
+  @@index([shiftId, date])
+}
+
+model AttendanceRosterSwap {
+  id           String    @id @default(cuid())
+  managerId    String    @db.VarChar(191)
+  askerId      String    @db.VarChar(191)
+  colleagueId  String    @db.VarChar(191)
+  firstDate    DateTime  @db.Date
+  date         DateTime  @db.Date
+  otherDate    DateTime? @db.Date
+  /// The four or two cells as they were when it was asked.
+  days         Json
+  status       String    @db.VarChar(12)
+  version      Int       @default(0)
+  note         String?   @db.VarChar(300)
+  decisionNote String?   @db.VarChar(300)
+  decidedById  String?   @db.VarChar(191)
+  answeredAt   DateTime?
+  decidedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([managerId, status])
+  @@index([askerId, status])
+  @@index([colleagueId, status])
+  @@index([status, firstDate])
+}
+
+/// One reminder per fact and day. No text and no names.
+model HrInsightReminder {
+  id        String   @id @default(cuid())
+  factCode  String   @db.VarChar(40)
+  day       DateTime @db.Date
+  people    Int
+  sentById  String   @db.VarChar(191)
+  createdAt DateTime @default(now())
+
+  @@unique([factCode, day])
+}
+
+/// ---------- HR announcements, surveys and training (migration 20270107100000_hr_announcements_surveys_training) ----------
+/// People, departments, sites and roles are plain ids, not relations, as in the rest of HR: a record outlives the account.
+
+/// The settings of a small HR module, one row each: "announcements", "surveys", "training". `value` is checked by the shared schema of
+/// that module; no row, or an unreadable one, means the defaults.
+model HrModuleSettings {
+  id          String   @id @db.VarChar(32)
+  version     Int      @default(1)
+  value       Json
+  updatedById String?  @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// News from HR. Who sees it is worked out when it is shown (audienceKind, audienceIds), never stored per person.
+model HrAnnouncement {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  title         String    @db.VarChar(150)
+  body          String    @db.Text
+  /// ALL, DEPARTMENT, SITE or ROLE.
+  audienceKind  String    @db.VarChar(16)
+  audienceIds   Json
+  needsConfirm  Boolean   @default(false)
+  sendEmail     Boolean   @default(true)
+  /// DRAFT, PUBLISHED or WITHDRAWN. Scheduled and ended follow from the two times.
+  status        String    @default("DRAFT") @db.VarChar(16)
+  publishAt     DateTime?
+  expiresAt     DateTime?
+  /// Raised when HR changes the text and asks everybody to confirm again.
+  confirmRound  Int       @default(1)
+  version       Int       @default(1)
+  publishedById String?   @db.VarChar(191)
+  withdrawnAt   DateTime?
+  createdById   String    @db.VarChar(191)
+  updatedById   String?   @db.VarChar(191)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, publishAt])
+}
+
+/// That one person was told about, read and confirmed an announcement.
+model HrAnnouncementReceipt {
+  announcementId String    @db.VarChar(191)
+  userId         String    @db.VarChar(191)
+  toldAt         DateTime?
+  readAt         DateTime?
+  confirmedAt    DateTime?
+  confirmedRound Int?
+  remindedAt     DateTime?
+  reminders      Int       @default(0)
+
+  @@id([announcementId, userId])
+  @@index([userId])
+}
+
+/// A short survey. While it is anonymous, results open only after it has closed (see HrSurveyAnswer).
+model HrSurvey {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  title         String    @db.VarChar(150)
+  intro         String    @db.Text
+  /// Up to ten: [{ id, kind, text, required, options: [{ id, text }] }].
+  questions     Json
+  /// Fixed once it is published.
+  anonymous     Boolean   @default(true)
+  /// NONE, DEPARTMENT or SITE: the one way its results may be split. One only, so two splits can't be compared.
+  breakdown     String    @default("NONE") @db.VarChar(16)
+  audienceKind  String    @db.VarChar(16)
+  audienceIds   Json
+  /// DRAFT or PUBLISHED. Open and closed follow from the two times.
+  status        String    @default("DRAFT") @db.VarChar(16)
+  opensAt       DateTime?
+  closesAt      DateTime?
+  /// The survey is over and small groups were removed from its answers for good.
+  settledAt     DateTime?
+  remindedAt    DateTime?
+  reminders     Int       @default(0)
+  version       Int       @default(1)
+  publishedById String?   @db.VarChar(191)
+  createdById   String    @db.VarChar(191)
+  updatedById   String?   @db.VarChar(191)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, closesAt])
+}
+
+/// Who was asked, and whether they have answered: for reminders and the response rate. It holds no time and no order on purpose: with a
+/// time, the person behind an anonymous answer could be worked out. Once an anonymous survey is settled the rows name nobody: `userId` is
+/// then a random id, and only their number says anything.
+model HrSurveyInvite {
+  surveyId String  @db.VarChar(191)
+  userId   String  @db.VarChar(191)
+  told     Boolean @default(false)
+  answered Boolean @default(false)
+
+  @@id([surveyId, userId])
+  @@index([userId])
+}
+
+/// ONE answer to ONE question of an anonymous survey. NEVER add a person, a time, a number that grows, or anything that joins the answers
+/// of one person: the id is random and rows are stored in the order of that id. `groupEnc` is the department or site, sealed with a key
+/// that is not in the database; it is removed for good when a group is small (services/hr-surveys/settle.ts). While the survey is open
+/// every answer is ONE sealed text in `textEnc`, `questionId` is empty and `value` and `groupEnc` are null (services/hr-surveys/sealed.ts).
+model HrSurveyAnswer {
+  id         String  @id @db.VarChar(191)
+  surveyId   String  @db.VarChar(191)
+  questionId String  @db.VarChar(40)
+  /// The rating or the id of the choice. Null for text.
+  value      String? @db.VarChar(40)
+  textEnc    String? @db.Text
+  groupEnc   String? @db.Text
+
+  @@index([surveyId, questionId])
+}
+
+/// The answers of one person to a survey that said it is not anonymous.
+model HrSurveyNamedAnswer {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  surveyId   String   @db.VarChar(191)
+  userId     String   @db.VarChar(191)
+  /// The answers by question id, sealed. Null once erased.
+  answersEnc String?  @db.Text
+  answeredAt DateTime @default(now())
+
+  @@unique([surveyId, userId])
+  @@index([userId])
+}
+
+model HrTrainingCourse {
+  id               String    @id @default(uuid()) @db.VarChar(191)
+  title            String    @db.VarChar(150)
+  summary          String    @db.Text
+  provider         String    @default("") @db.VarChar(120)
+  link             String    @default("") @db.VarChar(500)
+  needsCertificate Boolean   @default(false)
+  /// Months the training stays valid; null: for good.
+  validMonths      Int?
+  /// A person may mark it done themselves. Off: HR does.
+  selfComplete     Boolean   @default(true)
+  archivedAt       DateTime?
+  version          Int       @default(1)
+  createdById      String    @db.VarChar(191)
+  updatedById      String?   @db.VarChar(191)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model HrTrainingSession {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  courseId    String    @db.VarChar(191)
+  startsAt    DateTime
+  endsAt      DateTime
+  place       String    @default("") @db.VarChar(200)
+  /// Null: no limit.
+  seats       Int?
+  cancelledAt DateTime?
+  createdById String    @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([courseId, startsAt])
+}
+
+/// "Everybody in this department (or with this job title) takes this course." Newcomers get it from the worker.
+model HrTrainingRule {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  courseId    String    @db.VarChar(191)
+  /// DEPARTMENT or DESIGNATION.
+  targetKind  String    @db.VarChar(16)
+  targetId    String    @db.VarChar(191)
+  dueDays     Int
+  createdById String    @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  endedAt     DateTime?
+
+  @@index([courseId])
+  @@index([endedAt])
+}
+
+/// One person and one course, from being asked to being done. A new round (a certificate that ends) is a new row.
+model HrTrainingRecord {
+  id               String    @id @default(uuid()) @db.VarChar(191)
+  courseId         String    @db.VarChar(191)
+  userId           String    @db.VarChar(191)
+  /// "<courseId>:<userId>" while it is open, so nobody has the same course twice at once. Null when done or taken back.
+  openKey          String?   @unique @db.VarChar(191)
+  /// ASSIGNED, CHECK, DONE or CANCELLED.
+  status           String    @db.VarChar(16)
+  dueOn            DateTime? @db.Date
+  ruleId           String?   @db.VarChar(191)
+  assignedById     String?   @db.VarChar(191)
+  sessionId        String?   @db.VarChar(191)
+  completedOn      DateTime? @db.Date
+  completedById    String?   @db.VarChar(191)
+  /// The training is valid until this day.
+  expiresOn        DateTime? @db.Date
+  /// Why HR sent a certificate back.
+  returnNote       String    @default("") @db.VarChar(500)
+  /// The goal it helps with: a goal of HrPerfSheet.goals.
+  perfEntryId      String?   @db.VarChar(191)
+  goalId           String?   @db.VarChar(40)
+  toldAt           DateTime?
+  dueRemindedAt    DateTime?
+  expiryRemindedAt DateTime?
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId, status])
+  @@index([courseId, status])
+  @@index([sessionId])
+  @@index([perfEntryId])
+  @@index([expiresOn])
+}
+
+/// The certificate of a record, sealed in the HR document store. Shredding drops the key at once; the bytes follow.
+model HrTrainingCertificate {
+  id         String    @id @default(uuid()) @db.VarChar(191)
+  recordId   String    @db.VarChar(191)
+  nameEnc    String?   @db.Text
+  mime       String    @db.VarChar(100)
+  sizeBytes  Int
+  sha256     String?   @db.VarChar(64)
+  storageKey String?   @db.VarChar(191)
+  dataKeyEnc String?   @db.Text
+  shreddedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([recordId])
+  @@index([shreddedAt])
+}
+
+/// The service a workspace uses for one kind of work: the id is the kind (HrServiceKind), so there is one of each.
+/// Migration 20270108100000_hr_outside_services.
+model HrServiceConnection {
+  id               String    @id @db.VarChar(24)
+  provider         String    @db.VarChar(40)
+  /// Keys, sealed and never answered. Both omitted.
+  secretsEnc       String?   @db.Text
+  webhookSecretEnc String?   @db.Text
+  /// The fields that are no secret.
+  config           Json
+  connectedAt      DateTime
+  connectedById    String    @db.VarChar(191)
+  testedAt         DateTime?
+  /// OK, or the code of what went wrong.
+  testCode         String?   @db.VarChar(40)
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+/// Something asked of an outside service: a posting, a check or a signature. `provider` MANUAL: a person does it and records it here.
+model HrServiceRequest {
+  id                 String    @id @default(uuid()) @db.VarChar(191)
+  kind               String    @db.VarChar(24)
+  jobId              String    @db.VarChar(191)
+  applicationId      String?   @db.VarChar(191)
+  offerId            String?   @db.VarChar(191)
+  offerVersion       Int?
+  provider           String    @db.VarChar(40)
+  /// HrServiceStatus.
+  status             String    @db.VarChar(16)
+  /// The name of the board, of the company that checks, or of the service that collects the signature.
+  title              String    @db.VarChar(120)
+  url                String?   @db.VarChar(1000)
+  externalId         String?   @db.VarChar(191)
+  /// The answer to a send got lost, so the service may hold it although there is no externalId.
+  maybeSent          Boolean   @default(false)
+  /// Of what was sent last, so a change of the job shows.
+  sentHash           String?   @db.VarChar(64)
+  checks             Json?
+  consentOn          DateTime? @db.Date
+  consentHow         String?   @db.VarChar(16)
+  consentById        String?   @db.VarChar(191)
+  /// The person took their consent back: the check was stopped, its result and report are gone.
+  consentWithdrawnOn DateTime? @db.Date
+  result             String?   @db.VarChar(16)
+  /// Sealed. Omitted.
+  noteEnc            String?   @db.Text
+  errorCode          String?   @db.VarChar(40)
+  /// Set while it is open: one check per application and one signature per offer at a time.
+  openKey            String?   @unique @db.VarChar(191)
+  openedOn           DateTime? @db.Date
+  doneAt             DateTime?
+  createdById        String    @db.VarChar(191)
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([jobId, kind])
+  @@index([applicationId])
+  @@index([offerId])
+  @@index([kind, status])
+  @@index([externalId])
+}
+
+/// One call still to make to a connected service. No personal data: what is sent is read when it is sent.
+model HrServiceTask {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  requestId   String    @db.VarChar(191)
+  kind        String    @db.VarChar(24)
+  action      String    @db.VarChar(16)
+  onceKey     String    @unique @db.VarChar(191)
+  /// WAITING, RUNNING, DONE, FAILED or UNCLEAR (it may have arrived; a person decides).
+  status      String    @default("WAITING") @db.VarChar(16)
+  attempts    Int       @default(0)
+  runAfter    DateTime
+  lockedUntil DateTime?
+  errorCode   String?   @db.VarChar(40)
+  /// Of a CLOSE or CANCEL: the service's id of what is taken back. Cleared when it is done.
+  externalId  String?   @db.VarChar(191)
+  doneAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, runAfter])
+  @@index([requestId])
+}
+
+/// What happened: codes and ids only, never a name, an address or an answer of a service. With a request, its history.
+model HrServiceEvent {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  kind        String   @db.VarChar(24)
+  requestId   String?  @db.VarChar(191)
+  /// OUT, IN or HERE.
+  direction   String   @db.VarChar(8)
+  action      String   @db.VarChar(24)
+  /// OK, FAILED, REFUSED or REPEAT.
+  outcome     String   @db.VarChar(16)
+  code        String?  @db.VarChar(40)
+  byId        String?  @db.VarChar(191)
+  /// Of an incoming message or an application: taken once.
+  deliveryKey String?  @unique @db.VarChar(191)
+  at          DateTime @default(now())
+
+  @@index([kind, at])
+  @@index([requestId, at])
+}
+
+/// The report of a check or the signed letter, sealed in the HR document store. Shredding drops the key at once; the bytes follow.
+model HrServiceFile {
+  id              String    @id @default(uuid()) @db.VarChar(191)
+  requestId       String    @db.VarChar(191)
+  nameEnc         String?   @db.Text
+  mime            String    @db.VarChar(100)
+  sizeBytes       Int
+  sha256          String?   @db.VarChar(64)
+  storageKey      String?   @db.VarChar(191)
+  dataKeyEnc      String?   @db.Text
+  shreddedAt      DateTime?
+  /// The accepted letter among the person's documents this file became.
+  filedDocumentId String?   @db.VarChar(191)
+  createdAt       DateTime  @default(now())
+
+  @@index([requestId])
+  @@index([shreddedAt])
 }

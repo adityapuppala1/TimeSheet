@@ -59,6 +59,8 @@ export const HR_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const HR_DOCUMENT_RETENTION_DEFAULT_YEARS = 8;
 export const HR_DOCUMENT_REASON_MIN = 3;
 export const HR_DOCUMENT_REASON_MAX = 500;
+export const HR_DOCUMENT_LABEL_MIN = 2;
+export const HR_DOCUMENT_LABEL_MAX = 60;
 
 const NAME_MIN = 2;
 const NAME_MAX = 80;
@@ -89,6 +91,8 @@ export interface HrDocumentTypeView {
   hasExpiry: boolean;
   maskedCopyOnly: boolean;
   sensitive: boolean;
+  /** A person may hold several documents of this type, each with its own label. Off: at most one. */
+  allowSeveral: boolean;
   /** isRestrictedHrDocumentType, computed by the API. */
   restricted: boolean;
   retentionYearsAfterExit: number;
@@ -105,6 +109,7 @@ export interface HrDocumentTypeInput {
   hasExpiry: boolean;
   maskedCopyOnly: boolean;
   sensitive: boolean;
+  allowSeveral: boolean;
   retentionYearsAfterExit: number;
 }
 
@@ -143,6 +148,7 @@ export const hrDocumentTypeInputSchema: z.ZodType<HrDocumentTypeInput> = fixedSt
   hasExpiry: flag("this type has an expiry date"),
   maskedCopyOnly: flag("only a masked copy is accepted"),
   sensitive: flag("this type is sensitive"),
+  allowSeveral: flag("a person may have several of this type"),
   retentionYearsAfterExit: z.number(RETENTION_MESSAGE).int(RETENTION_MESSAGE).min(RETENTION_MIN, RETENTION_MESSAGE).max(RETENTION_MAX, RETENTION_MESSAGE)
 }).superRefine((value, ctx) => {
   if (value.category === "MEDICAL" && !value.sensitive) ctx.addIssue({ code: "custom", path: ["sensitive"], message: MEDICAL_MESSAGE });
@@ -155,10 +161,13 @@ export interface HrDocumentUploadFields {
   expiresOn?: string;
   /** Required for a maskedCopyOnly type (D6; the API checks that). */
   maskedCopyConfirmed?: "true";
+  /** Required for a new document of an allowSeveral type, refused otherwise (the API checks that). Never a new version's. */
+  label?: string;
 }
 
 const DATE_MESSAGE = "Enter a valid date (YYYY-MM-DD).";
 const TYPE_MESSAGE = "Choose a document type.";
+const LABEL_MESSAGE = `Enter a label of ${HR_DOCUMENT_LABEL_MIN} to ${HR_DOCUMENT_LABEL_MAX} characters.`;
 
 const isRealDay = (s: string) => {
   const [y, m, d] = s.split("-").map(Number);
@@ -174,7 +183,8 @@ const calendarDay = z
 export const hrDocumentUploadFieldsSchema: z.ZodType<HrDocumentUploadFields> = fixedStrict({
   typeId: z.uuid(TYPE_MESSAGE),
   expiresOn: calendarDay.optional(),
-  maskedCopyConfirmed: z.literal("true", "Confirm that the copy is masked.").optional()
+  maskedCopyConfirmed: z.literal("true", "Confirm that the copy is masked.").optional(),
+  label: z.string(LABEL_MESSAGE).trim().min(HR_DOCUMENT_LABEL_MIN, LABEL_MESSAGE).max(HR_DOCUMENT_LABEL_MAX, LABEL_MESSAGE).optional()
 });
 
 const REASON_MESSAGE = `Enter a reason of ${HR_DOCUMENT_REASON_MIN} to ${HR_DOCUMENT_REASON_MAX} characters.`;
@@ -184,9 +194,37 @@ export const hrDocumentReasonSchema: z.ZodType<{ reason: string }> = fixedStrict
   reason: z.string(REASON_MESSAGE).trim().min(HR_DOCUMENT_REASON_MIN, REASON_MESSAGE).max(HR_DOCUMENT_REASON_MAX, REASON_MESSAGE)
 });
 
+/** The multipart text fields of a replacement a person asks for: the reason, and what the document's type needs. */
+export interface HrDocumentReplaceFields {
+  reason: string;
+  expiresOn?: string;
+  maskedCopyConfirmed?: "true";
+}
+
+export const hrDocumentReplaceFieldsSchema: z.ZodType<HrDocumentReplaceFields> = fixedStrict({
+  reason: z.string(REASON_MESSAGE).trim().min(HR_DOCUMENT_REASON_MIN, REASON_MESSAGE).max(HR_DOCUMENT_REASON_MAX, REASON_MESSAGE),
+  expiresOn: calendarDay.optional(),
+  maskedCopyConfirmed: z.literal("true", "Confirm that the copy is masked.").optional()
+});
+
 // ---------------------------------------------------------------------------------------------
 // Views. Metadata only: no file content, no hash, no storage path, never the uploader's file name.
 // ---------------------------------------------------------------------------------------------
+
+export const hrDocumentChangeActions = ["REPLACE", "REMOVE"] as const;
+export type HrDocumentChangeAction = (typeof hrDocumentChangeActions)[number];
+
+/** The waiting DOCUMENT_CHANGE request on a document: its owner asked HR to replace or remove it. */
+export interface HrDocumentChangeRequest {
+  /** The approval request (GET, approve, reject and cancel under /hr/approvals/:id). */
+  id: string;
+  action: HrDocumentChangeAction;
+  requestedAt: string;
+  /** The new copy, downloadable like any document while the request waits; null for a removal. */
+  proposedDocumentId: string | null;
+  /** Only the person who asked may take it back (POST /hr/approvals/:id/cancel). */
+  canCancel: boolean;
+}
 
 export interface HrDocumentView {
   id: string;
@@ -195,6 +233,8 @@ export interface HrDocumentView {
   userId: string | null;
   preJoinerId: string | null;
   type: { id: string; name: string; category: HrDocumentCategory; restricted: boolean; maskedCopyOnly: boolean };
+  /** Tells a person's documents of one type apart; null when the type allows one, and on older and system-filed documents. */
+  label: string | null;
   status: HrDocumentStatus;
   /** Generated `<type-name-slug>-<YYYY-MM-DD>.<ext>` (D4); also the download name. */
   fileName: string;
@@ -219,9 +259,12 @@ export interface HrDocumentView {
   deleted: boolean;
   /** A DOCUMENT_PURGE request for this document is waiting (D10). */
   purgePending: boolean;
+  /** The owner's waiting request to replace or remove it, for those who may see that request; null otherwise. */
+  changeRequest: HrDocumentChangeRequest | null;
   /** Listed but not openable by this viewer (restricted type without hr:documents:sensitive). */
   locked: boolean;
-  /** download: open it (view or save). newVersion: upload a replacement (the owner, or HR with hr:manage). history and
+  /** download: open it (view or save). newVersion: upload a replacement (HR with hr:manage; the owner
+   *  only of a rejected document). requestReplace and requestRemoval: the owner asks, and HR decides. history and
    *  restoreVersion: HR with hr:manage only (never the owner via My profile). undelete: HR with hr:manage, on a deleted one. */
   can: {
     download: boolean;
@@ -230,10 +273,19 @@ export interface HrDocumentView {
     delete: boolean;
     requestPurge: boolean;
     newVersion: boolean;
+    requestReplace: boolean;
+    requestRemoval: boolean;
     history: boolean;
     restoreVersion: boolean;
     undelete: boolean;
   };
+}
+
+/** GET /hr/approvals/:id/document: what a DOCUMENT_CHANGE request is about. A side is null once it is gone or not this viewer's. */
+export interface HrDocumentChangeView {
+  action: HrDocumentChangeAction;
+  current: HrDocumentView | null;
+  proposed: HrDocumentView | null;
 }
 
 /** One row of a document's version history (HR only): who uploaded it and when, and how it was checked. */
@@ -326,10 +378,11 @@ export function expiryReminderDue(daysLeft: number, remindedDays: number | null)
 /**
  * D9: ids of the documents another one of the same userId + typeId outdates (a strictly later
  * expiresOn): a renewed passport silences the old one. Undated documents neither outdate nor are
- * outdated, and equal dates leave both. The caller passes on-file rows only.
+ * outdated, and equal dates leave both. Where a person may hold several of a type, each has its own label and
+ * is a document of its own: only the same label (or none on both) outdates. The caller passes on-file rows only.
  */
-export function supersededHrDocumentIds(docs: readonly { id: string; userId: string; typeId: string; expiresOn: string | null }[]): Set<string> {
-  const key = (d: { userId: string; typeId: string }) => `${d.userId}\u0000${d.typeId}`;
+export function supersededHrDocumentIds(docs: readonly { id: string; userId: string; typeId: string; label?: string | null; expiresOn: string | null }[]): Set<string> {
+  const key = (d: { userId: string; typeId: string; label?: string | null }) => [d.userId, d.typeId, (d.label ?? "").toLowerCase()].join("\u0000");
   const latest = new Map<string, string>();
   for (const doc of docs) {
     if (doc.expiresOn === null) continue;

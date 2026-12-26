@@ -1,8 +1,9 @@
 /**
  * HRMS phase 7: the payroll hand-off contract (spec G8, 3.9, section 6 C1; plan 7 D1-D13).
  *
- * NO SALARY, EVER (G8, D1): every number here is a count of days or hours, never money. The provider computes pay
- * from these inputs.
+ * NO PAY IS CALCULATED, OR KEPT IN A SNAPSHOT (G8, D1; programme phase 8 D24): every number here is a count of days or hours. The provider
+ * computes pay from these inputs. The export can carry the agreed yearly pay beside them (`pay=1`), read from the pay records while the file is
+ * built; it is never part of a locked month, a comparison or a corrections file.
  *
  * - A payroll MONTH is the existing PayrollMonthLock row (C1: there is no HrPayrollPeriod). Its STATE is derived,
  *   never stored (D3): OPEN, LOCK_REQUESTED (an hr:payroll holder sent it for lock approval), LOCKED (version N),
@@ -244,6 +245,8 @@ export interface HrPayrollExportQuery {
   bank: boolean;
   /** D6: only the rows that differ from the previous locked version. */
   corrections: boolean;
+  /** Programme phase 8 D24: the pay columns after the others. Never with corrections. */
+  pay: boolean;
   /** A locked version to export; null is the current one. */
   version: number | null;
 }
@@ -263,6 +266,7 @@ export const hrPayrollExportQuerySchema: z.ZodType<HrPayrollExportQuery> = hrStr
     .pipe(z.enum(hrPayrollProfiles, HR_PAYROLL_PROFILE_MESSAGE)),
   bank: queryFlag,
   corrections: queryFlag,
+  pay: queryFlag,
   version: z
     .string(VERSION_MESSAGE)
     .regex(/^[1-9]\d{0,5}$/, VERSION_MESSAGE)

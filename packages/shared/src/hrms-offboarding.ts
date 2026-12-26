@@ -325,10 +325,12 @@ export interface HrExitView extends HrExitSummary {
   /** The resignation's own reason, decrypted. */
   reason: string | null;
   interview: HrExitInterviewAnswers | null;
+  /** The workspace's own day. */
   interviewAt: string | null;
   rehireEligible: boolean | null;
   manager: HrPersonRef | null;
-  timeline: { at: string; label: string; by: HrPersonRef | null }[];
+  /** `at` is the moment, for the order; `day` is the workspace's own day of it, for the page. */
+  timeline: { at: string; day: string; label: string; by: HrPersonRef | null }[];
   checklistRunId: string | null;
   can: {
     accept: boolean;
@@ -418,12 +420,13 @@ export const HR_RETENTION_HOLD_LABELS: Record<HrRetentionHoldReason, string> = {
 };
 
 /** D10: why a case cannot be erased now (re-checked under the locks at erase time). */
-export type HrRetentionBlocker = "ACTIVE" | "OPEN_EXIT" | "OPEN_RUN" | "PENDING_REQUEST" | "HELD";
+export type HrRetentionBlocker = "ACTIVE" | "OPEN_EXIT" | "OPEN_RUN" | "PENDING_REQUEST" | "OPEN_CLAIM" | "HELD";
 export const HR_RETENTION_BLOCKER_TEXT: Record<HrRetentionBlocker, string> = {
   ACTIVE: "This person is active again, so their record is kept.",
   OPEN_EXIT: "This person has an open exit.",
   OPEN_RUN: "This person has a checklist that is still open.",
   PENDING_REQUEST: "An HR request about this person is waiting for approval.",
+  OPEN_CLAIM: "An expense claim of this person still waits for approval or payment. Decide it, then pay it or send it back.",
   HELD: "This record is on hold."
 };
 

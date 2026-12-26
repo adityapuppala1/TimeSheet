@@ -13,6 +13,7 @@
  */
 import { z } from "zod";
 import type { HrChangeStatus } from "./hrms.js";
+import type { AccountType } from "./index.js";
 
 export const hrBloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 export type HrBloodGroup = (typeof hrBloodGroups)[number];
@@ -20,9 +21,12 @@ export type HrBloodGroup = (typeof hrBloodGroups)[number];
 export const hrMaritalStatuses = ["SINGLE", "MARRIED", "SEPARATED", "DIVORCED", "WIDOWED"] as const;
 export type HrMaritalStatus = (typeof hrMaritalStatuses)[number];
 
+export const hrSkillCategories = ["UNSKILLED", "SEMI_SKILLED", "SKILLED", "HIGHLY_SKILLED"] as const;
+export type HrSkillCategory = (typeof hrSkillCategories)[number];
+
 /** The fields that change only through a PROFILE_SENSITIVE request (D3). `bank` is the account
  *  number, IFSC, bank name and account holder together: one request, one approval. */
-export const hrProfileSensitiveFields = ["legalName", "dateOfBirth", "pan", "aadhaarLast4", "uan", "bank"] as const;
+export const hrProfileSensitiveFields = ["legalName", "dateOfBirth", "pan", "aadhaarLast4", "uan", "esiNumber", "bank"] as const;
 export type HrProfileSensitiveField = (typeof hrProfileSensitiveFields)[number];
 
 export const HR_PROFILE_FIELD_LABELS: Record<HrProfileSensitiveField, string> = {
@@ -31,6 +35,7 @@ export const HR_PROFILE_FIELD_LABELS: Record<HrProfileSensitiveField, string> = 
   pan: "PAN",
   aadhaarLast4: "Aadhaar (last 4 digits)",
   uan: "UAN",
+  esiNumber: "ESI number",
   bank: "Bank account"
 };
 
@@ -72,6 +77,7 @@ export type HrSensitiveChange =
   | { field: "pan"; value: string }
   | { field: "aadhaarLast4"; value: string }
   | { field: "uan"; value: string }
+  | { field: "esiNumber"; value: string }
   | { field: "bank"; value: HrBankDetails };
 
 export type HrProfileUpdate = Partial<{
@@ -83,6 +89,9 @@ export type HrProfileUpdate = Partial<{
   maritalStatus: HrMaritalStatus | null;
   nationality: string | null;
   noticePeriodDays: number | null;
+  /** Programme phase 5: used in letters. */
+  parentName: string | null;
+  skillCategory: HrSkillCategory | null;
 }>;
 
 // ---------------------------------------------------------------------------------------------
@@ -137,6 +146,11 @@ const uan = z
   .overwrite((s) => s.replace(/\s/g, ""))
   .regex(/^\d{12}$/, "Enter a valid UAN: 12 digits.");
 
+const esiNumber = z
+  .string()
+  .overwrite(stripSpacesAndHyphens)
+  .regex(/^\d{10}$/, "Enter a valid ESI number: 10 digits.");
+
 const bankDetails = z.strictObject({
   accountNumber: z
     .string()
@@ -164,6 +178,7 @@ export const hrSensitiveChangeSchema: z.ZodType<HrSensitiveChange> = z.discrimin
   z.strictObject({ field: z.literal("pan"), value: pan }),
   z.strictObject({ field: z.literal("aadhaarLast4"), value: aadhaarLast4 }),
   z.strictObject({ field: z.literal("uan"), value: uan }),
+  z.strictObject({ field: z.literal("esiNumber"), value: esiNumber }),
   z.strictObject({ field: z.literal("bank"), value: bankDetails })
 ]);
 
@@ -206,7 +221,9 @@ export const hrProfileUpdateSchema: z.ZodType<HrProfileUpdate> = z
     bloodGroup: z.enum(hrBloodGroups, "Choose a blood group from the list.").nullable(),
     maritalStatus: z.enum(hrMaritalStatuses, "Choose a marital status from the list.").nullable(),
     nationality: optionalText(60, "Nationality"),
-    noticePeriodDays: z.number().int("Notice period must be a whole number of days.").min(0, "Notice period can't be negative.").max(365, "Notice period must be at most 365 days.").nullable()
+    noticePeriodDays: z.number().int("Notice period must be a whole number of days.").min(0, "Notice period can't be negative.").max(365, "Notice period must be at most 365 days.").nullable(),
+    parentName: optionalText(120, "Parent's name"),
+    skillCategory: z.enum(hrSkillCategories, "Choose a skill category from the list.").nullable()
   })
   .partial();
 
@@ -218,6 +235,7 @@ export interface HrProfileView {
   userId: string;
   name: string;
   workEmail: string;
+  accountType: AccountType;
   employeeCode: string | null;
   designation: string | null;
   department: string | null;
@@ -231,6 +249,8 @@ export interface HrProfileView {
   maritalStatus: HrMaritalStatus | null;
   nationality: string | null;
   noticePeriodDays: number | null;
+  parentName: string | null;
+  skillCategory: HrSkillCategory | null;
   /** Masked for EVERY viewer (plan 2 D2); `pending` = a PROFILE_SENSITIVE request for this field is waiting. */
   sensitive: Record<HrProfileSensitiveField, { masked: string | null; pending: boolean }>;
   can: { edit: boolean; editNoticePeriod: boolean; requestChange: boolean; reveal: boolean };
@@ -271,6 +291,7 @@ export interface HrDirectoryEntry {
   designation: string | null;
   department: string | null;
   status: "ACTIVE" | "INACTIVE" | "PENDING_VERIFICATION";
+  accountType: AccountType;
 }
 
 export interface HrDirectoryPage {
