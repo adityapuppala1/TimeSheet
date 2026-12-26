@@ -1,11 +1,11 @@
 {
   "_comment": "Per-rule warning ceiling. See scripts/lint-ratchet.mjs.",
   "rules": {
-    "react-hooks/exhaustive-deps": 21,
+    "react-hooks/exhaustive-deps": 19,
     "sonarjs/cognitive-complexity": 128,
     "sonarjs/no-nested-conditional": 294,
-    "sonarjs/no-nested-functions": 21,
-    "sonarjs/no-nested-template-literals": 109,
+    "sonarjs/no-nested-functions": 18,
+    "sonarjs/no-nested-template-literals": 106,
     "sonarjs/regex-complexity": 11,
     "sonarjs/slow-regex": 49,
     "sonarjs/void-use": 40

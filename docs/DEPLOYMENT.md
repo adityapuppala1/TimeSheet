@@ -1235,6 +1235,7 @@ migration reaches organizations beyond the default one only through the fan-out
 
 | Version | What to do | Detail |
 |---|---|---|
+| **9.0.0** | **Back up first (database and HR files); 19 tenant and 7 control-plane migrations. Migrate before the new code serves traffic**: control plane and default database, then every workspace (`npm run migrate:tenants -w apps/api`). Behaviour changes without a switch: employees send document changes to HR as a request; HR Admin can change attendance, leave and HR settings; intake, integration and AI accounts become System accounts and leave per-person lists and counts (mark auditors and clients External yourself); with virus scanning on, locked files are refused, so set `AlertEncrypted yes`, `AlertExceedsMax yes` and `StreamMaxLength` / `MaxFileSize 110M` on the scanner. New optional **`HR_TEST_CONNECTIONS`**: leave it empty where real people are hired. | CHANGELOG 9.0.0 |
 | **8.1.0** | **Usual update; one additive control-plane migration** (`20261217100000_workspace_storage_limit`), no tenant migration. It sets each plan's file storage limit (Starter 1 GB, Team 25 GB, Enterprise 250 GB) and **the limits apply immediately**: a workspace already over its limit keeps its files but cannot upload until files are deleted or the limit is raised (per workspace: `storageLimitMb` under Feature overrides). Check the console's new Storage column after updating. Managed backups now also write a files archive beside each dump, so give destinations and the API's temp directory room, or set **`BACKUP_INCLUDE_FILES=false`** for dumps only; **`BACKUP_FILES_MAX_MB`** (default 5120) caps one archive. Compose and Helm (`env.backupIncludeFiles`, `env.backupFilesMaxMb`) already pass both. | CHANGELOG 8.1.0; [Files in managed backups](#files-in-managed-backups) |
 | **8.0.0** | **Back up first; 18 additive, guarded tenant migrations** (fan out as usual). People (HR) is off until switched on. Before switching it on set and back up **`HR_DATA_KEYS`** (with `HR_DATA_KEY_ACTIVE`) and give **`STORAGE_HR_DIR`** a persistent volume. A major because of the new HR module, two new roles, and payroll and a few employee dates moving to People once those parts are on. | CHANGELOG 8.0.0; [owner's checklist](PRIVACY_AND_COMPLIANCE.md) |
 | **7.5.0** | **Usual update; 14 additive, guarded tenant migrations run on boot** (fan out as usual; a tenant in GRACE status is skipped by design). Every new feature is off until a super admin switches it on, but the 15 new alert **email** toggles default **on**, and the weekly unexplained-days digest (already on) now also emails managers on Monday, so check Workspace Settings → Email channels first if you do not want that. Stored email templates now escape every variable (a security fix; a template that relied on raw HTML in a variable needs the markup moved into the template). Managers see only coarse punch distances on the map; coordinates are super admin only. Optional **`CSP_IMG_SRC`** for the opt-in street map: set it on the web container (compose passes it through, Helm: `web.cspImgSrc`); leave it empty otherwise. | CHANGELOG 7.5.0; [security headers](#browser-security-headers) |
@@ -1895,6 +1896,38 @@ ticket still created) while the store is down.
 meter read the workspace's objects through the driver, under the same archive paths as on disk, and
 count a file that is in both places once.
 
+## Virus scanning of uploads
+
+TimeSphere can have every upload checked by [ClamAV](https://www.clamav.net) before it is stored: tickets,
+timesheets, leave, HR documents, résumés, requirements, policy files, avatars, logos and email attachments. It is
+**off until a super admin switches it on**, because without a scanner every upload would be refused. While it is
+off, Workspace settings says that uploads are not being checked.
+
+1. **Run a scanner.** With Docker Compose: `docker compose --profile scanner up -d`. It needs about 2 GB of memory
+   and a minute or two to start. Anywhere else, run `clamd` with a TCP socket that only the API can reach: it has
+   no login of its own.
+2. **Point the API at it:** `CLAMAV_HOST=clamav` (Compose), or your scanner's address, then restart the API.
+3. **Workspace settings → Ticketing → Test the scanner.** It sends harmless samples and says what to change.
+4. **Switch on "Scan uploads for malware".** The same test runs first; if it fails, scanning stays off.
+
+What a scanner of your own should have in `clamd.conf` (the Compose service has it already):
+
+| Setting | Value | Why |
+|---|---|---|
+| `AlertEncrypted` | `yes` | Off by default: ClamAV then answers "OK" for files with a password. |
+| `AlertExceedsMax` | `yes` | Off by default: ClamAV then answers "OK" for archives it checked only in part. |
+| `StreamMaxLength`, `MaxFileSize` | `110M` | Above the largest upload. |
+
+With scanning on, these are refused: a file with malware; a file with a password (ZIP, Office, PDF), because nobody
+can look inside; an archive too large to check in full, or packed in a way ClamAV cannot read (LZMA, BZip2 or ZIP64
+instead of an ordinary ZIP; a renamed 7z or RAR file); and any file while the scanner does not answer. A PDF that
+opens without a password and is only protected against editing, such as many bank statements, is accepted. TimeSphere
+finds locked ZIP, Office and PDF files itself, whatever the scanner's settings. A locked RAR or 7z file inside a ZIP
+is found only with `AlertEncrypted yes`.
+
+Two things are not scanned: files stored before scanning was switched on, and the camera pictures of face
+verification, which are read once, re-encoded and never stored as they arrived.
+
 ## Log files
 
 The API logs to stdout unconditionally — Docker, `npm run dev` and systemd journals all read it,
@@ -2232,6 +2265,7 @@ real deployments.
 |---|---|---|
 | `TRUST_PROXY_HOPS` | `0` | [Reverse proxies and client IP attribution](#reverse-proxies-and-client-ip-attribution-trust_proxy_hops) — **the default is wrong for every proxied deployment, including the shipped Compose stack** |
 | `ALLOW_PRIVATE_NETWORK_EGRESS` | `false` | Whether the server may fetch private, loopback or link-local addresses for the four URLs a workspace admin can type. `true` only for a self-hosted box whose webhook receivers (or BYOK model) genuinely live on the LAN; development permits private targets regardless. [Outbound request restrictions](#outbound-request-restrictions-allow_private_network_egress) |
+| `HR_TEST_CONNECTIONS` | empty | The workspaces (short names, with commas) that are offered "Test connection (no real service)" under People settings, Outside services, so posting a job, a background check and a signature can be tried without a vendor. It asks nobody anything, and nothing it makes up is filed with a person. Name no workspace where real people are hired; `true` names none. `npm run doctor` lists what is set |
 | `CSP_CONNECT_SRC` | empty | Extra origins appended to the SPA's `connect-src`, read by the **web** container's nginx, not the API. Empty is right for every topology this repo ships; a **split** deployment (SPA on another origin) sets it to its `VITE_API_URL` origin or the browser blocks every API call. [Browser security headers](#browser-security-headers). **Neither compose file nor the chart forwards it** — it is a runtime `ENV` of the web image (`apps/web/Dockerfile`), so set it on the `web` service or container. |
 | `RATE_LIMIT_PER_MINUTE` | `900` | The blanket per-IP request budget, validated 60–1,000,000 at boot. Per **egress** IP — an office NAT or corporate proxy is ONE bucket, and a 9 am rush across a hundred people behind it exceeds 900/min easily. Raise it for NAT-heavy deployments; the strict per-surface limiters (auth 20/min-failed, public share links, webhooks, AI) are deliberately not affected. Load-validated: the cut lands at exactly the configured budget. |
 | `TENANT_DB_CONNECTION_LIMIT` | `5` (code) / `20` (shipped by Compose + chart) | Connections per tenant Prisma client. 5 is multi-tenant arithmetic — 50 cached tenant clients × 5 must stay under MySQL `max_connections` (151). A single-org install has ONE live tenant, and load testing measured what 5 costs it: the authed path pinned near 90 req/s at every concurrency while p50 scaled with queue depth alone (51 ms → 480 ms). SaaS fleets with many live tenant databases should set it back toward 5 and mind the ceiling arithmetic in `config/prisma.ts`. A `connection_limit` already present in the DSN still wins. Read outside the boot-time schema, so a value that is not an integer from 1 to 100 silently means 5 rather than failing. |
@@ -2248,7 +2282,7 @@ real deployments.
 | `HR_DATA_KEYS`, `HR_DATA_KEY_ACTIVE` | unset / highest version in the ring | The People (HR) key ring (`v1:<64 hex>[,v2:...]`) and the version that encrypts. Optional, so an upgrade needs no new secret, but HR cannot be switched on without it. Never the same value as `ENCRYPTION_KEY`. [People (HR): keys](#people-hr-keys-replicas-and-upgrading) |
 | `LOG_DIR`, `LOG_ROTATE_HOURS`, `LOG_RETENTION_DAYS`, `LOG_COMPRESS_ON_ROLLOVER` | empty / `4` / `30` / `true` | [Log files](#log-files) |
 | `API_TELEMETRY_*`, `POD_NAME`, `POD_NAMESPACE`, `CLUSTER_NAME` | off in production (on when `NODE_ENV` is anything else) / unset | [Operating API request telemetry](#operating-api-request-telemetry) |
-| `CLAMAV_HOST`, `CLAMAV_PORT` | unset (= `127.0.0.1`) / `3310` | Where clamd listens, for upload malware scanning. Consulted only once a workspace switches scanning on (`GlobalTicketSettings.virusScanEnabled`), and scanning then fails **closed**: uploads are refused while no scanner answers. Chart: `clamav.*`. |
+| `CLAMAV_HOST`, `CLAMAV_PORT` | unset (= `127.0.0.1`) / `3310` | Where clamd listens, for upload malware scanning. Consulted only once a workspace switches scanning on (`GlobalTicketSettings.virusScanEnabled`), and scanning then fails **closed**: uploads are refused while no scanner answers. See [Virus scanning of uploads](#virus-scanning-of-uploads). Chart: `clamav.*`. |
 | `UPDATE_CHECK`, `UPDATE_CHECK_REPO`, `UPDATE_CHECK_TOKEN` | `on` / this repo / unset | The hourly GitHub release check behind the **What's new** page. `UPDATE_CHECK=off` is the air-gapped posture — the page then lists the history bundled in the image's own `CHANGELOG.md`. **Only `off` disables it** (in any letter case); any other value, `false` included, leaves it on. The token (read-only Contents PAT) is needed only for a private repo. Chart equivalent: `updateCheck.enabled` / `updateCheck.repo`, with the token in the Secret. |
 
 ### AI

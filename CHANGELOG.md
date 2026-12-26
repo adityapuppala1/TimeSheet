@@ -10,6 +10,87 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 9.0.0 — Hiring to exit in People, Roles & access, rosters and safer uploads — 2026-12-26
+
+A major release. People (HR) now runs from a hiring request to a leaver's last day, and a super admin decides what each
+role can use. New modules are **off until they are switched on**, but a few things change for everyone on upgrade.
+Read **Upgrading** before you update.
+
+### ✨ Hiring and joining
+
+- **Hiring requests, jobs and candidates**: approval steps you set, a careers page, referrals, a candidate board and up
+  to 50 résumés uploaded at once for a person to check. A new **Recruiter** role.
+- **Interviews and offers**: calendar invitations, feedback that locks, and an offer the candidate accepts on a private
+  link. AI never scores, ranks or rejects a candidate.
+- **Joining**: a private joining page, joining letters, an equipment register and automatic employee IDs.
+- **Organisation**: departments, designations, grades, approved positions and a headcount plan.
+
+### ✨ Performance, help, money and leaving
+
+- **Performance**: weighted goals, review cycles, peer feedback, calibration and improvement plans.
+- **HR help and private reports**: requests with target times, and a named committee for serious concerns.
+- **Expense claims** with receipts, approvals and a payment CSV for your bank.
+- **Pay records and pay reviews**, encrypted and approved by a second person. No salary or tax is calculated.
+- **Leaving**: department clearance, handover lists, settlement due dates, relieving and experience letters and
+  attrition figures.
+- **HR dashboard and reports**, also as tiles on custom dashboards.
+
+### ✨ News, surveys, training and rosters
+
+- **Announcements** with an audience, a schedule and "please confirm".
+- **Short surveys**, anonymous if you choose, and a **training register** with sessions and certificates.
+- **Weekly roster** with shift swaps.
+
+### ✨ Access and settings
+
+- **Roles & access**: switch a module, or part of it, off for a role, and view the product as that role first. Platform
+  admins get the same control per plan and per workspace.
+- **Account types**: Employee, External or System. Only employees count in attendance, leave, payroll, HR and reports.
+- **HR Admin** can now manage the Attendance & Leave and People (HR) settings.
+- **HR data uses**: keep HR data with one AI provider. The AI switches sit together under Capabilities & autonomy.
+
+### ✨ HR documents
+
+- **One document per type**, unless the type allows several.
+- **Employees ask HR** to replace or remove a document on file; HR decides.
+- Versions, a viewer, people search, My team, My checklists and policy drafts from a file.
+
+### 🔒 Security
+
+- **Virus scanning**: an optional ClamAV service in Compose. With scanning on, files with a password and archives too
+  large to check in full are refused, and the scanner must pass a test before it can be switched on.
+- Ten high-severity advisories in production dependencies are cleared.
+
+### ⬆️ Upgrading
+
+- **Back up first**, the database and the HR files. 19 tenant migrations and 7 control-plane migrations run.
+- **Migrate before the new code serves traffic**: control plane and default database, then every workspace with
+  `npm run migrate:tenants -w apps/api`. `update.sh` / `update.cmd` run it for you; on Kubernetes and manual installs
+  run it yourself.
+- **Changes you will notice without switching anything on:**
+  - Employees can no longer replace their own document directly; they send a request to HR.
+  - HR Admin can change attendance, leave and HR settings.
+  - A super admin can give themselves any role. Nobody can approve their own request.
+  - Intake and integration accounts and AI identities become System accounts and drop out of per-person lists,
+    reports and counts. Mark auditors and clients External; open payroll months are then counted without them.
+  - Email intake takes at most 25 messages per workspace each minute.
+  - If virus scanning is already on, locked files are now refused. Set `AlertEncrypted yes`, `AlertExceedsMax yes`
+    and `StreamMaxLength` / `MaxFileSize 110M` on your scanner.
+- **HR keys:** `HR_DATA_KEYS` and `STORAGE_HR_DIR` as in 8.0.0. Offers and pay records need the keys.
+- **New setting:** `HR_TEST_CONNECTIONS`, for trying the outside-service screens. Leave it empty where real people are
+  hired.
+- **Plans:** Team gains hiring (five open jobs), performance, HR help, equipment and announcements. Positions, expenses,
+  pay records, surveys, training, outside services and advanced performance are Enterprise.
+
+### ⚠️ Known limits
+
+- No job board, background check or e-signature vendor is connected. Those steps are recorded by hand; each vendor will
+  need your own account and its API.
+- No salary or tax calculation and no payslips.
+- Files stored before scanning was switched on, and face verification camera pictures, are not scanned.
+- A performance review can still go to a manager whose role has lost Team reviews; the access preview warns.
+- Waiting workflow approval steps stay with the named person after their role changes.
+
 ## 8.2.0 — A new public landing page — 2026-12-23
 
 The public landing page is rebuilt, and it now shows what AI and the scheduled jobs do in each module.
