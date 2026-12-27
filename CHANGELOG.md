@@ -19,7 +19,7 @@ A small release for whoever runs the server. Nothing changes on screen, and ther
 - **Replacing the HR encryption key** (`npm run hr:rekey`) stopped with an error on MySQL. On a MariaDB server without
   strict mode it could instead report success while some HR data was still on the old key.
 
-### ⚠️ Before you remove an old HR key
+### ⬆️ Upgrade notes: before you remove an old HR key
 
 If you have ever replaced `HR_DATA_KEYS`, **keep the old key until you have done this**: update to 9.0.1, run
 `npm run hr:rekey -w apps/api -- --apply`, then run it again without `--apply` and check that nothing is left on the old
