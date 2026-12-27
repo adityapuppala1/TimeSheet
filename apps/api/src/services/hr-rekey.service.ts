@@ -508,13 +508,14 @@ async function columnExists(column: HrCipherColumn): Promise<boolean> {
 async function countByVersion(column: HrCipherColumn): Promise<Map<string, number>> {
   const t = quoted(column.table);
   const c = quoted(column.column);
-  const rows = await prisma.$queryRaw<Array<{ version: string | null; n: bigint | number }>>(
-    Prisma.sql`SELECT SUBSTRING_INDEX(${c}, ':', 1) ${BIN} AS version, COUNT(*) AS n FROM ${t} WHERE ${c} IS NOT NULL GROUP BY version`
+  // The alias must not be a column name: some of these tables have a `version` column, and GROUP BY takes the column first.
+  const rows = await prisma.$queryRaw<Array<{ keyVersionLabel: string | null; n: bigint | number }>>(
+    Prisma.sql`SELECT SUBSTRING_INDEX(${c}, ':', 1) ${BIN} AS keyVersionLabel, COUNT(*) AS n FROM ${t} WHERE ${c} IS NOT NULL GROUP BY keyVersionLabel`
   );
   const counts = new Map<string, number>();
   for (const row of rows) {
     // Only a version-shaped prefix is kept as a label: anything else may be plaintext.
-    const label = typeof row.version === "string" && VERSION_LABEL.test(row.version) ? row.version : MALFORMED;
+    const label = typeof row.keyVersionLabel === "string" && VERSION_LABEL.test(row.keyVersionLabel) ? row.keyVersionLabel : MALFORMED;
     counts.set(label, (counts.get(label) ?? 0) + Number(row.n));
   }
   return counts;

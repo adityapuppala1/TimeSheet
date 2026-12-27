@@ -27,6 +27,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { mysqlAdapter } from "../../src/utils/prisma-adapter.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+/** MySQL refreshes INNODB_TRX only when nobody has read it for 100 ms: polling faster keeps returning the first answer. */
+const INNODB_TRX_REFRESH_MS = 150;
+
 const ON = vi.hoisted(() => ({ core: true, documents: false, onboarding: false, offboarding: false, payroll: true }));
 
 vi.mock("../../src/services/hrms-settings.service.js", async (importOriginal) => {
@@ -141,7 +144,7 @@ async function untilLockWaits(n = 1): Promise<void> {
       JOIN information_schema.PROCESSLIST p ON p.ID = t.trx_mysql_thread_id
       WHERE t.trx_state = 'LOCK WAIT' AND p.DB = DATABASE()`;
     if (rows.length >= n) return;
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, INNODB_TRX_REFRESH_MS));
   }
   throw new Error(`Fewer than ${n} transactions ever waited on a row lock.`);
 }

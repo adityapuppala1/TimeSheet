@@ -145,7 +145,7 @@ beforeAll(async () => {
     const role = await tenant.role.findUniqueOrThrow({ where: { name }, select: { id: true } });
     who[key] = (await tenant.user.create({ data: { name: `Hiring ${key} Test`, email: `hr-hire-${key}-${RUN}@integration.test`, passwordHash: "not-a-real-hash", status: "ACTIVE", roleId: role.id }, select: { id: true } })).id;
   }
-  await tenant.hrDepartment.create({ data: { id: DEPARTMENT, name: `Hiring dept ${RUN}`, code: `H${RUN}`.slice(0, 20).toUpperCase(), createdById: who.rec } });
+  await tenant.hrDepartment.create({ data: { id: DEPARTMENT, name: `Hiring dept ${RUN}`, code: `H${RUN.slice(-7)}`.toUpperCase(), createdById: who.rec } });
 });
 afterAll(async () => {
   setHrDocumentsDirForTests(null);

@@ -201,7 +201,7 @@ beforeAll(async () => {
     const role = await tenant.role.findUniqueOrThrow({ where: { name }, select: { id: true } });
     who[key] = (await tenant.user.create({ data: { name: `Offers ${key} Test`, email: `hr-offer-${key}-${RUN}@integration.test`, passwordHash: "not-a-real-hash", status: "ACTIVE", roleId: role.id }, select: { id: true } })).id;
   }
-  await tenant.hrDepartment.create({ data: { id: DEPARTMENT, name: `Offers dept ${RUN}`, code: `O${RUN}`.slice(0, 20).toUpperCase(), createdById: who.rec } });
+  await tenant.hrDepartment.create({ data: { id: DEPARTMENT, name: `Offers dept ${RUN}`, code: `O${RUN.slice(-7)}`.toUpperCase(), createdById: who.rec } });
   await run(() => interviewSettings.saveHrInterviewOfferSettings({ ...REC(), role: "SUPER_ADMIN" }, { ...HR_DEFAULT_INTERVIEW_OFFER_SETTINGS, offerApproval: false }));
 });
 afterAll(async () => {

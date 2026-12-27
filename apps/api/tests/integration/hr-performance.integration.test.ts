@@ -213,7 +213,7 @@ beforeAll(async () => {
   for (const key of Object.keys(who) as Who[]) {
     who[key] = (await tenant.user.create({ data: { name: `Perf ${key} Test`, email: `hr-perf-${key}-${RUN}@integration.test`, passwordHash: "not-a-real-hash", status: "ACTIVE", roleId: role.id }, select: { id: true } })).id;
   }
-  await tenant.hrDepartment.create({ data: { id: DEPARTMENT, name: DEPARTMENT_NAME, code: `P${RUN}`.slice(0, 20).toUpperCase(), createdById: who.hr } });
+  await tenant.hrDepartment.create({ data: { id: DEPARTMENT, name: DEPARTMENT_NAME, code: `P${RUN.slice(-7)}`.toUpperCase(), createdById: who.hr } });
   await tenant.user.updateMany({ where: { id: { in: [who.ana, who.ben, who.cid, who.dee] } }, data: { managerId: who.boss, department: DEPARTMENT_NAME } });
   // The organisation matches the text on the account to a department (people.ts).
   await tenant.hrOrgText.create({ data: { kind: "DEPARTMENT", textKey: DEPARTMENT_NAME.toLowerCase(), text: DEPARTMENT_NAME, targetId: DEPARTMENT, isName: true, createdById: who.hr } });

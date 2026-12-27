@@ -134,7 +134,7 @@ test.describe("Tickets", () => {
       await expect(tabs.nth(count - 1)).toBeFocused();
 
       await sheet.getByRole("tab", { name: /Files/ }).click();
-      const longFile = sheet.getByRole("link", { name: `${"long-file-name-".repeat(12)}.txt` });
+      const longFile = sheet.getByRole("button", { name: `${"long-file-name-".repeat(12)}.txt`, exact: true });
       await expect(longFile).toBeVisible();
       expect(await longFile.evaluate((node) => getComputedStyle(node).overflowWrap)).toBe("anywhere");
       const remove = sheet.getByRole("button", { name: `Remove ${"long-file-name-".repeat(12)}.txt` });

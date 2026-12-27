@@ -99,7 +99,7 @@ interface FakeTable {
   missing: boolean;
 }
 
-const COUNT = /^SELECT SUBSTRING_INDEX\(`(\w+)`, ':', 1\) AS version, COUNT\(\*\) AS n FROM `(\w+)` WHERE `\w+` IS NOT NULL GROUP BY version$/;
+const COUNT = /^SELECT SUBSTRING_INDEX\(`(\w+)`, ':', 1\) AS keyVersionLabel, COUNT\(\*\) AS n FROM `(\w+)` WHERE `\w+` IS NOT NULL GROUP BY keyVersionLabel$/;
 const PAGE =
   /^SELECT `(\w+)` AS id, `(\w+)` AS value(?:, `(\w+)` AS source, `(\w+)` AS guard)? FROM `(\w+)` WHERE `(\w+)` IS NOT NULL AND `(\w+)` > \?( AND SUBSTRING_INDEX\(`(\w+)`, ':', 1\) (<>|=) \?)? ORDER BY `(\w+)` LIMIT \?$/;
 /** BINARY, not COLLATE utf8mb4_bin: MariaDB refuses a utf8mb4 collation on a column of another charset. */
@@ -186,7 +186,7 @@ function fakeTable(rows: Row[], profiles: ProfileRow[] = [], docs: DocRow[] = []
         const version = value.split(":")[0];
         counts.set(version, (counts.get(version) ?? 0) + 1);
       }
-      return [...counts].map(([version, n]) => ({ version, n: BigInt(n) }));
+      return [...counts].map(([keyVersionLabel, n]) => ({ keyVersionLabel, n: BigInt(n) }));
     }
     m = REREAD.exec(sql);
     if (m) {
@@ -1037,5 +1037,16 @@ describe("rekeyHrData: private reports (programme phase 7 D13)", () => {
     expect(decryptHrField(row.raisedByEnc!, aad("HrPrivateCase", "r-1", "raisedBy"), RING_2_ONLY)).toBe(USER_A);
     expect(decryptHrField(reader.personEnc!, aad("HrPrivateCaseReader", "p-1", "person"), RING_2_ONLY)).toBe(USER_A);
     expect(JSON.stringify(report)).not.toContain(USER_A);
+  });
+});
+
+describe("the counting query on MySQL", () => {
+  it("groups by a name that is no column of any table: GROUP BY takes a column before an alias (some have `version`)", () => {
+    const schema = readFileSync(fileURLToPath(new URL("../../prisma/schema.prisma", import.meta.url)), "utf8");
+    const source = readFileSync(fileURLToPath(new URL("../../src/services/hr-rekey.service.ts", import.meta.url)), "utf8");
+    const alias = /GROUP BY (\w+)`/.exec(source)?.[1];
+    expect(alias).toBeDefined();
+    expect(schema).not.toMatch(new RegExp(`^ {2}${alias} `, "m"));
+    expect(schema).toMatch(/^ {2}version /m);
   });
 });

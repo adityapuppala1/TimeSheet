@@ -194,7 +194,7 @@ beforeAll(async () => {
   for (const key of Object.keys(ROLE_OF) as Who[]) who[key] = await person(key, ROLE_OF[key], { department: BIG.name });
   await tenant.user.update({ where: { id: who.emp }, data: { managerId: who.boss } });
   for (const d of [BIG, SMALL, TINY]) {
-    await tenant.hrDepartment.create({ data: { id: d.id, name: d.name, code: d.id.slice(0, 20).toUpperCase(), createdById: who.hr } });
+    await tenant.hrDepartment.create({ data: { id: d.id, name: d.name, code: `${d.id.slice(0, 1)}${RUN.slice(-7)}`.toUpperCase(), createdById: who.hr } });
     await tenant.hrOrgText.create({ data: { kind: "DEPARTMENT", textKey: d.name.toLowerCase(), text: d.name, targetId: d.id, isName: true, createdById: who.hr } });
   }
   for (const [i, holderId] of [who.emp, null, null].entries()) {
@@ -208,10 +208,12 @@ beforeAll(async () => {
   for (const key of Object.keys(ROLE_OF) as Who[]) readers[key] = loaded.get(who[key])!;
 });
 /** The other files of this suite count these tables too. */
-const TABLES = ["hrInsightReminder", "reportSubscription", "hrPerfReminder", "hrPerfReview", "hrPerfSheet", "hrPerfEntry", "hrPerfCycle", "hrOffer", "hrApplication", "hrCandidate", "hrJob", "hrRequisition", "hrCase", "hrAsset", "hrAssetType", "hrExpenseLine", "hrExpenseClaim", "hrExit", "hrPosition"] as const;
+const TABLES = ["hrInsightReminder", "reportSubscription", "hrPerfReminder", "hrPerfReview", "hrPerfSheet", "hrPerfEntry", "hrPerfCycle", "hrOffer", "hrApplication", "hrCandidate", "hrJob", "hrRequisition", "hrCase", "hrAsset", "hrExpenseLine", "hrExpenseClaim", "hrExit", "hrPosition"] as const;
 afterAll(async () => {
   if (!tenant) return;
   for (const table of TABLES) await (tenant[table] as unknown as { deleteMany: (a: object) => Promise<unknown> }).deleteMany({});
+  // Only this file's type: the shipped ones (Laptop and so on) are needed by hr-joining.
+  await tenant.hrAssetType.deleteMany({ where: { name: `Laptop ${RUN}` } });
   const departments = [BIG.id, SMALL.id, TINY.id];
   await tenant.hrOrgText.deleteMany({ where: { targetId: { in: departments } } });
   await tenant.hrDepartment.deleteMany({ where: { id: { in: departments } } });

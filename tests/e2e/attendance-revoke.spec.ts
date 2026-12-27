@@ -139,10 +139,11 @@ test.describe("cancel approved leave", () => {
     const superAdminCalls: string[] = [];
     // Sign in as the demo super admin, then present the session as a plain ADMIN. Only the role the
     // browser sees changes; every write below is fulfilled here, so nothing real is touched.
+    // The seed leaves attendance off, and only a super admin still sees a switched-off module: show it as on.
     await page.route("**/api/auth/me", async (route) => {
       const res = await route.fetch();
       const json = await res.json();
-      await route.fulfill({ response: res, json: { ...json, role: "ADMIN" } });
+      await route.fulfill({ response: res, json: { ...json, role: "ADMIN", closedModules: [] } });
     });
     await page.route("**/api/leave/inbox**", (route) => route.fulfill({ json: { total: cancelled ? 0 : 1, items: cancelled ? [] : [item] } }));
     await page.route("**/api/leave/requests/*/admin-cancel", (route) => {

@@ -10,6 +10,21 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 9.0.1 — HR key replacement fixed — 2026-12-27
+
+A small release for whoever runs the server. Nothing changes on screen, and there are no migrations.
+
+### 🐛 Fixes
+
+- **Replacing the HR encryption key** (`npm run hr:rekey`) stopped with an error on MySQL. On a MariaDB server without
+  strict mode it could instead report success while some HR data was still on the old key.
+
+### ⚠️ Before you remove an old HR key
+
+If you have ever replaced `HR_DATA_KEYS`, **keep the old key until you have done this**: update to 9.0.1, run
+`npm run hr:rekey -w apps/api -- --apply`, then run it again without `--apply` and check that nothing is left on the old
+key. HR data that is still on a removed key can't be read. If you never replaced the key, there is nothing to do.
+
 ## 9.0.0 — Hiring to exit in People, Roles & access, rosters and safer uploads — 2026-12-26
 
 A major release. People (HR) now runs from a hiring request to a leaver's last day, and a super admin decides what each
