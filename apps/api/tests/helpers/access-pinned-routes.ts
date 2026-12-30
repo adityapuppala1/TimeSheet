@@ -274,6 +274,7 @@ export const OPEN_ROUTES: string[] = [
   "PUT /api/push/choices",
   "GET /api/push/settings",
   "PUT /api/push/settings",
+  "GET /api/branding/phone-design",
   "GET /api/hr/performance/access",
   "GET /api/hr/insights/me",
   "GET /api/attendance/hr/status",

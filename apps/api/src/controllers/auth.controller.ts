@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Router } from "express";
 import { z } from "zod";
-import { roles, ACCENT_IDS, AI_ANSWER_STYLES, DENSITIES, THEME_MODES, type AccentId, type AiAnswerStyle } from "@timesheet/shared";
+import { roles, ACCENT_IDS, AI_ANSWER_STYLES, DENSITIES, PHONE_LOOKS, THEME_MODES, type AccentId, type AiAnswerStyle } from "@timesheet/shared";
 import { confirmMfaSetup, disableMfa, mfaStatus, regenerateRecoveryCodes, startMfaSetup } from "../services/mfa.service.js";
 import { env } from "../config/env.js";
 import { avatarsDir, resolveWithin } from "../config/storage-paths.js";
@@ -573,7 +573,8 @@ const profilePatchSchema = z.object({
       .object({
         mode: z.enum(THEME_MODES).optional().nullable(),
         accent: z.enum(ACCENT_IDS as [AccentId, ...AccentId[]]).optional().nullable(),
-        density: z.enum(DENSITIES).optional().nullable()
+        density: z.enum(DENSITIES).optional().nullable(),
+        look: z.enum(PHONE_LOOKS).optional().nullable()
       })
       .strict()
       .optional()
@@ -627,7 +628,7 @@ authRouter.patch("/profile", requireAuth, validate(profilePatchSchema), async (r
     data.appearance =
       a === null
         ? null
-        : { ...(a.mode ? { mode: a.mode } : {}), ...(a.accent ? { accent: a.accent } : {}), ...(a.density ? { density: a.density } : {}) };
+        : { ...(a.mode ? { mode: a.mode } : {}), ...(a.accent ? { accent: a.accent } : {}), ...(a.density ? { density: a.density } : {}), ...(a.look ? { look: a.look } : {}) };
   }
 
   if ("aiPreferences" in req.body) {

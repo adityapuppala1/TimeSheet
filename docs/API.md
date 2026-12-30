@@ -203,6 +203,9 @@ The workspace's own logo and display name — what makes the product read as the
   cropped square (an avatar is), and PNG keeps the transparency that a JPEG would paint black on a
   dark theme. Audited; the previous file is unlinked best-effort.
 - `DELETE /branding/logo` — SUPER_ADMIN. Clears the row and unlinks the file. Audited.
+- `GET /branding/phone-design`, `PUT /branding/phone-design` `{ enabled, look, fixed }` — SUPER_ADMIN. The new phone design: on or off,
+  the look people start with (`professional` or `classic`), and whether it holds for everybody. Everybody else gets it with
+  their own session, as `phoneDesign`. Audited.
 - `PATCH /branding` `{ displayName }` — SUPER_ADMIN; `null`/empty restores the product name.
 
 **Why the read half is unauthenticated, and why the bytes are not under `/uploads`:** the logo has

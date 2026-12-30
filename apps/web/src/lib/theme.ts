@@ -25,7 +25,7 @@
  * absent. That ordering matters — the setting must never depend on the animation succeeding.
  */
 
-import { ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, isAccentId, isDensity, type AccentId, type Density } from "@timesheet/shared";
+import { ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, isAccentId, isDensity, isPhoneLook, type AccentId, type Density, type PhoneLook } from "@timesheet/shared";
 
 const THEME_KEY = "timesheet:theme";
 const ACCENT_KEY = "timesheet:accent";
@@ -91,9 +91,18 @@ function paintDensity(): void {
 
 /** The bar of a phone or of the installed app's window. The two media rules in index.html hold until this runs; a chosen theme wins over the device's. */
 const BAR: Readonly<Record<Theme, string>> = { light: "#0F9AA8", dark: "#11141d" };
+/** With a look of the phone design (lib/phone-look.ts), on a screen that shows it: the colour of the page, --background in looks.css. */
+const LOOK_BAR: Readonly<Record<PhoneLook, Record<Theme, string>>> = {
+  professional: { light: "#f2f5f6", dark: "#07181c" },
+  classic: { light: "#f1f3f7", dark: "#0c1322" }
+};
+const NARROW = "(max-width: 1023.98px)";
 function paintBar(theme: Theme): void {
-  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", BAR[theme]);
+  const { look } = document.documentElement.dataset;
+  const colours = isPhoneLook(look) && window.matchMedia?.(NARROW).matches ? LOOK_BAR[look] : BAR;
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", colours[theme]);
 }
+export const repaintBar = (): void => paintBar(currentTheme());
 
 function renderTheme(theme: Theme): void {
   document.documentElement.classList.toggle("dark", theme === "dark");
@@ -176,7 +185,11 @@ export function initializeTheme(): () => void {
   sync();
   media?.addEventListener("change", sync);
   window.addEventListener("storage", onStorage);
+  // A tablet that is turned.
+  const narrow = window.matchMedia?.(NARROW);
+  narrow?.addEventListener("change", repaintBar);
   return () => {
+    narrow?.removeEventListener("change", repaintBar);
     media?.removeEventListener("change", sync);
     window.removeEventListener("storage", onStorage);
   };

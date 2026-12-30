@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const css = readFileSync(resolve(here, "../apps/web/src/index.css"), "utf8");
+const indexCss = readFileSync(resolve(here, "../apps/web/src/index.css"), "utf8");
+const looksCss = readFileSync(resolve(here, "../apps/web/src/looks.css"), "utf8");
 const identitySource = readFileSync(resolve(here, "../apps/web/src/lib/identity-colors.ts"), "utf8");
 const accentSource = readFileSync(resolve(here, "../packages/shared/src/appearance.ts"), "utf8");
 
@@ -82,9 +83,9 @@ const WASH_ALPHA = Number((identitySource.match(/IDENTITY_WASH_ALPHA = ([\d.]+)/
 /* ---------------------------------------------------------------- token parsing */
 
 /** The `--name: h s% l%;` declarations inside the first block whose selector matches. */
-function tokens(selector) {
+function tokens(selector, css = indexCss) {
   const start = css.indexOf(selector);
-  if (start < 0) throw new Error(`selector not found in index.css: ${selector}`);
+  if (start < 0) throw new Error(`selector not found: ${selector}`);
   const open = css.indexOf("{", start);
   let depth = 0;
   let end = open;
@@ -104,8 +105,15 @@ function tokens(selector) {
   return out;
 }
 
-const light = tokens(":root");
-const dark = tokens(".dark");
+const light = tokens(":root {");
+const dark = tokens(".dark {");
+/** The looks of the phone design: what looks.css sets, over the values of the theme. Its main colour stands in a rule of its own. */
+function look(name, theme) {
+  const root = `html[data-look="${name}"]`;
+  const accent = name === "professional" ? '[data-accent="teal"]' : "";
+  const rules = theme === "light" ? [`${root} {`, name === "classic" ? `${root}[data-accent] {` : `${root}${accent} {`] : [`${root}.dark {`, name === "classic" ? `${root}.dark[data-accent] {` : `${root}${accent}.dark {`];
+  return Object.assign({}, theme === "light" ? light : dark, ...rules.map((rule) => tokens(rule, looksCss)));
+}
 
 const identity = [...identitySource.matchAll(/\{\s*id:\s*"(\w+)",\s*light:\s*"([^"]+)",\s*dark:\s*"([^"]+)"\s*\}/g)].map((m) => ({
   id: m[1],
@@ -139,10 +147,12 @@ function check(theme, label, ratio, threshold, { gating = true } = {}) {
  *  not a component a person must perceive to use the page (1.4.11's "required to identify"). */
 const REPORT_ONLY = { gating: false };
 
-for (const [theme, t, ink] of [
+for (const [theme, t, ink, name] of [
   ["light", light, WHITE],
-  ["dark", dark, MARK_DARK_INK]
+  ["dark", dark, MARK_DARK_INK],
+  ...["professional", "classic"].flatMap((name) => [["light", look(name, "light"), WHITE, name], ["dark", look(name, "dark"), MARK_DARK_INK, name]])
 ]) {
+  const before = checks.length;
   // Identity marks: the initial on its fill. Marks are 11–14px bold on a 20–32px tile: TEXT.
   for (const c of identity) check(theme, `identity ${c.id}: initial on fill`, contrast(c[theme], ink), TEXT);
   // Identity marks against the surfaces they sit on (a non-text component, 1.4.11).
@@ -195,6 +205,29 @@ for (const [theme, t, ink] of [
 
   // Every chosen accent replaces --primary/--primary-foreground at runtime: button text on each.
   for (const a of accents) check(theme, `accent ${a.id}: button text on primary`, contrast(a[theme].foreground, a[theme].primary), TEXT);
+
+  if (name) {
+    // Links and chosen items write in the main colour, on a card, on the page and on a tint of itself.
+    check(theme, "primary as text on card", contrast(t.primary, t.card), TEXT);
+    check(theme, "primary as text on background", contrast(t.primary, t.background), TEXT);
+    check(theme, "primary as text on its own tint", contrastRgbVsTriplet(blend(t.primary, 0.1, t.card), t.primary), TEXT);
+    check(theme, "muted-foreground on background", contrast(t["muted-foreground"], t.background), TEXT);
+    check(theme, "muted-foreground on muted", contrast(t["muted-foreground"], t.muted), TEXT);
+    for (const tone of ["success", "warning", "destructive", "info"]) check(theme, `tone ${tone}: text on its fill`, contrast(t[`${tone}-foreground`], t[tone]), TEXT);
+    // Professional keeps a chosen accent, as text too. looks.css has a colour of its own for the ones that would be too dark.
+    if (name === "professional") {
+      for (const a of accents.filter((a) => a.id !== "teal")) {
+        const rule = `html[data-look="professional"][data-accent="${a.id}"]${theme === "dark" ? ".dark" : ""} {`;
+        const own = looksCss.includes(rule) ? tokens(rule, looksCss) : { primary: a[theme].primary, "primary-foreground": a[theme].foreground };
+        check(theme, `accent ${a.id}: button text`, contrast(own["primary-foreground"], own.primary), TEXT);
+        check(theme, `accent ${a.id}: text on card`, contrast(own.primary, t.card), TEXT);
+        check(theme, `accent ${a.id}: text on background`, contrast(own.primary, t.background), TEXT);
+        check(theme, `accent ${a.id}: text on its own tint`, contrastRgbVsTriplet(blend(own.primary, 0.1, t.card), own.primary), TEXT);
+      }
+    }
+    check(theme, "accent-foreground on accent", contrast(t["accent-foreground"], t.accent), TEXT);
+    for (const c of checks.slice(before)) c.label = `${name}: ${c.label}`;
+  }
 }
 
 /* ---------------------------------------------------------------- report */

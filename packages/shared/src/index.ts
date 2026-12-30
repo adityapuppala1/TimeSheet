@@ -96,7 +96,7 @@ import type { AiPreferences } from "./ai-preferences.js";
  * WHO imports this: nearly every file in both `apps/api/src` and `apps/web/src` that touches a
  * role, permission, ticket, or settings type.
  */
-import type { AppearancePreference } from "./appearance.js";
+import type { AppearancePreference, PhoneDesign } from "./appearance.js";
 
 /** Descending privilege: `resolveHeldRoles` sorts by this order. HR and HR_ADMIN (HRMS) sit below
  *  ADMIN and above MANAGER. RECRUITER sits just above EMPLOYEE, so a manager who also recruits signs in as a
@@ -289,6 +289,8 @@ export interface AuthUser {
   manager?: { id: string; name: string; email: string } | null;
   /** Saved theme mode and accent — see appearance.ts. Absent or null means "never chose". */
   appearance?: AppearancePreference | null;
+  /** The workspace's setting for the phone design. */
+  phoneDesign?: PhoneDesign;
   /** Saved AI answer style — see ai-preferences.ts. Absent or null means "never chose", and the
    *  browser's own copy answers instead. Kept apart from `appearance` on purpose: one is how the
    *  app looks, the other is how it writes. */

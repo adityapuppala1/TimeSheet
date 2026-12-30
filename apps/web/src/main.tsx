@@ -8,6 +8,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
+import "./looks.css";
 import { listenForInstall } from "./lib/pwa/install";
 
 // Before anything is drawn: the browser may offer it at once, and says it only one time.

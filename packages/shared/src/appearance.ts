@@ -31,6 +31,8 @@
  * nothing of any other product's palette.
  */
 
+import { z } from "zod";
+
 export const THEME_MODES = ["system", "light", "dark"] as const;
 export type ThemeMode = (typeof THEME_MODES)[number];
 
@@ -125,6 +127,36 @@ export interface AppearancePreference {
   mode?: ThemeMode | null;
   accent?: AccentId | null;
   density?: Density | null;
+  look?: PhoneLook | null;
+}
+
+/**
+ * THE LOOK of the phone design: colours, fonts, corners and icon weight, on screens below 1024px (apps/web/src/looks.css). The screens are the same in both.
+ * "professional" is the design; "classic" gives it the colours and letters of the first draft. Ids are saved, labels are not.
+ */
+export const PHONE_LOOKS = ["professional", "classic"] as const;
+export type PhoneLook = (typeof PHONE_LOOKS)[number];
+export const DEFAULT_PHONE_LOOK: PhoneLook = "professional";
+export const PHONE_LOOK_LABELS: Readonly<Record<PhoneLook, string>> = { professional: "Professional", classic: "Classic" };
+export function isPhoneLook(value: unknown): value is PhoneLook {
+  return typeof value === "string" && (PHONE_LOOKS as readonly string[]).includes(value);
+}
+
+/** The workspace's setting. */
+export const phoneDesignSchema = z.object({
+  enabled: z.boolean(),
+  /** What people start with. */
+  look: z.enum(PHONE_LOOKS),
+  /** Everybody has it, whatever they chose. */
+  fixed: z.boolean()
+}).strict();
+export type PhoneDesign = z.infer<typeof phoneDesignSchema>;
+export const PHONE_DESIGN_OFF: Readonly<PhoneDesign> = { enabled: false, look: DEFAULT_PHONE_LOOK, fixed: false };
+
+/** The look one person gets. null: the phone design is off, and nothing changes. */
+export function phoneLookOf(design: PhoneDesign | null | undefined, own: PhoneLook | null | undefined): PhoneLook | null {
+  if (!design?.enabled) return null;
+  return design.fixed ? design.look : (own ?? design.look);
 }
 
 export function isThemeMode(value: unknown): value is ThemeMode {

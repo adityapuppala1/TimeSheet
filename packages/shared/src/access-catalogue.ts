@@ -971,6 +971,7 @@ export const ACCESS_OPEN_ROUTES: readonly AccessOpenRule[] = [
   { rule: "PUT /push/choices", reason: OWN_DEVICES },
   { rule: "GET /push/settings", reason: "Super admins only, checked by the route." },
   { rule: "PUT /push/settings", reason: "Super admins only, checked by the route." },
+  { rule: "GET /branding/phone-design", reason: "Super admins only, checked by the route." },
   { rule: "GET /hr/performance/access", reason: "The menu needs to know what the person may open." },
   { rule: "GET /hr/help/access", reason: "The menu needs to know what the person may open." },
   { rule: "GET /hr/requisitions/access", reason: "The menu needs to know what the person may open." },

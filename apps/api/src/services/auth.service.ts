@@ -12,7 +12,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { resolveHeldRoles, type RoleName, isAccentId, isAiAnswerStyle, isDensity, isThemeMode, type AiPreferences, type AppearancePreference } from "@timesheet/shared";
+import { resolveHeldRoles, type RoleName, isAccentId, isAiAnswerStyle, isDensity, isPhoneLook, isThemeMode, PHONE_DESIGN_OFF, type AiPreferences, type AppearancePreference, type PhoneDesign } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -48,6 +48,7 @@ import {
   verifyTokenHash
 } from "../utils/security.js";
 import { accessOf, planDeniedModules } from "./module-access.service.js";
+import { readPhoneDesign } from "./phone-design.service.js";
 import { readClosedModules } from "./workspace-switches.service.js";
 
 const PROFILE_INCLUDE = {
@@ -81,17 +82,19 @@ export type ProfilePayload = {
   managerId: string | null;
   manager: { id: string; name: string; email: string } | null;
   appearance: AppearancePreference | null;
+  phoneDesign: PhoneDesign;
   aiPreferences: AiPreferences | null;
 };
 
-/** Only the two known keys, only if valid; anything else reads as absent. */
+/** Only the known keys, only if valid; anything else reads as absent. */
 function readAppearance(raw: unknown): AppearancePreference | null {
   if (!raw || typeof raw !== "object") return null;
-  const { mode, accent, density } = raw as Record<string, unknown>;
+  const { mode, accent, density, look } = raw as Record<string, unknown>;
   const out: AppearancePreference = {};
   if (isThemeMode(mode)) out.mode = mode;
   if (isAccentId(accent)) out.accent = accent;
   if (isDensity(density)) out.density = density;
+  if (isPhoneLook(look)) out.look = look;
   return Object.keys(out).length ? out : null;
 }
 
@@ -108,12 +111,13 @@ function readAiPreferences(raw: unknown): AiPreferences | null {
 /** What the web may show. Unreadable choices must not end a sign-in: the guard on every request still decides. */
 async function profileAccess(role: { name: string; permissions: { permission: { key: string } }[] }) {
   const held = role.permissions.map((p) => p.permission.key);
-  const [access, planModules, closedModules] = await Promise.all([
+  const [access, planModules, closedModules, phoneDesign] = await Promise.all([
     accessOf(role.name, held).catch(() => ({ permissions: held, deniedModules: [] as string[] })),
     planDeniedModules().catch((): string[] => []),
-    readClosedModules().catch((): string[] => [])
+    readClosedModules().catch((): string[] => []),
+    readPhoneDesign().catch((): PhoneDesign => ({ ...PHONE_DESIGN_OFF }))
   ]);
-  return { ...access, planModules, closedModules };
+  return { ...access, planModules, closedModules, phoneDesign };
 }
 
 export async function buildProfilePayload(userId: string): Promise<ProfilePayload> {

@@ -112,6 +112,7 @@ import { useModuleAllowed } from "../lib/module-access";
 import { AttendanceSettingsCard } from "./settings/AttendanceSettingsCard";
 import { PushSettingsCard } from "../components/push/PushSettingsCard";
 import { BrandingSettingsCard } from "./settings/BrandingSettingsCard";
+import { PhoneDesignCard } from "./settings/PhoneDesignCard";
 import { MaintenanceSettingsCard } from "./settings/MaintenanceSettingsCard";
 import { ChangeManagementSettingsCard } from "./settings/ChangeManagementSettingsCard";
 import { PlanningSettingsCard } from "./settings/PlanningSettingsCard";
@@ -348,7 +349,10 @@ export function WorkspaceSettingsPage() {
             {/* No readOnly prop: the card's own mutations are SUPER_ADMIN-gated on the server, and a
     non-admin never gets this tab. */}
             <TabsContent value="branding">
-              <BrandingSettingsCard />
+              <div className="grid min-w-0 gap-6">
+                <BrandingSettingsCard />
+                <PhoneDesignCard />
+              </div>
             </TabsContent>
 
             <TabsContent value="reminders">

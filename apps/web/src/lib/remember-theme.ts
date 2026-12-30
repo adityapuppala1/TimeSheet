@@ -18,7 +18,7 @@ export function rememberTheme(mode: Theme): void {
   const { user, setUser } = useAuthStore.getState();
   if (!user) return;
   authApi
-    .updateProfile({ appearance: { mode, accent: currentAccent(), density: currentDensity() } })
+    .updateProfile({ appearance: { mode, accent: currentAccent(), density: currentDensity(), look: user.appearance?.look } })
     .then((updated) => setUser(updated))
     .catch(() => undefined);
 }

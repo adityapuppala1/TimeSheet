@@ -1,0 +1,176 @@
+/*
+ * The two looks of the phone design (docs/superpowers/plans/2026-12-31-phone-design.md): values only, no layout.
+ *
+ * They hold on screens below 1024px, never on paper, and only while <html> has data-look, which lib/phone-look.ts sets inside the signed-in app of a workspace that has the design
+ * on. So the desktop, the sign-in page and the public pages never see them. Outside of a layer on purpose: that beats index.css.
+ *
+ * !important on the main colour: lib/theme.ts writes the person's accent into the style of <html>, and only this wins over that. In Professional a
+ * chosen accent stays, so the rule asks for the default one ("teal"). Classic has one main colour.
+ *
+ * Every pair of text and surface is measured by scripts/contrast-check.mjs. The browser loads a font only when a page uses it.
+ */
+@import "@fontsource-variable/red-hat-display";
+@import "@fontsource-variable/red-hat-text";
+@import "@fontsource-variable/gabarito";
+@import "@fontsource-variable/figtree";
+
+@media screen and (max-width: 1023.98px) {
+  html[data-look="professional"] {
+    --background: 195 18.2% 95.7%;
+    --foreground: 191.1 50.9% 10.4%;
+    --card: 0 0% 100%;
+    --card-foreground: 191.1 50.9% 10.4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 191.1 50.9% 10.4%;
+    --secondary: 195 21.1% 92.5%;
+    --secondary-foreground: 191.1 50.9% 10.4%;
+    --muted: 195 21.1% 92.5%;
+    --muted-foreground: 193.8 13.7% 37.3%;
+    --accent: 38.9 100% 57.1%;
+    --accent-foreground: 38.3 100% 11.4%;
+    --success: 154.9 74.2% 25.9%;
+    --success-foreground: 0 0% 100%;
+    --success-ink: 154.9 74.2% 25.9%;
+    --warning: 36.1 100% 27.1%;
+    --warning-foreground: 0 0% 100%;
+    --warning-ink: 36.1 100% 27.1%;
+    --destructive: 3.2 71.3% 41%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-ink: 3.2 71.3% 41%;
+    --info: 221.8 67.3% 44.3%;
+    --info-foreground: 0 0% 100%;
+    --info-ink: 221.8 67.3% 44.3%;
+    --border: 190.9 18% 88%;
+    --input: 190.9 18% 88%;
+  }
+  html[data-look="professional"][data-accent="teal"] {
+    --primary: 187.1 84.6% 25.5% !important;
+    --primary-foreground: 0 0% 100% !important;
+    --ring: 187.1 84.6% 25.5% !important;
+  }
+  html[data-look="professional"].dark {
+    --background: 191.4 60% 6.9%;
+    --foreground: 185.5 31.4% 93.1%;
+    --card: 190.7 48.3% 11.4%;
+    --card-foreground: 185.5 31.4% 93.1%;
+    --popover: 190.7 48.3% 11.4%;
+    --popover-foreground: 185.5 31.4% 93.1%;
+    --secondary: 193.7 43.2% 15.9%;
+    --secondary-foreground: 185.5 31.4% 93.1%;
+    --muted: 193.7 43.2% 15.9%;
+    --muted-foreground: 190.7 16.5% 66.7%;
+    --accent: 38.9 100% 57.1%;
+    --accent-foreground: 38.6 100% 8.2%;
+    --success: 150.3 55.7% 63.7%;
+    --success-foreground: 191.4 60% 6.9%;
+    --success-ink: 150.3 55.7% 63.7%;
+    --warning: 38 100% 70%;
+    --warning-foreground: 191.4 60% 6.9%;
+    --warning-ink: 38 100% 70%;
+    --destructive: 5 100% 79%;
+    --destructive-foreground: 191.4 60% 6.9%;
+    --destructive-ink: 5 100% 79%;
+    --info: 220.2 100% 80.4%;
+    --info-foreground: 191.4 60% 6.9%;
+    --info-ink: 220.2 100% 80.4%;
+    --border: 192 37.6% 18.2%;
+    --input: 192 37.6% 18.2%;
+  }
+  html[data-look="professional"][data-accent="teal"].dark {
+    --primary: 185.8 56.4% 56.9% !important;
+    --primary-foreground: 189.2 83% 9.2% !important;
+    --ring: 185.8 56.4% 56.9% !important;
+  }
+  /* Indigo is the one accent too dark for this look's dark surfaces. */
+  html[data-look="professional"][data-accent="indigo"].dark {
+    --primary: 243 80% 77% !important;
+    --primary-foreground: 224 38% 8% !important;
+    --ring: 243 80% 77% !important;
+  }
+  html[data-look="classic"] {
+    --background: 220 27.3% 95.7%;
+    --foreground: 221.1 48.7% 15.3%;
+    --card: 0 0% 100%;
+    --card-foreground: 221.1 48.7% 15.3%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 221.1 48.7% 15.3%;
+    --secondary: 220 25.7% 93.1%;
+    --secondary-foreground: 221.1 48.7% 15.3%;
+    --muted: 220 25.7% 93.1%;
+    --muted-foreground: 221.7 17.3% 40.8%;
+    --accent: 42.1 100% 60%;
+    --accent-foreground: 221.1 48.7% 15.3%;
+    --success: 154.6 83.5% 26.1%;
+    --success-foreground: 0 0% 100%;
+    --success-ink: 154.6 83.5% 23.5%;
+    --warning: 35.7 100% 27.1%;
+    --warning-foreground: 0 0% 100%;
+    --warning-ink: 35.7 100% 27.1%;
+    --destructive: 3.2 71.3% 41%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-ink: 3.2 71.3% 41%;
+    --info: 221.8 67.3% 44.3%;
+    --info-foreground: 0 0% 100%;
+    --info-ink: 221.8 67.3% 44.3%;
+    --border: 218.2 24.4% 91.2%;
+    --input: 218.2 24.4% 91.2%;
+  }
+  html[data-look="classic"][data-accent] {
+    --primary: 221.1 48.7% 15.3% !important;
+    --primary-foreground: 0 0% 100% !important;
+    --ring: 221.1 48.7% 15.3% !important;
+  }
+  html[data-look="classic"].dark {
+    --background: 220.9 47.8% 9%;
+    --foreground: 220 54.5% 95.7%;
+    --card: 221.3 42.1% 14.9%;
+    --card-foreground: 220 54.5% 95.7%;
+    --popover: 221.3 42.1% 14.9%;
+    --popover-foreground: 220 54.5% 95.7%;
+    --secondary: 221.1 37.3% 20%;
+    --secondary-foreground: 220 54.5% 95.7%;
+    --muted: 221.1 37.3% 20%;
+    --muted-foreground: 220 21.9% 70.4%;
+    --accent: 42.1 100% 60%;
+    --accent-foreground: 221.1 48.7% 15.3%;
+    --success: 150.3 62% 68%;
+    --success-foreground: 220.9 47.8% 9%;
+    --success-ink: 150.3 62% 68%;
+    --warning: 38.5 100% 77.1%;
+    --warning-foreground: 220.9 47.8% 9%;
+    --warning-ink: 38.5 100% 77.1%;
+    --destructive: 6.7 100% 82.5%;
+    --destructive-foreground: 220.9 47.8% 9%;
+    --destructive-ink: 6.7 100% 82.5%;
+    --info: 220.2 100% 80.4%;
+    --info-foreground: 220.9 47.8% 9%;
+    --info-ink: 220.2 100% 80.4%;
+    --border: 221.5 32.8% 23.3%;
+    --input: 221.5 32.8% 23.3%;
+  }
+  html[data-look="classic"].dark[data-accent] {
+    --primary: 42.1 100% 60% !important;
+    --primary-foreground: 221.1 48.7% 15.3% !important;
+    --ring: 42.1 100% 60% !important;
+  }
+
+  html[data-look="professional"] {
+    --radius: 16px;
+    --look-text: "Red Hat Text Variable";
+    --look-heading: "Red Hat Display Variable";
+    --look-stroke: 1.75;
+  }
+  html[data-look="classic"] {
+    --radius: 22px;
+    --look-text: "Figtree Variable";
+    --look-heading: "Gabarito Variable";
+    --look-stroke: 2.4;
+  }
+
+  html[data-look] body { font-family: var(--look-text), ui-sans-serif, system-ui, sans-serif; }
+  html[data-look] :is(h1, h2, h3) { font-family: var(--look-heading), var(--look-text), ui-sans-serif, system-ui, sans-serif; letter-spacing: -0.015em; }
+  html[data-look] svg.lucide { stroke-width: var(--look-stroke); }
+  /* Flat: surfaces are set apart by their border. */
+  html[data-look] body::before { background: none; }
+  html[data-look] .shadow-soft { --tw-shadow: 0 0 #0000; }
+}

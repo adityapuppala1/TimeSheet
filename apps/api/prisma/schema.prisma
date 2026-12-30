@@ -12608,6 +12608,19 @@ model HrSalaryFile {
   @@index([runId])
 }
 
+/// ---------- The phone design (migration 20270401100000_phone_design, services/phone-design.service.ts) ----------
+/// One row. Without it: PHONE_DESIGN_OFF in packages/shared/src/appearance.ts.
+model PhoneDesignSettings {
+  id          String   @id @default("global") @db.VarChar(191)
+  enabled     Boolean  @default(false)
+  /// The look people start with: one of PHONE_LOOKS.
+  look        String   @default("professional") @db.VarChar(20)
+  /// Everybody has that look, whatever they chose.
+  fixed       Boolean  @default(false)
+  updatedById String?  @db.VarChar(191)
+  updatedAt   DateTime @updatedAt
+}
+
 /// ---------- Push notifications on a device (migration 20270301100000_web_push, services/push/) ----------
 /// The workspace's switch.
 model PushSettings {

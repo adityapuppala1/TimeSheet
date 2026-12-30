@@ -1,0 +1,46 @@
+/**
+ * Puts the look of the phone design on <html> while the signed-in app is on the screen. looks.css does the rest, below 1024px only.
+ * The last look is kept in this browser, so a reload does not start in the old colours while the session is being read.
+ */
+import { isPhoneLook, phoneLookOf, type AuthUser, type PhoneLook } from "@timesheet/shared";
+import { useLayoutEffect } from "react";
+import { repaintBar } from "./theme";
+
+const KEY = "timesheet:phone-look";
+
+function remembered(): PhoneLook | null {
+  try {
+    const look = localStorage.getItem(KEY);
+    return isPhoneLook(look) ? look : null;
+  } catch {
+    return null;
+  }
+}
+
+function remember(look: PhoneLook | null): void {
+  try {
+    if (look) localStorage.setItem(KEY, look);
+    else localStorage.removeItem(KEY);
+  } catch {
+    // Storage is blocked: the next reload starts in the old colours for a moment.
+  }
+}
+
+/** `user`: undefined while the session is being read. */
+export function usePhoneLook(user: AuthUser | undefined): void {
+  const known = user !== undefined;
+  const look = user ? phoneLookOf(user.phoneDesign, user.appearance?.look) : remembered();
+  useLayoutEffect(() => {
+    if (known) remember(look);
+    if (look) document.documentElement.dataset.look = look;
+    else delete document.documentElement.dataset.look;
+    repaintBar();
+  }, [known, look]);
+  useLayoutEffect(
+    () => () => {
+      delete document.documentElement.dataset.look;
+      repaintBar();
+    },
+    []
+  );
+}

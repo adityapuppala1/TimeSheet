@@ -17,10 +17,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
 import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
-import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { useBuddyShell } from "../lib/buddy-shell";
-import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density } from "@timesheet/shared";
+import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density, type PhoneLook, phoneLookOf } from "@timesheet/shared";
+import { LookPicker } from "../components/settings/LookPicker";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
 import { useSendOnce } from "../lib/use-send-once";
 import { cn } from "../lib/utils";
@@ -760,16 +761,26 @@ function PrivateDevicesCard() {
  * re-renders this component on every theme flip, so the preview follows the theme without its own
  * listener.
  */
-function AppearanceCard() {
+export function AppearanceCard() {
   const setUser = useAuthStore((s) => s.setUser);
+  const user = useAuthStore((s) => s.user);
+  const design = user?.phoneDesign;
+  const ownLook = user?.appearance?.look;
+  const look = phoneLookOf(design, ownLook);
+  const turn = useRef(0);
   const mode = useSyncExternalStore(subscribeTheme, currentMode, () => "system" as ThemeMode);
   const accent = useSyncExternalStore(subscribeTheme, currentAccent, () => DEFAULT_ACCENT);
   const density = useSyncExternalStore(subscribeTheme, currentDensity, () => DEFAULT_DENSITY);
   const previewTheme = typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light";
 
   const save = useMutation({
+    // One after the other, and only the answer to the last one counts: an earlier answer still has the choice before.
+    scope: { id: "appearance" },
+    onMutate: () => ({ turn: ++turn.current }),
     mutationFn: (appearance: AppearancePreference) => authApi.updateProfile({ appearance }),
-    onSuccess: (updated) => setUser(updated),
+    onSuccess: (updated, _sent, mine) => {
+      if (mine.turn === turn.current) setUser(updated);
+    },
     onError: (err: any) =>
       toast.error("Applied here, but not saved to your profile", {
         description: err?.response?.data?.message ?? "It will not follow you to another device until it saves."
@@ -778,15 +789,21 @@ function AppearanceCard() {
 
   const chooseMode = (next: ThemeMode) => {
     applyMode(next);
-    save.mutate({ mode: next, accent, density });
+    save.mutate({ mode: next, accent, density, look: ownLook });
   };
   const chooseAccent = (next: AccentId) => {
     applyAccent(next);
-    save.mutate({ mode, accent: next, density });
+    save.mutate({ mode, accent: next, density, look: ownLook });
   };
   const chooseDensity = (next: Density) => {
     applyDensity(next);
-    save.mutate({ mode, accent, density: next });
+    save.mutate({ mode, accent, density: next, look: ownLook });
+  };
+  const chooseLook = (next: PhoneLook) => {
+    const appearance = { mode, accent, density, look: next };
+    // What is on the screen, not what was saved: setUser paints it, and an accent chosen a moment ago may still be on its way.
+    if (user) setUser({ ...user, appearance });
+    save.mutate(appearance);
   };
 
   const densities: Array<{ value: Density; label: string; hint: string; Icon: typeof Rows3 }> = [
@@ -804,7 +821,7 @@ function AppearanceCard() {
     <Card>
       <CardHeader>
         <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-lg bg-primary/10 text-primary">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
             <Palette className="h-5 w-5" />
           </div>
           <div>
@@ -840,6 +857,13 @@ function AppearanceCard() {
           </div>
         </div>
 
+        {look && (
+          <div className="grid gap-2">
+            <LookPicker label="Look on phones and tablets" value={look} disabled={design?.fixed} onChange={chooseLook} />
+            <p className="text-xs text-muted-foreground">{design?.fixed ? "Your workspace has chosen one look for everybody." : "Computers look the same with both."}</p>
+          </div>
+        )}
+
         <div className="grid gap-2">
           <p id="appearance-accent-label" className="text-sm font-medium">Accent</p>
           <div role="radiogroup" aria-labelledby="appearance-accent-label" className="flex flex-wrap gap-2">
@@ -873,7 +897,7 @@ function AppearanceCard() {
             })}
           </div>
           <p className="text-xs text-muted-foreground">
-            {ACCENT_PALETTES[accent].label} is selected. Every accent meets WCAG AA contrast in both themes.
+            {ACCENT_PALETTES[accent].label} is selected. Every accent meets WCAG AA contrast in both themes.{look === "classic" && " The Classic look has its own colours: on phones and tablets the accent is not used."}
           </p>
         </div>
 

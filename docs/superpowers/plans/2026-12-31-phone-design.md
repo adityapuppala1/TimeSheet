@@ -2,7 +2,7 @@
 
 > **Audience:** the owner, who approves it, and whoever builds it · **Type:** plan
 
-**State.** Waiting for approval. Nothing is built. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
+**State.** Approved on 2026-12-31. Step 1 (foundation) is built and is off in every workspace; step 2 is next. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
 switch that gives it the look of version 1. The mock-ups are kept outside git, in `.superpowers/tracker/mobile-app-v3-kept/` and `mobile-app-v1-kept/`.
 
 ## Goal
@@ -65,6 +65,9 @@ Each step ends with pictures of the real screens in both looks, and with a check
 7. **Finish.** Empty, loading, offline and error screens everywhere, the start page of the phone apps in the same design, Help, a new Android test build, a try on a real phone, and a last review. Then the owner decides about turning it on.
 
 Step 3 is the point to judge the design on a real phone before the other steps are built.
+
+Found in step 1, for step 2 and 3: with text at 130%, the home page, tickets, profile and settings are up to 63 px too wide on a 320 px
+screen (home and profile also at 360 px). Today's phone pages have the same fault. At normal text size nothing is too wide from 320 to 1024 px.
 
 ## What the mock-ups show and this plan does not build
 

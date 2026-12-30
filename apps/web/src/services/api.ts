@@ -41,7 +41,7 @@ import type {
   TicketBranchPrStatus,
   TicketPriority,
   TicketStatus,
-  TicketType, AppearancePreference, WorkspaceStorageUsage, AccountType, AccountTypeImpact, PlanTier, HrReportKey, HrReportView } from "@timesheet/shared";
+  TicketType, AppearancePreference, PhoneDesign, WorkspaceStorageUsage, AccountType, AccountTypeImpact, PlanTier, HrReportKey, HrReportView } from "@timesheet/shared";
 
 /**
  * Defaults to a relative `/api` path. In dev, Vite proxies `/api` and `/uploads`
@@ -643,7 +643,9 @@ export const brandingApi = {
     form.append("logo", file);
     return (await api.post<WorkspaceBranding>("/branding/logo", form, { headers: { "Content-Type": "multipart/form-data" } })).data;
   },
-  removeLogo: async () => (await api.delete<WorkspaceBranding>("/branding/logo")).data
+  removeLogo: async () => (await api.delete<WorkspaceBranding>("/branding/logo")).data,
+  phoneDesign: async () => (await api.get<PhoneDesign>("/branding/phone-design")).data,
+  savePhoneDesign: async (design: PhoneDesign) => (await api.put<PhoneDesign>("/branding/phone-design", design)).data
 };
 
 export const notificationApi = {

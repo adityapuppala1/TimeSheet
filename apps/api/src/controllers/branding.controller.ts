@@ -29,6 +29,7 @@ import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { avatarUpload, preserveTenantContext } from "../middleware/upload.js";
 import { forgetAppName, readWorkspaceName } from "../services/app-name.js";
+import { readPhoneDesign, savePhoneDesign } from "../services/phone-design.service.js";
 import { audit } from "../services/audit.service.js";
 import { processBrandingLogo } from "../utils/image.js";
 
@@ -147,6 +148,14 @@ brandingRouter.delete("/logo", requireAuth, requireSuperAdmin, async (req, res) 
     await audit(req.user!.id, "workspace.logo_removed", "WorkspaceBranding", SINGLETON);
   }
   res.json({ displayName: previous?.displayName ?? null, hasLogo: false, logoVersion: null });
+});
+
+/** The new design of the phone screens. Everybody else reads it with their own session (services/auth.service.ts). */
+brandingRouter.get("/phone-design", requireAuth, requireSuperAdmin, async (_req, res) => {
+  res.json(await readPhoneDesign());
+});
+brandingRouter.put("/phone-design", requireAuth, requireSuperAdmin, async (req, res) => {
+  res.json(await savePhoneDesign({ id: req.user!.id, ip: req.ip }, req.body));
 });
 
 const nameSchema = z.object({
