@@ -90,7 +90,7 @@ describe("the lists and labels (D2, D6, D10)", () => {
     expect(HR_EXIT_INTERVIEW_QUESTIONS[0].label).toBe("What is the main reason you're leaving?");
     expect([...hrRetentionHoldReasons]).toEqual(["LEGAL_CLAIM", "INVESTIGATION", "STATUTORY", "OTHER"]);
     expect(Object.keys(HR_RETENTION_HOLD_LABELS).sort()).toEqual([...hrRetentionHoldReasons].sort());
-    expect(Object.keys(HR_RETENTION_BLOCKER_TEXT).sort()).toEqual(["ACTIVE", "HELD", "OPEN_CLAIM", "OPEN_EXIT", "OPEN_RUN", "PENDING_REQUEST"]);
+    expect(Object.keys(HR_RETENTION_BLOCKER_TEXT).sort()).toEqual(["ACTIVE", "CHAT_HELD", "HELD", "OPEN_CLAIM", "OPEN_EXIT", "OPEN_RUN", "PENDING_REQUEST"]);
     expect(HR_EXIT_MAX_DAYS_AHEAD).toBe(365);
     expect(HR_EXIT_RECORD_MAX_DAYS_BACK).toBe(30);
     expect(HR_RETENTION_DEFAULT_YEARS).toBe(8);
@@ -150,7 +150,8 @@ describe("the schemas", () => {
     // The two texts may be absent or blank (null).
     expect(hrExitInterviewSchema.parse({ ...INTERVIEW, wentWell: "  ", improve: undefined })).toEqual({ ...INTERVIEW, wentWell: null, improve: null });
     for (const key of ["mainReason", "managerSupport", "wouldReturn"] as const) {
-      const { [key]: _dropped, ...rest } = INTERVIEW;
+      const rest: Partial<typeof INTERVIEW> = { ...INTERVIEW };
+      delete rest[key];
       expect(messagesOf(hrExitInterviewSchema, rest), key).toEqual([ANSWER_MESSAGE]);
     }
     expect(messagesOf(hrExitInterviewSchema, { ...INTERVIEW, mainReason: "HEALTH" })).toEqual([ANSWER_MESSAGE]);

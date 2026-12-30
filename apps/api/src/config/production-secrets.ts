@@ -9,7 +9,10 @@
  */
 import { createHash } from "node:crypto";
 
+import { parseBuddyKeyRing } from "./buddy-key-ring.js";
+import { mayTryPrivateChat, type TrialServer } from "./buddy-private-trial.js";
 import { parseHrKeyRing } from "./hr-key-ring.js";
+import { parsePushKey } from "./push-key.js";
 
 interface SecretEnv {
   JWT_ACCESS_SECRET: string;
@@ -18,10 +21,14 @@ interface SecretEnv {
   ENCRYPTION_KEY: string;
   /** The HR key ring (config/hr-key-ring.ts). Optional: unset means HR encryption is off. */
   HR_DATA_KEYS?: string;
+  /** The Buddy Chat master keys (config/buddy-key-ring.ts). Optional: unset means Buddy Chat can't be switched on. */
+  BUDDY_DATA_KEYS?: string;
+  /** The key for push notifications (config/push-key.ts). Optional: unset means no push is sent. */
+  WEB_PUSH_PRIVATE_KEY?: string;
 }
 
 /**
- * Every secret the entropy check in server.ts runs over, by name. Each HR ring key is checked on its
+ * Every secret the entropy check in server.ts runs over, by name. Each HR and Buddy Chat ring key is checked on its
  * own, named by version ("HR_DATA_KEYS v2"), so the boot error says which one to replace without
  * printing it. env.ts has already refused a malformed ring by the time server.ts calls this.
  */
@@ -32,18 +39,17 @@ export function productionSecretsToCheck(env: SecretEnv): ReadonlyArray<readonly
     ["PLATFORM_ADMIN_JWT_SECRET", env.PLATFORM_ADMIN_JWT_SECRET],
     ["ENCRYPTION_KEY", env.ENCRYPTION_KEY]
   ];
-  const ring = parseHrKeyRing(env.HR_DATA_KEYS);
-  if (ring) {
-    for (const version of ring.versions()) {
-      secrets.push([`HR_DATA_KEYS v${version}`, ring.keyFor(version)?.toString("hex") ?? ""]);
-    }
+  for (const [name, ring] of [["HR_DATA_KEYS", parseHrKeyRing(env.HR_DATA_KEYS)], ["BUDDY_DATA_KEYS", parseBuddyKeyRing(env.BUDDY_DATA_KEYS)]] as const) {
+    for (const version of ring?.versions() ?? []) secrets.push([`${name} v${version}`, ring?.keyFor(version)?.toString("hex") ?? ""]);
   }
+  const push = parsePushKey(env.WEB_PUSH_PRIVATE_KEY);
+  if (push) secrets.push(["WEB_PUSH_PRIVATE_KEY", push.toString("hex")]);
   return secrets;
 }
 
 /**
- * SHA-256 of (lower-cased) keys this repository itself commits for CI and tests: the HR ring keys
- * and ENCRYPTION_KEYs in scripts/ci-docker.mjs, .github/workflows/ci.yml and apps/api/vitest*.config.ts.
+ * SHA-256 of (lower-cased) keys this repository itself commits for CI and tests: the HR and Buddy Chat
+ * ring keys and ENCRYPTION_KEYs in scripts/ci-docker.mjs, .github/workflows/ci.yml and apps/api/vitest*.config.ts.
  * Stored as fingerprints so no key literal sits here; production-secrets.test.ts re-reads those
  * files and fails when one is added there and not here.
  */
@@ -51,7 +57,9 @@ const REPO_TEST_KEY_SHA256 = new Set([
   "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e",
   "7b9d07f2404b102b3c62fede026097c5ab81668f18414abd8ea560cecb008006",
   "3c4c47e34a43b86db072af6c53b921127c58bd79c0922e222ad1322561709512",
-  "0a54c0def4dfa6dc07f9697696e380b10fdafbb388d474ead55adab7cb337155"
+  "0a54c0def4dfa6dc07f9697696e380b10fdafbb388d474ead55adab7cb337155",
+  "2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737",
+  "5928beb87fd43dcaafcaade42a12ce19affd538f6980a642a16d115821da8408"
 ]);
 
 /** The shortest p such that value[i] === value[i - p] throughout (value.length when none). */
@@ -78,6 +86,13 @@ export function knownWeakSecretProblem(secret: string): string | null {
   const period = smallestPeriod(secret.toLowerCase());
   if (period < secret.length) return `is a ${period}-character pattern repeated`;
   return null;
+}
+
+/** Private chat is not reviewed by an outside team yet, so a live server never runs a trial of it (services/buddy/private/mode.ts asks once more at every request). */
+export function privateTrialInProduction(env: TrialServer & { BUDDY_PRIVATE_TRIAL?: string }): string | null {
+  if (env.BUDDY_PRIVATE_TRIAL === undefined || mayTryPrivateChat(env)) return null;
+  const profile = env.APP_ENV ? ` and APP_ENV=${env.APP_ENV}` : "";
+  return `BUDDY_PRIVATE_TRIAL is set together with NODE_ENV=${env.NODE_ENV}${profile}. A trial of Private chat needs a server of its own with NODE_ENV=development, never a live one.`;
 }
 
 /**

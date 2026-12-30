@@ -1,0 +1,82 @@
+apply plugin: 'com.android.application'
+
+// The one version of the product (VERSION at the top of the repository). 9.0.1 becomes 90001: the stores want a number that only grows.
+def productVersion = file('../../../VERSION').text.trim()
+def (major, minor, patch) = productVersion.tokenize('.')*.toInteger()
+
+android {
+    namespace = "app.timesphere.mobile"
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildToolsVersion = rootProject.ext.buildToolsVersion
+    defaultConfig {
+        applicationId "app.timesphere.mobile"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode major * 10000 + minor * 100 + patch
+        versionName productVersion
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    sourceSets {
+        // For testers the rules of a release hold, so it takes the class without an exception for certificates.
+        forTesters.java.srcDirs += 'src/release/java'
+        // files.js, the same for Android and iPhone.
+        main.assets.srcDirs += '../../native'
+        // The cases for the address and navigation rules, the same for both too.
+        test.resources.srcDirs += '../../rules'
+    }
+    buildTypes {
+        // Unsigned: the owner signs it with a key that is never in this repository (mobile/README.md).
+        release {
+            debuggable false
+            minifyEnabled false
+        }
+        // For testers: a release in everything, but signed with the debug key of the computer that builds it, and with its own name and id so that it can
+        // stand beside the app from the store. Never for the store. (The Android plugin takes no name that starts with "test".)
+        forTesters {
+            initWith release
+            applicationIdSuffix ".tester"
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    // The list of libraries in an encrypted block only Google can read. Not needed to publish.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    lint {
+        abortOnError = true
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.activity:activity:$androidxActivityVersion"
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20250517"
+}
+
+apply from: 'capacitor.build.gradle'

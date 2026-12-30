@@ -92,12 +92,14 @@ import {
   type BackupFrequency,
   type PlatformRole
 } from "@timesheet/shared";
+import { payrollRulesRouter } from "./payroll-rules.controller.js";
 
 export const platformAdminConsoleRouter = Router();
 /** ONE `router.use`, unlike platform-admin.controller.ts's per-route repetition, because every
  *  route on this router is authenticated — there is no `/auth/login` here to keep open. */
 platformAdminConsoleRouter.use(requirePlatformAdmin);
 platformAdminConsoleRouter.use(capturePlatformReason);
+platformAdminConsoleRouter.use("/payroll-rules", payrollRulesRouter);
 
 /*
  * The four capability gates, named once so a route reads as "who may do this" rather than as a
@@ -1384,7 +1386,7 @@ function filesSummary(metadata: unknown) {
   const files = filesOutcomeOf(metadata);
   if (!files) return null;
   if (files.status === "SUCCEEDED") {
-    return { status: files.status, count: files.count, bytes: files.bytes, missing: files.missing, checksum: files.checksum, pruned: Boolean(files.prunedAt) };
+    return { status: files.status, count: files.count, bytes: files.bytes, missing: files.missing, checksum: files.checksum, pruned: Boolean(files.prunedAt), ...(files.note ? { note: files.note } : {}) };
   }
   if (files.status === "RUNNING") return { status: files.status };
   return { status: files.status, reason: files.reason };

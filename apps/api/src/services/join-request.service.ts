@@ -34,6 +34,7 @@ import { passwordSignInRefused } from "./password-sign-in.js";
 import { getEffectiveSeatLimit } from "./plan-limits.service.js";
 import { countActiveSeats } from "./seat-count.service.js";
 import { issueSetPasswordLink } from "./set-password-link.service.js";
+import { ACTOR_TX, lockActor, noteSignIn, orBusy } from "./sign-in-people.js";
 import { grantRefusal, resolveGrantContext } from "./user-authority.service.js";
 import { rememberWorkspaceMembership, tenantBaseUrl } from "./workspace-directory.service.js";
 
@@ -209,6 +210,7 @@ export async function approveJoinRequest(
   let userId: string;
   try {
     userId = await prisma.$transaction(async (tx) => {
+      const by = await (await lockActor(tx, actor))();
       // Conditional on PENDING: two admins approving at once — one wins, the other gets the 409.
       const claimed = await tx.joinRequest.updateMany({
         where: { id, status: "PENDING" },
@@ -230,9 +232,10 @@ export async function approveJoinRequest(
         }
       });
       await tx.userRole.create({ data: { userId: user.id, roleId: roleRow.id } });
+      await noteSignIn(tx, by, "CREATED", { ofId: user.id });
       await tx.joinRequest.update({ where: { id }, data: { createdUserId: user.id } });
       return user.id;
-    });
+    }, ACTOR_TX).catch(orBusy("Someone else is changing accounts right now. Approve again."));
   } catch (error) {
     if ((error as { code?: string }).code === "P2002") {
       throw new AppError(409, "An account with this address was created a moment ago. Approve again to link it.");
@@ -249,7 +252,7 @@ export async function approveJoinRequest(
   if (await passwordSignInRefused(options.orgId)) {
     await mailApproved(row, org.name, `${tenantBaseUrl()}/login`, "Sign in with your company account");
   } else {
-    const actionUrl = await issueSetPasswordLink(userId, SET_PASSWORD_TTL_MS);
+    const actionUrl = await issueSetPasswordLink({ id: userId, email: row.email }, SET_PASSWORD_TTL_MS);
     await mailApproved(row, org.name, actionUrl, "Choose your password");
   }
   return { userId, linked: false };

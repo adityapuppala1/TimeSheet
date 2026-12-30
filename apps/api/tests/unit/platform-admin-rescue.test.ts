@@ -36,6 +36,9 @@ const control = {
   platformAuditLog: { create: vi.fn() },
   orgAuthMethod: { findUnique: vi.fn(), upsert: vi.fn() }
 };
+const noteWorkspaceSignIn = vi.fn(async (..._args: unknown[]) => undefined);
+vi.mock("../../src/services/sign-in-changes.js", async (real) => ({ ...(await real<object>()), noteWorkspaceSignIn }));
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/config/control-prisma.js", () => ({ controlPrisma: control }));
 
 /*
@@ -65,7 +68,10 @@ vi.mock("../../src/middleware/platform-admin-auth.js", async (importActual) => {
 
 const tenant = {
   user: { findFirst: vi.fn(), update: vi.fn(), findMany: vi.fn() },
-  session: { updateMany: vi.fn() }
+  session: { updateMany: vi.fn() },
+  passwordResetToken: { updateMany: vi.fn() },
+  $queryRaw: async () => [],
+  $transaction: async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(tenant)
 };
 // withOrgTenant would resolve the org, decrypt its DSN and open a client; here it just runs the
 // callback with a fake tenant context, which is the whole contract the route depends on.
@@ -197,6 +203,8 @@ describe("reset-admin-password happy path", () => {
 
     const revoke = tenant.session.updateMany.mock.calls[0][0] as { where: Record<string, unknown> };
     expect(revoke.where).toMatchObject({ userId: SUPER.id, revokedAt: null });
+    // And a reset link that was mailed before can't set another one over it.
+    expect(tenant.passwordResetToken.updateMany).toHaveBeenCalledWith({ where: { userId: SUPER.id, usedAt: null }, data: { usedAt: expect.any(Date) } });
 
     // Attributed as a GUEST (a real person, not a member of this tenant) carrying the platform
     // admin's identity in the label — the customer's own log says who did it.
@@ -269,5 +277,14 @@ describe("restore-password-login is recorded in the customer's own log (H3)", ()
       expect.objectContaining({ by: ACTOR.email, reason: REASON }),
       expect.objectContaining({ actorType: "GUEST", actorLabel: `platform-admin:${ACTOR.email}` })
     );
+  });
+
+  it("is written down as a change of how people sign in, and works when that can't be", async () => {
+    const restore = () => request(buildApp()).post(`/api/platform-admin/organizations/${ORG.id}/restore-password-login`).set("X-Platform-Reason", REASON).send();
+    await restore().expect(200);
+    expect(noteWorkspaceSignIn).toHaveBeenCalledWith({ id: null, behind: [] }, "AUTH_METHOD");
+    noteWorkspaceSignIn.mockRejectedValueOnce(new Error("no database"));
+    await restore().expect(200);
+    expect(noteWorkspaceSignIn).toHaveBeenCalledTimes(2);
   });
 });

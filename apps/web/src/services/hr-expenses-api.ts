@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   HrChainTestResult,
   HrExpenseAccess,
+  HrExpenseBatchCreateInput,
   HrExpenseBatchPaidInput,
   HrExpenseBatchRow,
   HrExpenseBatchView,
@@ -81,7 +82,7 @@ export const hrExpensesApi = {
   readReceipt: async (id: string, lineId: string, receiptId: string) => (await api.post<HrReceiptFill>(`${claim(id)}/read-receipt`, { lineId, receiptId })).data,
   sendBack: async (id: string, version: number, note: string) => (await api.post<HrExpenseClaimView>(`${claim(id)}/return`, { version, note })).data,
   batches: async () => (await api.get<{ items: HrExpenseBatchRow[] }>("/hr/expenses/batches")).data.items,
-  createBatch: async (claimIds: string[]) => (await api.post<HrExpenseBatchView>("/hr/expenses/batches", { claimIds })).data,
+  createBatch: async (input: HrExpenseBatchCreateInput) => (await api.post<HrExpenseBatchView>("/hr/expenses/batches", input)).data,
   batch: async (id: string) => (await api.get<HrExpenseBatchView>(batch(id))).data,
   batchCsv: async (id: string) => (await api.get<Blob>(`${batch(id)}.csv`, { responseType: "blob" })).data,
   markPaid: async (id: string, input: HrExpenseBatchPaidInput) => (await api.post<HrExpenseBatchView>(`${batch(id)}/paid`, input)).data,

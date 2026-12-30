@@ -18,6 +18,7 @@ import { useState } from "react";
 import { accountTypeLabels, accountTypes } from "@timesheet/shared";
 import { AlertTriangle, ChevronDown, Download, Loader2, X } from "lucide-react";
 
+import { WorkspacePrivateResetWarning } from "./PrivateResetWarning";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -264,9 +265,11 @@ export function UserBulkBar({
               {confirming === "RESET_PASSWORD" &&
                 "Their current password stops working immediately and they're signed out on every device. Tell them the new one yourself — this doesn't email it."}
               {confirming === "RESEND_WELCOME" && "Sends the welcome email again. Anyone who isn't active is skipped."}
-              {confirming === "FORCE_LOGOUT" && "Ends every session they have. They can sign straight back in."}
+              {confirming === "FORCE_LOGOUT" && "Ends every session they have. They can sign straight back in. To keep somebody out, reset the password or make the account inactive."}
             </DialogDescription>
           </DialogHeader>
+
+          {confirming === "RESET_PASSWORD" && <WorkspacePrivateResetWarning />}
 
           {confirming === "RESET_PASSWORD" && (
             <div className="grid gap-1.5">

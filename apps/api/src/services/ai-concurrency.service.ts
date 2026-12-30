@@ -45,7 +45,7 @@ function gateFor(key: string): Gate {
 
 export type AcquireResult =
   | { ok: true; release: () => void }
-  | { ok: false; reason: "timeout" };
+  | { ok: false; reason: "timeout" | "aborted" };
 
 /**
  * Takes a slot on `key`, waiting up to `waitMs` for one to free up.
@@ -53,8 +53,11 @@ export type AcquireResult =
  * Returns a `release` the caller MUST invoke — in a `finally`, never on the happy path alone.
  * Releasing twice is harmless (guarded), because the alternative is a caller having to reason
  * about whether an error path already released.
+ *
+ * `signal`: the caller stopped waiting. It gets no slot then, and leaves the queue at once.
  */
-export function acquireAiSlot(key: string, maxConcurrent: number, waitMs: number): Promise<AcquireResult> {
+export function acquireAiSlot(key: string, maxConcurrent: number, waitMs: number, signal?: AbortSignal): Promise<AcquireResult> {
+  if (signal?.aborted) return Promise.resolve({ ok: false, reason: "aborted" });
   const gate = gateFor(key);
   // A non-positive ceiling would deadlock every caller forever; treat it as "unconfigured, allow 1"
   // rather than honouring an obviously wrong value.
@@ -66,17 +69,23 @@ export function acquireAiSlot(key: string, maxConcurrent: number, waitMs: number
   }
 
   return new Promise<AcquireResult>((resolve) => {
-    const timer = setTimeout(() => {
+    const giveUp = (reason: "timeout" | "aborted") => {
       // Drop ourselves from the queue so a later release doesn't hand a slot to a caller that has
       // already given up and moved to the next provider — that slot would be leaked.
       const index = gate.waiters.findIndex((w) => w.timer === timer);
       if (index >= 0) gate.waiters.splice(index, 1);
-      resolve({ ok: false, reason: "timeout" });
-    }, waitMs);
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", aborted);
+      resolve({ ok: false, reason });
+    };
+    const aborted = () => giveUp("aborted");
+    const timer = setTimeout(() => giveUp("timeout"), waitMs);
+    signal?.addEventListener("abort", aborted, { once: true });
 
     gate.waiters.push({
       resolve: () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", aborted);
         resolve({ ok: true, release: makeRelease(key) });
       },
       timer

@@ -31,6 +31,7 @@ const ORG = "00000000-0000-4000-8000-000000000001";
 const {
   avatarsDir,
   brandingDir,
+  buddyFilesDir,
   describeStorageLayout,
   documentReadDirs,
   ensureStorageDirectories,
@@ -516,9 +517,10 @@ describe("ensureStorageDirectories and the HR tree's mode", () => {
       withPlatform("linux", () => {
         failures = ensureStorageDirectories();
       });
-      expect(failures).toHaveLength(1);
+      expect(failures).toHaveLength(2);
       expect(failures[0]).toContain(hrDocumentsDir());
-      expect(failures[0]).toContain("700");
+      expect(failures[1]).toContain(buddyFilesDir());
+      for (const failure of failures) expect(failure).toContain("700");
     } finally {
       stat.mockRestore();
       chmod.mockRestore();

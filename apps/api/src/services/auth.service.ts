@@ -10,6 +10,8 @@
  * WHO calls this: `controllers/auth.controller.ts` (password + LDAP), `controllers/sso.controller.ts`
  * (Google/Microsoft/SAML).
  */
+import { randomInt } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { resolveHeldRoles, type RoleName, isAccentId, isAiAnswerStyle, isDensity, isThemeMode, type AiPreferences, type AppearancePreference } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { controlPrisma } from "../config/control-prisma.js";
@@ -19,14 +21,18 @@ import { AppError } from "../middleware/error.js";
 import { audit, type AuditProvenance } from "./audit.service.js";
 import { dispatchInAppToMany, dispatchTransactional } from "./notify.service.js";
 import { templates } from "./mail-templates.js";
+import { endPushOfOthersHere, endPushOfPerson, endPushOfSessions } from "./push/end.js";
 import { getEffectiveSeatLimit } from "./plan-limits.service.js";
 import { countActiveSeats } from "./seat-count.service.js";
 import { rememberWorkspaceMembership, tenantBaseUrl } from "./workspace-directory.service.js";
 import { isMaintenanceActive } from "./maintenance.service.js";
-import { readMfaChallenge, signMfaChallenge, verifyMfaCode, workspaceRequiresMfaCached } from "./mfa.service.js";
-import { findLiveResetToken, issueResetToken, voidOutstandingResetTokens } from "./reset-token.service.js";
+import { challengeExpired, newSessionId, readMfaChallenge, signInStamp, signMfaChallenge, verifyMfaCode, workspaceRequiresMfaCached } from "./mfa.service.js";
+import { findLiveResetToken, issueResetTokenFor, RESET_TOKEN_TTL_MS, voidOutstandingResetTokens } from "./reset-token.service.js";
 import { assertPasswordPolicy } from "../utils/password-policy.js";
 import { syncSubscriptionSeats } from "./billing-sync.service.js";
+import { tellSignInChangedFor } from "./sign-in-changes.js";
+import { ACTOR_TX, byResetLink, lockActor, NOBODY_KNOWN, noteSignIn, orBusy, signInTransaction, unlessCrowded } from "./sign-in-people.js";
+import { runInBackground } from "../utils/run-in-background.js";
 import { emailDomainOf, jitRefusalReason, loadJitPolicy } from "./sso-jit.service.js";
 import type { SsoProviderType } from "./sso.service.js";
 import {
@@ -146,14 +152,17 @@ export async function buildProfilePayload(userId: string): Promise<ProfilePayloa
  * write — no JWT re-issue needed, the access token carries no role claims at all.
  */
 export async function switchActiveRole(userId: string, targetRole: RoleName) {
-  const held = await prisma.userRole.findFirst({
-    where: { userId, role: { name: targetRole } },
-    select: { roleId: true }
-  });
-  if (!held) throw new AppError(403, "You don't hold that role.");
-
-  const before = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { role: { select: { name: true } } } });
-  await prisma.user.update({ where: { id: userId }, data: { roleId: held.roleId } });
+  const before = await prisma
+    .$transaction(async (tx) => {
+      // Whoever takes a role away holds the same row: a role that is gone by now can't come back by this.
+      await lockActor(tx, { id: userId }, [userId]);
+      const held = await tx.userRole.findFirst({ where: { userId, role: { name: targetRole } }, select: { roleId: true } });
+      if (!held) throw new AppError(403, "You don't hold that role.");
+      const found = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { role: { select: { name: true } } } });
+      await tx.user.update({ where: { id: userId }, data: { roleId: held.roleId } });
+      return found;
+    }, ACTOR_TX)
+    .catch(orBusy(ACCOUNT_BUSY));
   await audit(userId, "user.role_switched", "User", userId, { from: before.role.name, to: targetRole });
 
   return buildProfilePayload(userId);
@@ -170,7 +179,7 @@ export async function switchActiveRole(userId: string, targetRole: RoleName) {
  * locked. And never given a password: metadata carries the address tried, nothing typed into the
  * password field.
  */
-function auditAuthEvent(
+export function auditAuthEvent(
   actorId: string | undefined,
   action: string,
   entityId: string | undefined,
@@ -404,13 +413,110 @@ async function enforceSessionCap(userId: string, keepId: string): Promise<number
   return doomed.length;
 }
 
+/** As stored in Session.authMethod. */
+type SessionMethod = "PASSWORD" | `SSO_${SsoProviderType}` | null;
+
+const ACCOUNT_BUSY = "This account is being changed right now. Wait a moment and try again.";
+const ONLY_SINGLE_SIGN_ON = "Password sign-in is disabled for this workspace — use your organization's SSO login instead.";
+const invalidCredentials = () => new AppError(401, "Invalid email or password");
+const notActive = (code?: string) => new AppError(403, "Account is not active", code ? { code } : undefined);
+
+/** What a sign-in is judged by once more when its session is made. */
+const SIGN_IN_ACCOUNT = { id: true, email: true, passwordHash: true, status: true, deletedAt: true, isAgent: true, mfaEnabled: true, mfaSecret: true } as const;
+type SignInAccount = Prisma.UserGetPayload<{ select: typeof SIGN_IN_ACCOUNT }>;
+/** Throws what the person is told when this account may not be signed in to any more by what they proved. */
+type StillGood = (account: SignInAccount, tx: Prisma.TransactionClient) => Promise<void>;
+
+/** Is this way of signing in still switched on? */
+async function assertMethodOn(orgId: string, method: SessionMethod): Promise<void> {
+  if (method === null) return;
+  if (method === "PASSWORD") {
+    if (await passwordSignInDisabled(orgId)) throw new AppError(403, ONLY_SINGLE_SIGN_ON);
+    return;
+  }
+  const providerType = method.slice("SSO_".length) as SsoProviderType;
+  const config = await controlPrisma.orgSsoConfig.findUnique({ where: { organizationId_providerType: { organizationId: orgId, providerType } }, select: { isEnabled: true } });
+  if (!config?.isEnabled) throw new AppError(403, "This way of signing in was switched off. Go back to the sign-in page and use another one.");
+}
+
+/** How long a session lives from the sign-in on. Nothing makes it longer afterwards. */
+const sessionLifetimeMs = (rememberMe: boolean | null | undefined): number => (rememberMe ? 30 : env.REFRESH_TOKEN_TTL_DAYS) * 24 * 60 * 60 * 1000;
+/** When somebody last signed in to this session. `createdAt` is older when the browser's row was used again. */
+export const signedInAt = (session: { expiresAt: Date; rememberMe: boolean | null }): Date => new Date(session.expiresAt.getTime() - sessionLifetimeMs(session.rememberMe));
+
+interface SessionOptions {
+  /** Passed only by PASSWORD sign-in; SSO and LDAP leave it out and keep the expiring refresh cookie they have always had. */
+  rememberMe?: boolean;
+  /** Names the way in: only "PASSWORD" meets the mustChangePassword gate (middleware/auth.ts), and the provider of the others counts when somebody decides
+   *  about an investigation (services/buddy/investigations/people.ts). */
+  authMethod: SessionMethod;
+  /** Asked with the account locked, just before the session is made: checking a password takes a quarter of a second, a second step minutes, and in between the
+   *  password can be reset or the account made inactive. */
+  stillGood: StillGood;
+  /** The one session that a second step can become. */
+  sessionId?: string;
+  userAgent?: string;
+  ipAddress?: string;
+  deviceId?: string;
+}
+
+/**
+ * ONE BROWSER, ONE ROW.
+ *
+ * Signing in again from a device that already has a live session REPLACES that session rather
+ * than adding a second one — new secret, new expiry, same row. This is the whole fix: without
+ * it every sign-in INSERTed, and since nothing ever reaped them, one person on one machine
+ * accumulated one "active device" per sign-in.
+ *
+ * MATCHED ON USER AGENT TOO, not on `deviceId` alone. The cookie is not an authenticator and is
+ * never treated as one — pairing it with the browser string means a copied or stale cookie
+ * cannot silently take over a different browser's row, and the failure mode when they disagree
+ * is the harmless old behaviour (a new row) rather than a hijacked one.
+ *
+ * The grace-window fields are cleared: this is a fresh credential, not a rotation, so the
+ * previous secret must stop working immediately. Another tab can still send it a moment later:
+ * see `signedInAMomentAgo`.
+ *
+ * THE SAME ROW ONLY FOR THE SAME WAY IN, and never for a second step, whose session has an id of its own. What a tab still does in the old session would
+ * otherwise count as done by the new way of signing in. The old row of this browser ends then, so the list of devices stays as long as it was, and its other
+ * tabs go on with the new cookie.
+ */
+async function saveSession(tx: Prisma.TransactionClient, userId: string, refreshHash: string, opts: SessionOptions): Promise<{ id: string; expiresAt: Date }> {
+  // Two answers to one second step at the same moment: the account is locked, so the later one finds the session of the first.
+  if (opts.sessionId && (await tx.session.findUnique({ where: { id: opts.sessionId }, select: { id: true } }))) throw challengeExpired();
+  const before = opts.deviceId
+    ? await tx.session.findFirst({
+        where: { userId, deviceId: opts.deviceId, revokedAt: null, expiresAt: { gt: new Date() }, userAgent: opts.userAgent ?? null },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, authMethod: true }
+      })
+    : null;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + sessionLifetimeMs(opts.rememberMe));
+  const data = {
+    refreshHash,
+    expiresAt,
+    ipAddress: opts.ipAddress,
+    // Signing in IS activity. Without this a brand-new row reads as "never used" to every
+    // idle-based sweep and to the Profile page's "Last used" column alike.
+    lastSeenAt: now,
+    rememberMe: opts.rememberMe ?? null,
+    authMethod: opts.authMethod
+  };
+  if (before && !opts.sessionId && before.authMethod === opts.authMethod) {
+    await tx.session.update({ where: { id: before.id }, data: { ...data, previousRefreshHash: null, refreshRotatedAt: null } });
+    return { id: before.id, expiresAt };
+  }
+  if (before) await tx.session.update({ where: { id: before.id }, data: { revokedAt: now } });
+  // `createdAt` is the moment `expiresAt` was counted from: `signedInAMomentAgo` tells a new row from one that is used again by it.
+  const { id } = await tx.session.create({ data: { ...(opts.sessionId ? { id: opts.sessionId } : {}), userId, userAgent: opts.userAgent, deviceId: opts.deviceId, createdAt: now, ...data } });
+  return { id, expiresAt };
+}
+
 async function establishSession(
   user: { id: string },
   orgId: string,
-  /** `rememberMe` and `authMethod` are passed only by PASSWORD sign-in. Left undefined (SSO, LDAP)
-   *  both are stored as NULL: the expiring refresh cookie those paths have always had, and no
-   *  mustChangePassword gate (middleware/auth.ts). */
-  opts: { rememberMe?: boolean; authMethod?: "PASSWORD"; userAgent?: string; ipAddress?: string; deviceId?: string }
+  opts: SessionOptions
 ) {
   // MAINTENANCE GATE, at the one place every login method funnels through — password, Google,
   // Microsoft, SAML and LDAP all terminate here, so none of them can become the forgotten side
@@ -418,10 +524,9 @@ async function establishSession(
   // during maintenance should still say "wrong password"). SUPER_ADMIN passes — someone has to
   // be able to get in, do the maintenance, and switch it off. One light query per LOGIN, not
   // per request.
-  const roleRow = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { firstLoginAt: true, isAgent: true, email: true, role: { select: { name: true } } }
-  });
+  const roleRow = await unlessCrowded(() =>
+    prisma.user.findUnique({ where: { id: user.id }, select: { firstLoginAt: true, isAgent: true, email: true, role: { select: { name: true } } } })
+  );
 
   /**
    * AGENT IDENTITIES CAN NEVER AUTHENTICATE (decision 2, docs/AGENTIC_WORK_MANAGEMENT.md §7).
@@ -447,71 +552,31 @@ async function establishSession(
     });
   }
 
-  const days = opts.rememberMe ? 30 : env.REFRESH_TOKEN_TTL_DAYS;
   const refreshSecret = opaqueToken();
-  const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
   const refreshHash = await hashToken(refreshSecret);
 
   /**
-   * ONE BROWSER, ONE ROW.
-   *
-   * Signing in again from a device that already has a live session REPLACES that session rather
-   * than adding a second one — new secret, new expiry, same row. This is the whole fix: without
-   * it every sign-in INSERTed, and since nothing ever reaped them, one person on one machine
-   * accumulated one "active device" per sign-in.
-   *
-   * MATCHED ON USER AGENT TOO, not on `deviceId` alone. The cookie is not an authenticator and is
-   * never treated as one — pairing it with the browser string means a copied or stale cookie
-   * cannot silently take over a different browser's row, and the failure mode when they disagree
-   * is the harmless old behaviour (a new row) rather than a hijacked one.
-   *
-   * The grace-window fields are cleared: this is a fresh credential, not a rotation, so the
-   * previous secret must stop working immediately.
+   * ONE TRANSACTION, WITH THE ACCOUNT LOCKED FIRST. Whoever sets a password, or makes the account inactive, holds the same row. So a session is there before
+   * that, and ends with it, or `stillGood` refuses it here. Nothing slow is done under the lock.
    */
-  const reusable = opts.deviceId
-    ? await prisma.session.findFirst({
-        where: {
-          userId: user.id,
-          deviceId: opts.deviceId,
-          revokedAt: null,
-          expiresAt: { gt: new Date() },
-          userAgent: opts.userAgent ?? null
-        },
-        orderBy: { createdAt: "desc" },
-        select: { id: true }
-      })
-    : null;
+  const session = await signInTransaction(ACCOUNT_BUSY, async (tx) => {
+    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${user.id} FOR UPDATE`;
+    const account = await tx.user.findUnique({ where: { id: user.id }, select: SIGN_IN_ACCOUNT });
+    if (!account || account.isAgent) throw invalidCredentials();
+    await opts.stillGood(account, tx);
+    await assertMethodOn(orgId, opts.authMethod);
+    const made = await saveSession(tx, user.id, refreshHash, opts);
+    // firstLoginAt is written exactly once, then never touched again — pre-existing accounts keep
+    // null (unknown) rather than a backfilled guess. Same write as lastLoginAt, so no extra query.
+    await tx.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date(), ...(roleRow?.firstLoginAt ? {} : { firstLoginAt: new Date() }) }
+    });
+    return made;
+  });
 
-  const session = reusable
-    ? await prisma.session.update({
-        where: { id: reusable.id },
-        data: {
-          refreshHash,
-          previousRefreshHash: null,
-          refreshRotatedAt: null,
-          ipAddress: opts.ipAddress,
-          expiresAt,
-          lastSeenAt: new Date(),
-          // A re-used row takes on THIS sign-in's choice and method, or it would keep the old one's.
-          rememberMe: opts.rememberMe ?? null,
-          authMethod: opts.authMethod ?? null
-        }
-      })
-    : await prisma.session.create({
-        data: {
-          userId: user.id,
-          refreshHash,
-          userAgent: opts.userAgent,
-          ipAddress: opts.ipAddress,
-          deviceId: opts.deviceId,
-          expiresAt,
-          // Signing in IS activity. Without this a brand-new row reads as "never used" to every
-          // idle-based sweep and to the Profile page's "Last used" column alike.
-          lastSeenAt: new Date(),
-          rememberMe: opts.rememberMe ?? null,
-          authMethod: opts.authMethod ?? null
-        }
-      });
+  // A shared browser: pushes for whoever used it before end here (services/push/end.ts).
+  await endPushOfOthersHere(opts.deviceId, user.id);
 
   // The ceiling for everything `deviceId` cannot cover — cookie-less clients, rows predating the
   // column, and genuinely many devices. Best-effort: a failure here must never turn a successful
@@ -519,12 +584,6 @@ async function establishSession(
   await enforceSessionCap(user.id, session.id).catch((error) =>
     console.warn(`[auth] session cap sweep failed for ${user.id}: ${(error as Error).message}`)
   );
-  // firstLoginAt is written exactly once, then never touched again — pre-existing accounts keep
-  // null (unknown) rather than a backfilled guess. Same write as lastLoginAt, so no extra query.
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLoginAt: new Date(), ...(roleRow?.firstLoginAt ? {} : { firstLoginAt: new Date() }) }
-  });
 
   // WORKSPACE DISCOVERY INDEX, written HERE for the same reason the maintenance and agent gates
   // above are: this is the one function password, Google, Microsoft, SAML and LDAP all funnel
@@ -534,8 +593,8 @@ async function establishSession(
 
   return {
     accessToken: signAccessToken(user.id, session.id, orgId),
-    refreshToken: `${signRefreshToken(user.id, session.id, days, orgId)}.${refreshSecret}`,
-    refreshTokenExpiresAt: expiresAt,
+    refreshToken: `${signRefreshToken(user.id, session.id, sessionLifetimeMs(opts.rememberMe) / (24 * 60 * 60 * 1000), orgId)}.${refreshSecret}`,
+    refreshTokenExpiresAt: session.expiresAt,
     /** False only for an unticked "Remember me" — see utils/refresh-cookie.ts#refreshCookieOptions. */
     persistentCookie: opts.rememberMe !== false
   };
@@ -554,10 +613,10 @@ export async function login(
   checkAccountLockout(orgId, email);
 
   if (await passwordSignInDisabled(orgId)) {
-    throw new AppError(403, "Password sign-in is disabled for this workspace — use your organization's SSO login instead.");
+    throw new AppError(403, ONLY_SINGLE_SIGN_ON);
   }
 
-  const user = await prisma.user.findUnique({ where: { email }, include: PROFILE_INCLUDE });
+  const user = await unlessCrowded(() => prisma.user.findUnique({ where: { email }, include: PROFILE_INCLUDE }));
   // Always run one bcrypt round, even when the account doesn't exist. Comparing the supplied
   // password against a constant sentinel hash equalizes the response time with the wrong-password
   // path, so the "Invalid email or password" reply — already identical in body and status — is
@@ -568,11 +627,11 @@ export async function login(
     recordFailedLogin(orgId, email);
     // The address tried, never the password. An unknown address has no actor to name.
     await auditAuthEvent(user && !user.deletedAt ? user.id : undefined, "auth.login_failed", user?.id, { email, method: "PASSWORD", reason: "invalid_credentials" }, { actorType: "GUEST", actorLabel: "sign-in form", ipAddress });
-    throw new AppError(401, "Invalid email or password");
+    throw invalidCredentials();
   }
   if (user.status !== "ACTIVE") {
     await auditAuthEvent(user.id, "auth.login_failed", user.id, { email, method: "PASSWORD", reason: "inactive" }, { actorType: "GUEST", actorLabel: "sign-in form", ipAddress });
-    throw new AppError(403, "Account is not active");
+    throw notActive();
   }
   clearFailedLogins(orgId, email);
 
@@ -580,10 +639,17 @@ export async function login(
   // challenge proves only the password step (mfa.service.ts#signMfaChallenge) and lasts 5 minutes.
   if (user.mfaEnabled) {
     await auditAuthEvent(user.id, "auth.login_mfa_challenged", user.id, { method: "PASSWORD" }, { ipAddress });
-    return { mfaRequired: true as const, mfaToken: signMfaChallenge({ sub: user.id, org: orgId, rememberMe }) };
+    return { mfaRequired: true as const, mfaToken: signMfaChallenge({ sub: user.id, org: orgId, rememberMe, sid: newSessionId(), stamp: await signInStamp(prisma, user) }) };
   }
 
-  const session = await establishSession(user, orgId, { rememberMe, authMethod: "PASSWORD", userAgent, ipAddress, deviceId });
+  const stillGood: StillGood = async (account) => {
+    // The password that was checked is not theirs any more: what a wrong one says.
+    if (account.deletedAt || account.passwordHash !== user.passwordHash) throw invalidCredentials();
+    if (account.status !== "ACTIVE") throw notActive();
+    // Two-factor was switched on meanwhile: from the beginning, to be asked for the code.
+    if (account.mfaEnabled) throw challengeExpired();
+  };
+  const session = await establishSession(user, orgId, { rememberMe, authMethod: "PASSWORD", stillGood, userAgent, ipAddress, deviceId });
   await auditAuthEvent(user.id, "auth.login_succeeded", user.id, { method: "PASSWORD", rememberMe }, { ipAddress });
   // The workspace requires two-factor and this person has none yet: the SPA goes straight to setup
   // (requireAuth holds the session there anyway — this only saves a refused request first).
@@ -599,9 +665,16 @@ export async function login(
 export async function completeMfaLogin(mfaToken: string, code: string, userAgent?: string, ipAddress?: string, deviceId?: string) {
   const { orgId } = requireTenantContext();
   const challenge = readMfaChallenge(mfaToken);
-  if (challenge.org !== orgId) throw new AppError(401, "That sign-in has expired. Enter your email and password again.", { code: "MFA_CHALLENGE_EXPIRED" });
+  if (challenge.org !== orgId) throw challengeExpired();
   const user = await prisma.user.findUnique({ where: { id: challenge.sub }, include: PROFILE_INCLUDE });
-  if (!user || user.deletedAt || user.status !== "ACTIVE") throw new AppError(401, "Invalid email or password");
+  if (!user) throw invalidCredentials();
+  // Asked before the code is looked at, so that none is spent for nothing, and again when the session is made.
+  const stillGood: StillGood = async (account, tx) => {
+    if (account.deletedAt || account.status !== "ACTIVE") throw invalidCredentials();
+    if (!account.mfaEnabled || (await signInStamp(tx, account)) !== challenge.stamp) throw challengeExpired();
+  };
+  await stillGood(user, prisma);
+  if (await prisma.session.findUnique({ where: { id: challenge.sid }, select: { id: true } })) throw challengeExpired();
   checkAccountLockout(orgId, user.email);
   let method: "totp" | "recovery";
   try {
@@ -612,7 +685,11 @@ export async function completeMfaLogin(mfaToken: string, code: string, userAgent
     throw error;
   }
   clearFailedLogins(orgId, user.email);
-  const session = await establishSession(user, orgId, { rememberMe: challenge.rememberMe, authMethod: "PASSWORD", userAgent, ipAddress, deviceId });
+  const session = await establishSession(user, orgId, { rememberMe: challenge.rememberMe, authMethod: "PASSWORD", stillGood, sessionId: challenge.sid, userAgent, ipAddress, deviceId }).catch((error: unknown) => {
+    // The code was used up: the same one would be refused.
+    if (error instanceof AppError && (error.code === "SIGN_IN_CROWDED" || error.code === "USER_BUSY")) throw new AppError(error.statusCode, `${error.message} You need a new code.`, { code: error.code });
+    throw error;
+  });
   await auditAuthEvent(user.id, "auth.login_succeeded", user.id, { method: "PASSWORD", rememberMe: challenge.rememberMe, secondFactor: method }, { ipAddress });
   return { ...session, user: await passwordLoginUser(user) };
 }
@@ -694,20 +771,24 @@ async function provisionSsoUser(orgId: string, identity: SsoLoginIdentity) {
   }
 
   const employeeRole = await prisma.role.findUniqueOrThrow({ where: { name: "EMPLOYEE" } });
-  const created = await prisma.user.create({
-    data: {
-      name: identity.name || identity.email.split("@")[0],
-      email: identity.email,
-      passwordHash: await hashPassword(opaqueToken()),
-      roleId: employeeRole.id,
-      status: "ACTIVE",
-      emailVerifiedAt: new Date(),
-      userRoles: { create: { roleId: employeeRole.id } },
-      notificationPreference: { create: {} }
-    },
-    include: PROFILE_INCLUDE
+  const passwordHash = await hashPassword(opaqueToken());
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        name: identity.name || identity.email.split("@")[0],
+        email: identity.email,
+        passwordHash,
+        roleId: employeeRole.id,
+        status: "ACTIVE",
+        emailVerifiedAt: new Date(),
+        userRoles: { create: { roleId: employeeRole.id } },
+        notificationPreference: { create: {} }
+      },
+      include: PROFILE_INCLUDE
+    });
+    await noteSignIn(tx, NOBODY_KNOWN, "CREATED", { ofId: user.id });
+    return user;
   });
-
   const emailDomain = emailDomainOf(identity.email);
   await audit(created.id, "user.sso_provisioned", "User", created.id, { provider: identity.provider ?? "UNKNOWN", emailDomain });
   await rememberWorkspaceMembership(orgId, created.email);
@@ -786,9 +867,13 @@ export async function completeSsoLogin(
   const user = (await prisma.user.findUnique({ where: { email: identity.email }, include: PROFILE_INCLUDE })) ?? (await provisionSsoUser(orgId, identity));
 
   // The code is what sso.controller.ts turns into `?sso_error=inactive` on the login page.
-  if (user.deletedAt || user.status !== "ACTIVE") throw new AppError(403, "Account is not active", { code: "SSO_INACTIVE" });
+  if (user.deletedAt || user.status !== "ACTIVE") throw notActive("SSO_INACTIVE");
 
-  const session = await establishSession(user, orgId, { userAgent, ipAddress, deviceId });
+  const stillGood: StillGood = async (account) => {
+    // The provider vouched for an address, and this account may have another one by now.
+    if (account.deletedAt || account.status !== "ACTIVE" || account.email.toLowerCase() !== user.email.toLowerCase()) throw notActive("SSO_INACTIVE");
+  };
+  const session = await establishSession(user, orgId, { authMethod: identity.provider ? `SSO_${identity.provider}` : null, stillGood, userAgent, ipAddress, deviceId });
   await recordSsoSignIn(user.id, identity);
   const access = await profileAccess(user.role);
 
@@ -832,6 +917,10 @@ export async function completeSsoLogin(
  * secret to keep working for a short window closes that false positive while still catching
  * real replay (a secret reused well after it was last rotated).
  *
+ * A NEW SIGN-IN OF THE SAME BROWSER takes over its row with a secret of its own, and another tab may be sending
+ * the old one at that moment (`signedInAMomentAgo`). For the same 30 seconds that is refused, and nothing more: the
+ * old secret is worth nothing, but it is no theft either, and revoking would end the session that was just made.
+ *
  * The session's own `expiresAt` (set once at login, "remember me" 30d vs default 14d) is
  * never extended by rotation — that bounds how long a session can live in total regardless
  * of how often it's refreshed, rather than sliding forward forever on activity.
@@ -867,12 +956,22 @@ function readRefreshToken(refreshToken: unknown): { payload: { sub: string; sid:
 }
 
 /**
+ * Did this browser sign in again a moment ago, in the row it had? Nobody writes that down, and a refresh since then has written its own time over the row's. But `expiresAt` is
+ * counted from the sign-in and never moves, and the row is older than that only when it was used again.
+ */
+function signedInAMomentAgo(session: { createdAt: Date; expiresAt: Date; rememberMe: boolean | null }): boolean {
+  const last = signedInAt(session).getTime();
+  return last > session.createdAt.getTime() && Math.abs(Date.now() - last) < REFRESH_GRACE_PERIOD_MS;
+}
+
+/**
  * Which of the session's secrets this one is — the CURRENT one, or the PREVIOUS one replayed inside
  * the grace window. Anything else is a stale or stolen secret: the session is revoked and a 401
- * thrown, so the legitimate owner is forced to sign in again.
+ * thrown, so the legitimate owner is forced to sign in again. Only just after a new sign-in of the
+ * same browser is it the 401 alone.
  */
 async function matchRefreshSecret(
-  session: { id: string; refreshHash: string; previousRefreshHash: string | null; refreshRotatedAt: Date | null },
+  session: { id: string; refreshHash: string; previousRefreshHash: string | null; refreshRotatedAt: Date | null; createdAt: Date; expiresAt: Date; rememberMe: boolean | null },
   secret: string
 ): Promise<"current" | "previous"> {
   if (await verifyTokenHash(secret, session.refreshHash)) return "current";
@@ -882,6 +981,7 @@ async function matchRefreshSecret(
     Date.now() - session.refreshRotatedAt.getTime() < REFRESH_GRACE_PERIOD_MS;
   if (withinGracePeriod && (await verifyTokenHash(secret, session.previousRefreshHash!))) return "previous";
 
+  if (signedInAMomentAgo(session)) throw new AppError(401, "Refresh token expired");
   await prisma.session.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
   throw new AppError(401, "Invalid refresh token");
 }
@@ -929,6 +1029,7 @@ export async function refresh(refreshToken: unknown) {
 
   const accessToken = signAccessToken(payload.sub, session.id, orgId);
 
+  const replay = { accessToken, refreshToken: null, refreshTokenExpiresAt: session.expiresAt, persistentCookie: session.rememberMe !== false };
   if ((await matchRefreshSecret(session, secret)) === "previous") {
     // A GRACE-WINDOW REPLAY of the secret that was just rotated away — a second tab, a retried
     // request. It gets an ACCESS token and nothing else: no new secret, no write, and (in the
@@ -937,15 +1038,22 @@ export async function refresh(refreshToken: unknown) {
     // — two responses can land in either order — the next refresh matched nothing and the whole
     // session was revoked as a theft. With nothing written, whichever secret the jar holds is valid.
     // The window itself stays anchored to the first rotation, so replays cannot keep it open.
-    return { accessToken, refreshToken: null, refreshTokenExpiresAt: session.expiresAt, persistentCookie: session.rememberMe !== false };
+    return replay;
   }
 
   // First rotation off this secret: anchor a new grace window to it.
   const newSecret = opaqueToken();
-  await prisma.session.update({
-    where: { id: session.id },
+  // Only while the secret that was checked is still the row's: hashing takes a moment, and a new sign-in of this browser or another tab may have replaced it.
+  const { count } = await prisma.session.updateMany({
+    where: { id: session.id, refreshHash: session.refreshHash, revokedAt: null },
     data: { previousRefreshHash: session.refreshHash, refreshHash: await hashToken(newSecret), refreshRotatedAt: new Date() }
   });
+  if (count === 0) {
+    const now = await prisma.session.findUnique({ where: { id: session.id }, select: { revokedAt: true, previousRefreshHash: true } });
+    if (!now || now.revokedAt || now.previousRefreshHash !== session.refreshHash) throw new AppError(401, "Refresh token expired");
+    // Another tab was a moment earlier with the same one: a replay as above, and the cookie is the one that tab was given.
+    return replay;
+  }
 
   const remainingDays = Math.max(1 / 24, (session.expiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
 
@@ -1019,6 +1127,7 @@ export async function endSessions(
     revoked += (await prisma.session.updateMany({ where: { id: { in: ids }, userId: sub, revokedAt: null }, data: { revokedAt: now } })).count;
   }
   if (named.length > 0) {
+    await endPushOfSessions(named.map((entry) => entry.sid));
     await auditAuthEvent(named[0].sub, "auth.logout", named[0].sub, { sessionsEnded: revoked }, { ipAddress });
     return { userId: named[0].sub, revoked };
   }
@@ -1027,6 +1136,7 @@ export async function endSessions(
   // person's sessions — and only for an UNEXPIRED one, as the requireAuth-guarded route demanded.
   if (token && fromAccess && claimsFrom(() => verifyAccessToken(token), orgId)) {
     const { count } = await prisma.session.updateMany({ where: { userId: fromAccess.sub, revokedAt: null }, data: { revokedAt: now } });
+    await endPushOfPerson(fromAccess.sub);
     await auditAuthEvent(fromAccess.sub, "auth.logout", fromAccess.sub, { sessionsEnded: count }, { ipAddress });
     return { userId: fromAccess.sub, revoked: count };
   }
@@ -1053,26 +1163,35 @@ export async function changePassword(userId: string, currentPassword: string, ne
   if (await verifyPassword(nextPassword, user.passwordHash)) {
     throw new AppError(422, "Your new password must be different from your current one.");
   }
-  // Choosing their own password clears the "admin knows this password" prompt flag.
-  await prisma.user.update({
-    where: { id: userId },
-    data: { passwordHash: await hashPassword(nextPassword), mustChangePassword: false }
+  // Hashed before the lock, for the same reason as in `resetPassword`.
+  const passwordHash = await hashPassword(nextPassword);
+  await signInTransaction(ACCOUNT_BUSY, async (tx) => {
+    // ONLY WHILE THE PRESENT PASSWORD IS THE ONE THAT WAS CHECKED, and the session is still theirs. Checking and hashing take most of a second: a
+    // reset in that time is newer than this, and must not be undone by it.
+    await lockActor(tx, { id: userId, sessionId: currentSessionId }, [userId]);
+    const now = await tx.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+    if (now?.passwordHash !== user.passwordHash) {
+      throw new AppError(409, "Your password was changed a moment ago, so this change was not made. Sign in with the new password, or ask for a reset link.", { code: "PASSWORD_CHANGED" });
+    }
+    // Choosing their own password clears the "admin knows this password" prompt flag.
+    await tx.user.update({ where: { id: userId }, data: { passwordHash, mustChangePassword: false } });
+    // A reset link mailed before this change would otherwise still replace the password just chosen.
+    await voidOutstandingResetTokens(userId, tx);
+    // Revoke every other session — a password change is exactly the moment to assume any
+    // other active session might belong to someone who shouldn't have access anymore.
+    await tx.session.updateMany({
+      where: { userId, revokedAt: null, ...(currentSessionId ? { id: { not: currentSessionId } } : {}) },
+      data: { revokedAt: new Date() }
+    });
   });
-  // A reset link mailed before this change would otherwise still replace the password just chosen.
-  await voidOutstandingResetTokens(userId);
-  // Revoke every other session — a password change is exactly the moment to assume any
-  // other active session might belong to someone who shouldn't have access anymore.
-  await prisma.session.updateMany({
-    where: { userId, revokedAt: null, ...(currentSessionId ? { id: { not: currentSessionId } } : {}) },
-    data: { revokedAt: new Date() }
-  });
+  // This session goes on, so its device would too. Whoever changes a password wants to start again with what is connected to the account.
+  await endPushOfPerson(userId);
   await auditAuthEvent(userId, "auth.password_changed", userId, { via: "profile" }, { ipAddress });
   mailPasswordChanged(user, "from your profile");
 }
 
 /* ============================== Password reset ============================== */
 
-const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 /**
  * Reset links one address may be sent per hour (audit #5). Counted from `PasswordResetToken` rows —
  * the database is the one store every API replica shares, where an in-memory counter would give
@@ -1092,6 +1211,22 @@ async function passwordSignInDisabled(orgId: string): Promise<boolean> {
 }
 
 /** Always succeeds from the caller's point of view (no user enumeration) — only actually creates a token + sends mail if the email matches a real, active account. */
+/** Pauses between tries, in ms: about a minute in all, as long as the longest change of many accounts may take. */
+const RESET_LINK_PAUSES = [250, 500, 1000, 2000, 4000, 8000, 16_000, 30_000];
+/** Anybody can ask for a link, so a request that finds the account being changed never waits with a connection in its hand: it lets go and comes back.
+ *  Nobody waits for it, the answer has been sent. */
+async function linkOnceFree(user: { id: string; email: string }, allowed: (tx: Prisma.TransactionClient) => Promise<boolean>): Promise<string | null> {
+  for (const pause of RESET_LINK_PAUSES) {
+    try {
+      return await issueResetTokenFor(user, RESET_TOKEN_TTL_MS, { allowed, wait: false });
+    } catch (error) {
+      if (!(error instanceof AppError && error.code === "USER_BUSY")) throw error;
+      await new Promise((r) => setTimeout(r, randomInt(pause / 2, pause * 2)));
+    }
+  }
+  return issueResetTokenFor(user, RESET_TOKEN_TTL_MS, { allowed, wait: false });
+}
+
 export async function requestPasswordReset(email: string, ipAddress?: string): Promise<{ resetUrl: string; user: { id: string; name: string; email: string } } | null> {
   if (await passwordSignInDisabled(requireTenantContext().orgId)) return null;
 
@@ -1099,12 +1234,11 @@ export async function requestPasswordReset(email: string, ipAddress?: string): P
   if (!user || user.deletedAt || user.status !== "ACTIVE") return null;
 
   // Past the cap the caller still answers its usual 202 — it already has — and simply sends nothing.
-  const recent = await prisma.passwordResetToken.count({
-    where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } }
-  });
-  if (recent >= RESET_LINKS_PER_ADDRESS_PER_HOUR) return null;
-
-  const rawToken = await issueResetToken(user.id, RESET_TOKEN_TTL_MS);
+  // Counted under the lock, so that several requests at once can't all be the third.
+  const underTheCap = async (tx: Prisma.TransactionClient) =>
+    (await tx.passwordResetToken.count({ where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } } })) < RESET_LINKS_PER_ADDRESS_PER_HOUR;
+  const rawToken = await linkOnceFree(user, underTheCap);
+  if (rawToken === null) return null;
   // Whoever asked has no session — the row names the account the link was sent for.
   await auditAuthEvent(undefined, "auth.password_reset_requested", user.id, { email: user.email }, { actorType: "GUEST", actorLabel: "forgot-password form", ipAddress });
 
@@ -1151,7 +1285,11 @@ export async function resetPassword(rawToken: string, nextPassword: string, ipAd
   // Hashed BEFORE the transaction: a cost-12 bcrypt round is ~250 ms, and holding row locks for it
   // would serialise every other write to these rows behind one person's reset.
   const passwordHash = await hashPassword(nextPassword);
-  await prisma.$transaction(async (tx) => {
+  await signInTransaction(ACCOUNT_BUSY, async (tx) => {
+    // The account first, as everywhere: a sign-in or a change under way is before this and ends with it, or finds the new password.
+    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${match.userId} FOR UPDATE`;
+    const now = await tx.user.findUnique({ where: { id: match.userId }, select: { status: true, deletedAt: true } });
+    if (now?.status !== "ACTIVE" || now.deletedAt) throw new AppError(422, INVALID_RESET_LINK);
     // SPENT BY ONE CONDITIONAL UPDATE, and the count is the verdict. Reading `usedAt` and then
     // writing it let two concurrent submissions of the same link both see "unused" and both
     // succeed; only one of them can flip it here.
@@ -1164,7 +1302,10 @@ export async function resetPassword(rawToken: string, nextPassword: string, ipAd
     // (set by admin creation/reset) has served its purpose.
     await tx.user.update({ where: { id: match.userId }, data: { passwordHash, mustChangePassword: false } });
     await tx.session.updateMany({ where: { userId: match.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    // Whoever could read the mail could be the one who used the link. Only investigations ask that.
+    await noteSignIn(tx, await byResetLink(tx, match.userId), "RESET_LINK", { ofId: match.userId });
   });
+  runInBackground(tellSignInChangedFor(match.userId), "auth");
   // Proving control of the inbox is exactly the recovery a locked-out person is told to use, so it
   // lifts the sign-in lockout too — otherwise a stranger's wrong guesses would keep them out with
   // their brand-new password for the rest of the lock.

@@ -12,11 +12,12 @@
  * that the person is told loudly, immediately, with one obvious way forward.
  * WHO renders this: `layouts/AppLayout.tsx`, once for the whole authenticated shell.
  */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { authApi, onSessionEnded, type SessionEndedReason } from "../services/api";
+import { authApi, holdRequests, onSessionEnded, type SessionEndedReason } from "../services/api";
+import { dropAtOnce } from "../lib/sign-out";
 import { useAuthStore } from "../store/auth";
 import {
   AlertDialog,
@@ -41,6 +42,7 @@ const COPY: Record<SessionEndedReason, { title: string; body: string }> = {
 
 export function SessionEndedDialog() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const [reason, setReason] = useState<SessionEndedReason | null>(null);
@@ -55,10 +57,21 @@ export function SessionEndedDialog() {
     refetchInterval: 15_000,
     refetchIntervalInBackground: true,
     retry: false,
-    enabled: Boolean(user)
+    enabled: Boolean(user) && !reason
   });
 
-  useEffect(() => onSessionEnded((why) => setReason(why)), []);
+  // From then on nothing more is asked: the page behind the dialog would go on and be refused every time.
+  useEffect(() => {
+    const stop = onSessionEnded((why) => {
+      holdRequests(true);
+      dropAtOnce();
+      setReason(why);
+    });
+    return () => {
+      stop();
+      holdRequests(false);
+    };
+  }, []);
 
   if (!user || !reason) return null;
   const copy = COPY[reason];
@@ -78,6 +91,8 @@ export function SessionEndedDialog() {
             onClick={() => {
               setReason(null);
               logout();
+              // As at every other sign-out: the next person must not see this one's data.
+              queryClient.clear();
               void navigate("/login", { replace: true });
             }}
           >

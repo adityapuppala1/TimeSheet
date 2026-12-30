@@ -1,7 +1,7 @@
 import { trackUploads } from "../lib/upload-progress";
 import type { ObservedDirectory } from "../lib/sso-microsoft";
 import type { EmailIntakeAutomatedDrops } from "../lib/email-intake-status";
-import axios, { type AxiosRequestConfig } from "axios";
+import axios, { AxiosError, type AxiosRequestConfig, type InternalAxiosRequestConfig } from "axios";
 import type { SignupVerifyResult } from "../utils/signup-flow";
 import type { BulkUploadResult } from "../components/CsvBulkUploadDialog";
 import type {
@@ -93,10 +93,26 @@ export const api = trackUploads(axios.create({ baseURL: API_BASE_URL, withCreden
 let inMemoryAccessToken: string | null = null;
 export function setAccessToken(token: string | null) {
   inMemoryAccessToken = token;
+  held = false;
   // A fresh session arms the session-ended notification again (see below) — without this, a
   // user who was force-signed-out once and signed back in would never be told a second time.
   if (token) sessionEndedNotified = false;
 }
+
+/**
+ * While somebody is told that they were signed out, the page behind that dialog still has its timers. Nothing of it is sent any more: every answer would be a refusal.
+ * Over with the next sign-in or sign-out (`setAccessToken`), or when the dialog goes (SessionEndedDialog.tsx).
+ */
+let held = false;
+export function holdRequests(on: boolean): void {
+  held = on;
+}
+/** For the one request that is made with fetch. */
+export function assertNotHeld(): void {
+  if (held) throw notSent();
+}
+const notSent = (config?: InternalAxiosRequestConfig) =>
+  new AxiosError("You were signed out, so this was not sent.", "ERR_SIGNED_OUT", config, null, { status: 401, statusText: "", headers: {}, config: config!, data: { message: "You were signed out. Sign in to go on.", code: "SIGNED_OUT" } });
 
 /* ------------------------------ Session-ended signal ------------------------------ */
 
@@ -194,11 +210,39 @@ export function isPlanLapsedError(error: unknown): boolean {
 }
 
 api.interceptors.request.use((config) => {
+  // As a refusal that was tried again already, so that nobody asks for a new token because of it.
+  if (held) throw notSent(Object.assign(config, { _retry: true }));
   if (inMemoryAccessToken) config.headers.Authorization = `Bearer ${inMemoryAccessToken}`;
   return config;
 });
 
 let refreshPromise: Promise<string> | null = null;
+
+/** For the one request made with fetch (Buddy Chat's live connection, lib/buddy): the token in use, and a new one. */
+export const currentAccessToken = () => inMemoryAccessToken;
+export function freshAccessToken(): Promise<string> {
+  if (held) return Promise.reject(notSent());
+  refreshPromise ??= renewAccessToken().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
+}
+
+const RENEW_AGAIN_AFTER_MS = 500;
+/**
+ * A refresh for a session that is in use: once more when it fails, and then no more. Another tab may just have signed in again or renewed the cookie, so that this one was sent
+ * with the one before; the next request takes whatever the browser holds by then. Whoever signed out meanwhile stays signed out.
+ */
+async function renewAccessToken(): Promise<string> {
+  try {
+    return await refreshAccessToken();
+  } catch (error) {
+    if (!inMemoryAccessToken) throw error;
+    await new Promise((resolve) => setTimeout(resolve, RENEW_AGAIN_AFTER_MS));
+    if (!inMemoryAccessToken) throw error;
+    return refreshAccessToken();
+  }
+}
 
 async function refreshAccessToken(): Promise<string> {
   const response = await axios.post<{ accessToken: string }>(`${api.defaults.baseURL}/auth/refresh`, undefined, {
@@ -258,21 +302,19 @@ api.interceptors.response.use(
     }
     original._retry = true;
     try {
-      refreshPromise ??= refreshAccessToken().finally(() => {
-        refreshPromise = null;
-      });
-      const token = await refreshPromise;
+      const token = await freshAccessToken();
       original.headers = { ...original.headers, Authorization: `Bearer ${token}` };
       return api.request(original);
     } catch (refreshError) {
-      // The refresh itself failed — the session is genuinely over. If one was actually
+      // The refresh itself failed, twice — the session is genuinely over. If one was actually
       // established (token in memory — distinguishes this from the signed-out boot probe),
       // tell the app so it can show the person a dialog instead of leaving a zombie UI that
       // only reveals the truth on the next hard refresh. The ORIGINAL 401's message carries
       // the why: requireAuth says "Session revoked" for a revoked session row (admin
       // force-logout / another device's sign-out) — anything else is ordinary expiry.
       const wasSignedIn = Boolean(inMemoryAccessToken);
-      setAccessToken(null);
+      // Not setAccessToken: of several requests refused together, the later ones must not end the hold that the first one's dialog began.
+      inMemoryAccessToken = null;
       if (wasSignedIn && !sessionEndedNotified) {
         sessionEndedNotified = true;
         const message = String((error.response?.data as { message?: string } | undefined)?.message ?? "");
@@ -468,10 +510,11 @@ export interface SystemHealthSnapshot {
 
 export const maintenanceApi = {
   /** Unauthenticated on purpose — the lockout page's poll must work for people whose sessions
-   *  were just revoked. Rate-limited server-side to 30/min per IP, so poll gently (≥15s). */
+   *  were just revoked. The server allows 240 a minute for each address, which a whole office behind one
+   *  router shares, so poll gently (≥15s). */
   status: async () => (await api.get<MaintenanceStatus>("/maintenance/status")).data,
   admin: async () => (await api.get<MaintenanceAdminView>("/maintenance/admin")).data,
-  /** SUPER_ADMIN. Shares the router's 30/min limiter with status/admin polls — poll ≥10s. */
+  /** SUPER_ADMIN. Counts with the status and admin polls against the same 240 a minute, here for each person — poll ≥10s. */
   health: async () => (await api.get<SystemHealthSnapshot>("/maintenance/health")).data,
   updateSettings: async (payload: {
     enabled: boolean;
@@ -1845,11 +1888,12 @@ export type CapabilityArea =
   | "identity"
   | "attendance"
   | "people"
-  | "hiring";
+  | "hiring"
+  | "chat";
 
 /** Where a capability's on/off switch is stored. Null control = it has no switch. */
 export interface CapabilityControl {
-  source: "ai" | "hrms" | "attendance";
+  source: "ai" | "hrms" | "attendance" | "buddy";
   key: string;
 }
 
@@ -3820,7 +3864,8 @@ export const ticketApi = {
     get: async (id: string) => (await api.get<Record<string, unknown>>(`/tickets/${id}/custom-fields`)).data,
     set: async (id: string, values: Record<string, unknown>) => (await api.put<Record<string, unknown>>(`/tickets/${id}/custom-fields`, { values })).data
   },
-  create: async (payload: unknown) => (await api.post<TicketDetail>("/tickets", payload)).data,
+  /** `askOnce`: a 401 comes back to the caller. Asked again here with a new token, it could go out as the next person who signed in (lib/buddy/engine.ts, asMe). */
+  create: async (payload: unknown, askOnce = false) => (await api.post<TicketDetail>("/tickets", payload, askOnce ? ({ _retry: true } as AxiosRequestConfig) : undefined)).data,
   update: async (id: string, payload: unknown) => (await api.patch<TicketDetail>(`/tickets/${id}`, payload)).data,
   /**
    * Closing a ticket that was never resolved needs a reason. The server says so with

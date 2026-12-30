@@ -95,6 +95,7 @@ import {
   toQuery,
   type UserFilters
 } from "../components/UserBulkToolbar";
+import { WorkspacePrivateResetWarning } from "../components/PrivateResetWarning";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -162,7 +163,7 @@ import { FormField, FormSection, PersonFormDialogContent } from "../components/P
 import { useLeaveEnabled } from "../components/attendance/use-leave";
 import { refreshUserViews } from "../lib/user-views";
 import { runInBackground } from "../lib/run-in-background";
-import { assignableRoles, eligibleManagers as activeManagers, roleRefusalReason, rowActionLocks, usersTabFrom, withheldRoles } from "../utils/user-admin";
+import { assignableRoles, eligibleManagers as activeManagers, needsHrAuthority, roleRefusalReason, rowActionLocks, usersTabFrom, withheldRoles } from "../utils/user-admin";
 
 
 /* The user CSV's columns, sample sheet and header aliases live in lib/user-csv.ts (and the server's
@@ -462,15 +463,20 @@ function UsersPeopleTab() {
 
   const update = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: any }) => userApi.update(id, payload),
-    onSuccess: (data: { rekey?: { linkSent: boolean } } | undefined, { id }) => {
+    onSuccess: (data: { rekey?: { linkSent: boolean }; newLink?: { sent: boolean } } | undefined, { id }) => {
       // A new HR grant re-keys the account and mails a set-password link (user.controller.ts#rekeyNewHrHolder).
       if (data?.rekey?.linkSent === false) {
         toast.warning("HR role granted, but the set-password email could not be sent.", {
           description: "Ask them to use Forgot password.",
           duration: 10_000
         });
+      } else if (data?.newLink?.sent === false) {
+        toast.warning("Address changed, but the email with the new link could not be sent.", {
+          description: "Their earlier link to choose a password no longer works. Ask them to use Forgot password.",
+          duration: 10_000
+        });
       } else {
-        toast.success("User updated");
+        toast.success("User updated", data?.newLink ? { description: "Their earlier link to choose a password no longer works. A new one was sent to the new address." } : undefined);
       }
       // Returned, so the dialog closes only once the rows are fresh (lib/user-views.ts).
       return refreshUserViews(queryClient, [id]);
@@ -1022,7 +1028,7 @@ function UsersPeopleTab() {
             <AlertDialogDescription>
               Revokes every active session they have, on every device — their next action lands on the
               sign-in page and unsaved work is lost. They can sign back in immediately with the same
-              password.
+              password. To keep somebody out, reset the password or make the account inactive.
               {pendingLogout?.id === currentUserId &&
                 " This is YOUR account — you'll be signed out of this session too."}
             </AlertDialogDescription>
@@ -1049,6 +1055,7 @@ function UsersPeopleTab() {
               they're currently using.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <WorkspacePrivateResetWarning />
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => pendingReset && resetPwd.mutate(pendingReset.id)}>Reset password</AlertDialogAction>
@@ -1276,6 +1283,10 @@ export function UserEditDialog({
   const leaveOn = useLeaveEnabled();
   const savedJoinDate = celebrationFields.data?.joinDate;
   const joinsNow = becomesEmployee(user?.accountType, form.accountType);
+  // Both reset how the person signs in, and so does the server see it. One's own address or role resets nothing.
+  const ofSomebodyElse = !readOnly && user !== null && user.id !== viewerId;
+  const newAddress = ofSomebodyElse && form.email.trim().toLowerCase() !== user.email.toLowerCase();
+  const newHrRole = ofSomebodyElse && [form.role, ...extraRoles].some((role) => needsHrAuthority(role) && !(user.heldRoles as string[]).includes(role));
   const save = () =>
     onSubmit({
       name: form.name.trim(),
@@ -1506,6 +1517,7 @@ export function UserEditDialog({
                   {withheld && <p id="ue-withheld-roles" className="text-xs text-muted-foreground">{withheld.reason}</p>}
                 </div>
               )}
+              {newHrRole && <div className="empty:hidden sm:col-span-2"><WorkspacePrivateResetWarning /></div>}
             </FormSection>
 
             <FormSection icon={Mail} title="Contact">
@@ -1515,6 +1527,7 @@ export function UserEditDialog({
               <FormField label="Phone" htmlFor="ue-phone" hint="With the country code, e.g. +44 20 7946 0958.">
                 <Input id="ue-phone" type="tel" autoComplete="off" value={form.phoneNumber} onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })} placeholder="+1 415 555 2671" />
               </FormField>
+              {newAddress && <div className="empty:hidden sm:col-span-2"><WorkspacePrivateResetWarning /></div>}
             </FormSection>
 
             {celebrationFields.data && "dateOfBirth" in celebrationFields.data && (

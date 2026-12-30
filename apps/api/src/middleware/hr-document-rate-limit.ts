@@ -112,7 +112,10 @@ export const HR_WRITE_RATE_LIMIT_MESSAGES = {
   announcements: "Too many announcement changes in a minute. Wait a moment, then try again.",
   surveys: "Too many survey changes in a minute. Wait a moment, then try again.",
   training: "Too many training changes in a minute. Wait a moment, then try again.",
+  benefits: "Too many benefits changes in a minute. Wait a moment, then try again.",
+  learning: "Too many course changes in a minute. Wait a moment, then try again.",
   documentRequests: "Too many document requests in a minute. Wait a moment, then try again.",
+  salary: "Too many salary changes in a minute. Wait a moment, then try again.",
   services: "Too many changes to outside services in a minute. Wait a moment, then try again."
 } as const;
 export type HrWriteArea = keyof typeof HR_WRITE_RATE_LIMIT_MESSAGES;
@@ -293,6 +296,9 @@ export const hrSupportUploadRateLimit = supportRateLimit("hr-support-upload", HR
 export const hrSupportDownloadRateLimit = supportRateLimit("hr-support-download", HR_SUPPORT_DOWNLOADS_PER_MINUTE, "Too many files opened in a minute. Wait a moment, then try again.", "closed");
 export const hrSupportSearchRateLimit = supportRateLimit("hr-support-search", HR_SUPPORT_SEARCHES_PER_MINUTE, "Too many searches in a minute. Wait a moment, then try again.");
 export const hrSupportAiRateLimit = supportRateLimit("hr-support-ai", HR_SUPPORT_AI_PER_MINUTE, "Too many questions in a minute. Wait a moment, then try again.");
+/** Both regimes on somebody's own figures: a whole calculation each time. */
+export const HR_TAX_COMPARES_PER_MINUTE = 20;
+export const hrTaxCompareRateLimit = supportRateLimit("hr-tax-compare", HR_TAX_COMPARES_PER_MINUTE, "Too many comparisons in a minute. Wait a moment, then try again.");
 export const hrExpenseWriteRateLimit = supportRateLimit("hr-expense-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many changes in a minute. Wait a moment, then try again.");
 export const rosterWriteRateLimit = supportRateLimit("attendance-roster-write", HR_SUPPORT_WRITES_PER_MINUTE, "Too many changes in a minute. Wait a moment, then try again.");
 export const hrExpenseUploadRateLimit = supportRateLimit("hr-expense-upload", HR_SUPPORT_UPLOADS_PER_MINUTE, "Too many receipts in a minute. Wait a moment, then try again.");

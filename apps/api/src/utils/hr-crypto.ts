@@ -28,11 +28,12 @@
  * Errors are AppErrors with stable codes. No message, detail or log line ever carries plaintext,
  * ciphertext or key bytes.
  */
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 
 import { env } from "../config/env.js";
 import { parseHrKeyRing, type HrKeyRing } from "../config/hr-key-ring.js";
 import { AppError } from "../middleware/error.js";
+import { deriveKey, formatSealed, IV_BYTES, openBytes, parseSealed, sealBytes, TAG_BYTES } from "./sealed-bytes.js";
 
 export type { HrKeyRing } from "../config/hr-key-ring.js";
 
@@ -46,15 +47,11 @@ export interface HrAad {
 export const HR_KEYS_MESSAGE = "HR encryption keys are not configured on this server. Ask whoever runs it to set HR_DATA_KEYS.";
 
 const ALGORITHM = "aes-256-gcm";
-const IV_BYTES = 12;
-const TAG_BYTES = 16;
 const DATA_KEY_BYTES = 32;
 const FIELD_INFO = "timesphere-hr-field-v1";
 const WRAP_INFO = "timesphere-hr-wrap-v1";
 /** Versioned so a future change to the index derivation can live beside this one. */
 const INDEX_INFO_PREFIX = "timesphere-hr-index-v1:";
-/** v<N>:<iv>:<tag>:<ct>; the ciphertext part may be empty (an empty plaintext). */
-const PAYLOAD = /^v([1-9]\d{0,3}):([\w-]+):([\w-]+):([\w-]*)$/;
 
 // ---------------------------------------------------------------------------------------------
 // The ring from env
@@ -122,59 +119,25 @@ function subKey(ring: HrKeyRing, version: number, info: string): Buffer {
     });
   }
   try {
-    return Buffer.from(hkdfSync("sha256", key, Buffer.alloc(0), info, 32));
+    return deriveKey(key, info);
   } finally {
     key.fill(0);
   }
 }
 
-interface ParsedPayload {
-  version: number;
-  iv: Buffer;
-  tag: Buffer;
-  ciphertext: Buffer;
-}
-
-function parsePayload(payload: string): ParsedPayload | null {
-  if (typeof payload !== "string") return null;
-  const match = PAYLOAD.exec(payload);
-  if (!match) return null;
-  const [, version, ivText, tagText, ciphertextText] = match;
-  const iv = Buffer.from(ivText, "base64url");
-  const tag = Buffer.from(tagText, "base64url");
-  const ciphertext = Buffer.from(ciphertextText, "base64url");
-  if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) return null;
-  // Node's base64url decoder ignores stray trailing bits, so two different strings can decode to
-  // the same bytes. Only the canonical spelling is accepted: one stored value, one string.
-  const canonical = iv.toString("base64url") === ivText && tag.toString("base64url") === tagText && ciphertext.toString("base64url") === ciphertextText;
-  return canonical ? { version: Number(version), iv, tag, ciphertext } : null;
-}
-
 function encryptBytes(plaintext: Buffer, aad: HrAad, ring: HrKeyRing, info: string): string {
   const aadBytes = Buffer.from(hrAadString(aad), "utf8");
-  const version = ring.active;
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGORITHM, subKey(ring, version, info), iv, { authTagLength: TAG_BYTES });
-  cipher.setAAD(aadBytes);
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `v${version}:${iv.toString("base64url")}:${tag.toString("base64url")}:${ciphertext.toString("base64url")}`;
+  return formatSealed(ring.active, sealBytes(subKey(ring, ring.active, info), plaintext, aadBytes));
 }
 
 function decryptBytes(payload: string, aad: HrAad, ring: HrKeyRing, info: string): Buffer {
   const aadBytes = Buffer.from(hrAadString(aad), "utf8");
-  const parsed = parsePayload(payload);
+  const parsed = parseSealed(payload);
   if (!parsed) throw malformed();
-  const decipher = createDecipheriv(ALGORITHM, subKey(ring, parsed.version, info), parsed.iv, { authTagLength: TAG_BYTES });
-  decipher.setAAD(aadBytes);
-  decipher.setAuthTag(parsed.tag);
-  try {
-    return Buffer.concat([decipher.update(parsed.ciphertext), decipher.final()]);
-  } catch {
-    // GCM's tag check: wrong AAD, wrong key under this version, or a tampered byte. One answer for
-    // all of them, deliberately, and never the underlying OpenSSL text.
-    throw decryptFailed();
-  }
+  // One answer for a wrong AAD, a wrong key under this version and a tampered byte, deliberately.
+  const bytes = openBytes(subKey(ring, parsed.version, info), parsed, aadBytes);
+  if (!bytes) throw decryptFailed();
+  return bytes;
 }
 
 /**
@@ -183,7 +146,7 @@ function decryptBytes(payload: string, aad: HrAad, ring: HrKeyRing, info: string
  * pinned below its newest key (HR_DATA_KEY_ACTIVE), a re-key would otherwise undo a rotation.
  */
 function moveToActive(payload: string, aad: HrAad, ring: HrKeyRing, info: string, check?: (bytes: Buffer) => void): string {
-  const parsed = parsePayload(payload);
+  const parsed = parseSealed(payload);
   if (!parsed) throw malformed();
   if (parsed.version === ring.active) return payload;
   if (parsed.version > ring.active) {
@@ -216,7 +179,7 @@ export function decryptHrField(payload: string, aad: HrAad, ring?: HrKeyRing): s
 
 /** The ring version a payload was written under, or null when it is not an HR ciphertext. */
 export function hrCipherVersion(payload: string): number | null {
-  return parsePayload(payload)?.version ?? null;
+  return parseSealed(payload)?.version ?? null;
 }
 
 /**

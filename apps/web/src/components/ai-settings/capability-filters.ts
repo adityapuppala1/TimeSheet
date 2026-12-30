@@ -19,7 +19,8 @@ export const CAPABILITY_AREAS: ReadonlyArray<{ id: CapabilityArea; label: string
   { id: "identity", label: "Identity", hint: "Face verification. The most constrained part of the product." },
   { id: "attendance", label: "Attendance", hint: "Patterns and summaries from attendance figures." },
   { id: "people", label: "People", hint: "HR help, policies, reviews, joining and leaving." },
-  { id: "hiring", label: "Hiring", hint: "Job descriptions, résumés, interviews and offers." }
+  { id: "hiring", label: "Hiring", hint: "Job descriptions, résumés, interviews and offers." },
+  { id: "chat", label: "Buddy Chat", hint: "Help in chats, only when a person asks for it." }
 ];
 
 export const areaLabel = (id: CapabilityArea): string => CAPABILITY_AREAS.find((a) => a.id === id)?.label ?? id;

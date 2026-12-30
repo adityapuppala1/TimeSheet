@@ -18,6 +18,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import { BUDDY_PRIVATE_LIMITS } from "@timesheet/shared";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import morgan from "morgan";
@@ -36,6 +37,7 @@ import { aiRouter } from "./controllers/ai.controller.js";
 import { aiChatRouter } from "./controllers/ai-chat.controller.js";
 import { auditRouter } from "./controllers/audit.controller.js";
 import { authRouter } from "./controllers/auth.controller.js";
+import { appConfigRouter, appShellRouter } from "./controllers/app-shell.controller.js";
 import { brandingRouter } from "./controllers/branding.controller.js";
 import { billingRouter, billingWebhookRouter } from "./controllers/billing.controller.js";
 import { chatIntegrationsRouter } from "./controllers/chat-integrations.controller.js";
@@ -73,8 +75,12 @@ import { attendanceRosterRouter } from "./controllers/attendance-roster.controll
 import { attendanceRouter } from "./controllers/attendance.controller.js";
 import { lateMarkRouter } from "./controllers/attendance-late-mark.controller.js";
 import { kioskAdminRouter, kioskRouter } from "./controllers/attendance-kiosk.controller.js";
+import { buddyRouter } from "./controllers/buddy.controller.js";
+import { pushRouter } from "./controllers/push.controller.js";
 import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
+import { learningMediaRouter } from "./controllers/hr-learning.controller.js";
+import { scormHost } from "./services/hr-learning/scorm-host.js";
 import { leftOutOfAccessLog, redactUrlForLog } from "./utils/log-redact.js";
 import { attendanceSourcesRouter } from "./controllers/attendance-sources.controller.js";
 import { hrStatusRouter, probationRouter, wfhRouter } from "./controllers/hr-policies.controller.js";
@@ -114,6 +120,8 @@ import { timesheetRouter } from "./controllers/timesheet.controller.js";
 import { userRouter } from "./controllers/user.controller.js";
 import { joinRequestRouter } from "./controllers/join-request.controller.js";
 import { AppError, errorHandler, notFound } from "./middleware/error.js";
+import { buddyLiveAllowance } from "./middleware/buddy-live-allowance.js";
+import { addressCeiling, allowanceEach, faceLimits, generalAllowance } from "./middleware/request-limits.js";
 import { recordApiRequest } from "./middleware/request-telemetry.js";
 import { resolveTenant } from "./middleware/tenant.js";
 import { signupRouter, signupStatusHandler } from "./controllers/signup.controller.js";
@@ -142,6 +150,12 @@ export const app = express();
  * See docs/DEPLOYMENT.md.
  */
 app.set("trust proxy", env.TRUST_PROXY_HOPS);
+
+/**
+ * First of all: the separate address of course packages (LEARNING_SCORM_ORIGIN) is answered here and nowhere else, so foreign program code on
+ * it finds no page, API or cookie of the app. See services/hr-learning/scorm-host.ts.
+ */
+app.use(scormHost);
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
@@ -189,7 +203,7 @@ app.use(
   // allowed only for a request to that same host (config/origins.ts#isOriginAllowedForHost).
   cors((req, callback) => {
     const origin = req.headers.origin;
-    if (requestOriginAllowed(origin, req.headers.host)) return callback(null, { origin: true, credentials: true });
+    if (requestOriginAllowed(origin, req.headers.host)) return callback(null, { origin: true, credentials: true, exposedHeaders: ["Content-Disposition"] });
     // A plain Error here falls through errorHandler.ts's generic 500 branch (logged as a
     // server error) even though this is an expected, correctly-enforced rejection, not a
     // bug — AppError gives disallowed-origin attempts their own clean 403 instead of noise
@@ -290,17 +304,19 @@ app.use("/api/platform-admin/auth/login/totp", mfaLimiter);
 
 // This ceiling has been raised twice on EVIDENCE, so mind the reasoning before lowering it:
 // 120/min (2 req/s) tripped on a single admin's tabs; 300/min still tripped on legitimate
-// traffic because the limit is PER IP, not per user — one office NAT is one IP, a single page
+// traffic because the limit was PER IP, not per user — one office NAT is one IP, a single page
 // load fans out ~10 React Query fetches, and the dashboard re-polls summaries every 30s. The
 // observable failure mode is nasty: random requests 429 mid-session and features appear to
 // "randomly break" (this app's own full Playwright suite reproduced it — late-suite specs got
-// 429s on ticket fetches and looked like flaky UI bugs). 900/min ≈ 15 req/s per IP still
-// bounds abuse hard, while the strict limiters below (auth 20/min, face 60/min, webhooks)
-// keep guarding the actually-sensitive/expensive paths.
-// 900/min by default; RATE_LIMIT_PER_MINUTE raises it for deployments where many real users
-// share one egress IP (office NAT, corporate proxy) — see env.ts for the full reasoning. The
-// strict limiters above and below this line are deliberately NOT tunable by it.
-app.use(rateLimit({ windowMs: 60_000, limit: env.RATE_LIMIT_PER_MINUTE, standardHeaders: true }));
+// 429s on ticket fetches and looked like flaky UI bugs).
+// So it is counted for each signed-in PERSON now, and by address only for the rest: 900/min each
+// (RATE_LIMIT_PER_MINUTE), with a ceiling of ten times that for one address before any token is
+// looked at. Signing in, signing up and links stay by address whatever token is sent along. The rules are in
+// middleware/request-limits.ts. The strict limiters above and below (auth 20/min, webhooks)
+// are deliberately NOT tunable by it.
+app.use(buddyLiveAllowance);
+app.use(addressCeiling);
+app.use(generalAllowance);
 app.use(compression());
 app.use(cookieParser());
 // Signed attendance webhooks (V17 A3) need the exact bytes that were signed. Reading them as raw
@@ -313,6 +329,8 @@ app.use(
   rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true }),
   express.raw({ type: () => true, limit: WEBHOOK_BODY_LIMIT })
 );
+// Before the general parser, which then finds the body already read.
+app.use("/api/buddy/private", express.json({ limit: BUDDY_PRIVATE_LIMITS.bodyMaxBytes }));
 app.use(express.json({ limit: "2mb" }));
 /**
  * Nothing under `/uploads` may address a private subtree.
@@ -550,6 +568,9 @@ app.use("/api/contact", salesLeadLimiter, salesLeadRouter);
 // rides out on whatever answer follows. The route itself does the revocation. Security audit #9.
 app.post("/api/auth/logout", clearRefreshCookieUpFront);
 
+// The service worker's kill switch: it must answer when no workspace can be reached.
+app.use("/api/app", appConfigRouter);
+
 // Every other /api/* route needs to know which tenant it's serving before it can touch
 // `prisma` — mounted after /health, /uploads, and the SSO routes (none of which need the
 // normal resolved-tenant path) and before every controller router below (all of which do).
@@ -596,6 +617,8 @@ app.use("/api/auth", authRouter);
 // routes themselves. Mounted here, AFTER resolveTenant, because which logo to serve is a
 // per-tenant question answered by the request's host — exactly like /api/auth/sso-methods.
 app.use("/api/branding", brandingRouter);
+// The manifest and the icons of the installed app: as public as the logo, and for the same reason.
+app.use("/api/app", appShellRouter);
 app.use("/api/billing", billingRouter);
 app.use("/api/users", userRouter);
 // Users → Requests: people from the company's domain asking to join (signup Phase 1). Same gate as
@@ -641,9 +664,9 @@ app.use("/api/attendance/admin/kiosks", kioskAdminRouter);
 app.use("/api/attendance/admin/integrations", attendanceSourcesRouter);
 app.use("/api/attendance/admin", attendanceSettingsRouter);
 app.use("/api/integrations/attendance", attendanceWebhookRouter);
-// The punch is idempotent but writes evidence and may spend a face check. Per IP, so the budget has
-// to cover a whole office behind one NAT arriving at 9:00 — 120 a minute does, and still stops a loop.
-app.use("/api/attendance/punch-in", rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true }));
+// The punch is idempotent but writes evidence and may spend a face check. For each person, because a
+// whole office behind one NAT arrives at 9:00; 120 a minute still stops a loop.
+app.use("/api/attendance/punch-in", allowanceEach(120));
 // 7.0.0 kiosk / QR punch: the device route is public (device token), rate-limited in the router.
 app.use("/api/attendance/kiosk", kioskRouter);
 // 7.x late marks: before the attendance router, whose prefix is shorter.
@@ -658,6 +681,7 @@ app.use("/api/attendance/roster", attendanceRosterRouter);
 app.use("/api/attendance", attendanceRouter);
 // V17 Phase B leave: employee, approver and super-admin routes, all behind the leave gate.
 app.use("/api/leave", leaveRouter);
+app.use("/api/buddy", buddyRouter);
 app.use("/api/calendar", calendarFeedRouter);
 // The inbox is a personal surface: no permission, no entitlement, every route scoped to the
 // caller's own rows. It sits beside /notifications rather than inside it because the bell is a
@@ -699,10 +723,14 @@ app.use("/api/shared/offers", hrOffersPublicRouter);
 // The joiner's page: the holder of a link gives details and documents before the first day (hr-joining-public.controller.ts; its limits
 // are in middleware/hr-joining-rate-limit.ts).
 app.use("/api/shared/joining", hrJoiningPublicRouter);
+// The video or document of a lesson, by its signed address (rate limited in the router).
+app.use("/api/learning-media", learningMediaRouter);
 // Unauthenticated guest approvals. Tighter still: a reviewer loads one page and clicks once, so
 // anything beyond a handful a minute from one address is not a person reviewing a deliverable.
 app.use("/api/shared/approvals", rateLimit({ windowMs: 60_000, limit: 15, standardHeaders: true }), approvalPublicRouter);
 app.use("/api/notifications", notificationRouter);
+// Push notifications on a person's devices. Each route is scoped to the caller's own rows; the workspace's switch is for super admins.
+app.use("/api/push", pushRouter);
 app.use("/api/audit", auditRouter);
 app.use("/api/team", teamRouter);
 // Ahead of settingsRouter, which would otherwise answer the path first (company-domains.controller.ts).
@@ -713,17 +741,16 @@ app.use("/api/settings", settingsRouter);
 // Carries an unauthenticated read surface (GET /status — the lockout page's poll), but unlike
 // the attestation links its availability IS the feature: during a real window, every locked-out
 // user in an office polls it every 20s through the SAME NAT egress IP. 30/min (the first cut)
-// saturated at ~10 locked-out colleagues — and flaked the e2e suite the same way. 240/min
-// supports ~80 concurrent locked-out users per office IP (3 req/min each) plus the admin tab's
-// health (6/min) + admin-view (2/min) polls, while staying a real brake on abuse — the endpoint
-// is a 10s-cached read costing no query per hit. Admin routes under it are auth-gated anyway.
-app.use("/api/maintenance", rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: true }), maintenanceRouter);
-// Tighter than the global 300/min: every /verify costs ~150-400ms of CPU-bound wasm inference
+// saturated at ~10 locked-out colleagues — and flaked the e2e suite the same way. 240/min for each
+// person whose token still counts; without one it is by address, and covers ~80 locked-out people
+// behind one IP (3 req/min each). A 429 only makes that page ask again 20s later. It stays a real
+// brake on abuse: one primary-key read per hit. Admin routes under it are auth-gated anyway.
+app.use("/api/maintenance", allowanceEach(240), maintenanceRouter);
+// Tighter than the general one: every /verify costs ~150-400ms of CPU-bound wasm inference
 // PER FRAME, which makes unthrottled retries a self-inflicted DoS as much as a brute-force
-// surface. 60/min per IP comfortably covers honest use (status + challenge + two-frame verify
-// is ~4 requests per attempt, retries included) while capping what one client can burn to
-// well under a core.
-app.use("/api/face", rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: true }), faceRouter);
+// surface. 60 a minute for each person (status + challenge + two-frame verify is ~4 requests per
+// attempt), ten of them checks, and 60 checks for each address: middleware/request-limits.ts.
+app.use("/api/face", ...faceLimits, faceRouter);
 app.use("/api/email-templates", emailTemplatesRouter);
   app.use("/api/practice-update", practiceUpdateRouter);
 // Bearer-API-key auth, not JWT — see middleware/public-api-auth.ts's header for why this is

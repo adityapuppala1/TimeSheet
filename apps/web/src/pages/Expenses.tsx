@@ -25,9 +25,11 @@ import { Skeleton } from "../components/ui/skeleton";
 import { toast } from "../components/ui/toaster";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { saveBlob } from "../lib/download";
+import { monthName, thisMonth } from "../lib/hr-salary";
 import { EXPENSE_TONES, money, shortDate, todayKey, totalsByCurrency } from "../lib/hr-support";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
+import { useSalaryModule } from "../lib/use-hr-salary";
 import { useExpenseAccess } from "../lib/use-support";
 import { HR_EXPENSES_KEY, hrExpensesApi, refreshExpenses } from "../services/hr-expenses-api";
 
@@ -163,16 +165,27 @@ export function ExpensesPayPage() {
   return <Pay />;
 }
 
+/** As the server decides it. Said before the choice, because a batch paid with the salary can't be marked paid by hand. */
+const SALARY_RULES = [
+  "Only claims in rupees.",
+  "Only a month whose salary TimeSphere works out, and no later than its run is sent for approval.",
+  "There is no file for the bank. The batch counts as paid when the salary of that month is recorded as paid.",
+  "Cancel the batch to pay the claims by hand after all, as long as that salary is not approved."
+];
+
 function Pay() {
   const qc = useQueryClient();
   const ids = useId();
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const salary = useSalaryModule().enabled;
+  const [withSalary, setWithSalary] = useState(false);
+  const [month, setMonth] = useState(thisMonth());
   const approved = useQuery({ queryKey: [...HR_EXPENSES_KEY, "approved"], queryFn: allApproved, retry: false });
   const batches = useQuery({ queryKey: [...HR_EXPENSES_KEY, "batches"], queryFn: hrExpensesApi.batches, retry: false });
   const create = useMutation({
-    mutationFn: (claimIds: string[]) => hrExpensesApi.createBatch(claimIds),
+    mutationFn: hrExpensesApi.createBatch,
     onMutate: () => setProblem(null),
     onSuccess: (batch) => {
       setChosen(new Set());
@@ -189,9 +202,9 @@ function Pay() {
   const totals = totalsByCurrency(picked);
   const submit = () => {
     if (totals.length > 1) return setProblem("Choose claims of one currency at a time.");
-    const parsed = hrExpenseBatchCreateSchema.safeParse({ claimIds: picked.map((r) => r.id) });
+    const parsed = hrExpenseBatchCreateSchema.safeParse({ claimIds: picked.map((r) => r.id), ...(salary && withSalary ? { salaryMonth: month } : {}) });
     if (!parsed.success) return setProblem(parsed.error.issues[0]?.message ?? "Choose at least one claim.");
-    create.mutate(parsed.data.claimIds);
+    create.mutate(parsed.data);
   };
   const toggle = (id: string, on: boolean) =>
     setChosen((all) => {
@@ -221,6 +234,23 @@ function Pay() {
           ))}
         </ul>
         {picked.length > 0 && <p className="text-sm">{`${picked.length} chosen: ${totals.map((t) => money(t.total, t.currency)).join(" and ")}`}</p>}
+        {salary && rows.length > 0 && (
+          <fieldset className="grid min-w-0 gap-2 rounded-lg border border-border p-3">
+            <legend className="px-1 text-sm font-semibold">How it is paid</legend>
+            {([[false, "By hand, in your bank"], [true, "With the salary of a month"]] as const).map(([value, label]) => (
+              <label key={label} className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
+                <input type="radio" name={`${ids}-how`} className="focus-ring h-5 w-5 shrink-0 accent-primary" checked={withSalary === value} onChange={() => { setWithSalary(value); setProblem(null); }} />
+                {label}
+              </label>
+            ))}
+            {withSalary && (
+              <>
+                <HrField label="Salary month" required>{(p) => <Input {...p} type="month" className="min-h-[44px] sm:w-56" value={month} onChange={(e) => setMonth(e.target.value)} />}</HrField>
+                <ul aria-label="What this means" className="list-disc pl-5 text-xs text-muted-foreground">{SALARY_RULES.map((t) => <li key={t}>{t}</li>)}</ul>
+              </>
+            )}
+          </fieldset>
+        )}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
         <Button className="min-h-[44px] justify-self-start" disabled={create.isPending || picked.length === 0} onClick={submit}>Create batch</Button>
       </SupportCard>
@@ -233,7 +263,7 @@ function Pay() {
               <button type="button" className="focus-ring flex min-h-[44px] w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3 text-left" onClick={() => setOpen(b.id)}>
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold tabular-nums">{`${b.code} · ${money(b.total, b.currency)}`}</span>
-                  <span className="block break-words text-xs text-muted-foreground">{`${b.claims} ${b.claims === 1 ? "claim" : "claims"}, made ${shortDate(b.createdAt)}`}</span>
+                  <span className="block break-words text-xs text-muted-foreground">{`${b.claims} ${b.claims === 1 ? "claim" : "claims"}, made ${shortDate(b.createdAt)}`}{b.salaryMonth && `, with the salary of ${monthName(b.salaryMonth)}`}</span>
                 </span>
                 <Badge variant={BATCH_TONES[b.status]}>{HR_EXPENSE_BATCH_STATUS_LABELS[b.status]}</Badge>
               </button>
@@ -305,7 +335,8 @@ function Batch({ id, onClose }: Readonly<{ id: string; onClose: () => void }>) {
                 <Button className="min-h-[44px] justify-self-start" disabled={write.isPending} onClick={markPaid}>Mark as paid</Button>
               </div>
             )}
-            {b.status === "OPEN" && !b.can.markPaid && <p className="break-words text-sm text-muted-foreground">Another person has to mark this paid: it holds a claim that is yours or that you approved.</p>}
+            {b.salaryMonth && <p className="break-words text-sm text-muted-foreground">{`Paid with the salary of ${monthName(b.salaryMonth)}, so there is no file for the bank: it would be paid twice.`}</p>}
+            {b.status === "OPEN" && !b.can.markPaid && !b.salaryMonth && <p className="break-words text-sm text-muted-foreground">Another person has to mark this paid: it holds a claim that is yours or that you approved.</p>}
             {b.can.cancel && <Button variant="ghost" className="min-h-[44px] justify-self-start text-destructive" disabled={write.isPending} onClick={() => setCancelling(true)}>Cancel batch</Button>}
           </>
         )}

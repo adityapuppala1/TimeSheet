@@ -1,6 +1,6 @@
 # Privacy and compliance for People (HR)
 
-This guide covers the People (HR) module only. It says what TimeSphere does with personal data, what your organisation must still do, and which defaults nobody has verified.
+This guide covers the People (HR) module, and in [section 12](#12-private-chat-of-buddy-chat-a-trial) Private chat of Buddy Chat; nothing else. It says what TimeSphere does with personal data, what your organisation must still do, and which defaults nobody has verified.
 
 Some sentences carry a hidden code pointer, written as `<!-- code: path -->`. Your engineers can open it to check the claim. Paths are under `apps/api/src/` unless they say otherwise.
 
@@ -16,7 +16,7 @@ This guide is for the workspace owner and their legal counsel.
 
 People (HR) is off until someone with HR settings access (HR Admin or Super Admin) switches it on. Each part works only if your plan includes it. <!-- code: services/hrms-settings.service.ts, controllers/hrms.controller.ts (PUT /settings, hr:config) -->
 
-People (HR) holds no salary, pay component, payslip or tax figure. Payroll in TimeSphere is a hand-off of day counts to your payroll provider. The provider works out the pay. <!-- code: services/hr-payroll/payroll-render.ts -->
+Apart from *Salary and tax for India*, People (HR) holds no salary, pay component, payslip or tax figure. Payroll in TimeSphere is a hand-off of day counts to your payroll provider, who works out the pay. Salary and tax is a trial that is off by default and not checked by a payroll professional; switched on, it holds salary, tax figures and declarations. <!-- code: services/hr-payroll/payroll-render.ts -->
 
 ## 2. What People (HR) holds
 
@@ -63,7 +63,7 @@ References are given so counsel can find the duty. Every reference in this table
 |---|---|---|---|---|
 | Notice | The notice and consent provisions | Articles 12 to 14 | Holds one HR privacy notice per workspace. It is versioned. Every active person is asked to accept each new version. A starter draft is offered to the editor and never published by itself <!-- code: services/hr-policy-library/privacy-notice.service.ts --> | Write the notice, publish it, and keep it true |
 | Lawful ground | Legitimate uses for employment | Article 6 | Nothing. It does not record a ground | Decide and record the ground per purpose |
-| Purpose and minimisation | Limits on what is collected | Article 5 | Stores Aadhaar last 4 only. Holds no salary data. Documents have types and retention periods <!-- code: packages/shared/src/hrms-profile.ts --> | Collect only what you need. Decide on blood group |
+| Purpose and minimisation | Limits on what is collected | Article 5 | Stores Aadhaar last 4 only. Holds no salary data unless the Salary and tax trial is switched on. Documents have types and retention periods <!-- code: packages/shared/src/hrms-profile.ts --> | Collect only what you need. Decide on blood group |
 | Accuracy and correction | Right to correction | Articles 5 and 16 | My HR profile and change requests. A change to a sensitive field needs a second person to approve <!-- code: services/hr-change/ --> | Answer correction requests and train HR |
 | Security safeguards | Reasonable safeguards | Article 32 | Field encryption with its own key ring. Encrypted document files. Masked values in views, lists, logs and emails. Audited, rate-limited reveals. Maker-checker approvals. The data access log (section 8) <!-- code: utils/hr-crypto.ts, controllers/hr-profile.controller.ts --> | Set and back up `HR_DATA_KEYS` and `STORAGE_HR_DIR`. Manage who holds HR roles. Review the log |
 | Breach | Notify the Board and the people affected | Articles 33 and 34 | Keeps the audit log and the data access log. **It notifies no regulator and no person** | Write a breach procedure. Decide who notifies whom and by when |
@@ -201,3 +201,42 @@ Before you switch People (HR) on for real people:
 8. Write a breach procedure.
 9. Check where your providers (server, backups, SMTP, AI) process data.
 10. Check your payroll vendor's expected columns, and decide whether bank details may go in the payroll file.
+
+## 12. Private chat of Buddy Chat (a trial)
+
+Private chat lets two people write so that their devices seal the text. **It has had no independent outside review and runs only as a trial on a test server**
+([DEPLOYMENT.md](DEPLOYMENT.md#trying-private-chat-on-a-test-server)). It is off unless a trial is set up there and a super admin switches it on.
+
+### What is stored, and where
+
+| Where | What |
+|---|---|
+| On the person's devices | the text of private messages, also of those that still wait to be sent, the keys that open them, what the person compared, and who they write to (as numbers that are not sealed) |
+| On the server | who set it up, their devices (name, public keys, when last open) and the sealed half of each storage key; who writes with whom, when, from which device; a commitment to each text; sealed copies waiting for a device, deleted when it confirms them or after 30 days; changes of devices |
+| Not on the server | the text, what a message replies to, which message was deleted, whether it was read, and any private key |
+
+The server also sees the network address of every request, the rough length of a message and that somebody blocked somebody. A message that somebody **reports** is the exception: the
+reporter's device sends its text, and up to five earlier ones they tick. It is stored sealed like other reports, shown to the reviewers, marked as proven or not, and
+deleted a year after the decision (kept while either of the two people is on legal hold).
+
+### Keeping, legal hold, export and erasing
+
+- **Keeping time.** The workspace's time for Buddy Chat applies. The server marks its records and forgets the marks 90 days later; each device deletes its own messages
+  when Private chat opens there. A device that stays closed cannot be made to delete.
+- **Legal hold** on either of two people keeps the server's record that something was sent. **It does not keep any text**, and waiting copies still end after 30 days.
+  Investigations and search cannot reach private chats. **If you must keep records of all chats, leave Private chat off.**
+- **Export.** A person's own export lists their devices and the times they sent something, at most the newest 10,000, without names. A time can also stand for something
+  without text, such as a deletion. The export HR prepares holds none of it.
+- **Erasing** removes the person's devices, keys, waiting copies and events. Their entries become marks without names for 90 days, so that other devices remove the
+  messages. It is refused while a private chat of theirs is on hold. What others keep on their devices beyond that, or copied, cannot be recalled.
+- **Leaving, password reset.** A person who leaves, or whose password or email address an administrator changes, loses their devices and waiting copies. The others keep
+  what they have.
+- **Backups** hold what the server stores above, not the text. A restore in the platform console deletes the old keys and waiting copies by itself; after any other restore, run `buddy:private-after-restore` ([DEPLOYMENT.md](DEPLOYMENT.md#after-a-restore)).
+
+### What it does not protect
+
+The people who use it are told this in the Help manual (*Private chat: what isn't protected*). Among other things: somebody who controls the server can deliver a changed
+app that reads the messages; a device that is unlocked and signed in, a browser extension, or the other person can read them; and until two people compare their
+security numbers, a server that cheats could read that chat. The browser's half of the storage key can be copied from the files of the browser profile, also after signing
+out, until the device is removed or starts again. A message that was written and never sent stays sealed on that device until it is sent or discarded, also after the
+workspace's retention days. In your own notice to staff, say the same and claim no more.

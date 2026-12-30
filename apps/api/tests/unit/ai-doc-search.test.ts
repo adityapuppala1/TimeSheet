@@ -17,7 +17,8 @@ const state = vi.hoisted(() => ({
   upserts: 0,
   settings: { aiEnabled: true, documentSearchEnabled: true } as Record<string, unknown>,
   embed: null as null | ((texts: string[], model?: string) => Promise<{ model: string; vectors: number[][] } | null>),
-  searchThrows: false
+  searchThrows: false,
+  buddy: { available: false, readOnly: false } as { available: boolean; readOnly: boolean } | null
 }));
 
 function matches(row: Row, where: Row | undefined): boolean {
@@ -93,6 +94,13 @@ const ASSIGNED: Record<string, string[]> = { "u-emp": ["p-mine"], "u-none": [] }
 vi.mock("../../src/services/ticket.service.js", () => ({
   ticketProjectScope: async (req: { user: { id: string; role: string } }) =>
     req.user.role === "SUPER_ADMIN" ? { unrestricted: true, projectIds: [] } : { unrestricted: false, projectIds: ASSIGNED[req.user.id] ?? [] }
+}));
+// What the Buddy Chat check says of the asker. null: it could not be asked.
+vi.mock("../../src/services/buddy/gate.js", () => ({
+  getBuddyStatus: async () => {
+    if (!state.buddy) throw new Error("no answer");
+    return state.buddy;
+  }
 }));
 vi.mock("../../src/services/ai.service.js", () => ({
   redactSecrets: (t: string) => t,
@@ -252,6 +260,23 @@ describe("the access filter", () => {
     expect(await searchDocuments(employee, { query: "Zebracorn", limit: 8 })).toEqual([]);
     const sa = await searchDocuments(admin, { query: "Zebracorn", limit: 8 });
     expect(sa.map((h) => h.sourceId)).toEqual(["ai-settings"]);
+  });
+  it("gives chat articles only to people who have Buddy Chat, in search_documents and help_articles", async () => {
+    await indexSource({ sourceType: "HELP_ARTICLE", sourceId: "buddy-stickers", parentId: "buddy-stickers", projectId: null, title: "Send a sticker", text: "Zebracorn sticker." });
+    const tool = AI_CHAT_TOOLS.find((t) => t.name === "help_articles")!;
+    const ask = async () => ({
+      documents: (await searchDocuments(employee, { query: "Zebracorn", limit: 8 })).map((h) => h.sourceId),
+      tool: String(await tool.run({ query: "sticker" }, employee as never)).includes("/app/help#buddy-stickers")
+    });
+    for (const buddy of [{ available: false, readOnly: false }, null]) {
+      state.buddy = buddy;
+      expect(await ask()).toEqual({ documents: [], tool: false });
+    }
+    for (const buddy of [{ available: true, readOnly: false }, { available: false, readOnly: true }]) {
+      state.buddy = buddy;
+      expect(await ask()).toEqual({ documents: ["buddy-stickers"], tool: true });
+    }
+    state.buddy = { available: false, readOnly: false };
   });
   it("drops a hit whose chunk projectId is stale (ticket moved since it was indexed)", async () => {
     db().tickets.find((t) => t.id === "t-mine")!.projectId = "p-other"; // moved, chunks not reindexed

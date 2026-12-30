@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createFakeTenantClient } from "../helpers/fake-prisma-client.js";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 
 const { audit } = await import("../../src/services/audit.service.js");

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What another app may be given for a moment: a downloaded file the person opens, and the place for a photo they take. Nothing else of the app. -->
+<paths>
+    <cache-path name="downloads" path="downloads/" />
+    <cache-path name="photos" path="photos/" />
+</paths>

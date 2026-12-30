@@ -12,7 +12,7 @@ function Row({ entry, sub, count, open, onFold, props }: Readonly<{ entry: Acces
   const cell = props.cellFor(column.key, entry.key);
   const changed = props.changed(column.key, entry.key);
   const description = cellDescription(cell, changed);
-  const toggle = canToggle(cell) && !props.disabled && !props.locked?.(entry.key);
+  const toggle = canToggle(cell) && !props.disabled && !props.locked?.(entry.key, column.key);
   const slot = props.slot?.(column.key, entry.key);
   return (
     <li className={cn("flex min-w-0 items-center gap-1 border-b border-border py-1 pr-2 last:border-0", sub ? "bg-muted/30 pl-6" : "pl-1", slot !== undefined && "flex-wrap")} data-access-row={entry.key}>

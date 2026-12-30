@@ -18,6 +18,7 @@ import { CHAT_INTAKE_SYSTEM_EMAIL } from "../src/services/chat-intake.service.js
 import { SECURITY_INGESTION_SYSTEM_EMAIL } from "../src/services/security-report.service.js";
 import { GIT_INTEGRATION_SYSTEM_EMAIL } from "../src/services/git-provider.service.js";
 import { AGENT_SYSTEM_EMAIL } from "../src/services/principal.service.js";
+import { NOBODY_KNOWN, noteSignIn } from "../src/services/sign-in-record.js";
 import { hashPassword } from "../src/utils/security.js";
 import { SEED_TEMPLATES } from "./email-templates-seed.js";
 import { mysqlAdapter } from "../src/utils/prisma-adapter.js";
@@ -336,10 +337,10 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
   const employeeRole = await client.role.findUniqueOrThrow({ where: { name: "EMPLOYEE" } });
   const passwordHash = await hashPassword(adminPassword);
 
-  const admin = await client.user.upsert({
-    where: { email: adminEmail },
-    update: {},
-    create: {
+  const admin = await client.$transaction(async (tx) => {
+    const there = await tx.user.findUnique({ where: { email: adminEmail } });
+    if (there) return there;
+    const founder = await tx.user.create({ data: {
       name: adminName,
       email: adminEmail,
       passwordHash,
@@ -366,7 +367,11 @@ export async function seedTenant(client: PrismaClient, options: SeedTenantOption
       phoneNumber: "+12125550100",
       onboardingCompletedAt: ONBOARDED_AT,
       emailVerifiedAt: new Date()
-    }
+    } });
+    // Nobody made it but themselves. A password that has to be changed is one that somebody of the platform typed.
+    await noteSignIn(tx, { id: founder.id, behind: [] }, "CREATED", { ofId: founder.id });
+    if (mustChangePassword) await noteSignIn(tx, NOBODY_KNOWN, "PASSWORD", { ofId: founder.id });
+    return founder;
   });
 
   if (includeDemoData) {

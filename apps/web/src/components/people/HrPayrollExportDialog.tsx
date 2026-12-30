@@ -7,6 +7,7 @@ import { HR_SETTINGS_KEY, hrApi, hrPayrollApi } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
 import { usePayModule } from "../../lib/use-hr-pay";
 import { IncludePay } from "../pay/IncludePay";
+import { IncludeBenefits, useCanIncludeBenefits } from "../benefits/IncludeBenefits";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -34,6 +35,8 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
   const [corrections, setCorrections] = useState(false);
   const [pay, setPay] = useState(false);
   const payInPlan = usePayModule().entitled;
+  const [benefits, setBenefits] = useState(false);
+  const canBenefits = useCanIncludeBenefits();
   const fallback = settings.data?.payrollExportProfile;
   const profile = picked ?? (fallback && isHrPayrollProfile(fallback) ? fallback : HR_PAYROLL_DEFAULT_PROFILE);
   const version = view.version;
@@ -42,7 +45,7 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
       if (kind === "fnf") return hrPayrollApi.downloadFnf(view.month);
       if (kind === "register") return hrPayrollApi.downloadRegister(view.month);
       const changesOnly = corrections && canCorrect(version);
-      return hrPayrollApi.downloadExport(view.month, { profile, bank: bank && view.can.exportBank, corrections: changesOnly, version, ...(pay && payInPlan && !changesOnly ? { pay: true } : {}) });
+      return hrPayrollApi.downloadExport(view.month, { profile, bank: bank && view.can.exportBank, corrections: changesOnly, version, ...(pay && payInPlan && !changesOnly ? { pay: true } : {}), ...(benefits && canBenefits && !changesOnly ? { benefits: true } : {}) });
     },
     onSuccess: () => toast.success("Download started", { description: monthTitle(view.month) }),
     onError: (err) => toast.error("Could not download the file", { description: payrollServerMessage(err) })
@@ -93,6 +96,7 @@ function Form({ view, bankChangedCount, onClose }: Readonly<{ view: HrPayrollMon
           </div>
         )}
         {payInPlan && <IncludePay month={view.month} checked={pay} corrections={corrections && canCorrect(version)} onChange={setPay} />}
+        {canBenefits && <IncludeBenefits checked={benefits} corrections={corrections && canCorrect(version)} onChange={setBenefits} />}
         <div className="grid min-w-0 gap-2 border-t border-border pt-3">
           <p className="text-xs text-muted-foreground">Other files</p>
           <div className="flex flex-wrap gap-2">

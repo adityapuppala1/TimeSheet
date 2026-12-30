@@ -75,6 +75,8 @@ const SAFE_KEYS = new Set([
   "preparedById",
   "contentHash",
   "exportSha256",
+  // hr.salary_list_viewed: which list was opened, a fixed code (RUN_PEOPLE, LOAN, ...).
+  "list",
   // hr.payroll_lock_enforced: the switch { from, to } as the settings audit writes it.
   "payrollLockEnabled",
   // Gap fix A2: hr.exit_viewed says whether the open showed the exit interview's answers (a boolean, never an answer).
@@ -150,6 +152,7 @@ const CODE_KEYS: Record<string, string[]> = {
   "hr.exit_area_cleared": ["state"],
   "hr.pay_record_added": ["reason", "source"],
   "hr.payroll_pay_exported": ["profile"],
+  "hr.payroll_benefits_exported": ["profile"],
   // Programme phase 9: the key of a report, or the code of a fact on the dashboard.
   "hr.report_opened": ["report"],
   "hr.report_downloaded": ["report"],

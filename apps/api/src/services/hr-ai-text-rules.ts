@@ -13,14 +13,15 @@ const DIGIT_RUN = /(?<![\p{L}\p{N}])\+?\(?\d(?:[ .\-()/]{0,2}\d){7,}(?![\p{L}\p{
 const DAY = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})`;
 const DATES_ONLY = new RegExp(String.raw`^\(?${DAY}(?:[ \-–/]{1,3}${DAY})?\)?$`, "u");
 
-/** Emails, and numbers that could be a phone, bank, card, PAN, Aadhaar or UAN number. Dates stay. */
-export const redactHrSupportText = (text: string): string =>
+/** Emails, and numbers that could be a phone, bank, card, PAN, Aadhaar or UAN number, each replaced by what `put` makes of it. Dates stay. */
+export const replaceIdentifiers = (text: string, put: (found: string) => string): string =>
   text
     .normalize("NFKC")
-    .replaceAll(EMAIL, REMOVED)
-    .replaceAll(PAN, REMOVED)
-    .replaceAll(IFSC, REMOVED)
-    .replaceAll(DIGIT_RUN, (m) => (DATES_ONLY.test(m.trim()) ? m : REMOVED));
+    .replaceAll(EMAIL, (m) => put(m))
+    .replaceAll(PAN, (m) => put(m))
+    .replaceAll(IFSC, (m) => put(m))
+    .replaceAll(DIGIT_RUN, (m) => (DATES_ONLY.test(m.trim()) ? m : put(m)));
+export const redactHrSupportText = (text: string): string => replaceIdentifiers(text, () => REMOVED);
 
 /** Beginnings of words about somebody's own health. Broad on purpose; "medical insurance" and "sick leave" are not among them. */
 const HEALTH_STEMS = [

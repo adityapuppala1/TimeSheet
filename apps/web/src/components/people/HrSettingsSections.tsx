@@ -3,7 +3,7 @@
  * other settings tabs. The `section` search param opens one; a section loads when first opened and
  * stays mounted, so folding never throws away unsaved edits.
  */
-import { Briefcase, CalendarClock, ClipboardList, DoorOpen, FolderClock, GitBranch, GraduationCap, Hash, IndianRupee, Laptop, LifeBuoy, Lock, Megaphone, Plug, Receipt, ToggleRight, TrendingUp, UserCheck, UserPlus, type LucideIcon } from "lucide-react";
+import { BookOpen, Briefcase, Calculator, CalendarClock, ClipboardList, DoorOpen, FolderClock, GitBranch, GraduationCap, Hash, HeartPulse, IndianRupee, Laptop, LifeBuoy, Lock, Megaphone, Plug, Receipt, ToggleRight, TrendingUp, UserCheck, UserPlus, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { HRMS_MODULES_NOT_READY, type HrmsModule } from "@timesheet/shared";
@@ -20,6 +20,8 @@ import { HrSurveySettings } from "./HrSurveySettings";
 import { HrTrainingSettings } from "./HrTrainingSettings";
 import { HrApprovalChainsSettings } from "./HrApprovalChainsSettings";
 import { HrAssetSettings } from "./HrAssetSettings";
+import { HrLearningSettings } from "./HrLearningSettings";
+import { HrBenefitSettings } from "./HrBenefitSettings";
 import { HrExitSettings } from "./HrExitSettings";
 import { HrExpenseSettings } from "./HrExpenseSettings";
 import { HrHelpdeskSettings } from "./HrHelpdeskSettings";
@@ -28,6 +30,7 @@ import { HrInterviewOfferSettings } from "./HrInterviewOfferSettings";
 import { HrJoiningSettings } from "./HrJoiningSettings";
 import { HrNumberingSettings } from "./HrNumberingSettings";
 import { HrPaySettings } from "./HrPaySettings";
+import { HrSalarySettings } from "../salary/HrSalarySettings";
 import { HrPerfSettings } from "./HrPerfSettings";
 import { HrPrivateSettings } from "./HrPrivateSettings";
 import { HrServicesSettings } from "./HrServicesSettings";
@@ -66,11 +69,14 @@ export function HrSettingsSections({ readOnly }: Readonly<{ readOnly: boolean }>
     { id: "announcements", group: "Performance and culture", name: "Announcements", blurb: "Reminders to confirm, and emails.", Icon: Megaphone, module: "announcements", render: () => <HrAnnouncementSettings readOnly={readOnly} /> },
     { id: "surveys", group: "Performance and culture", name: "Surveys", blurb: "Anonymous by default, and reminders to answer.", Icon: ClipboardList, module: "surveys", render: () => <HrSurveySettings readOnly={readOnly} /> },
     { id: "training", group: "Performance and culture", name: "Training register", blurb: "Reminders for due dates and certificates.", Icon: GraduationCap, module: "training", render: () => <HrTrainingSettings readOnly={readOnly} /> },
+    { id: "learning", group: "Performance and culture", name: "Learning courses", blurb: "Quiz defaults, correct answers and manager suggestions.", Icon: BookOpen, module: "learning", render: () => <HrLearningSettings readOnly={readOnly} /> },
     { id: "helpdesk", group: "Help and reports", name: "Helpdesk", blurb: "Categories, who works on them and target times.", Icon: LifeBuoy, module: "helpdesk", render: () => <HrHelpdeskSettings readOnly={readOnly} /> },
     { id: "private", group: "Help and reports", name: "Private reports", blurb: "The committee, the dates and what the form promises.", Icon: Lock, module: "helpdesk", render: () => <HrPrivateSettings readOnly={readOnly} /> },
     { id: "assets", group: "Equipment and money", name: "Assets", blurb: "Types, what each designation gets and who keeps the register.", Icon: Laptop, module: "assets", render: () => <HrAssetSettings readOnly={readOnly} /> },
     { id: "expenses", group: "Equipment and money", name: "Expenses", blurb: "Categories, limits, rules and who pays.", Icon: Receipt, module: "expenses", render: () => <HrExpenseSettings readOnly={readOnly} /> },
-    { id: "pay", group: "Equipment and money", name: "Pay records", blurb: "Parts of pay, the basic pay check and who may see pay.", Icon: IndianRupee, module: "pay", render: () => <HrPaySettings readOnly={readOnly} /> }
+    { id: "pay", group: "Equipment and money", name: "Pay records", blurb: "Parts of pay, the basic pay check and who may see pay.", Icon: IndianRupee, module: "pay", render: () => <HrPaySettings readOnly={readOnly} /> },
+    { id: "salary", group: "Equipment and money", name: "Salary and tax", blurb: "Who may prepare, approve and set up, and what is still missing.", Icon: Calculator, module: "salary", render: () => <HrSalarySettings readOnly={readOnly} /> },
+    { id: "benefits", group: "Equipment and money", name: "Benefits", blurb: "Days to choose, the currency and notices.", Icon: HeartPulse, module: "benefits", render: () => <HrBenefitSettings readOnly={readOnly} /> }
   ];
 
   const tile = (e: Entry): { state: SectionState; stateLabel: string; value?: string } => {

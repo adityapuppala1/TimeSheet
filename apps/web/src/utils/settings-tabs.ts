@@ -34,6 +34,7 @@ export const SETTINGS_TABS = new Set([
   "changes",
   "ai",
   "email-intake",
+  "buddy",
   "chat-integrations",
   "security-devops",
   "face-verification",

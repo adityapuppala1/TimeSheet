@@ -12,7 +12,7 @@ vi.mock("../../src/config/prisma.js", () => ({ prisma: db }));
 
 const analytics = await import("../../src/services/email-analytics.service.js");
 
-const HIDDEN = { template: { notIn: ["hr.help_update", "hr.survey"] } };
+const HIDDEN = { template: { notIn: ["hr.help_update", "hr.survey", "buddy.report", "buddy.investigation", "buddy.mentions", "buddy.private_device"] } };
 type Query = { where?: { template?: { in?: string[] }; status?: string; createdAt?: { gte: Date; lt?: Date } } };
 const modelQueries = () => [...db.emailLog.groupBy.mock.calls, ...db.emailLog.count.mock.calls, ...db.emailLog.findMany.mock.calls].map(([q]) => q as Query);
 /** The text of a raw query with its values put back in, nested pieces too. */
@@ -36,7 +36,7 @@ describe("the mails of private reports in the email statistics", () => {
     expect(modelQueries()).toHaveLength(models);
     for (const q of modelQueries()) expect(q.where).toMatchObject(HIDDEN);
     expect(db.$queryRaw.mock.calls).toHaveLength(raws);
-    for (const call of db.$queryRaw.mock.calls) expect(sqlOf(call)).toContain("template NOT IN (hr.help_update,hr.survey)");
+    for (const call of db.$queryRaw.mock.calls) expect(sqlOf(call)).toContain("template NOT IN (hr.help_update,hr.survey,buddy.report,buddy.investigation,buddy.mentions,buddy.private_device)");
   });
 
   it("failures: none is counted, listed or hinted at", async () => {

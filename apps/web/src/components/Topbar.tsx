@@ -9,12 +9,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Command, Menu, Search } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router";
 import { AccountMenuContent, initialsFor } from "./AccountMenu";
 import { MobileDrawerNav } from "./Sidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { NotificationsBell } from "./NotificationsBell";
+import { BuddyTopButton } from "./buddy/BuddyShell";
 import { AnimatedThemeToggler } from "./ui/animated-theme-toggler";
 import { CommandPalette } from "./command-palette";
 import { ShortcutsDialog, useGlobalShortcuts } from "./ShortcutsDialog";
@@ -50,13 +52,14 @@ export function Topbar() {
   const { running: tourRunning, start: startTour, stop: stopTour } = useTourController();
   const punchInHolds = usePunchInGate((s) => s.holdsOthers);
 
+  const { pathname } = useLocation();
   useEffect(() => {
     // Waits while the punch-in prompt is asking (lib/punch-in-gate.ts) — never two modals at once.
-    if (!user || punchInHolds || !shouldAutoStartTour(onboarding.data?.completedAt)) return;
+    if (!user || punchInHolds || !shouldAutoStartTour(onboarding.data?.completedAt, pathname)) return;
     // Deferred so it measures a settled layout rather than a half-rendered dashboard.
     const timer = window.setTimeout(() => startTour(), 900);
     return () => window.clearTimeout(timer);
-  }, [user, punchInHolds, onboarding.data?.completedAt, startTour]);
+  }, [user, punchInHolds, onboarding.data?.completedAt, pathname, startTour]);
 
   const avatarSrc = fileUrl(user?.avatarUrl);
 
@@ -91,6 +94,8 @@ export function Topbar() {
           {/* inline-flex, NOT `contents`: an element with `display: contents` generates no box, so
               getBoundingClientRect() returns zeros and the tour spotlight would have nothing to
               measure. */}
+          <BuddyTopButton />
+
           <span data-tour="notifications" className="inline-flex">
             <NotificationsBell />
           </span>

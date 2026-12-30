@@ -38,6 +38,7 @@ import { toast } from "../components/ui/toaster";
 import { exportStamp, saveBlob } from "../lib/download";
 import { isPasswordChangeRequired } from "../lib/password-change-gate";
 import { runInBackground } from "../lib/run-in-background";
+import { signOut } from "../lib/sign-out";
 import { authApi, billingApi, reportApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { loginUrlFor } from "../utils/return-to";
@@ -98,18 +99,19 @@ function Frame({ children }: { children: ReactNode }) {
 function SignOutButton() {
   const logoutStore = useAuthStore((s) => s.logout);
   const queryClient = useQueryClient();
-  const signOut = async () => {
-    try {
-      await authApi.logout();
-    } catch {
-      // Local cleanup still happens — a session the server already forgot is still one to leave.
-    }
-    logoutStore();
-    queryClient.clear();
+  const leave = async () => {
+    // Local cleanup happens either way — a session the server already forgot is still one to leave.
+    await signOut({
+      endSession: authApi.logout,
+      clearLocal: () => {
+        logoutStore();
+        queryClient.clear();
+      }
+    });
     window.location.assign("/login");
   };
   return (
-    <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => runInBackground(signOut())}>
+    <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => runInBackground(leave())}>
       <LogOut className="h-4 w-4" />
       Sign out
     </Button>

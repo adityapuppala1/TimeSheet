@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import multer from "multer";
 import type { RequestHandler } from "express";
-import { HR_CASE_FILE_MAX_BYTES, HR_CASE_FILES_PER_MESSAGE, HR_DOCUMENT_LABEL_MAX, HR_DOCUMENT_MAX_BYTES, HR_DOCUMENT_REASON_MAX, HR_POLICY_TEXT_MAX, HR_RESUME_MAX_BYTES, HR_RESUME_ZIP_MAX_BYTES } from "@timesheet/shared";
+import { HR_CASE_FILE_MAX_BYTES, HR_CASE_FILES_PER_MESSAGE, HR_DOCUMENT_LABEL_MAX, HR_DOCUMENT_MAX_BYTES, HR_DOCUMENT_REASON_MAX, HR_LEARNING_FILE_MAX_BYTES, HR_POLICY_TEXT_MAX, HR_RESUME_MAX_BYTES, HR_RESUME_ZIP_MAX_BYTES } from "@timesheet/shared";
 import { tenantContext } from "../config/tenant-context.js";
 import { ensureStorageDirectories, stagingDir } from "../config/storage-paths.js";
 import { AppError } from "./error.js";
@@ -228,6 +228,12 @@ export const HR_SUPPORT_FORM_MAX_BYTES = 128 * 1024;
 export const hrSupportUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: HR_CASE_FILE_MAX_BYTES, files: HR_CASE_FILES_PER_MESSAGE, fields: 1, fieldSize: HR_SUPPORT_FORM_MAX_BYTES, fieldNameSize: 20, parts: HR_CASE_FILES_PER_MESSAGE + 1, headerPairs: 20 }
+});
+
+/** A video, a document or a package of a lesson. The kind's own limit is checked after the scan (services/hr-learning/learning-files.ts). */
+export const hrLearningUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: Math.max(...Object.values(HR_LEARNING_FILE_MAX_BYTES)), files: 1, fields: 1, fieldSize: HR_SUPPORT_FORM_MAX_BYTES, fieldNameSize: 20, parts: 2, headerPairs: 20 }
 });
 
 /** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */

@@ -16,6 +16,7 @@
  * `DEFAULT_ORG_SLUG` — a self-hosted deployment only ever has the one org this resolves to.
  */
 import type { NextFunction, Request, Response } from "express";
+import { onControlChange } from "../config/control-change-hook.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { env } from "../config/env.js";
 import { getTenantClient } from "../config/prisma.js";
@@ -23,6 +24,7 @@ import { tenantRequestProvenanceOf } from "../config/request-provenance.js";
 import { tenantContext } from "../config/tenant-context.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { verifyAccessToken } from "../utils/security.js";
+import { ShortCache } from "../utils/short-cache.js";
 import { AppError } from "./error.js";
 
 const IP_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
@@ -253,10 +255,19 @@ export async function resolveRequestOrgSlug(req: Request): Promise<{ slug: strin
   return custom ? { slug: custom, customDomain: hostname } : { slug: resolveOrgSlug(req), customDomain: null };
 }
 
+/**
+ * The workspaces that are open, as requests of the last few seconds found them: two queries less for each request. Only an open one is kept.
+ * One that is unknown, locked or not ready is a refusal, and is looked up for every request, because who asks decides what they are told.
+ * A lock counts at once on the server that set it and within 5 seconds on the others. The row holds the database's address as it is
+ * stored, encrypted.
+ */
+export const openWorkspaces = new ShortCache<Awaited<ReturnType<typeof resolveActiveOrgBySlug>>>();
+onControlChange(() => openWorkspaces.clear());
+
 export async function resolveTenant(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     const { slug } = await resolveRequestOrgSlug(req);
-    const org = await resolveActiveOrgBySlug(slug, req);
+    const org = await openWorkspaces.get(slug, () => resolveActiveOrgBySlug(slug, req));
     // Non-null assertion is genuinely needed here, not just IDE-lint noise: TS's control-flow
     // narrowing of `org.database` inside resolveActiveOrgBySlug doesn't propagate through that
     // function's inferred return type across this call boundary, even though the guard there

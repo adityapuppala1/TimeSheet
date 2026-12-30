@@ -66,8 +66,14 @@ export const HR_PRIVATE_CASE_FILE_ENTITY = "HrPrivateCaseFile";
 export const HR_RECEIPT_FILE_ENTITY = "HrReceiptFile";
 /** The certificate of a training. */
 export const HR_TRAINING_FILE_ENTITY = "HrTrainingCertificate";
+/** A block of a lesson's video, document or package. */
+export const HR_LEARNING_FILE_ENTITY = "HrLearningFilePart";
 /** The report of a background check, or a signed letter. */
 export const HR_SERVICE_FILE_ENTITY = "HrServiceFile";
+/** A document of a benefit plan, or somebody's insurance card. */
+export const HR_BENEFIT_FILE_ENTITY = "HrBenefitFile";
+/** The proof of a tax claim or of an earlier employer. */
+export const HR_SALARY_FILE_ENTITY = "HrSalaryProof";
 export type HrFileEntity =
   | typeof HR_DOCUMENT_ENTITY
   | typeof HR_CANDIDATE_FILE_ENTITY
@@ -75,7 +81,10 @@ export type HrFileEntity =
   | typeof HR_PRIVATE_CASE_FILE_ENTITY
   | typeof HR_RECEIPT_FILE_ENTITY
   | typeof HR_TRAINING_FILE_ENTITY
-  | typeof HR_SERVICE_FILE_ENTITY;
+  | typeof HR_LEARNING_FILE_ENTITY
+  | typeof HR_SERVICE_FILE_ENTITY
+  | typeof HR_BENEFIT_FILE_ENTITY
+  | typeof HR_SALARY_FILE_ENTITY;
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;

@@ -15,6 +15,7 @@ import request from "supertest";
 import { runInTenant } from "../helpers/tenant-context.js";
 import { createUserDirectoryFake, fakeUser } from "../helpers/fake-user-directory.js";
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {

@@ -21,7 +21,7 @@ date on its own, and then the two copies disagree.
 | Call the REST API, receive webhooks, or connect an AI assistant over MCP | [API.md](API.md) |
 | Change the code and get it merged | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | See what changed, or what is coming | [CHANGELOG.md](../CHANGELOG.md), then [ROADMAP.md](ROADMAP.md) |
-| Answer a privacy or data-protection question about HR records | [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md) |
+| Answer a privacy or data-protection question about HR records or Private chat | [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md) |
 | Report a vulnerability | [.github/SECURITY.md](../.github/SECURITY.md). Report privately, not as an issue |
 
 ## All documents
@@ -51,7 +51,7 @@ The **Type** column follows [Diátaxis](https://diataxis.fr/): a *how-to* gets a
 |---|---|---|---|
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Reference + how-to | Operators | The two deployment shapes, environment profiles, HTTPS, reverse proxies, outbound and header security, CI/CD, **updating, with version-specific upgrade notes**, telemetry, the MCP server, storage and logs, Kubernetes, sizing, a self-hosted model, **the environment variable reference** |
 | [NEW_ORGANIZATION_SETUP.md](NEW_ORGANIZATION_SETUP.md) | Runbook | Platform operators | The one-time production-hardening checklist (secrets, TLS, patching, backups, logs), then the repeatable steps to bring an organization online, configure it and verify go-live |
-| [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md) | Explanation + checklist | Workspace owners and their counsel | What People (HR) holds, who sees it, what the app does per DPDP/GDPR duty, the unverified retention defaults, what an erase keeps, the data access log, known limits, the owner's checklist |
+| [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md) | Explanation + checklist | Workspace owners and their counsel | What People (HR) holds, who sees it, what the app does per DPDP/GDPR duty, the unverified retention defaults, what an erase keeps, the data access log, known limits, the owner's checklist; what the Private chat trial stores, holds, exports and erases |
 
 ### Understanding and changing the code
 
@@ -62,6 +62,7 @@ The **Type** column follows [Diátaxis](https://diataxis.fr/): a *how-to* gets a
 | [DATABASE.md](DATABASE.md) | How-to + reference | Engineers writing migrations | The migration workflow (replay into an empty database, fan out to every tenant, backfills), then schema notes by domain. `apps/api/prisma/schema.prisma` is the source of truth |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How-to | Contributors | Getting a checkout, testing, reading the lint ratchet, how the codebase expects to be extended, keeping docs current, releasing a version |
 | [MARKETING_PAGES.md](MARKETING_PAGES.md) | Explanation + rules | Anyone editing `/`, `/pitch` or `/login` | Every claim maps to shipped code, the animation budget, generated screenshots, layout constraints |
+| [mobile/README.md](../mobile/README.md) | How-to | Whoever builds the phone apps | Building, signing and publishing the Android and iPhone apps, what the owner must have, what is not in them yet; store texts in [mobile/store/listing.md](../mobile/store/listing.md) |
 | [ONBOARDING_AND_TOUR.md](ONBOARDING_AND_TOUR.md) | Explanation | Engineers | The first-run gate and the product tour, and how to test them |
 | [ship-feature skill](../.claude/skills/ship-feature/SKILL.md) | Checklist | Anyone landing a feature | Every surface that must move with a new feature, and the test that fails when one is forgotten |
 | [run-timesphere skill](../.claude/skills/run-timesphere/SKILL.md) | How-to | Anyone verifying a change | Starting the app, signing in, and checking a page in the real UI |

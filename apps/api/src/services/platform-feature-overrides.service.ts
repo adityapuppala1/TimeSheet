@@ -38,11 +38,12 @@
  * same JSON column. Those keys are not shown here, are refused when they are sent, and a save carries the stored ones along. A
  * save is made from a `version` and under a lock, so neither card can write over the other or over a colleague.
  */
-import { columnsHeldByModules } from "@timesheet/shared";
+import { columnsHeldByModules, neverInTier, type PlanTier } from "@timesheet/shared";
 import { Prisma } from "../generated/control-client/index.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { AppError } from "../middleware/error.js";
 import {
+  beyondTierProblem,
   classifyOverrides,
   FEATURE_OVERRIDE_KEYS,
   grantingKeys,
@@ -83,7 +84,7 @@ export interface OrgOverrideView {
 type Db = Pick<Prisma.TransactionClient, "organization" | "planTierLimit">;
 interface Loaded {
   org: { id: string; slug: string; featureOverrides: unknown };
-  tier: string;
+  tier: PlanTier;
   tierLimit: Record<string, unknown>;
   /** Keys of the module table: stored in the same column, changed there. */
   held: string[];
@@ -118,8 +119,8 @@ function viewOf(loaded: Loaded): OrgOverrideView {
     version: versionFor(loaded),
     overrides: own,
     classified,
-    grants: grantingKeys(classified),
-    available: FEATURE_OVERRIDE_KEYS.filter((key) => !held.includes(key)).map((key) => ({ key, kind: OVERRIDABLE_FEATURES[key], tierValue: tierLimit[key] as boolean | number }))
+    grants: grantsOn(tier, classified),
+    available: FEATURE_OVERRIDE_KEYS.filter((key) => !held.includes(key) && !neverInTier(tier, key)).map((key) => ({ key, kind: OVERRIDABLE_FEATURES[key], tierValue: tierLimit[key] as boolean | number }))
   };
 }
 
@@ -169,7 +170,9 @@ export async function setOrgFeatureOverrides(input: {
       throw new AppError(409, "Somebody else changed this workspace while you were working. Reload to see their changes.", { code: "FEATURE_OVERRIDES_CHANGED" });
     }
     refuseHeldKeys(clean, current.held);
-    refuseUnconfirmedGrants(classifyOverrides(current.tierLimit, clean), current.tier, input.acknowledgeGrants);
+    const never = beyondTierProblem(current.tier, current.own, clean);
+    if (never) throw new AppError(422, `${never} Nothing was saved.`, { code: "OVERRIDE_NOT_IN_TIER" });
+    refuseUnconfirmedGrants(grantsOn(current.tier, classifyOverrides(current.tierLimit, clean)), current.tier, input.acknowledgeGrants);
     const stored = { ...split(current.org.featureOverrides, current.held).kept, ...clean };
     await tx.organization.update({
       where: { id: current.org.id },
@@ -200,6 +203,10 @@ export async function setOrgFeatureOverrides(input: {
   return view;
 }
 
+/** A key this tier can never have grants nothing, so it asks for no confirmation. It stays stored (kept from a higher plan,
+ *  back with it); a new one is refused by `beyondTierProblem`. */
+const grantsOn = (tier: PlanTier, classified: ClassifiedOverride[]) => grantingKeys(classified).filter((key) => !neverInTier(tier, key));
+
 function refuseHeldKeys(sent: FeatureOverrides, held: readonly string[]): void {
   const wrong = Object.keys(sent).filter((key) => held.includes(key));
   if (wrong.length > 0) throw new AppError(422, `${wrong.join(", ")} is changed under Modules, not here. Nothing was saved.`, { code: "OVERRIDE_IN_MODULES" });
@@ -207,8 +214,7 @@ function refuseHeldKeys(sent: FeatureOverrides, held: readonly string[]): void {
 
 /** The granting keys are NAMED in the message as well: the console works out the same list, and anything calling the API
  *  directly has only the message to go by. */
-function refuseUnconfirmedGrants(classified: ClassifiedOverride[], tier: string, acknowledged: boolean): void {
-  const grants = grantingKeys(classified);
+function refuseUnconfirmedGrants(grants: FeatureOverrideKey[], tier: string, acknowledged: boolean): void {
   if (grants.length === 0 || acknowledged) return;
   throw new AppError(
     422,

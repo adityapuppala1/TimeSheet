@@ -13,15 +13,35 @@
  * Recovery is automatic: the moment a probe (or any real request) succeeds, both the banner and
  * the overlay disappear. No reload, and nothing the user typed is discarded, because the overlay
  * sits ON TOP of the app rather than unmounting it.
+ *
+ * TWO EXCEPTIONS. Buddy Chat: it keeps what is written and sends it later, so it says "You're offline" itself and stays usable. Over
+ * the chat page nothing is drawn. With the small chat window open, the overlay stays above everything else, and only that window and
+ * its own menus and dialogs (`data-buddy-layer`) are lifted above it (index.css).
+ *
+ * AND A QUIZ (components/learning/QuizView.tsx): its answers are kept and sent later in the same way, and its time may be running, so
+ * nothing is drawn over it either. Whoever leaves it sees the overlay on the next page.
  */
 import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useBackendHealth } from "../hooks/use-backend-health";
+import { useBuddyShell } from "../lib/buddy-shell";
+import { useOutage } from "../lib/buddy/outage";
 import { Button } from "./ui/button";
 
 export function BackendHealthGate() {
   const { level, lastOkAt, newServerVersion, checkNow } = useBackendHealth();
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const saysItself = useOutage((s) => s.chatPageOpen || s.quizOpen);
+  const chatWindowOpen = useBuddyShell((s) => s.dockOpen);
+  useEffect(() => useOutage.setState({ level }), [level]);
+  const raised = level === "down" && chatWindowOpen && !saysItself;
+  useEffect(() => {
+    if (!raised) return;
+    document.body.dataset.buddyRaised = "";
+    return () => {
+      delete document.body.dataset.buddyRaised;
+    };
+  }, [raised]);
 
   // The "server was upgraded underneath this tab" prompt. Non-blocking on purpose: unlike an
   // outage, a version skew is not dangerous — the old bundle keeps working against the new API
@@ -55,7 +75,7 @@ export function BackendHealthGate() {
     );
   }
 
-  if (level === "healthy") return null;
+  if (level === "healthy" || saysItself) return null;
 
   if (level === "degraded") {
     return (
@@ -80,7 +100,7 @@ export function BackendHealthGate() {
     // were. aria-modal + role=alertdialog so assistive tech announces it and treats it as blocking.
     <div
       role="alertdialog"
-      aria-modal="true"
+      aria-modal={!chatWindowOpen}
       aria-labelledby="backend-down-title"
       className="fixed inset-0 z-100 grid place-items-center bg-background/80 p-4 backdrop-blur-xs"
     >

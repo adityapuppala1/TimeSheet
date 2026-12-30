@@ -49,6 +49,11 @@ Object.assign(CLOCK_ALLOWED, {
   "hr-training.ts": "today as the first value and the latest date a form offers; the server decides what is due, late or ended"
 });
 
+// Salary: form defaults only. The server holds every date rule.
+Object.assign(CLOCK_ALLOWED, {
+  "hr-salary.ts": "this month as the first value and today as the latest day a form offers; the server decides which months can be worked out or recorded"
+});
+
 const RULES: Array<[string, RegExp]> = [
   ["size-* utility", /\bsize-\d/],
   ["bg/text/border white or black", /\b(bg|text|border)-(white|black)\b/],

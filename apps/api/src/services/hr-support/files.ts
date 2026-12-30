@@ -152,7 +152,7 @@ export interface StoredHrSupportFile {
 export const STORED_HR_SUPPORT_FILE = { id: true, nameEnc: true, mime: true, sha256: true, storageKey: true, dataKeyEnc: true } as const;
 
 /** The bytes of a stored file, or null when it was shredded. The caller has checked who asks, and written it down. */
-export async function readHrSupportFile({ id, nameEnc, mime, sha256, storageKey, dataKeyEnc }: StoredHrSupportFile, entity: "HrCaseFile" | "HrReceiptFile" | "HrTrainingCertificate" | "HrServiceFile"): Promise<{ bytes: Buffer; mime: string; name: string } | null> {
+export async function readHrSupportFile({ id, nameEnc, mime, sha256, storageKey, dataKeyEnc }: StoredHrSupportFile, entity: "HrCaseFile" | "HrReceiptFile" | "HrTrainingCertificate" | "HrServiceFile" | "HrBenefitFile" | "HrSalaryProof"): Promise<{ bytes: Buffer; mime: string; name: string } | null> {
   if (storageKey === null || dataKeyEnc === null || sha256 === null) return null;
   return { bytes: await readHrDocumentFile({ id, storageKey, dataKeyEnc, sha256 }, entity), mime, name: openHrText(entity, id, "name", nameEnc) ?? "file" };
 }

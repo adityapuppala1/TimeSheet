@@ -466,21 +466,15 @@ export async function getTeamAbsence(actor: { id: string; role: string }, filter
  * Alerts: a band newly crossed upward, once per person per band per 52 weeks
  * ------------------------------------------------------------------ */
 
-function isUniqueViolation(error: unknown): boolean {
-  return (error as { code?: string } | null)?.code === "P2002";
-}
-
 /**
  * Claims (person, band) for this rolling period. True when THIS call claimed it: a fresh row, or a
  * row older than the 52 weeks taken over by a conditional update. Two sweeps at once: one wins.
  */
 export async function claimBand(userId: string, band: number, score: number, now: Date): Promise<boolean> {
-  try {
-    await prisma.absenceScoreAlert.create({ data: { userId, band, score, alertedAt: now } });
-    return true;
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-  }
+  // skipDuplicates, not create + catch P2002: "already claimed" is the normal answer on every tick, and Prisma logs a
+  // thrown unique violation as an error before any catch runs. The unique key still decides the race.
+  const { count } = await prisma.absenceScoreAlert.createMany({ data: [{ userId, band, score, alertedAt: now }], skipDuplicates: true });
+  if (count === 1) return true;
   const expired = new Date(now.getTime() - BRADFORD_WINDOW_DAYS * DAY_MS);
   const taken = await prisma.absenceScoreAlert.updateMany({ where: { userId, band, alertedAt: { lt: expired } }, data: { alertedAt: now, score } });
   return taken.count === 1;

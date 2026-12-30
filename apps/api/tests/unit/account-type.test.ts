@@ -11,6 +11,7 @@ import { runInTenant } from "../helpers/tenant-context.js";
 let actor = { id: "boss", role: "SUPER_ADMIN" };
 const audits: Array<{ action: string; id?: string; meta?: Record<string, unknown> }> = [];
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => ({
   ...(await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js")),
   requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
@@ -28,7 +29,7 @@ vi.mock("../../src/services/notify.service.js", () => ({ dispatchTransactional: 
 vi.mock("../../src/services/maintenance.service.js", () => ({ getOnlineSeenByUser: async () => new Map() }));
 vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: async () => 100, isPlanningCapabilityAllowed: async () => false, getPlanningEntitlements: async () => ({}) }));
 vi.mock("../../src/services/billing-sync.service.js", () => ({ syncSubscriptionSeats: async () => undefined }));
-vi.mock("../../src/services/workspace-directory.service.js", () => ({ rememberWorkspaceMembership: async () => undefined, forgetWorkspaceMembership: async () => undefined, tenantBaseUrl: () => "http://t" }));
+vi.mock("../../src/services/workspace-directory.service.js", () => ({ rememberWorkspaceMembership: async () => undefined, forgetWorkspaceMembership: async () => undefined, tenantBaseUrl: () => "https://t" }));
 
 const { userRouter } = await import("../../src/controllers/user.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");

@@ -2,7 +2,7 @@ import axios, { type AxiosRequestConfig } from "axios";
 /* TYPE-ONLY, and erased at build: the platform console reads the very same tenant health
    services a workspace's own Maintenance tab does, so a second copy of these shapes could
    only drift out of step with the first. No runtime coupling to the tenant axios client. */
-import { isHrmsModuleReady, type HrmsModule, type OrgPlanAccessPreview, type OrgPlanAccessView, type PlanAccessPreview, type PlanAccessView, type PlanChoice, type PlanExceptions, type PlatformRole } from "@timesheet/shared";
+import { BUDDY_PLAN_LATER, BUDDY_PRIVATE_REVIEW, isHrmsModuleReady, type HrmsModule, type OrgPlanAccessPreview, type OrgPlanAccessView, type PlanAccessPreview, type PlanAccessView, type PlanChoice, type PlanExceptions, type PlatformRole } from "@timesheet/shared";
 import type { ApiPerformanceOverview, StatusPage, SystemHealthSnapshot } from "./api";
 import { askPlatformReason, PLATFORM_REASON_HEADER, PLATFORM_REASON_MIN, reasonRequirementFor } from "./platform-reason";
 import { accountGateFromError, type ConsoleAccountGate } from "../lib/platform-console";
@@ -209,6 +209,8 @@ export interface OrgListRow {
   /** File storage against the effective plan limit (storage phase B). Only the LIST route sends it;
    *  usedBytes is null until the workspace has been counted once. */
   storage?: { usedBytes: number | null; limitBytes: number; countedAt: string | null };
+  /** Only the LIST route sends it, and only when true: people there can have private chat devices, so a password reset warns. */
+  privateChatPossible?: boolean;
 }
 
 export interface OrgDetail extends OrgListRow {
@@ -266,7 +268,16 @@ export const PLAN_CAPABILITIES = [
   { key: "hrmsAnnouncementsEnabled", label: "Announcements", hint: hintFor("announcements", "News from HR, with read and confirmed counts. Requires HRMS core.") },
   { key: "hrmsSurveysEnabled", label: "Surveys", hint: hintFor("surveys", "Short surveys, anonymous if wanted. Requires HRMS core.") },
   { key: "hrmsTrainingEnabled", label: "Training", hint: hintFor("training", "Courses, sessions, certificates and a report. Requires HRMS core.") },
-  { key: "hrmsConnectorsEnabled", label: "Outside services", hint: hintFor("connectors", "Job postings, background checks and signed letters, by hand or through a service. Requires Hiring.") }
+  { key: "hrmsBenefitsEnabled", label: "Benefits", hint: hintFor("benefits", "Plans, choices, family cover and a monthly insurer file. Requires HRMS core.") },
+  { key: "hrmsLearningEnabled", label: "Learning courses", hint: hintFor("learning", "Lessons, quizzes, paths, certificates and SCORM packages. Requires Training.") },
+  { key: "hrmsConnectorsEnabled", label: "Outside services", hint: hintFor("connectors", "Job postings, background checks and signed letters, by hand or through a service. Requires Hiring.") },
+  { key: "hrmsSalaryEnabled", label: "Salary and tax", hint: hintFor("salary", "Works out the monthly pay for India. Requires Pay records and Payroll. Never on Starter.") },
+  { key: "buddyChatEnabled", label: "Buddy Chat", hint: "Messages between colleagues. Team and Enterprise only. Every workspace still switches it on in its own settings." },
+  { key: "buddyGroupsEnabled", label: "Buddy Chat groups", hint: "Requires Buddy Chat." },
+  { key: "buddyFilesEnabled", label: "Buddy Chat files", hint: "Requires Buddy Chat." },
+  { key: "buddyAiEnabled", label: "Buddy Chat AI help", hint: "Requires Buddy Chat." },
+  { key: "buddyInvestigationsEnabled", label: "Buddy Chat investigations", hint: `Requires Buddy Chat.${BUDDY_PLAN_LATER.some((p) => p.key === "investigations") ? " Not available yet, so On has no effect." : ""}` },
+  { key: "buddyPrivateEnabled", label: "Private chat", hint: `Requires Buddy Chat.${BUDDY_PRIVATE_REVIEW === null ? " Until an outside team has reviewed it, it works only as a trial on a test server." : ""}` }
 ] as const;
 
 /** The countable ceilings. `0` means the tier cannot use that resource at all; 1,000,000 is the
@@ -281,7 +292,10 @@ export const PLAN_QUOTAS = [
   { key: "maxChangePolicies", label: "Max change policies" },
   { key: "maxOpenJobs", label: "Max open jobs (open or on hold)" },
   { key: "hrDocumentStorageMb", label: "HR document storage (MB)" },
-  { key: "storageLimitMb", label: "File storage, all uploads (MB)" }
+  { key: "storageLimitMb", label: "File storage, all uploads (MB)" },
+  { key: "buddyMaxGroupSize", label: "Buddy Chat: largest group (people)" },
+  { key: "buddyMaxFileMb", label: "Buddy Chat: largest file (MB)" },
+  { key: "buddyStorageMb", label: "Buddy Chat: chat storage (MB)" }
 ] as const;
 
 export type PlanCapabilityKey = (typeof PLAN_CAPABILITIES)[number]["key"];
@@ -1155,6 +1169,8 @@ export interface BackupRunFiles {
   checksum?: string;
   /** Retention removed the archive with its dump. */
   pruned?: boolean;
+  /** Something was left out on purpose: files of Buddy Chat that did not fit. */
+  note?: string;
   reason?: string;
 }
 

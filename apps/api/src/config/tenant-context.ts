@@ -23,6 +23,8 @@ export interface TenantContext {
   /** HRMS gap fix A1: the request's IP and sanitised user agent (set by middleware/tenant.ts for a request; absent in a
    *  worker tick). services/audit.service.ts stamps them on `hr.*` rows (config/request-provenance.ts). */
   request?: TenantRequestProvenance;
+  /** Who is signed in, and through which session. Set by middleware/auth.ts, for what is written down about signing in (services/sign-in-people.ts). */
+  session?: { userId: string; id: string };
 }
 
 export const tenantContext = new AsyncLocalStorage<TenantContext>();

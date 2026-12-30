@@ -13,6 +13,8 @@ on:
     # not evaluate path filters for tag pushes, so a release tag always builds.
     paths-ignore:
       - "docs/**"
+      # The phone apps are in no image.
+      - "mobile/**"
       # Named one by one, NOT "**/*.md": CHANGELOG.md is copied into the API image (What's new reads
       # it), so a changelog-only commit must rebuild.
       - "README.md"

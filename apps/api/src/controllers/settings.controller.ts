@@ -8,8 +8,9 @@
  * email-intake.controller.ts since they involve credentials, not just booleans/numbers.
  */
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
-import { apiKeyGrants, DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, DOCUMENT_SEARCH_EMBEDDING_MODELS, nativeKvCacheTypes, notificationPreferenceKeys, permissions, roles, TIMESHEET_BACKDATE_MAX_DAYS, type NativeKvCacheType } from "@timesheet/shared";
+import { apiKeyGrants, DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, DOCUMENT_SEARCH_EMBEDDING_MODELS, nativeKvCacheTypes, notificationPreferenceKeys, unlistedNotificationPreferenceKeys, permissions, roles, TIMESHEET_BACKDATE_MAX_DAYS, type NativeKvCacheType } from "@timesheet/shared";
 import { parseApiKeyGrants } from "../middleware/public-api-auth.js";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
@@ -21,6 +22,7 @@ import { describeStorageLayout, validateDirectory } from "../config/storage-path
 import { getWorkspaceStorageUsage, recountWorkspaceStorageNow } from "../services/storage-quota.service.js";
 import { requireAuth, requirePermission, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { hrRateLimitKey } from "../middleware/hr-shared-rate-limit.js";
 import { validate } from "../middleware/validate.js";
 import { forgetMfaPolicy } from "../services/mfa.service.js";
 import { audit } from "../services/audit.service.js";
@@ -103,6 +105,7 @@ import {
   listGitHubRepos,
   signGitConnectState
 } from "../services/git-provider.service.js";
+import { noteSignInChange } from "../services/sign-in-changes.js";
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 
@@ -226,7 +229,7 @@ export const notificationsUpdateSchema = z.object({
   body: z
     .object({
       ...Object.fromEntries(
-        notificationPreferenceKeys.map((key) => [key, z.boolean().optional()])
+        [...notificationPreferenceKeys, ...unlistedNotificationPreferenceKeys].map((key) => [key, z.boolean().optional()])
       ),
       dailyReminderHour: z.coerce.number().int().min(0).max(23).optional(),
       escalationReminderHour: z.coerce.number().int().min(0).max(23).optional(),
@@ -238,7 +241,7 @@ export const notificationsUpdateSchema = z.object({
       emailRoleMutes: z
         // partialRecord: zod 4's z.record over an enum key is exhaustive, so the web's partial map 422'd.
         .partialRecord(
-          z.enum(notificationPreferenceKeys as unknown as [string, ...string[]]),
+          z.enum([...notificationPreferenceKeys, ...unlistedNotificationPreferenceKeys] as unknown as [string, ...string[]]),
           z.array(z.enum(roles as unknown as [string, ...string[]]))
         )
         .optional()
@@ -248,7 +251,7 @@ export const notificationsUpdateSchema = z.object({
 
 settingsRouter.patch("/notifications", requireSuperAdmin, validate(notificationsUpdateSchema), async (req, res) => {
   const data: Record<string, boolean | number | Record<string, string[]>> = {};
-  for (const key of notificationPreferenceKeys) {
+  for (const key of [...notificationPreferenceKeys, ...unlistedNotificationPreferenceKeys]) {
     if (typeof req.body[key] === "boolean") data[key] = req.body[key];
   }
   if (typeof req.body.dailyReminderHour === "number") data.dailyReminderHour = req.body.dailyReminderHour;
@@ -310,8 +313,18 @@ const ticketingSchema = z.object({
  * scanner is unreachable" is the ANSWER to the admin's question. It exists because the setting it
  * validates fails CLOSED — switching scanning on with no daemon running would refuse every upload
  * in the workspace, and finding that out from a user's failed attachment is the wrong order.
+ *
+ * Each run opens several connections to clamd, which every upload of the server waits for: a few runs in ten
+ * minutes for each admin, and per copy of the server.
  */
-settingsRouter.post("/security/virus-scan/test", requireSuperAdmin, async (_req, res) => {
+const virusScanTestLimit = rateLimit({
+  windowMs: 10 * 60_000,
+  limit: 6,
+  standardHeaders: true,
+  keyGenerator: hrRateLimitKey("virus-scan-test"),
+  handler: (_req, _res, next) => next(new AppError(429, "The scanner was tested several times just now. Wait a few minutes and try again.", { code: "VIRUS_SCAN_TEST_TOO_MANY" }))
+});
+settingsRouter.post("/security/virus-scan/test", requireSuperAdmin, virusScanTestLimit, async (_req, res) => {
   res.json(await testVirusScanner());
 });
 
@@ -1307,6 +1320,12 @@ async function assertKeepsAProvenProvider(orgId: string, providerType: SsoProvid
   );
 }
 
+/** Would saving this change anything? A secret that was sent counts as changed: sealed again, it is never the same. */
+function differs(stored: object | null, data: Record<string, unknown>, counts: (key: string) => boolean = () => true): boolean {
+  const row = (stored ?? {}) as Record<string, unknown>;
+  return Object.keys(data).some((key) => counts(key) && (row[key] ?? null) !== (data[key] ?? null));
+}
+
 settingsRouter.patch("/sso/:provider", requireSuperAdmin, validate(ssoConfigSchema), async (req, res) => {
   const { orgId } = requireTenantContext();
   const providerType = String(req.params.provider).toUpperCase() as SsoProviderKey;
@@ -1339,10 +1358,10 @@ settingsRouter.patch("/sso/:provider", requireSuperAdmin, validate(ssoConfigSche
   //
   // Only ENABLING is gated. Saving an incomplete draft stays allowed, which is what preserves the
   // documented "stage config ahead of an upgrade" behaviour the plan-tier check above relies on.
+  const existing = await controlPrisma.orgSsoConfig.findUnique({
+    where: { organizationId_providerType: { organizationId: orgId, providerType } }
+  });
   if (willBeEnabled) {
-    const existing = await controlPrisma.orgSsoConfig.findUnique({
-      where: { organizationId_providerType: { organizationId: orgId, providerType } }
-    });
     const missing = missingSsoFields(providerType, { ...existing, ...data } as Record<string, unknown>);
     if (missing.length > 0) {
       throw new AppError(
@@ -1371,6 +1390,7 @@ settingsRouter.patch("/sso/:provider", requireSuperAdmin, validate(ssoConfigSche
     data.lastTestedAt = null;
   }
 
+  if (differs(existing, data, (key) => !key.startsWith("jit") && !key.startsWith("lastTest"))) await noteSignInChange(req, `SSO_${providerType}`, { fresh: existing === null });
   const updated = await controlPrisma.orgSsoConfig.upsert({
     where: { organizationId_providerType: { organizationId: orgId, providerType } },
     update: data,
@@ -1526,6 +1546,8 @@ settingsRouter.patch("/auth-method", requireSuperAdmin, validate(authMethodSchem
     }
   }
 
+  const before = (await controlPrisma.orgAuthMethod.findUnique({ where: { organizationId: orgId } })) ?? { passwordLoginEnabled: true, requireSsoOnly: false, requireMfa: false };
+  if (differs(before, req.body)) await noteSignInChange(req, "AUTH_METHOD");
   const updated = await controlPrisma.orgAuthMethod.upsert({
     where: { organizationId: orgId },
     update: req.body,
@@ -1911,11 +1933,11 @@ settingsRouter.patch("/mail", requireSuperAdmin, validate(mailSettingsSchema), a
   if (typeof req.body.maxMessagesPerWindow === "number") data.maxMessagesPerWindow = req.body.maxMessagesPerWindow;
   if (typeof req.body.rateWindowMs === "number") data.rateWindowMs = req.body.rateWindowMs;
 
-  const updated = await prisma.globalMailSettings.upsert({
-    where: { id: "global" },
-    update: data,
-    create: { id: "global", ...data }
-  });
+  const before = await prisma.globalMailSettings.findUnique({ where: { id: "global" } });
+  // Whoever reads the mails can open somebody's reset link. How fast they go out changes nothing about that.
+  const change = (tx: Prisma.TransactionClient) => tx.globalMailSettings.upsert({ where: { id: "global" }, update: data, create: { id: "global", ...data } });
+  const others = differs(before, data, (key) => ["host", "port", "secure", "user", "password", "fromAddress"].includes(key));
+  const updated = await (others ? noteSignInChange(req, "MAIL_SERVER", { change }) : change(prisma));
   invalidateMailTransportCache();
   await audit(req.user!.id, "settings.mail_updated", "GlobalMailSettings", "global", { ...req.body, password: undefined });
   res.json(serializeMailSettings(updated));

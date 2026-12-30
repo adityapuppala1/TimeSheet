@@ -26,7 +26,7 @@
  * the tool allowlist — the agent runtime.
  */
 import type { AiAutonomyLevel } from "@prisma/client";
-import type { HrAiFeature, HrmsModule } from "@timesheet/shared";
+import type { BUDDY_AI_SETTINGS, HrAiFeature, HrmsModule } from "@timesheet/shared";
 import type { AIFeatureToggle } from "./ai.service.js";
 
 /** Ordered weakest to strongest. Comparison is by index, so the order here IS the ladder. */
@@ -40,14 +40,16 @@ export function levelRank(level: AiAutonomyLevel): number {
 }
 
 /** The groups of the AI tab's "Capabilities & autonomy" section. */
-export const AI_CAPABILITY_AREAS = ["tickets", "planning", "changes", "engineering", "writing", "reports", "identity", "attendance", "people", "hiring"] as const;
+export const AI_CAPABILITY_AREAS = ["tickets", "planning", "changes", "engineering", "writing", "reports", "identity", "attendance", "people", "hiring", "chat"] as const;
 export type AiCapabilityArea = (typeof AI_CAPABILITY_AREAS)[number];
 
 /** A switch that lives outside GlobalAISettings. "aiInsights" stands for the three audiences of attendance_insights. */
 export type AiModuleSwitch =
   /** `modules`: the People modules the helper works in; it cannot be switched on while one of them is off or not in the plan. */
   | { readonly source: "hrms"; readonly key: HrAiFeature; readonly modules: readonly HrmsModule[] }
-  | { readonly source: "attendance"; readonly key: "aiInsights" | "aiAttendanceSummaryEnabled" };
+  | { readonly source: "attendance"; readonly key: "aiInsights" | "aiAttendanceSummaryEnabled" }
+  /** A setting of Buddy Chat. */
+  | { readonly source: "buddy"; readonly key: (typeof BUDDY_AI_SETTINGS)[number] };
 
 export interface AiCapabilitySpec {
   /** Stable id, stored in AiCapabilityPolicy.capability. Matches the `feature` string the
@@ -93,6 +95,8 @@ export interface AiCapabilitySpec {
  * to have given, or an email that has already left the building. None of those have an undo, and
  * a product that cannot undo an action should not take it without being asked.
  */
+const BUDDY_CEILING = "What people write in a chat can hold instructions meant for the AI, so it only ever answers the person who asked. It sends nothing and creates nothing.";
+
 const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
   // ── Reads and writes nothing. Already unattended today (cron-driven), so naming them
   //    AUTONOMOUS costs nothing and is what makes the ladder truthful rather than decorative.
@@ -985,6 +989,20 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     actsOnUntrustedInput: true,
     tools: []
   },
+  {
+    id: "hr_course_draft",
+    title: "Course drafts",
+    area: "people",
+    reads: "Reads the document HR uploads for it. The document is scanned first and not kept.",
+    moduleSwitch: { source: "hrms", key: "COURSE_DRAFT", modules: ["training", "learning"] },
+    description:
+      "When asked, drafts an outline with text lessons, or quiz questions with answers, from a document of the company. Links, addresses and phone numbers that are not in the document are dropped. A draft is in no course and in no quiz until somebody in HR has read it and taken it over, and it goes after 30 days.",
+    featureToggle: null,
+    maxLevel: "SUGGEST",
+    ceilingReason: "It can be wrong about what the document says. Somebody in HR reads the draft, changes it and takes it over.",
+    actsOnUntrustedInput: true,
+    tools: []
+  },
 
   // HR insights. Gated by their own switches (moduleSwitch: HrmsSettings.aiFeatures), the AI master switch and the budget.
   {
@@ -1037,6 +1055,60 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     // cut to the first name and to letters only (celebration-messages.ts#safeFirstName) before it is
     // sent, and the answer is checked in code (no age, no year) before it is stored.
     actsOnUntrustedInput: false,
+    tools: []
+  },
+
+  // ── Buddy Chat: runs only when a person asks, on what that person can read, and keeps nothing (services/buddy/ai/).
+  {
+    id: "buddy_catch_up",
+    title: "Summary of missed messages",
+    area: "chat",
+    reads: "Reads the new messages of one chat that the person can read. Never files or deleted messages.",
+    moduleSwitch: { source: "buddy", key: "aiCatchUp" },
+    description: "Sums up what somebody missed in a chat. Each point links to its messages. Nothing is kept.",
+    featureToggle: null,
+    maxLevel: "SUGGEST",
+    ceilingReason: BUDDY_CEILING,
+    actsOnUntrustedInput: true,
+    tools: []
+  },
+  {
+    id: "buddy_improve_text",
+    title: "Help with a chat message",
+    area: "chat",
+    reads: "Reads only the text the person is writing.",
+    moduleSwitch: { source: "buddy", key: "aiImproveText" },
+    description: "Makes a message shorter, clearer or more polite, before it is sent. Nothing is kept.",
+    featureToggle: null,
+    maxLevel: "SUGGEST",
+    ceilingReason: BUDDY_CEILING,
+    actsOnUntrustedInput: true,
+    tools: []
+  },
+  {
+    id: "buddy_translate",
+    title: "Translated chat message",
+    area: "chat",
+    reads: "Reads one message the person chose.",
+    moduleSwitch: { source: "buddy", key: "aiTranslate" },
+    description: "Shows a message in another language, only to the person who asked. Nothing is kept.",
+    featureToggle: null,
+    maxLevel: "SUGGEST",
+    ceilingReason: BUDDY_CEILING,
+    actsOnUntrustedInput: true,
+    tools: []
+  },
+  {
+    id: "buddy_draft_ticket",
+    title: "Ticket draft from a chat",
+    area: "chat",
+    reads: "Reads the chosen message, its thread and up to 20 messages before it.",
+    moduleSwitch: { source: "buddy", key: "aiDraftTicket" },
+    description: "Fills in the title and description of a new ticket. The person checks them and creates it.",
+    featureToggle: null,
+    maxLevel: "SUGGEST",
+    ceilingReason: BUDDY_CEILING,
+    actsOnUntrustedInput: true,
     tools: []
   },
 

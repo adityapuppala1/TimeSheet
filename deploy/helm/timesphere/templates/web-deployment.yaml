@@ -36,6 +36,9 @@ spec:
             # Extra img-src host for the opt-in street map; empty (the default) allows none.
             - name: CSP_IMG_SRC
               value: {{ .Values.web.cspImgSrc | default "" | quote }}
+            # The separate address SCORM course packages play from (CSP frame-src); empty allows none.
+            - name: LEARNING_SCORM_ORIGIN
+              value: {{ .Values.env.learningScormOrigin | default "" | quote }}
           ports:
             - name: http
               containerPort: 80

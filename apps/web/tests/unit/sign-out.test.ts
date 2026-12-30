@@ -11,7 +11,7 @@
  * that" instead of "Signed out".
  */
 import { describe, expect, it, vi } from "vitest";
-import { signOut } from "../../src/lib/sign-out";
+import { onSignOut, signOut } from "../../src/lib/sign-out";
 
 describe("signOut", () => {
   it("reports a confirmed sign-out when the server ended the session", async () => {
@@ -36,5 +36,12 @@ describe("signOut", () => {
       clearLocal: () => order.push("local")
     });
     expect(order).toEqual(["server", "local"]);
+  });
+
+  it("drops the keys and texts of Private chat in the same step, before the server is even asked", () => {
+    const order: string[] = [];
+    onSignOut(() => order.push("dropped"));
+    void signOut({ endSession: () => (order.push("server"), new Promise(() => undefined)), clearLocal: () => order.push("local") });
+    expect(order).toEqual(["dropped", "server"]);
   });
 });

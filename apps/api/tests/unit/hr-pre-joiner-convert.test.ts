@@ -17,6 +17,7 @@ import { addHrUser, emptyHrWorld, hrWorldClient, permissionsOf, seedHrRoles, typ
 import { runInTenant } from "../helpers/tenant-context.js";
 
 const gate = vi.hoisted(() => ({ onboardingOn: true }));
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/hrms-settings.service.js", async () => {
   const { AppError: Err } = await import("../../src/middleware/error.js");
   const status = () => ({
@@ -80,7 +81,7 @@ vi.mock("../../src/services/workspace-directory.service.js", () => ({
 const LINK = "https://acme.timesphere.test/reset-password?token=t&welcome=1";
 const links = vi.hoisted(() => ({ issued: [] as Array<{ userId: string; ttl: number }> }));
 vi.mock("../../src/services/set-password-link.service.js", () => ({
-  issueSetPasswordLink: vi.fn(async (userId: string, ttl: number) => {
+  issueSetPasswordLink: vi.fn(async ({ id: userId }: { id: string }, ttl: number) => {
     links.issued.push({ userId, ttl });
     return "https://acme.timesphere.test/reset-password?token=t&welcome=1";
   })

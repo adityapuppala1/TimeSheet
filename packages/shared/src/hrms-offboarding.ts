@@ -420,14 +420,15 @@ export const HR_RETENTION_HOLD_LABELS: Record<HrRetentionHoldReason, string> = {
 };
 
 /** D10: why a case cannot be erased now (re-checked under the locks at erase time). */
-export type HrRetentionBlocker = "ACTIVE" | "OPEN_EXIT" | "OPEN_RUN" | "PENDING_REQUEST" | "OPEN_CLAIM" | "HELD";
+export type HrRetentionBlocker = "ACTIVE" | "OPEN_EXIT" | "OPEN_RUN" | "PENDING_REQUEST" | "OPEN_CLAIM" | "HELD" | "CHAT_HELD";
 export const HR_RETENTION_BLOCKER_TEXT: Record<HrRetentionBlocker, string> = {
   ACTIVE: "This person is active again, so their record is kept.",
   OPEN_EXIT: "This person has an open exit.",
   OPEN_RUN: "This person has a checklist that is still open.",
   PENDING_REQUEST: "An HR request about this person is waiting for approval.",
   OPEN_CLAIM: "An expense claim of this person still waits for approval or payment. Decide it, then pay it or send it back.",
-  HELD: "This record is on hold."
+  HELD: "This record is on hold.",
+  CHAT_HELD: "This person took part in a chat that is on hold. Try again when the hold has ended."
 };
 
 export interface HrRetentionCaseView {
@@ -486,7 +487,13 @@ export interface HrRetentionPreview {
   dueNow: { category: string; label: string; count: number }[];
   keptUntil: { category: string; label: string; until: string; count: number }[];
   blockers: HrRetentionBlocker[];
+  /** What HR should do first. None of them stops the erasure. */
+  warnings: HrRetentionWarning[];
 }
+export type HrRetentionWarning = "INSURER_NOT_TOLD";
+export const HR_RETENTION_WARNING_TEXT: Record<HrRetentionWarning, string> = {
+  INSURER_NOT_TOLD: "An insurer has not been told yet that this person's benefits ended. Close the insurer file of the month first: after the erasure they are not in the next one."
+};
 
 /** D10: a hold is a reason CODE, never free text, and an optional end day. */
 export const hrRetentionHoldSchema: z.ZodType<{ reason: HrRetentionHoldReason; until: string | null }> = hrStrictObject({

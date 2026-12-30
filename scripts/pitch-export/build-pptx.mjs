@@ -69,10 +69,9 @@ const title = (s, text, y = 0.85) =>
 
 /** Bullets as a heading plus a body line, which is how every point in this deck is written. */
 function bullets(s, items, { x = M, y = 1.7, w = W - M * 2, max = 6, size = 11 } = {}) {
-  const rows = items.slice(0, max);
-  const gap = Math.min(0.62, (H - y - 0.45) / Math.max(rows.length, 1));
-  rows.forEach(([head, body], i) => {
-    const top = y + i * gap;
+  let top = y;
+  items.slice(0, max).forEach(([head, body]) => {
+    const gap = rowHeight(body, w, size);
     s.addShape(pptx.ShapeType.rect, { x, y: top + 0.04, w: 0.028, h: gap - 0.14, fill: { color: PRIMARY }, line: { color: PRIMARY } });
     s.addText(
       [
@@ -81,7 +80,30 @@ function bullets(s, items, { x = M, y = 1.7, w = W - M * 2, max = 6, size = 11 }
       ],
       { x: x + 0.14, y: top, w: w - 0.14, h: gap - 0.06, valign: "top", lineSpacingMultiple: 0.92 }
     );
+    top += gap;
   });
+}
+
+/** Inches a point needs: its heading, and its body wrapped to the column (about 135 / size characters an inch). */
+function rowHeight(body, w, size) {
+  const lines = Math.ceil(body.length / ((w - 0.34) * (145 / (size - 0.5))));
+  return Math.max(0.62, 0.3 + lines * (size - 0.5) * 0.0152);
+}
+
+/** The points split into as many slides as they need, so that none runs into the next or off the page. */
+function pagesOf(items, w, y, size) {
+  const pages = [[]];
+  let used = 0;
+  for (const item of items) {
+    const need = rowHeight(item[1], w, size);
+    if (pages.at(-1).length && used + need > H - y - 0.15) {
+      pages.push([]);
+      used = 0;
+    }
+    pages.at(-1).push(item);
+    used += need;
+  }
+  return pages;
 }
 
 const logo = (name) => {
@@ -208,7 +230,7 @@ SLIDES.forEach((slide, index) => {
       barDir: "bar",
       chartColors: ["14B8C4"],
       catAxisLabelColor: MUTED, valAxisLabelColor: MUTED, catAxisLabelFontSize: 9, valAxisLabelFontSize: 8,
-      showValue: true, dataLabelColor: INK, dataLabelFontSize: 8.5, dataLabelFormatCode: "$#,##0.0,,\"M\"",
+      showValue: true, dataLabelColor: INK, dataLabelFontSize: 8.5, dataLabelFormatCode: "\"$\"0.0\"M\"",
       valGridLine: { style: "none" },
       title: "The same $1M at different dilution (post-money)", showTitle: true, titleColor: INK, titleFontSize: 11
     });
@@ -260,29 +282,43 @@ SLIDES.forEach((slide, index) => {
 
   const s = newSlide(n, slide.label);
   title(s, slide.title);
+  // A title of two lines pushes the points down.
+  const top = slide.title.length > 52 ? 2.05 : 1.7;
+  const width = slide.image ? 5.0 : W - M * 2;
+  const [first = [], ...more] = pagesOf(slide.points ?? [], width, top, 11);
+  // What doesn't fit goes on further slides, so no point of the web deck is silently left out.
+  const rest = pagesOf(more.flat(), W - M * 2, top, 10).filter((page) => page.length);
+  const continued = () => {
+    for (const page of rest) {
+      const s2 = newSlide(n, `${slide.label} · continued`);
+      title(s2, slide.title);
+      bullets(s2, page, { y: top, max: page.length, size: 10 });
+    }
+  };
   if (slide.image) {
     // Text left, screenshot right. The image is sized by WIDTH with `sizing: contain` so a shot of
     // a different aspect ratio letterboxes rather than stretching — a squashed product screenshot
     // is the kind of detail that reads as carelessness in a deck.
-    bullets(s, slide.points ?? [], { w: 5.0, max: 5 });
+    bullets(s, first, { y: top, w: width, max: first.length });
     s.addImage({ path: shot(slide.image), x: 5.75, y: 1.7, w: 3.7, h: 2.9, sizing: { type: "contain", w: 3.7, h: 2.9 } });
     if (slide.imageCaption) {
       s.addText(slide.imageCaption, { x: 5.75, y: 4.62, w: 3.7, h: 0.35, fontSize: 8.5, color: MUTED });
     }
   } else {
-    bullets(s, slide.points ?? [], { max: 6 });
+    bullets(s, first, { y: top, max: first.length });
   }
+  continued();
 });
 
 /* ── The screens ────────────────────────────────────────────────────────────────────────────── */
 {
-  // Four slides of three shots each: twelve on one slide is unreadable projected, and one per slide
-  // is twelve slides nobody reaches the end of.
-  for (let page = 0; page < 4; page++) {
+  // Three shots a slide: all of them on one is unreadable projected, and one per slide is a run nobody
+  // reaches the end of. The number of slides follows the list.
+  const pages = Math.ceil(GALLERY.length / 3);
+  for (let page = 0; page < pages; page++) {
     const group = GALLERY.slice(page * 3, page * 3 + 3);
-    if (!group.length) continue;
-    const s = newSlide(SLIDES.length + 1 + page, `The product · ${page + 1} of 4`);
-    title(s, page === 0 ? "Twelve screens, captured from the running application" : "Twelve screens, continued");
+    const s = newSlide(SLIDES.length + 1 + page, `The product · ${page + 1} of ${pages}`);
+    title(s, page === 0 ? `${GALLERY.length} screens from the running application` : "Screens, continued");
     group.forEach(([file, caption], i) => {
       const x = M + i * 3.05;
       s.addImage({ path: shot(file), x, y: 1.75, w: 2.85, h: 2.1, sizing: { type: "contain", w: 2.85, h: 2.1 } });

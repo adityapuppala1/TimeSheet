@@ -88,6 +88,8 @@ export function HrSheetForm({ title, description, onClose, onSubmit, saving, pro
         className="grid min-w-0 gap-3"
         onSubmit={(e) => {
           e.preventDefault();
+          // A sheet opened from this form is portalled elsewhere, but its submit still travels up React's tree.
+          e.stopPropagation();
           onSubmit();
         }}
       >

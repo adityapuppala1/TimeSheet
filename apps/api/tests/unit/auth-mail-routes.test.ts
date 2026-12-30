@@ -88,7 +88,9 @@ beforeEach(() => {
       findUnique: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([])
     },
-    auditLog: { create: vi.fn() }
+    auditLog: { create: vi.fn() },
+    $queryRaw: vi.fn(async () => []),
+    $transaction: vi.fn((work: (tx: unknown) => Promise<unknown>) => work(client))
   } as unknown as PrismaClient & Record<string, any>;
 });
 
@@ -120,6 +122,16 @@ describe("forgot-password", () => {
     client.passwordResetToken.count.mockResolvedValue(2);
     await request(buildApp()).post("/api/auth/forgot-password").send({ email: "ada@example.com" });
     await vi.waitFor(() => expect(dispatchTransactional).toHaveBeenCalledTimes(1));
+  });
+
+  it("sends nothing when the address was changed in between, with the same 202", async () => {
+    client.user.findUnique.mockResolvedValueOnce(ADA).mockResolvedValue({ ...ADA, email: "ada.new@example.com" });
+    const res = await request(buildApp()).post("/api/auth/forgot-password").send({ email: "ada@example.com" });
+    expect([res.status, res.body]).toEqual([202, { message: "If the account exists, reset instructions were sent." }]);
+    await vi.waitFor(() => expect(client.user.findUnique).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(client.passwordResetToken.create).not.toHaveBeenCalled();
+    expect(dispatchTransactional).not.toHaveBeenCalled();
   });
 
   it("past three links in an hour, answers the same 202 and sends nothing", async () => {

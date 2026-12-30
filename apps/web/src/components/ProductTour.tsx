@@ -374,7 +374,10 @@ const CLOCK_SKEW_TOLERANCE_MS = 10 * 60 * 1000;
  * `completedAt` null means the first-run gate is still up — the tour waits, because a walkthrough
  * on top of a blocking gate is two modals arguing.
  */
-export function shouldAutoStartTour(completedAt?: string | null, now: number = Date.now()): boolean {
+export function shouldAutoStartTour(completedAt: string | null | undefined, path: string, now: number = Date.now()): boolean {
+  // Only on Home, where it begins. Its first step goes there, so anywhere else it would take the person off the page they opened:
+  // a new tab on a link has its own empty sessionStorage, and does not know that the tour was already seen in another one.
+  if (path !== "/app" && path !== "/app/") return false;
   if (sessionStorage.getItem(SESSION_KEY) === "1") return false;
   if (!completedAt) return false;
   const age = now - new Date(completedAt).getTime();

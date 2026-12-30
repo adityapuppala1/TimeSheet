@@ -94,7 +94,7 @@ function clientFor(w: LeaveWorld): Record<string, any> {
   const hrmsRow = { id: "global", enabled: false, documentsEnabled: false, onboardingEnabled: false, offboardingEnabled: false, payrollEnabled: false, updatedById: null, updatedAt: new Date() };
   c.hrmsSettings = { upsert: async () => hrmsRow, findUnique: async () => hrmsRow };
   c.attendanceShiftAssignment = { findMany: async () => [] };
-  c.absenceScoreAlert = { create: async ({ data }: { data: Row }) => data, updateMany: async () => ({ count: 0 }) };
+  c.absenceScoreAlert = { createMany: async ({ data }: { data: Row[] }) => ({ count: data.length }), updateMany: async () => ({ count: 0 }) };
   c.attendanceAiSummary = {
     findFirst: async ({ where }: { where: Row }) => {
       const mine = summaries.filter((s) => s.managerId === where.managerId && s.weekStart.getTime() <= where.weekStart.lte.getTime());

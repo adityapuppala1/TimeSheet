@@ -17,11 +17,14 @@ import { closeFileLogging, initFileLogging } from "./config/logger.js";
 import { app } from "./app.js";
 import { controlPrisma } from "./config/control-prisma.js";
 import { env, serverTimezone } from "./config/env.js";
-import { knownWeakSecretProblem, productionSecretsToCheck, reusedSecretProblem } from "./config/production-secrets.js";
+import { knownWeakSecretProblem, privateTrialInProduction, productionSecretsToCheck, reusedSecretProblem } from "./config/production-secrets.js";
 import { applyDatabaseTimezone, disconnectAllTenantClients, getTenantClient } from "./config/prisma.js";
 import { tenantContext } from "./config/tenant-context.js";
 import { decryptSecret } from "./utils/encryption.js";
 import { getTransportStatus } from "./services/mail.service.js";
+import { closeBuddyStreams } from "./services/buddy/live/hub.js";
+import { setPushListener } from "./services/push/hook.js";
+import { sendNews } from "./services/push/outbox.js";
 import { startChatTelegramWorker } from "./workers/chat-telegram.worker.js";
 import { startDailyReminderWorker } from "./workers/daily-reminder.worker.js";
 import { startDeadlineReminderWorker } from "./workers/deadline-reminder.worker.js";
@@ -48,6 +51,11 @@ import { startHrInterviewsOffersWorker } from "./workers/hr-interviews-offers.wo
 import { startHrJoiningWorker } from "./workers/hr-joining.worker.js";
 import { startHrNewsWorker } from "./workers/hr-news.worker.js";
 import { startHrServicesWorker } from "./workers/hr-services.worker.js";
+import { startBuddyNightlyWorker } from "./workers/buddy-nightly.worker.js";
+import { startBuddySearchWorker } from "./workers/buddy-search.worker.js";
+import { startBuddyWatchWorker } from "./workers/buddy-watch.worker.js";
+import { startPushCleanWorker } from "./workers/push-clean.worker.js";
+import { startBuddyFilesWorker } from "./workers/buddy-files.worker.js";
 import { startHrRetentionWorker } from "./workers/hr-retention.worker.js";
 import { startHrAccessLogRetentionWorker } from "./workers/hr-access-log-retention.worker.js";
 import { startWebhookRetryWorker } from "./workers/webhook-retry.worker.js";
@@ -134,6 +142,14 @@ function assertProductionSafety() {
     console.warn("[boot] If this is a real deployment, set NODE_ENV=production so production-only");
     console.warn("[boot] safety checks (secret strength, cookie Secure flag, CORS strictness) actually run.");
     console.warn("=".repeat(70));
+  }
+
+  // Before the question for "production": a live server can spell that differently.
+  const trial = privateTrialInProduction(env);
+  if (trial) {
+    console.error(`[boot] FATAL: ${trial}`);
+    console.error("[boot] Remove BUDDY_PRIVATE_TRIAL from this server's settings.");
+    process.exit(1);
   }
 
   if (env.NODE_ENV !== "production") return;
@@ -274,6 +290,13 @@ server.on("listening", async () => {
   startHrExitWorker();
   startHrPayrollWorker();
   startHrRetentionWorker();
+  startBuddyNightlyWorker();
+  startPushCleanWorker();
+  // Push notifications: told of every new notification and chat message (services/push/hook.ts).
+  setPushListener(sendNews);
+  startBuddyWatchWorker();
+  startBuddyFilesWorker();
+  startBuddySearchWorker();
   startHrHiringRetentionWorker();
   startHrInterviewsOffersWorker();
   startHrJoiningWorker();
@@ -402,6 +425,8 @@ function shutdown(signal: NodeJS.Signals) {
   }, SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
 
+  // An open Buddy Chat stream never ends by itself, and server.close waits for every connection.
+  closeBuddyStreams();
   server.close(async (err) => {
     if (err) console.error("[shutdown] server.close error:", err.message);
     // FIRST, and before the database work: a `llama-server` child holds several gigabytes and this

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown when somebody holds the app's icon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="change"
+        android:shortcutLongLabel="@string/change_workspace"
+        android:shortcutShortLabel="@string/change_workspace">
+        <intent
+            android:action="app.timesphere.mobile.CHOOSE"
+            android:targetClass="app.timesphere.mobile.MainActivity"
+            android:targetPackage="app.timesphere.mobile" />
+    </shortcut>
+</shortcuts>

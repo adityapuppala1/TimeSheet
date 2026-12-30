@@ -47,7 +47,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { z } from "zod";
 import type { TicketPriority } from "@prisma/client";
-import { resolveProviderLabel, AI_ANSWER_STYLE_GUIDANCE, HR_REMINDER_MAX, type AIProvider, type HrAnnouncementTone, type HrCandidateUpdateDraft, type HrInterviewQuestions, type HrJoiningAnswer, type HrLetterWording, type HrLetterWordingInput, type HrTidyNotes, type HrOrgAliasKind, type HrPerfGapList, type HrPerfGoalWording, type HrPerfGoalWordingRequest, type HrPolicyCitation, type HrReceiptFill, type HrResumeEvidence, type HrResumeFill } from "@timesheet/shared";
+import { resolveProviderLabel, AI_ANSWER_STYLE_GUIDANCE, HR_REMINDER_MAX, type AIProvider, type HrAnnouncementTone, type HrCandidateUpdateDraft, type HrInterviewQuestions, type HrJoiningAnswer, type HrLetterWording, type HrLetterWordingInput, type HrLearningDraftKind, type HrLearningDraftQuestions, type HrLearningOutline, type HrTidyNotes, type HrOrgAliasKind, type HrPerfGapList, type HrPerfGoalWording, type HrPerfGoalWordingRequest, type HrPolicyCitation, type HrReceiptFill, type HrResumeEvidence, type HrResumeFill } from "@timesheet/shared";
 import { env } from "../config/env.js";
 import { isNativeProviderBaseUrl } from "../config/native-ai.js";
 import { prisma } from "../config/prisma.js";
@@ -150,6 +150,7 @@ import {
   HR_ANNOUNCEMENT_WORDING_JSON_SCHEMA,
   HR_SURVEY_THEMES_FEATURE
 } from "./hr-culture-prompts.js";
+import { acceptHrCourseOutline, acceptHrCourseQuestions, buildHrCourseDraftPrompt, HR_COURSE_DRAFT_FEATURE, HR_COURSE_DRAFT_JSON_SCHEMAS } from "./hr-learning-prompts.js";
 import { HR_CANDIDATE_UPDATE_FEATURE, HR_CANDIDATE_UPDATE_JSON_SCHEMA, acceptHrCandidateUpdate, buildHrCandidateUpdatePrompt, type HrCandidateUpdateFacts } from "./hr-candidate-update-prompt.js";
 import {
   acceptHrInterviewNotes,
@@ -166,7 +167,7 @@ import {
   HR_OFFER_WORDING_JSON_SCHEMA,
   type HrInterviewQuestionFacts
 } from "./hr-interview-offer-prompt.js";
-import { hrDataProvider, hrProviderFailed, isHrDataFeature, isHrDataTool, isHrProviderStop, usedHrTool } from "./hr-ai-provider.js";
+import { hrDataProvider, hrProviderFailed, isBuddyAiFeature, isHrDataFeature, isHrDataTool, isHrProviderStop, usedHrTool } from "./hr-ai-provider.js";
 import { HR_JOB_DRAFT_FEATURE, acceptHrJobDraft, buildHrJobDraftPrompt, type HrJobDraftFacts } from "./hr-job-description-prompt.js";
 import { HR_ORG_MATCH_FEATURE, acceptHrOrgMatches, buildHrOrgMatchPrompt, hrOrgMatchJsonSchema } from "./hr-org-match-prompt.js";
 import { HR_POLICY_DRAFT_FEATURE, POLICY_DRAFT_JSON_SCHEMA, buildPolicyDraftPrompt, neutraliseDocumentDelimiters } from "./hr-policy-ai-draft-prompt.js";
@@ -472,6 +473,11 @@ export interface CallChatParams {
   tier?: TaskTier;
   /** The prompt holds HR data although `feature` is not an HR one: an HR tool's answer in Ask AI or an agent step. */
   hrData?: boolean;
+  /** Nobody waits for the answer any more: the call ends at once, no other provider is asked, and the slot is free. */
+  signal?: AbortSignal;
+  /** Asked before EACH provider gets the prompt, because settings can change while another one was asked. The provider as it is now, or null when it may
+   *  not have this prompt any more. Absent: the list from the beginning of the call counts. */
+  readAgain?: (config: ProviderConfigRow) => Promise<ProviderConfigRow | null>;
 }
 
 export interface CallChatUsage {
@@ -497,6 +503,9 @@ interface CallChatOutcome extends CallChatResult {
   model: string;
   provider: string;
 }
+
+/** The SDKs' second argument, only for a call that can be stopped. */
+const stopWith = ({ signal }: CallChatParams): [] | [{ signal: AbortSignal }] => (signal ? [{ signal }] : []);
 
 /** The user message: the prompt alone, or the images (base64) followed by the prompt. */
 function anthropicContent(params: CallChatParams): Anthropic.MessageParam["content"] {
@@ -536,7 +545,7 @@ export async function callAnthropic(apiKey: string, params: CallChatParams): Pro
       ...(params.jsonSchema
         ? { output_config: { format: { type: "json_schema" as const, schema: params.jsonSchema.schema } } }
         : {})
-    });
+    }, ...stopWith(params));
   } catch (error) {
     // Structured outputs cap schema complexity (e.g. "too many parameters with union types",
     // limit 16). A large schema such as the HR policy draft trips it with a fast 400 before any
@@ -551,7 +560,7 @@ export async function callAnthropic(apiKey: string, params: CallChatParams): Pro
           max_tokens: params.maxTokens,
           ...(params.system ? { system: [{ type: "text" as const, text: params.system, cache_control: { type: "ephemeral" as const } }] } : {}),
           messages: [{ role: "user", content: withJsonInstruction(content, params.jsonSchema.schema) }]
-        });
+        }, ...stopWith(params));
       } catch (retryError) {
         throw translateProviderError(retryError);
       }
@@ -751,7 +760,7 @@ export async function callOpenAICompatible(
       max_tokens: params.maxTokens,
       messages,
       ...(params.jsonSchema ? { response_format: { type: "json_object" as const } } : {})
-    });
+    }, ...stopWith(params));
   } catch (error) {
     // Some OpenAI-compatible endpoints (notably local ones) reject `response_format` outright —
     // retry once relying purely on the prompt instruction rather than hard-failing the request.
@@ -759,9 +768,9 @@ export async function callOpenAICompatible(
     // ONLY for that case. A rejected request shape comes back as a fast 4xx; a timeout or a dead
     // connection means the provider is not answering, and repeating the identical call would double
     // the hang the timeout above exists to bound.
-    if (!params.jsonSchema || error instanceof OpenAI.APIConnectionError) throw translateProviderError(error);
+    if (!params.jsonSchema || params.signal?.aborted || error instanceof OpenAI.APIConnectionError) throw translateProviderError(error);
     try {
-      response = await client.chat.completions.create({ model: params.model, max_tokens: params.maxTokens, messages });
+      response = await client.chat.completions.create({ model: params.model, max_tokens: params.maxTokens, messages }, ...stopWith(params));
     } catch (retryError) {
       throw translateProviderError(retryError);
     }
@@ -980,6 +989,52 @@ const SLOT_WAIT_MS = 10_000;
 const hrConfigFor = (settings: AISettingsRow, params: Pick<CallChatParams, "feature" | "hrData">) =>
   params.hrData || isHrDataFeature(params.feature) ? hrDataProvider(settings) : Promise.resolve(null);
 
+export const AI_CALL_STOPPED = "AI_CALL_STOPPED";
+export const AI_PROVIDER_CHANGED = "AI_PROVIDER_CHANGED";
+/** 499: whoever asked is gone, so nobody reads this. */
+export const aiCallStopped = () => new AppError(499, "The request was stopped.", { code: AI_CALL_STOPPED });
+
+/** The answer, or an end at once: what a provider still does after that is not waited for. */
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(aiCallStopped());
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    const over = () => signal.removeEventListener("abort", stop);
+    work.then(
+      (answer) => {
+        over();
+        resolve(answer);
+      },
+      (error: unknown) => {
+        over();
+        reject(error);
+      }
+    );
+  });
+}
+
+/** A slot at this provider, and the provider as it is now. The slot is free again whenever there is no `release` in the answer. */
+async function admit(row: ProviderConfigRow, params: CallChatParams): Promise<{ config: ProviderConfigRow; release: () => void } | "busy" | "changed"> {
+  const slot = await acquireAiSlot(row.id ?? "default", row.maxConcurrent ?? 2, SLOT_WAIT_MS, params.signal);
+  if (!slot.ok) {
+    if (slot.reason === "aborted") throw aiCallStopped();
+    return "busy";
+  }
+  let config: ProviderConfigRow | null = null;
+  try {
+    config = params.readAgain ? await params.readAgain(row) : row;
+    if (params.signal?.aborted) throw aiCallStopped();
+  } catch (error) {
+    slot.release();
+    throw error;
+  }
+  if (config !== null) return { config, release: slot.release };
+  slot.release();
+  return "changed";
+}
+
 async function callChat(settings: AISettingsRow, params: CallChatParams): Promise<CallChatOutcome> {
   // The demand is built here rather than asked of the caller: `callChat` already holds both halves
   // of it, and the ~27 capability functions that call this should not have to learn a routing
@@ -995,24 +1050,28 @@ async function callChat(settings: AISettingsRow, params: CallChatParams): Promis
   let lastError: unknown;
   try {
     let everySaturated = configs.length > 0;
+    let changed = false;
     for (let i = 0; i < configs.length; i++) {
-      const config = configs[i];
-      const apiKey = resolveApiKey(config);
-      // `params.model` is a model of the provider preflight chose; the HR one can be another.
-      const model = i === 0 && (!hrOnly || settings.providerConfigId === hrOnly.id) ? params.model : config.model;
-      const providerLabel = resolveProviderLabel(config.provider, config.baseUrl);
-
       // ADMISSION CONTROL, before a socket is opened. A provider already running its ceiling gets
       // a short wait rather than an instant refusal (a burst usually clears in a second or two);
       // if the slot never frees, we move to the NEXT provider without ever queueing inside this
       // one — which is the whole point, since a queue inside Ollama is a queue we can't route
       // around. See ai-concurrency.service.ts.
-      const slot = await acquireAiSlot(config.id ?? "default", config.maxConcurrent ?? 2, SLOT_WAIT_MS);
-      if (!slot.ok) {
-        lastError = new AppError(503, "The AI is busy right now — try again in a moment.");
-        await recordProviderAttemptOutcome(config.id, true).catch(() => {});
+      const admitted = await admit(configs[i], params);
+      if (admitted === "changed") {
+        changed = true;
         continue;
       }
+      if (admitted === "busy") {
+        lastError = new AppError(503, "The AI is busy right now — try again in a moment.");
+        await recordProviderAttemptOutcome(configs[i].id, true).catch(() => {});
+        continue;
+      }
+      const { config, release } = admitted;
+      const apiKey = resolveApiKey(config);
+      // `params.model` is a model of the provider preflight chose; the HR one can be another, and so can one that was read again.
+      const model = i === 0 && !params.readAgain && (!hrOnly || settings.providerConfigId === hrOnly.id) ? params.model : config.model;
+      const providerLabel = resolveProviderLabel(config.provider, config.baseUrl);
 
       try {
         // NAMES THE OpenAI-FAMILY KINDS EXPLICITLY, and does not treat Anthropic as "everything
@@ -1022,9 +1081,10 @@ async function callChat(settings: AISettingsRow, params: CallChatParams): Promis
         // a clear runtime one: it is a real HTTP call to the wrong API that comes back as an
         // unhelpful 4xx. Adding LLAMA_CPP is exactly that case, since it speaks this protocol.
         const speaksOpenAiProtocol = config.provider === "OPENAI_COMPATIBLE" || config.provider === "LLAMA_CPP";
-        const result = speaksOpenAiProtocol
-          ? await callOpenAICompatible(config, apiKey, { ...params, model })
-          : await callAnthropic(apiKey, { ...params, model });
+        const call = speaksOpenAiProtocol
+          ? callOpenAICompatible(config, apiKey, { ...params, model })
+          : callAnthropic(apiKey, { ...params, model });
+        const result = await untilStopped(call, params.signal);
         await settle(costForUsage(model, result.usage));
         // Best-effort, same reasoning as the failure branch below — the circuit breaker's own
         // bookkeeping must never mask a real answer that already arrived.
@@ -1033,6 +1093,8 @@ async function callChat(settings: AISettingsRow, params: CallChatParams): Promis
         // reasoning strip lives here rather than in each caller — see stripReasoning's header.
         return { ...result, text: stripReasoning(result.text), model, provider: providerLabel };
       } catch (error) {
+        // Stopped by the person: no failure of this provider, and no reason to ask the next one.
+        if (params.signal?.aborted) throw aiCallStopped();
         lastError = error;
         const availability = isAvailabilityFailure(error);
         const busy = isBusyFailure(error);
@@ -1063,9 +1125,10 @@ async function callChat(settings: AISettingsRow, params: CallChatParams): Promis
       } finally {
         // ALWAYS, on every path including the rethrow above: a leaked permit would wedge this
         // provider for the lifetime of the process.
-        slot.release();
+        release();
       }
     }
+    if (changed) throw new AppError(409, "The AI providers were changed while one of them was asked.", { code: AI_PROVIDER_CHANGED });
     if (hrOnly) throw hrProviderFailed();
     // Every configured provider was tried and every one failed availability-wise. When they were
     // all merely SATURATED, say so plainly rather than surfacing whichever timeout happened last —
@@ -1293,7 +1356,7 @@ async function effectiveMonthlyBudgetUsd(settings: AISettingsRow): Promise<numbe
  * everything else in that subsystem. That is a compliance regression, so it is a hardcoded
  * denylist rather than an admin-facing choice.
  */
-const CONTENT_CAPTURE_DENYLIST = new Set([
+export const CONTENT_CAPTURE_DENYLIST: ReadonlySet<string> = new Set([
   "face_review_summary",
   "face_policy_copilot",
   // The HR policy draft reads a whole uploaded policy document, which the feature promises never to
@@ -1331,8 +1394,23 @@ const CONTENT_CAPTURE_DENYLIST = new Set([
   "hr_exit_themes",
   // News HR is writing, and what people wrote in a survey (HRMS).
   "hr_announcement_wording",
-  "hr_survey_themes"
+  "hr_survey_themes",
+  // A document of the company, for a course (HRMS learning).
+  "hr_course_draft",
+  // What people wrote to each other in Buddy Chat, and what was made of it. withoutChatText below is the second wall.
+  "buddy_catch_up",
+  "buddy_improve_text",
+  "buddy_translate",
+  "buddy_draft_ticket"
 ]);
+
+/** Buddy Chat promises that no text of a chat is kept, not even by an error that quotes the request. Whatever a caller passes, the log and
+ *  the capture get none of it, no hash included. */
+function withoutChatText(params: Parameters<typeof logAIUsage>[0]): Parameters<typeof logAIUsage>[0] {
+  if (!isBuddyAiFeature(params.feature)) return params;
+  const { feature, model, provider, inputTokens, outputTokens, userId, success, parseOk, latencyMs, costUsd } = params;
+  return { feature, model, provider, inputTokens, outputTokens, userId, success, parseOk, latencyMs, costUsd, ...(success === false ? { errorReason: "The provider gave no answer. What it said is not kept: it could quote a chat." } : {}) };
+}
 
 /**
  * Features whose captured content is REDACTED rather than denylisted.
@@ -1363,35 +1441,32 @@ const REDACTED_CAPTURE_FEATURES = new Set([
  * features routed here already carry that risk in their ceilingReason; the screen removes the
  * high-confidence shapes (the ones a scanner itself would flag) from a store that outlives them.
  */
-export function redactSecrets(text: string): string {
-  return (
-    text
-      // PEM/private key blocks, whole.
-      .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED:private-key]")
-      // JWTs: three dot-joined base64url segments starting with eyJ.
-      .replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b/g, "[REDACTED:jwt]")
-      // Provider-prefixed tokens.
-      .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:aws-key-id]")
-      .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED:github-token]")
-      .replace(/\bglpat-[\w-]{20,}\b/g, "[REDACTED:gitlab-token]")
-      .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[REDACTED:slack-token]")
-      .replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED:api-key]")
-      // Bearer headers, whatever the token shape.
-      // /i makes A-Z redundant with a-z, hence the lowercase-only range.
-      .replace(/\b(Bearer|Basic)\s+[a-z0-9+/._~=-]{16,}/gi, "[REDACTED:bearer]")
-      // key=value / key: value assignments for secret-looking names. The lookahead keeps this
-      // rule from re-eating an earlier rule's replacement — "Authorization: [REDACTED:bearer]"
-      // must stay as the more specific label, not collapse into a generic one.
-      .replace(
-        /\b((?:api[_-]?key|secret|token|passwd|password|credential|private[_-]?key|auth)[\w-]*)\s*[:=]\s*["']?(?!\[REDACTED)[^\s"']{8,}["']?/gi,
-        "$1=[REDACTED]"
-      )
-      // Long bare hex (SHA-ish keys) and base64 runs — 40+ chars is past git SHAs' usefulness as
-      // provenance and into credential territory.
-      .replace(/\b[a-f0-9]{64,}\b/gi, "[REDACTED:hex]")
-      .replace(/\b[A-Za-z0-9+/]{56,}={0,2}\b/g, "[REDACTED:base64]")
-  );
-}
+const SECRET_SHAPES: ReadonlyArray<readonly [RegExp, string]> = [
+  // PEM/private key blocks, whole.
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED:private-key]"],
+  // JWTs: three dot-joined base64url segments starting with eyJ.
+  [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b/g, "[REDACTED:jwt]"],
+  // Provider-prefixed tokens.
+  [/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:aws-key-id]"],
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED:github-token]"],
+  [/\bglpat-[\w-]{20,}\b/g, "[REDACTED:gitlab-token]"],
+  [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[REDACTED:slack-token]"],
+  [/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED:api-key]"],
+  // Bearer headers, whatever the token shape.
+  // /i makes A-Z redundant with a-z, hence the lowercase-only range.
+  [/\b(Bearer|Basic)\s+[a-z0-9+/._~=-]{16,}/gi, "[REDACTED:bearer]"],
+  // key=value / key: value assignments for secret-looking names. The lookahead keeps this
+  // rule from re-eating an earlier rule's replacement — "Authorization: [REDACTED:bearer]"
+  // must stay as the more specific label, not collapse into a generic one.
+  [/\b((?:api[_-]?key|secret|token|passwd|password|credential|private[_-]?key|auth)[\w-]*)\s*[:=]\s*["']?(?!\[REDACTED)[^\s"']{8,}["']?/gi, "$1=[REDACTED]"],
+  // Long bare hex (SHA-ish keys) and base64 runs — 40+ chars is past git SHAs' usefulness as
+  // provenance and into credential territory.
+  [/\b[a-f0-9]{64,}\b/gi, "[REDACTED:hex]"],
+  [/\b[A-Za-z0-9+/]{56,}={0,2}\b/g, "[REDACTED:base64]"]
+];
+export const redactSecrets = (text: string): string => SECRET_SHAPES.reduce((rest, [shape, label]) => rest.replace(shape, label), text);
+/** The same shapes, each replaced by what `put` makes of it. */
+export const replaceSecrets = (text: string, put: (found: string) => string): string => SECRET_SHAPES.reduce((rest, [shape]) => rest.replace(shape, (found) => put(found)), text);
 
 /** Walks a params object redacting every string leaf, preserving shape — a dataset item's
  *  structure is what makes it replayable, so keys and nesting survive untouched. */
@@ -1435,7 +1510,7 @@ function truncateForCapture(value: string | undefined): { text: string | undefin
   return { text: value.slice(0, CAPTURE_TEXT_LIMIT), truncated: true };
 }
 
-export async function logAIUsage(params: {
+export async function logAIUsage(given: {
   feature: string;
   model: string;
   /** The provider that actually served the call (from CallChatOutcome.provider). Optional so any
@@ -1470,6 +1545,7 @@ export async function logAIUsage(params: {
   /** As in CallChatParams. */
   hrData?: boolean;
 }): Promise<{ interactionId: string | null }> {
+  const params = withoutChatText(given);
   const costUsdEstimate = params.costUsd ?? estimateCostUsd(params.model, params.inputTokens, params.outputTokens);
   // Prefer the provider that actually served the call (CallChatOutcome.provider, threaded through
   // by the caller). Only fall back to the deprecated GlobalAISettings-derived provider when a call
@@ -4392,6 +4468,61 @@ export async function findHrReviewGaps(goals: readonly HrGapGoal[], userId: stri
   return acceptHrReviewGaps(raw, goals);
 }
 
+/* ------------------------------- Help in Buddy Chat --------------------------------------- */
+
+/** maxTokens: an answer that is longer than this is of no use on the screen it is for. */
+const BUDDY_HELP = {
+  catchUp: { feature: "buddy_catch_up", maxTokens: 1500 },
+  improveText: { feature: "buddy_improve_text", maxTokens: 4000 },
+  translate: { feature: "buddy_translate", maxTokens: 8000 },
+  draftTicket: { feature: "buddy_draft_ticket", maxTokens: 1500 }
+} as const;
+
+/** Said to the person instead of what went wrong: a provider's error can quote the text it was sent. */
+function buddyHelpRefusal(error: unknown): AppError {
+  const status = error instanceof AppError ? error.statusCode : 0;
+  // Of ours, and with no word of a provider in them.
+  if (error instanceof AppError && (error.code === AI_CALL_STOPPED || error.code === AI_PROVIDER_CHANGED)) return error;
+  if (isHrProviderStop(error)) return new AppError(503, "AI help is stopped: the AI provider chosen for HR data and chats is not available, and the text is not sent to another one. Ask a super admin.", { code: "BUDDY_AI_PROVIDER" });
+  if (status === 402) return new AppError(402, "The AI budget of this workspace is used up for this month. Ask a super admin.", { code: "BUDDY_AI_BUDGET" });
+  if (status === 403) return new AppError(403, "AI is switched off for this workspace. A super admin can switch it on in Workspace settings, AI.", { code: "BUDDY_AI_MASTER_OFF" });
+  return new AppError(502, "The AI gave no answer. Try again.", { code: "BUDDY_AI_FAILED" });
+}
+
+/**
+ * One JSON answer for a helper of Buddy Chat, unchecked, or null when it is no JSON. It takes finished text and knows nothing of chats: who may
+ * read what was decided before (services/buddy/ai/source.ts). The prompt, the answer and their hash are not passed on to the usage log.
+ *
+ * `mayReceive`: did the screen name this provider? Asked before each one gets the text, with the settings of that moment: one that was switched off or
+ * changed since, or that is not the one chosen for HR data meanwhile, gets nothing.
+ */
+export async function askBuddyHelp(asked: {
+  helper: keyof typeof BUDDY_HELP;
+  system: string;
+  prompt: string;
+  schema: Record<string, unknown>;
+  userId: string;
+  signal?: AbortSignal;
+  mayReceive: (provider: ProviderConfigRow) => boolean;
+}): Promise<Record<string, unknown> | null> {
+  const { feature, maxTokens } = BUDDY_HELP[asked.helper];
+  const readAgain = async (row: ProviderConfigRow): Promise<ProviderConfigRow | null> => {
+    const chosen = await hrDataProvider(await assertAIMasterEnabled());
+    const now = (chosen ? [chosen] : await getEnabledProviderConfigs()).find((one) => one.id === row.id);
+    return now && asked.mayReceive(now) ? now : null;
+  };
+  try {
+    const { settings } = await preflight(null, true);
+    const startedAt = Date.now();
+    const chat = await callChat(settings, { feature, model: settings.model, maxTokens, system: asked.system, prompt: asked.prompt, jsonSchema: { name: feature, schema: asked.schema }, hrData: true, signal: asked.signal, readAgain });
+    const raw = parseJsonResponse(chat.text, z.record(z.string(), z.unknown()));
+    await logAIUsage({ feature, parseOk: raw !== null, model: chat.model, provider: chat.provider, inputTokens: chat.usage.inputTokens, outputTokens: chat.usage.outputTokens, latencyMs: Date.now() - startedAt, userId: asked.userId, hrData: true });
+    return raw;
+  } catch (error) {
+    throw buddyHelpRefusal(error);
+  }
+}
+
 /* ------------------------------- HR support: policy answers, cases and receipts (HRMS) --- */
 
 /** Each text has been through redactHrSupportText (services/hr-support-ai/). null: the policies do not answer it. */
@@ -4442,6 +4573,16 @@ export async function wordHrAnnouncement(body: string, tone: HrAnnouncementTone,
 export async function findHrSurveyThemes(question: string, texts: readonly string[], userId: string): Promise<HrThemeFound[]> {
   const raw = await askHrHiring({ feature: HR_SURVEY_THEMES_FEATURE, prompt: buildHrSurveyThemesPrompt(question, texts), schema: HR_EXIT_THEMES_JSON_SCHEMA, maxTokens: 1500, economy: false, counts: {}, userId });
   return acceptHrSurveyThemes(raw, texts);
+}
+
+/* ------------------------------- Learning courses (HRMS) ------------------- */
+
+/** An outline or questions from a document of the company, or null without a usable answer. A person takes it over, or nobody does. */
+export async function draftHrCourse(kind: HrLearningDraftKind, title: string, text: string, userId: string): Promise<HrLearningOutline | HrLearningDraftQuestions | null> {
+  const raw = await askHrHiring({ feature: HR_COURSE_DRAFT_FEATURE, prompt: buildHrCourseDraftPrompt(kind, title, text), schema: HR_COURSE_DRAFT_JSON_SCHEMAS[kind], maxTokens: 8000, economy: false, counts: { length: text.length }, userId });
+  if (kind === "OUTLINE") return acceptHrCourseOutline(raw, text);
+  const questions = acceptHrCourseQuestions(raw, text);
+  return questions.length === 0 ? null : { questions };
 }
 
 /* ------------------------------- Insights: brief, reminders and questions (HRMS) ------------------- */

@@ -43,12 +43,18 @@ export interface PutOptions {
   sha256?: string;
 }
 
+/** Bytes `from` up to and including `to`. */
+export interface ByteRange {
+  from: number;
+  to: number;
+}
+
 export interface RemoteObjectStore {
   readonly driver: "s3" | "azure";
   /** All-or-nothing on both services. */
   put(key: string, body: Buffer, opts?: PutOptions): Promise<void>;
-  /** null only when the object does not exist. */
-  open(key: string): Promise<{ stream: Readable; bytes: number | null } | null>;
+  /** null only when the object does not exist. `range`: only these bytes; the reader still counts what arrives. */
+  open(key: string, range?: ByteRange): Promise<{ stream: Readable; bytes: number | null } | null>;
   /** Size and the sha256 a put recorded (null when it recorded none), without the body; null when absent. */
   head(key: string): Promise<{ bytes: number; sha256: string | null } | null>;
   /** Already gone is success. */
@@ -186,10 +192,10 @@ export function createS3Store(config: S3FileStorageConfig, timeouts: RemoteStore
         throw (opts.createOnly && createOnlyRefusal(error, { statuses: [412], codes: ["PreconditionFailed", "ConditionalRequestConflict"] })) || error;
       }
     },
-    async open(key) {
+    async open(key, range) {
       const { GetObjectCommand } = await sdk;
       try {
-        const res = await (await client).send(new GetObjectCommand({ Bucket: config.bucket, Key: key }));
+        const res = await (await client).send(new GetObjectCommand({ Bucket: config.bucket, Key: key, ...(range ? { Range: `bytes=${range.from}-${range.to}` } : {}) }));
         if (!res.Body) return null;
         return { stream: res.Body as Readable, bytes: typeof res.ContentLength === "number" ? res.ContentLength : null };
       } catch (error) {
@@ -263,10 +269,10 @@ export function createAzureStore(config: AzureFileStorageConfig, timeouts: Remot
         throw (opts.createOnly && createOnlyRefusal(error, { statuses: [409, 412], codes: ["BlobAlreadyExists"] })) || error;
       }
     },
-    async open(key) {
+    async open(key, range) {
       const blob = (await container).getBlockBlobClient(key);
       try {
-        const res = await withDeadline(deadline, (abortSignal) => blob.download(0, undefined, { abortSignal }));
+        const res = await withDeadline(deadline, (abortSignal) => blob.download(range?.from ?? 0, range && range.to - range.from + 1, { abortSignal }));
         if (!res.readableStreamBody) return null;
         return { stream: withIdleTimeout(res.readableStreamBody as Readable, timeouts.idleMs), bytes: typeof res.contentLength === "number" ? res.contentLength : null };
       } catch (error) {

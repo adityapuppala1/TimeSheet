@@ -130,7 +130,11 @@ const SURFACES = [
   { title: "Plan", body: "Gantt with four dependency types, baselines, critical path, portfolios, capacity, budgets, and a risk score from six measured signals." },
   { title: "Track", body: "Timesheets and Jira-style ticketing on the same rows, with saved views, custom fields and admin-defined workflows." },
   { title: "Attend", body: "Optional punch-in, holiday calendars, missed-day reasons and leave with balances and approvals — off until a workspace opts in, from Team up, with shifts, work sites, correction requests, overtime claims, comp-off, a kiosk QR punch, approval cover, calendar sync and a payroll CSV, punches accepted from the web, API, webhook, MCP, CSV or an HRMS, and a dashboard that never counts a day off as a gap. Since 7.5: worked hours and overtime, late-mark proposals a super admin confirms, forgotten-punch-out reminders, a payroll month lock, an absence score, a punch map for managers and an AI weekly summary built from counts only." },
-  { title: "People", body: "An opt-in HR module, plan-tiered: hiring from request to offer, a joining page, encrypted profiles with a second person checking bank, ID and name changes, documents, policies, performance reviews, HR help with private reports and an equipment register. Enterprise adds positions, exits and settlement dates, expense claims, surveys, training, pay records and a payroll hand-off file. No salary or tax is calculated." },
+  { title: "People", body: "An opt-in HR module, plan-tiered: hiring from request to offer, a joining page, encrypted profiles with a second person checking bank, ID and name changes, documents, policies, performance reviews, HR help with private reports and an equipment register. Enterprise adds positions, exits and settlement dates, expense claims, surveys, training, learning courses with quizzes and certificates, benefits people choose, pay records and a payroll hand-off file. Salary and tax for India is a trial that is off by default: no payroll professional has checked it, and it moves no money and files nothing." },
+  { title: "Chat", body: "Buddy Chat: one to one and groups, threads, search, files checked for viruses, ticket cards and AI help that is off until switched on. Encrypted in transit and in storage, from Team up, and off until a super admin switches it on." },
+  { title: "App", body: "Install it from the browser on a phone or computer, under your own name and logo. Device notifications are off until allowed, and name no content." },
+  { title: "Pay", body: "In the salary trial: final settlement for leavers, yearly statutory bonus, year-end figures, payslips, and files for bank and statutory returns with an accounts journal. Off by default and not checked by a payroll professional; it moves no money, files nothing, and the files are for checking only until official layouts are entered." },
+  { title: "Investigate", body: "For a serious case, named chats and dates can be read for at most 14 days, after two different people approve. Every opening is logged. Enterprise, off by default, not for every workspace; get legal advice first." },
   { title: "Intake", body: "Email, Slack, Teams, Google Chat, Telegram and public request forms — all landing as routed, prioritized tickets." },
   { title: "Connect", body: "GitHub repo, branch and PR pickers; webhooks from GitLab, Bitbucket, Gitea, Forgejo and Azure DevOps; SonarQube's quality gate and issues, and eslint --format json, taken verbatim; an optional CI or quality gate on Resolved." },
   { title: "Verify", body: "A resolved security ticket is a claim the next scan settles — verified fixed with the run and commit that proved it, or reopened with the evidence and the SLA clock restarted. Findings are fingerprinted so a nightly scan stops multiplying them, and routed by repository and path to the module that owns the code." },
@@ -440,6 +444,20 @@ export function PitchDeck() {
                 src="/product/changes.png"
                 alt="The change management register with in-flight and high-risk counts, change failure rate, approval turnaround, and a twelve-week raised-against-closed chart."
                 caption="A change register that reports on itself."
+              />
+            </Reveal>
+            <Reveal>
+              <ScreenshotFrame
+                src="/product/buddy-chat.png"
+                alt="Buddy Chat: the list of chats beside an open group chat with replies, reactions, a checklist and a ticket card."
+                caption="Chat next to the work: a ticket link shows as a card."
+              />
+            </Reveal>
+            <Reveal delay={90}>
+              <ScreenshotFrame
+                src="/product/learning.png"
+                alt="A course in Learn with its sections and lessons and how far the person has got."
+                caption="Courses with lessons, quizzes and certificates."
               />
             </Reveal>
           </div>

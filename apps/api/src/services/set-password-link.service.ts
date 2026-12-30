@@ -11,12 +11,15 @@
  * Its own module rather than a function in auth.service.ts, which imports most of the auth stack:
  * the join-request service and its tests need this one function, not that.
  */
-import { issueResetToken } from "./reset-token.service.js";
+import { AppError } from "../middleware/error.js";
+import { issueResetTokenFor } from "./reset-token.service.js";
 import { tenantBaseUrl } from "./workspace-directory.service.js";
 
-export async function issueSetPasswordLink(userId: string, ttlMs: number): Promise<string> {
+/** `user.email`: where the caller mails it. */
+export async function issueSetPasswordLink(user: { id: string; email: string }, ttlMs: number): Promise<string> {
   // The same `<selector>.<verifier>` minting the reset link uses — see reset-token.service.ts.
-  const rawToken = await issueResetToken(userId, ttlMs);
+  const rawToken = await issueResetTokenFor(user, ttlMs);
+  if (rawToken === null) throw new AppError(409, "This account was changed a moment ago, so no link was sent. They can use Forgot password on the sign-in page.", { code: "ACCOUNT_CHANGED" });
   // tenantBaseUrl, never the request's Host: an emailed link built from a request header is
   // host-header injection (see workspace-directory.service.ts#tenantBaseUrl).
   return `${tenantBaseUrl()}/reset-password?token=${encodeURIComponent(rawToken)}&welcome=1`;

@@ -36,8 +36,6 @@ function matches(row: Row, where: unknown): boolean {
 const base = { status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EMPLOYEE", timezone: "UTC", holidayCalendarId: null, weeklyCapacityHours: null };
 let users: Row[] = [];
 let summaries: Row[] = [];
-let seq = 0;
-const uniqueErr = () => Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
 
 const prismaMock = {
   user: {
@@ -47,11 +45,12 @@ const prismaMock = {
     count: vi.fn(async (a: { where: unknown }) => users.filter((u) => matches(u, a.where)).length)
   },
   attendanceAiSummary: {
-    create: vi.fn(async (a: { data: Row }) => {
-      if (summaries.some((s) => s.managerId === a.data.managerId && (s.weekStart as Date).getTime() === (a.data.weekStart as Date).getTime())) throw uniqueErr();
-      const row = { id: `s${++seq}`, facts: null, text: null, actions: null, source: null, model: null, generatedAt: null, regeneratedAt: null, lockedUntil: null, ...a.data };
-      summaries.push(row);
-      return { id: row.id };
+    // No `create`: a claim that is refused would be logged as an error on every tick.
+    createMany: vi.fn(async ({ data: [data], skipDuplicates }: { data: Row[]; skipDuplicates: boolean }) => {
+      expect(skipDuplicates).toBe(true);
+      if (summaries.some((s) => s.managerId === data.managerId && (s.weekStart as Date).getTime() === (data.weekStart as Date).getTime())) return { count: 0 };
+      summaries.push({ facts: null, text: null, actions: null, source: null, model: null, generatedAt: null, regeneratedAt: null, lockedUntil: null, ...data });
+      return { count: 1 };
     }),
     findUnique: vi.fn(async (a: { where: { managerId_weekStart: { managerId: string; weekStart: Date } } }) => {
       const k = a.where.managerId_weekStart;
@@ -169,7 +168,6 @@ beforeEach(() => {
   summaryOn = true;
   aiEnabled = false;
   planAllows = true;
-  seq = 0;
   summaries = [];
   loadedFor.length = 0;
   users = [
@@ -332,6 +330,7 @@ describe("links are an allowlist, checked on the server", () => {
   });
 
   it("rejects any route that is not on the list", () => {
+    // eslint-disable-next-line sonarjs/code-eval -- an address the check must refuse
     for (const bad of ["/app/admin", "https://evil.test/app/attendance/team?view=insights", "/app/attendance/team?view=insights&x=1", "javascript:alert(1)", "//evil.test", "", null, 42]) {
       expect(pure.safeActionHref(bad)).toBeNull();
     }

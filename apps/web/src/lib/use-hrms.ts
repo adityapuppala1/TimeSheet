@@ -8,7 +8,8 @@ import type { HrmsStatusView } from "@timesheet/shared";
 import { HR_STATUS_KEY, hrApi } from "../services/hr-api";
 import { useAuthStore } from "../store/auth";
 
-export function useHrmsStatus(): HrmsStatusView | undefined {
+export function useHrmsStatusQuery() {
   const signedIn = useAuthStore((s) => Boolean(s.user));
-  return useQuery({ queryKey: HR_STATUS_KEY, queryFn: hrApi.status, enabled: signedIn, staleTime: 60_000, retry: false }).data;
+  return useQuery({ queryKey: HR_STATUS_KEY, queryFn: hrApi.status, enabled: signedIn, staleTime: 60_000, retry: false });
 }
+export const useHrmsStatus = (): HrmsStatusView | undefined => useHrmsStatusQuery().data;

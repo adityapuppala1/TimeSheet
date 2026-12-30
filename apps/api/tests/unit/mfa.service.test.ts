@@ -11,9 +11,13 @@ type UserRow = { id: string; email: string; mfaEnabled: boolean; mfaSecret: stri
 let user: UserRow;
 let codes: { id: string; userId: string; codeHash: string; usedAt: Date | null }[];
 let requireMfa = false;
+let back: bigint | null = null;
 
-vi.mock("../../src/config/prisma.js", () => ({
-  prisma: {
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
+vi.mock("../../src/config/prisma.js", () => {
+  const prisma = {
+    // The last time the account was made active.
+    signInChange: { findFirst: vi.fn(async () => (back === null ? null : { id: back })) },
     user: {
       findUnique: vi.fn(async () => ({ ...user })),
       update: vi.fn(async ({ data }: { data: Partial<UserRow> }) => Object.assign(user, data)),
@@ -42,9 +46,10 @@ vi.mock("../../src/config/prisma.js", () => ({
       }),
       count: vi.fn(async () => codes.filter((c) => c.usedAt === null).length)
     },
-    $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops))
-  }
-}));
+    $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(prisma))
+  };
+  return { prisma };
+});
 vi.mock("../../src/config/control-prisma.js", () => ({
   controlPrisma: { orgAuthMethod: { findUnique: vi.fn(async () => ({ requireMfa })) } }
 }));
@@ -58,6 +63,7 @@ beforeEach(() => {
   user = { id: "u1", email: "a@acme.test", mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null, mfaLastStep: null, mfaEnabledAt: null };
   codes = [];
   requireMfa = false;
+  back = null;
 });
 
 async function enrol() {
@@ -108,8 +114,23 @@ describe("disableMfa", () => {
 
 describe("sign-in challenge", () => {
   it("round-trips its own claims", () => {
-    const token = mfa.signMfaChallenge({ sub: "u1", org: "org1", rememberMe: true });
-    expect(mfa.readMfaChallenge(token)).toEqual({ sub: "u1", org: "org1", rememberMe: true });
+    const claims = { sub: "u1", org: "org1", rememberMe: true, sid: "s1", stamp: "x" };
+    expect(mfa.readMfaChallenge(mfa.signMfaChallenge(claims))).toEqual(claims);
+  });
+  it("one that names no session or no password, as they were before, has expired", () => {
+    for (const old of [{ sub: "u1", org: "org1", rememberMe: true }, { sub: "u1", org: "org1", rememberMe: true, sid: "s1" }]) expect(() => mfa.readMfaChallenge(mfa.signMfaChallenge(old as never))).toThrow(/expired/);
+  });
+  it("its stamp changes with the password, the authenticator and a return to active, and gives none of them away", async () => {
+    const { prisma } = await import("../../src/config/prisma.js");
+    const account = { id: "u1", passwordHash: "$2a$12$hash", mfaSecret: "enc:one" };
+    const stamp = (over: Partial<typeof account> = {}) => mfa.signInStamp(prisma as never, { ...account, ...over });
+    const first = await stamp();
+    expect(await stamp()).toBe(first);
+    expect(first).toMatch(/^[\w-]{43}$/);
+    const others = [await stamp({ passwordHash: "$2a$12$other" }), await stamp({ mfaSecret: "enc:two" }), await stamp({ id: "u2" })];
+    back = 7n;
+    others.push(await stamp());
+    expect(new Set([first, ...others]).size).toBe(5);
   });
   it("refuses a token minted for anything else, even with the same secret", async () => {
     const jwt = (await import("jsonwebtoken")).default;

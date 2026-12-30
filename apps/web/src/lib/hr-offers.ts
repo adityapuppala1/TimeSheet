@@ -3,6 +3,7 @@
  * steps. The server repeats every check; a failed one warns and never stops an offer.
  */
 import {
+  hrBasicShareText,
   hrOfferCreateSchema,
   hrPayBasic,
   hrPayTotal,
@@ -85,8 +86,7 @@ export function liveChecks(d: Pick<OfferDraft, "currency" | "lines">, minBasicPe
   const checks: HrOfferCheck[] = [];
   if (minBasicPercent > 0) {
     const { percent, ok } = hrPayBasic({ lines: payOf(d).lines.map((l) => ({ ...l, amount: Math.max(0, l.amount) })) }, minBasicPercent);
-    const verdict = ok ? "meets your setting" : `is less than the ${minBasicPercent}% in your settings`;
-    checks.push({ kind: "BASIC_SHARE", ok, text: `Basic pay is ${percent}% of the total, which ${verdict}.` });
+    checks.push({ kind: "BASIC_SHARE", ok, text: hrBasicShareText(percent, ok, minBasicPercent) });
   }
   if (budget && budget.currency === d.currency) {
     const ok = total >= budget.min && total <= budget.max;

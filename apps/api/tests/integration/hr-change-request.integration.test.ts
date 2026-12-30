@@ -226,6 +226,35 @@ describe("HR change requests: real database", () => {
     expect(await tenant.auditLog.count({ where: { action: "hr.change_approved", entityId: created.id } })).toBe(0);
   });
 
+  it("an approval that runs out of its own longer time says so, and nothing is written; only its kind has that time", async () => {
+    const created = await createFor("designation", "Slow Engineer");
+    const slow = async () => {
+      const hold = holdDecision(created.id);
+      const approving = settled(run(() => svc.approveHrChangeRequest(hrAdmin(ids.checkerA), created.id, { payloadHash: created.payloadHash })));
+      await hold.reached;
+      await new Promise((r) => setTimeout(r, 1_300));
+      hold.release();
+      return approving;
+    };
+    applyCalls.length = 0;
+    const withLimit = (timeoutMs: number) => {
+      registry.resetHrChangeHandlersForTests();
+      registry.registerHrChangeHandler({ ...TEST_HANDLER, longApply: { timeoutMs, tooLong: { code: "HR_TEST_TOO_LONG", message: "It took too long. Nothing was changed." } } });
+    };
+    withLimit(1_000);
+    try {
+      const lost = await slow();
+      expect(lost.ok ? null : { code: lost.error.code, status: lost.error.statusCode, message: lost.error.message }).toEqual({ code: "HR_TEST_TOO_LONG", status: 409, message: "It took too long. Nothing was changed." });
+      expect(applyCalls).toHaveLength(0);
+      expect(await tenant.hrChangeRequest.findUniqueOrThrow({ where: { id: created.id }, select: { status: true } })).toEqual({ status: "PENDING" });
+      withLimit(20_000);
+      expect((await slow()).ok).toBe(true);
+    } finally {
+      registry.resetHrChangeHandlersForTests();
+      registry.registerHrChangeHandler(TEST_HANDLER);
+    }
+  });
+
   it("approve vs the expiry sweep: the sweep waiting on the approval's row lock skips the row once it is APPROVED", async () => {
     const created = await createFor("designation", "Sweep Race Engineer");
     applyCalls.length = 0;

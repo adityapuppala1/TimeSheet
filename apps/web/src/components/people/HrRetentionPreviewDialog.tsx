@@ -7,7 +7,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
-import { HR_EXIT_REQUEST_REASON_MAX, HR_RETENTION_BLOCKER_TEXT, hrPreJoinerEraseSchema, hrRetentionEraseRequestSchema, type HrRetentionCaseView } from "@timesheet/shared";
+import { HR_EXIT_REQUEST_REASON_MAX, HR_RETENTION_BLOCKER_TEXT, HR_RETENTION_WARNING_TEXT, hrPreJoinerEraseSchema, hrRetentionEraseRequestSchema, type HrRetentionCaseView } from "@timesheet/shared";
 import { HR_ERASE_APPROVER_NOTE, HR_ERASE_FOREVER, HR_ERASE_WORD, HR_EXIT_NEEDS_APPROVAL, exitDayText, isRetentionChanged, offboardingServerMessage } from "../../lib/hr-offboarding";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrRetentionApi, hrRetentionPreviewKey } from "../../services/hr-api";
@@ -142,6 +142,16 @@ function PreviewBody({ item, onClose }: Readonly<{ item: HrRetentionCaseView; on
                 <ul className="grid min-w-0 list-disc gap-1 pl-5 text-sm">
                   {preview.blockers.map((b) => (
                     <li key={b}>{HR_RETENTION_BLOCKER_TEXT[b]}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {(preview.warnings ?? []).length > 0 && (
+              <section aria-label="Do first" className="grid min-w-0 gap-1.5 rounded-xl border border-warning/40 bg-warning/5 p-3">
+                <h3 className="text-sm font-medium">Do this first</h3>
+                <ul className="grid min-w-0 list-disc gap-1 pl-5 text-sm">
+                  {preview.warnings.map((w) => (
+                    <li key={w}>{HR_RETENTION_WARNING_TEXT[w]}</li>
                   ))}
                 </ul>
               </section>

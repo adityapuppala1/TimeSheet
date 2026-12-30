@@ -5,8 +5,12 @@
  * Built on utils/totp.ts, the same primitives the platform console's two-factor uses. The sign-in
  * challenge is a short-lived signed token (5 minutes) that names the user, the workspace and the
  * "remember me" choice — it proves the PASSWORD step passed and nothing more; no session exists
- * until the code is checked. SSO sign-ins are the identity provider's business and never reach here.
+ * until the code is checked. It is worth something only while the account is as it was then (`stamp`):
+ * a new password, another authenticator, or an account that was made inactive in between ends it. And
+ * only once: it names the one session it can become. SSO sign-ins are the identity provider's business and never reach here.
  */
+import { createHmac, randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import jwt from "jsonwebtoken";
 import { controlPrisma } from "../config/control-prisma.js";
 import { env } from "../config/env.js";
@@ -14,8 +18,10 @@ import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { decryptSecret, encryptSecret } from "../utils/encryption.js";
 import { hashToken, verifyTokenHash } from "../utils/security.js";
+import { ShortCache } from "../utils/short-cache.js";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, totpAuthUri, verifyTotp } from "../utils/totp.js";
 import { audit } from "./audit.service.js";
+import { lockActor, signInTransaction } from "./sign-in-people.js";
 
 const CHALLENGE_PURPOSE = "mfa_login";
 const CHALLENGE_TTL = "5m";
@@ -25,7 +31,22 @@ export interface MfaChallenge {
   sub: string;
   org: string;
   rememberMe: boolean;
+  /** The id of the session it becomes. */
+  sid: string;
+  /** What the account was like when the password was checked: see signInStamp. */
+  stamp: string;
 }
+
+/**
+ * The password, the authenticator and the last time the account was made active, as one keyed code. The browser holds it, so it is made with the server's key: nobody can
+ * try passwords or hashes against it.
+ */
+export async function signInStamp(db: Prisma.TransactionClient, user: { id: string; passwordHash: string; mfaSecret: string | null }): Promise<string> {
+  const back = await db.signInChange.findFirst({ where: { ofId: user.id, what: "ACTIVE" }, orderBy: { id: "desc" }, select: { id: true } });
+  return createHmac("sha256", env.JWT_ACCESS_SECRET).update(JSON.stringify(["mfa-login", user.id, user.passwordHash, user.mfaSecret, back ? String(back.id) : null])).digest("base64url");
+}
+export const newSessionId = (): string => randomUUID();
+export const challengeExpired = () => new AppError(401, "That sign-in has expired. Enter your email and password again.", { code: "MFA_CHALLENGE_EXPIRED" });
 
 export function signMfaChallenge(challenge: MfaChallenge): string {
   return jwt.sign({ ...challenge, purpose: CHALLENGE_PURPOSE }, env.JWT_ACCESS_SECRET, { expiresIn: CHALLENGE_TTL });
@@ -34,10 +55,10 @@ export function signMfaChallenge(challenge: MfaChallenge): string {
 export function readMfaChallenge(token: string): MfaChallenge {
   try {
     const payload = jwt.verify(token, env.JWT_ACCESS_SECRET) as Partial<MfaChallenge> & { purpose?: string };
-    if (payload.purpose !== CHALLENGE_PURPOSE || !payload.sub || !payload.org) throw new Error("wrong purpose");
-    return { sub: payload.sub, org: payload.org, rememberMe: Boolean(payload.rememberMe) };
+    if (payload.purpose !== CHALLENGE_PURPOSE || !payload.sub || !payload.org || typeof payload.sid !== "string" || typeof payload.stamp !== "string") throw new Error("wrong purpose");
+    return { sub: payload.sub, org: payload.org, rememberMe: Boolean(payload.rememberMe), sid: payload.sid, stamp: payload.stamp };
   } catch {
-    throw new AppError(401, "That sign-in has expired. Enter your email and password again.", { code: "MFA_CHALLENGE_EXPIRED" });
+    throw challengeExpired();
   }
 }
 
@@ -48,52 +69,64 @@ export async function workspaceRequiresMfa(orgId: string): Promise<boolean> {
 }
 
 /** The same answer, cached for 30 seconds — requireAuth asks it on every request, and a policy
- *  change reaching everyone within half a minute is ample. `forgetMfaPolicy` drops it on change. */
-const policyCache = new Map<string, { value: boolean; at: number }>();
+ *  change reaching everyone within half a minute is ample. `forgetMfaPolicy` drops it on change, and a read
+ *  that began before the change can't put the old answer back (utils/short-cache.ts). */
 const POLICY_TTL_MS = 30_000;
-export async function workspaceRequiresMfaCached(orgId: string): Promise<boolean> {
-  const hit = policyCache.get(orgId);
-  if (hit && Date.now() - hit.at < POLICY_TTL_MS) return hit.value;
-  const value = await workspaceRequiresMfa(orgId);
-  policyCache.set(orgId, { value, at: Date.now() });
-  return value;
-}
+const policyCache = new ShortCache<boolean>(POLICY_TTL_MS);
+export const workspaceRequiresMfaCached = (orgId: string): Promise<boolean> => policyCache.get(orgId, () => workspaceRequiresMfa(orgId));
 export function forgetMfaPolicy(orgId: string): void {
-  policyCache.delete(orgId);
+  policyCache.forget(orgId);
 }
+
+const PENDING_GONE = "Start setup again — there is no pending authenticator to confirm.";
+/** A person's own change of their second step: only while the session that asked for it is still theirs, so nothing begun before a new password lands after it. */
+const ownChange = <T>(userId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
+  signInTransaction("Your account is being changed right now. Try again.", async (tx) => {
+    await lockActor(tx, { id: userId }, [userId]);
+    return work(tx);
+  });
 
 /** Step 1 of setup: a fresh secret, kept PENDING until a code from it is confirmed. */
 export async function startMfaSetup(userId: string, workspaceLabel: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, mfaEnabled: true } });
-  if (!user) throw new AppError(404, "Account not found");
-  if (user.mfaEnabled) throw new AppError(409, "Two-factor sign-in is already on. Turn it off first to set up a new device.");
   const secret = generateTotpSecret();
-  await prisma.user.update({ where: { id: userId }, data: { mfaPendingSecret: encryptSecret(secret) } });
+  const user = await ownChange(userId, async (tx) => {
+    const found = await tx.user.findUnique({ where: { id: userId }, select: { email: true, mfaEnabled: true } });
+    if (!found) throw new AppError(404, "Account not found");
+    if (found.mfaEnabled) throw new AppError(409, "Two-factor sign-in is already on. Turn it off first to set up a new device.");
+    await tx.user.update({ where: { id: userId }, data: { mfaPendingSecret: encryptSecret(secret) } });
+    return found;
+  });
   return { secret, otpauthUrl: totpAuthUri(secret, user.email, `${ISSUER} (${workspaceLabel})`) };
 }
 
-async function replaceRecoveryCodes(userId: string): Promise<string[]> {
+/** Hashed before any lock is taken; `save` belongs in the transaction. */
+async function newRecoveryCodes(userId: string) {
   const codes = generateRecoveryCodes(10);
   const hashes = await Promise.all(codes.map((c) => hashToken(normalizeRecoveryCode(c))));
-  await prisma.$transaction([
-    prisma.userRecoveryCode.deleteMany({ where: { userId } }),
-    prisma.userRecoveryCode.createMany({ data: hashes.map((codeHash) => ({ userId, codeHash })) })
-  ]);
-  return codes;
+  const save = async (tx: Prisma.TransactionClient) => {
+    await tx.userRecoveryCode.deleteMany({ where: { userId } });
+    await tx.userRecoveryCode.createMany({ data: hashes.map((codeHash) => ({ userId, codeHash })) });
+  };
+  return { codes, save };
 }
 
 /** Step 2: the first code from the authenticator turns it on and returns recovery codes ONCE. */
 export async function confirmMfaSetup(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { mfaPendingSecret: true, mfaEnabled: true } });
-  if (!user?.mfaPendingSecret) throw new AppError(409, "Start setup again — there is no pending authenticator to confirm.");
+  if (!user?.mfaPendingSecret) throw new AppError(409, PENDING_GONE);
   const secret = decryptSecret(user.mfaPendingSecret);
   const check = verifyTotp(secret, code);
   if (!check.ok) throw new AppError(400, "That code doesn't match. Check the time on your phone and try the next code.", { code: "MFA_CODE_INVALID" });
-  await prisma.user.update({
-    where: { id: userId },
-    data: { mfaEnabled: true, mfaSecret: user.mfaPendingSecret, mfaPendingSecret: null, mfaEnabledAt: new Date(), mfaLastStep: check.step }
+  const { codes: recoveryCodes, save } = await newRecoveryCodes(userId);
+  await ownChange(userId, async (tx) => {
+    const now = await tx.user.findUnique({ where: { id: userId }, select: { mfaPendingSecret: true } });
+    if (now?.mfaPendingSecret !== user.mfaPendingSecret) throw new AppError(409, PENDING_GONE);
+    await tx.user.update({
+      where: { id: userId },
+      data: { mfaEnabled: true, mfaSecret: user.mfaPendingSecret, mfaPendingSecret: null, mfaEnabledAt: new Date(), mfaLastStep: check.step }
+    });
+    await save(tx);
   });
-  const recoveryCodes = await replaceRecoveryCodes(userId);
   await audit(userId, "auth.mfa_enabled", "User", userId, {});
   return { recoveryCodes };
 }
@@ -137,17 +170,18 @@ export async function disableMfa(userId: string, orgId: string, code: string): P
     throw new AppError(409, "This workspace requires two-factor sign-in, so it can't be turned off. Set up a new device instead.");
   }
   await verifyMfaCode(userId, code);
-  await prisma.$transaction([
-    prisma.user.update({ where: { id: userId }, data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null, mfaEnabledAt: null, mfaLastStep: null } }),
-    prisma.userRecoveryCode.deleteMany({ where: { userId } })
-  ]);
+  await ownChange(userId, async (tx) => {
+    await tx.user.update({ where: { id: userId }, data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null, mfaEnabledAt: null, mfaLastStep: null } });
+    await tx.userRecoveryCode.deleteMany({ where: { userId } });
+  });
   await audit(userId, "auth.mfa_disabled", "User", userId, {});
 }
 
 /** New recovery codes (the old ones stop working) — needs a current code. */
 export async function regenerateRecoveryCodes(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
   await verifyMfaCode(userId, code);
-  const recoveryCodes = await replaceRecoveryCodes(userId);
+  const { codes: recoveryCodes, save } = await newRecoveryCodes(userId);
+  await ownChange(userId, save);
   await audit(userId, "auth.mfa_recovery_regenerated", "User", userId, {});
   return { recoveryCodes };
 }

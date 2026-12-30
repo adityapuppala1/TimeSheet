@@ -1,0 +1,346 @@
+package app.timesphere.mobile;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import app.timesphere.mobile.rules.NavigationRules;
+
+/**
+ * One workspace: its own web app, at its own address, in a plain web view.
+ *
+ * SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. The one thing a page can reach is TimeSphereFiles (FileSaver), which
+ * takes files and is given by the web view to this one origin. The page can't leave the origin (WorkspaceWebClient), read files of the phone, load
+ * unencrypted parts into an encrypted page, or use the camera or the location without the person's yes (WorkspaceChromeClient).
+ */
+public class WorkspaceActivity extends AppCompatActivity {
+
+    private static final String ORIGIN = "origin";
+    private static final String PAGE = "page";
+    /** The browser's name for the app. The web app looks for it, to leave out what can't work here (apps/web/src/lib/pwa/install.ts). */
+    private static final String AGENT = " TimeSphereApp/" + BuildConfig.VERSION_NAME;
+    /** Longer addresses than any honest one: Android ends an app that hands over a megabyte of text. */
+    private static final int LONGEST_ADDRESS = 16 * 1024;
+    /** A second page of another site so soon after the first: the workspace's own first page leads there. */
+    private static final long STRAYED_AGAIN_MS = 15_000;
+
+    private String workspace;
+    private WebView web;
+    private FileSaver saver;
+    private View problem;
+    private ProgressBar progress;
+    private WorkspaceChromeClient chrome;
+    private boolean strayed;
+    private long strayedAt;
+
+    static void open(Context context, String origin) {
+        context.startActivity(new Intent(context, WorkspaceActivity.class).putExtra(ORIGIN, origin));
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        workspace = getIntent().getStringExtra(ORIGIN);
+        WorkspaceStore store = new WorkspaceStore(this);
+        if (!store.has(workspace)) {
+            finish();
+            return;
+        }
+        store.putFirst(workspace);
+        keepOutOfRecents(this);
+
+        EdgeToEdge.enable(this);
+        setContentView(R.layout.workspace);
+        problem = findViewById(R.id.problem);
+        progress = findViewById(R.id.progress);
+        findViewById(R.id.try_again).setOnClickListener(view -> tryAgain());
+        findViewById(R.id.change).setOnClickListener(view -> finish());
+        keepClearOfBars(findViewById(R.id.root));
+
+        FileSaver.tidyOnce(this, state);
+        saver = new FileSaver(this, workspace, state);
+        web = new WebView(this);
+        ((FrameLayout) findViewById(R.id.page)).addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setUp(web, state);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                // At the first page: back to the list of workspaces, and from there out of the app.
+                if (problem.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack();
+                else finish();
+            }
+        });
+
+        String page = state == null ? null : state.getString(PAGE);
+        String first = NavigationRules.isInside(workspace, page) ? page : home();
+        // "Remember me" not ticked means signed out when the browser is closed. A web view would keep such cookies for ever, so a new start ends them.
+        // Not when Android brings the app back after it needed the memory: then nobody closed it.
+        OpenApp app = new OpenApp(this);
+        if (app.goesOn()) {
+            app.enter();
+            web.loadUrl(first);
+            return;
+        }
+        CookieManager.getInstance().removeSessionCookies(done -> {
+            if (isDestroyed()) return;
+            app.enter();
+            web.loadUrl(first);
+        });
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void setUp(WebView web, Bundle state) {
+        web.setBackgroundColor(ContextCompat.getColor(this, R.color.page));
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        // The preview of the face check starts by itself, as in a browser.
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setUseWideViewPort(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setUserAgentString(settings.getUserAgentString() + AGENT);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
+
+        web.setWebViewClient(new WorkspaceWebClient(this, workspace));
+        chrome = new WorkspaceChromeClient(this, workspace, state);
+        web.setWebChromeClient(chrome);
+        web.setDownloadListener((url, agent, header, type, length) -> saver.onDownload(url, type));
+        saver.listen(web);
+    }
+
+    private String home() {
+        return workspace + "/app";
+    }
+
+    String userAgent() {
+        return web.getSettings().getUserAgentString();
+    }
+
+    /* ---------- Where to go ---------- */
+
+    void goHome() {
+        web.post(() -> web.loadUrl(home()));
+    }
+
+    /** Is the page on the screen one of the workspace? Everything a page asks for depends on it. */
+    boolean isInside() {
+        return !strayed && NavigationRules.isInside(workspace, web.getUrl());
+    }
+
+    /** A page of another site began in here, whatever the way. Nothing of it is shown, and it gets nothing. */
+    void strayed() {
+        strayed = true;
+        web.setVisibility(View.INVISIBLE);
+        web.stopLoading();
+        long now = SystemClock.elapsedRealtime();
+        boolean again = strayedAt != 0 && now - strayedAt < STRAYED_AGAIN_MS;
+        strayedAt = now;
+        if (again) showProblem(R.string.strayed_title, R.string.strayed_text);
+        else goHome();
+    }
+
+    /** true: it was dealt with here, and the web view must not open it. */
+    boolean route(String url) {
+        switch (NavigationRules.forPage(workspace, url)) {
+            case INSIDE:
+                return false;
+            case BROWSER:
+            case APP:
+                openOutside(url);
+                return true;
+            case SIGN_ON:
+                explainSignOn();
+                return true;
+            case WORKSPACES:
+                finish();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** A link for a new window. The app has one window: files are fetched, pages open in it, everything else goes outside. */
+    void openWindow(String url) {
+        if (route(url)) return;
+        String path = Uri.parse(url).getPath();
+        if (path != null && (path.startsWith("/uploads/") || path.startsWith("/api/"))) saver.fetch(url, null);
+        else web.loadUrl(url);
+    }
+
+    void openOutside(String url) {
+        try {
+            if (url.length() > LONGEST_ADDRESS) throw new ActivityNotFoundException();
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void explainSignOn() {
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.sign_on_title)
+            .setMessage(R.string.sign_on_text)
+            .setPositiveButton(R.string.open_browser, (dialog, which) -> openOutside(workspace + "/login"))
+            .setNegativeButton(R.string.close, null)
+            .show();
+    }
+
+    /* ---------- Loading, and when it fails ---------- */
+
+    void showProgress(int percent) {
+        progress.setProgress(percent);
+        progress.setVisibility(percent < 100 ? View.VISIBLE : View.GONE);
+    }
+
+    void showProblem(int title, int text) {
+        String host = Uri.parse(workspace).getAuthority();
+        ((TextView) findViewById(R.id.problem_title)).setText(getString(title, host));
+        ((TextView) findViewById(R.id.problem_text)).setText(text);
+        problem.setVisibility(View.VISIBLE);
+        web.setVisibility(View.INVISIBLE);
+    }
+
+    /** Another page begins. What the one before asked for is not to be answered any more. */
+    void pageStarted() {
+        chrome.closeQuestion();
+    }
+
+    void pageLoaded(boolean well) {
+        // What the web view keeps in memory about sign-in is written down, so that it survives the app being ended.
+        CookieManager.getInstance().flush();
+        if (!well) return;
+        // The way back must not lead to the other site.
+        if (strayed) web.clearHistory();
+        strayed = false;
+        problem.setVisibility(View.GONE);
+        web.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * The server gives a new key at each renewal of a sign-in and ends the sign-in when an old one comes back. The web view writes cookies down only now
+     * and then, so an empty battery at the wrong moment would sign the person out. Called from any thread.
+     */
+    void saveSignInSoon() {
+        web.postDelayed(() -> CookieManager.getInstance().flush(), 2000);
+        web.postDelayed(() -> CookieManager.getInstance().flush(), 8000);
+    }
+
+    private void tryAgain() {
+        if (NavigationRules.isInside(workspace, web.getUrl())) web.reload();
+        else goHome();
+    }
+
+    /* ---------- The phone ---------- */
+
+    /** Under the bars, the camera hole and the keyboard is only the background, never a part of the page. */
+    private void keepClearOfBars(View root) {
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets free = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(free.left, free.top, free.right, free.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        colourBars(this);
+    }
+
+    /** The list of open apps shows a picture of each. From here on it is empty: payslips and sign-in pages are nobody else's business. */
+    static void keepOutOfRecents(Activity activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(false);
+    }
+
+    /** The clock and the signs beside it: dark on a light page, light on a dark one. */
+    static void colourBars(Activity activity) {
+        boolean dark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(!dark);
+        bars.setAppearanceLightNavigationBars(!dark);
+    }
+
+    /** Light or dark changed while a page is open. It stays as it is, with everything typed in it, so the app's own parts are painted here. */
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration now) {
+        super.onConfigurationChanged(now);
+        if (web == null) return;
+        colourBars(this);
+        int page = ContextCompat.getColor(this, R.color.page);
+        findViewById(R.id.root).setBackgroundColor(page);
+        problem.setBackgroundColor(page);
+        web.setBackgroundColor(page);
+        ((TextView) findViewById(R.id.problem_title)).setTextColor(ContextCompat.getColor(this, R.color.text));
+        ((TextView) findViewById(R.id.problem_text)).setTextColor(ContextCompat.getColor(this, R.color.text_soft));
+        Button again = findViewById(R.id.try_again);
+        // Not setBackgroundResource: it does nothing when the number of the picture is the same.
+        again.setBackground(ContextCompat.getDrawable(this, R.drawable.button));
+        again.setTextColor(ContextCompat.getColor(this, R.color.on_primary));
+        ((Button) findViewById(R.id.change)).setTextColor(ContextCompat.getColor(this, R.color.primary));
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle state) {
+        super.onSaveInstanceState(state);
+        if (web == null) return;
+        String page = web.getUrl();
+        if (page != null && page.length() <= LONGEST_ADDRESS) state.putString(PAGE, page);
+        saver.keep(state);
+        chrome.keep(state);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (web != null) {
+            web.onPause();
+            CookieManager.getInstance().flush();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            chrome.close(isFinishing());
+            saver.close(isFinishing());
+            ((ViewGroup) web.getParent()).removeView(web);
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+}

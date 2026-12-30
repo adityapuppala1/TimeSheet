@@ -106,6 +106,7 @@ const tenant = {
   },
   $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(tenant))
 };
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/config/prisma.js", () => ({ prisma: tenant }));
 vi.mock("../../src/config/tenant-context.js", () => ({ requireTenantContext: () => ({ orgId: "org-1", orgSlug: "acme" }) }));
 
@@ -198,7 +199,7 @@ describe("approving", () => {
     const created = tenant.user.create.mock.calls[0][0].data as Record<string, unknown>;
     expect(created).toMatchObject({ email: "sam@acme.com", name: "Sam", status: "ACTIVE", mustChangePassword: false });
     expect(String(created.passwordHash)).toMatch(/^\$2[aby]\$/);
-    expect(issueSetPasswordLink).toHaveBeenCalledWith(result.userId, 72 * 60 * 60 * 1000);
+    expect(issueSetPasswordLink).toHaveBeenCalledWith(expect.objectContaining({ id: result.userId }), 72 * 60 * 60 * 1000);
     expect(dispatchTransactional).toHaveBeenCalledWith(
       expect.objectContaining({ to: "sam@acme.com", templateKey: "workspace.join_approved", vars: expect.objectContaining({ actionUrl: expect.stringContaining("welcome=1") }) })
     );

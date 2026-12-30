@@ -159,7 +159,7 @@ describe("the viewer", () => {
     await choose(pdf());
     await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="View cv.pdf"]')!.click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(document.querySelector("iframe")!.getAttribute("src")).toBe("blob:shown");
+    expect(document.querySelector("iframe")!.getAttribute("src")).toBe("blob:shown#navpanes=0&view=FitH");
   });
 
   it("never renders HTML or SVG, and types a PDF as a PDF whatever the server said", async () => {

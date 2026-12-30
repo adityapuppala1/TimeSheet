@@ -83,6 +83,7 @@ beforeEach(() => {
   control.backupRun.create.mockResolvedValue({ id: "run-1" });
   control.backupRun.update.mockImplementation(async ({ where }: { where: { id: string } }) => ({ id: where.id }));
   control.backupRun.updateMany.mockResolvedValue({ count: 1 });
+  control.backupRun.findMany.mockResolvedValue([]);
   // No retention work in the runBackup cases.
   control.orgBackupPolicy.findUnique.mockResolvedValue(null);
 });
@@ -125,6 +126,54 @@ describe("runBackup with a files archive", () => {
     expect(call.dumpObjectKey).toMatch(/^acme\/acme-.*\.sql$/);
     expect(call.maxBytes).toBe(env.BACKUP_FILES_MAX_MB * 1_048_576);
     expect(sendPlatformTemplate).not.toHaveBeenCalled();
+  });
+
+  it("tells administrators when files of Buddy Chat were left out: in the run, and in an alert that says the rest is safe", async () => {
+    const note = "Files of Buddy Chat were left out: with them the archive would be over BACKUP_FILES_MAX_MB.";
+    backUpWorkspaceFiles.mockResolvedValue({ status: "SUCCEEDED", objectKey: "acme/acme-x.files.tar.gz", bytes: 10, checksum: "c", count: 3, missing: 0, note });
+    const result = await runBackup(ORG, { kind: "SCHEDULED", actorLabel: "scheduler" });
+    expect(result.status).toBe("SUCCEEDED");
+    expect(lastFiles()).toMatchObject({ status: "SUCCEEDED", count: 3, note });
+    expect(result.message).toContain("Files: 3 in 0.0 MB as acme/acme-x.files.tar.gz. Files of Buddy Chat were left out");
+    expect(sendPlatformTemplate).toHaveBeenCalledTimes(1);
+    const [, { vars }] = sendPlatformTemplate.mock.calls[0] as unknown as [string, { vars: { outcome: string; detail: string } }];
+    expect(vars.outcome).toBe("PARTIAL");
+    expect(vars.detail).toMatch(/database .*safe.*Files: 3 .*Files of Buddy Chat were left out/i);
+  });
+
+  it("sends that alert when it begins and not with every run, and again after a run that had room for them", async () => {
+    const note = "Files of Buddy Chat were left out: with them the archive would be over BACKUP_FILES_MAX_MB.";
+    const alerts = async (now: object, ...before: (object | null)[]) => {
+      sendPlatformTemplate.mockClear();
+      control.backupRun.findMany.mockResolvedValue(before.map((files) => ({ metadata: files && { by: "x", files } })));
+      backUpWorkspaceFiles.mockResolvedValue(now);
+      const { message } = await runBackup(ORG, { kind: "SCHEDULED", actorLabel: "scheduler" });
+      if ("note" in now) expect(message).toContain(note);
+      return sendPlatformTemplate.mock.calls.length;
+    };
+    const good = { status: "SUCCEEDED", objectKey: "k", bytes: 1, checksum: "c", count: 1, missing: 0 };
+    const left = { ...good, note };
+    const broken = { status: "FAILED", reason: "EACCES" };
+    expect(await alerts(left, good, left)).toBe(1);
+    expect(await alerts(left, left, good)).toBe(0);
+    // A run without an archive in between, or one from before there were any, was not good.
+    expect(await alerts(left, broken, null, left, good)).toBe(0);
+    expect(await alerts(left, broken, good)).toBe(1);
+    // An archive that failed is said every time.
+    expect(await alerts(broken, broken, left)).toBe(1);
+    // Somebody who asked for a mail after every good run still gets it, and it names what is missing.
+    policy.alertOnSuccess = true;
+    const mails = await alerts(left, left);
+    policy.alertOnSuccess = false;
+    expect(mails).toBe(1);
+    const [, { vars }] = sendPlatformTemplate.mock.calls[0] as unknown as [string, { vars: object }];
+    expect(vars).toMatchObject({ outcome: "SUCCEEDED", detail: expect.stringContaining(note) });
+    control.backupRun.findMany.mockRejectedValue(new Error("the database is away"));
+    backUpWorkspaceFiles.mockResolvedValue(left);
+    sendPlatformTemplate.mockClear();
+    await runBackup(ORG, { kind: "SCHEDULED", actorLabel: "scheduler" });
+    expect(sendPlatformTemplate).toHaveBeenCalledTimes(1);
+    expect(control.backupRun.findMany.mock.calls[0][0]).toMatchObject({ where: { organizationId: ORG, id: { not: "run-1" }, status: "SUCCEEDED" }, orderBy: { startedAt: "desc" } });
   });
 
   it("marks the run SUCCEEDED (files RUNNING) before building the archive, so a crash mid-archive is not a lost dump", async () => {

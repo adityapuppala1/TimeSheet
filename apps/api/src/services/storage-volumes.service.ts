@@ -16,7 +16,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { avatarsDir, brandingDir, documentReadDirs, faceDir, hrDocumentsDir, storageRoot } from "../config/storage-paths.js";
+import { avatarsDir, brandingDir, buddyFilesDir, documentReadDirs, faceDir, hrDocumentsDir, storageRoot } from "../config/storage-paths.js";
 
 export type DiskLevel = "ok" | "warning" | "critical";
 
@@ -69,7 +69,8 @@ export function defaultVolumeEntries(): VolumeEntry[] {
     { label: "Avatars", path: avatarsDir() },
     { label: "Branding", path: brandingDir() },
     { label: "Face images", path: faceDir() },
-    { label: "HR documents", path: hrDocumentsDir() }
+    { label: "HR documents", path: hrDocumentsDir() },
+    { label: "Chat files", path: buddyFilesDir() }
   ];
 }
 

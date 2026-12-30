@@ -21,6 +21,7 @@ vi.setConfig({ testTimeout: 45_000, hookTimeout: 45_000 });
 import type { PrismaClient } from "@prisma/client";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 // The "your password was changed" mail is pinned in auth-audit-trail.test.ts; here it must not try.
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchTransactional: vi.fn().mockResolvedValue({ ok: true }) }));
@@ -77,6 +78,7 @@ beforeEach(async () => {
   };
   // Both forms, like the house fake client: an array of already-started writes, or a callback
   // handed this same object so the assertions below see every write wherever it was issued.
+  c.$queryRaw = vi.fn().mockResolvedValue([]);
   c.$transaction = vi.fn((arg: unknown) =>
     typeof arg === "function" ? (arg as (tx: unknown) => Promise<unknown>)(c) : Promise.all(arg as Promise<unknown>[])
   );
@@ -117,13 +119,22 @@ describe("issuing a link", () => {
   });
 
   it("the welcome (set-password) link goes through the same path", async () => {
-    const url = await inTenant(() => issueSetPasswordLink(USER_ID, 72 * 60 * 60 * 1000));
+    const url = await inTenant(() => issueSetPasswordLink({ id: USER_ID, email: "ada@example.com" }, 72 * 60 * 60 * 1000));
     const token = new URL(url).searchParams.get("token")!;
     const row = client.passwordResetToken.create.mock.calls[0][0].data;
 
     expect(token).toMatch(/^[\w-]{16}\.[\w-]{48}$/);
     expect(row.selector).toBe(token.split(".")[0]);
     expect(row.tokenHash).toBe(sha256(token.split(".")[1]));
+  });
+
+  it("none is made for an address that isn't theirs any more, or an account that can't be signed in to", async () => {
+    const account = { email: "ada@example.com", status: "ACTIVE", deletedAt: null };
+    for (const now of [{ ...account, email: "ada.new@example.com" }, { ...account, status: "INACTIVE" }, { ...account, deletedAt: new Date() }, null]) {
+      client.user.findUnique.mockResolvedValue(now);
+      await expect(inTenant(() => issueSetPasswordLink({ id: USER_ID, email: "ada@example.com" }, 1000))).rejects.toMatchObject({ statusCode: 409, code: "ACCOUNT_CHANGED" });
+    }
+    expect(client.passwordResetToken.create).not.toHaveBeenCalled();
   });
 });
 

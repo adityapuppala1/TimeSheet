@@ -23,7 +23,7 @@ import { documentsDir, probeDirectory } from "../../config/storage-paths.js";
 import { AppError } from "../../middleware/error.js";
 import { errorCodeOf } from "../../utils/error-code.js";
 import { objectKeyFor, orgPrefix, parseObjectKey, probeObjectKey, type FileArea } from "./object-key.js";
-import { ConditionalWriteUnsupportedError, createAzureStore, createS3Store, ObjectExistsError, type PutOptions, type RemoteObjectStore } from "./remote-stores.js";
+import { ConditionalWriteUnsupportedError, createAzureStore, createS3Store, ObjectExistsError, type ByteRange, type PutOptions, type RemoteObjectStore } from "./remote-stores.js";
 
 export { ConditionalWriteUnsupportedError, ObjectExistsError, type PutOptions, type RemoteObjectStore } from "./remote-stores.js";
 export type { FileArea } from "./object-key.js";
@@ -98,9 +98,9 @@ export class WorkspaceFiles {
   }
 
   /** The object as a stream, or null when it does not exist (the caller then falls back to disk). */
-  async open(orgId: string, area: FileArea, relative: string): Promise<{ stream: Readable; bytes: number | null } | null> {
+  async open(orgId: string, area: FileArea, relative: string, range?: ByteRange): Promise<{ stream: Readable; bytes: number | null } | null> {
     const key = objectKeyFor(orgId, area, relative);
-    return guard("open", area, () => this.store.open(key));
+    return guard("open", area, () => this.store.open(key, range));
   }
 
   /** Size and recorded sha256 without the body, or null when it does not exist. */

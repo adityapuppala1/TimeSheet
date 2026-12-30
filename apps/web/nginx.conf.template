@@ -1,5 +1,26 @@
+# For Buddy Chat's live connection only: everybody of one workspace (one hostname) reaches the same api
+# container, however many there are (`docker compose up --scale api=N`). See docs/DEPLOYMENT.md.
+upstream buddy_stream {
+  hash $host consistent;
+  server ${API_UPSTREAM};
+}
+
+# The usual log, without the chat and person numbers of Buddy Chat: with the times beside them, they would show
+# who talks to whom. The page address a browser sends along (the referer) holds them too.
+map $request_uri $logged_uri {
+  default $request_uri;
+  "~^(?<buddy_page>/(api/buddy|app/chat)[^/?]*)." $buddy_page/:private;
+}
+map $http_referer $logged_referer {
+  default $http_referer;
+  "~^(?<buddy_site>https?://[^/]+/app/chat[^/?]*)." $buddy_site/:private;
+}
+log_format without_chats '$remote_addr - $remote_user [$time_local] "$request_method $logged_uri $server_protocol" '
+                         '$status $body_bytes_sent "$logged_referer" "$http_user_agent" "$http_x_forwarded_for"';
+
 server {
   listen 80;
+  access_log /var/log/nginx/access.log without_chats;
   server_name _;
   root /usr/share/nginx/html;
   index index.html;
@@ -35,6 +56,41 @@ server {
     # Deliberately scoped to /api/ instead of the server block — the SPA and /uploads/ downloads
     # have no reason to accept a large body, so they keep the tight stock default.
     client_max_body_size 210m;
+  }
+
+  # Buddy Chat's live connection: one answer that stays open for hours and is written a line at a time.
+  # nginx would collect it in a buffer and cut it after 60 quiet seconds. For this address only.
+  # The API sends a heartbeat every 25 seconds, and the browser gives up on a line that stays quiet.
+  location /api/buddy/stream {
+    proxy_pass http://buddy_stream/api/buddy/stream;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 1h;
+  }
+
+  # Buddy Chat's files, in parts of 8 MB on the way up and in ranges on the way down. Passed on as they come: nginx would otherwise write them to its own disk first,
+  # and Buddy Chat promises that no unencrypted file is ever on a disk of the server.
+  location ~ ^/api/buddy/(?:chats/\d+/files/[\w-]+/(?:parts/\d+|content|preview)|reports/[\w-]+/files/\d+/(?:content|preview))$ {
+    proxy_pass http://${API_UPSTREAM};
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 9m;
+    proxy_request_buffering off;
+    proxy_max_temp_file_size 0;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 5m;
   }
 
   location /uploads/ {
@@ -91,6 +147,10 @@ server {
     # blob: on img-src/media-src is the webcam capture preview and every client-side export
     # (URL.createObjectURL); data: is the canvas stills the face capture produces.
     #
+    # frame-src blob: is every in-app PDF preview (HR documents, requirement sources, chat files):
+    # they load a blob: URL in an <iframe>. Without it default-src applies and the browser shows a
+    # broken-page icon instead of the PDF. The Vite dev server sends no CSP, so it only shows here.
+    #
     # connect-src is templated because a SPLIT deployment (SPA on a CDN, API on its own
     # hostname — see VITE_API_URL in apps/web/Dockerfile) talks cross-origin, and a hardcoded
     # 'self' would break exactly that topology while looking correct in every other one. Empty
@@ -107,7 +167,7 @@ server {
     # (see APP_BASE_URL="auto" in config/env.ts), and that directive would rewrite every request
     # on such a box to https and break it. HSTS belongs on the TLS terminator instead — see
     # deploy/caddy/Caddyfile.domain.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: ${CSP_CONNECT_SRC}; frame-src 'self' blob: ${LEARNING_SCORM_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
     add_header X-Frame-Options "DENY" always;
 
     # The SPA serves user-supplied filenames nowhere, but it does serve a JS bundle — and a
@@ -121,10 +181,11 @@ server {
     # the visitor's browser being new enough to have it.
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
-    # camera=(self) is NOT boilerplate — removing it disables face verification entirely. The
+    # camera=(self) is NOT boilerplate — removing it disables face verification entirely, and removing
+    # geolocation=(self) the location with a punch and "Use my location" (PunchIn.tsx, WorkSites.tsx). The
     # rest are powerful features this app never uses, denied so a future dependency cannot
     # quietly start asking for them.
-    add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()" always;
+    add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=()" always;
 
     # Severs the window.opener relationship, so a page this app opens cannot reach back into it.
     add_header Cross-Origin-Opener-Policy "same-origin" always;

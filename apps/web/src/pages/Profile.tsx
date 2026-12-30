@@ -8,16 +8,21 @@
  * `/change-password`, `/avatar` routes.
  */
 import { LeaveProfileSummary } from "../components/attendance/LeaveProfileSummary";
+import { DevicesCard } from "../components/push/DevicesCard";
+import { endHere } from "../lib/pwa/push";
 import { CalendarFeedCard } from "../components/CalendarFeedCard";
 import { ProbationProfileCard } from "../components/attendance/Probation";
 import { CelebrationsProfileCard } from "../components/attendance/Celebrations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
-import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
+import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
+import { useLocation } from "react-router";
+import { useBuddyShell } from "../lib/buddy-shell";
 import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density } from "@timesheet/shared";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
+import { useSendOnce } from "../lib/use-send-once";
 import { cn } from "../lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import {
@@ -224,6 +229,11 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
     onError: (err: any) => toast.error("Could not sign out that session", { description: err?.response?.data?.message ?? "Try again." })
   });
 
+  // The second press of a double click comes before a button is drawn as disabled.
+  const revokeSession = useSendOnce(revokeSessionMutation.mutateAsync);
+  const saveProfile = useSendOnce(profileMutation.mutateAsync);
+  const updatePassword = useSendOnce(passwordMutation.mutateAsync);
+
   const sessionColumns = useMemo<ColumnDef<SessionRow, any>[]>(
     () => [
       {
@@ -295,7 +305,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => revokeSessionMutation.mutate(row.original.id)}
+                onClick={() => revokeSession(row.original.id)}
                 disabled={revokeSessionMutation.isPending}
               >
                 Sign out
@@ -304,16 +314,19 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
           )
       }
     ],
-    [revokeSessionMutation]
+    [revokeSession, revokeSessionMutation.isPending]
   );
 
   const logoutAllMutation = useMutation({
     mutationFn: () => authApi.logoutAll(),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await endHere();
       globalThis.location.href = "/login";
     },
     onError: (err: any) => toast.error("Could not sign out everywhere", { description: err?.response?.data?.message ?? "Try again." })
   });
+
+  const logoutAll = useSendOnce(logoutAllMutation.mutateAsync);
 
   const passwordMismatch = nextPassword.length > 0 && nextPassword !== confirmPassword;
   /** Re-entering the password you already have is not a password change — and on a first sign-in
@@ -415,7 +428,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
               className="grid gap-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (name.trim().length >= 2 && profileDirty && phoneValid) profileMutation.mutate();
+                if (name.trim().length >= 2 && profileDirty && phoneValid) saveProfile();
               }}
             >
               <div className="grid gap-1.5">
@@ -549,7 +562,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
               </div>
               <div>
                 <CardTitle>Change password</CardTitle>
-                <CardDescription>Use at least 8 characters. Active sessions stay valid.</CardDescription>
+                <CardDescription>Use at least 8 characters. You stay signed in here, and every other device is signed out.</CardDescription>
               </div>
             </div>
           </CardHeader>
@@ -558,7 +571,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
               className="grid gap-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!passwordMismatch && !passwordReused && nextPassword.length >= 8) passwordMutation.mutate();
+                if (!passwordMismatch && !passwordReused && nextPassword.length >= 8) updatePassword();
               }}
             >
               <div className="grid gap-1.5">
@@ -615,6 +628,8 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
         </Card>
       </div>
 
+      <DevicesCard />
+
       <Card>
         <CardHeader>
           <div className="flex items-center gap-3">
@@ -648,7 +663,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => logoutAllMutation.mutate()}
+              onClick={() => logoutAll()}
               disabled={logoutAllMutation.isPending}
             >
               <LogOut className="h-4 w-4" />Sign out everywhere
@@ -666,6 +681,8 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
           />
         </CardContent>
       </Card>
+
+      <PrivateDevicesCard />
 
       {/* Renders nothing unless the workspace has face verification enabled and this user is
           covered by it — see FaceEnrollmentCard. */}
@@ -692,6 +709,36 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+// The list comes with Private chat's engine, which nothing else on this page may load.
+const PrivateDevices = lazy(() => import("../components/buddy/private/Devices").then((m) => ({ default: m.Devices })));
+
+/** Only for who has Private chat (the menu knows), or comes here from one of its notices. */
+function PrivateDevicesCard() {
+  const has = useBuddyShell((s) => s.private !== null);
+  const { search } = useLocation();
+  if (!has && !new URLSearchParams(search).has("private-devices")) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center gap-3">
+          <div className="grid h-10 w-10 place-items-center rounded-lg bg-primary/10 text-primary">
+            <Lock className="h-5 w-5" />
+          </div>
+          <div>
+            <CardTitle>Private chat devices</CardTitle>
+            <CardDescription>The browsers and apps that can open your private messages.</CardDescription>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading…</p>}>
+          <PrivateDevices />
+        </Suspense>
+      </CardContent>
+    </Card>
   );
 }
 

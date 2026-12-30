@@ -20,7 +20,11 @@ import dotenv from "dotenv";
 import { z } from "zod";
 
 import { fileStorageConfigProblem } from "./file-storage-config.js";
+import { buddyKeyRingProblem } from "./buddy-key-ring.js";
+import { privateTrialProblem } from "./buddy-private-trial.js";
+import { pushContactProblem, pushKeyBootProblem } from "./push-key.js";
 import { hrKeyRingProblem } from "./hr-key-ring.js";
+import { zonedParts } from "../utils/recipient-time.js";
 
 /**
  * Environment profiles. `APP_ENV` picks WHICH .env file configures this process:
@@ -96,6 +100,8 @@ export const workspaceNamesOf = (value: string): string[] =>
 
 const schema = z.object({
   NODE_ENV: z.string().default("development"),
+  /** Which file of settings was read (above). Here for config/buddy-private-trial.ts. */
+  APP_ENV: z.string().optional(),
   TZ: z.string().default("Asia/Kolkata"),
   DATABASE_URL: z.string().min(1),
   // The platform's own database (org registry, SSO config, plan tiers, platform-admin
@@ -194,6 +200,33 @@ const schema = z.object({
       .transform(Number)
       .optional()
   ),
+  /** The Buddy Chat master keys, in the form of HR_DATA_KEYS (config/buddy-key-ring.ts). Optional: without them Buddy Chat can't be
+   *  switched on. A malformed ring, or a key also used as ENCRYPTION_KEY or an HR key, refuses to boot. */
+  BUDDY_DATA_KEYS: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value), z.string().optional()),
+  /** Pins the version that new workspace keys are wrapped with, during a rolling deploy. Unset: the highest. */
+  BUDDY_DATA_KEY_ACTIVE: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim() || undefined : value),
+    z
+      .string()
+      .regex(/^[1-9]\d{0,3}$/, "BUDDY_DATA_KEY_ACTIVE must be a key version number from BUDDY_DATA_KEYS, such as 2.")
+      .transform(Number)
+      .optional()
+  ),
+  /** A trial of Private chat before its outside review: `<workspace>:<last day, YYYY-MM-DD>`, at most 90 days ahead (config/buddy-private-trial.ts). Never on a
+   *  live server: unless NODE_ENV is exactly "development" or "test", and with APP_ENV=production, it refuses to boot. Unset: no trial. */
+  BUDDY_PRIVATE_TRIAL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value), z.string().optional()),
+  /** The server's key for push notifications (config/push-key.ts), one for all workspaces. Optional: without it no push is sent, and the
+   *  settings say so. The public half is worked out from it. A malformed one, or one that is also another key, refuses to boot. */
+  WEB_PUSH_PRIVATE_KEY: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value), z.string().optional()),
+  /** Whom a push service writes to about this server: mailto: or https://. Empty: APP_BASE_URL, when that is https. */
+  WEB_PUSH_CONTACT: z.string().default(""),
+  /** For a trial with a push service of one's own, such as http://127.0.0.1:9999. Ignored in production. */
+  WEB_PUSH_TEST_ORIGIN: z.string().default(""),
+  /** "false" removes the service worker from every browser that comes by, and with it the offline page and pushes. Only for an emergency. */
+  SERVICE_WORKER_ENABLED: z
+    .string()
+    .default("true")
+    .transform((value) => value.trim().toLowerCase() !== "false" && value.trim() !== "0"),
   ACCESS_TOKEN_TTL: z.string().default("15m"),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(14),
   /**
@@ -266,6 +299,12 @@ const schema = z.object({
     .transform((value) => value === "true" || value === "1"),
 
   /**
+   * Where SCORM course packages run: an address of its own, on ANOTHER registered domain than the app, that reaches this same API
+   * (services/hr-learning/scorm-origin.ts says why). Empty, or not really separate: packages can't be imported and none is served.
+   */
+  LEARNING_SCORM_ORIGIN: z.string().default(""),
+
+  /**
    * The workspaces (their short names, with commas) that are offered "Test connection (no real service)" under Outside services (job
    * boards, background checks, e-signature). It answers from this server and asks nobody anything, so no customer may get it by accident:
    * EMPTY in every environment, NODE_ENV included, because an install that faces people can still run as "development". There is no value
@@ -277,14 +316,13 @@ const schema = z.object({
     .transform((value) => workspaceNamesOf(value)),
 
   /**
-   * The blanket per-IP request budget, requests per minute. The default is the number the code
-   * has always shipped (900/min ≈ 15 req/s), which bounds abuse hard while staying above what a
-   * busy single user's SPA produces. WHY IT IS TUNABLE NOW: load testing surfaced the case the
-   * default punishes — many real users behind ONE egress IP (an office NAT, a corporate proxy)
-   * share one bucket, and a 9am login rush across a hundred people is easily >900 requests in a
-   * minute from the limiter's point of view. Raise it for NAT-heavy deployments; the strict
-   * per-surface limiters (auth 20/min, public shares, webhooks) keep guarding the genuinely
-   * sensitive paths regardless of what this is set to.
+   * The general request budget, requests per minute (900/min ≈ 15 req/s): for each signed-in
+   * person, and for each address where nobody is signed in or the path is about signing in, signing
+   * up or a public link. One address may send ten times this in all, and as much again for what open
+   * Buddy Chats ask by themselves (middleware/request-limits.ts). An office behind one address
+   * therefore fits; raise it only when even that many people get 429s. The strict per-surface
+   * limiters (auth 20/min, public shares, webhooks) keep guarding the genuinely sensitive paths
+   * regardless of what this is set to.
    */
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(60).max(1_000_000).default(900),
 
@@ -317,6 +355,8 @@ const schema = z.object({
    * config/storage-paths.ts refuses to boot when it is.
    */
   STORAGE_HR_DIR: absoluteDirectory("STORAGE_HR_DIR"),
+  /** Files sent in Buddy Chat, encrypted, as private as the HR tree and with the same rules. Empty = `<dirname(storage root)>/buddy-private`. */
+  STORAGE_BUDDY_DIR: absoluteDirectory("STORAGE_BUDDY_DIR"),
   /**
    * Storage phase C (config/file-storage-config.ts): where live uploaded files go. Unset, blank or
    * "local" = this server's disk, exactly as before. "s3" or "azure" = one shared bucket/container,
@@ -566,6 +606,18 @@ const schema = z.object({
   // to boot. The message names versions and positions only, never key material.
   const problem = hrKeyRingProblem(value.HR_DATA_KEYS, value.HR_DATA_KEY_ACTIVE, value.ENCRYPTION_KEY);
   if (problem) ctx.addIssue({ code: "custom", path: ["HR_DATA_KEYS"], message: problem });
+  const buddyProblem = buddyKeyRingProblem(value.BUDDY_DATA_KEYS, value.BUDDY_DATA_KEY_ACTIVE, { encryptionKey: value.ENCRYPTION_KEY, hrKeys: value.HR_DATA_KEYS });
+  if (buddyProblem) ctx.addIssue({ code: "custom", path: ["BUDDY_DATA_KEYS"], message: buddyProblem });
+  const trialProblem = privateTrialProblem(value.BUDDY_PRIVATE_TRIAL, zonedParts(new Date(), value.TZ).dateKey);
+  if (trialProblem) ctx.addIssue({ code: "custom", path: ["BUDDY_PRIVATE_TRIAL"], message: trialProblem });
+  const pushProblem = pushKeyBootProblem(value.WEB_PUSH_PRIVATE_KEY, [
+    ["ENCRYPTION_KEY", value.ENCRYPTION_KEY],
+    ["HR_DATA_KEYS", value.HR_DATA_KEYS],
+    ["BUDDY_DATA_KEYS", value.BUDDY_DATA_KEYS]
+  ]);
+  if (pushProblem) ctx.addIssue({ code: "custom", path: ["WEB_PUSH_PRIVATE_KEY"], message: pushProblem });
+  const contactProblem = pushContactProblem(value.WEB_PUSH_CONTACT);
+  if (contactProblem) ctx.addIssue({ code: "custom", path: ["WEB_PUSH_CONTACT"], message: contactProblem });
   // Storage phase C: a remote driver without its bucket/container or credentials refuses to boot
   // rather than failing on the first upload. The message names variables, never values.
   const storageProblem = fileStorageConfigProblem(value);

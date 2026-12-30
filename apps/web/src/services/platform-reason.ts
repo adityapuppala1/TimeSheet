@@ -56,7 +56,9 @@ const REASON_ROUTES: { method: string; pattern: RegExp; label: string; snapshotO
   { method: "DELETE", pattern: /^\/company-domains\/[^/]+$/, label: "Release this company domain — its people will no longer be sent to any workspace" },
   { method: "PATCH", pattern: /^\/billing-settings$/, label: "Change the platform's Stripe configuration — every customer's payments go through it" },
   { method: "POST", pattern: /^\/admins$/, label: "Create a platform admin account" },
-  { method: "PATCH", pattern: /^\/admins\/[^/]+$/, label: "Change a platform admin's role or status" }
+  { method: "PATCH", pattern: /^\/admins\/[^/]+$/, label: "Change a platform admin's role or status" },
+  { method: "POST", pattern: /^\/payroll-rules\/platform\/approval$/, label: "Ask to record a professional's approval of salary and tax, for every workspace" },
+  { method: "POST", pattern: /^\/payroll-rules\/platform\/approval\/withdraw$/, label: "Take back the professional's approval of salary and tax, for every workspace" }
 ];
 
 /** The label to prompt with, or null when this request needs no reason. */

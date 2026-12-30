@@ -210,7 +210,8 @@ describe("the public price list", () => {
     tiers[1].subModuleDenies = ["reports.statements"];
     const gaps = await service.getPlanGaps();
     expect(gaps.TEAM).toContain("reports.statements");
-    expect(gaps.ENTERPRISE).toEqual([]);
+    // Salary is off by default everywhere.
+    expect(gaps.ENTERPRISE.filter((k) => !k.startsWith("salary."))).toEqual([]);
     expect(gaps.STARTER).toContain("leave.requests");
   });
   it("reads once for many visitors, again after a save, and again after a minute or a failed read", async () => {
@@ -230,4 +231,51 @@ describe("the public price list", () => {
     expect((await service.getPlanGaps()).TEAM).toContain("reports.insights");
     read.mockRestore();
   });
+});
+
+describe("Buddy Chat is never part of Starter", () => {
+  const buddy = { buddyChatEnabled: true, buddyGroupsEnabled: true, buddyFilesEnabled: true, buddyAiEnabled: true, buddyInvestigationsEnabled: true, buddyPrivateEnabled: true };
+  const refused = { statusCode: 400, code: "PLAN_ACCESS_INVALID", message: "Buddy Chat is for the Team and Enterprise plans." };
+
+  it("can't be switched on for the tier, nor previewed", async () => {
+    const { version } = await tierOf("STARTER");
+    for (const column of Object.keys(buddy)) await expect(service.savePlanAccess("STARTER", { capabilities: { [column]: true }, denies: [], version }, audit), column).rejects.toMatchObject(refused);
+    await expect(service.previewPlanAccess("STARTER", { capabilities: buddy, denies: [] })).rejects.toMatchObject(refused);
+    expect(db.planTierLimit.update).not.toHaveBeenCalled();
+  });
+  it("can't be given to one workspace on it, by a part or by a column", async () => {
+    const { version } = await service.getOrgPlanAccess("small");
+    for (const body of [{ capabilities: {}, parts: { buddy: true } }, { capabilities: {}, parts: { "buddy.groups": true } }, { capabilities: buddy, parts: {} }]) {
+      await expect(service.saveOrgPlanAccess("small", { ...body, version, acknowledgeGrants: true }, audit)).rejects.toMatchObject(refused);
+      await expect(service.previewOrgPlanAccess("small", body)).rejects.toMatchObject(refused);
+    }
+    expect(db.organization.update).not.toHaveBeenCalled();
+  });
+  it("an exception from a higher tier stays stored, has no effect, and blocks no other save", async () => {
+    Object.assign(tiers[0], buddy, { buddyMaxGroupSize: 200, buddyMaxFileMb: 100, buddyStorageMb: 5 });
+    orgs.push(org("moved", { planTier: "STARTER", featureOverrides: { ...buddy, buddyMaxGroupSize: 50 }, subModuleOverrides: { buddy: true } }));
+    const has = await getPlanningEntitlements("moved");
+    expect([has.buddyChatEnabled, has.buddyGroupsEnabled, has.buddyFilesEnabled, has.buddyAiEnabled, has.buddyInvestigationsEnabled, has.buddyPrivateEnabled, has.buddyMaxGroupSize, has.buddyMaxFileMb, has.buddyStorageMb]).toEqual([false, false, false, false, false, false, 0, 0, 0]);
+    expect((await tierOf("STARTER")).capabilities.buddyChatEnabled).toBe(false);
+    const view = await service.getOrgPlanAccess("moved");
+    expect(view.limits.buddyMaxGroupSize).toBe(0);
+    await service.saveOrgPlanAccess("moved", { capabilities: view.exceptions.capabilities, parts: { ...view.exceptions.parts, celebrations: false }, version: view.version }, audit);
+    expect(orgs.at(-1)!.subModuleOverrides).toEqual({ buddy: true, celebrations: false });
+    // Back on Team, it works again.
+    orgs.at(-1)!.planTier = "TEAM";
+    expect(await getPlanningEntitlements("moved")).toMatchObject({ buddyChatEnabled: true, buddyMaxGroupSize: 50 });
+  });
+  it("a trial of a higher plan has it for as long as the trial runs", async () => {
+    expect((await getPlanningEntitlements("o3")).buddyChatEnabled).toBe(true);
+    orgs[2].trialEndsAt = new Date(Date.now() - 1);
+    expect((await getPlanningEntitlements("o3")).buddyChatEnabled).toBe(false);
+  });
+});
+
+it("a part of Buddy Chat can be left out of a plan or of one workspace", async () => {
+  await service.savePlanAccess("TEAM", { capabilities: { buddyGroupsEnabled: false }, denies: [], version: (await tierOf("TEAM")).version }, audit);
+  expect(await getPlanningEntitlements("o1")).toMatchObject({ buddyChatEnabled: true, buddyGroupsEnabled: false });
+  await service.saveOrgPlanAccess("o1", { capabilities: {}, parts: { buddy: false }, version: (await service.getOrgPlanAccess("o1")).version }, audit);
+  expect(await inPlan("o1", "buddy.chat")).toBe(false);
+  expect(await inPlan("o2", "buddy.chat")).toBe(true);
 });

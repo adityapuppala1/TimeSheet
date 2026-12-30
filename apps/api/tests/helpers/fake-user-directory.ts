@@ -202,6 +202,7 @@ export function createUserDirectoryFake(initial: FakeUser[]) {
       })
     },
     session: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    passwordResetToken: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 0 })) },
     /** Phase 6: nobody in this directory has been erased or is leaving (assertNotReactivatingErased, the lastWorkingDate guard). */
     hrRetentionCase: { findFirst: vi.fn(async () => null) },
     hrExit: { count: vi.fn(async () => 0), findFirst: vi.fn(async () => null) },

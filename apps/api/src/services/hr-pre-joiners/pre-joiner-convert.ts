@@ -53,17 +53,15 @@
  *      user.invite set-password mail to the WORK address and its audit row). Then runInBackground(noticeHrChecklistAssigned) to the
  *      new assignees (the user for the EMPLOYEE tasks; everyone on a run started now).
  *
- * D13 LOCK ORDER: pre-joiner X -> template S (a start) -> the actor's User row S (a start) -> the manager's User row S -> the number
+ * D13 LOCK ORDER: pre-joiner X -> the User rows of the actor and the manager S, in the order of their ids (lockActor, which also asks the actor again) -> template S (a start) -> the actor's User row S (a start) -> the manager's User row S -> the number
  * series row X (an automatic code; a settings save is the only other path that takes it) -> User insert (foreign-key S on the
  * manager, role and site rows) -> document rows X -> run X (the move) -> task rows X. The user insert comes before the run move;
  * that is safe only because no path holds a run X and then wants a User row FOR UPDATE: keep it that way. Conversion never locks
  * an HrDocumentType row and never takes an existing User row FOR UPDATE.
  *
- * ONE RARE CYCLE, ACCEPTED (final review NIT 1). The order above is not deadlock-free on User rows: conversion share-locks the
- * actor's row (a start's auditTx foreign key) BEFORE the manager's (the insert's foreign key), whatever their ids, while a user PATCH
- * (lockProfileSubject) takes its rows FOR UPDATE in ascending id order, and the document actions take the actor's row FOR UPDATE.
- * When the manager's id sorts before the actor's and a PATCH of both rows runs at the same moment, each can hold the row the other
- * wants next. InnoDB detects the cycle and rolls one transaction back with 1213; conversion answers it as 409 HR_REQUEST_BUSY
+ * A RARE CYCLE, ACCEPTED: a path that holds a template or a number series and then writes an audit row for the SAME actor (the foreign
+ * key share-locks their row) can only wait here for a writer of that row in between. InnoDB detects the cycle and rolls one transaction
+ * back with 1213; conversion answers it as 409 HR_REQUEST_BUSY
  * (transactionRefusal), the other paths as their own 409 HR_REQUEST_BUSY, nothing is written, and a retry is safe.
  *
  * PERSONAL DATA (D2): the personal email is read under the lock only to copy it to the profile; it and the phone never reach an
@@ -102,6 +100,7 @@ import { hrJoinerProfileTx, moveHrJoiningToUserTx, raiseHrJoiningDetails } from 
 import { fillHrOfferPositionTx } from "../hr-offers/position.js";
 import { hrCodesAreAutomatic, takeHrEmployeeCodeTx } from "../hr-organisation/number-series.service.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
+import { lockActor } from "../sign-in-people.js";
 import { finishUserCreate, insertUserTx, prepareUserCreate, withEmployeeCode, type PreparedUserCreate } from "../user-create.service.js";
 import { cleanProfileFields } from "../user-csv.service.js";
 import {
@@ -354,6 +353,8 @@ async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
   const current = await lockHrPreJoiner(tx, early.id, "update");
   assertHrPreJoinerNotErased(current);
   assertUnchanged(current, early);
+  // Before anything else takes one of these rows, and both in the order of their ids.
+  await lockActor(tx, { id: actorId, role: plan.actor.role }, [], plan.managerId === null ? [] : [plan.managerId]);
   const personal = await tx.hrPreJoiner.findUnique({ where: { id: current.id }, select: { personalEmail: true } });
 
   const run = await joiningRunTx(tx, plan);
@@ -362,7 +363,7 @@ async function convertTx(tx: Prisma.TransactionClient, plan: ConvertPlan) {
   const prepared = plan.employeeCode.automatic
     ? withEmployeeCode(plan.prepared, await takeHrEmployeeCodeTx(tx, { employmentType: early.employmentType, department: early.department, joinDate: input.joinDate }))
     : plan.prepared;
-  const user = await insertUserTx(tx, prepared, actorId, { strictIndex: true });
+  const user = await insertUserTx(tx, prepared, { id: actorId, role: plan.actor.role }, { strictIndex: true });
   // Programme phase 5 D11: with what they gave on the joining page that nobody has to approve.
   const given = await hrJoinerProfileTx(tx, current.id);
   if (personal?.personalEmail || Object.keys(given).length > 0) {

@@ -2,6 +2,7 @@
  *  sign-in answer, which tells the browser what is switched off. */
 import { switchedOffModules, type AccessSwitches } from "@timesheet/shared";
 import { getGlobalAISettings } from "./ai.service.js";
+import { readBuddySwitches } from "./buddy/settings.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { getChangeSettings } from "./change.service.js";
 import { getFaceSettings } from "./face.service.js";
@@ -9,7 +10,7 @@ import { getHrmsStatus } from "./hrms-settings.service.js";
 import { getEffectivePlanning } from "./planning.service.js";
 
 export async function readSwitches(): Promise<AccessSwitches> {
-  const [planning, attendance, hr, changes, face, ai] = await Promise.all([getEffectivePlanning(), getAttendanceSettings(), getHrmsStatus(), getChangeSettings(), getFaceSettings(), getGlobalAISettings()]);
+  const [planning, attendance, hr, changes, face, ai, buddy] = await Promise.all([getEffectivePlanning(), getAttendanceSettings(), getHrmsStatus(), getChangeSettings(), getFaceSettings(), getGlobalAISettings(), readBuddySwitches()]);
   const a = attendance;
   return {
     ...planning.effective,
@@ -41,7 +42,11 @@ export async function readSwitches(): Promise<AccessSwitches> {
     hrAnnouncements: hr.enabled.announcements,
     hrSurveys: hr.enabled.surveys,
     hrTraining: hr.enabled.training,
-    hrConnectors: hr.enabled.connectors
+    hrBenefits: hr.enabled.benefits,
+    hrLearning: hr.enabled.learning,
+    hrConnectors: hr.enabled.connectors,
+    hrSalary: hr.enabled.salary,
+    ...buddy
   };
 }
 

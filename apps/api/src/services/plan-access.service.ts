@@ -13,6 +13,9 @@
  * (module-access.service.ts); a save clears it in this process, the others follow by themselves.
  */
 import {
+  beyondTier,
+  BUDDY_NEVER_REASON,
+  limitToTier,
   normalisePlanColumns,
   normalisePlanParts,
   normaliseTierDenies,
@@ -38,7 +41,7 @@ import { z } from "zod";
 import { controlPrisma } from "../config/control-prisma.js";
 import { Prisma } from "../generated/control-client/index.js";
 import { AppError } from "../middleware/error.js";
-import { planChoiceOf, planExceptionsOf, readFeatureOverrides, versionOf, type FeatureOverrides } from "../utils/feature-overrides.js";
+import { planChoiceOf, planExceptionsOf, readFeatureOverrides, versionOf, withinTier, type FeatureOverrides } from "../utils/feature-overrides.js";
 import { clearAllModuleRules, clearModuleRulesFor } from "./module-access.service.js";
 import { effectiveTier } from "./plan-limits.service.js";
 import type { PlatformProvenance } from "./platform-audit.service.js";
@@ -46,7 +49,7 @@ import type { PlatformProvenance } from "./platform-audit.service.js";
 /** Writes one row of the platform's audit trail; platformAuditFor(req) makes it. */
 export type PlanAudit = (action: string, entity: string, entityId: string, metadata: Record<string, unknown>, extra?: PlatformProvenance) => Promise<void>;
 
-const LIMIT_KEYS = ["maxRequestForms", "maxPortfolios", "maxBlueprints", "maxGoals", "maxOpenJobs", "hrDocumentStorageMb", "maxDashboards"] as const;
+const LIMIT_KEYS = ["maxRequestForms", "maxPortfolios", "maxBlueprints", "maxGoals", "maxOpenJobs", "hrDocumentStorageMb", "maxDashboards", "buddyMaxGroupSize", "buddyStorageMb"] as const;
 
 const tierParam = z.enum(planTiers);
 const orgParam = z.string().min(1).max(64);
@@ -65,6 +68,8 @@ type Reader = Pick<Prisma.TransactionClient, "planTierLimit" | "organization">;
 function refuse(problems: readonly string[]): void {
   if (problems.length > 0) throw new AppError(400, problems.slice(0, 3).join(" "), { code: "PLAN_ACCESS_INVALID", details: { problems: problems.slice(0, 20) } });
 }
+/** What the tier can never have is refused when it is switched on, and ignored when it was stored before. */
+const refuseBeyondTier = (tier: PlanTier, before: Readonly<Record<string, boolean>>, after: Readonly<Record<string, boolean>>) => refuse(beyondTier(tier, before, after).length > 0 ? [BUDDY_NEVER_REASON] : []);
 const changedMeanwhile = () => new AppError(409, "Somebody else changed this while you were working. Reload to see their changes.", { code: "PLAN_ACCESS_CHANGED" });
 
 /* ---------- Tiers ---------- */
@@ -91,17 +96,18 @@ export async function getPlanAccess(): Promise<PlanAccessView> {
   const tiers = planTiers.flatMap((tier): PlanTierAccess[] => {
     const row = rows.find((r) => r.tier === tier) as unknown as Row | undefined;
     if (!row) return [];
-    const choice = planChoiceOf(row);
+    const choice = planChoiceOf(tier, row);
     return [{ tier, version: tierVersion(choice), capabilities: { ...choice.capabilities }, denies: [...choice.denies], limits: limitsOf(row), workspaces: orgs.filter((o) => o.tier === tier).length }];
   });
   return { tiers };
 }
 
 /** What was sent, on top of what is stored: a column that is not named keeps its value. */
-function readTierChoice(stored: PlanChoice, input: { capabilities: unknown; denies: unknown }): PlanChoice {
+function readTierChoice(tier: PlanTier, stored: PlanChoice, input: { capabilities: unknown; denies: unknown }): PlanChoice {
   const columns = normalisePlanColumns(input.capabilities);
   const denies = normaliseTierDenies(input.denies);
   refuse([...columns.problems, ...denies.problems, ...(input.denies === undefined ? ["Send the parts that are left out."] : [])]);
+  refuseBeyondTier(tier, stored.capabilities, columns.capabilities);
   return { capabilities: { ...stored.capabilities, ...columns.capabilities }, denies: denies.denies };
 }
 
@@ -111,9 +117,10 @@ const sameParts = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a
 async function countAffected(tier: PlanTier, before: PlanChoice, after: PlanChoice): Promise<PlanAccessPreview["workspaces"]> {
   const orgs = (await liveWorkspaces()).filter((o) => o.tier === tier);
   const seen = new Map<string, boolean>();
+  const included = (choice: PlanChoice, exceptions: PlanExceptions) => planIncludes(limitToTier(tier, withExceptions(choice, exceptions)));
   const changes = (exceptions: PlanExceptions): boolean => {
     const id = versionOf([sorted(exceptions.capabilities), sorted(exceptions.parts)]);
-    const known = seen.get(id) ?? !sameParts(planIncludes(withExceptions(before, exceptions)), planIncludes(withExceptions(after, exceptions)));
+    const known = seen.get(id) ?? !sameParts(included(before, exceptions), included(after, exceptions));
     seen.set(id, known);
     return known;
   };
@@ -123,8 +130,8 @@ async function countAffected(tier: PlanTier, before: PlanChoice, after: PlanChoi
 export async function previewPlanAccess(tierName: unknown, body: unknown): Promise<PlanAccessPreview> {
   const tier = tierParam.parse(tierName);
   const input = tierPreviewBody.parse(body ?? {});
-  const before = planChoiceOf(await readTier(controlPrisma, tier));
-  const after = readTierChoice(before, input);
+  const before = planChoiceOf(tier, await readTier(controlPrisma, tier));
+  const after = readTierChoice(tier, before, input);
   return { version: tierVersion(before), ...planDifference(before, after), workspaces: await countAffected(tier, before, after) };
 }
 
@@ -138,9 +145,9 @@ export async function savePlanAccess(tierName: unknown, body: unknown, audit: Pl
   const input = tierSaveBody.parse(body ?? {});
   const difference = await controlPrisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT tier FROM PlanTierLimit WHERE tier = ${tier} FOR UPDATE`;
-    const before = planChoiceOf(await readTier(tx, tier));
+    const before = planChoiceOf(tier, await readTier(tx, tier));
     if (tierVersion(before) !== input.version) throw changedMeanwhile();
-    const after = readTierChoice(before, input);
+    const after = readTierChoice(tier, before, input);
     if (tierVersion(after) === input.version) return null;
     await tx.planTierLimit.update({ where: { tier }, data: { ...after.capabilities, subModuleDenies: listOrNothing(after.denies) } });
     return planDifference(before, after);
@@ -164,13 +171,14 @@ async function readWorkspace(db: Reader, orgId: string) {
   if (!org) throw new AppError(404, "Organization not found");
   const tier = effectiveTier(org);
   const row = await readTier(db, tier);
-  return { org, tier, row, tierChoice: planChoiceOf(row), exceptions: planExceptionsOf(org) };
+  return { org, tier, row, tierChoice: planChoiceOf(tier, row), exceptions: planExceptionsOf(org) };
 }
 
 export async function getOrgPlanAccess(orgIdParam: unknown): Promise<OrgPlanAccessView> {
   const { org, tier, row, tierChoice, exceptions } = await readWorkspace(controlPrisma, orgParam.parse(orgIdParam));
-  const numbers = Object.fromEntries(Object.entries(readFeatureOverrides(org.featureOverrides)).filter(([, value]) => typeof value === "number")) as Record<string, number>;
-  const limits = limitsOf(row);
+  const own = withinTier(tier, row, readFeatureOverrides(org.featureOverrides));
+  const numbers = Object.fromEntries(Object.entries(own.overrides).filter(([, value]) => typeof value === "number")) as Record<string, number>;
+  const limits = limitsOf(own.tierLimit);
   const aiMonthlyBudgetCeilingUsd = Number(org.aiMonthlyBudgetCeilingOverride ?? limits.aiMonthlyBudgetCeilingUsd);
   return {
     organizationId: org.id,
@@ -190,15 +198,16 @@ function readExceptions(input: { capabilities: unknown; parts: unknown }): PlanE
   return { capabilities: columns.capabilities, parts: parts.parts };
 }
 
-function compare(tierChoice: PlanChoice, before: PlanExceptions, after: PlanExceptions): PlanDifference & { beyondPlan: string[] } {
-  const [was, now] = [withExceptions(tierChoice, before), withExceptions(tierChoice, after)];
+function compare(tier: PlanTier, tierChoice: PlanChoice, before: PlanExceptions, after: PlanExceptions): PlanDifference & { beyondPlan: string[] } {
+  refuseBeyondTier(tier, before.capabilities, after.capabilities);
+  const [was, now] = [limitToTier(tier, withExceptions(tierChoice, before)), limitToTier(tier, withExceptions(tierChoice, after))];
   return { ...planDifference(was, now), beyondPlan: planBeyond(tierChoice, was, now) };
 }
 
 export async function previewOrgPlanAccess(orgIdParam: unknown, body: unknown): Promise<OrgPlanAccessPreview> {
   const after = storedExceptions(readExceptions(orgPreviewBody.parse(body ?? {})));
   const { tier, tierChoice, exceptions } = await readWorkspace(controlPrisma, orgParam.parse(orgIdParam));
-  return { version: orgVersion(tier, exceptions), ...compare(tierChoice, exceptions, after) };
+  return { version: orgVersion(tier, exceptions), ...compare(tier, tierChoice, exceptions, after) };
 }
 
 /** The stored column keeps everything this screen does not own. */
@@ -219,7 +228,7 @@ export async function saveOrgPlanAccess(orgIdParam: unknown, body: unknown, audi
     if (orgVersion(tier, exceptions) !== input.version) throw changedMeanwhile();
     // The columns always follow the answers, whatever was sent.
     const after = storedExceptions(wanted);
-    const difference = compare(tierChoice, exceptions, after);
+    const difference = compare(tier, tierChoice, exceptions, after);
     if (difference.beyondPlan.length > 0 && input.acknowledgeGrants !== true) {
       const named = difference.beyondPlan.slice(0, 3).map(planItemTitle).join("; ");
       throw new AppError(422, `This gives the workspace more than its plan (${tier}) includes (${named}). Confirm it, and it is recorded with your name.`, { code: "PLAN_ACCESS_BEYOND_PLAN", details: { beyondPlan: difference.beyondPlan } });
@@ -261,9 +270,9 @@ export async function getPlanGaps(): Promise<PlanGaps> {
 }
 async function readPlanGaps(): Promise<PlanGaps> {
   const rows = await controlPrisma.planTierLimit.findMany();
-  return Object.fromEntries(rows.map((row) => [row.tier, planGapsOf(row as unknown as Row)]));
+  return Object.fromEntries(rows.map((row) => [row.tier, planGapsOf(row.tier, row as unknown as Row)]));
 }
-function planGapsOf(row: Row): string[] {
-  const has = planIncludes(planChoiceOf(row));
+function planGapsOf(tier: PlanTier, row: Row): string[] {
+  const has = planIncludes(planChoiceOf(tier, row));
   return [...planIncludes({ capabilities: {}, denies: [] })].filter((key) => !has.has(key));
 }

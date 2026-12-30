@@ -15,6 +15,7 @@
  *   - HrExit: reasonEnc, interviewEnc and rehireEligible null, erasedAt set (type, status and days stay: attrition). The notes of its
  *     clearance and handover go with it (programme phase 8 D27).
  *   - Pay (phase 8 D27): the figures and notes of their records and of their lines in pay reviews; ids, days and reasons stay.
+ *   - Salary: amounts and texts, on the clock of wage records (hr-salary/subject-record.ts); a run keeps its own numbers.
  *   - Checklists: HrChecklistRun.cancelReason and HrChecklistTask.note null on the person's runs (all closed: a blocker).
  *   - HrProbationReview: strengths, improvements, rating and recommendation null (the row stays as a stub).
  *   - HrChangeRequest (decided ones): reason "Erased", payloadEnc "", every mask, the sealed before value and the blind
@@ -30,18 +31,22 @@
  *     stay. Private reports are not touched, and not counted: they have their own clock (hr-private-cases/maintenance.ts).
  *   - Joining records (programme phase 5 D33): what they typed, asked and read, the plan and the background check go; an issued letter
  *     keeps its number and days. Notes on equipment they had go. The emails to their private address leave the mail log.
+ *   - Buddy Chat (buddy/subject-record.ts): their messages are emptied; reactions, drafts, saved messages and buddies go. Of Private
+ *     chat (buddy/private/records.ts) everything goes but the ids of their messages, for 90 days.
  *   - The hr.* audit rows about the person: the listed free-text keys removed (audit-scrub.ts), with the record items.
  * It writes hr.retention_erased { caseId, subjectKind, counts }: ids and counts, never a name. No notice goes to anyone.
  *
  * NEVER ERASED (D10), re-checked here under the caller's locks, whatever the preview said: an ACTIVE or
  * PENDING_VERIFICATION person (a reactivation that committed first wins), an open exit, an OPEN checklist run, a PENDING
- * HR request about them (other than the erase itself), a hold in force. Each is a blocker code; an erase with any is 409
+ * HR request about them (other than the erase itself), a hold in force, a chat they were in that is held because of somebody
+ * else (buddy/hold.ts). Each is a blocker code; an erase with any is 409
  * HR_RETENTION_BLOCKED (the first blocker's fixed text) and writes nothing. An erase whose plan hashes differently from
  * the preview HR saw is 409 HR_RETENTION_CHANGED and writes nothing. A second apply finds nothing due: counts 0.
  *
  * D14, LOCKS (the caller takes them, then calls eraseHrSubjectTx in the same transaction):
  *   - RETENTION_ERASE: the engine's User rows (subject and checker, ascending) -> the request row -> HrRetentionCase
  *     FOR UPDATE -> plain updates (profile, documents, closed runs and tasks, reviews, requests, pre-joiner, acks, audit).
+ *     The person's chats come last, by id (buddy/subject-record.ts).
  *   - The candidate erase: HrPreJoiner FOR UPDATE -> HrRetentionCase FOR UPDATE -> plain updates.
  * Everything is one transaction: a failure part-way rolls back the whole erase, never a half-anonymised person.
  *
@@ -73,7 +78,14 @@ import { emptyHrOffersOfJoinersTx } from "../hr-offers/erase.js";
 import { eraseRosterTx, rosterEraseItems } from "../attendance-roster/subject-record.js";
 import { announcementEraseItems, eraseAnnouncementsTx } from "../hr-announcements/subject-record.js";
 import { eraseSurveysTx, surveyEraseItems } from "../hr-surveys/subject-record.js";
+import { eraseSalaryTx, salaryEraseItems } from "../hr-salary/subject-record.js";
 import { eraseTrainingTx, trainingEraseItems } from "../hr-training/subject-record.js";
+import { requireTenantContext } from "../../config/tenant-context.js";
+import { sweepSoon } from "../buddy/files/rows.js";
+import { benefitEraseItems, eraseBenefitsTx, hasWaitingBenefitChoice } from "../hr-benefits/subject-record.js";
+import { eraseLearningTx, learningEraseItems } from "../hr-learning/subject-record.js";
+import { openReportsAbout } from "../buddy/reports/upkeep.js";
+import { buddyEraseItems, buddyHoldsErase, eraseBuddyTx } from "../buddy/subject-record.js";
 import { assetEraseItems, eraseAssetsTx } from "../hr-assets/subject-record.js";
 import { eraseJoiningTx, forgetHrJoinerEmailsTx, joiningEraseItems } from "../hr-joining/subject-record.js";
 import { eraseExpensesTx, expenseEraseItems, hasOpenExpenseClaim } from "../hr-expenses/subject-record.js";
@@ -217,9 +229,46 @@ export const HR_ANONYMISER_HANDLES: Readonly<Record<string, string>> = Object.fr
   "HrSurveyInvite.*": "row deleted by eraseSurveysTx",
   "HrSurveyNamedAnswer.*": "row deleted by eraseSurveysTx",
   "HrTrainingRecord.*": "row deleted by eraseTrainingTx",
+  "HrLearningProgress.*": "row deleted by eraseLearningTx",
+  "HrLearningAttempt.*": "row deleted by eraseLearningTx",
+  "HrLearningPathEnrolment.*": "row deleted by eraseLearningTx",
+  "HrLearningCertificate.*": "row deleted by eraseLearningTx",
+  "HrLearningSuggestion.*": "row deleted by eraseLearningTx",
+  "HrLearningAuthor.*": "row deleted by eraseLearningTx",
+  "HrSalaryEntry.*": "row deleted by eraseSalaryTx",
+  "HrSalaryItem.detailsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryMovement.amountsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryResult.refusalEnc": "nulled by eraseSalaryTx",
+  "HrSalaryResult.inputEnc": "nulled by eraseSalaryTx",
+  "HrSalaryResult.resultEnc": "nulled by eraseSalaryTx",
+  "HrSalaryResult.sumsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryNote.*": "row deleted by eraseSalaryTx",
+  "HrSalarySettlement.decisionsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryBonusLine.dataEnc": "nulled by eraseSalaryTx",
+  "HrSalaryCorrection.detailsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryCorrection.noteEnc": "nulled by eraseSalaryTx",
+  "HrSalaryTaxChoice.*": "row deleted by eraseSalaryTx",
+  "HrSalaryDeclaration.openUntil": "nulled by eraseSalaryTx",
+  "HrSalaryClaim.detailsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryClaim.reasonEnc": "nulled by eraseSalaryTx",
+  "HrSalaryPreviousIncome.detailsEnc": "nulled by eraseSalaryTx",
+  "HrSalaryPreviousIncome.reasonEnc": "nulled by eraseSalaryTx",
+  "HrSalaryPreviousIncome.changeReasonEnc": "nulled by eraseSalaryTx",
+  "HrSalaryProof.nameEnc": "nulled by shredProofsTx",
+  "HrSalaryProof.sha256": "nulled by shredProofsTx",
+  "HrSalaryProof.dataKeyEnc": "nulled by shredProofsTx",
   "HrTrainingCertificate.nameEnc": "nulled by shredCertificatesTx",
   "HrTrainingCertificate.sha256": "nulled by shredCertificatesTx",
   "HrTrainingCertificate.dataKeyEnc": "nulled by shredCertificatesTx",
+  "HrBenefitEvent.*": "row deleted by eraseBenefitsTx",
+  "HrBenefitFamilyMember.*": "row deleted by eraseBenefitsTx",
+  "HrBenefitEnrolment.*": "row deleted by eraseBenefitsTx",
+  "HrBenefitCovered.*": "row deleted by eraseBenefitsTx",
+  "HrBenefitNominee.*": "row deleted by eraseBenefitsTx",
+  "HrBenefitFile.nameEnc": "nulled by shredBenefitFilesTx",
+  "HrBenefitFile.sha256": "nulled by shredBenefitFilesTx",
+  "HrBenefitFile.dataKeyEnc": "nulled by shredBenefitFilesTx",
+  "HrBenefitInsurerLine.detailsEnc": "nulled by eraseBenefitsTx",
   "AuditLog.metadata": "free-text keys removed (audit-scrub.ts)"
 });
 
@@ -346,11 +395,13 @@ function userRecordBlockers(f: {
   requests: readonly { status: string; kind: string }[];
   /** Phase 8 D27: a line of theirs in a pay review that is not finished waits for a decision too. */
   openPayReview: boolean;
+  /** A benefits choice that nobody has decided. */
+  waitingBenefit: boolean;
 }): HrRetentionBlocker[] {
   const out: HrRetentionBlocker[] = [];
   if (f.exits.some((e) => e.status === "SUBMITTED" || e.status === "ACCEPTED")) out.push("OPEN_EXIT");
   if (f.openRun) out.push("OPEN_RUN");
-  if (f.openPayReview || f.requests.some((r) => r.status === "PENDING" && r.kind !== "RETENTION_ERASE")) out.push("PENDING_REQUEST");
+  if (f.openPayReview || f.waitingBenefit || f.requests.some((r) => r.status === "PENDING" && r.kind !== "RETENTION_ERASE")) out.push("PENDING_REQUEST");
   return out;
 }
 
@@ -387,7 +438,7 @@ async function planUser(db: Prisma.TransactionClient, userId: string, today: str
     expenseEraseItems(db, id)
   ]);
   const preJoinerIds = preJoiners.map((p) => p.id);
-  const [joining, assets, roster, pay, openPayReview, announcements, surveys, training] = await Promise.all([
+  const [joining, assets, roster, pay, openPayReview, announcements, surveys, training, benefits, waitingBenefit, learning, salary, buddyChat, chatReports] = await Promise.all([
     joiningEraseItems(db, { userId: id, preJoinerIds }),
     assetEraseItems(db, id),
     rosterEraseItems(db, id),
@@ -395,10 +446,17 @@ async function planUser(db: Prisma.TransactionClient, userId: string, today: str
     inOpenPayReview(db, id),
     announcementEraseItems(db, id),
     surveyEraseItems(db, id),
-    trainingEraseItems(db, id)
+    trainingEraseItems(db, id),
+    benefitEraseItems(db, id),
+    hasWaitingBenefitChoice(db, id),
+    learningEraseItems(db, id),
+    salaryEraseItems(db, id),
+    buddyEraseItems(db, id),
+    openReportsAbout(db, id)
   ]);
   const checklists = await checklistFacts(db, { OR: [{ subjectUserId: id }, ...(preJoinerIds.length > 0 ? [{ preJoinerId: { in: preJoinerIds } }] : [])] });
-  blockers.push(...userRecordBlockers({ exits, openRun: checklists.open, requests, openPayReview }), ...((await hasOpenExpenseClaim(db, id)) ? (["OPEN_CLAIM"] as const) : []), ...holdBlocker(opts.caseRow, today));
+  blockers.push(...userRecordBlockers({ exits, openRun: checklists.open, requests, openPayReview, waitingBenefit }), ...((await hasOpenExpenseClaim(db, id)) ? (["OPEN_CLAIM"] as const) : []), ...holdBlocker(opts.caseRow, today));
+  if (await buddyHoldsErase(db, id, buddyChat, today)) blockers.push("CHAT_HELD");
 
   const documents = await db.hrDocument.findMany({
     where: { OR: [{ userId: id }, ...(preJoinerIds.length > 0 ? [{ preJoinerId: { in: preJoinerIds } }] : [])] },
@@ -431,11 +489,15 @@ async function planUser(db: Prisma.TransactionClient, userId: string, today: str
     pay,
     announcements,
     surveys,
-    training
+    training,
+    benefits,
+    learning,
+    buddy_chat: buddyChat,
+    chat_reports: chatReports
   };
   const erasable = documents.filter((d) => d.purgedAt === null || d.fileName !== HR_ERASED_TEXT);
   const facts = await documentFacts(db, erasable, recordYears);
-  const plan = exitDay === null ? EMPTY_PLAN : hrRetentionPlan({ exitDay, recordYears, documents: facts, records }, today);
+  const plan = exitDay === null ? EMPTY_PLAN : hrRetentionPlan({ exitDay, recordYears, documents: facts, records, timed: salary.map((s) => ({ category: "salary" as const, ...s })) }, today);
   const auditWhere = hrAuditRowsAboutSubjectWhere(id, preJoinerIds, {
     EmployeeProfile: [id],
     HrExit: exits.map((e) => e.id),
@@ -600,6 +662,19 @@ async function eraseCategory(tx: Prisma.TransactionClient, category: string, row
       return eraseSurveysTx(tx, rowIds);
     case "training":
       return eraseTrainingTx(tx, rowIds, ctx.now);
+    case "benefits":
+      return eraseBenefitsTx(tx, rowIds, ctx.now);
+    case "learning":
+      if (ctx.userId) await eraseLearningTx(tx, ctx.userId);
+      return;
+    case "salary":
+      return eraseSalaryTx(tx, rowIds, ctx.now);
+    case "buddy_chat":
+      if (ctx.userId) await eraseBuddyTx(tx, ctx.userId, ctx.now);
+      return;
+    case "chat_reports":
+      // They go with the chats (eraseBuddyTx), which are always due with them.
+      return;
     default:
       throw new Error("Unknown retention category.");
   }
@@ -672,11 +747,16 @@ export async function eraseHrSubjectTx(
   const byCategory = new Map<string, string[]>();
   for (const item of planning.plan.due) byCategory.set(item.category, [...(byCategory.get(item.category) ?? []), item.rowId]);
   const userId = planning.subject.kind === "USER" ? planning.subject.userId : null;
-  for (const [category, rowIds] of byCategory) {
+  const erase = async (category: string, rowIds: string[]) => {
     await eraseCategory(tx, category, rowIds, { userId, actorId, now });
     counts[category] = rowIds.length;
-  }
+  };
+  // Chats last: they stay locked until this transaction is over, and people are writing in them.
+  const chats = byCategory.get("buddy_chat");
+  byCategory.delete("buddy_chat");
+  for (const [category, rowIds] of byCategory) await erase(category, rowIds);
   if (planning.auditDue) counts.audit = await scrubHrAuditRowsTx(tx, planning.auditWhere, planning.ipActorIds);
+  if (chats) await erase("buddy_chat", chats);
 
   const nextDueOn = await moveCaseOn(tx, caseRow.id, planning, now);
   await auditTx(tx, actorId, "hr.retention_erased", HR_RETENTION_CASE_ENTITY, caseRow.id, { caseId: caseRow.id, subjectKind: subject.kind, counts });
@@ -687,5 +767,7 @@ export async function eraseHrSubjectTx(
  *  failure is logged by code by the sweep, and the bytes are unreadable already (their key is gone). */
 export async function removeErasedHrDocumentFiles(subject: HrEraseSubject): Promise<number> {
   const owner = subject.kind === "USER" ? { userId: subject.userId } : { preJoinerId: subject.preJoinerId };
+  // Their files in Buddy Chat: the keys went with the transaction, the bytes go now.
+  if (subject.kind === "USER") sweepSoon(requireTenantContext().orgId);
   return sweepPurgedHrDocumentFiles(owner).catch(() => 0);
 }

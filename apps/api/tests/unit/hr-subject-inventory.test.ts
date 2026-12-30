@@ -60,6 +60,13 @@ describe("HR_SUBJECT_INVENTORY", () => {
         "HrExitSettings", "HrPaySettings", "HrPayRound", "HrInsightReminder",
         // Announcements, surveys and training: settings, what HR wrote, and the rules. An anonymous answer is about nobody: no column says whose it is.
         "HrModuleSettings", "HrAnnouncement", "HrSurvey", "HrSurveyAnswer", "HrTrainingCourse", "HrTrainingSession", "HrTrainingRule",
+        // Benefits: the plans, their costs, the windows, and which month an insurer file was closed for.
+        "HrBenefitPlan", "HrBenefitCost", "HrBenefitWindow", "HrBenefitInsurerFile",
+        // Learning courses: what HR wrote, its files and the rules. Whose progress it is sits in five models of their own.
+        "HrLearningCourse", "HrLearningSection", "HrLearningLesson", "HrLearningFile", "HrLearningFilePart", "HrLearningPackage", "HrLearningQuestion", "HrLearningQuizQuestion",
+        "HrLearningPath", "HrLearningPathCourse", "HrLearningPathRule", "HrLearningDraft",
+        // Salary and tax: who works with it, and the runs with the company's own totals. What a bonus year says about a person goes with their line (eraseSalaryTx).
+        "HrSalarySettings", "HrSalaryRun", "HrSalaryFile", "HrSalaryBonusYear",
         // Outside services: the keys of a connected one, and the calls still to make.
         "HrServiceConnection", "HrServiceTask"].sort()
     );

@@ -10,6 +10,8 @@ apps/api/uploads/
 # HR documents tree (encrypted HR files, STORAGE_HR_DIR's default sibling of uploads/)
 hr-private/
 apps/api/hr-private/
+buddy-private/
+apps/api/buddy-private/
 .DS_Store
 apps/*/dist/
 packages/*/dist/

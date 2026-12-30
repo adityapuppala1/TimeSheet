@@ -31,7 +31,20 @@
  */
 
 import { createHash } from "node:crypto";
-import { normalisePlanDenies, normalisePlanParts, PLAN_ACCESS_COLUMNS, planColumnsOf, type PlanChoice, type PlanExceptions } from "@timesheet/shared";
+import {
+  BUDDY_PLAN_COLUMNS,
+  BUDDY_QUOTA_CEILINGS,
+  limitToTier,
+  neverInTier,
+  neverReason,
+  normalisePlanDenies,
+  normalisePlanParts,
+  PLAN_ACCESS_COLUMNS,
+  planColumnsOf,
+  type PlanChoice,
+  type PlanExceptions,
+  type PlanTier
+} from "@timesheet/shared";
 
 /**
  * Every overridable entitlement, and its shape.
@@ -73,7 +86,16 @@ export const OVERRIDABLE_FEATURES = {
   hrmsAnnouncementsEnabled: "boolean",
   hrmsSurveysEnabled: "boolean",
   hrmsTrainingEnabled: "boolean",
+  hrmsBenefitsEnabled: "boolean",
+  hrmsLearningEnabled: "boolean",
   hrmsConnectorsEnabled: "boolean",
+  hrmsSalaryEnabled: "boolean",
+  buddyChatEnabled: "boolean",
+  buddyGroupsEnabled: "boolean",
+  buddyFilesEnabled: "boolean",
+  buddyAiEnabled: "boolean",
+  buddyInvestigationsEnabled: "boolean",
+  buddyPrivateEnabled: "boolean",
   maxPortfolios: "quota",
   maxRequestForms: "quota",
   maxBlueprints: "quota",
@@ -83,7 +105,10 @@ export const OVERRIDABLE_FEATURES = {
   maxChangePolicies: "quota",
   maxOpenJobs: "quota",
   hrDocumentStorageMb: "quota",
-  storageLimitMb: "quota"
+  storageLimitMb: "quota",
+  buddyMaxGroupSize: "quota",
+  buddyMaxFileMb: "quota",
+  buddyStorageMb: "quota"
 } as const;
 
 export type FeatureOverrideKey = keyof typeof OVERRIDABLE_FEATURES;
@@ -107,6 +132,8 @@ const isOverridableKey = (key: string): key is FeatureOverrideKey => key in OVER
  * so the number the API advertises and the number it enforces cannot drift apart.
  */
 export const MAX_QUOTA_OVERRIDE = 1_000_000;
+/** The largest value of one quota, for a plan and for an exception. */
+export const quotaCeiling = (key: string): number => BUDDY_QUOTA_CEILINGS[key] ?? MAX_QUOTA_OVERRIDE;
 
 /**
  * Whatever is in the JSON column, reduced to overrides this build understands.
@@ -183,8 +210,8 @@ export function validateOverrideInput(raw: unknown): OverrideValidation {
       errors.push(`${key} must be a whole number — it is a count, not a rate.`);
     } else if (value < 0) {
       errors.push(`${key} cannot be negative. Use 0 to allow none, or remove the override to fall back to the plan.`);
-    } else if (value > MAX_QUOTA_OVERRIDE) {
-      errors.push(`${key} cannot exceed ${MAX_QUOTA_OVERRIDE.toLocaleString("en-US")}.`);
+    } else if (value > quotaCeiling(key)) {
+      errors.push(`${key} cannot exceed ${quotaCeiling(key).toLocaleString("en-US")}.`);
     } else {
       clean[key] = value;
     }
@@ -244,10 +271,25 @@ export function resolveEntitlement<T extends FeatureOverrideValue>(
 export const versionOf = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
 /** What a stored plan row includes, as the shared module rules read it (packages/shared/src/plan-access.ts). */
-export const planChoiceOf = (row: object): PlanChoice => ({
-  capabilities: planColumnsOf(row as Record<string, unknown>),
-  denies: normalisePlanDenies((row as { subModuleDenies?: unknown }).subModuleDenies).keys
-});
+export const planChoiceOf = (tier: PlanTier, row: object): PlanChoice =>
+  limitToTier(tier, {
+    capabilities: planColumnsOf(row as Record<string, unknown>),
+    denies: normalisePlanDenies((row as { subModuleDenies?: unknown }).subModuleDenies).keys
+  });
+
+/** A tier's row and a workspace's exceptions, without what this tier can never have, however it came to be stored. */
+export function withinTier<T extends object>(tier: PlanTier, row: T, overrides: FeatureOverrides): { tierLimit: T; overrides: FeatureOverrides } {
+  const never: string[] = [...BUDDY_PLAN_COLUMNS, ...PLAN_ACCESS_COLUMNS].filter((column) => neverInTier(tier, column));
+  if (never.length === 0) return { tierLimit: row, overrides };
+  const nothing = Object.fromEntries(never.map((column) => [column, OVERRIDABLE_FEATURES[column as FeatureOverrideKey] === "boolean" ? false : 0]));
+  return { tierLimit: { ...row, ...nothing }, overrides: Object.fromEntries(Object.entries(overrides).filter(([key]) => !never.includes(key))) };
+}
+
+/** The sentence for a value this tier can never have, or null. `before` = what is stored: sending that again is not refused. */
+export function beyondTierProblem(tier: PlanTier, before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string | null {
+  const wrong = Object.keys(after).filter((key) => neverInTier(tier, key) && Boolean(after[key]) && after[key] !== before[key]);
+  return wrong.length > 0 ? neverReason(wrong[0]) : null;
+}
 
 /** One workspace's module exceptions. Only the columns of the module table; the numbers and other switches are not among them. */
 export function planExceptionsOf(org: { featureOverrides?: unknown; subModuleOverrides?: unknown }): PlanExceptions {

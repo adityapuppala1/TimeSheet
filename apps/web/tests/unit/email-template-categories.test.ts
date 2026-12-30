@@ -141,4 +141,8 @@ describe("filterTemplates", () => {
       "tickets"
     ]);
   });
+
+  it("puts a Buddy Chat alert with the other notices about running the workspace", () => {
+    expect(categoryOf("buddy.alert")).toBe("operations");
+  });
 });

@@ -17,6 +17,7 @@ import { runInTenant } from "../helpers/tenant-context.js";
 const actor = { id: "admin-1", name: "Admin", email: "a@x.io", role: "SUPER_ADMIN", permissions: ["users:manage"] };
 const TARGET = "victim-1";
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
@@ -75,6 +76,7 @@ beforeEach(() => {
         ])
     },
     session: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
+    passwordResetToken: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 0 })) },
     // The password write re-checks the target under its row lock (user.controller.ts#writeUnderActOnLock).
     $queryRaw: vi.fn().mockResolvedValue([]),
     $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client))

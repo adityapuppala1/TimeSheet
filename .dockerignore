@@ -16,6 +16,7 @@
 .idea
 apps/api/uploads
 apps/api/hr-private
+apps/api/buddy-private
 README.md
 docs
 *.md
@@ -30,6 +31,8 @@ deploy/caddy/certs
 # Build-context weight only — nothing below is COPYed, but every byte here is uploaded to the
 # builder on each build (graphify-out alone is several MB of knowledge-graph output).
 graphify-out
+# The phone apps are built on their own and are no part of a server image.
+mobile
 tests
 test-results
 playwright-report

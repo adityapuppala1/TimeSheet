@@ -479,6 +479,8 @@ export interface HrExitSettingsView extends HrExitSettingsInput {
 
 /** Beside every figure on a pay page. */
 export const HR_PAY_NOTE = "Yearly gross amounts, as agreed. Tax, PF, ESI and payslips are worked out by your payroll provider, not here.";
+/** The same note where Salary and tax is switched on: the company may work out pay here or with a provider, month by month. */
+export const HR_PAY_NOTE_WITH_SALARY = "Yearly gross amounts, as agreed. Your company may work out monthly pay here or with a payroll provider; ask HR which. TimeSphere moves no money and files nothing.";
 export type HrPay = HrOfferPay;
 export const hrPaySchema = hrOfferPaySchema;
 

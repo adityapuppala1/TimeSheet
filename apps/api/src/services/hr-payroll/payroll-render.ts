@@ -26,6 +26,8 @@
  * PAY (programme phase 8 D24): with `withPay`, hr-pay/export-columns.ts adds its columns after these, from the pay records and at render time
  * only: never in a snapshot, a diff or a corrections file (422). Its own audit row: hr.payroll_pay_exported.
  *
+ * BENEFITS: with `withBenefits`, hr-benefits/payroll.ts adds four columns after those, under the same terms as pay: hr.payroll_benefits_exported.
+ *
  * EVERY DOWNLOAD IS AUDITED (D16), with ids, the month, the version, counts, codes and the sha256 of the bytes sent;
  * never a name or a figure:
  *   - hr.payroll_exported { month, version, profile, rows, corrections, exportSha256 } (the register: { month, version,
@@ -55,6 +57,7 @@ import { dispatchNotification } from "../notify.service.js";
 import { computePayrollMonth, monthRange, payrollRegisterCsv, type PayrollRegister, type PayrollReport, type PayrollRow } from "../payroll-export.service.js";
 import { payrollMonthLabel } from "../payroll-month-guard.service.js";
 import { assertPayExportAllowed, payColumnsFor } from "../hr-pay/export-columns.js";
+import { assertBenefitExportAllowed, benefitColumnsFor } from "../hr-benefits/payroll.js";
 import { payrollModeOf, type PayrollMode } from "./payroll-access.js";
 import { payrollColumnUnit, payrollDeltaCell, payrollRowCells, type PayrollBankCells } from "./payroll-columns.js";
 import { diffPayrollRows, type HrPayrollDiffKind } from "./payroll-diff.js";
@@ -174,6 +177,8 @@ export interface PayrollCsvInput {
   corrections: boolean;
   /** Programme phase 8 D24: the pay columns after the existing ones. Without it the file is byte for byte the one without pay. */
   withPay?: boolean;
+  /** Approved benefit amounts, after the pay columns. */
+  withBenefits?: boolean;
   /** A locked version to export; null is the current lock (or live figures while the month is open). */
   version: number | null;
   actor: HrActor;
@@ -244,18 +249,21 @@ async function inputsLines(source: PayrollMonthSource, input: PayrollCsvInput): 
   const keys: HrPayrollColumnKey[] = heads.map((h) => h.key);
   const bank = input.withBank ? await bankCellsFor(source.report.rows.map((r) => r.userId)) : null;
   const pay = input.withPay ? await payColumnsFor(input.month, source.report.rows.map((r) => r.userId), input.actor.id) : null;
-  const lines = [line([...heads.map((h) => h.header), ...(pay?.heads ?? [])])];
-  for (const r of source.report.rows) lines.push(line([...payrollRowCells(r, keys, bank?.get(r.userId) ?? null), ...(pay?.cellsOf(r.userId) ?? [])]));
+  const benefits = input.withBenefits ? await benefitColumnsFor(input.month, source.report.rows.map((r) => r.userId)) : null;
+  const lines = [line([...heads.map((h) => h.header), ...(pay?.heads ?? []), ...(benefits?.heads ?? [])])];
+  for (const r of source.report.rows) lines.push(line([...payrollRowCells(r, keys, bank?.get(r.userId) ?? null), ...(pay?.cellsOf(r.userId) ?? []), ...(benefits?.cellsOf(r.userId) ?? [])]));
   return { lines, rows: source.report.rows.length };
 }
 
 export const payWithCorrections = () => new AppError(422, "Pay cannot go into a file of corrections. Export them apart.", { code: "HR_PAYROLL_PAY_CORRECTIONS" });
+export const benefitsWithCorrections = () => new AppError(422, "Benefits cannot go into a file of corrections. Export them apart.", { code: "HR_PAYROLL_BENEFITS_CORRECTIONS" });
 
 /** D9, D6, D10: the provider export (or its corrections file) for one month. Reads only; audits nothing. */
 export async function renderPayrollCsv(input: PayrollCsvInput): Promise<PayrollCsvFile> {
   monthRange(input.month);
   providerProfile(input.profile);
   if (input.withPay && input.corrections) throw payWithCorrections();
+  if (input.withBenefits && input.corrections) throw benefitsWithCorrections();
   const mode = input.mode ?? (await payrollModeOf());
   const source = await payrollMonthSource(input.month, { version: input.version, compute: payrollComputeOptions(mode), now: input.now });
   const built = input.corrections ? await correctionsLines(input.month, source, input) : await inputsLines(source, input);
@@ -282,6 +290,7 @@ export async function exportPayrollCsv(actor: HrActor, input: PayrollCsvInput): 
   if (input.withBank) await assertBankExportAllowed(actor);
   // Defence in depth, like the line above: the route has asked already.
   if (input.withPay) await assertPayExportAllowed(actor);
+  if (input.withBenefits) await assertBenefitExportAllowed(actor);
   const out = await renderPayrollCsv(input);
   await audit(
     actor.id,
@@ -296,6 +305,7 @@ export async function exportPayrollCsv(actor: HrActor, input: PayrollCsvInput): 
     runInBackground(tellCheckersOfBankExport(actor.id, input.month), LOG_TAG);
   }
   if (input.withPay) await audit(actor.id, "hr.payroll_pay_exported", "PayrollReport", input.month, { month: input.month, version: out.version, profile: input.profile, rows: out.rows }, provenanceOf(actor));
+  if (input.withBenefits) await audit(actor.id, "hr.payroll_benefits_exported", "PayrollReport", input.month, { month: input.month, version: out.version, profile: input.profile, rows: out.rows }, provenanceOf(actor));
   return out;
 }
 

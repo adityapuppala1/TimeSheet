@@ -57,7 +57,7 @@ interface Draft {
 
 function toDraft(s: HrmsSettingsView): Draft {
   return {
-    switches: { enabled: s.enabled, documentsEnabled: s.documentsEnabled, onboardingEnabled: s.onboardingEnabled, offboardingEnabled: s.offboardingEnabled, payrollEnabled: s.payrollEnabled, positionsEnabled: s.positionsEnabled, hiringEnabled: s.hiringEnabled, performanceEnabled: s.performanceEnabled, helpdeskEnabled: s.helpdeskEnabled, expensesEnabled: s.expensesEnabled, assetsEnabled: s.assetsEnabled, payEnabled: s.payEnabled, announcementsEnabled: s.announcementsEnabled, surveysEnabled: s.surveysEnabled, trainingEnabled: s.trainingEnabled, connectorsEnabled: s.connectorsEnabled },
+    switches: { enabled: s.enabled, documentsEnabled: s.documentsEnabled, onboardingEnabled: s.onboardingEnabled, offboardingEnabled: s.offboardingEnabled, payrollEnabled: s.payrollEnabled, positionsEnabled: s.positionsEnabled, hiringEnabled: s.hiringEnabled, performanceEnabled: s.performanceEnabled, helpdeskEnabled: s.helpdeskEnabled, expensesEnabled: s.expensesEnabled, assetsEnabled: s.assetsEnabled, payEnabled: s.payEnabled, announcementsEnabled: s.announcementsEnabled, surveysEnabled: s.surveysEnabled, trainingEnabled: s.trainingEnabled, benefitsEnabled: s.benefitsEnabled, learningEnabled: s.learningEnabled, connectorsEnabled: s.connectorsEnabled, salaryEnabled: s.salaryEnabled },
     positionRequired: s.positionRequired,
     overBudgetRule: s.overBudgetRule,
     includeBankInPayrollExport: s.includeBankInPayrollExport,

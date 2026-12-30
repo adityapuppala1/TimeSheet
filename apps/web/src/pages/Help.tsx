@@ -12,22 +12,28 @@
  * such entry — not because the text is secret. The pages those articles describe enforce their own
  * access; this filter only keeps the manual honest about what its reader can do.
  *
+ * A PART THE WORKSPACE DOES NOT HAVE is left out too (`needs`), by the same fact the menu uses. Until that is known, its
+ * articles stay hidden, and a link to an article waits before it is called not found.
+ *
  * SEARCH IS THE SHARED FUNCTION, deliberately: typing "approve" here and asking the assistant "how
  * do I approve a timesheet" walk the same scoring, so the page and the chat agree about which
  * article answers it.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router";
 import { BookOpen, ChevronRight, Lock, Search, Sparkles } from "lucide-react";
 import {
   HELP_CATEGORIES,
   searchHelpArticles,
+  visibleHelpArticles,
   type HelpArticle,
   type HelpCategory,
+  type HelpModule,
   type RoleName
 } from "@timesheet/shared";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
+import { useBuddyOn, useBuddyStatus } from "../lib/buddy-shell";
 import { moduleOpen } from "../lib/module-access";
 import { useAuthStore } from "../store/auth";
 import { PageHeader } from "../components/PageHeader";
@@ -36,8 +42,8 @@ function ArticleCard({ article }: { readonly article: HelpArticle }) {
   return (
     <article
       id={article.id}
-      // scroll-mt clears the sticky search header when a deep link or search hit jumps here.
-      className="scroll-mt-36 rounded-xl border border-border bg-card p-5 transition-shadow hover:shadow-soft"
+      // Clears the sticky search bar when a link jumps here: its place below the top bar (4rem), its own height, and a gap.
+      className="scroll-mt-[calc(var(--help-bar,8rem)+4.75rem)] rounded-xl border border-border bg-card p-5 transition-shadow hover:shadow-soft"
     >
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-[11px] font-bold uppercase tracking-wider text-primary">{article.category}</p>
@@ -89,28 +95,37 @@ export function HelpPage() {
   const user = useAuthStore((s) => s.user);
   const canAsk = moduleOpen(user, "ai.ask");
   const role = (user?.role ?? "EMPLOYEE") as RoleName;
+  // The menu's own answer and request (lib/buddy-shell).
+  const buddyOn = useBuddyOn();
+  const modulesKnown = !useBuddyStatus().isPending;
+  const modules = useMemo<HelpModule[]>(() => (buddyOn ? ["buddy"] : []), [buddyOn]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<HelpCategory | "all">("all");
 
   const results = useMemo(() => {
-    const matched = searchHelpArticles(query, role);
+    const matched = searchHelpArticles(query, role, modules);
     return category === "all" ? matched : matched.filter((a) => a.category === category);
-  }, [query, category, role]);
+  }, [query, category, role, modules]);
 
   // Only the categories this role has articles in — a chip that always filters to nothing is a
   // button-shaped apology.
   const categories = useMemo(() => {
-    const present = new Set(searchHelpArticles("", role).map((a) => a.category));
+    const present = new Set(searchHelpArticles("", role, modules).map((a) => a.category));
     return HELP_CATEGORIES.filter((c) => present.has(c));
-  }, [role]);
+  }, [role, modules]);
 
-  // Deep links (/app/help#raise-ticket) land on their article once the list has rendered.
+  // Deep links (/app/help#raise-ticket) land on their article once the list has rendered, and again when a module's
+  // articles arrive above it. A link to an article this person has not got is answered like any unknown one.
+  const linked = useLocation().hash.slice(1);
+  const notFound = linked !== "" && modulesKnown && !visibleHelpArticles(role, modules).some((a) => a.id === linked);
+  const page = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const id = window.location.hash.slice(1);
-    if (!id) return;
-    const el = document.getElementById(id);
-    el?.scrollIntoView({ block: "start" });
-  }, []);
+    if (!linked) return;
+    // Its height hangs on how many rows the categories take: on a phone it is most of the screen's upper half.
+    page.current?.style.setProperty("--help-bar", `${bar.current?.offsetHeight ?? 0}px`);
+    document.getElementById(linked)?.scrollIntoView({ block: "start" });
+  }, [linked, modules]);
 
   const grouped = useMemo(() => {
     const map = new Map<HelpCategory, HelpArticle[]>();
@@ -119,7 +134,7 @@ export function HelpPage() {
   }, [results]);
 
   return (
-    <div className="mx-auto grid w-full max-w-4xl gap-5">
+    <div ref={page} className="mx-auto grid w-full max-w-4xl gap-5">
       <PageHeader
         title={"Help & how-to"}
         icon={BookOpen}
@@ -127,7 +142,7 @@ export function HelpPage() {
       />
 
       {/* Sticky, because on a page this long the search box IS the navigation. */}
-      <div className="sticky top-16 z-10 -mx-2 grid gap-2.5 rounded-xl border border-border bg-background/95 p-3 backdrop-blur-sm">
+      <div ref={bar} className="sticky top-16 z-10 -mx-2 grid gap-2.5 rounded-xl border border-border bg-background/95 p-3 backdrop-blur-sm">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" aria-hidden />
           <Input
@@ -151,11 +166,17 @@ export function HelpPage() {
                   : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
               }`}
             >
-              {c === "all" ? `All (${searchHelpArticles(query, role).length})` : c}
+              {c === "all" ? `All (${searchHelpArticles(query, role, modules).length})` : c}
             </button>
           ))}
         </div>
       </div>
+
+      {notFound && (
+        <p role="status" className="rounded-xl border border-border bg-muted/30 p-4 text-center text-sm">
+          That help article was not found. Search above, or browse the list.
+        </p>
+      )}
 
       {results.length === 0 && (
         <div className="grid gap-2 rounded-xl border border-border bg-muted/30 p-6 text-center">

@@ -116,6 +116,17 @@ export function retentionApprovalOf(row: { action: string; body: unknown }): { c
 }
 
 /**
+ * What a queued approval of salary and tax says: who the professional is, and which version of the calculation it is for. Whoever agrees
+ * vouches for that person, so a label is not enough. Null for any other action.
+ */
+export function payrollApprovalOf(row: { action: string; body: unknown }): { name: string; qualification: string; confirmedOn: string; engineVersion: number | null } | null {
+  if (row.action !== "payroll.approval") return null;
+  const body = row.body as { professional?: Record<string, unknown> | null; engineVersion?: unknown } | null;
+  const said = (key: string) => (typeof body?.professional?.[key] === "string" ? (body.professional[key] as string) : "not named");
+  return { name: said("name"), qualification: said("qualification"), confirmedOn: said("confirmedOn"), engineVersion: typeof body?.engineVersion === "number" ? body.engineVersion : null };
+}
+
+/**
  * How many workspaces are really in the retention programme: ones that had a trial and have NOT
  * converted. `plan.converted` is the server's isConverted (retention.service.ts); counting
  * `inProgramme` alone included paying customers who merely started as trials. Same rule as the

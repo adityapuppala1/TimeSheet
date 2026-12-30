@@ -10,9 +10,30 @@
  */
 import { PrismaClient } from "../generated/control-client/index.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
+import { notifyControlWrite } from "./control-change-hook.js";
 import { env } from "./env.js";
 
-export const controlPrisma = new PrismaClient({
+const READS = new Set(["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany", "count", "aggregate", "groupBy"]);
+
+/** Every write to what a request is let in by: the workspace, its database, its domains and its plan. One hook here instead of a call at each
+ *  of the places that write. Raw statements that change them would pass unseen: there are none (tests/unit/control-change-hook.test.ts). */
+const tellOfWrites = {
+  async $allOperations({ operation, args, query }: { operation: string; args: unknown; query: (args: unknown) => Promise<unknown> }) {
+    if (READS.has(operation)) return query(args);
+    notifyControlWrite();
+    try {
+      return await query(args);
+    } finally {
+      notifyControlWrite();
+    }
+  }
+};
+
+const plain = new PrismaClient({
   adapter: mysqlAdapter(env.CONTROL_DATABASE_URL),
   log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"]
 });
+// The cast, as in config/prisma.ts: $extends returns a wider type, and everybody else goes on using the plain one.
+export const controlPrisma = plain.$extends({
+  query: { organization: tellOfWrites, orgDatabase: tellOfWrites, orgDomain: tellOfWrites, planTierLimit: tellOfWrites }
+} as unknown as Parameters<PrismaClient["$extends"]>[0]) as unknown as PrismaClient;

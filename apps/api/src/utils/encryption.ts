@@ -18,8 +18,10 @@ import { env } from "../config/env.js";
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12; // NIST-recommended IV length for GCM
 
-function getKey(): Buffer {
-  return Buffer.from(env.ENCRYPTION_KEY, "hex");
+/** Named a key, not given as bytes: Node works out what bytes are at a much higher cost (utils/sealed-bytes.ts), and every request opens
+ *  its workspace's database address. */
+function getKey(): crypto.KeyObject {
+  return crypto.createSecretKey(Buffer.from(env.ENCRYPTION_KEY, "hex"));
 }
 
 /** Encrypts a plaintext secret. Output format: `<iv>:<authTag>:<ciphertext>`, all hex. */

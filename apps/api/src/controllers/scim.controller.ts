@@ -28,6 +28,8 @@ import { hasRoomFor, seatHeadroom, syncSeatsAfterChange, takesASeat } from "../s
 import { AUTHORITY_TARGET_SELECT, assertNotLastSuperAdmin, toAuthorityTarget } from "../services/user-authority.service.js";
 import { revokeUserAccess } from "../services/user-access.service.js";
 import { HR_PERSON_ERASED_MESSAGE, isHrUserErased } from "../services/hr-erased.js";
+import { NOBODY_KNOWN, noteSignIn } from "../services/sign-in-people.js";
+import { tellSignInChangedFor } from "../services/sign-in-changes.js";
 import { rememberWorkspaceMembership } from "../services/workspace-directory.service.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { constantTimeEqual, hashPassword, opaqueToken } from "../utils/security.js";
@@ -211,20 +213,25 @@ scimRouter.post("/:orgSlug/v2/Users", async (req, res, next) => {
       const employeeRole = await prisma.role.findUniqueOrThrow({ where: { name: "EMPLOYEE" } });
       const name = body.name?.formatted || [body.name?.givenName, body.name?.familyName].filter(Boolean).join(" ") || body.userName.split("@")[0];
 
-      const user = await prisma.user.create({
-        data: {
-          name,
-          email: body.userName,
-          passwordHash: await hashPassword(opaqueToken()),
-          roleId: employeeRole.id,
-          status: body.active === false ? "INACTIVE" : "ACTIVE",
-          scimExternalId: body.externalId,
-          notificationPreference: { create: {} },
-          // The account holds the role it was created with (the one-off multi-role backfill never
-          // reaches accounts created after it). Nested, so the user and the row land together.
-          userRoles: { create: { roleId: employeeRole.id } }
-        },
-        select: USER_SELECT
+      const passwordHash = await hashPassword(opaqueToken());
+      const user = await prisma.$transaction(async (tx) => {
+        const made = await tx.user.create({
+          data: {
+            name,
+            email: body.userName,
+            passwordHash,
+            roleId: employeeRole.id,
+            status: body.active === false ? "INACTIVE" : "ACTIVE",
+            scimExternalId: body.externalId,
+            notificationPreference: { create: {} },
+            // The account holds the role it was created with (the one-off multi-role backfill never
+            // reaches accounts created after it). Nested, so the user and the row land together.
+            userRoles: { create: { roleId: employeeRole.id } }
+          },
+          select: USER_SELECT
+        });
+        await noteSignIn(tx, NOBODY_KNOWN, "CREATED", { ofId: made.id });
+        return made;
       });
       // The billed seat count follows — SCIM used to move it on no route at all.
       await syncSeatsAfterChange();
@@ -303,6 +310,7 @@ scimRouter.patch("/:orgSlug/v2/Users/:id", async (req, res, next) => {
       const updated = await writeScimStatus(user, nextStatus);
       if (!updated) return res.status(409).json(scimError(409, HR_PERSON_ERASED_MESSAGE));
       if (nextStatus !== user.status) await syncSeatsAfterChange();
+      if (nextStatus === "ACTIVE" && user.status !== "ACTIVE") await tellSignInChangedFor(user.id);
       // Deprovisioning ends every credential the person holds (plan 6 D8, C6), so a later reactivation brings none back.
       if (nextStatus === "INACTIVE") await revokeUserAccess(user.id, "scim");
 
@@ -326,6 +334,7 @@ async function writeScimStatus(user: { id: string; status: string }, nextStatus:
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${user.id} FOR UPDATE`;
     if (reactivating && (await isHrUserErased(tx, user.id))) return null;
+    if (reactivating) await noteSignIn(tx, NOBODY_KNOWN, "ACTIVE", { ofId: user.id });
     return tx.user.update({ where: { id: user.id }, data: { status: nextStatus }, select: USER_SELECT });
   });
 }

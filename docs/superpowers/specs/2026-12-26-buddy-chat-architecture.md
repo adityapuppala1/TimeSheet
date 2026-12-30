@@ -55,6 +55,17 @@ Sender's browser                API server                       MariaDB        
 - After an outage, browsers reconnect at random moments over about 30 seconds, so they do not all return together.
 - With several API servers, each needs to hear about new messages. The first version checks a small events table about
   once a second. Redis is optional for larger installations. Losing Redis slows delivery but loses nothing.
+- **Event numbers can become visible out of order.** A number is given when the row is written, but other servers see the
+  row only when its transaction commits. Event 11 can therefore appear before event 10, and "everything after 11" would
+  lose event 10. So each check asks again for the last 15 seconds before the newest event it has seen, and drops the
+  events it has already told. The event is written as the last step of its transaction, which may take 10 seconds at
+  most, and gets its time from the database. A device that reconnects asks by the chat's change number and does not rely
+  on this table.
+
+**Measured on 2026-12-27**, on one laptop with no web server in front: 500 connections over two API processes, 1,000
+messages at 50 a second, about 75 people in each chat. All 74,992 deliveries arrived, none twice. The same server
+delivered in 7 ms (95%), the other server through the events table in 958 ms (95%). Each process used under 90 MB. The
+load test before release must repeat this with encryption, access checks and the web server.
 
 ## 5. Files up to 100 MB
 
@@ -135,6 +146,29 @@ with 12 million generated messages:
 The cheapest design that answers in under half a second is used. If beginnings do not pass, search finds whole words
 and the search box says so.
 
+**Measured on 2026-12-27.** 400,000 generated messages in 150 chats (one with 100,000), a third of the words in
+Devanagari or Tamil, MariaDB 10.4 with 256 MB of memory, on a developer laptop. Yearly figures are scaled up, not
+measured.
+
+| Design | Search all 150 chats (95%) | One year, 1,000 people |
+|---|---|---|
+| 1. Whole words only | 58 ms | 146 million rows, 5.8 GB |
+| 2. Words and beginnings, 256 messages a row | 99 ms | 214 million rows, 9.8 GB |
+| **2. Words and beginnings, 1,024 messages a row** | **26 ms** | **105 million rows, 5.5 GB** |
+| 3. No index | 205 ms for 5,000 messages, 6.8 s for 100,000 | none |
+
+**Chosen: words and beginnings, 1,024 messages a row.** How it works:
+
+- One row per chat, scrambled word and block of 1,024 messages. It holds a list of message positions, 2 bytes each.
+- A background job adds new messages in batches, by appending. It managed about 1,190 messages a second; the target load
+  is 50. A position that is there twice does no harm to the search, so a job that restarts can repeat its last batch.
+- A full block is 2,048 bytes and the column holds 8,192. Repeated batches and edited messages add positions again, so the
+  job merges them without duplicates and writes the whole value. It may append only while the result fits the column.
+- Messages not indexed yet are read and decrypted by the search itself. The job must stay close behind: 19,000 such
+  messages took 1.2 seconds.
+- Every hit is decrypted and checked before it is shown. Edited and deleted words therefore never appear.
+- Word beginnings start at two written characters, so a vowel sign is never cut from its letter.
+
 **Old data:** the retention period deletes in small batches at night.
 
 ## 7. Encryption keys
@@ -147,6 +181,7 @@ Server master key (outside the database) -> workspace key -> chat key -> each me
 - The master key can be replaced without rewriting every message.
 - Destroying a chat's key makes its remaining contents unreadable, including in later backups.
 - Buddy Chat uses its own master key, separate from the HR key.
+- Accepted: a report of a message has the ids of the reporter and of the author in plain text (`BuddyReport.reporterId`, `authorId`), because the rules ask by them. What was said, the reason and the notes are encrypted.
 
 ## 8. Growth steps
 

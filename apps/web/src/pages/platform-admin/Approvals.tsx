@@ -35,8 +35,8 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { toast } from "../../components/ui/toaster";
 import { platformAdminConsoleApi, type PendingPlatformActionRow } from "../../services/platform-admin-api";
 import { usePlatformAdminAuthStore } from "../../store/platform-admin-auth";
-import { issuedCredentialOf, retentionApprovalOf } from "../../lib/platform-console";
-import { ConsolePage, ConsoleSection, EmptyState, PRIMARY_BTN, shortDateTime } from "./console-ui";
+import { issuedCredentialOf, payrollApprovalOf, retentionApprovalOf } from "../../lib/platform-console";
+import { ConsolePage, ConsoleSection, EmptyState, PRIMARY_BTN, shortDate, shortDateTime } from "./console-ui";
 import { runInBackground } from "../../lib/run-in-background";
 
 function errorMessageOf(error: unknown): string {
@@ -76,6 +76,28 @@ function RetentionChange({ change }: { change: NonNullable<ReturnType<typeof ret
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Whose approval would be recorded, and what it covers: the approver answers for exactly this. */
+function PayrollApproval({ said }: { said: NonNullable<ReturnType<typeof payrollApprovalOf>> }) {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(said.confirmedOn) ? shortDate(said.confirmedOn) : said.confirmedOn;
+  const rows = [["Payroll professional", said.name], ["Qualification", said.qualification], ["Confirmed on", day]];
+  return (
+    <div className="grid gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
+      <dl className="grid gap-1">
+        {rows.map(([name, value]) => (
+          <div key={name} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="min-w-0 break-words font-medium">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p>
+        What is approved: the legal rules and the worked examples as a whole{said.engineVersion !== null && `, for calculation version ${said.engineVersion}`}
+        {`. From then on salary runs in every workspace can be approved and paid; until then each one is a trial.`}
+      </p>
     </div>
   );
 }
@@ -121,6 +143,7 @@ export function PlatformAdminApprovals() {
 
   const card = (row: PendingPlatformActionRow) => {
     const retention = retentionApprovalOf(row);
+    const payroll = payrollApprovalOf(row);
     return (
       <li key={row.id} className="grid gap-3 rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -134,6 +157,7 @@ export function PlatformAdminApprovals() {
         {/* The reason, first and largest — then, for a policy change, the values it is a summary of. */}
         <p className="text-sm leading-6">“{row.reason}”</p>
         {retention && <RetentionChange change={retention} />}
+        {payroll && <PayrollApproval said={payroll} />}
 
         <p className="text-xs text-muted-foreground">
           Asked by <span className="font-medium text-foreground">{row.requestedByLabel}</span> · {shortDateTime(row.requestedAt)}

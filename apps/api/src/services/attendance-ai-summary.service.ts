@@ -20,6 +20,7 @@
  * SHOWN, NOT REGENERATED, on view (getMyWeeklySummary). The manager may regenerate once per 24 hours
  * (regeneratedAt, taken by a conditional update), through the same AI gates.
  */
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
@@ -69,7 +70,6 @@ const LIABILITY_SELECT = { id: true, name: true, timezone: true, createdAt: true
 
 const dayDate = (key: string) => new Date(`${key}T00:00:00Z`);
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
-const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
 
 /** The manager's direct reports, active and counted: the ONLY people a summary may be about. */
 function directReportsWhere(managerId: string): Prisma.UserWhereInput {
@@ -232,12 +232,11 @@ async function namesFor(sheet: FactSheet | null): Promise<(label: string) => str
 /** Takes (manager, week): a new row, or an abandoned one (no text, lease over). The row id when won. */
 export async function claimSummaryWeek(managerId: string, weekStart: string, now: Date): Promise<string | null> {
   const lockedUntil = new Date(now.getTime() + SUMMARY_LEASE_MS);
-  try {
-    const row = await prisma.attendanceAiSummary.create({ data: { managerId, weekStart: dayDate(weekStart), lockedUntil }, select: { id: true } });
-    return row.id;
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-  }
+  // skipDuplicates, not create + catch P2002: "already claimed" is the normal answer on every tick, and Prisma logs a
+  // thrown unique violation as an error before any catch runs. The unique key still decides the race.
+  const id = randomUUID();
+  const { count } = await prisma.attendanceAiSummary.createMany({ data: [{ id, managerId, weekStart: dayDate(weekStart), lockedUntil }], skipDuplicates: true });
+  if (count === 1) return id;
   const row = await prisma.attendanceAiSummary.findUnique({ where: { managerId_weekStart: { managerId, weekStart: dayDate(weekStart) } }, select: { id: true, text: true } });
   if (!row || row.text !== null) return null;
   const taken = await prisma.attendanceAiSummary.updateMany({

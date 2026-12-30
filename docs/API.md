@@ -19,11 +19,21 @@ httpOnly refresh cookie, resolved to an organization by the request's `Host` hea
 
 - `POST /auth/login` `{ email, password, rememberMe }` — `rememberMe` omitted reads as `false`, and
   `false` gets a browser-session refresh cookie (no `Expires`); `true` keeps the 30-day one. Answers
-  `passwordChangeRequired` (see below).
+  `passwordChangeRequired` (see below). The account is asked once more in the transaction that makes the
+  session: a password reset, an account made inactive or password sign-in switched off while the password was
+  being checked gives the usual `401` or `403`, and no session. Signing in again from the same browser keeps its
+  session row; coming in another way (single sign-on after a password, a second step) ends that row and makes a new one.
+  When no database connection becomes free in time: `503 SIGN_IN_CROWDED`, "Many people are signing in. Try again in a moment."
+  The second step, `reset-password`, `change-password` and the two-factor changes answer the same; after the second step
+  the message adds that a new code is needed. Any other route without a free connection answers `503 SERVER_BUSY`.
+- `POST /auth/login/mfa` `{ mfaToken, code }` — the second step. `mfaToken` works once, for five minutes, and only while
+  the password, the authenticator and the account are what they were at the first step. Otherwise
+  `401 MFA_CHALLENGE_EXPIRED`, and no recovery code is used up.
 - `POST /auth/refresh` `{ refreshToken }` — `401` once the session has been idle longer than
   `SESSION_IDLE_TIMEOUT_MINUTES` (when set). A replay of the previous secret inside the 30-second
   grace window returns an access token only — no new secret, no `Set-Cookie` — so two tabs
-  refreshing together no longer sign each other out. If the request carries an `Origin`, it must be
+  refreshing together no longer sign each other out. For 30 seconds after the same browser signed in again, any other secret
+  gets a `401` and no more; at all other times it also ends the session. If the request carries an `Origin`, it must be
   allowed for the request's own `Host`.
 - `POST /auth/logout` — **no `requireAuth`**, so it works during maintenance, in grace, and with an
   expired access token: it revokes the session named by the refresh cookie (and by the access
@@ -39,7 +49,12 @@ httpOnly refresh cookie, resolved to an organization by the request's `Host` hea
   compare. Legacy 48-character tokens still redeem until they expire. Spending is one conditional
   update, voids the person's other outstanding links, re-checks the account is ACTIVE, lifts any
   sign-in lockout on it, and sends `account.password_changed`. **403** while password sign-in is off.
-- `POST /auth/change-password` `{ currentPassword, nextPassword }` — also voids outstanding reset links.
+- `POST /auth/change-password` `{ currentPassword, nextPassword }` — also voids outstanding reset links. A reset or another
+  change that lands first is never written over: `409 PASSWORD_CHANGED`, or `401 SIGNED_OUT` when it ended this session.
+- **Whoever is stopped in the middle changes nothing.** Every change of an account, a role, a password, two-factor or a way of
+  signing in asks again about the person who makes it, in the transaction of the change: `401 SIGNED_OUT` when their session was
+  ended or their account is no longer active, `403 ROLE_CHANGED` when their active role was changed, and `409 USER_BUSY` when
+  somebody changes the same accounts at that moment (try again).
 - `GET /auth/me` — carries `passwordChangeRequired`, and `deniedModules`: the keys the active role has lost (see
   [Roles & access](#roles--access)). Sign-in, the two-factor step and switching role answer the same field. `permissions` is already
   without the keys that went with those modules. Two more lists explain them: `planModules` (left out by the plan) and `closedModules`
@@ -199,7 +214,8 @@ halves of that (`tests/unit/branding-storage.test.ts`).
 
 ## Maintenance mode
 
-- `GET /maintenance/status` — **public** (tenant-resolved, rate-limited 30/min per IP). Returns
+- `GET /maintenance/status` — **public** (tenant-resolved, 240 a minute for each signed-in person, or for each IP
+  without a sign-in). Returns
   `{ phase: "off"|"scheduled"|"active"|"ended", scheduledStartAt, scheduledEndAt, message }`;
   window and message are `null` whenever the mode is disabled. This is what the lockout page and
   the in-app countdown banner poll.
@@ -271,6 +287,9 @@ halves of that (`tests/unit/branding-storage.test.ts`).
 - `POST /users/:id/reset-password` — also revokes every session the target has, the same as the
   emailed reset does; an admin reset is usually a response to a compromise, and a new hash alone
   evicts nobody
+- **Links that were mailed before** (reset, welcome) stop working with every password reset by an admin, single, bulk or from the
+  platform console, and with every change of address. If the change of address ended a link to choose the first password, the server
+  mails a new one to the new address, and `PATCH /users/:id` answers `newLink: { sent }` as well.
 
 **Who may act on whom** (`services/user-authority.service.ts`, every single-user and bulk route):
 only a SUPER_ADMIN may act on an account that holds SUPER_ADMIN (primary role or a `UserRole`
@@ -534,7 +553,8 @@ entitlement, enabling/enrolling/verifying return **403** (fail closed) while enf
 submissions silently stops (fail open — a lapsed payment must never lock a workforce out).
 
 All routes require a normal authenticated session, and `/api/face/*` carries its own
-60/min-per-IP rate limit (each verify is CPU-bound wasm inference). Captures are sent as
+limits: 60 requests a minute for each person, and for `POST /face/verify` and `/face/enroll` (each is
+CPU-bound wasm inference) 10 a minute for each person and 60 for each IP address, `429 FACE_TOO_MANY`. Captures are sent as
 `multipart/form-data` under the `capture` field (PNG/JPEG, ≤4MB each): one file normally, TWO
 (`[neutral, gesture]`) while the movement challenge is on.
 
@@ -2500,7 +2520,8 @@ SUPER_ADMIN. Configuration lives in the environment, not the database — see
 
 - `GET /settings/storage/usage` *(SUPER_ADMIN)* — this workspace's file storage against its plan
   limit (storage phase B): `{ usedBytes, limitBytes, breakdown: { attachments, hrDocuments,
-  avatars, logo }, sinceCountBytes, countedAt }`. Read from the control-plane meter
+  avatars, logo, buddyFiles }, sinceCountBytes, countedAt }`. With files in Buddy Chat, `buddyFiles`,
+  `usedBytes` and `sinceCountBytes` are rounded up to whole megabytes. Read from the control-plane meter
   (`OrgStorageUsage`), never a disk walk per request; the very first read of a never-counted
   workspace counts it once, and a count older than six hours is refreshed in the background.
 - `POST /settings/storage/usage/recount` *(SUPER_ADMIN)* — counts the workspace's files now (so
@@ -2816,7 +2837,8 @@ state with the tenant app.
   **list price** every revenue figure in the console is derived from. `null` means the tier is priced
   per contract and is excluded from MRR; `0` means free and is counted. `PATCH` changes the fields sent, needs the `version` from
   `GET` (**409** `PLAN_TIER_CHANGED` when somebody saved since), and refuses the
-  columns that *Modules by plan* saves (**422**). `GET /analytics` is now the
+  columns that *Modules by plan* saves (**422**). `buddyMaxGroupSize` (at most 1,000), `buddyMaxFileMb` (at most 2,000) and
+  `buddyStorageMb` are saved here; on Starter anything but 0 is **400** `PLAN_TIER_NEVER`. `GET /analytics` is now the
   live "as of right now" path only: everything historical reads the nightly snapshot below.
 
 ### Governance: roles, MFA, two-person actions and reasons (5.0.0)
@@ -2854,7 +2876,7 @@ you say it. An unrecognised stored value fails closed to `READ_ONLY`.
 shortens the window, moves a reminder or the final notice closer to deletion, switches auto-delete on
 or clears the snapshot folder (other settings stay single-person) — and `admin.reactivate`
 (INACTIVE → ACTIVE, which also issues a new temporary password); a PATCH carrying both a role and a
-status is `422`. Approval claims its request atomically, so it runs once. A `retention.settings`
+status is `422`. `payroll.approval` (a professional's overall approval of salary and tax) is one too. Approval claims its request atomically, so it runs once. A `retention.settings`
 request stores only the fields it changes (`{ changes: { field: { from, to } }, risks }`), the Approvals
 card shows them, and approval applies only that difference — refused (`409`) if, against the policy
 as it is then, it would loosen more than it showed. `PUT /retention/settings`
@@ -2962,7 +2984,11 @@ Same prefix and auth, different router (`platform-admin-console.controller.ts`).
   a plain link downloads a 401 page named like a backup).
   `POST /backups/:id/restore` `{ organizationId, confirmSlug }` recreates the workspace's database
   from the dump and reopens it in `GRACE` with `retentionHold` set; it **refuses if the organization
-  still has a database**, so a live tenant can never be overwritten.
+  still has a database**, so a live tenant can never be overwritten. Before the workspace opens, the
+  public keys and waiting copies of Private chat that the dump holds are deleted (`privateChat:
+  { keys, copies }` in the result). If that fails the approval is a **502
+  `PRIVATE_CHAT_CLEANUP_FAILED`** that says what to run, and the workspace stays `ARCHIVED`
+  ([DEPLOYMENT.md](DEPLOYMENT.md#after-a-restore)).
   `DELETE /backups/:id` removes one from disk.
 
 ### Managed backups (3.14.0)
@@ -3197,7 +3223,8 @@ only while somebody had the Monitoring page open. These routes are the alerts le
   `OVERRIDE_INVALID`** naming the key; the write path refuses what the read path (which runs inside
   every entitlement check and must never throw) drops silently. `GET` answers a `version` and `PUT` needs it: **409**
   `FEATURE_OVERRIDES_CHANGED` when somebody saved since. What *Modules by plan* holds is neither listed nor replaced here, and
-  naming such a key is a **422** `OVERRIDE_IN_MODULES`.
+  naming such a key is a **422** `OVERRIDE_IN_MODULES`. A Buddy Chat limit for a workspace on Starter is a **422** `OVERRIDE_NOT_IN_TIER`;
+  one stored earlier, on a higher tier, is kept and has no effect.
 - **Modules by plan** (`services/plan-access.service.ts`; the rules are in `packages/shared/src/plan-access.ts`, the keys are those of
   [Roles & access](#roles--access)). Whole modules, and the parts that have one, are the tier's `*Enabled` columns;
   `PlanTierLimit.subModuleDenies` names the other parts that are left out. Reading and previewing is open to every operator.
@@ -3215,7 +3242,8 @@ only while somebody had the Monitoring page open. These routes are the alerts le
 
   A save is refused with **409** `PLAN_ACCESS_CHANGED` when somebody saved since `version` was read, **400** `PLAN_ACCESS_INVALID` (with
   `details.problems`) for an unknown key, administration or an always-on part, and **422** `PLAN_ACCESS_BEYOND_PLAN` when a workspace
-  would get more than its tier without `acknowledgeGrants`. Audited as `plan_tier.modules_changed` and `organization.modules_changed`,
+  would get more than its tier without `acknowledgeGrants`. Buddy Chat can never be switched on for Starter, neither for the tier nor for
+  one workspace on it (`PLAN_ACCESS_INVALID`). Audited as `plan_tier.modules_changed` and `organization.modules_changed`,
   keys only. The change applies at once in the process that saved and within 5 seconds in the others. Nothing is deleted.
 - `GET /organizations/:orgId/timeline?days=` (`platform:read`) — one merged incident timeline per
   workspace, from audit rows, backup runs, alert conditions appearing and clearing, maintenance
@@ -3224,6 +3252,38 @@ only while somebody had the Monitoring page open. These routes are the alerts le
 - Growth forecasting refuses twice, and says which: **too few points** (fewer than 6 samples, or a
   span under 3 days) and **too noisy** (an R² below 0.5). Both answers name the shortfall with its
   number in it. A confident projection that describes nothing is worse than no projection.
+
+### Legal rules of salary and tax
+
+`/api/platform-admin/payroll-rules`. The list starts empty and nothing in it applies before it is approved. Each entry has a kind, a scope
+(`IN`, a state like `IN-KA`, or `IN/NEW` and `IN/OLD` for income tax), a first and a last day, values, a source and a `standing`:
+`CONFIRMED` (read in the official text), `EXPLAINED_ONLY` or `NOT_CONFIRMED`. The standing is never an approval. Every answer is the whole
+view: `{ platform, rules, gaps, owners, draftsToLoad }`; `gaps` says what a run of this month would miss, `owners` how many active owners there
+are: whoever wrote a rule can't approve it, so one owner alone gets nothing approved.
+
+| Route | Role | Purpose |
+|---|---|---|
+| `GET /` | every platform role | The list |
+| `POST /load-drafts` | OPERATOR, OWNER | Adds the researched values as drafts, each once. Approves nothing |
+| `POST /`, `PUT /:id` | OPERATOR, OWNER | Enter a rule; change a draft (`{ version, rule }`) |
+| `POST /:id/approve` | OWNER, never somebody who wrote on it | `{ version, professional: { name, qualification, confirmedOn } }`. One approved rule for a day |
+| `POST /:id/end`, `POST /:id/withdraw` | OPERATOR, OWNER | `{ version, to }` (only to an earlier day), `{ version, reason }` |
+| `PUT /platform` | OWNER | `{ version, enabled, lastCheckOn }`: the switch and the day of the last check |
+| `POST /platform/approval` | OWNER, with a reason in `x-platform-reason` | `{ version, professional }`: the overall approval by a professional. Answers `202` with the queued request; it counts when ANOTHER owner approves it in the console's approvals (`payroll.approval`), and only if the calculation, the approved rules and `platform.version` are still the same. Refused while another request waits or an approval stands. `platform.approvalWaits` shows it |
+| `POST /platform/approval/withdraw` | OWNER, with a reason in `x-platform-reason` | `{ version }`. Takes the approval back at once and ends a request that waits: from then on every run is a trial. A run that was approved before can still be marked as paid |
+
+The kind `TAX_YEAR_OF_PAY` (scope `IN`, values `{ "follows": "SALARY_MONTH" }` or `{ "follows": "PAYMENT_DAY" }`, dated by salary month)
+says to which tax year a salary belongs that is paid in the next one. March and February need it (February may be the last
+month of its year), so `gaps` names it in every month until the March of that tax year is answered. No draft suggests an answer. A company
+whose approved policy `PAY_DAY` has `paidIn: "SAME_MONTH"` pays March in March and needs no answer.
+
+The kind `LEAVING_PAY_DAYS` (scope `IN`, values `{ wages, gratuity }`, each with its days and how they are counted, dated by the last working day)
+says until when a final settlement has to be paid.
+
+The overall approval counts for the present version of the calculation only: otherwise `platform.approval` is null and `approvalOutdated` true.
+
+Errors: `PAYROLL_RULE_NOT_FOUND` (404), `PAYROLL_RULE_INVALID` (422), `PAYROLL_RULE_CHANGED` and `PAYROLL_RULE_STATE` (409),
+`PAYROLL_RULE_OWN` (403). Audited as `payroll.*`.
 
 ## Public retention doors
 
@@ -4304,6 +4364,557 @@ for the new alerts (all default **on**, each sending only once its feature is on
 `emailAutoPunchOut`, `emailUnexplainedDayNudge`, `emailUnexplainedDayDigest`, `emailLateMark*` (3),
 `emailPayroll*` (2), `emailAbsenceScoreAlert`, `emailLeaveLapse*` (3), `emailAiAttendanceSummary`, `emailAttendanceAnomaly`.
 
+## Buddy Chat
+
+Mounted at `/api/buddy`. The contract of the status and the settings is `packages/shared/src/buddy-chat.ts`.
+
+- `GET /status`: every signed-in person, never a refusal for the module being off. `{ available, readOnly, reason, can: { createGroups, sendFiles, useAi, linkCards }, limits }`. `useAi` has one answer for each helper: `{ catchUp, improveText, translate, draftTicket }`.
+  `reason` is `OFF` (the switch), `ROLE`, `ACCOUNT` (only accounts tagged Employee can use it: never an External or system account, or an AI teammate), `SERVER` (no keys, or not the ones this workspace was set up with) or `NOT_IN_PLAN`.
+  All four must agree, and they are asked in that order on every request. `limits` is null while it is not available.
+- `GET /settings` (super admin): `{ version, updatedAt, settings, plan, locks, people, approvers, approversProposal, unreadable, unreadableAlerts, keys }`. `settings` holds the choices as they
+  were made; `plan` what the plan allows now; `locks` the switches that can't be turned on now, each with `by` (`LATER`, `PLAN` or `SERVER`)
+  and a sentence to show. Nothing is stored until the first save (`version` 0). `keys` says whether this server's keys open the chats, whoever asks:
+  `OPEN`, `WRONG`, `MISSING` (the server has none), `NOT_MADE` (no key yet, before the first time it is switched on), or null when it can't be told.
+- `PUT /settings` `{ version, settings }` (super admin): the whole form. Answers the new view. Audited as `buddy.settings_updated` with the
+  names of the changed settings, never their values. The settings of the alerts (`alertKeys`, `alertFailedSends`, `alertSlowUpdates`, `alertCleanUp`,
+  `alertStorage`, `alertUnusualSending`, `storageAlertPercent` from 50 to 95) may be left out: they stay as they are.
+- `GET /dashboard?days=7|30|90` (super admin, 30 when left out): usage and health as totals, `BuddyDashboard` in `packages/shared/src/buddy-dashboard.ts`. It
+  answers a super admin who may not use the chat, and while Buddy Chat is off or not in the plan: then `off` has the reason and the history stays.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_SETTINGS_CHANGED` | 409 | Somebody saved since `version` was read |
+| `BUDDY_SETTINGS_BUSY` | 409 | Another save holds the row; try again |
+| `BUDDY_NOT_READY` | 409 | Switching on something that is not built yet |
+| `BUDDY_KEYS_MISSING` | 409 on a save, 503 elsewhere | `BUDDY_DATA_KEYS` is not set |
+| `BUDDY_KEYS_WRONG` | 409 | The keys on this server do not open this workspace's key |
+| `BUDDY_NOT_IN_PLAN` | 403 | Switching on something the plan leaves out |
+| `BUDDY_ABOVE_PLAN` | 422 | Raising the group or file size above the plan's; `details.max` |
+| `BUDDY_PERSON_INVALID` | 422 | A named person is not an active colleague |
+| `BUDDY_SCANNER_NOT_READY` | 409 | Switching files on, or allowing larger ones: the virus scanner failed its test. Nothing was saved; show the sentence, it says what to do. The test can take a minute |
+| `BUDDY_REVIEWER_NEEDED` | 422 | Switching on, or taking away the last reviewer while it is on: there has to be one. The super admins are reviewers, so this comes only when none of them has an active employee account. A workspace that has no reviewer already can save everything else |
+
+Switching something off, or saving it unchanged, never asks the plan or the keys. When a workspace's own exception leaves Buddy Chat out,
+`/settings` answers **403** `MODULE_NOT_IN_PLAN` like any other module.
+
+### The dashboard of Buddy Chat
+
+Numbers only: never a name, a group's title, an id or a ranking.
+
+- **null** means not known, never 0. A day on which nothing was counted is null.
+- **`"FEW"`** stands for fewer than 5 people, 0 included. The messages and failed sends of a day on which fewer than 5 people wrote are `"FEW"` too, and so
+  are the reconnects of a day on which fewer than 5 were connected at the same moment, however many were active. They are in no total; `hiddenDays`
+  and `unknownDays` say how many days a total leaves out.
+- **Full days only are compared.** Every total (`now` and `before`), the delivery times and `use.week` and `use.month` end yesterday and cover the same number of
+  days on both sides. Today stands by itself in `use.today` and as the last entry of `series`, which has one entry more than `days`.
+- **Active** is who may use Buddy Chat and wrote a message, or read one that was sent in that time. Opening the page, reacting and drafts do not count.
+- **`storage.usedBytes` is an estimate**: the files, and the sizes the database keeps for its tables, taken once an hour, in whole megabytes.
+- **`files`** (`BuddyFilesHealth`) is null while files are off: the scanner with a sentence about what to do, how many files wait and since when, sent and
+  refused today, and the space they take. These numbers are `"FEW"` when they are not 0 and fewer than 5 people wrote today.
+- Nothing is counted during the request. `checkedAt` is the last look for problems (every minute), `countedAt` the last count (every 10 minutes).
+
+`status` is `NOT_WORKING` with an open problem `KEYS` or `SENDS`, `ATTENTION` with another one, `UNKNOWN` when nobody looked for 5 minutes, `OFF`, else `WORKING`.
+
+| Problem | When | Setting |
+|---|---|---|
+| `KEYS` | A server's keys do not open the chats | `alertKeys` |
+| `SENDS` | More than 5 messages, and over 5% of all, were not saved within 5 minutes | `alertFailedSends` |
+| `LIVE` | For 5 minutes more than 1 in 20 deliveries took over 10 seconds, new events were not read, or no live connection could be opened | `alertSlowUpdates` |
+| `CLEANUP` | The nightly clean-up failed two nights in a row, or did not run for two | `alertCleanUp` |
+| `STORAGE_HIGH`, `STORAGE_FULL` | `storageAlertPercent` of the plan's space, and all of it | `alertStorage` |
+| `SENDING` | Somebody reached the sending limit in 10 or more minutes of an hour | `alertUnusualSending` |
+| `REVIEWERS` | There is no reviewer, or none of them may decide a report that waits | none: always told |
+| `REPORTS` | A report has waited for more than two days | none: always told |
+| `SCANNER` | Files are on, and the virus scanner has been away for 5 minutes, or does not find the harmless samples | none: always told |
+| `DEFINITIONS` | Files are on, and the scanner's virus definitions are 3 days old or more | none: always told |
+| `INFECTED` | Something harmful was found in a file in the last 24 hours. No chat, person or name is said | none: always told |
+
+Every super admin is told in the app and by email (`buddy.alert`, preference `emailBuddyChatAlert`): at most once a day for each problem while it is there or when it
+comes back, and once when a problem they were told of has been solved for 30 minutes. With its setting off a problem is still listed, with `alertOn: false`. Nothing is told or called solved while Buddy Chat
+is off.
+
+### Chats, messages, groups and buddies
+
+The contract is `packages/shared/src/buddy-messages.ts`: what is sent (`...Schema`, `...Input`) and what comes back. Three rules hold for
+every route:
+
+- **A chat that is not yours answers 404 `BUDDY_NOT_FOUND`**, the same as one that does not exist. No role opens it, a super admin's
+  included. Who left a group reads up to that moment, as it was then: a text that was edited later is left out (`html` null, `unreadable`
+  and `editedLater` true), later reactions are not counted, and `/changes` ends there. That a message was deleted later is shown, in
+  `/messages`: load it again after a `removed` event.
+- **Switched off, or out of the plan** (`GET /status`: `readOnly`), reading goes on for people who have chats. Every change answers 403
+  `BUDDY_OFF` or `BUDDY_NOT_IN_PLAN`. A refused role or account closes everything: an account
+  that becomes External loses its chats at once, and a direct chat with it can only be read by the other person.
+- **`people` holds the names** of everybody an answer mentions; the rest of it holds ids.
+
+| Route | Sends | Answers |
+|---|---|---|
+| `GET /unread` | | `BuddyUnread`, for the badge |
+| `GET /chats` | `cursor`, `limit` 10 to 50 | `BuddyChatList`: favourites first, then the newest |
+| `POST /chats/direct` | `BuddyDirectInput` | `BuddyChatView`: the chat with this person, made when there is none |
+| `POST /groups` | `BuddyGroupCreateInput` | 201 `BuddyChatView`; you are its owner |
+| `GET /groups/sources` | | `BuddyGroupSources`: departments, projects you see, and `joinedDays` when you may see joining dates. For whoever may create groups |
+| `POST /groups/people` | `BuddyGroupPeopleInput`: `DEPARTMENT`, `PROJECT` or `JOINED` with 30, 60 or 90 `days` | `BuddyGroupPeople`: the people a new group could begin with, and `total`. Who can't be added is left out without saying why. A list of now: `POST /groups` asks everything again, and the group does not follow it |
+| `GET /chats/:chatId` | | `BuddyChatView`: what you may do in it, your draft, why you can't send (`sendBlock`), who may add people (`whoCanAdd`) |
+| `PATCH /chats/:chatId` | `BuddyGroupChangeInput` | `BuddyChatView`. Owners and admins; `archived` and `whoCanAdd` only owners |
+| `POST`, `GET`, `DELETE /chats/:chatId/picture` | see *The picture of a group* | |
+| `GET /chats/:chatId/members` | `q`, `page` | `BuddyMemberPage`, 100 a page |
+| `POST /chats/:chatId/members` | `BuddyMembersAddInput` | `BuddyChatView`. Whoever `whoCanAdd` names: `OWNERS`, `ADMINS` (owners and admins, as every group begins) or `EVERYONE`. All of them or none |
+| `PATCH /chats/:chatId/members/:userId` | `BuddyMemberRoleInput` | `BuddyChatView`. Owners |
+| `DELETE /chats/:chatId/members/:userId` | | `BuddyChatView`. An owner takes out anybody else, an admin only members |
+| `POST /chats/:chatId/leave` | `BuddyLeaveInput` | `BuddyChatView`. The last owner names the next one |
+| `GET /chats/:chatId/messages` | one of `before`, `after`, `around`; `limit` 10 to 100 | `BuddyMessagesPage`, oldest first |
+| `GET /chats/:chatId/changes` | `after` (a change number), `limit` | `BuddyChangesPage`: new, edited, deleted and reacted to |
+| `POST /chats/:chatId/messages` | `BuddySendInput`: text, files or one `sticker` of `BUDDY_STICKERS` with nothing beside it | 201 `BuddyMessageAnswer`; 200 with the first message for a repeated `clientId`; 202 `BuddyPendingAnswer` when its files are not checked yet (*Files*) |
+| `PATCH /chats/:chatId/messages/:seq` | `BuddyEditInput` | `BuddyMessageAnswer`. Your own, within `editWindow`. May answer 409 `BUDDY_NOT_CHANGEABLE` |
+| `DELETE /chats/:chatId/messages/:seq` | | `BuddyMessageAnswer`. Your own within `deleteWindow`; any message for the group's owners and admins. May answer 409 `BUDDY_NOT_CHANGEABLE` |
+| `GET /chats/:chatId/messages/:seq/thread` | `after`, `limit` | `BuddyThreadPage` |
+| `GET /chats/:chatId/messages/:seq/reactions` | | `BuddyReactionPeople` |
+| `PUT /chats/:chatId/messages/:seq/reactions` | `BuddyReactionInput` | `BuddyMessageAnswer` |
+| `GET /chats/:chatId/reads` | | `BuddyReads`, empty when readers' names are not shown or you hide what you have read. Who hides theirs is left out, and nothing says so. Somebody has read message `seq` when `fromSeq < seq <= lastReadSeq` |
+| `PUT /chats/:chatId/read` | `BuddyReadInput` | `{ lastReadSeq }`; it never goes back |
+| `PUT /chats/:chatId/draft` | `BuddyDraftInput` | 204; an empty text removes it |
+| `PUT /chats/:chatId/mine` | `BuddyMineInput` | 204: mute and favourite |
+| `POST /people/status` | `BuddyPeopleStatusInput`: 100 people at most | `BuddyPeopleStatus`: who is on leave today or has their shift behind them. See *Status* |
+| `POST /search` | `BuddySearchInput` | `BuddySearchAnswer`: see *Searching* |
+| `POST /cards` | `BuddyCardsInput`: `{ items: [{ kind, id }] }`, 1 to 20 | `BuddyCardsAnswer`: one card for each item, in the same order. See *Cards for links* |
+| `GET /people` | `q`, 2 characters or more | `BuddyPeopleFound`, 20 at most |
+| `GET /contacts` | | `BuddyContacts`: buddies, requests both ways, blocked |
+| `POST /contacts/:userId` | `BuddyContactInput` | `BuddyContacts` |
+
+Message text is HTML from the allow-list `BUDDY_HTML`, cleaned on the server when it is saved; clean it again before showing it. Send a mention
+as `<span data-mention-id="user id">`: the server writes the name. Of a person who blocked you the app says nothing. Writing to them answers
+`BUDDY_PERSON_UNAVAILABLE`, as for an account that can't be reached, and adding them to a group answers the same as for such an account.
+`BuddyChatView.newThreads` lists the threads with replies this person has not read, the newest first, 20 at most: with it the screen can mark a thread
+whose first message is not on the loaded page. Somebody who left the chat gets none. `newThreadsMore` says that there may be others: more than 20, or older than the newest 5,000 messages.
+`mentions` beside an unread count is how many of them mention the person or everyone.
+A direct chat that was only opened is told to the person who opened it; the other one gets `added` with the first message.
+A group whose last owner is deactivated, is no longer an Employee, or has no role left that may use Buddy Chat gets a new one, the admin who has been in it longest or else the
+member: at once, or the next night. The line in the chat is the system note `NEW_OWNER`, which names nobody as the one who did it.
+
+**Cards for links** (`packages/shared/src/buddy-cards.ts`). With the setting `linkCards` (off by default; `GET /status`: `can.linkCards`) the screen shows a small card for a link to a
+ticket, a project or a sprint of this workspace. The person's own browser finds the links in text it already shows, 3 in a message at most: `/app/tickets?open=<id>`,
+`/app/tickets?project=<id>` and `/app/sprints?project=<id>&sprint=<id>`, at the same address, with nothing added. Any other link stays a plain link.
+The answer depends on who asks and on this moment: their modules, `tickets:view`, and the projects they are in. Everything else is `{ "state": "NONE" }`, always the same
+bytes: not there, deleted, not theirs, module off. Who sent the link is no part of the question. Nothing is stored or logged, and no title gets into a message, a notice, a mail,
+the search or a live event. Keep an answer for 60 seconds at most, in memory, for this person only.
+A ticket made from a message is an ordinary `POST /api/tickets`. Its description ends with a link to the message, `/app/chat/<chatId>?message=<seq>` (for a reply `?thread=<seq>&message=<seq>`),
+which opens for people of that chat only; anybody else sees what they see for a chat that does not exist.
+
+**AI help** (`packages/shared/src/buddy-ai.ts`). Four helpers, each with a switch of its own (`aiCatchUp`, `aiImproveText`, `aiTranslate`, `aiDraftTicket`, off by default), the
+module `buddy.ai` and the plan. They run only when a person asks, on what that person can read at that moment. Every answer is plain text for a screen, has `no-store`, and is kept
+nowhere: no message, answer or error text gets into a table, a log or a live event, also when the workspace keeps AI texts for other features. AI usage has person, feature, model,
+tokens and cost, and not which chat it was. Nothing is sent or created.
+
+Every `POST` has `receiver` as well: the answer of `GET /ai/receiver` as the screen showed it when the button was pressed. Show no button before it is known. The text goes to one of
+those providers or to nobody: when it would go elsewhere by now, also after the first provider was asked in vain, the answer is 409 `BUDDY_AI_RECEIVER` with the new one in
+`details.receiver`. Show that one, and send again only after another press. When the connection closes, the server stops: the provider's call ends, no other one is asked, and the
+person can ask again at once.
+
+| Route | Input | Answer |
+|---|---|---|
+| `POST /ai/catch-up` | `{ chatId, afterSeq }` | `BuddySummary`: up to 8 points, each with the 1 to 3 messages it comes from (`seq`, `threadSeq`, sender and time from the server); or `{ state: "TOO_FEW" }` with fewer than 5 messages, without asking a model. The newest 300 messages or 40,000 characters are read. `used` has every message that was read with its `editChangeSeq`: when one of them is deleted, or has a higher `editChangeSeq` in the chat (`BuddyMessageView`), drop the summary |
+| `POST /ai/improve` | `{ text, how }`: `SHORTER`, `CLEARER`, `POLITER`. Send a mention as `@[#1]`, not as a name; it comes back the same | `{ text }` |
+| `POST /ai/translate` | `{ chatId, seq, language }` | `{ text, language }` |
+| `POST /ai/ticket-draft` | `{ chatId, seq }` | `BuddyTicketDraft`: a title and a description for the form, from the message, its thread and up to 20 messages of the two hours before. Only for somebody who may create tickets |
+| `GET /ai/receiver` | | `BuddyAiReceiver`: whether the text stays on this server (`SERVER`), in the own network (`OWN_NETWORK`) or goes to a service outside (`OUTSIDE`), and which (`names`). `near`: with `OUTSIDE`, the models on this server or in the own network that can get it as well. The place follows from the provider's address. For everybody who may use the chat, and for super admins in any case |
+
+Left out of what a model gets: deleted messages, messages of people the asker blocked, files and their names, reactions, and which chat it is. Colleagues become "Person 1", emails, long
+numbers, tax and bank codes and secrets become marks; the server puts them back. A first name alone comes back as the whole name only when one person of the workspace has it, they are in the chat, and no message names somebody else with it. With a provider chosen for HR data ("HR data uses"), chats go to that one or nowhere. After the
+model has answered, the account with its role and rights, the switches, the chat and every message are asked again: `BUDDY_AI_GONE` when something was deleted, edited or lost meanwhile.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_NOT_FOUND`, `BUDDY_MESSAGE_NOT_FOUND`, `BUDDY_PERSON_NOT_FOUND` | 404 | Not there, or not yours to see |
+| `BUDDY_LEFT`, `BUDDY_ARCHIVED`, `BUDDY_ADMINS_ONLY`, `BUDDY_YOU_BLOCKED`, `BUDDY_REQUEST_NEEDED`, `BUDDY_PERSON_UNAVAILABLE` | 403 | You can't write here: `BUDDY_` and the `sendBlock` |
+| `BUDDY_NOT_ALLOWED` | 403 | Not your message, or your role in the group does not allow it |
+| `BUDDY_TOO_LATE` | 403 | The time to edit or delete is over |
+| `BUDDY_NOT_CHANGEABLE` | 409 | This message can't be edited or deleted at the moment. Show the sentence as it comes, and nothing before somebody tries |
+| `BUDDY_LAST_OWNER` | 409 | Choose the next owner first |
+| `BUDDY_GROUP_FULL` | 409 | Above the group size; `details.max` |
+| `BUDDY_NOT_A_GROUP`, `BUDDY_MESSAGE_DELETED`, `BUDDY_THREAD_INVALID`, `BUDDY_REACTIONS_FULL`, `BUDDY_REQUEST_GONE`, `BUDDY_LIST_FULL` | 409 | It does not fit what is there now |
+| `BUDDY_MESSAGE_EMPTY`, `BUDDY_MESSAGE_TOO_LONG`, `BUDDY_MESSAGE_INVALID`, `BUDDY_NAME_EMPTY`, `BUDDY_MENTION_INVALID`, `BUDDY_PERSON_INVALID` | 422 | What was sent can't be used |
+| `BUDDY_CARDS_OFF` | 403 | `linkCards` is off |
+| `BUDDY_STICKERS_OFF` | 403 | `stickers` is off |
+| `BUDDY_AI_OFF`, `BUDDY_AI_MASTER_OFF`, `BUDDY_AI_NOT_IN_PLAN`, `BUDDY_AI_ROLE`, `BUDDY_AI_NO_TICKETS` | 403 | This helper is off; AI is off for the workspace; the plan; the role; no right to create tickets |
+| `BUDDY_AI_BUDGET` | 402 | The month's AI budget is used up |
+| `BUDDY_AI_NOT_HERE`, `BUDDY_AI_NOT_THIS`, `BUDDY_AI_GONE`, `BUDDY_AI_RUNNING` | 409 | Not in this kind of chat; no text to use; the answer was dropped, it still counts; the last request is not done |
+| `BUDDY_AI_RECEIVER` | 409 | The text would go to another AI service than the screen said; `details.receiver` |
+| `BUDDY_AI_FAILED`, `BUDDY_AI_PROVIDER` | 502, 503 | No usable answer; the provider chosen for HR data is not available, and the text went nowhere |
+| `BUDDY_WORD_BLOCKED`, `BUDDY_SITE_BLOCKED` | 422 | The workspace does not allow it. Which word is not said |
+| `BUDDY_TOO_MANY` | 429 | For each person: messages a minute (a setting), 30 edits, 60 reactions, 300 writes of any kind, 300 requests to `/changes`, 60 searches for people, 60 searches for messages 60 requests to `/cards` and 30 to `/ai/*` a minute; 20 AI requests an hour and 100 a day; 10 new groups, 20 buddy requests and 20 reports a day. `details.retryAfterSeconds` says when to come back |
+| `BUDDY_BUSY` | 503 | Too many people change this chat at once; try again |
+
+### Files
+
+The contract is `packages/shared/src/buddy-files.ts`: limits, kinds and their endings (`BUDDY_FILE_TYPES`), the sentences for refusals (`BUDDY_FILE_PROBLEM_WORDS`) and every answer.
+Show the attach button when `GET /status` says `can.sendFiles`; `limits.maxFileMb` is the largest size. A group or person you can't write to takes no files either.
+
+| Route | Sends | Answers |
+|---|---|---|
+| `POST /chats/:chatId/files` | `BuddyFileStartInput`: `name`, `bytes` | 201 `BuddyUpload` with `id`, `partBytes` and `parts` |
+| `PUT /chats/:chatId/files/:fileId/parts/:part` | the bytes of one part, `Content-Type: application/octet-stream`; parts count from 1 | 204, also when that part is there already |
+| `GET /chats/:chatId/files/:fileId` | | `BuddyUpload` of your own unsent file: `stored` lists the parts that arrived |
+| `POST /chats/:chatId/files/:fileId/finish` | | `BuddyUpload`: now it is checked |
+| `DELETE /chats/:chatId/files/:fileId` | | 204: an upload you did not send |
+| `POST /chats/:chatId/messages` | `BuddySendInput` with `files: [id, ...]`, 10 at most, in the order they are shown; `html` may be `""` | 201 when all are checked, else 202 `{ pending }` |
+| `GET /chats/:chatId/pending` | | `BuddyPendingList`: your messages that wait for their files |
+| `POST /chats/:chatId/pending/:id/rest` | | "Send the rest", without the refused files; also tries a `FAILED` one again. Answers like sending |
+| `DELETE /chats/:chatId/pending/:id` | | 204: the message and its files |
+| `GET /chats/:chatId/files/:fileId/content` | `Range` (one), `If-None-Match`, `If-Range`; `?download=1` | the file, 200, 206, 304 or 416 |
+| `GET /chats/:chatId/files/:fileId/preview` | | a small WebP picture, when `preview` is true |
+| `POST /chats/:chatId/files/:fileId/play` | | `BuddyPlayAnswer`: see *Playing* |
+| `POST /chats/:chatId/messages/:seq/forward` | `BuddyForwardInput` | like sending: the message in `toChatId`. Nothing is uploaded again |
+| `PUT /chats/:chatId/messages/:seq/pin` | `{ on }` | `BuddyMessageAnswer`. Whoever may write in the chat; 100 pins at most |
+| `GET /chats/:chatId/library` | `kind` `MEDIA`, `DOCUMENTS`, `LINKS` or `PINNED`; `cursor`, `limit` 10 to 60 | `BuddyLibraryPage`. Go on while `cursor` is not null, also after an empty page of links |
+| `GET /reports/:id/files/:place/content`, `/preview` | | A file of a reported message, for its reviewers. `place` is the `id` in `message.files`. Opening one is recorded, once in five minutes |
+
+**Sending, step by step.**
+
+1. Start. Cut the file into slices of `partBytes` and send them, one or two at a time for a file, three files at once. A part has exactly `partBytes` bytes, the last one the rest.
+   After 429 `BUDDY_TOO_MANY` or 408 `BUDDY_FILE_PART_SLOW` send the same part again, after `details.retryAfterSeconds` when it is there.
+2. After a lost connection or a reload ask `GET .../files/:fileId` and send the parts that are missing from `stored`. A part that is sent twice does no harm,
+   but not twice at the same moment.
+   **An upload that gets no new part for an hour (`BUDDY_FILE_LIMITS.pausedMinutes`) is deleted.** Then every route of it answers 404 `BUDDY_FILE_NOT_FOUND`: say "This upload was paused for too
+   long and has to start again", and start it from the beginning. Say so while it is paused as well: "Continue within an hour, or it starts again."
+3. `finish`, then send the message at any time: you need not wait for the check. With 202 show it at the end of the chat, for you only, with "Checking files".
+4. The event `{ kind: "files", chatId }` says that something of yours changed: ask `GET .../pending` (and `GET .../files/:fileId` for files still in the text field). The message itself comes with
+   the usual `message` event, and its `clientId` says which entry it replaces.
+5. `REFUSED`: name the files with a `problem` and offer "Send the rest" and "Delete". `FAILED`: show `reason`; offer the same two. `scannerAway`: "The check takes longer than usual. It is sent as soon as it is done."
+
+A finished file that is not sent is deleted after 24 hours. What was checked is what is sent: a finished file can't be changed. Whether the workspace still takes files of this name is asked again
+when it is sent or forwarded (`BUDDY_FILE_REFUSED`). Pictures (not HEIC) are drawn anew, so `bytes` can change with the check, and where and with
+what they were taken is gone. A picture has 25 million points at most (`picturePixelsMax`), a WebP 12 million (`webpPixelsMax`), all frames of a moving one together. A larger one is refused with the problem
+`PICTURE`, so ask the browser for its size before uploading it.
+
+**The picture of a group.** For its owners, a JPEG, PNG, WebP or GIF (`BUDDY_GROUP_PICTURE`). `POST /chats/:chatId/picture` takes what `POST .../files` takes and answers the same; then its parts and `finish`, as above. It is
+checked like every file, drawn as a still square, and put up by the server when it passed: nothing has to be sent. Until then only the person who chose it sees it, with `GET /chats/:chatId/picture`
+(`{ upload }`: `WAITING`, or `REFUSED` with its `problem`; null when there is none). Ask again on the event `files`; `chat` says that the group has another picture. When two owners choose one,
+the later choice counts. `DELETE` goes back to the initials. `pictureId` in `BuddyChatSummary` names the picture: `GET /chats/:chatId/picture/:pictureId/preview` (160 px) and `/content` (512 px), for
+people who are in the group. Another picture has another id, so what was loaded can be kept.
+
+**Showing.** Messages carry `files` (`BuddyFileView`), quotes and chat previews only kind and name. `shown` says what the app may show itself; null is "Download" only. `withdrawn`: something harmful was found later, "This file is
+no longer available". Load pictures, previews and PDF with `fetch` and the usual header and show them from a blob: an `<img src>` can't send the header, and there is no address that works without it.
+
+**Playing.** `POST .../play` right before setting `<video src>` or `<audio src>` to `url`. The answer sets a cookie for this one address (HttpOnly, one hour), so the browser can load the file in ranges. It is no share
+link: elsewhere it opens nothing, and each range asks again whether you may see the message. When the player reports an error, call it again and go on at the same second.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_FILES_OFF`, `BUDDY_FILES_ROLE` | 403 | Switched off for the workspace or not in the plan; not for your role |
+| `BUDDY_FILE_NOT_FOUND` | 404 | Not there, not yours, not checked, withdrawn, or in a message you can't see |
+| `BUDDY_FILE_REFUSED` | 422 | `details.problem` of `BUDDY_FILE_PROBLEM_WORDS` |
+| `BUDDY_FILE_TOO_LARGE` | 413 | `details.maxMb`. Pictures have a limit of their own, `pictureMbMax` |
+| `BUDDY_STORAGE_FULL`, `STORAGE_LIMIT_REACHED` | 409 | No space for chats, or in the workspace |
+| `BUDDY_UPLOADS_BUSY` | 409 | Three uploads are going on; one with no new part for 10 minutes does not count |
+| `BUDDY_UPLOADS_FULL` | 409 | 30 files, or 1 GB (`unsentMbMax`), are uploaded or on their way and not sent. Show the sentence |
+| `BUDDY_FILE_PART_SLOW` | 408 | One part took longer than 4 minutes. The connection is closed; send the part again |
+| `BUDDY_FILE_PART_SIZE`, `BUDDY_FILE_PART_TYPE`, `BUDDY_FILE_PART_UNKNOWN` | 400, 415, 404 | The part has the wrong size or type, or there is no such part |
+| `BUDDY_FILE_INCOMPLETE` | 409 | `finish` before every part arrived |
+| `BUDDY_FILE_UPLOADING`, `BUDDY_FILE_USED`, `BUDDY_FILE_NOT_SENDABLE` | 409 | Sending a file that is not finished, was sent, or was refused; `details.fileId` |
+| `BUDDY_FILE_WAITS` | 409 | It belongs to a message that waits: delete that one |
+| `BUDDY_PENDING_NOT_FOUND`, `BUDDY_PENDING_EMPTY` | 404, 409 | It was sent or deleted meanwhile; nothing is left to send |
+| `BUDDY_NOTHING_TO_FORWARD`, `BUDDY_PINS_FULL`, `BUDDY_FILE_NOT_PLAYABLE` | 409 | |
+| `BUDDY_CURSOR_INVALID` | 422 | Begin the library again |
+| `BUDDY_SCANNER_FAILED` | 503 | The scanner does not find what it must, so no new file is taken |
+| `BUDDY_FILES_UNAVAILABLE` | 503 | The storage can't be reached, or this file is being checked again because the scanner did not work when it was sent. Show the sentence; it can work in a few minutes |
+| `BUDDY_FILE_DAMAGED` | 500 | The stored bytes are gone or were changed |
+
+A person can start 200 uploads an hour, and a minute send 240 parts, open 600 files or ranges, and load 60 pages of a library. Of parts at most 6 at the same moment, and none twice
+(429 `BUDDY_TOO_MANY`). Parts, contents, previews and `pending` do not use up the general allowance per IP.
+
+### Live connection and catching up
+
+The contract is `packages/shared/src/buddy-live.ts`. For proxies and several servers see *Buddy Chat's live connection* in
+`docs/DEPLOYMENT.md`.
+
+| Route | Sends | Answers |
+|---|---|---|
+| `GET /stream` | the usual `Authorization` header; `again=1` when it is opened again | `text/event-stream`: `data: <BuddyLiveEvent>` and an empty line; a line with only `:` every 25 seconds |
+| `POST /stream/view` | `BuddyViewInput`: the chats and people on screen | 204. Typing and online status come for these only. `idle`: the app has not been used for `BUDDY_LIVE.awayAfterMinutes` |
+| `POST /stream/typing` | `BuddyTypingInput` | 204. Say it again at most every 3 seconds while typing |
+| `POST /catch-up` | `BuddyCatchUpInput`: the chats held on the device, each with its last `changeSeq` | `BuddyCatchUp`: what changed in them, which are closed, the chat list and the badge |
+
+- **Read it with `fetch`**, not `EventSource`: a token in the address is never accepted.
+- **Events carry ids and numbers**, never text or names. The routes above give the rest, and check again who may see it.
+- **After every `ready`, ask `/catch-up`.** The stream tells only what happens from then on.
+- **The end** is `{ kind: "bye", reason }`: `TOKEN` (get a new access token, then connect), `REFUSED` (ask `/status` first), `REPLACED` (a
+  fourth connection of the same person closed the oldest) or `SERVER` (try again after a few seconds). A connection that is not read for
+  too long is cut without one.
+- It is open to those who may write now. While chats can only be read, `/stream` answers 403 `BUDDY_OFF` or `BUDDY_NOT_IN_PLAN`, and
+  `/catch-up` still works.
+- Session, account, role, plan and the switch are checked again within 60 seconds for every open connection, and at once when they change
+  on the same server.
+- Somebody who is not in an `online` list is not known to be online. That is not the same as offline. `away` names those of the list whose
+  every open app is idle.
+- **Who is told about whom.** `online` and `away`: buddies, people in the same group, and in a direct chat once the other person has written in it, because opening one asks nobody. `/people/status`:
+  buddies, and people who have written in a chat or group the asker is in, as long as they can use Buddy Chat themselves. Never with a block between the two, and only while `onlineStatus` is on.
+- **Status.** An answer of `/people/status` can be up to 30 seconds old, the holidays in it a minute; modules, hiding, blocks and chats are asked again each time. `LEAVE` comes from a full
+  day of approved leave today, with the day they are back when that is within 14 days; `SHIFT_ENDED` from a planned shift or roster, never from a punch. The kind of leave, its reason, half days
+  and leave to come are never answered. Each part needs its module and plan. Who is not in the answer may have nothing to show, hide it, or not be yours to see: nothing says which.
+- **`hideStatus`** takes somebody out of `online`, `away`, typing and `/people/status`. **`hideReads`** works both ways: no `read` events, no names and no count, for others about them and for them about others.
+- These routes and `GET /chats/:chatId/changes` do not use up the general allowance. They have their own per IP, ten times as large, and
+  per person and minute 30 for `/stream`, 30 for `/catch-up`, 300 for `/changes`, and 240 for `/stream/view` and `/stream/typing` together
+  (429 `BUDDY_TOO_MANY`).
+- One server keeps connections open for at most 25 workspaces. For one more, `/stream` answers 503 `BUDDY_LIVE_UNAVAILABLE` with `Retry-After`
+  and `details.retryAfterSeconds`: ask `/catch-up` now and then until it works again.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_STREAM_GONE` | 409 | The connection named in `/stream/view` is closed, or another server holds it |
+| `BUDDY_LIVE_UNAVAILABLE` | 503 | The server is stopping, has connections for as many workspaces as it can, or can't open one now |
+
+### Searching
+
+`POST /search`, though it changes nothing: what somebody looks for must not stand in an address, where browsers, proxies and logs keep it. Contract:
+`packages/shared/src/buddy-search.ts`.
+
+- A message is found when it has **all** the words. A word is found by its beginning, from two written letters on, in any script; one letter only as a whole
+  word. Filters: `chatId`, `personId` (who wrote it), `from` and `to` (moments, `to` not included), `hasLink`. No words: 422 `BUDDY_SEARCH_EMPTY`.
+- Every hit is decrypted and checked against the rules above before it is given out. In groups the messages of people you blocked are left out.
+- `parts` is a piece of the message as plain text, the found words with `found: true`. Never make HTML of it by hand.
+- Each request does a fixed amount of work. So a page may have few hits, or none, and still have a `cursor`: send it back with the same search to go on.
+- `incomplete` is true while some messages, or the new text of edited ones, are not in the search tables yet and could not all be read, and when somebody is in
+  more than 500 chats (the ones with the newest messages are searched).
+
+### Reports
+
+Contract: `packages/shared/src/buddy-reports.ts`. Anybody who can read a message can report it: also in a chat they left, and while Buddy Chat is switched off. The
+message and up to five before it are copied under a key of the report's own. Nobody in the chat is told.
+
+| Route | Who | Sends | Answers |
+|---|---|---|---|
+| `POST /chats/:chatId/messages/:seq/report` | who can read it | `BuddyReportInput` | 201 `BuddyMyReport`; 200 when their report of it is still open |
+| `GET /reports/mine` | signed in | | `BuddyMyReports`: `lookedAt`, never what was decided |
+| `GET /reports/waiting` | signed in | | `BuddyReportsWaiting`: may they review, how many wait |
+| `GET /reports` | reviewers | `state` `OPEN` or `DECIDED`, `cursor`, `limit` | `BuddyReportList` |
+| `GET /reports/:reportId` | reviewers | | `BuddyReportView`. Written to the report's log each time |
+| `POST /reports/:reportId/reporter` | reviewers | `BuddyReporterInput`: why | `BuddyReporterName`. Written to the log |
+| `POST /reports/:reportId/decision` | reviewers | `BuddyDecisionInput` | `BuddyReportView` |
+
+- **Reviewers** are all super admins (whoever holds the role, also while working in another one) and the people in the setting `reportReviewerIds`, which may be empty.
+  They need an active Employee account; it is asked on every request. An External super admin learns how many reports wait, and nothing else. This opens no chat and no
+  other message. Reviewing works while Buddy Chat is switched off or not in the plan.
+- **A report about a reviewer's own message, and one they made, does not exist for them**: 404 `BUDDY_REPORT_NOT_FOUND`, and it is in no count of theirs. That goes for super admins too,
+  and for every other report of a message they reported. When nobody could decide it, super admins are told to add a reviewer (`needsReviewer`, the alert `REVIEWERS`), without details;
+  one whom it concerns only if it concerns all of them. The same rule decides for each super admin which problems about reports the dashboard shows.
+- `REMOVE` deletes the message for everybody in the chat, also in one on legal hold: the copy in the report is the record.
+- `PASS_TO_HR` raises a private case with the copies and the reviewer's note, not the reporter's name. Case and decision are stored together or not at all.
+  Whoever reported the message never gets that case, also as a member of the committee. `hrKinds` says which kinds HR takes; empty: don't offer it.
+- `DEALT_WITH` closes the report without calling it nothing: the note says where it is looked after. Nobody else is told, and the reporter hears only that somebody looked.
+- Reports are deleted a year after the decision, except in a chat on legal hold. This, and the notices to reviewers, go on while Buddy Chat is off.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_REPORT_NOT_POSSIBLE` | 409 | Your own message, a line of the system, or a text you can't see |
+| `BUDDY_MESSAGE_DELETED` | 409 | It was deleted before it was reported |
+| `BUDDY_NOT_REVIEWER` | 403 | Not a reviewer |
+| `BUDDY_REPORT_NOT_FOUND` | 404 | Not there, or not yours to decide |
+| `BUDDY_REPORT_DECIDED` | 409 | Decided already |
+| `BUDDY_REPORT_HR_CLOSED` | 409 | HR can't take this kind of private case now. Nothing was stored |
+| `BUDDY_REPORT_NOTE_NEEDED` | 422 | A note is needed for every decision but `NOTHING_WRONG` |
+
+### Investigations
+
+Contract: `packages/shared/src/buddy-investigations.ts`. For a serious case, named chats can be read for some days. Two people approve, and every view is logged. Off by default
+(`investigationsEnabled`), in the Enterprise plan only. No other route opens a whole chat to somebody who is not in it. Private chats can't be part of a request: the server doesn't have their text.
+
+| Route | Who | Sends | Answers |
+|---|---|---|---|
+| `GET /investigations/access` | signed in | | `BuddyInvestigationsAccess`: may they ask, may they approve, is there anything to see, how many wait for them. Never a refusal |
+| `GET /investigations` | asker (their own), approvers, super admins | `cursor`, `limit` 5 to 50 | `BuddyInvestigationList`, the newest first. Empty for everybody else |
+| `POST /investigations` | super admins and approvers | `BuddyInvestigationInput` | 201 `{ id }` |
+| `GET /investigations/:id` | as the list | | `BuddyInvestigationView`: request, approvals and log. Never a message |
+| `GET /investigations/:id/log` | as the list | `before`: `logBefore`, then `before` of each answer | `BuddyInvestigationLogPage`: older entries, 500 at a time, back to the first |
+| `GET /investigations/people` | whoever may ask now; 404 for everybody else | `q`, 2 letters or more | `BuddyInvestigationPeople`: at most 10 by name, `{ id, name, hasLeft }` and nothing else. Also people who have left |
+| `POST /investigations/:id/approval` | approvers | `BuddyInvestigationDecisionInput` with the `scopeHash` they were shown | `BuddyInvestigationView` |
+| `POST /investigations/:id/stop` | asker, approvers, super admins | | `BuddyInvestigationView`. At once |
+| `POST /investigations/:id/closing` | asker, after the approval | `BuddyInvestigationClosingInput`; once, it can't be changed | `BuddyInvestigationView` |
+| `POST /investigations/:id/chats/:position/messages` | asker, while access runs | `{ before? }` | `BuddyInvestigationPage`: 50 messages. Each call is an entry in the log |
+| `POST /investigations/:id/files/:fileId/open` | asker, while access runs | | the file, whole. An entry in the log |
+
+- **Everybody here needs an active Employee account.** An approver is somebody in `investigationApproverIds`, and counts three full days after another super admin confirmed them, for requests made after that.
+  `GET /settings` has `approvers` with `countsFrom`. Being a super admin is not enough to approve.
+- **Approvers are proposed and confirmed.** Adding people with `PUT /settings` makes a proposal (`approversProposal`), one at a time; taking somebody off works at once. `POST /settings/approvers`
+  `{ decision: "CONFIRMED" | "REFUSED", hash }` (super admin) answers the new view. `hash` stands for what was shown: who was proposed, by whom, who made each account and when, and the changes of the last 90 days
+  about signing in. Whoever confirms has an Employee account, signed in with a password, and is separate from whoever proposed it. Any super admin can refuse.
+- **Everybody a request needs has to be separate**, so that one administrator can't be several of them. `services/separate-people.ts` decides it, and nothing else does. Somebody depends on whoever set their
+  present password or address, made their account, made it active again, gave them a role with power or changed its type; on whoever could have been signed in as one of those or read the mail with the link;
+  and so on to the end. Two are separate when these lists, themselves included, have nobody in common: the asker and every approver from each other, and whoever proposed an approver from whoever confirmed them
+  and from that approver. It is asked with everybody together when proposing, confirming, asking, deciding and before each page and file. `cantDecide` (requests, `approvers`, `approversProposal.people`) says
+  why an approver can't decide, and what has to be done.
+- **When it can't be known, the answer is no**: a circle, too many steps, an account the directory, single sign-on or the platform made, or one without a record. Only what happened before the update counts as
+  nothing, otherwise no workspace that is there could use this. Without two separate super admins investigations can't be switched on (`locks.investigationsEnabled.by` is `PEOPLE`).
+- **Only a session that was signed in with a password asks, decides or reads**: whoever set up a sign-in provider could always be the one behind it. Changing a password that somebody else set changes nothing:
+  whoever set it can do that too. Another super admin has to reset it, or an emailed link that nobody with a part in the request could have read.
+- **And changes wait.** Any change of how an approver signs in (password, address, making the account active again), also their own emailed reset, starts their three days again. For an asker it ends reading
+  for good when somebody else made it or could have; after one of their own they wait three days. A change for the whole workspace (a sign-in provider, the sign-in rules, the mail server, the mails with a
+  sign-in link) means that for three days nobody but whoever made it proposes or confirms approvers, decides or reads: `waitsUntil`. Super admins and approvers are told of all of these, and a notice about the list of approvers names every
+  such change of the last 90 days. Whoever asks, approves or refuses gets a notice themselves. These warnings are mailed whatever the workspace switched off.
+- **Whoever is involved gets 404**, as for a request that does not exist: the people named in it, and everybody who was or had been in a chat that fitted it when it was made, also when several groups
+  fitted, super admins included. It is in no list, number or notice of theirs, and no answer says that something was left out. Whoever joins a chat later keeps what they could see and can stop it, but
+  can't decide.
+- **Two different approvers, never the asker.** One refusal closes the request. With the second approval the first approver is asked again: if they don't count any more, the request goes on waiting.
+- **The chats, the dates and the days of access can't be changed**: there is no route for it, and they are sealed with the approvals. Rows that differ open nothing any more; it is logged and the super admins are told.
+- **Whether a chat was found is not said when asking**, only after the approval (`result`). A chat the asker is or was in is refused.
+- **Reading** asks everything again for each page and file, and once more before the answer goes out. The entry in the log is stored first; without it nothing is shown. It leaves no trace in the
+  chat: no read mark, no live event. An answer has `no-store`. The end of access is told by the database's clock.
+- **From the approval until access ends the chats are kept** as on legal hold: nothing in them is edited or deleted, and nobody in them can be erased.
+- **The log** has numbers without a hole, and each entry depends on the one before: `logMissing`, `changed` and `logDamaged` show what somebody removed or changed in the database.
+  Damage stays visible whatever is written later. A request and its log are always compared as they were at one moment, and before damage is written down and access ends they are read again with the request locked.
+  `closedBecause` (the view of one request) gives the asker, and nobody else, the sentence of `BUDDY_INVESTIGATION_NOT_SEPARATE` when that is why `open` is false. At most 500 pages and files can be opened for one request within a day. Stopping works also with a damaged log.
+- **Switched off, or out of the plan**: the records stay readable to the same people and stopping works. Asking, approving, reading and closing answer 403. A request whose
+  time still runs has `paused`: `OFF` while it is switched off or out of the plan, `ROLE` for an asker whose role can't use it now, otherwise null. Switching on again does not make access longer.
+- `GET /status` has `investigations` while it is on: say `BUDDY_INVESTIGATIONS_NOTICE` where Buddy Chat says who can read a chat. The people in a chat are not told individually.
+- `GET /status` has `privatePossible` where people of the workspace can have private chat devices on this server (also for somebody who can't use Buddy Chat): the forms that reset a password warn then. The platform console's `GET /organizations` says the same per workspace as `privateChatPossible`.
+- Proposing, confirming, refusing or removing approvers, and switching it on or off, is told to all super admins and all old and new approvers (`buddy.investigation`).
+- The general audit log gets the number of a request when everything is over, not before, and names nobody. Records are deleted three years after access ended, and one year after the end of
+  a request that was never approved; not while somebody in it is on legal hold.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_INVESTIGATION_NOT_FOUND` | 404 | Not there, or not for this person |
+| `BUDDY_INVESTIGATION_NOT_ALLOWED` | 403 | Neither a super admin nor an approver who counts |
+| `BUDDY_INVESTIGATION_SIGN_IN` | 403 | Proposing or confirming approvers, asking, deciding or reading: somebody changed how people sign in, this session did not come through a password, or this person isn't separate from somebody with a part in the request |
+| `BUDDY_INVESTIGATION_NOT_INDEPENDENT` | 403 | Confirming approvers whom somebody they depend on proposed |
+| `BUDDY_INVESTIGATION_NOT_SEPARATE` | 403 | Reading: since the approval, one of those who approved could have become the asker, or nobody can say who could |
+| `BUDDY_INVESTIGATION_TWO_ADMINS` | 409 | Proposing approvers or switching on without two independent super admins |
+| `BUDDY_INVESTIGATION_PROPOSAL_CHANGED` | 409 | The proposal is not what was shown, or is decided |
+| `BUDDY_INVESTIGATION_OWN` | 403 | Deciding about their own request |
+| `BUDDY_INVESTIGATION_NOT_ASKER` | 403 | Reading or closing somebody else's request |
+| `BUDDY_INVESTIGATIONS_OFF`, `BUDDY_INVESTIGATIONS_NOT_IN_PLAN`, `BUDDY_INVESTIGATIONS_ROLE` | 403 | The switch, the plan or the role leaves it out |
+| `BUDDY_INVESTIGATION_OWN_CHAT` | 409 | A chat the asker is or was in |
+| `BUDDY_INVESTIGATION_APPROVERS` | 409 | Fewer than two other approvers count |
+| `BUDDY_INVESTIGATION_DECIDED` | 409 | This person has decided already |
+| `BUDDY_INVESTIGATION_CLOSED` | 409 | Decided, stopped or lapsed |
+| `BUDDY_INVESTIGATION_CHANGED` | 409 | It is not what the approver was shown |
+| `BUDDY_INVESTIGATION_WAITING` | 409 | Not approved yet |
+| `BUDDY_INVESTIGATION_ENDED` | 409 | Access has ended |
+| `BUDDY_INVESTIGATION_SCOPE_WRONG` | 409 | The rows are not what was approved. Nothing opens any more |
+| `BUDDY_INVESTIGATION_NO_CHAT` | 409, 404 | No chat, or several, were found; 404: no chat with this number in the request |
+| `BUDDY_INVESTIGATION_HAS_CLOSING` | 409 | The closing note is written |
+| `BUDDY_INVESTIGATION_DATES` | 422 | The last day is in the future |
+| `BUDDY_FILE_NOT_FOUND` | 404 | No such file inside the chats and dates, or it did not pass the check |
+
+### Short notices and personal choices
+
+Contract: `packages/shared/src/buddy-notices.ts`.
+
+- The live event `message` has `notify: true` for a direct message and for a mention. If that chat is not on the screen, ask
+  `GET /chats/:chatId/messages/:seq/notice`: `{ notice }`, or `{ notice: null }` for "show nothing", without a reason. The server looks at mute, blocks, what was
+  read meanwhile, working hours and the person's choice. Nothing older than ten minutes gets a notice.
+- `notice.text` is there only when the workspace (`showTextInNotifications`) and the person both allow it.
+- `GET /choices` and `PUT /choices` (`BuddyChoicesInput`: only what changes) answer `BuddyChoicesView`: notices, their text, what happens outside working hours,
+  the email about missed mentions, and `hideReads` and `hideStatus` (*Live connection*). `workspace` says what the workspace leaves to choose.
+- **Working hours** are those of the person's shift or roster for the day, else the workspace's working day, with an hour before and after. Days off,
+  holidays and full days of leave are outside. The badge counts always.
+- **The email about missed mentions** (`buddy.mentions`) is sent only where the workspace switched it on: when a mention stays unread for an hour, at most every four
+  hours, with the number of messages and nothing else.
+
+A person's own data export holds the messages and drafts they wrote, the reports they made and their choices, and nothing of other people (nor that somebody reported them); the one HR prepares holds none and says
+so. Erasing a person empties their messages and removes their drafts, reactions, saves, contacts and choices, the reports about their messages, and their name and note
+in reports they made. It is refused (409
+`HR_RETENTION_BLOCKED`, the blocker `CHAT_HELD`) while a chat they are or were in is on hold because of somebody else.
+
+### Private chat
+
+Contract: `packages/shared/src/buddy-private.ts` (and `buddy-private-envelope.ts` for what is inside a sealed copy). Private chat is a trial that no independent outside team has reviewed
+([DEPLOYMENT.md](DEPLOYMENT.md#trying-private-chat-on-a-test-server)). It is for two people. The devices seal the text; the server stores the sealed copies and public keys, and gets the text only of a message that somebody reports.
+
+All routes are under `/api/buddy/private`, for a browser session only (never an access token). Behind them stands one door: while Private chat is `OFF` for the caller, every
+address there, also one that does not exist, answers the same 404 `BUDDY_PRIVATE_NOT_FOUND`. The mode is `OFF`, `TRIAL`, `STOPPED` or `ON`. `ON` needs an outside review, which
+there has not been. While it is `STOPPED` (`details.reason`: `SETTING`, `PLAN`, `TRIAL_ENDED`, `TRIAL_FULL` or `PULLED_BACK`), what is on a device can still be read and reported,
+and devices can be removed; setting up, joining, approving, looking for people, opening a chat and sending are refused.
+
+| Route | Sends | Answers | While stopped |
+|---|---|---|---|
+| `GET /state` | | `BuddyPrivateState`: mode and reason, the trial, own devices, whether this browser is one, whether something waits, the keeping time and the server's clock | yes |
+| `POST /devices` | `{ name, password?, code? }` | 201 `BuddyPrivateNewDevice`: set up, or ask to join | no |
+| `POST /start-again` | the same | 201; removes everything of the caller first | no |
+| `DELETE /devices/:id` | | 204: remove, or refuse one that waits | yes |
+| `POST /devices/:id/approve` | the main device's signature | `{}` | no |
+| `POST /devices/here/share` | `{}` | `BuddyPrivateShare`: the server's half of the storage key, for this browser alone | yes |
+| `POST /keys/upload`, `POST /keys/query` | what the library sends | what the library expects | yes |
+| `POST /keys/claim`, `POST /keys/identity`, `POST /keys/signatures` | what the library sends | what the library expects | no |
+| `GET /events/:userId` | | `BuddyPrivateEvents`: changes of devices, of yourself or of somebody you have a private chat with | yes |
+| `GET /people` | `q` | `BuddyPrivatePeople`: colleagues you may write to, and whether they are set up | no |
+| `GET /chats` | | `BuddyPrivateChats`: with whom, and when something was sent last. Never a text or a count | yes |
+| `POST /chats` | `{ userId }` | the chat with this person, made when there is none | no |
+| `POST /chats/:chatId/messages` | `BuddyPrivateSendInput`: `id`, `commitment`, `silent`, one sealed copy for each device, `leftOut` | 201 `BuddyPrivateSent`. The same `id` again gives the first answer | no |
+| `GET /inbox` | `after`, `removedAfter` | `BuddyPrivateInbox`: the copies waiting for this device, the number of keys left, and what the workspace removed | yes |
+| `POST /inbox/received` | `{ ids }` | 204. Only then are the copies deleted | yes |
+| `POST /reports` | `BuddyPrivateReportInput`: `chatId`, `reason`, `note?`, `message`, `earlier` | 201 `BuddyPrivateReported`; 200 when their report of it is still open | yes |
+
+- **Every change of who can read asks who is there again.** Setting up, joining and starting again need the password or a code of the authenticator app; an account with neither (single sign-on) must have
+  signed in within the last 10 minutes. They need a session with "Remember me". A push subscription and a share of the storage key are never given to an access token.
+- **A device waits** until the main device (the first) approves it, for one day at most. A person has at most 3 devices and one waiting. A device not opened for 90 days is removed, and the list warns from day 60.
+- **Sending is checked under locks**: the switch, both accounts, the block and contact rules, the sending device, and that the devices named are exactly those of both people. A blocked sender gets the answer
+  for somebody without a device; a block is never told. A copy of a device that is full is refused with `full`, without saying why.
+- **A copy is deleted** once its device says it has it, and after 30 days at the latest.
+- **Reports** bring the exact text and its opening. The server makes the commitment again: `PROVEN`, `NOT_PROVEN` (the entry is gone or only a mark is left), or a refusal, also of what can't have been
+  sent: a time to come, a device the author never had, a chat nobody wrote in. A reviewer also sees `NO_TRACE`, when an entry should be there and is not; the reporter's answer says `NOT_PROVEN` then.
+  The time of a message that is not proven is the reporter's word. The opening is not stored. The report is
+  read and decided with all others ([Reports](#reports)): `chatKind` is `PRIVATE`, `chatId` 0, it has `proof`, and the decision is `NOTHING_WRONG`, `DEALT_WITH` or `PASS_TO_HR`, never `REMOVE`.
+  `GET /buddy/reports/mine` leaves it out.
+- **The live event** `private` carries `chatId` 0 and says only "ask again". A push or a notice says who wrote, never a text.
+- **Limits** (`BUDDY_PRIVATE_LIMITS`): a text of 8,000 characters; a request of 1 MB; 5 set-ups a day; 10 password or code tries an hour; 60 new chats or looks for keys an hour and 10 for each device;
+  60 requests a minute to `/events` and `/people`, and to `/chats`; 60 a minute and browser to each of `/inbox` and `/inbox/received`; 30 a minute to `/reports`, and reports count among a person's 20 a day.
+  A message also counts among the workspace's messages a minute. A device holds at most 1,000 waiting copies, 300 of one chat.
+
+| Code | Status | When |
+|---|---|---|
+| `BUDDY_PRIVATE_NOT_FOUND` | 404 | Private chat is off for you, or there is no such chat, person or device for you |
+| `BUDDY_PRIVATE_STOPPED` | 409 | `details.reason` says why. Reading goes on |
+| `BUDDY_PRIVATE_NO_DEVICE` | 409 | This browser is not one of your devices |
+| `BUDDY_PRIVATE_WAITING` | 409 | This device has not been approved |
+| `BUDDY_PRIVATE_NOT_HERE` | 403 | No "Remember me", or another browser than the device was set up in |
+| `BUDDY_PRIVATE_SIGN_IN_AGAIN` | 403 | Password or code wrong or missing; `details.needs` is `PASSWORD`, `CODE`, `PASSWORD_OR_CODE` or `FRESH` |
+| `BUDDY_PRIVATE_TOO_MANY_DEVICES` | 409 | Three devices, or one waiting already |
+| `BUDDY_PRIVATE_KEYS` | 409 | Another identity exists, this is not the main device, or the keys are not this device's |
+| `BUDDY_PRIVATE_DEVICES` | 409 | The devices named are not the ones there are now; `details.devices` and `details.full` |
+| `BUDDY_PRIVATE_BLOCKED` | 403 | `details.block` says which rule |
+| `BUDDY_PRIVATE_PROOF` | 422 | The reported text and its opening don't fit what was sent |
+| `BUDDY_REPORT_NOT_POSSIBLE` | 409 | Your own message |
+
+- **Records.** Private messages are outside search, AI help, file checks, blocked words and sites, investigations and the dashboard. The keeping time marks the server's entries and forgets the marks 90 days later;
+  each device deletes its own messages. A legal hold on either of two people keeps entries and marks, never a text, and copies still end after 30 days. A person's own export lists their devices and the times they
+  sent something (at most the newest 10,000), without names; the one HR prepares holds none. Erasing removes devices, keys, waiting copies and events; the person's entries become marks for 90 days, and the erase
+  is refused (409 `HR_RETENTION_BLOCKED`, `CHAT_HELD`) while a private chat of theirs is held. A person who leaves, or whose password or address an administrator changes, loses their devices and waiting copies.
+
+## The installed app and notifications on devices
+
+Contract: `packages/shared/src/push.ts`. How to set it up: [DEPLOYMENT.md](DEPLOYMENT.md#the-installed-app-and-notifications-on-devices).
+
+Public, and the same for everybody at an address:
+
+- `GET /api/app/config`: `{ serviceWorker }`. `false` tells browsers to remove the service worker. It needs no workspace.
+- `GET /api/app/manifest.webmanifest`: name, colours, icons and shortcuts, with the workspace's own name and logo when it has them.
+- `GET /api/app/icon/:kind`: `192`, `512`, `maskable-512` or `apple-180`, drawn from the workspace's logo. 404 without one.
+
+For whoever is signed in, under `/api/push`:
+
+- `GET /`: `PushView`: `reason` (`SERVER`: no key, `OFF`: the workspace's switch, `null`: on), the public key, the person's choices and their devices. A device's address is never answered.
+  `endsWithBrowser`: this sign-in was made without Remember me, so nothing can be switched on here. `idleMinutes`: `SESSION_IDLE_TIMEOUT_MINUTES`, after which notifications stop too.
+- `POST /devices` with a browser's `PushSubscription.toJSON()`: `{ id }`. It belongs to this person and this session. Only addresses of the push services of Google, Apple, Mozilla and
+  Microsoft are taken (422 `PUSH_SERVICE_UNKNOWN`). Ten for each person; one more takes the place of the one used longest ago. 409 `PUSH_OFF` while they are off,
+  409 `PUSH_SESSION_SHORT` for a sign-in without Remember me.
+- `POST /devices/check` with `{ endpoint }`: `{ state, id }`. `OFF`: end the subscription in the browser. `RENEW`: the server's key changed, subscribe again.
+- `DELETE /devices/:id` removes one, `POST /devices/:id/test` sends one that says it works (502 `PUSH_NOT_TAKEN`, 409 `PUSH_OFF`).
+- `PUT /choices` with only what changes: `chat`, `tickets`, `time`, `other`, `showNames`, `outsideHours` (`HOLD`, `SEND`).
+- `GET /settings` and `PUT /settings` `{ enabled }`, super admins only. 409 `PUSH_NO_KEY` without a key.
+- `POST /api/notifications/:id/open`: `{ link }`, and marks it read. A push names a notification only by its number; the app asks here where to go.
+
+20 changes, 60 checks and 5 tests in ten minutes for each person (429 `PUSH_TOO_MANY`).
+
+**Who gets a push.** For each notification in the bell and each chat notice, the server looks at the moment of sending: the switch, the person's choices and hours, that the session of the
+device is still valid, does not end with the browser and is not held at a new password or at setting up two-factor sign-in, what was read meanwhile, and for a chat also mute, blocks
+and whether the person may still use it. One that is tried a second time is decided anew. Each push service has a line of its own, workspaces take turns in it, and a service that does not
+answer is left alone for half a minute at a time. A device ends with a sign-out, a password change, the end of
+access, and when somebody else signs in at the same browser.
+
+**What it says.** Fixed words for each area, such as "There is news about your work.", and a chat's sender only where the person allows it. A person's own data export lists
+their devices and choices; HR's copy does not.
+
 ## People (HR)
 
 Everything under `/api/hr`, behind the session (no API-key scope, no MCP tool, and Ask AI never reads
@@ -4471,7 +5082,7 @@ Not-found: `HR_RETENTION_CASE_NOT_FOUND`.
 
 ### Payroll hand-off
 
-No salary is calculated. The files carry attendance and leave days, and the stored fields HR chooses.
+No salary is calculated here (see [Salary and tax](#salary-and-tax)). The files carry attendance and leave days, and the stored fields HR chooses.
 
 | Route | Permission | Purpose |
 |---|---|---|
@@ -4480,11 +5091,261 @@ No salary is calculated. The files carry attendance and leave days, and the stor
 | `POST /payroll/:month/lock-approval`, `/lock-sent-back` | `hr:approve` | Approve or send back; never the requester |
 | `POST /payroll/:month/reopen-requests` | `hr:payroll` | Request a re-open (decided in Approvals) |
 | `GET /payroll/:month/changes` | `hr:payroll` | What changed since the lock |
-| `GET /payroll/:month/export.csv` | `hr:payroll` | Provider export (`profile`, `corrections`, `version`; `bank=1` also needs the setting and `hr:sensitive:view`) |
+| `GET /payroll/:month/export.csv` | `hr:payroll` | Provider export (`profile`, `corrections`, `version`; `bank=1` also needs the setting and `hr:sensitive:view`; `benefits=1` needs the benefits module and `hr:benefits`, adds currency, deductions, company share and allowances in four columns, and is refused with `corrections=1`) |
 | `GET /payroll/:month/fnf.csv`, `/register.csv` | `hr:payroll` | F&F inputs; attendance register |
 | `GET /profile/me/payroll` | signed in | Your own payroll days |
 
 Errors: `HR_PAYROLL_MONTH_NOT_FOUND`, `HR_PAYROLL_VERSION_NOT_FOUND`, `HR_PAYROLL_FORBIDDEN`, `HR_PAYROLL_BANK_FORBIDDEN`, `HR_PAYROLL_EXPORT_LIMIT` (429).
+
+### Salary and tax
+
+Under `/api/hr/salary`, module `salary` (Team and Enterprise, never Starter; off by default in the plan, on the platform and in the
+workspace). Its pages are People > Salary runs, Salary set-up, and My space > My salary for one's own results. The contract is
+`packages/shared/src/hrms-salary.ts`. The program moves no money, files nothing and gives no tax advice.
+
+**Amounts** are rupee text (`"48250.00"`), never numbers. **Months** are `YYYY-MM`.
+
+**Who.** Six rights, `prepare`, `approve`, `setup`, `view`, `proofs` and `files`, given by naming people (`PUT /setup/access`) or with the permission keys
+`hr:salary:prepare`, `hr:salary:approve`, `hr:salary:setup`, `hr:salary:view`, `hr:salary:proofs`, `hr:salary:files`. No role holds one from the start, not even the super admin,
+and `hr:pay` doesn't include them. Everybody else gets `404 HR_SALARY_NOT_FOUND`, so nobody learns what exists.
+
+**Not checked.** Until the platform owner has recorded a professional's overall approval for the calculation as it is now, `trial` is true
+and `notChecked` is "Not checked by a payroll professional." on every run, result and list. Show it. A trial can be worked out and
+compared; sending and approving it are refused. An approved or paid run keeps what it was when it was approved: when the approval ends later,
+`notChecked` stays null and `approvalEnded` says so in a neutral sentence. The same for one's own results and the file with one's own data.
+
+**Legal rules.** The rules belong to the installation. While one that everybody needs is not approved for a month, `legal` of the set-up and
+of an open run names them and says who can approve them, and starting or working out answers `409` with the same text. `legalStates` names
+the states whose rules are missing: only their people are refused.
+
+**Shares.** A contribution line has `share`: `OWN` (from the person's pay) or `EMPLOYER` (paid by the company on top), and its label says it.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /access` | signed in | `{ prepare, approve, setup, view, proofs, files, own, tax, notChecked }` for the menu and the notice; all false while the module is off. `notChecked` is the notice, or null once it is approved; whoever has nothing to do with salary always gets the notice |
+| `GET /me`, `GET /me/:month` | employees, while `peopleSeeOwn` is on | Your own approved months (`{ notChecked, months }`) and one result. One that is a final settlement has `settlement` with its `lastDay` and two `payments` (`part`, `amount`, `dueOn`, `paidOn`); it is null for a usual month. A step that quotes what somebody typed about you in the set-up says to ask HR instead. Nothing before the approval, never anybody else's: the person is the one signed in. `404` while the setting is off, `409 NOT_AN_EMPLOYEE` for an External account. Each opening is recorded (`hr.salary_own_results_viewed`, `hr.salary_own_result_viewed`) |
+| `GET /people?q=&page=` | prepare, approve, setup, view, proofs | To choose somebody without `hr:view`: `{ items: [{ id, name, employeeCode, jobTitle }], total, page }`, 20 a page, `q` at least 2 letters of the name or employee ID. Employees, also those who have left; never yourself or an erased person |
+| `GET /pay-lines?month=` | setup, prepare | `{ month, items: [{ name, wageClass, waits }] }`: every name pay is recorded under, with its approved class (null: none) and whether one waits |
+| `GET /setup/access`, `PUT /setup/access` | super admin | Who is named, `peopleSeeOwn` ("People can see their own results", off at first), and `keepYears` (least years results are kept; null: nothing is deleted). Nobody names themselves. An External account can be named, for example an outside payroll accountant; `people` marks it with `external`. The other super admins and everybody whose rights changed are told; the other super admins are also told when `peopleSeeOwn` is switched |
+| `GET /setup/access/people?q=&page=` | super admin | Whom a right can be given to: active people but yourself, `{ id, name, employeeCode, jobTitle, external }`, 20 a page, `q` at least 2 letters |
+| `GET /setup?month=&userId=` | setup | The dated entries, `missing` (what stops a run, in the order to do it), `legal`, `legalStates`, `setupHint` (while fewer than three people set up), `suggested` values, people without an entry. Without a month it is the one that is paid next. Whoever entered something about a person that was refused finds it with the reason, until something newer is entered. Each opening is recorded |
+| `GET /setup/people?all=&page=` | setup | What is stated about everybody: `{ items, total, page }`, 50 a page, by name; `?all=1` with rejected, withdrawn and replaced ones. Your own has no values, note or names of who entered and decided it. Recorded |
+| `GET /setup/sites?month=` | setup | `{ month, items: [{ id, name, state }] }`, the work sites with their approved state. Nothing else of a site |
+| `POST /setup/entries` | setup | `{ entries: [1 to 500] }`, all or nothing. Kinds `POLICY`, `PART`, `SITE`, `REGISTRATION`, `PERSON`, `ACCOUNTS` (the accounts of the journal). A part with the class `IN_KIND` is refused. Answers `{ added }` |
+| `POST /setup/entries/decide` | setup, another person | `{ ids, decision: APPROVE or REJECT, note }`, all or nothing. Answers `{ decided }` |
+| `POST /setup/entries/:id/withdraw` | who entered it, nobody else | Answers `{ ok: true }` |
+| `GET /rules` | prepare, approve, setup, view | The legal rules, their source and standing, and the months that used them |
+| `GET /loans`, `/recoveries`, `/one-offs` | prepare, approve, view | `{ items, total, page }`, 50 a page, the newest first; `?page=`, `?userId=`, and `?all=1` with finished ones. A payment made once has its `wageClass`, and `bonusYearId` if it pays an approved statutory bonus (else null); one closed by hand has its `closedReason`, apart from the agreement. Never your own |
+| `POST` on the same; `PUT /:id`; `POST /:id/close` | prepare | Enter, change (`{ version, item }`; of a loan in use the instalment only; what an approved run carried forward can't get a later month or a lower amount), close (`{ version, reason }`). Never your own |
+| `GET /runs`, `GET /runs/:id` | prepare, approve, view | The runs; one run with totals, counts, `refused`, `leftOut`, `unusual`, `closed`, `undecided`, `blockers`, `approveBarred`, `stopped`, `legal` and `can`. Somebody left out or put back since the last calculation is in `leftOut` with `waits` (`OUT`, `BACK`) and counted already |
+| `GET /runs/:id/people?q=&state=&page=` | same | `{ items, total, page }`, 50 a page. Your own line has `own: true` and no amounts |
+| `GET /runs/:id/people/:userId` | same, never your own | One result with every step, rule and source; a line of pay carries its `wageClass`. Each opening is recorded (`hr.salary_result_viewed`) |
+| `POST /runs` | prepare | `{ month }`. One run for a month; asked again it answers the same run |
+| `POST /runs/:id/calculate` | prepare | `{ seen }`. Works in the background: ask `GET /runs/:id` until `state` is not `CALCULATING` (`done` of `total`) |
+| `POST /runs/:id/people/:userId/note` | prepare | `{ seen, code, note, provider? }`: `LEAVE_OUT`, the reason for an unusual change, `COMPARE_<field>` with the provider's amount in `provider`, or `COMPARE_NOT_IN_FILE`. An empty note removes it |
+| `POST /runs/:id/leave-out` | prepare | `{ seen, userIds: [1 to 500], note }`: several people with one reason, all or nobody. Never yourself |
+| `POST /runs/:id/compare` | prepare, approve, view | `{ rows: [{ person, values }] }`, `person` an email or employee ID. Nothing of the file is stored. `counts.unexplained` are the differences, and the people who are not in the file, without an explanation: one holds for one result and one amount of the provider only (`explained`). `counts.notCompared` are the rows not compared: `unknownRows`, `settled` (paid by a final settlement) and `ownRow` |
+| `POST /runs/:id/send` | prepare | `{ seen, fingerprint }` |
+| `POST /runs/:id/approve` | approve | `{ seen, fingerprint }`, of the figures on the screen. Never anybody who had a hand in the run, was left out of an earlier one of the month that was thrown away, or has something special about their own pay in it (`approveBarred` says why) |
+| `POST /runs/:id/send-back` | prepare, approve | `{ seen, reason }` |
+| `POST /runs/:id/mark-paid` | prepare, approve | `{ seen, paidOn, reference }`. Its expense batches are paid with it |
+| `POST /runs/:id/discard` | prepare | `{ seen }`, before the approval |
+| `GET /corrections?page=` | prepare, approve, view | `{ items, total, page, toCheck }`, 50 a page; `toCheck` (first page only) are approved months whose records changed since |
+| `POST /corrections/check` | prepare | `{ month }`. Works the approved month out again and proposes the difference |
+| `POST /corrections/:id/decide` | prepare | `{ version, decision: ACCEPT or REJECT, note }`. An accepted one goes into the next run. Never your own |
+| `POST /corrections/:id/reopen` | prepare | `{ version }`. A rejected difference is not proposed again by itself. This opens it, if working the month out again still gives the same one |
+| `POST /corrections/:id/returned` | prepare | `{ version, lines: [{ code, amount }], note }`. An authority has given back what was too high. On the last paid correction of a person and month (`canRecordReturn`), up to `stillTooHigh`. Never your own. The person's own part goes to them with the next approved run |
+
+| `GET /settlements` | prepare, approve, view | Final settlements, without amounts: `{ items, waiting }`, each item with its `exitId`; `waiting` (for prepare) are accepted exits whose last working day has come. Never your own |
+| `GET /settlements/:id` | same, never your own | One settlement: `run` (as `GET /runs/:id`), `decisions`, `suggested`, two `payments`, `can`. Each opening is recorded |
+| `POST /settlements` | prepare, never your own | `{ exitId }`. One for an exit; the same person asked again gets the same new one |
+| `PUT /settlements/:id/decisions` | prepare | `{ seen, decisions }`: service, gratuity held back, notice, unused leave in half days and the amounts for the tax-free part, each with a written `note`. All at once, and only while it isn't sent |
+| `POST /settlements/:id/paid` | prepare, approve | `{ seen, part: WAGES or GRATUITY, paidOn, reference }`. It is `PAID` when every part with an amount is paid |
+| `GET /bonus`, `GET /bonus/:id` | prepare, approve, view | The statutory bonus of each accounting year; one with `decisions`, `decidedBy`, `named` (the names of the people in the decisions), `counts`, `days`, `everybody`, `thirdNeeded`, `totals`, `blockers`, `approveBarred`, `approvalEnded`, `stopped` and `can`. Opening one is recorded |
+| `GET /bonus/:id/people?q=&state=&page=` | same | `{ items, total, page }`, 50 a page: the twelve months, the days worked, the steps and the amounts of each. Your own line has `own: true` and nothing else. Recorded |
+| `POST /bonus` | prepare | `{ firstMonth }`, the first month of the accounting year. Two years can't overlap |
+| `PUT /bonus/:id/decisions` | prepare | `{ seen, decisions }`: the percent (null: the least by the rule), minimum wages by state, whether a bonus paid during the year is taken off, people treated differently (left out, another minimum wage, or `days: { worked, recorded, withoutRecord, workedOnDayOff? }`), one decision for everybody (`everybody: { countUntracked: true, mark, note }`), and the month of the salary run that pays it, each with a note. A percent outside the approved rule is `422 HR_SALARY_INVALID` at once. Never about yourself, and days only where attendance leaves them open and as many as there can be |
+| `POST /bonus/:id/calculate`, `/send`, `/discard` | prepare | `{ seen }` |
+| `POST /bonus/:id/approve` | approve | `{ seen }`. Never anybody who had a hand in it, gets the bonus, or is named in the decisions of an earlier one that was thrown away |
+| `POST /bonus/:id/send-back` | prepare, approve | `{ seen, reason }` |
+
+A run goes `NEW`, `CALCULATING`, `READY`, `SENT`, `APPROVED`, `PAID`, or `DISCARDED`. Send the `seen` of the last answer with every
+change; use `can` for the buttons and `blockers` for the reasons. An approved run never changes: a difference found later is a correction in
+a later month. The approver must not have started, worked out, sent or noted the run, nor entered a loan, a payment or a correction in it,
+nor given money up since the last approved run: closed a loan or recovery, put it off to a later month, made its amount, instalment or interest lower, or rejected an
+overpayment or missed contributions (`closed` lists those, `how` says which). Nor can somebody approve a run with a payment made once, a loan,
+a recovery, a correction (`undecided` ones too), an amount owed, another agreed pay or an unexplained change of their own.
+At the approval the records are read again: when anything differs from what was sent, the run goes back to `READY` with `outOfDate`.
+
+**When the pay is not enough.** Income tax takes at most what the other required deductions leave; `figures.taxNotTaken` is the rest, and later
+months of the tax year catch up. Repaid expenses are never used for a deduction, so `owed` and `netPay` can both be above zero. What is
+`owed` becomes a recovery in the next month.
+
+**Corrections.** `earnings` is paid, or taken back within the limit for deductions. Missing contributions (`lines`) are made either way.
+Contributions that were too high (`tooHigh`) are listed and must be put right with the authority. Until it has given them back nothing is paid back. They count as contributed, line by line, so a later correction upwards
+uses them first (`usedUp`) and only takes and pays what is above them. When the authority has given something back, record it
+(`/corrections/:id/returned`); from then on it is taken and paid again.
+A rejected correction that is opened again is worked out anew against the last paid one, with every return recorded since.
+
+**Returned contributions.** The part of a recorded return that was taken from the person's pay (provident fund, State Insurance, professional
+tax, welfare fund) belongs to them. The next approved run pays it, once, as a line of its own: `figures.returned` and `figures.returnedTotal` of
+the result, `totals.returned` of the run. It is treated like a repaid expense: not in `gross`, not wages, not taxed, no base for a contribution,
+professional tax or the 50% test, and never used for a deduction, not even when something is `owed`. People who have left get it too. A run that
+is thrown away leaves it open for the next. Whoever recorded the return can't approve the run that pays it, nor a later run with a correction that builds on it.
+The company's part is not paid to anybody here. Whether a returned contribution is taxable for the person is a question for the payroll professional; the program does not tax it.
+
+**People who have left.** A correction, an expense, or the rest of a loan or a payment made once still gets a result of its own in the next run.
+What can't be settled stands in `blockers` with the person's name until it is settled, closed or explained by a note.
+
+**The final settlement.** A run of `kind: "SETTLEMENT"` about one person. It begins from an accepted exit and goes through the same
+`/runs/:id/calculate`, `/send`, `/approve`, `/send-back` and `/discard`; `GET /runs` lists months only. It holds the last month's pay, gratuity,
+unused leave, notice paid or not served, what is left of loans and what is owed. Types: `packages/shared/src/hrms-salary-settlement.ts`.
+- It needs approved rules `LEAVING_PAY_DAYS`, `GRATUITY` and `EXIT_EXEMPTIONS` for the last day (`409 HR_SALARY_STATE` says which is missing), the
+  policy `LEAVE_ENCASHMENT` with a `basis` when leave is paid, a part called "Notice pay" when notice is paid, and an account that is closed.
+- The attendance is the locked month, or that of today while the month isn't locked and nothing about the person waits.
+- `payments` has two amounts with two last days: `WAGES` (everything but gratuity) and `GRATUITY`. A day of payment that would move the tax
+  into another year than the one it was worked out for is refused. Gratuity due in another tax year gets the flag `OTHER_TAX_YEAR`: the figures are not
+  changed, and a note with what a professional said is needed before it is sent.
+- It never takes the expense batches of the month. While a settlement of a month isn't approved, the run of that month can't be sent;
+  afterwards the person is in the month's `settled` and is not paid there. Corrections look at months only.
+- Nobody is paid twice for the same time. One settlement of a person at a time can be unfinished. A settlement is `409 HR_SALARY_STATE` when it begins, and
+  has a `stopped` when it is worked out, sent or approved, while the end of an earlier settlement of theirs (approved here, or recorded by hand on another exit) is
+  not before their joining day, or lies in the same month as this last working day, and when the page of its own exit has a day of payment entered by hand.
+  Somebody taken on again needs the day they came back as their joining day. `earlier` lists the approved ones of before with the leave they paid; then
+  `suggested.leaveDays` is null. `earlier[].taxFreeUsed` is `{ gratuity, leave }`, the amounts free of tax up to and with that settlement. Decisions that say
+  less was used before are refused as `TAX_FREE_USED`.
+- An exit nobody settled before a new joining day was entered can't be settled any more; the refusal says to work it out by hand, pay it and enter the day on
+  the page of the exit.
+- Settled and then active again in that month (also when the account keeps its old last working day), or with another last working day: the run of the month has them in `refused` as `SETTLED_IN_MONTH` until the account
+  is put right or they are left out with a reason.
+- A month that would pay somebody whose accepted exit has no settlement yet has the flag `NOT_SETTLED` without a reason: once it is approved there can be no
+  settlement, so it goes on only with a note, or after the settlement was begun or they were left out. `unusual[].exitId` is the exit to begin it for. An account
+  that was closed without an accepted exit has the flag too, with `exitId: null` and a `detail` that says so.
+- Somebody paid again after a final settlement with the joining day of before has `PAID_AFTER_SETTLEMENT` without a reason; `detail` names the settlement's last day
+  and the days no run or settlement has paid. It is asked until an approved run has paid them.
+- A settlement that pays unused leave although an earlier one did too has `LEAVE_PAID_BEFORE` without a reason; `detail` has the days of each.
+- A month that pays days of work to somebody whose settlement is recorded as paid on the page of the exit has the flag `SETTLED_BY_HAND` without a reason, with the
+  day in `unusual[].detail`. It goes on only with a note, or without them. Recorded after the figures were worked out, it makes the run out of date.
+- Taken on again in the same tax year: the tax of the later months and of a second settlement counts what was approved here before (taxable pay, professional tax,
+  tax taken), once. Figures of the set-up (`opening`) that reach up to the last of those months take their place. Refused, with what to enter: `EARLIER_MONTHS_DIFFER`
+  (the set-up says less than what was approved here, also in the present employment, or something else), `EARLIER_BY_HAND` (a settlement paid by hand in this tax
+  year needs its figures in `opening`), `EARLIER_TWICE` (the person declared an earlier employer for days they were employed here) and `OTHER_JOINING_DAY` (the
+  locked month has another joining day than the account).
+- What belongs to which employment is asked by the day. Taken on again in the month of the last day: no run pays the rest of that month, and the next one is
+  refused as `EARLIER_BY_HAND` until `opening` reaches it, with the pay that was worked out by hand.
+- Taken on again after an accepted exit of this tax year that is neither settled here nor recorded as paid: `EARLIER_NOT_SETTLED` without a reason, with the last
+  day in `detail` and the exit in `exitId`. It goes on with a note, or when `opening` reaches the month of that exit. Asked until a run of the new employment is approved.
+- `attendance` of an approved settlement, and of each line in a month's `settled`, says when the locked month counts days differently: `{ text, days: [{ day,
+  settled, locked }] }`, both `NONE`, `HALF` or `FULL`, how much of the day is paid. It is for people to act on: it blocks nothing and corrects nothing.
+- The approval writes the due day in the exit and paying the wages its day of payment; nobody enters it there by hand any more.
+- The person never prepares or opens it as staff (404), and finds the payslip under `/me/payslips` while they can sign in.
+
+**The statutory bonus.** Types: `packages/shared/src/hrms-salary-bonus.ts`. It goes `NEW`, `READY`, `SENT`, `APPROVED`, or `DISCARDED`, and is worked out from
+twelve approved months (with the final settlements in them), the corrections paid since, the days at work and on paid leave in the locked attendance months and the approved
+rule `BONUS`. A year with a month that has no approved run here is `409 HR_SALARY_STATE`. Somebody with an open correction, or with wages above the
+amount the bonus is worked out on and no minimum wage entered, is `REFUSED` and blocks the sending. At the approval everything is worked out
+again: when something differs it goes back to `NEW` with `stopped`. Somebody is `DAYS_UNKNOWN` when the recorded days are fewer than the rule asks for and others could
+make up for it: paid days without a record (days without a punch while "absent is unpaid" is off, or while attendance was switched off), recorded work on weekly offs and
+holidays, or a month they were paid for that no locked attendance has them in. `days` of the view names them with `recorded`, `withoutRecord`, `workedOnDayOff`, `missingMonths`
+and `decided` (never the reader), and the year can't be sent or approved until the days are decided. The decision keeps `recorded`, `withoutRecord` and `workedOnDayOff` as
+attendance said them: when one of them changes, the days are asked for again (a stored decision from before without `withoutRecord` is held against `recorded` only).
+Days where attendance settles them, or more than can have been worked, are `422 HR_SALARY_INVALID`. When attendance settles them later, it counts and the decision is `notUsed`.
+
+`everybody: { countUntracked: true, mark, note }` in the decisions counts paid days from when attendance was switched off as worked, for everybody whom those days settle
+(`counted` in `days`). Paid absent days while attendance was on are not in it, and a decision about one person wins. `everybody` of the view has the `mark` to send, how many
+people it would settle (`waiting`), how many it covers (`covers`) and whether the reader is one of them (`you`). When the attendance or pay behind the mark changes, it is asked
+for again. It names nobody, so somebody it covers may make it; like anybody with a hand in the year they can't approve it. `thirdNeeded` says that nobody who
+prepares salary now can decide the days that are still open, because each of them waits as well or is named in the decisions. Whoever earns above the limit in
+every month is `NONE` whatever their days are. `reason` of a line says why nothing is due. The approval writes a payment made once called "Statutory bonus" for each
+person; that pay part must be approved in the set-up of the month of payment with the class `BONUS_BY_LAW`. Its amount can't be changed. The bonus counts in the test
+of excluded pay like any other: for somebody who has left, more than half is excluded, so the run refuses them until a professional has decided.
+Closing that payment, or moving it to a later month, is in the next run's `closedBonuses` with who did it and the reason, and whoever did it can't approve that run.
+
+**Decided about yourself.** Whoever the decisions of a bonus name can't change them, throw the bonus away or begin one for the same time again
+(`403 HR_SALARY_OWN`; `decideBarred` says why). Of a bonus that was thrown away the decisions stay, and `earlier` of the next one shows them with who threw it
+away; somebody named there can't approve it. It is the same for a month: whoever is left out can't throw the run away or begin it again, and `earlier` of the next
+run of that month lists who was left out before and why. A decision that is changed or taken back stays in `earlier` as well, with `replacedBy` and `replacedAt`
+(null: the whole bonus or run was thrown away). A bonus keeps a hundred of them; then it can only be thrown away and begun again. What is about the reader is never in `earlier`.
+
+**On record.** Opening a list with pay in it (the people of a run, loans, recoveries, payments made once, corrections, the set-up, everybody's entries) is recorded as
+`hr.salary_list_viewed`, with the person when `GET /setup` is asked for one. A `HEAD` on these and on a result is refused.
+
+**Income tax through the year.** Everybody is in the new regime until they choose the old one themselves. `figures.taxBasis` says which regime
+and what a result was worked out with. The tax of a month is the tax of the year less what was taken, over the months left, by the method of
+the approved entry. A change counts from the next run; approved months stay. Any change of a declaration makes a run that is not approved
+yet out of date. Types are in `packages/shared/src/hrms-salary-tax.ts`; a tax year is named by its first month (`2027-04`).
+
+Declarations are closed until the set-up policy `TAX_DECLARATIONS` is approved: `lastChangeDay` (month and day) and `provenFrom` (from this
+month only accepted claims count). Only the claims that the approved entry of the chosen regime names can be declared.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /me/tax?year=` | employees | Your own regime, claims, earlier employers and proofs, and what is offered. Stays open while `peopleSeeOwn` is off, but then `figures` is null and `figuresHidden` says why |
+| `GET /me/tax/compare?year=` | employees, while `peopleSeeOwn` is on | The year's tax in both regimes with the working, from pay that has started today. Recommends nothing, stores nothing; at most 20 a minute (`429 HR_SUPPORT_RATE_LIMITED`) |
+| `PUT /me/tax/choice` `{ year, seen, regime }` | employees | Choose the regime |
+| `PUT /me/tax/declaration` `{ year, seen, claims, previous }` | employees | The whole statement; a line left out is withdrawn |
+| `POST /me/tax/proofs` (multipart `data` `{ year, seen, itemId }`, `file`) | employees | A proof for a line, up to 10 MB, scanned and encrypted |
+| `GET /me/tax/proofs/:proofId`, `POST /me/tax/proofs/:proofId/remove` `{ seen }` | employees | Your own proof |
+| `GET /declarations?year=&all=&q=&page=`, `GET /declarations/:id` | proofs | What waits to be checked, with `years` to choose from and `countsUnchecked` in each row, and one person's declaration with `notChecked`. No pay in either. Every answer with a declaration is recorded |
+| `GET /declarations/:id/proofs/:proofId` | proofs | Open a proof. Recorded |
+| `POST /declarations/:id/decide` `{ seen, itemId, decision, ... }` | proofs | `ACCEPT`, `PART` `{ amount, reason }`, `REFUSE` `{ reason }`, or `CONFIRM` `{ amount, confirmedBy, reason }` for a claim with `confirmedOnly`. Never your own |
+| `POST /declarations/open` `{ userId, year, until }` | proofs | Let one person change theirs after the last day |
+
+A line that was decided is never changed: sent with other figures it is withdrawn as it stands, with its decision and proofs, and a new line
+with another `id` takes its place. A claim lowered to the accepted amount or below keeps the decision (not one with `confirmedOnly`). An
+earlier employer that was decided counts until HR decides about the wish to take it out or change it: it is in `previousLeaving` with
+`replacedBy`, its replacement counts nothing, and the row has `changeWaits`. HR decides about the replacement if there is one, otherwise
+about the leaving line: `ACCEPT` lets it go, `REFUSE` keeps it with the reason in `changeRefused`. Sent again unchanged, it stays. Once something was refused or accepted in part in a tax year, no undecided line of that kind (the claim's
+code; all earlier employers together) counts in that year. Tax and professional tax of an earlier employer above the salary there are refused;
+above the highest rate of the approved entry they wait. `waits` of a line says why it doesn't count before it is accepted. What counts
+without having been checked has the flag `CLAIMS_UNCHECKED`, and the person it is about can't approve that run.
+
+A salary is paid in the next month, or in its own when the policy `PAY_DAY` has `paidIn: "SAME_MONTH"`. The salary of March is then paid in
+April, in the next tax year. A run of February or March is `409 HR_SALARY_STATE` until an approved legal rule `TAX_YEAR_OF_PAY` says whether
+its tax follows the month of the salary or the day of payment; the set-up warns from April on. `POST /runs/:id/paid` with a day that would
+move the tax into another year than the run was worked out for is `409 HR_SALARY_STATE`.
+
+House rent and every claim whose entry says `confirmedOnly` count only with the amount a payroll professional confirmed. Whoever accepted
+something that counts in a run can't approve that run. Send the `seen` of the last answer; an old one is `409 HR_SALARY_CHANGED`.
+
+**Payslips and files.** Both come from an approved or paid run only, and only from figures that still have the marks they were approved with.
+Types are in `packages/shared/src/hrms-salary-outputs.ts`. No file is stored: only its kind, run, hash, who and when. Nothing is sent to a bank or
+an authority.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /me/payslips`, `GET /me/payslips/:month` | employees, while `peopleSeeOwn` is on | Your own payslips: the list, and one as a PDF. A month in which the person was not employed any more and nothing was paid has none. Each opening is recorded |
+| `GET /runs/:id/people/:userId/payslip` | view, never your own | One person's payslip as a PDF, also of somebody who has left and can't sign in any more. Recorded with the person |
+| `GET /pf-charge?month=` | prepare, approve, view, files | The least provident fund charge of the whole company for an approved month: `members`, `charges` of all of them for that month (with final settlements, without corrections of earlier months) and `shortfall`, what is missing to the least amount of the approved rule. It is in no result, no file and no journal. `shortfall` is null when nobody was a member |
+| `GET /year-data?year=&q=&state=&page=` | prepare, approve, view | The figures for the certificates of a tax year (`2026-04` is April 2026 to March 2027; without it the present one), from approved results only. Per person: `salary`, `taxTaken`, `earlierSalary`, `earlierTaxTaken`, `taxDue`, `difference` (taken less due), `state` (`EVEN`, `LESS_TAKEN`, `MORE_TAKEN`, `NOT_KNOWN`), `open`, what makes the year not final (also corrections that are not decided or not paid yet), and `rulesChanged`: a month was worked out with another tax rule than the one approved now. `counts` are of everybody but the reader, whose own line shows no figures. `text` says that the official certificate comes from the tax department |
+| `GET /year-data/:userId?year=` | prepare, approve, view | One person's year with `months`, `before` (opening figures, or months whose amounts were destroyed), the `steps` to the tax and `problem`. The tax due is worked out again on what was really paid, with the rules approved now. On record; their own: 404 |
+| `GET /files` | files | The approved months and final settlements (`person` holds the name, null for a month): `{ items: [{ runId, month, state, paidOn, person }] }`, for whoever may make files but not open the runs |
+| `GET /runs/:id/files` | files | What can be made: each kind with its sum, the approved formats, and why there is none; for `BANK` also `noAccount`, who is to be paid without a bank account on record and their `total`; and the newest 100 files that were made |
+| `POST /runs/:id/files/:kind` `{ format, numbers, reason, accounts?, afterPayment?, part? }` | files | `PF`, `ESI`, `PROFESSIONAL_TAX`, `INCOME_TAX`, `BANK` or `JOURNAL`. `format: null` is the list for checking, which is no official layout and says so. The sums must be those of the run, or there is no file. Recorded |
+
+`numbers: true` puts whole bank and identity numbers in. It needs `hr:sensitive:view`, the workspace's setting for bank details in payroll files and
+a `reason`, and the other super admins are told; otherwise `403 HR_SALARY_NUMBERS`. A file format is a legal-rule entry of kind `FILE_FORMAT` in the
+platform console: copied from the official description, approved by a second person with a professional's name. The program comes with none.
+A format with `ascii: true` refuses any other character and names the row.
+A provident fund format can have the wages each contribution was worked out on: `PF_WAGES_OWN`, `PF_WAGES_EMPLOYER`, `PF_WAGES_PENSION`, `PF_WAGES_INSURANCE`, to the paisa. Months
+approved before these were stored have none and are not worked out again: such a format is `409 HR_SALARY_STATE` for them, and the list for checking leaves the columns empty.
+
+The bank list pays the account a person has now. When that isn't the account and IFSC the approver saw, or it can't be told, the answer is
+`409 HR_SALARY_ACCOUNTS_CHANGED` with `details: { seen, people }`. Check each account with the person, then send `accounts: { seen, reason }`.
+Nobody confirms their own (`403 HR_SALARY_OWN`). Each person gets an audit line without the number. A bank list of a month that is recorded as
+paid is `409 HR_SALARY_PAID_ALREADY` unless `afterPayment: true` is sent; `GET /runs/:id/files` holds the text as `paidWarning`. Professional tax
+of an earlier month that was corrected between two states, or whose state isn't recorded, makes no professional tax file: a person puts it right.
+
+The files of a settlement are its own, apart from those of the month. Its bank list needs `part` (`WAGES` or `GRATUITY`), and `payments` of
+`GET /runs/:id/files` holds the amount, the last day and the `paidWarning` of each. In the journal it adds the groups `GRATUITY`,
+`LEAVE_ENCASHMENT`, `NOTICE_PAY` and `NOTICE_SHORT`; each needs its account in the set-up.
+
+**Expenses.** `POST /api/hr/expenses/batches` takes an optional `salaryMonth`. Such a batch is paid by the salary run of that month and
+can't be marked as paid by hand and has no file for the bank; any other batch is paid as before. A claim is in one batch, so it is paid once.
+
+Errors: `HR_SALARY_NOT_FOUND` (404), `HR_SALARY_INVALID` (422), `HR_SALARY_CHANGED` (409: load it again), `HR_SALARY_STATE` (409: not possible
+now, the message says why), `HR_SALARY_OWN` (403: your own pay or your own work), `HR_SALARY_BUSY` (409: being worked out now), `HR_SALARY_NUMBERS` (403 or 422: whole numbers), `HR_SALARY_NUMBERS_UNREADABLE` (503), `HR_SALARY_ACCOUNTS_CHANGED` and `HR_SALARY_PAID_ALREADY` (409, bank list), `HRMS_MODULE_OFF` (403), `HR_REQUEST_BUSY` (409).
+No message, log or audit line holds an amount.
 
 ### Data access log
 
@@ -4554,10 +5415,100 @@ What is left: somebody with an old database dump AND the HR key (`HR_DATA_KEYS`)
 person. Keep dumps and the key apart. Settling runs hourly, also while the module is off.
 
 Goal titles in training answers follow the rules of Performance: none while it is off, and a manager sees them only as the reviewer of that
-entry. A person can't finish a course themselves when they were the last to change it.
+entry. A person can't finish a course themselves when they ever worked on it, or when it has learning content, a draft included and also
+with Learning off: then HR marks it done.
 
 Errors: `HR_ANNOUNCEMENT_*`, `HR_SURVEY_*` and `HR_TRAINING_*`, each with `_NOT_FOUND` (404), `_CHANGED` (409), `_STATE` (409) and `_INVALID`;
 `HR_SURVEY_TOO_FEW_PEOPLE` (an anonymous survey for fewer than 5), `HR_SURVEY_ANSWER_INVALID`.
+
+### Benefits
+
+Entitlement `hrmsBenefitsEnabled` (Enterprise) and workspace switch `benefitsEnabled`. Screens: `/app/benefits` and `/app/people/benefits`. With the module off every route here is `403 HRMS_MODULE_OFF`, reads included. For the people of the
+workspace only. "Desk" is `hr:benefits` and nothing else: `hr:view`, `hr:manage` and being somebody's manager open none of it. Rows that
+change carry a `version`; an old one is `409`. Money is a decimal text per month, days are `YYYY-MM-DD`,
+and "today" is the day in the server's zone (`SERVER_TIMEZONE`), as everywhere in HR.
+
+| Route under `/benefits` | Who | Purpose |
+|---|---|---|
+| `GET /mine` | signed in | What you have and had, your family, your open life event, and per occasion the plans you may choose with their first day and cost, `declineFrom` (the first day without cover for a no) and `later` (approved choices that start later; one of the same `slot` is cancelled when a choice for this occasion counts, so say it before sending). Every `/mine` write answers the same |
+| `POST /mine/family`, `PUT /mine/family/:id` `{ version, member }`, `DELETE /mine/family/:id` `{ version }` | signed in | Name, relation and birth date. Somebody who is covered can't be removed and keeps their relation. A new name and a new birth date together, on an approved cover, wait for HR (`waiting`); the old ones count until then |
+| `POST /mine/events` `{ kind, happenedOn }`, `POST /mine/events/:id/withdraw` | signed in | A life event. One is open at a time |
+| `POST /mine/choices` | signed in | `{ choice: "ENROL", occasion, planId, level, costId, memberIds, nominees, replaces }` or `{ choice: "DECLINE", occasion, slot, replaces }`. `occasion` is `{ kind: "YEARLY", windowId }`, `{ kind: "NEW_JOINER" }` or `{ kind: "LIFE_EVENT", eventId }`. `costId` is the cost you were shown: `409 HR_BENEFIT_COST_CHANGED` when another one applies. `replaces` is `{ id, version }` of your waiting choice, or `null`. The same request again changes nothing. A no takes effect at the end of a month: this one, or for a yearly window the one before cover would start |
+| `POST /mine/choices/:id/withdraw` `{ version }`, `PUT /mine/choices/:id/nominees` `{ version, nominees }` | signed in | Take back a waiting choice; change nominees at any time. Shares add up to exactly 100 |
+| `GET /files/:id` | who may choose the plan or has it; the person of a card; the desk | A plan's document or an insurance card, as a download. `HEAD` is refused |
+| `GET /plans`, `GET /plans/:id`, `POST /plans`, `PUT /plans/:id` `{ version, plan }`, `POST /plans/:id/archive` `{ version, archived }` | desk | Plans and who may choose them |
+| `POST /plans/:id/costs`, `POST /plans/:id/costs/remove` `{ version, costId }` | desk | A cost starts on a day and is never edited; only one that has not started can be removed |
+| `POST /plans/:id/files` (multipart `data`, `file`), `DELETE /files/:id` | desk | Up to 10 documents a plan |
+| `GET /windows`, `POST /windows`, `PUT /windows/:id` `{ version, window }`, `POST /windows/:id/cancel` | desk | Yearly windows. Two never overlap; of an open one only the name and the last day can change |
+| `GET /choices` (`status`, `planId`, `q`, `page`) | desk | Names, plans, levels and states, why a cover ends (`endReason`) and `windowCancelled`; `own` says that it is the reader's own choice. No family member, nominee or amount. `q` is a part of a name; nothing is cut off and `total` is exact |
+| `GET /attention`, `POST /attention/:id/confirm` `{ lastWorkingDay }` (`:id` is the person) | desk | People whose cover HR has to look at: `NO_LAST_DAY`, `LEFT_EARLIER` (confirm ends their covers on that day and takes back a choice that waits; `covers` has that choice too, as `SUBMITTED`) and `FAMILY_CHANGE`. The first 200, and `total` |
+| `GET /choices/:id` | desk | One choice with its people and amounts. `lockedMonths` are payroll months an approval doesn't correct: name them before and after approving. `today` is the server's day, the earliest last day `/end` takes; `own` says that it is the reader's own choice. Each opening is logged first |
+| `POST /choices/:id/decide` `{ decision, version, reason? }`, `/end` `{ version, endsOn }`, `/undo-end` `{ version }`, `/member` `{ memberId, memberVersion, decision }`, `/card` `{ version, memberNumber }`, `/card-file` (multipart) | desk | Never for your own (`403 HR_BENEFIT_OWN`). The rules are checked again at approval; it is refused with `HR_BENEFIT_OVERTAKEN` when another cover of the kind has started since (one with the same first day counts once that day is over), or HR has set a last day on or after the first day of this choice. `/undo-end` takes back an end with reason `LEFT`; `/member` decides a new name with a new birth date |
+| `GET /plans/:id/insurer`, `GET /plans/:id/insurer/preview?month=`, `POST /plans/:id/insurer` `{ month }`, `GET /insurer/:id/download` | desk | Who was added, changed and removed since the last closed month. A closed month never changes; a correction, a last day that moved included, is in the next one. Preview and download are logged. Nothing is sent to an insurer |
+| `GET /settings`, `PUT /settings` | `hr:config`; a settings admin | Days to choose for new joiners and after life events, the currency of new costs, notices |
+
+Names, relations, birth dates, nominees, life events, member numbers, file names and the lines of an insurer file are encrypted with the HR
+key. In the clear are, for each choice, its plan, level, state and days, and whether it was made in a yearly window, as a new joiner or after
+a life event. The life event itself, its kind and its day, is encrypted. No request has a free text about a person, so there is no place for
+medical details.
+
+Cover never counts after the last working day, and moves with it. Without one it never ends by itself, also when the account is closed: the
+person is on `GET /attention` until HR ends the cover or enters the day. A day more than 7 days old waits there to be confirmed, and
+until then a choice that waits is kept; its person is told when it is taken back. Known limit: when an old last working day is replaced directly
+by a later one after somebody was hired again, the time between counts as covered. With the
+module off nothing is written and nobody is told anything. A last day set by HR is never moved by a choice: a new cover of that kind starts the
+day after it. An approval changes earlier days when it comes late, but no payroll month that is locked. Not done: eligibility uses today's
+department, site, grade and employment type; changed nominees are not told to the insurer; the insurer file has no birth date of the employee.
+The API states what the employee pays, what the company pays and what is paid out as three amounts, and nothing about tax.
+
+Errors: `HR_BENEFIT_NOT_FOUND` (404), `HR_BENEFIT_CHANGED`, `HR_BENEFIT_STATE`, `HR_BENEFIT_CLOSED`, `HR_BENEFIT_WAITING`, `HR_BENEFIT_OVERTAKEN`,
+`HR_BENEFIT_NOT_ELIGIBLE`, `HR_BENEFIT_NOT_OFFERED`, `HR_BENEFIT_NOT_EMPLOYEE`, `HR_BENEFIT_COST_CHANGED` and `HR_BENEFIT_MONTH_CLOSED` (409),
+`HR_BENEFIT_INVALID` (400 or 422), `HR_BENEFIT_OWN` (403); on the payroll export `HR_PAYROLL_BENEFITS_FORBIDDEN` (403),
+`HR_PAYROLL_BENEFIT_CURRENCIES` (409) and `HR_PAYROLL_BENEFITS_CORRECTIONS` (422).
+
+### Learning courses
+
+Content for courses of the training register, under `/api/hr/learning`. A learning course has the id of its register course; giving it, due
+dates, renewal and goals stay under `/training`. Entitlement `hrmsLearningEnabled` (Enterprise) and its own switch; needs Training. The same
+rules as above: `403 HRMS_MODULE_OFF`, people of the workspace only, "HR" is `hr:view` with `hr:manage`. The screens are Learn
+(`/app/learning`) and Learning courses (`/app/people/learning`). `GET /settings` needs `hr:config`, `PUT /settings` a settings admin.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /mine`, `GET /mine/catalogue` (`q`, `category`, `page`), `GET /mine/courses/:id` | signed in | Your courses, paths, suggestions and certificates; what you can start; one course with the state of each lesson and `next` |
+| `POST /mine/courses/:id/start`, `/check` | signed in | Start one from the catalogue, without a due date. `check` closes a course that has nothing left to do after HR changed it |
+| `POST /mine/lessons/:id/open`, `/done`, `/position` `{ seconds }`; `GET /mine/lessons/:id/preview` | signed in | `open` answers the lesson, with a signed address for its file. `done` needs `open` first; a quiz and a package finish themselves |
+| `POST /mine/lessons/:id/quiz` | signed in | Starts an attempt, or answers the one that is open. No field says what is right, or how many answers are |
+| `GET /mine/attempts/:id`, `PUT /mine/attempts/:id/answers` `{ answers }`, `POST /mine/attempts/:id/finish` `{ answers }` | its person | Answers `{ open, result }`, one of them `null`. After the time (and 30 seconds) only what was saved counts. `result.review` comes only when the workspace shows it and no attempt at the lesson is open. After a passed attempt it has `correct` and `explanation`; after the last failed one both are `null` and `right` says which questions were wrong; otherwise it is `null` |
+| `POST /mine/lessons/:id/launch` | signed in | `{ url }` of a package on the separate address. In a finished course only to look at. `409 HR_LEARNING_PACKAGES_OFF` without one |
+| `POST /mine/suggestions/:id` `{ accept }`, `GET /mine/certificates/:id` | its person | The certificate is a PDF. `HEAD` is refused |
+| `GET /team`, `POST /team/suggestions` `{ courseId, userId, note }` | a manager | How far the people are who report to you: no score, attempt or answer. Suggest a course of the catalogue |
+| `GET /courses`, `GET`/`PUT /courses/:id`, `POST /courses/:id/publish` `{ version, published }`, `PUT /courses/:id/order` | HR | Content. `version` 0 adds content to a register course; `missing` says what stands in the way of publishing |
+| `POST /courses/:id/sections`, `PUT /sections/:id`, `POST /sections/:id/remove`, `POST /sections/:id/lessons`, `PUT /lessons/:id`, `POST /lessons/:id/remove` | HR | Sections and lessons. Every change carries the version of the course and answers the whole course |
+| `GET /lessons/:id/preview`, `POST /lessons/:id/launch` | HR | Look at any lesson. What a package reports then is dropped |
+| `POST /files` (multipart `data` `{ kind }`, `file`) | HR | `VIDEO` (MP4, WebM) and `PACKAGE` (SCORM 1.2 zip) up to 25 MB, `DOCUMENT` up to 10 MB. `409 HR_LEARNING_NO_SCANNER` while the virus scanner is off. A file no lesson uses goes after a day |
+| `GET`/`POST /questions`, `PUT /questions/:id`, `POST /questions/:id/archive` | HR | The question bank. An attempt keeps its own copy, so a change here changes no result. Archiving is `409 HR_LEARNING_STATE` when a required quiz of a published course would have too few left |
+| `GET`/`POST /paths`, `GET`/`PUT /paths/:id`, `POST /paths/:id/archive`, `/assign`, `POST /path-rules/:id/end`, `POST /enrolments/:id/take-back` | HR | Courses in order, for people, one department, one job title, or everybody whose account is made from now on. `assign` stores who is on the path and answers; the first courses and their messages follow in the background |
+| `GET /report` (`departmentId`), `GET /report/export`, `GET /courses/:id/results` | HR | Given, started, done, overdue, passed, average. The CSV is audited |
+| `GET /attempts/:id`, `POST /attempts/more` `{ recordId, lessonId, reason }`, `GET /certificates/:id` | HR | Answers or certificate of one person, audited. One more attempt only when none is left. Never your own attempts |
+| `GET /drafts`, `POST /drafts` (multipart `data` `{ kind, title }`, `file`), `GET /drafts/:id`, `POST /drafts/:id/apply`, `/discard` | HR | AI drafts from a document, which is not kept. `apply` sends back what a person read and changed, once. A draft goes after 30 days |
+
+`GET /api/learning-media/:ticket` is the video or document of a lesson, by the signed address from `open` or `preview`. A video element sends no
+sign-in header, so the address names one person, lesson and file and ends after four hours, and every request asks again whether that person
+may see the lesson (`404` when not): account, role, plan and maintenance as for any other route. One `Range` is answered with `206`, one outside the file with `416`.
+
+Packages run only on `LEARNING_SCORM_ORIGIN`, another registered domain than the app. That host answers `GET /p/:ticket/`, the files under its
+`/c/`, `POST /p/:ticket/commit`, and nothing else. What a package reports is a claim: it can finish its own lesson for its own person, and its
+score decides nothing. A report for a finished course is answered and changes nothing. Without that address import and launch are refused; a package is never served from the app's own address.
+
+Courses are for employees: for a client or contractor account the catalogue is empty and every course, preview, file and certificate of their
+own is `404`, also `/position`.
+
+Whoever has ever changed a course, in the register or here, uploaded one of its files, or wrote a bank question its quizzes ask or asked, can't
+finish it for themselves: somebody else in HR confirms it in the register.
+
+Errors: `HR_LEARNING_NOT_FOUND` (404), `_CHANGED` (409), `_STATE` (409), `_INVALID`, `_FILE_TOO_LARGE` (413), `_RATE_LIMITED` (429), `_NO_SCANNER` and `_PACKAGES_OFF`
+(409), `_PACKAGE_INVALID` (422).
 
 ### Outside services
 
@@ -4605,6 +5556,7 @@ own-record or own-team scope. The routers are in `apps/api/src/controllers/hr-*.
 | `/expenses` | Claims, receipts, payment batches and their CSV | Enterprise |
 | `/exits` | Also department clearance, handover lists, settlement dates, leaving letters and attrition figures | Enterprise |
 | `/pay` | Pay records and pay reviews. No salary is calculated | Enterprise |
+| `/salary` | Salary and tax: set-up, the monthly run, its approval and corrections (see above) | Team |
 | `/insights` | The HR dashboard, reports, their CSV and scheduled deliveries | by the module each figure comes from |
 
 Without a session, by private link or by the workspace's own address: `/api/shared/careers` (the careers page and

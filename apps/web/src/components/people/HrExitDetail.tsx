@@ -42,6 +42,7 @@ import { Tabs, TabsContent, TabsTrigger } from "../ui/tabs";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
+import { ExitSettlementCard } from "../salary/leaving/ExitSettlementCard";
 import { PersonAssetsCard } from "../assets/PersonAssetsCard";
 import { ExitWorkParts } from "../exit-work/ExitWorkParts";
 import { StepRail } from "../exit-work/exit-ui";
@@ -156,6 +157,8 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
           </dl>
         </CardContent>
       </Card>
+
+      <ExitSettlementCard exitId={exit.id} personId={exit.subject.id} accepted={accepted} />
 
       <ExitChecklist runId={exit.checklistRunId} />
 

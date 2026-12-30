@@ -304,7 +304,7 @@ function isLockedExcel(buf: Buffer, start: number): boolean {
   return false;
 }
 
-function isLockedOle(buf: Buffer): boolean {
+export function isLockedOle(buf: Buffer): boolean {
   if (OLE_LOCKED_STREAMS.some((name) => buf.includes(name))) return true;
   // The main stream of an old file starts at a sector: read each sector's first bytes.
   for (let at = OLE_SECTOR; at + STREAM_START <= buf.length; at += OLE_SECTOR) {

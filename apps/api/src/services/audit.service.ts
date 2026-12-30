@@ -114,7 +114,7 @@ const AUDIT_MANY_CHUNK = 1000;
 /**
  * HRMS gap fix C4 (review): `auditTx()` for the SAME action and metadata on many rows of one entity, one INSERT per 1000 rows,
  * so a bulk change (the probation-length freeze) does not make one round trip per person inside its transaction. Each row is
- * exactly what `auditTx()` would write (the same provenance and request provenance).
+ * exactly what `auditTx()` would write (the same provenance and request provenance). `metadata` can be a function of the row's id.
  */
 export async function auditManyTx(
   tx: Prisma.TransactionClient,
@@ -122,11 +122,11 @@ export async function auditManyTx(
   action: string,
   entity: string,
   entityIds: readonly string[],
-  metadata?: Prisma.InputJsonValue,
+  metadata?: Prisma.InputJsonValue | ((entityId: string) => Prisma.InputJsonValue),
   provenance?: AuditProvenance
 ): Promise<void> {
   const extra = { ...provenance, ...hrRequestProvenance(actorId, action, provenance) };
   for (let i = 0; i < entityIds.length; i += AUDIT_MANY_CHUNK) {
-    await tx.auditLog.createMany({ data: entityIds.slice(i, i + AUDIT_MANY_CHUNK).map((entityId) => ({ actorId, action, entity, entityId, metadata, ...extra })) });
+    await tx.auditLog.createMany({ data: entityIds.slice(i, i + AUDIT_MANY_CHUNK).map((entityId) => ({ actorId, action, entity, entityId, metadata: typeof metadata === "function" ? metadata(entityId) : metadata, ...extra })) });
   }
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's own colours (apps/web/src/index.css), light. Dark: values-night. -->
+<resources>
+    <color name="brand">#0F9AA8</color>
+    <color name="page">#F8FAFB</color>
+    <color name="text">#13182A</color>
+    <color name="text_soft">#5C657A</color>
+    <color name="primary">#0E7F8B</color>
+    <color name="on_primary">#FFFFFF</color>
+</resources>

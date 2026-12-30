@@ -879,8 +879,12 @@ model PlanTierLimit {
   hrmsAnnouncementsEnabled       Boolean @default(false)
   hrmsSurveysEnabled             Boolean @default(false)
   hrmsTrainingEnabled            Boolean @default(false)
+  hrmsBenefitsEnabled            Boolean @default(false)
+  hrmsLearningEnabled            Boolean @default(false)
   /// Job boards, background checks and e-signature (20270108100000_hr_outside_services_entitlement). Needs the core and hiring.
   hrmsConnectorsEnabled          Boolean @default(false)
+  /// Salary and tax (20270220100000_hr_salary_rules). Off in every tier; Starter can never have it. Needs pay and payroll months.
+  hrmsSalaryEnabled              Boolean @default(false)
   /// Sub-modules (keys of the shared access catalogue) this tier leaves out, as a list of strings. Null = none. A whole module is
   /// decided by its own column above. Migration 20270105100000_sub_module_access.
   subModuleDenies                Json?
@@ -888,6 +892,24 @@ model PlanTierLimit {
   maxOpenJobs                    Int     @default(0)
   /// Megabytes of encrypted HR document storage per workspace. 0 = no HR documents at all.
   hrDocumentStorageMb            Int     @default(0)
+
+  /// --- Buddy Chat (20270111100000_buddy_chat_entitlements) -------------------------------------
+  /// Same restrictive-default rule as every block above. Starter can never have it: the server ignores these on Starter and
+  /// refuses to save them there (BUDDY_NEVER_TIERS in the shared package).
+  buddyChatEnabled   Boolean @default(false)
+  /// Each needs buddyChatEnabled.
+  buddyGroupsEnabled Boolean @default(false)
+  buddyFilesEnabled  Boolean @default(false)
+  buddyAiEnabled     Boolean @default(false)
+  /// 20270320110000_buddy_investigations_entitlement.
+  buddyInvestigationsEnabled Boolean @default(false)
+  /// 20270325110000_buddy_private_entitlement. The plan alone opens nothing (services/buddy/private/mode.ts).
+  buddyPrivateEnabled        Boolean @default(false)
+  /// People in one group, and megabytes for one file.
+  buddyMaxGroupSize  Int     @default(0)
+  buddyMaxFileMb     Int     @default(0)
+  /// Megabytes of chat files per workspace: a sub-limit inside storageLimitMb, like hrDocumentStorageMb.
+  buddyStorageMb     Int     @default(0)
 
   /// --- Managed backups (3.14.0) --------------------------------------------------------------
   /// The most frequent AUTOMATIC backup this tier may schedule. `NONE` means the tier cannot use
@@ -1704,4 +1726,57 @@ model PlatformJobClaim {
   claimedAt DateTime @default(now())
 
   @@id([job, periodKey])
+}
+
+/// Salary and tax (20270220100000_hr_salary_rules): the legal rules, one list for the installation. Starts EMPTY. An approved entry is
+/// never edited: it gets a last day or is withdrawn. Days are "YYYY-MM-DD" text.
+model PayrollRule {
+  id                        String    @id @default(uuid()) @db.VarChar(191)
+  kind                      String    @db.VarChar(40)
+  scope                     String    @db.VarChar(12)
+  fromDay                   String    @db.VarChar(10)
+  toDay                     String?   @db.VarChar(10)
+  values                    Json
+  sourceTitle               String    @db.VarChar(200)
+  sourceReference           String    @db.VarChar(300)
+  sourceIssuedOn            String    @db.VarChar(10)
+  sourceAddress             String    @db.VarChar(500)
+  /// CONFIRMED | EXPLAINED_ONLY | NOT_CONFIRMED: what the source is worth. Never an approval.
+  standing                  String    @db.VarChar(16)
+  note                      String    @db.VarChar(1000)
+  /// Which researched draft it was loaded from. Unique, so a draft is loaded once.
+  draftKey                  String?   @unique @db.VarChar(60)
+  /// DRAFT | APPROVED | WITHDRAWN
+  state                     String    @default("DRAFT") @db.VarChar(10)
+  version                   Int       @default(1)
+  enteredById               String    @db.VarChar(191)
+  enteredByLabel            String    @db.VarChar(191)
+  /// Everybody who wrote on the draft. None of them can approve it.
+  writerIds                 Json
+  approvedById              String?   @db.VarChar(191)
+  approvedByLabel           String?   @db.VarChar(191)
+  approvedAt                DateTime?
+  professionalName          String?   @db.VarChar(120)
+  professionalQualification String?   @db.VarChar(120)
+  professionalOn            String?   @db.VarChar(10)
+  withdrawnReason           String    @default("") @db.VarChar(500)
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  @@index([state, kind, scope])
+}
+
+/// The platform's switch for salary and the overall approval by a professional. One row, "default".
+model PayrollPlatform {
+  id                        String   @id @default("default") @db.VarChar(16)
+  version                   Int      @default(1)
+  enabled                   Boolean  @default(false)
+  lastCheckOn               String?  @db.VarChar(10)
+  professionalName          String?  @db.VarChar(120)
+  professionalQualification String?  @db.VarChar(120)
+  professionalOn            String?  @db.VarChar(10)
+  /// The version of the calculation the approval was given for. It counts for no other.
+  approvedEngineVersion     Int?
+  approvedById              String?  @db.VarChar(191)
+  updatedAt                 DateTime @updatedAt
 }

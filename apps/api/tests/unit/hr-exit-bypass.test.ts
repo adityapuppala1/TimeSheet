@@ -29,6 +29,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
     requirePermission: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
   };
 });
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn(async () => undefined), auditTx: vi.fn(async () => undefined) }));
 vi.mock("../../src/services/face.service.js", () => ({
   findCoveredUnenrolledUserIds: vi.fn().mockResolvedValue([]),

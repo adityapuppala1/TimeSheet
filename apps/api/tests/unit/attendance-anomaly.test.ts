@@ -33,7 +33,6 @@ let users: Row[] = [];
 let alerts: Array<{ userId: string; rule: string; alertedAt: Date }> = [];
 let geoRows: Array<{ userId: string; workDate: Date; lat: number; lng: number }> = [];
 let settings: Row = {};
-const uniqueErr = () => Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
 
 const prismaMock = {
   user: {
@@ -51,10 +50,11 @@ const prismaMock = {
     findMany: vi.fn(async (a: { where: { userId: { in: string[] } } }) => geoRows.filter((r) => a.where.userId.in.includes(r.userId)))
   },
   attendanceAnomalyAlert: {
-    create: vi.fn(async (a: { data: { userId: string; rule: string; alertedAt: Date } }) => {
-      if (alerts.some((x) => x.userId === a.data.userId && x.rule === a.data.rule)) throw uniqueErr();
-      alerts.push({ ...a.data });
-      return a.data;
+    createMany: vi.fn(async ({ data: [data], skipDuplicates }: { data: Array<{ userId: string; rule: string; alertedAt: Date }>; skipDuplicates: boolean }) => {
+      expect(skipDuplicates).toBe(true);
+      if (alerts.some((x) => x.userId === data.userId && x.rule === data.rule)) return { count: 0 };
+      alerts.push({ ...data });
+      return { count: 1 };
     }),
     updateMany: vi.fn(async (a: { where: { userId: string; rule: string; alertedAt: { lt: Date } }; data: { alertedAt: Date } }) => {
       const row = alerts.find((x) => x.userId === a.where.userId && x.rule === a.where.rule && x.alertedAt < a.where.alertedAt.lt);

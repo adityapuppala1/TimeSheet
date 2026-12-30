@@ -31,6 +31,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 const audit = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit, auditTx: vi.fn(async () => undefined) }));
 vi.mock("../../src/services/face.service.js", () => ({
   findCoveredUnenrolledUserIds: vi.fn().mockResolvedValue([]),

@@ -44,6 +44,7 @@ vi.mock("../../src/services/planning.service.js", () => ({ getEffectivePlanning:
 vi.mock("../../src/services/attendance-settings.service.js", async (original) => ({ ...(await original<object>()), getAttendanceSettings: async () => ({ attendanceEnabled: false }) }));
 vi.mock("../../src/services/hrms-settings.service.js", () => ({ getHrmsStatus: async () => ({ enabled: { core: true } }) }));
 vi.mock("../../src/services/change.service.js", () => ({ getChangeSettings: async () => ({ enableChangeManagement: true }) }));
+vi.mock("../../src/services/buddy/settings.js", () => ({ readBuddySwitches: async () => ({ buddyChat: false, buddyFiles: false, buddyAi: false, buddyInvestigations: false, buddyPrivate: false }) }));
 vi.mock("../../src/services/face.service.js", () => ({ getFaceSettings: async () => ({ enabled: true }) }));
 vi.mock("../../src/services/ai.service.js", () => ({ getGlobalAISettings: async () => ({ aiEnabled: true }) }));
 vi.mock("../../src/services/admin-notices.js", () => ({ tellRoleHolders: async (...args: unknown[]) => void notices.push(args) }));

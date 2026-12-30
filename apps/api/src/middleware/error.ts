@@ -16,6 +16,7 @@ import { Prisma } from "@prisma/client";
 import type { ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
 import { errorCodeOf } from "../utils/error-code.js";
+import { isOutOfConnections } from "../utils/lock-contention.js";
 import { leftOutOfAccessLog, redactUrlForLog } from "../utils/log-redact.js";
 
 export class AppError extends Error {
@@ -35,7 +36,7 @@ export class AppError extends Error {
 }
 
 /** 5xx codes that are a deliberate refusal, never logged as a fault (see errorHandler). */
-const DELIBERATE_5XX_CODES = new Set(["MAINTENANCE", "HR_DOCUMENT_BUSY", "HR_LOG_BUSY"]);
+const DELIBERATE_5XX_CODES = new Set(["MAINTENANCE", "SERVER_BUSY", "SIGN_IN_CROWDED", "HR_DOCUMENT_BUSY", "HR_LOG_BUSY", "BUDDY_BUSY", "BUDDY_LIVE_UNAVAILABLE", "BUDDY_FILES_UNAVAILABLE", "BUDDY_SCANNER_FAILED", "BUDDY_AI_FAILED", "BUDDY_AI_PROVIDER"]);
 
 export const notFound = () => {
   throw new AppError(404, "Route not found");
@@ -99,6 +100,13 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
           ? "Request body is too large."
           : "The request body could not be read.";
     return res.status(parserError.statusCode).json({ message });
+  }
+
+  // Every database connection was in use for as long as a request may wait. Nobody's mistake and no fault of the route, and
+  // the driver's own words name the size of the pool. One line in the log: the stack is of whichever request came last.
+  if (!(error instanceof AppError) && isOutOfConnections(error, true)) {
+    console.error("[error] no database connection became free in time");
+    return res.status(503).json({ message: "Many people are using the app right now. Try again in a moment.", code: "SERVER_BUSY" });
   }
 
   const statusCode = error instanceof AppError ? error.statusCode : 500;

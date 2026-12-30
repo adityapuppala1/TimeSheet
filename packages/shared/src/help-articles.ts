@@ -15,12 +15,17 @@
  *    button that isn't there costs more trust than no doc.
  *  - `roles` is the VIEWER gate, absent meaning everyone. It drives the Help page's filter and the
  *    assistant's, through the same helper, so neither can show an employee a super-admin SOP.
+ *  - `needs` names a part of the product that a workspace may not have. Without it the article is hidden from everyone, on
+ *    both surfaces. Leave it off the article that says how to switch that part on: its `roles` are the people who can.
  *  - `screenshot` names a file in `apps/web/public/product/` — the twelve real captures. No
  *    screenshot is invented for an article that lacks one; a test asserts every named file exists.
  *  - Keywords carry the words people actually type ("raise", "SOP", "FAQ"), not taxonomy.
  */
 
 import type { RoleName } from "./index.js";
+
+/** A part of the product that not every workspace has. The page and the server each say which of these the person has. */
+export type HelpModule = "buddy";
 
 export interface HelpArticle {
   /** Stable anchor — the Help page's deep link and the assistant's reference. */
@@ -29,6 +34,8 @@ export interface HelpArticle {
   title: string;
   /** Who this is FOR. Absent = every role. Also the visibility gate on both surfaces. */
   roles?: RoleName[];
+  /** Shown only to people who have this part of the product. Absent = no such condition. */
+  needs?: HelpModule;
   /** The navigation path, as a person would read it. */
   where: string;
   /** When somebody should reach for this. One or two sentences. */
@@ -47,6 +54,7 @@ export const HELP_CATEGORIES = [
   "Timesheets",
   "Tickets",
   "Change management",
+  "Buddy Chat",
   "Dashboards & reports",
   "People & roles",
   "People (HR)",
@@ -59,6 +67,8 @@ export type HelpCategory = (typeof HELP_CATEGORIES)[number];
 const ADMIN: RoleName[] = ["ADMIN", "SUPER_ADMIN"];
 const APPROVERS: RoleName[] = ["MANAGER", "TEAM_LEAD", "ADMIN", "SUPER_ADMIN"];
 const SA: RoleName[] = ["SUPER_ADMIN"];
+/** Said on every article about salary, until a payroll professional has checked the calculation. */
+const SALARY_TRIAL = "TimeSphere's salary calculation is not checked by a payroll professional. Use it for trials only.";
 /** Articles about the Attendance & Leave settings, which an HR Admin runs too. */
 const ATTENDANCE_SETTINGS: RoleName[] = ["ADMIN", "HR_ADMIN", "SUPER_ADMIN"];
 
@@ -149,6 +159,51 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "In the Inbox (sidebar → Inbox), notices that say the same thing about the same place are shown as one row with a ×N beside it, so a run of a hundred alerts cannot bury everything else. Nothing is lost: marking that row done marks all of them, the count beside the tab still counts every notice, and opening the row lists each different message it stands for."
     ],
     keywords: ["notifications", "bell", "alerts", "unread", "mentions", "inbox", "duplicate", "repeated", "grouped"]
+  },
+  {
+    id: "install-app",
+    category: "Getting started",
+    title: "Put the app on your phone or computer",
+    where: "Profile → App and notifications",
+    when: "You want to open it from your home screen or desktop, in its own window, instead of looking for the browser tab.",
+    steps: [
+      "On Android, or on a computer with Chrome or Edge: open the menu under your picture and choose Install the app.",
+      "On an iPhone or iPad: open the app in Safari, tap Share, then Add to Home Screen.",
+      "Open it from the new icon and sign in once."
+    ],
+    notes: "It is the same app and is always up to date. It needs a connection: without one it says that you are offline, and nothing of your data is kept on the device. To remove it, delete the icon as with any other app; sign out first if the device is not yours.",
+    keywords: ["install", "app", "phone", "mobile", "android", "iphone", "ipad", "home screen", "desktop", "offline", "pwa"]
+  },
+  {
+    id: "device-notifications",
+    category: "Getting started",
+    title: "Get notifications on your phone or computer",
+    where: "Profile → App and notifications",
+    when: "You want to know about messages, approvals and tickets while the app is closed.",
+    steps: [
+      "On the device that should get them, sign in with Remember me ticked, switch on Show notifications here and allow them when the browser asks. On an iPhone, put the app on the home screen first.",
+      "Under What they are about, switch off what you don't need.",
+      "Choose what happens outside your working hours. As it comes, you get none then, and they are not sent later: the bell and the chat list have everything.",
+      "Press Send a test beside the device, and look at another window: nothing is shown while you are using the app.",
+      "To stop them on a device you no longer have, press Remove beside it in the list."
+    ],
+    notes: "A notification says only that there is something, never a message, a salary or a health detail. Show who wrote in chat adds the sender's name, which others can read on a locked screen. Signing out or changing your password ends them on that device. Without Remember me they can't be switched on: that sign-in ends with the browser, and the next person at the device would get them. Some servers end a sign-in that is not used for a while, such as 8 hours; notifications then stop that long after you last used the app, and start again when you sign in. Show notifications here says how long it is for you. Nothing arrives if your administrator has not switched them on.",
+    keywords: ["push", "notifications", "phone", "device", "mobile", "alerts", "lock screen", "working hours", "quiet", "chat", "remove device"]
+  },
+  {
+    id: "device-notifications-setup",
+    category: "Workspace settings",
+    title: "Allow notifications on devices",
+    roles: ["SUPER_ADMIN"],
+    where: "Workspace settings → Email channels → Notifications on devices",
+    when: "People should be able to get notifications on their phones and computers.",
+    steps: [
+      "Check the card. If it says that the server is not set up, whoever runs the server adds the key it names.",
+      "Switch on Allow notifications on devices.",
+      "Tell people to switch them on for each device, in their profile."
+    ],
+    notes: "They travel through the services of Google, Apple, Mozilla or Microsoft, encrypted, and name no content. Switching this off stops all of them at once; people's devices stay on their lists for when you switch it on again.",
+    keywords: ["push", "notifications", "devices", "phone", "vapid", "key", "switch on", "mobile"]
   },
 
   /* ── Timesheets ──────────────────────────────────────────────────────────────────────────── */
@@ -1197,6 +1252,671 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["change", "approve", "reject", "approval", "cab", "review", "implementing"]
   },
 
+  /* ── Buddy Chat ──────────────────────────────────────────────────────────────────────────── */
+  {
+    id: "buddy-start-chat",
+    category: "Buddy Chat",
+    needs: "buddy",
+    screenshot: "buddy-chat.png",
+    title: "Start a chat or a group",
+    where: "Sidebar → Buddy Chat",
+    when: "You want to write to a colleague, or to several at once.",
+    steps: [
+      "Open Buddy Chat in the sidebar. The Buddy Chat window button in the top bar opens a small window over the page you are on.",
+      "Choose New chat or group (the pencil; it reads New chat if you can't create groups).",
+      "Under Find a colleague by name, type at least 2 letters and choose the person. For a group, choose several.",
+      "For one person, choose Start chat.",
+      "For a group of many people, choose A department, A project or New colleagues instead. Everybody in the list is chosen; take the tick from whom you don't want. Choose by name takes you back.",
+      "For a group, type a Group name, choose Who can send messages and Who can add people, and choose Create group."
+    ],
+    notes: "A department, a project or New colleagues gives you the people of today: whoever comes later has to be added. You see only projects you can open, and New colleagues (joined in the last 30, 60 or 90 days) only if your role may see joining dates. Buddy Chat is for accounts of the type Employee. External accounts, system accounts and AI teammates can't use it. It shows only when your workspace has switched it on (Team and Enterprise plans) and your role has it. If the workspace allows Buddies only, send a buddy request and wait until it is accepted before you write.",
+    keywords: ["buddy chat", "chat", "message", "direct message", "group", "new chat", "colleague", "start chat", "department", "project", "new joiners"]
+  },
+  {
+    id: "buddy-buddies",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Add buddies, or block somebody",
+    where: "Sidebar → Buddy Chat → Buddies and requests",
+    when: "You want your usual colleagues at hand, or you don't want to hear from somebody.",
+    steps: [
+      "Open Buddy Chat and choose Buddies and requests at the top of the chat list.",
+      "Under Find a colleague, type at least 2 letters of a name, then choose Send request.",
+      "Under Requests to you, choose Accept or Decline. Under Requests you sent, Withdraw takes one back.",
+      "Under My buddies, choose Message, Remove or Block.",
+      "To undo a block, choose Unblock under Blocked."
+    ],
+    notes: "A blocked person can't write to you, and their messages in groups are folded away. They are not told. You can also use Block from the Details of a chat with one person. A decline is not announced. You can send 20 buddy requests a day.",
+    keywords: ["buddies", "buddy request", "accept", "decline", "block", "unblock", "contacts"]
+  },
+  {
+    id: "buddy-group",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Manage a group: people, roles, picture and leaving",
+    where: "Sidebar → Buddy Chat → a group → Details",
+    when: "Somebody joins or leaves the work, or the group needs a new name or owner.",
+    steps: [
+      "Open the group and choose Details (the i at the top).",
+      "Owners and admins: Edit changes the name, description and who can send. Add people adds colleagues. Tick Let them read the earlier messages that you can see if they should.",
+      "Owners: under Edit, Who can add people is Owners only, Owners and admins, or Everyone in the group. A group begins with Owners and admins.",
+      "Owners: choose Picture, then Choose a picture (JPEG, PNG, WebP or GIF). The middle of it is shown as a square, once the virus scanner has checked it. Remove picture brings the letters of the name back.",
+      "Open the menu beside a member to choose Make admin, Make owner, Make member or Remove from group. What you see depends on your role.",
+      "To go, choose Leave group. If you are its only owner, choose the next owner first.",
+      "An owner can choose Archive group when the work is over, and Reopen group later."
+    ],
+    notes: "Whoever leaves or is removed can still read what was written while they were in the group, and gets nothing new; they don't see the picture any more. Nobody can send in an archived group. The chat says who changed the picture or who can add people. If two owners choose a picture, the later one counts. Where and when a photo was taken is removed from it. You can't choose a picture while sending files is switched off for you or your workspace.",
+    keywords: ["group", "group picture", "photo", "members", "add people", "admin", "owner", "leave group", "archive", "remove"]
+  },
+  {
+    id: "buddy-write",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Write, format and mention",
+    where: "Sidebar → Buddy Chat → a chat",
+    when: "You are writing a message and want it to be clear, or to get somebody's attention.",
+    steps: [
+      "Type in the box under the chat. Press Enter to send and Shift+Enter for a new line, or choose Send.",
+      "Choose Text style for Bold, Italic, Strike through, List, Numbered list, Checklist, Quote, Code and Link. Inside a list or code, Enter adds a line and Ctrl+Enter sends.",
+      "Choose Emoji to add one, or Stickers to send a sticker.",
+      "To mention somebody, type @ or choose Mention someone, then choose the name.",
+      "In a group, owners and admins can also mention everyone."
+    ],
+    notes: "A message can have 8,000 characters and you can send 30 a minute, unless your workspace set another number. What you have typed is saved as a draft. Without a connection a message waits and is sent when you are back; if it shows Not sent, choose Try again or Discard. The ticks in a Checklist are set by its writer, by editing the message; others can't tick them. Your workspace may refuse some words or links to some sites.",
+    keywords: ["format", "bold", "list", "checklist", "to do", "quote", "code", "link", "mention", "@", "everyone", "emoji", "draft", "send"]
+  },
+  {
+    id: "buddy-stickers",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Send a sticker",
+    where: "Sidebar → Buddy Chat → a chat → Stickers",
+    when: "You want to say thanks, well done or good morning with a picture.",
+    steps: [
+      "Choose Stickers under the text box. It shows the 14 stickers of TimeSphere, each with its name.",
+      "Choose one. It is sent at once, as a message of its own; what you have typed stays in the box.",
+      "With the keyboard, move with the arrow keys and press Enter to send.",
+      "To answer a message with a sticker, choose Reply on it first."
+    ],
+    notes: "A sticker can be deleted like any message, but not edited. Screen readers, search and notices use its name. If you don't see Stickers, your workspace has switched them off; those sent before stay.",
+    keywords: ["sticker", "stickers", "thank you", "well done", "congratulations", "birthday", "picture", "emoji"]
+  },
+  {
+    id: "buddy-status",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "See who is online, away or on leave",
+    where: "Sidebar → Buddy Chat",
+    when: "You want to know whether somebody is likely to answer now.",
+    steps: [
+      "Look at the small mark on a person's picture: a full green dot is Online, a ring is Away, a dash is On leave, a moon is Shift ended.",
+      "Open the chat: the words are under the name, for example On leave until Monday. In a group, open Details to see them beside the members.",
+      "To hide yours, choose Notifications and privacy above the chat list and switch on Hide my status."
+    ],
+    notes: "Away means that TimeSphere has been open for 10 minutes without use. On leave comes from approved full days of leave, and never says which kind or why; half days are not shown. Shift ended comes from the planned shift, not from when somebody really came or went. A night shift ends in the morning after it. No mark means that nothing is known. Who sees yours: Online and Away, your buddies, people in the same group, and in a chat of two once you have written in it. On leave and Shift ended, only your buddies and people in a chat or group where you have written. It can take up to 5 minutes until a change shows. Nothing about it is stored. Your workspace can switch it off.",
+    keywords: ["online", "away", "on leave", "shift ended", "status", "presence", "green dot", "available", "hide status"]
+  },
+  {
+    id: "buddy-hide-read",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Hide what you have read",
+    where: "Sidebar → Buddy Chat → Notifications and privacy",
+    when: "You don't want others to see when you have read their messages.",
+    steps: [
+      "Choose Notifications and privacy above the chat list.",
+      "Under What others see of you, switch on Hide what I have read.",
+      "Switch it off again whenever you like."
+    ],
+    notes: "It works both ways: while yours is hidden, you don't see what others have read either. Nobody is told that you hide it; a message that showed Read goes back to Sent. If you show it again, others see how far you have read, also from the time it was hidden. If your workspace has switched read receipts off, the choice is not there.",
+    keywords: ["read receipt", "hide", "seen", "ticks", "privacy", "who has read"]
+  },
+  {
+    id: "buddy-react-reply",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "React, reply and use threads",
+    where: "Sidebar → Buddy Chat → a chat",
+    when: "You want to answer one message without losing the rest of the talk.",
+    steps: [
+      "Point at a message, or tap it on a phone. Its actions appear; some are under More.",
+      "Choose Add a reaction and pick an emoji. Choose the same reaction under the message to take yours back.",
+      "Choose Reply to answer in the chat with the message quoted.",
+      "Choose Reply in thread to keep the answers together, then write in the panel that opens. Close the thread when you are done."
+    ],
+    notes: "Who reacted lists the names. On your own message two ticks and Read show that it was read, unless the workspace switched that off or one of you hides it. In groups of up to 50 people, Who has read it lists the names.",
+    keywords: ["react", "reaction", "emoji", "reply", "thread", "read receipt", "who has read"]
+  },
+  {
+    id: "buddy-edit-delete",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Edit or delete a message",
+    where: "Sidebar → Buddy Chat → a chat → a message",
+    when: "You made a mistake, or wrote in the wrong chat.",
+    steps: [
+      "Point at your message, or tap it, and open More if needed.",
+      "Choose Edit, change the text and choose Save changes.",
+      "Or choose Delete, then Delete message."
+    ],
+    notes: "You have 1 hour for each, unless your workspace chose another time or never. An edited message is marked Edited. A deleted one loses its text and files for everybody, and others see that a message was deleted. Owners and admins of a group can also delete other people's messages, and the group sees who removed it. A copy made for a report stays as the record.",
+    keywords: ["edit message", "delete message", "remove", "undo", "mistake", "unsend"]
+  },
+  {
+    id: "buddy-search",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Search your chats",
+    where: "Sidebar → Buddy Chat → Search messages",
+    when: "You need something that was written earlier.",
+    steps: [
+      "Choose Search messages above the chat list, or Search in this chat at the top of a chat.",
+      "Type the Words to find and press Enter.",
+      "Narrow it down with Where, From, When, Has a file and Has a link.",
+      "Choose a result to go to the message. Choose Search older messages if there is more to look through."
+    ],
+    notes: "All the words must be in the message; a word is also found by how it begins. You find only what you can read. Find a chat by name, above the list, filters the chats only.",
+    keywords: ["search", "find message", "chat history", "filter", "old message"]
+  },
+  {
+    id: "buddy-files",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Send pictures and files",
+    where: "Sidebar → Buddy Chat → a chat → Add a file",
+    when: "You want to share a picture, video, sound recording or document.",
+    steps: [
+      "Choose Add a file, or drop or paste the files into the chat.",
+      "Wait while they upload and are checked. You can pause an upload, or remove a file.",
+      "Add text if you like and choose Send.",
+      "If a file is refused, read why. Choose Send the rest, or Delete."
+    ],
+    notes: "Every file is checked for viruses before anyone else can see it. Until then only you see the message, and it is sent when all its files are clean. If the virus scanner is away, the file waits. Programs, scripts, web pages and SVG files are always refused, and so are files locked with a password; macros and ZIP archives are refused unless your workspace allows them. Videos, sound recordings and HEIC photos can contain the place where they were recorded. The button shows only if your workspace, plan and role allow files.",
+    keywords: ["file", "attach", "picture", "photo", "video", "document", "upload", "virus", "refused", "pdf"]
+  },
+  {
+    id: "buddy-limits",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Limits for messages, files and groups",
+    where: "Sidebar → Buddy Chat",
+    when: "Something was refused as too large or too many.",
+    steps: [
+      "Messages: 8,000 characters each, and 30 a minute unless your workspace set another number.",
+      "Files: 10 in a message and 3 uploading at once. The largest file is 100 MB unless your workspace set another size, never over 250 MB; a picture can be 30 MB at most.",
+      "Files you have not sent: 30 files or 1 GB together. They are removed after a day. A paused upload can go on within an hour.",
+      "Groups: 200 people unless your workspace chose another number within its plan. You can create 10 a day.",
+      "Each day you can send 20 buddy requests and report 20 messages. A chat can have 100 pinned messages."
+    ],
+    notes: "Files in chats also count toward your workspace's file storage and the space your plan has for chat files. When that is full, ask an administrator.",
+    keywords: ["limit", "too large", "maximum", "size", "too many", "storage", "group size"]
+  },
+  {
+    id: "buddy-library",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Find shared files and links, pin and forward",
+    where: "Sidebar → Buddy Chat → a chat → Library",
+    when: "You want the picture, file or link somebody shared, or to keep a message at hand.",
+    steps: [
+      "Open a chat and choose Library: pictures, videos, files and links at the top.",
+      "Use Media, Files, Links or Pinned. Show in chat takes you to the message.",
+      "To keep a message for everyone in the chat, choose Pin on it; Unpin takes it off.",
+      "To pass a message on, choose Forward on it, choose a chat and what to include, then choose Forward."
+    ],
+    notes: "Only people in the chat can open what is in its library. Forwarding files does not upload them again. A forwarded copy stays even if the original is deleted.",
+    keywords: ["library", "media", "shared files", "links", "pinned", "pin", "forward", "download"]
+  },
+  {
+    id: "buddy-mute",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Mute a chat and choose your notices",
+    where: "Sidebar → Buddy Chat → Notifications and privacy",
+    when: "A chat is busy, or you want fewer or more notices.",
+    steps: [
+      "To mute one chat, open it, choose Details and switch on Mute. Choose for how long: until you turn it off, an hour, a day or a week.",
+      "Switch on Favourite there to keep the chat at the top of your list.",
+      "For all chats, choose Notifications and privacy above the list.",
+      "Switch Short notices and Show the message in a notice on or off, and choose what happens Outside my working hours.",
+      "If your workspace offers it, switch Email about missed mentions on or off."
+    ],
+    notes: "The unread number counts either way. With no notices until work starts, a notice from the time in between is not shown later. The email is sent for a mention that stays unread for an hour and has no message text. For notices on your phone while the app is closed, use Profile → App and notifications.",
+    keywords: ["mute", "quiet", "notifications", "favourite", "working hours", "email", "mentions"]
+  },
+  {
+    id: "buddy-report",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Report a message",
+    where: "Sidebar → Buddy Chat → a chat → a message → Report",
+    when: "A message is rude, harassing, threatening, shares private information or is spam.",
+    steps: [
+      "Point at the message, or tap it, open More and choose Report.",
+      "Choose a Reason and add a note if you like.",
+      "Choose Send report. You get a notice when somebody has looked at it."
+    ],
+    notes: "Nobody in the chat is told. A reviewer sees that message and up to 5 before it, never the whole chat. Who reported it is hidden until a reviewer asks and says why, which is recorded. In a chat of two people a reviewer will know it was you. You can't report your own message. For a private chat, see Report a private message.",
+    keywords: ["report", "abuse", "harassment", "spam", "threat", "complaint", "rude"]
+  },
+  {
+    id: "buddy-privacy",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Who can read a chat, and how long it is kept",
+    where: "Sidebar → Buddy Chat",
+    when: "Before you write something you would not want others to see.",
+    steps: [
+      "This is about ordinary chats. Only the people in a chat can open it. No role, not even a super admin, opens a chat they are not in. The one exception is an investigation, where your workspace has switched that on: named chats can be read after two people approve, and every view is logged. Whoever left a group can still read what was written until then.",
+      "If somebody reports a message, reviewers see it and up to 5 messages before it.",
+      "Messages older than the workspace's setting are deleted each night: after 1 year unless your administrator chose 30 days, 90 days, 3 years or Forever.",
+      "What others see of you, such as Online or Read, you can hide under Notifications and privacy.",
+      "For a copy of what you wrote, use My HR profile → Download my data. The copy HR prepares holds no chat messages."
+    ],
+    notes: "Chats are encrypted on the server, and the server holds the key: whoever runs the server is trusted with it. Private chat is different and is a trial; it has articles of its own. AI help, when you use it, sends text to the AI model the screen names. Your company may have to keep some messages longer.",
+    keywords: ["privacy", "who can read", "encrypted", "encryption", "retention", "kept", "deleted", "admin read"]
+  },
+  {
+    id: "buddy-cards",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Share a ticket, project or sprint as a card",
+    where: "Sidebar → Buddy Chat → a chat",
+    when: "You want the others to see at a glance what you are talking about.",
+    steps: [
+      "Open the ticket or the sprint, or choose the project in the sidebar, and copy the address from your browser.",
+      "Paste it into a message and send it.",
+      "A small card appears under the message. Choose it to open the item."
+    ],
+    notes: "Needs Show cards for TimeSphere links in the Buddy Chat settings (off at first). Each person sees only what they may open; others see that they can't open it. A message shows at most 3 cards, and a link inside code shows none. The address must name just that item: with anything else after it, it stays a plain link.",
+    keywords: ["card", "link", "ticket link", "project", "sprint", "preview", "share"]
+  },
+  {
+    id: "buddy-ticket",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Make a ticket from a message",
+    where: "Sidebar → Buddy Chat → a chat → a message → Make a ticket",
+    when: "Something said in a chat needs to be tracked.",
+    steps: [
+      "Point at the message, or tap it, and choose Make a ticket.",
+      "Enter a title, choose the project and the type, and Assign to somebody if you like.",
+      "Read the description before you save: people who can open the project will read it.",
+      "Leave Post a link to the ticket in the chat ticked to tell the others.",
+      "Choose Create ticket."
+    ],
+    notes: "You see the button if Show cards for TimeSphere links is on and you may create tickets. The link back to the message opens only for people in the chat. Your workspace may ask for a face check first. If the server gives no clear answer, look in Tickets before you try again.",
+    keywords: ["make a ticket", "ticket from chat", "message to ticket", "create", "track"]
+  },
+  {
+    id: "buddy-ai-summary",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Summarise what you missed with AI",
+    where: "Sidebar → Buddy Chat → a chat with unread messages",
+    when: "You come back to a busy chat.",
+    steps: [
+      "Open the chat and find the New messages line.",
+      "Read where the text goes, then choose Summarise what I missed.",
+      "Choose a name and time under a point to go to that message."
+    ],
+    notes: "AI help is off until a super admin switches it on. AI can be wrong: open the messages to check. Only you see the summary and it is not saved. With only a few new messages the screen says you can read them faster. At most the newest 300 are used. All AI help in chats together: 20 requests an hour and 100 a day.",
+    keywords: ["ai", "summary", "summarise", "missed", "catch up", "unread"]
+  },
+  {
+    id: "buddy-ai-improve",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Improve your text with AI",
+    where: "Sidebar → Buddy Chat → a chat → Improve my text with AI",
+    when: "You want your message shorter, clearer or more polite before you send it.",
+    steps: [
+      "Write your message.",
+      "Choose Improve my text with AI, read where the text goes, then choose Shorter, Clearer or More polite.",
+      "Check the suggestion. Choose Undo to get your own words back, or send it."
+    ],
+    notes: "Off until a super admin switches it on. AI can be wrong. Bold text, lists and links become plain text. Nothing is sent until you send it. It counts toward 20 AI requests an hour and 100 a day.",
+    keywords: ["ai", "improve", "rewrite", "shorter", "clearer", "polite", "wording"]
+  },
+  {
+    id: "buddy-ai-translate",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Translate a message with AI",
+    where: "Sidebar → Buddy Chat → a chat → a message → Translate",
+    when: "A message is in a language you don't read well.",
+    steps: [
+      "Point at the message, or tap it, open More and choose Translate.",
+      "Choose English, Hindi, Tamil, Telugu, Spanish or French.",
+      "Read where the text goes, then choose Translate."
+    ],
+    notes: "Off until a super admin switches it on. Translated by AI, so it can be wrong. The message itself does not change. It counts toward 20 AI requests an hour and 100 a day.",
+    keywords: ["ai", "translate", "translation", "language", "hindi", "tamil", "telugu", "spanish", "french"]
+  },
+  /* ── Buddy Chat: Private chat (a trial until the outside review) ─────────────────────────── */
+  {
+    id: "buddy-private-about",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Private chat: what it is (a trial, not reviewed)",
+    where: "Sidebar → Buddy Chat → New private chat",
+    when: "Before you use Private chat, or if you want to know what it can and can't do.",
+    steps: [
+      "Private chat is a trial. No independent outside team has reviewed it. Trial. Not reviewed. Don't write anything secret.",
+      "It is there only if your workspace takes part in the trial and has switched it on. It is for two people, both with accounts of the type Employee.",
+      "Private chat is built so that only your devices and the other person's devices can open these messages. TimeSphere's server passes them on, and gets the text only of a message that somebody reports.",
+      "What works: writing text, replying, copying, deleting for both, and reporting a message. Links that start with https can be pressed.",
+      "What doesn't work: groups, files, pictures, voice, stickers, search, AI help, drafts, editing, reactions, read marks, typing, pins, saving, forwarding, threads, mentions, link cards and Make a ticket.",
+      "Read the article Private chat: what isn't protected before you rely on it."
+    ],
+    notes: "New devices start empty, and there is no backup and no recovery key. Blocked words and sites can't be applied to private messages. An ordinary chat is different: it never has a lock, and your workspace's rules decide who can read it.",
+    keywords: ["private chat", "private", "trial", "not reviewed", "lock", "files", "groups", "search"]
+  },
+  {
+    id: "buddy-private-setup",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Set up Private chat on a device",
+    where: "Sidebar → Buddy Chat → New private chat",
+    when: "The first time you use Private chat, or on a device you have not used it on.",
+    steps: [
+      "Sign in with Remember me ticked, on your own computer or phone, at an address that starts with https.",
+      "Open Buddy Chat and choose New private chat, or the row Private chats.",
+      "Read the four limits under What it can't do, then choose Set up on this device.",
+      "Enter your password or a code from your authenticator app if asked. With single sign-on and no code, you must have signed in within the last 10 minutes.",
+      "If you read that this browser may delete your messages when it closes, use another browser, or choose Set up anyway.",
+      "To start a chat, choose New private chat, pick one colleague and choose Start chat. They must have set up Private chat too."
+    ],
+    notes: "Nothing is ever set up by itself. One browser or installed app is one device. Safari can delete a site's data if you don't visit for 7 days: the screen says how to add TimeSphere to your Home Screen, which on an iPhone is a device of its own. If you have Private chat on another device already, the new one asks to join: see Add or remove a Private chat device.",
+    keywords: ["private chat", "set up", "setup", "remember me", "password", "https", "safari", "start"]
+  },
+  {
+    id: "buddy-private-devices",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Add or remove a Private chat device",
+    where: "Profile → Account → Private chat devices",
+    when: "You have a new phone or computer, lost one, or got a notice about a device.",
+    steps: [
+      "To add one: on the new device, set up Private chat. It shows a number in two halves and waits.",
+      "Open Private chat on your main device (the first one you set up) and compare the number. If both show the same, press They match on both.",
+      "If they differ, press They don't match. The new device is not let in. If it was not yours, change your password and tell your administrator.",
+      "To remove one: open your Profile, choose Account, then under Private chat devices choose Show my devices, Remove, and Remove device.",
+      "If you lost your main device, the others keep working, but you can't add a new one until you choose Start again. Start again removes all your devices and the private messages on them, gives you a new security number, and warns everyone you write to."
+    ],
+    notes: "You can have 3 devices. A request to join ends after one day. A device not opened for 90 days is removed; the list warns from day 60. Removing a device stops new messages to it, but if somebody has it open and signed in, they can still read what is on it until then. Messages already read or copied can't be taken back. You also get an email when a device asks to join, when Private chat is started again as you, or when your last device is removed. It names no chat and no other person.",
+    keywords: ["private chat", "device", "add", "remove", "lost phone", "main device", "join", "start again"]
+  },
+  {
+    id: "buddy-private-numbers",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Compare security numbers, and what to do when they don't match",
+    where: "Sidebar → Buddy Chat → a private chat → Compare",
+    when: "You start a private chat, the screen says a number changed, or you want to be sure who reads you.",
+    steps: [
+      "Under the person's name, choose Compare, or open Details and choose Compare security numbers.",
+      "Put the two screens side by side, or call them. You should both see the same number. Don't send it in a chat.",
+      "If it is the same, press They match. Do it on each of your devices: each one remembers this for itself.",
+      "If it is not the same, press They don't match. The chat is stopped on this device. Don't write anything there. Check with them in person, and tell your administrator.",
+      "If you see Check before you write, their security number changed. They may have set up Private chat again, or somebody else may be using their account. Ask them, then choose Compare. Choose Go on without comparing only if you are sure; after you have compared once, you must compare again."
+    ],
+    notes: "Until you compare security numbers with a person, a server that cheats could read that chat. The number doesn't change when a device is added. If the server names a device that the person has not confirmed, your message is not sent. If you see that the server gave a security key for you that isn't yours, Private chat stops on this device and your messages stay: tell your administrator.",
+    keywords: ["private chat", "security number", "compare", "don't match", "changed", "warning", "verify"]
+  },
+  {
+    id: "buddy-private-write",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Write, reply and delete in a private chat",
+    where: "Sidebar → Buddy Chat → a private chat",
+    when: "You are writing to one colleague in Private chat, or a message did not go.",
+    steps: [
+      "Type in the box and press Enter or Send. A message can have 8,000 characters. Shift and Enter makes a new line.",
+      "To answer one message, open More on it and choose Reply.",
+      "To take back a message of yours, open More and choose Delete for both. It is deleted here and on their devices once they connect. They may have kept a copy.",
+      "Sent is the only mark. You don't see whether it was read.",
+      "If you read It isn't certain that this was sent, the server may or may not have it. Choose Try again: it can't arrive twice. Or choose Remove here, which only takes it off your screen; they may still get it.",
+      "If you read This message couldn't be opened here, ask them to send it again."
+    ],
+    notes: "What you have typed but not sent is kept only while the page is open. Once you press Send, a message that has to wait is kept, locked, on this device, and is still there after a reload. A notice says who wrote, never the text. Normal limits apply: blocks, Buddies only and the number of messages a minute. If they have not opened a device for a long time, it may take no more messages until they open Private chat there.",
+    keywords: ["private chat", "write", "reply", "delete for both", "not sent", "certain", "try again", "remove here"]
+  },
+  {
+    id: "buddy-private-history",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Private messages that are missing or gone",
+    where: "Sidebar → Buddy Chat → a private chat",
+    when: "Old private messages are not there, or Private chat doesn't open.",
+    steps: [
+      "New devices start empty. Messages from before stay on your other devices; nothing copies them over.",
+      "If an administrator resets your password, changes your email address or gives you your first HR role, your Private chat devices are removed and you can't open your private messages any more.",
+      "If you clear the browser's data or cookies, the device is lost. Remove it and set it up again; the old messages do not come back.",
+      "If it says Private chat is open in another tab, choose Use it here.",
+      "If it says to sign in with Remember me, do that on your own computer.",
+      "Signing out locks the messages on the device. They open again when you sign in there."
+    ],
+    notes: "Changing your own password or using Forgot password keeps your devices. So does removing your second sign-in step. A message that was not opened within 30 days is removed from the server. Your workspace's keeping time also deletes old private messages on your devices when you open Private chat there.",
+    keywords: ["private chat", "history", "lost", "gone", "missing", "password reset", "clear browser", "cookies", "new device"]
+  },
+  {
+    id: "buddy-private-report",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Report a private message",
+    where: "Sidebar → Buddy Chat → a private chat → a message → Report",
+    when: "A private message is rude, harassing, threatening, shares private information or is spam.",
+    steps: [
+      "Point at their message, or tap it, open More and choose Report.",
+      "Tick up to five earlier messages if the reviewer should see them. None is ticked at first.",
+      "Choose a Reason, add a note if you like, and choose Send report."
+    ],
+    notes: "Reviewers will be able to read this message. The rest of the chat stays private. Your own device sends the text you chose. Nobody in the chat is told, but there are two of you, so a reviewer will know you reported it. The reviewer sees whether it is proven that their device sent it, that your text can't be checked, or that the server has no trace of it. They can choose Nothing wrong, Dealt with elsewhere or Pass to HR as a case; they can't remove a private message. A report counts among your 20 a day.",
+    keywords: ["private chat", "report", "abuse", "harassment", "reviewer", "proven", "threat"]
+  },
+  {
+    id: "buddy-private-server",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Private chat: what the server can see",
+    where: "Sidebar → Buddy Chat → a private chat → Details",
+    when: "You want to know what your company or whoever runs the server can find out.",
+    steps: [
+      "Who set up Private chat, on how many devices, their names and when they were last open.",
+      "Who writes with whom, when, how many messages, from which device, and their rough length.",
+      "When a device fetched a message, and the network address of every request.",
+      "That somebody's keys changed, and that somebody blocked somebody.",
+      "Everything in a message that somebody reports. A reported message can be checked as yours, so you can't deny it.",
+      "It does not get the text, what a message replies to, which message was deleted, or whether it was read. It can tell that something without text was sent, such as a deletion."
+    ],
+    notes: "Download my data lists your Private chat devices and the times you sent something, without names of other people. The text of your private messages is only on your devices.",
+    keywords: ["private chat", "server", "see", "metadata", "who writes", "administrator", "data"]
+  },
+  {
+    id: "buddy-private-risks",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Private chat: what isn't protected",
+    where: "Sidebar → Buddy Chat → a private chat → Details",
+    when: "Before you write something that must not reach anybody else.",
+    steps: [
+      "A server that delivers a changed app. In a browser, the server also delivers the app itself. Somebody who controls the server could deliver a changed app that reads your messages, from the moment your device loads it. Private chat protects against people who read the database or the backups, not against that.",
+      "A device that is unlocked or taken. Anyone who can use your device while it is unlocked and signed in can read the messages on it.",
+      "Something bad in your browser. A browser extension, or a fault or a bad package in the app, can read everything on this device, also while Private chat is closed.",
+      "The other person's copies. They have the messages too, and can copy, photograph or pass them on. Delete for both can't take back a copy.",
+      "Not comparing numbers. Until you compare security numbers with a person, a server that cheats could read that chat. Somebody who can change the database could deceive two people who never compared.",
+      "Somebody who can sign in as you. They can start Private chat again as you. They get no old message and everybody you write to is warned, but whoever goes on without comparing is deceived. With single sign-on, or with your mailbox and Forgot password, the server can't tell them from you.",
+      "Old data in the browser's files. The browser keeps some older and deleted data for a while. Somebody who has those files and also both halves of the key that locks them could open recorded messages. The browser's half can be copied from its files, also after you sign out, until you remove the device or start again. Removing a device destroys the server's half, except in old backups.",
+      "Who you write to. It is kept on your device as numbers that are not sealed, without names, until you remove the device.",
+      "Messages can go missing. A server that cheats, or somebody who can change the database, can stop or remove messages. A fault in the browser's storage can lose one here: ask for it again.",
+      "A browser put back to an earlier state can't tell that it was. What you compared since can be forgotten, and a person you met since counts as new: compare again.",
+      "Blocking. You are never told that somebody blocked you. But after an unblock, somebody who looks closely could guess that they had been blocked. Several colleagues together could also fill up a device of yours that stays closed, so that it takes no more messages until you open it, or after 30 days.",
+      "No outside review. Nobody independent has checked the design or the code. A fault in the library that locks the messages affects you until the server is updated, and it gives no protection against future quantum computers. It has not been tried on a real phone or a real Safari.",
+      "A device you write with could send hidden instructions to that library inside a message. Nothing it asks for is sent on, but it is not proven that such instructions can do no harm.",
+      "Somebody who can watch the network can see that you use TimeSphere."
+    ],
+    notes: "Private chat is built to keep old messages from somebody with a stolen password or a removed device, and the text from people who read the database or the backups. It does not promise more than the lines above allow.",
+    keywords: ["private chat", "risk", "not protected", "limits", "extension", "stolen device", "changed app", "backup"]
+  },
+  {
+    id: "buddy-private-switch-on",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Switch Private chat on for a trial",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Privacy and records",
+    when: "Your workspace wants to try Private chat on a test server, before it has had an outside review.",
+    steps: [
+      "Check the limits of a trial: one workspace, at most 25 active employees, at most 90 days ahead, and only on a test server, never a live one. Private chat may be used for real only after an independent outside team has reviewed it.",
+      "Ask whoever runs the server to set up the trial (the Deployment guide, Trying Private chat). It needs its own https address and no copy of real data.",
+      "Check the plan: Private chat is in the Team and Enterprise plans.",
+      "Open Workspace settings → Buddy Chat → Privacy and records, read what your workspace gives up, switch on Allow Private chat and choose Switch on.",
+      "Choose Review and save, check the changes and choose Save changes.",
+      "Tell the people who take part not to write anything secret."
+    ],
+    notes: "Roles & access can take Private chat away from a role. If the trial ends, is full or is switched off, people can still read what is on their devices but not send. Search, AI help, file checks, blocked words and sites, investigations, legal hold and the dashboard figures do not reach private messages.",
+    keywords: ["private chat", "switch on", "trial", "administrator", "BUDDY_PRIVATE_TRIAL", "enable"]
+  },
+  {
+    id: "buddy-private-records",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Private chat: keeping, legal hold, leavers and erasing",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Privacy and records",
+    when: "You must answer for records, a leaver, an erase request or a password reset.",
+    steps: [
+      "If you must keep records of all chats, leave Private chat off. The server does not have the text, so legal hold, investigations and search can't reach it.",
+      "Legal hold on either of two people keeps only the server's record that something was sent, by whom and when. It does not keep the text on their devices.",
+      "Your keeping time counts. The server deletes its records at night, and each device deletes its messages when Private chat opens there. Devices that stay closed can't be made to delete.",
+      "When somebody leaves, their devices and waiting messages are removed. The other person keeps their copy and can't write to them any more.",
+      "Erasing a person removes their devices, keys and waiting messages. For 90 days a mark without names stays, so that other devices remove their messages; they show Removed by the workspace. A legal hold refuses the erase.",
+      "A password reset by an administrator, a changed email address or a first HR role removes the person's Private chat devices: they can't open their private messages any more. The reset screen says so first."
+    ],
+    notes: "Reports are the only way a private text reaches the server: reviewers see what the reporter sent in, kept like every other report. Download my data lists devices and times only; the copy HR prepares holds none.",
+    keywords: ["private chat", "retention", "legal hold", "leaver", "erase", "password reset", "records", "investigation"]
+  },
+
+  {
+    id: "buddy-review-reports",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Review reported messages",
+    where: "Sidebar → Buddy Chat → Reported messages",
+    when: "You are a reviewer and a report is waiting.",
+    steps: [
+      "Choose Reported messages (the shield above the chat list), or Open reported messages under Safety in the Buddy Chat settings.",
+      "Under Waiting, choose a report, then Open this report. Read the message and what came before.",
+      "If you need the reporter's name, choose Ask for the name, say why, and choose Show the name.",
+      "Choose Nothing wrong. Or write a note and choose Dealt with elsewhere, Remove the message and then Remove for everybody, or Pass to HR as a case, which shows when HR takes private cases."
+    ],
+    notes: "Reviewers are the super admins and the people added under Extra reviewers, with Employee accounts. You never see a report about your own message, or about a message you reported. Every opening, name request and decision is recorded. A report that waits two days is told again. Decided reports are kept for a year. A report from a private chat holds only what the reporter sent in, says of each message whether it is proven, and can't remove the message. The time of a message that isn't proven is what the reporter gave.",
+    keywords: ["review", "reviewer", "reported messages", "safety", "moderation", "remove message"]
+  },
+  {
+    id: "buddy-setup",
+    category: "Buddy Chat",
+    title: "Switch Buddy Chat on",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → General",
+    when: "Your workspace wants chat between colleagues.",
+    steps: [
+      "Check the plan: Buddy Chat is in the Team and Enterprise plans.",
+      "Ask whoever runs the server to set BUDDY_DATA_KEYS, if the page says it has no Buddy Chat key.",
+      "Open Workspace settings → Buddy Chat and, under General, switch on Buddy Chat.",
+      "Choose Review and save, check the changes and choose Save changes."
+    ],
+    notes: "Only people tagged as Employee can use it. Somebody must be able to review reported messages: a super admin with an Employee account, or an extra reviewer. Switching it off later keeps the chats: people can still read them but not write. Roles & access can take Buddy Chat, groups, files or AI help away from a role.",
+    keywords: ["switch on", "enable", "buddy chat", "setup", "BUDDY_DATA_KEYS", "administrator"]
+  },
+  {
+    id: "buddy-settings",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Set the rules for Buddy Chat",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat",
+    when: "You decide who can message whom, what can be changed and what is refused.",
+    steps: [
+      "Open Workspace settings → Buddy Chat and choose Settings to go past the figures.",
+      "People and groups: Who can message whom, Who can create groups and Largest group.",
+      "Messages: how long people may Edit a message or Delete a message, Read receipts, Online status, Stickers, and Show cards for TimeSphere links.",
+      "Safety: Extra reviewers, Blocked words and Messages per person each minute. Files and links: Blocked sites.",
+      "Notifications: Outside working hours, Show message text in notifications and Email about missed mentions.",
+      "Choose Review and save, check the changes and choose Save changes."
+    ],
+    notes: "Changes apply to everyone in the workspace. If somebody else saved while you were working, choose Load the latest and check again. A part marked as not available can't be switched on.",
+    keywords: ["buddy chat settings", "rules", "blocked words", "edit window", "who can message", "reviewers"]
+  },
+  {
+    id: "buddy-files-setup",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Allow files in Buddy Chat",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Files and links",
+    when: "People should be able to send pictures and documents.",
+    steps: [
+      "Ask whoever runs the server to set up the virus scanner. Files can't be switched on without it.",
+      "Open Files and links and switch on File sharing.",
+      "Choose the Largest file and which kinds are allowed: Pictures, Videos, Documents, ZIP archives, Documents with macros.",
+      "Choose Review and save, then Save changes. The scanner is tested with harmless samples first."
+    ],
+    notes: "Every file is checked and this can't be switched off. If the scanner can't be reached, files wait; if it fails its test, no new files are taken. Virus scanner under File rules shows how it is doing.",
+    keywords: ["file sharing", "virus scanner", "clamav", "attachments", "largest file", "archives", "macros"]
+  },
+  {
+    id: "buddy-ai-setup",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Switch on AI help in chats",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → AI help",
+    when: "You want people to be able to ask AI about chats they can read.",
+    steps: [
+      "Switch AI on for the workspace under Workspace settings → AI, with a provider.",
+      "Open Workspace settings → Buddy Chat → AI help and read where the text goes.",
+      "Switch on what you want: Summarise what I missed, Improve my text, Translate a message, Draft a ticket from a discussion. Ticket drafts also need Show cards for TimeSphere links.",
+      "Choose Review and save, then Save changes."
+    ],
+    notes: "All four are off at first. AI runs only when a person presses a button, on text they can read, and never sends a message or creates a ticket. With a model outside your workspace the text leaves it; names of colleagues, email addresses and long numbers are replaced first where they are recognised. AI can be wrong. Your plan must include AI help.",
+    keywords: ["ai help", "switch on", "summary", "translate", "ticket draft", "provider", "privacy"]
+  },
+  {
+    id: "buddy-retention",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Choose how long chat messages are kept",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Privacy and records",
+    when: "Your company has a rule on how long messages may be kept.",
+    steps: [
+      "Open Privacy and records.",
+      "Choose Keep messages for: 30 days, 90 days, 1 year, 3 years or Forever.",
+      "Choose Review and save. For a shorter time, tick I understand that this can't be undone. Then choose Save changes."
+    ],
+    notes: "1 year is the choice at first. Older messages and their files are deleted each night and can't be brought back, not even by choosing a longer time again. Private messages also go from each person's devices the next time they open Private chat there. While Buddy Chat is switched off, old messages stay until it is on again. A chat that HR must keep is left alone. Decided reports are kept for a year.",
+    keywords: ["retention", "keep messages", "delete old", "history", "days"]
+  },
+  {
+    id: "buddy-dashboard",
+    category: "Buddy Chat",
+    needs: "buddy",
+    title: "Check usage, health and alerts",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Usage and health",
+    when: "You want to know whether chat works, or you got a Buddy Chat alert.",
+    steps: [
+      "Open Workspace settings → Buddy Chat. Usage and health is at the top; choose 7, 30 or 90 days.",
+      "Read the status and any open problem; each says What to do.",
+      "Look at Use, Health, Storage and Files.",
+      "Under Alerts in the settings below, choose what you are told and the Storage alert at percentage."
+    ],
+    notes: "Totals only: no names and no message content, and a figure for fewer than 5 people is not shown. Super admins are told in the app and by email when something is wrong, again after a day while it lasts, and when it is solved. The email can be switched off under Email channels.",
+    keywords: ["dashboard", "usage", "health", "alerts", "storage", "virus scanner", "figures"]
+  },
+
   /* ── Dashboards & reports ────────────────────────────────────────────────────────────────── */
   {
     id: "home-dashboard",
@@ -1292,7 +2012,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "Someone who isn't on your payroll needs an account (an auditor, a client, a contractor you don't pay through TimeSphere), or you wonder why an account is missing from attendance or payroll.",
     steps: [
       "Every account has a type. Employee is the normal one. Only employees count in attendance, leave, work from home, the roster, payroll, HR lists, headcount and reports.",
-      "External is for people who sign in but aren't employees. They keep their role, tickets, projects and approvals, but can't punch in, ask for leave, or claim comp-off, overtime or expenses.",
+      "External is for people who sign in but aren't employees. They keep their role, tickets, projects and approvals, but can't punch in, ask for leave, use Buddy Chat, or claim comp-off, overtime or expenses.",
       "System is for accounts the app itself uses, such as Email Intake or GitHub Integration, and for AI identities. The app sets it; nobody can choose or change it.",
       "To change a type, a super admin opens the person, picks Employee or External under Account type and presses Save. Before you save, a notice lists what is open for them, such as leave requests, roster days, an exit, claims and equipment, and names every payroll month they drop out of.",
       "To make an External person an employee, also enter the date under Employed from. Leave, attendance and payroll count from that day, and it is saved as their join date.",
@@ -1315,7 +2035,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Only a super admin can change, reset, sign out, deactivate or delete a super admin, or make anyone a super admin. Nobody can deactivate or delete their own account here. A super admin can take any role off their own account again except super admin. The workspace's last active super admin can't be removed.",
       "Reactivating someone takes a seat, just as adding them does — at your plan's limit, free a seat first. A manager must be an active person, and reporting lines can't go round in a loop. AI agent identities are not people: they aren't counted on charts, the team page or the org chart, and don't get timesheet reminders.",
       "Bulk-add via CSV upload when onboarding a team.",
-      "Deactivate instead of delete: history is preserved, sign-in is blocked. Force-logout ends someone's sessions immediately.",
+      "Deactivate instead of delete: history is preserved, sign-in is blocked. Force-logout ends someone's sessions immediately, but they can sign in again. To keep somebody out, reset the password or make the account inactive.",
+      "Resetting a password or changing an email address also ends every link to choose a password that was mailed before. If someone hasn't chosen their first password yet and you change their address, a new link goes to the new address.",
       "A deactivated person drops out of every on-screen per-person breakdown — the leaderboard, the workload heatmap, utilisation, and their old manager's team page — so charts describe the team you have. Their tickets, hours and audit trail are untouched, still counted in every total, and still in exports.",
       "With SCIM configured, your identity provider creates and deactivates accounts automatically, Microsoft Entra included — see the SSO article. People added any way can find their workspace by email straight away."
     ],
@@ -1581,6 +2302,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Ticketing / Planning / Change management — types, workflows, rules, matrices.",
       "AI / Chat integrations / Security & DevOps / Face verification — capabilities, chat platforms, git + CI + malware scanning, identity checks.",
       "Single sign-on (with SCIM) / Billing / Public API / MCP server — identity, plan, machine access.",
+      "Buddy Chat — usage and health, then the chat rules.",
       "Attendance & Leave / People (HR) — the two tabs an HR Admin can also open and change. An HR Admin sees no other tab.",
       "Maintenance / Storage & logs / BCC & forms — operations."
     ],
@@ -1891,8 +2613,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Workspace Settings → Storage & logs → Workspace storage",
     when: "Checking how close the workspace is to its plan's file storage, or working out why an upload was refused.",
     steps: [
-      "Open Workspace Settings → Storage & logs. The Workspace storage card shows what is used against your plan's limit (Starter 1 GB, Team 25 GB, Enterprise 250 GB, unless your provider set another), split into attachments, HR documents, profile pictures and the logo.",
-      "Everything counts together: ticket, timesheet and email attachments, HR documents and policies, profile pictures and the logo. Face verification images do not count. HR documents also keep their own, smaller HR document limit inside the total.",
+      "Open Workspace Settings → Storage & logs. The Workspace storage card shows what is used against your plan's limit (Starter 1 GB, Team 25 GB, Enterprise 250 GB, unless your provider set another), split into attachments, HR documents, profile pictures, the logo and chat files.",
+      "Everything counts together: ticket, timesheet and email attachments, HR documents and policies, profile pictures, the logo and files in Buddy Chat. Face verification images do not count. HR documents also keep their own, smaller HR document limit inside the total.",
       "Super admins get an in-app notification and an email when the workspace passes 80% and again at 95%, once per crossing.",
       "At 100% new uploads are refused with “This workspace has used all of its file storage”. Reading, downloading and deleting files keep working, and so do face punches and replacing the logo.",
       "A ticket that arrives by email is always created. An attachment that does not fit is left off it and the rest of the message is kept.",
@@ -1901,6 +2623,48 @@ export const HELP_ARTICLES: HelpArticle[] = [
     notes: "The figure is kept up to date as files are uploaded, so the page never has to scan the disk. Need more room? Delete files you no longer need, or ask your provider about a larger plan or a storage override.",
     screenshot: "settings-storage.png",
     keywords: ["storage", "storage limit", "disk space", "quota", "full", "upload refused", "storage_limit_reached", "attachments", "file size", "80%", "95%", "recount", "gb"]
+  },
+  {
+    id: "buddy-investigations",
+    category: "Workspace settings",
+    needs: "buddy",
+    title: "Investigations in Buddy Chat",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Privacy and records, and Buddy Chat safety → Investigations",
+    when: "For a serious complaint or a legal request, when named chats have to be read.",
+    steps: [
+      "Check that you have separate people. Two people are separate when neither made the other's account, made it active again, set its password or email address, or gave it its role or account type, and nobody else did that for both. It also counts through somebody in between.",
+      "You need two separate super admins, and approvers who are separate from each other and from whoever asks. Whoever proposes an approver must be separate from the super admin who confirms, and from that approver.",
+      "Sign in with your password for proposing, confirming, asking, approving, refusing and reading. Single sign-on doesn't count here.",
+      "In Privacy and records, one super admin adds people under Investigation approvers and saves. They are only proposed. Choose at least four.",
+      "Another super admin reads who proposed whom, who made their accounts and what was changed about signing in, then presses Confirm or Refuse.",
+      "Switch Investigations on. An approver can decide three days after the confirmation, and only about requests made after that.",
+      "To ask, open Buddy Chat safety → Investigations, press New request and name the chats, the dates and the reason.",
+      "Two different approvers approve. Then the person who asked, and nobody else, can open the chats. Every page and file is logged.",
+      "Afterwards, write the closing note."
+    ],
+    notes: "Private chats can't be part of a request: the server doesn't have their text. Taking an approver off works at once. A person who takes part in a chat can't decide about it. Access lasts 14 days at most. A workspace where one person made or promoted every other super admin after the update that brought investigations can't use them, and super admins whose accounts came from a directory or single sign-on after it don't help.",
+    keywords: ["investigation", "investigations", "approver", "confirm approvers", "can't decide", "separate", "buddy chat", "read chats", "complaint", "legal request"]
+  },
+  {
+    id: "buddy-investigations-cant-decide",
+    category: "Workspace settings",
+    needs: "buddy",
+    title: "Investigations: when somebody can't decide",
+    roles: SA,
+    where: "Workspace settings → Buddy Chat → Privacy and records",
+    when: "A screen says that somebody can't decide, or can't ask or confirm, because of their account.",
+    steps: [
+      "Read the sentence on the screen. It says what is wrong with the account.",
+      "Password: another super admin resets it, or the person sets a new one with an emailed link. The link helps only if nobody involved changed the mail settings or their address.",
+      "Email address: another super admin changes it.",
+      "Role, account type, or an account made active again: another super admin takes it back and does it again.",
+      "An account made by the wrong person can't be changed: another super admin proposes that approver, or you choose somebody else.",
+      "Not certain who chose an approver: take them off the list and propose them again.",
+      "Then wait three days. It works for requests made after that."
+    ],
+    notes: "After any change to how people sign in, whoever it affects waits three days. What was done before the update that brought investigations isn't counted, except a password that somebody else set.",
+    keywords: ["investigation", "approver", "can't decide", "separate", "buddy chat", "reset password"]
   },
   {
     id: "platform-admin-storage-limits",
@@ -1933,7 +2697,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "The snapshot directory must sit inside the deployment's SNAPSHOT_ROOT, and only snapshot files are listed or downloadable.",
       "Delete removes a snapshot from disk. If its workspace is already gone, that is the last copy — there is no undo."
     ],
-    notes: "These are retention snapshots, not platform backups: they only ever cover customers who lapsed and were deleted. Backing up live workspaces is your database's job — see docs/NEW_ORGANIZATION_SETUP.md § 7. After a restore, run npm run db:migrate:tenants if the platform has moved on since the dump was taken.",
+    notes: "These are retention snapshots, not platform backups: they only ever cover customers who lapsed and were deleted. Backing up live workspaces is your database's job — see docs/NEW_ORGANIZATION_SETUP.md § 7. After a restore, run npm run db:migrate:tenants if the platform has moved on since the dump was taken. Old keys and waiting messages of Private chat are deleted before the workspace reopens. If that fails, the approval says so, the workspace stays closed, and its reason under Organizations tells you what to run.",
     keywords: ["backup", "backups", "snapshot", "mysqldump", "restore", "recover", "deleted workspace", "download", "sql dump", "data recovery"]
   },
   {
@@ -2140,7 +2904,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Choose Download as JSON (for a program) or Download as PDF (for reading).",
       "The file downloads to your device. It can take a few seconds."
     ],
-    notes: "The copy holds your account, HR profile, document list, policy acceptances, your own requests, your exit if there is one, probation status and payroll days. Sensitive values show hidden (last four characters) even here. The files themselves are not inside it: download those from Documents. You can download up to five times an hour. It works even when People (HR) is switched off.",
+    notes: "The copy holds your account, HR profile, document list, policy acceptances, your own requests, your exit if there is one, probation status and payroll days, and the Buddy Chat messages you wrote. Sensitive values show hidden (last four characters) even here. The files themselves are not inside it: download those from Documents. You can download up to five times an hour. It works even when People (HR) is switched off.",
     keywords: ["download my data", "export", "my data", "copy of data", "subject access", "privacy", "dpdp", "gdpr", "json", "pdf"]
   },
   {
@@ -2400,7 +3164,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Choose Export, pick your provider's format, and download the file. Bank and PAN columns appear only if the workspace allows them and you have permission; every such download is recorded and the other approvers are told. With Pay records, people who may see pay can also tick Include pay, if the pay settings allow it; it cannot go into a file of corrections.",
       "If a locked month must change, choose Ask to re-open on the locked month. A second person approves it, the month goes back to Open, and the next lock is a new version. Changes after a lock are shown as corrections, and the full and final inputs file covers leavers."
     ],
-    notes: "TimeSphere never calculates salary or produces a payslip: it sends days, and with Include pay the pay records as they were typed, which are not part of the locked month. You can never approve the lock you asked for, even as super admin. If you lock or re-open a month you are in yourself and your own figures changed since the last lock, someone else must approve. If no approver is left, the month shows No one can approve this: ask a super admin to turn on Let a super admin approve in Workspace Settings > People (HR) or give the approver role to someone else; with that setting on it shows Only a super admin can approve this (fallback). If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
+    notes: "This hand-off calculates no salary and produces no payslip: it sends days, and with Include pay the pay records as they were typed, which are not part of the locked month. You can never approve the lock you asked for, even as super admin. If you lock or re-open a month you are in yourself and your own figures changed since the last lock, someone else must approve. If no approver is left, the month shows No one can approve this: ask a super admin to turn on Let a super admin approve in Workspace Settings > People (HR) or give the approver role to someone else; with that setting on it shows Only a super admin can approve this (fallback). If the figures changed after you sent them, the approval is refused with \"figures changed\" and you send again. A request older than 14 days shows as Expired. The provider formats are starting points: check the first file against your provider. Payroll is part of Enterprise plans. Exports are recorded in the data access log.",
     keywords: ["payroll", "lock month", "re-open", "export", "provider", "payslip", "loss of pay", "f&f", "leavers", "bank", "pan", "hand-off", "two person"]
   },
   {
@@ -2910,12 +3674,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "A claim is waiting for your decision, or you pay approved claims.",
     steps: [
       "To approve, open My approvals, read the claim, its receipts and any reasons, then approve it, or reject it and say why.",
-      "To pay, open My expenses and choose Pay expenses. Choose claims of one currency and choose Create batch.",
+      "To pay, open My expenses and choose Pay expenses. Choose claims of one currency and choose Create batch. With Salary and tax on, you can pick With the salary of a month instead of By hand, in your bank.",
       "Choose Download CSV, and make the payments in your bank.",
       "Enter Paid on and the bank reference, then choose Mark as paid. Choose Cancel batch if the payment will not go ahead.",
       "To return an approved claim that is not in a batch, open it, say what to correct and choose Send back."
     ],
-    notes: "Claims are paid by the finance people named in Workspace Settings > People (HR) > Expenses, who need no HR role; with nobody named, HR Admin pays. TimeSphere does not move money, and the CSV holds no bank details. Nobody can batch or mark paid their own claim, nor one they approved while another payer is there. A paid batch is final. The same settings page holds categories, limits, the receipt rule, the late rule and company exchange rates. Expenses are part of the Enterprise plan.",
+    notes: `Claims are paid by the finance people named in Workspace Settings > People (HR) > Expenses, who need no HR role; with nobody named, HR Admin pays. TimeSphere does not move money, and the CSV holds no bank details. A batch paid with salary takes only claims in rupees, has no file for the bank and counts as paid when that month's salary is recorded as paid. ${SALARY_TRIAL} Nobody can batch or mark paid their own claim, nor one they approved while another payer is there. A paid batch is final. The same settings page holds categories, limits, the receipt rule, the late rule and company exchange rates. Expenses are part of the Enterprise plan.`,
     keywords: ["approve expense", "pay expenses", "batch", "mark as paid", "finance", "csv", "send back", "expense settings"]
   },
   {
@@ -3140,7 +3904,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "A second person who may approve and may see pay accepts it. On its first day the person is told that their pay record was updated, without an amount.",
       "To correct a mistake, add a new record for the same day, or use Take out and say why it is wrong."
     ],
-    notes: "HR Admin and Super Admin can see pay; HR staff see it only when added by name, and those added never approve. A plain Admin sees none. You cannot open or change your own record here; use My pay. The first day can be up to 366 days back or ahead, not before the joining date. Pay is stored encrypted and every opening is recorded. TimeSphere does not calculate salary, tax, PF or ESI and makes no payslips.",
+    notes: "HR Admin and Super Admin can see pay; HR staff see it only when added by name, and those added never approve. A plain Admin sees none. You cannot open or change your own record here; use My pay. The first day can be up to 366 days back or ahead, not before the joining date. Pay is stored encrypted and every opening is recorded. Pay records calculate no salary, tax, PF or ESI and make no payslips; the separate Salary and tax module does the monthly calculation where it is switched on.",
     keywords: ["pay", "salary", "compensation", "ctc", "pay record", "change pay", "raise", "revision", "encrypted", "who can see pay"]
   },
   {
@@ -3173,8 +3937,222 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Your pay now shows the yearly total and its parts.",
       "Earlier shows the records before it."
     ],
-    notes: "These are yearly gross amounts, as agreed. Tax, PF, ESI and payslips are worked out by your payroll provider, not here. A change shows from its first day. If your workspace does not show people their own pay, the page says Pay records are not shown here; ask HR. Pay records are part of Enterprise plans.",
+    notes: `These are yearly gross amounts, as agreed. Your company works out monthly pay with its payroll provider, or with Salary and tax in TimeSphere if it switched that on; ask HR which. ${SALARY_TRIAL} A change shows from its first day. If your workspace does not show people their own pay, the page says Pay records are not shown here; ask HR. Pay records are part of Enterprise plans.`,
     keywords: ["my pay", "my salary", "ctc", "salary", "payslip", "pay history", "compensation"]
+  },
+  {
+    id: "hr-my-salary",
+    category: "People (HR)",
+    title: "See how your monthly salary was worked out",
+    where: "My salary",
+    when: "You want to see the figures of a month your company has approved.",
+    steps: [
+      "Open My salary in My space. It appears once your company lets people see their own results and one of your months is approved.",
+      "Choose Open beside a month.",
+      "Read your pay, the deductions and what your employer pays on top.",
+      "Open a line under How was this worked out? to see the steps and the rule behind it.",
+      "Under Payslips on My salary, choose Download beside a month to get the PDF."
+    ],
+    notes: `${SALARY_TRIAL} Only you see it here, and only approved months; a trial never shows, so nothing appears here while runs are trials. A final settlement shows your last working day and its two payments, each with its amount, its last day and the day it was paid. The result page is not a payslip; the payslip is the PDF. A month that was corrected later says in which months, and its payslip stays as it was approved. If My salary is missing or a figure looks wrong, ask HR.`,
+    keywords: ["my salary", "payslip", "download payslip", "pay slip", "net pay", "deductions", "salary result", "how was my salary worked out", "tax", "pf"]
+  },
+  {
+    id: "hr-my-tax",
+    category: "People (HR)",
+    title: "Choose your tax regime and declare your claims",
+    where: "My tax",
+    when: "You want to choose a tax regime, or tell your company what you claim for income tax and what an earlier employer paid you.",
+    steps: [
+      "Open My tax in My space. It appears once your company has opened tax declarations. The page names the tax year and the last day for changes.",
+      "Under Regime, pick one and choose Save choice. If you have not chosen, the new regime applies. Show the comparison puts both side by side with every step of the sum.",
+      "Under Claims, choose Add a claim, pick what you claim, enter the amount for the whole tax year and choose Save claim.",
+      "If another employer paid you in this tax year, choose Add an earlier employer, enter the figures from that employer's salary statement and choose Save employer.",
+      "Beside each line, use Add a proof to upload a PDF or a picture. View, Download and Remove are beside each file.",
+      "Use Change or Withdraw on a line. Changing a line that was already checked asks first: choose Save as a new line, then add the proof again. If you only lower a claim to what HR accepted, or less, it stays accepted and needs no new proof. House rent is checked again.",
+      "An earlier employer that HR has checked counts until HR has decided about your change or your wish to take it out. It is shown under To be taken out or replaced, beside what should take its place. Choose Keep these figures to take the wish back."
+    ],
+    notes: "This is a trial: a payroll professional has not checked the rules or the figures, and the page says so. It is not advice and recommends no regime. A change counts from the next salary run; approved months don't change. A line that says it counts only once HR has accepted it does not count before that. A proof can show health or family details, so upload only what proves the amount. Opening this page and its files is recorded.",
+    keywords: ["my tax", "tax regime", "old regime", "new regime", "declaration", "investment proof", "claim", "house rent", "previous employer", "tds"]
+  },
+  {
+    id: "hr-salary-setup",
+    category: "People (HR)",
+    title: "Set up Salary and tax",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary set-up; Workspace Settings > People (HR) > Salary and tax",
+    when: "Your company wants monthly salary for India worked out in TimeSphere, as a trial until a payroll professional has checked the rules.",
+    steps: [
+      "A super admin or an HR Admin switches on Salary and tax in Workspace Settings > People (HR) > Modules (Team and Enterprise plans; off at first). It needs Pay records and Payroll.",
+      "A super admin opens Workspace Settings > People (HR) > Salary and tax and names who may prepare, approve, set up and see salary, check tax proofs and make files for upload. No role includes these and nobody names themselves.",
+      "Open People > Salary set-up. It lists the steps: company rules, pay lines, work sites, registrations and people, and says what is still missing for the month.",
+      "Enter each item with the month it is in force from, then choose Send for approval.",
+      "Under company rules, Day of payment, set Paid in to The next month or The same month. With The next month, the salary of March is paid in April, in the next tax year: an approved legal rule must say which year its tax belongs to before February and March can be worked out.",
+      "Under people, Paid earlier in this tax year takes what the company paid before TimeSphere worked it out. The tax year begins with April, or with the salary of March where the legal rule follows the day of payment.",
+      "If you want the accounting journal, choose Enter the accounts under Accounts of the journal and give the account for each kind of amount.",
+      "A second person who sets up salary reads each entry and chooses Approve chosen or Reject chosen.",
+      "Ask whoever runs your installation to enter the legal rules; the set-up page shows them read only.",
+      "To let people open their own approved months, a super admin switches on People can see their own results in the same settings. It is off at first."
+    ],
+    notes: `${SALARY_TRIAL} Nothing is edited after approval: enter a new dated entry instead. Your own facts are hidden from you. Show everybody's entries lists what is entered about people. The class of a pay line decides what counts as wages. Until a professional's approval is recorded, every screen says so and a run is a trial.`,
+    keywords: ["salary setup", "payroll setup", "pf", "esi", "professional tax", "registration number", "pay line", "wage", "provident fund"]
+  },
+  {
+    id: "hr-salary-run",
+    category: "People (HR)",
+    title: "Work out a month's salary",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs",
+    when: "The month's attendance and leave are locked on the Payroll page and salary is to be worked out.",
+    steps: [
+      "Open People > Salary runs, choose the month and Start run.",
+      "Choose Work out and wait. In the way lists what stops the run; fix it and choose Work out again.",
+      "Open a person to see each amount and How was this worked out?",
+      "Compare with last month, or load a file from your provider to compare, and write a note on each unusual figure. Explain each difference to the provider: an explanation holds for that amount only, and the page counts what has none and which rows were not compared.",
+      "Choose Send for approval. Another person approves it or sends it back: see Approve a month's salary.",
+      "After approval, pay through your bank and file with the authorities outside TimeSphere, then use Record payment to note that it was done. A date that puts the tax into another tax year than the run was worked out for is not recorded, and the reason shows beside the date."
+    ],
+    notes: `${SALARY_TRIAL} TimeSphere moves no money and files nothing. A trial run, made before a payroll professional has checked the rules, cannot be approved. Nobody approves a run they prepared, and nobody sees or changes their own result on these pages. Somebody who leaves without a final settlement is named under In the way: choose Begin the settlement, leave them out, or write a note saying why there is none. Somebody who is paid again after a final settlement, or whose settlement was recorded as paid by hand, needs a note as well: the line says which days or which day it has to answer for. If they really came back, enter the day they came back as their joining day. The page also shows who was left out of this month before, in a run that was thrown away or by a decision that was changed, and where a settlement used other attendance than the locked month.`,
+    keywords: ["salary run", "payroll run", "calculate salary", "approve payroll", "net pay", "compare", "trial run", "tds", "income tax"]
+  },
+  {
+    id: "hr-salary-approve",
+    category: "People (HR)",
+    title: "Approve a month's salary",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs",
+    when: "A run was sent for approval and you did not prepare it.",
+    steps: [
+      "Open People > Salary runs and choose Open beside the month.",
+      "Read the totals, who is left out and the unusual changes with their notes.",
+      "To approve, choose Approve…, tick I have checked the totals and the changes, and choose Approve these figures.",
+      "Or choose Send back and say what has to change."
+    ],
+    notes: `${SALARY_TRIAL} A trial can't be approved. You must be named under Salary and tax as somebody who approves, and nobody approves a run they prepared. Nor can you approve it if you closed or put off an approved bonus payment listed on it, or if an earlier run of the month that was thrown away left you out. An approved month is never edited.`,
+    keywords: ["approve salary", "salary approval", "send back", "second person", "payroll"]
+  },
+  {
+    id: "hr-salary-payslips",
+    category: "People (HR)",
+    title: "Give somebody their payslip",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs, an approved month",
+    when: "Somebody needs a payslip and can't open their own, for example because they left.",
+    steps: [
+      "Open People > Salary runs and choose Open beside an approved month.",
+      "Under People, choose Open beside the person. Opening it is recorded.",
+      "Choose Download payslip.",
+      "Give the file to the person. There is no open link for somebody who can't sign in."
+    ],
+    notes: `${SALARY_TRIAL} You must be named under Salary and tax as somebody who sees results. You can't download your own here: open My salary. The PDF is made from the approved figures each time and is not stored; each download is recorded.`,
+    keywords: ["payslip", "pay slip", "download payslip", "left the company", "former employee", "salary slip"]
+  },
+  {
+    id: "hr-salary-files",
+    category: "People (HR)",
+    title: "Make salary files and the accounting journal",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary files",
+    when: "A month is approved and you pay through your bank, file with an authority or book it in your accounts.",
+    steps: [
+      "Open People > Salary files and choose Open beside the month.",
+      "Choose Make file beside the file you need.",
+      "Choose the layout: the list for checking, or a layout approved on the platform with its official description.",
+      "Tick the whole number only if the file needs it, and say why. The reason is recorded and the other super admins are told.",
+      "For a bank list, if the page names people whose account changed since the approval, ask each of them by phone or in person, write how you checked, and choose Confirm and make the file.",
+      "If the page names people without a bank account, enter their account or pay them another way: the list can't pay them.",
+      "Check the file, then upload it yourself.",
+      "For the journal, the accounts must be entered and approved in Salary set-up first."
+    ],
+    notes: `${SALARY_TRIAL} TimeSphere pays nothing and files nothing, and no official layout is included: without an approved one every file is for checking only. A downloaded file can't be taken back. A bank list of a month recorded as paid needs a tick of its own, because uploading it again pays everybody twice. You must be named under Salary and tax as somebody who makes files for upload; this opens the files only, not the runs. The least provident fund charge is shown beside the files and is in none of them.`,
+    keywords: ["salary file", "bank file", "bank list", "pf file", "ecr", "esi file", "professional tax", "tds", "journal", "accounting", "download"]
+  },
+  {
+    id: "hr-salary-changes",
+    category: "People (HR)",
+    title: "Loans, recoveries, one-off payments and corrections",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs > Loans and payments; Corrections",
+    when: "Money is lent, taken back or paid once, or an approved month turns out to be wrong.",
+    steps: [
+      "Open People > Salary runs > Loans and payments, pick the kind and add it: person, first month, name, amount and what it is based on.",
+      "For a loan give the instalment and any yearly interest; for a recovery choose the ground.",
+      "To stop one early, choose Close and say why.",
+      "For an approved month that is wrong, open Corrections and work the month out again.",
+      "Accept or reject each difference with a reason. An accepted one goes into the next run, which somebody else approves."
+    ],
+    notes: `${SALARY_TRIAL} An approved month is never edited. You cannot enter or decide anything about yourself. Who prepares salary enters these; the run's approval is the second check.`,
+    keywords: ["salary advance", "loan", "recovery", "deduction", "bonus", "correction", "arrears", "one-off"]
+  },
+  {
+    id: "hr-salary-settlement",
+    category: "People (HR)",
+    title: "Settle the final pay of somebody who leaves",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs > Final settlements; the page of the exit",
+    when: "An exit is accepted and the last working day has come.",
+    steps: [
+      "In the set-up, enter Payment for unused leave with what a day is worked out on, and give the pay line Notice pay a class if notice is paid.",
+      "Open People > Salary runs > Final settlements and choose Start settlement, or choose Start the final settlement on the page of the exit.",
+      "Choose Enter decisions: why they leave, the check for breaks in service, gratuity held back, notice, unused leave and the amounts for the tax-free part, each with a reason. Choose Save decisions.",
+      "Choose Work out. In the way lists what stops it.",
+      "Choose Send for approval. Somebody who had no hand in it chooses Approve…, reads the amounts and the decisions, ticks I have checked the amounts and the decisions and chooses Approve these figures.",
+      "Pay outside TimeSphere, then use Record payment for wages and for gratuity, each with its date and reference."
+    ],
+    notes: `${SALARY_TRIAL} There are two payments with two last days: wages and everything else, and gratuity. The program doesn't check for breaks in service and never suggests whether gratuity is held back. While a settlement is neither approved nor thrown away, the salary run of its month can't be sent. Nobody sees, prepares or approves their own. The page says where the locked month counts attendance differently, but nothing is corrected by itself, and corrections of a settlement are not proposed. After an earlier settlement has paid unused leave, no days are suggested and a person enters them, and a note says why leave is paid again. For somebody who came back, enter that day as their joining day before they leave again; the decisions then take at least what was already free of tax, which the form suggests. Once approved, Open result and payslip under Every line, and the payslip leads to the download; somebody who has left can't sign in, so whoever may view salary gives it to them.`,
+    keywords: ["final settlement", "full and final", "f&f", "gratuity", "notice pay", "leave encashment", "leaving", "exit"]
+  },
+  {
+    id: "hr-salary-bonus",
+    category: "People (HR)",
+    title: "Work out and approve the statutory bonus",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs > Statutory bonus",
+    when: "All twelve months of an accounting year are approved and the bonus of the law is to be paid.",
+    steps: [
+      "In the set-up, give the pay line Statutory bonus the class Bonus required by law.",
+      "Open People > Salary runs > Statutory bonus, choose the first month of the accounting year and Start year.",
+      "Choose Enter decisions: the percent, minimum wages, whether a bonus paid during the year is taken off, who is treated differently and the salary run that pays it. Choose Save decisions.",
+      "Choose Work out, and read who is due what. Choose Treat differently on a line to leave somebody out with a reason, then Work out again.",
+      "If the page says Days worked not known, choose Decide the days worked. Enter each person's days, or use the days in attendance if they are right, and write how the days were found. Where attendance was switched off, choose Count the days for everybody instead and write why. Then Work out again.",
+      "Choose Send for approval. Another person chooses Approve… and Approve these figures, or Send back.",
+      "The usual salary run of the month you chose pays it."
+    ],
+    notes: `${SALARY_TRIAL} People decide the percent and who gets none, each with a reason; the program only adds up the wages of the twelve months. The bonus asks for a least number of days worked. A day that was paid but that attendance has no record of is not taken as a day off: nobody knows, so somebody has to decide it. The same goes for a month somebody was paid for without being in its locked attendance, and for recorded work on weekly offs and holidays. Where attendance settles the days, they can't be decided by a person. The decision for everybody covers only days from when attendance was switched off; a decision about one person comes first, and the approver sees the reason and how many people it covers. A payroll professional has to say what counts as a day worked, for example days without a punch, work on weekly offs and holidays, and paid leave. If everybody who prepares salary waits for a decision about their own days, a third person who prepares salary is needed. Whoever had a hand in it, or gets a bonus from it, can't approve it. At the approval everything is worked out again, and if anything changed it goes back. Somebody who has left is refused by the run that pays it: a payroll professional has to decide. If something is decided about you, you can't change the decisions or throw the bonus away. The decisions of a bonus that was thrown away stay on the page. Whoever closes an approved bonus payment or moves it to a later month can't approve the next salary run.`,
+    keywords: ["bonus", "statutory bonus", "annual bonus", "bonus act", "accounting year"]
+  },
+  {
+    id: "hr-salary-year",
+    category: "People (HR)",
+    title: "Get the figures for a year's salary certificate",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Salary runs > Year figures",
+    when: "A tax year has ended, or somebody needs what was paid and taken so far.",
+    steps: [
+      "Open People > Salary runs > Year figures and choose the Tax year.",
+      "Read The year … in short: how many people had less or more tax taken than is due, and whose year isn't final.",
+      "Choose Open beside a person to see every month, the steps of the tax and why the year isn't final.",
+      "Compare the figures with the certificate from the tax department before anybody gets it."
+    ],
+    notes: `${SALARY_TRIAL} This is data, not the certificate: the official one comes from the tax department. The tax due is worked out again with the rules approved now, so a rule put right later shows as a difference, and the page says when the rules have changed. A year with corrections not decided or not paid yet is not final. Nothing is taken or paid back from these pages, and your own figures are not shown here. Every opening is recorded.`,
+    keywords: ["form 16", "salary certificate", "tds", "year end", "tax certificate", "annual figures"]
+  },
+  {
+    id: "hr-tax-declarations",
+    category: "People (HR)",
+    title: "Check tax declarations and their proofs",
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    where: "People > Tax declarations",
+    when: "People have declared claims or an earlier employer, and you are named under Check tax proofs.",
+    steps: [
+      "Open People > Tax declarations. Pick the Tax year, or type a name or employee ID and choose Search. Also show those with nothing waiting lists everybody who declared.",
+      "A row marked Counts, not checked yet holds something that counts in the next salary and that nobody has checked. Choose Check.",
+      "Open each file with View and compare it with the line.",
+      "Choose Accept, Accept in part or Refuse. For a claim that needs a confirmed amount, choose Enter confirmed amount and name the payroll professional. A line without a proof can only be refused.",
+      "Under To be taken out or replaced is an earlier employer the person wants to remove or change. For a removal, choose Accept taking it out or Refuse. For a change, decide about the new figures: accepting them, with a proof, replaces the old ones.",
+      "To let one person change theirs after the last day, choose Open for somebody, pick the person and the day, and choose Open."
+    ],
+    notes: "This is a trial: a payroll professional has not checked the rules. You see what was declared and the proofs, not pay, and every opening is recorded. Nobody checks or opens their own declaration. If you accept something, you can't approve the salary run it counts in. The days for declarations are optional and are entered under People > Salary set-up, company rules, Tax declarations.",
+    keywords: ["tax declarations", "check proofs", "tax proofs", "accept claim", "refuse claim", "investment declaration", "open for somebody"]
   },
   {
     id: "hr-news",
@@ -3287,6 +4265,74 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["training register", "course", "session", "seats", "assign", "certificate", "expiry", "csv", "export"]
   },
   {
+    id: "hr-learn",
+    category: "People (HR)",
+    title: "Take a course in Learn",
+    where: "Learn, under My space",
+    when: "You were given a course with lessons, or you want to learn something yourself.",
+    steps: [
+      "Open Learn. My courses shows what is due, what you are in the middle of and what is done.",
+      "Choose a course, then a lesson. A lesson can be a video, a document, text, a link, a quiz or a package. Choose Mark as done when you have been through one that does not finish itself.",
+      "In a quiz, choose your answers and choose Finish the quiz. Your answers are saved as you go.",
+      "When every required lesson is done the course is closed. Download the certificate from the course page or from Certificates.",
+      "To take a course nobody gave you, open Catalogue and choose Start on it. It has no due date."
+    ],
+    notes: "Some courses wait for HR to confirm them after the last lesson. If a connection drops in a quiz, leave the page open: your answers are sent when it is back. When the time of a quiz is up, only what was saved counts. No attempts left: ask HR for one more. Packages need an address of their own; where none is set up, the lesson says so. Accounts marked External have no courses.",
+    keywords: ["learn", "course", "lesson", "quiz", "certificate", "catalogue", "learning path", "scorm", "video"]
+  },
+  {
+    id: "hr-learning-write",
+    category: "People (HR)",
+    title: "Write a course with lessons and quizzes",
+    where: "People > Learning courses",
+    when: "A course of the training register should be taken in the product.",
+    steps: [
+      "Add the course in the Training register first. Then open Learning courses and choose it.",
+      "Add sections, then lessons in them. Upload a video, a document or a package, or write text or give a link.",
+      "For a quiz, write questions under Questions and choose them in the quiz lesson. Set the percent to pass, the attempts and a time limit if you want one.",
+      "Choose Publish. What is still missing is listed before you can.",
+      "Under Paths, put courses in order and give the path to people, a department, a job title or every new joiner.",
+      "Under Results, see who has done what. Open a course to see each person, allow one more attempt, or open the answers of an attempt."
+    ],
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    notes: "Opening somebody's answers or certificate is recorded. Whoever has ever changed a course or one of its questions can't finish it for themselves: somebody else in HR confirms it. AI drafts (when switched on in the AI settings) write a first outline or questions from a document; read and change them before taking them over. Files: video and package up to 25 MB, document up to 10 MB, and the virus scanner must be on. The quiz defaults and whether correct answers are shown are under Workspace settings > People (HR) > Learning courses.",
+    keywords: ["learning courses", "lesson editor", "publish", "question bank", "quiz", "path", "results", "scorm", "ai draft"]
+  },
+  {
+    id: "hr-my-benefits",
+    category: "People (HR)",
+    title: "See and choose your benefits",
+    where: "My benefits, under My space",
+    when: "A yearly window is open, you have just joined, or something changed in your life.",
+    steps: [
+      "Open My benefits. Each card shows a plan you have, what you pay a month, what the company pays, who is covered and how to claim.",
+      "Under My family, add the people a plan should cover.",
+      "When you can choose, choose Choose. Pick a plan or say no, pick who it covers and name your nominees. Their shares must add up to exactly 100%.",
+      "Look at the summary and choose Send to HR. You can take a choice back while it waits.",
+      "After a marriage, a birth or another such change, choose Something changed to get a few days to choose again."
+    ],
+    notes: "Only you and the people who run benefits see your family and nominees. Do not send medical details here: the insurer deals with them. You can change nominees at any time. Saying no leaves you without that cover from the date shown, and a new choice can cancel one that was to start later: the summary says so before you send. A new name and birth date together for somebody who is covered count once HR agrees.",
+    keywords: ["benefits", "insurance", "health cover", "family", "nominee", "life event", "card", "claim", "allowance"]
+  },
+  {
+    id: "hr-run-benefits",
+    category: "People (HR)",
+    title: "Run benefits and make the insurer file",
+    where: "People > Benefits",
+    when: "You set up plans, decide on choices or send the insurer its monthly changes.",
+    steps: [
+      "Under Plans, choose New plan: its kind, who it can cover and who may choose it. Then add a cost from a day, and its documents.",
+      "Under Yearly windows, choose New window: the days to choose and the day cover starts.",
+      "Under Choices, open one that is waiting and approve it, or refuse it with a reason.",
+      "Under Needs attention, handle people who left and new family details that wait for you.",
+      "On an approved choice, save the member number and add the insurance card.",
+      "Under Insurer files, pick the plan and month, preview, close the month and download the file."
+    ],
+    roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
+    notes: "Every opening of a person's choice, a preview and a download is recorded. A closed month never changes; a correction appears in the next file. Nothing is sent to the insurer: you download the file and send it. You can't decide your own choice. Approving does not correct payroll months that are locked; the choice names them. Days to choose and the currency are under Workspace settings > People (HR) > Benefits.",
+    keywords: ["benefits", "plan", "cost", "yearly window", "approve", "insurer file", "member number", "enrolment"]
+  },
+  {
     id: "hr-dashboard",
     category: "People (HR)",
     title: "Read the HR dashboard",
@@ -3360,7 +4406,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
  *  HR, HR_ADMIN and RECRUITER also see every EMPLOYEE article: they carry the EMPLOYEE baseline (they log
  *  time and raise tickets like anyone else, spec S8). The names are inlined rather than taken
  *  from `HR_ROLES`: `index.ts` re-exports this file, so a VALUE import from it would be an ESM cycle. */
-export function helpArticleVisible(article: HelpArticle, role: RoleName): boolean {
+export function helpArticleVisible(article: HelpArticle, role: RoleName, modules: readonly HelpModule[] = []): boolean {
+  if (article.needs && !modules.includes(article.needs)) return false;
   return (
     !article.roles ||
     article.roles.includes(role) ||
@@ -3368,8 +4415,9 @@ export function helpArticleVisible(article: HelpArticle, role: RoleName): boolea
   );
 }
 
-export function visibleHelpArticles(role: RoleName): HelpArticle[] {
-  return HELP_ARTICLES.filter((a) => helpArticleVisible(a, role));
+/** `modules` is what this person has; an article that needs anything else is left out. */
+export function visibleHelpArticles(role: RoleName, modules: readonly HelpModule[] = []): HelpArticle[] {
+  return HELP_ARTICLES.filter((a) => helpArticleVisible(a, role, modules));
 }
 
 /**
@@ -3378,8 +4426,8 @@ export function visibleHelpArticles(role: RoleName): HelpArticle[] {
  * returns something surprising is worse than one that misses a typo, and every term here was
  * chosen to be typed exactly ("SCIM", "SOP", "approve").
  */
-export function searchHelpArticles(query: string, role: RoleName): HelpArticle[] {
-  const visible = visibleHelpArticles(role);
+export function searchHelpArticles(query: string, role: RoleName, modules: readonly HelpModule[] = []): HelpArticle[] {
+  const visible = visibleHelpArticles(role, modules);
   const q = query.trim().toLowerCase();
   if (!q) return visible;
 

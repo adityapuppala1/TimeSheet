@@ -19,7 +19,7 @@ COPY apps/api apps/api
 RUN npx prisma generate --schema=apps/api/prisma/schema.prisma \
  && npx prisma generate --schema=apps/api/prisma/control/schema.prisma \
  && npm run build -w packages/shared \
- && npm run build -w apps/api
+ && NODE_OPTIONS=--max-old-space-size=6144 npm run build -w apps/api
 
 # Production dependencies of the API alone — no web packages (mermaid, three, lucide…), no test runners
 # or compilers. The runtime used to copy the build stage's full monorepo install: 1.46 GB, most of it
@@ -106,8 +106,10 @@ COPY --chown=app:app apps/api/package.json apps/api/package.json
 # to the copy src/ already carries, instead of a second COPY of the same tree (and its engine).
 # /app/hr-private is the HR documents tree (STORAGE_HR_DIR's default here, spec C8): a sibling of
 # /app/uploads, never under it, owner-only. compose mounts its own named volume on it; created here
-# so a first boot on a fresh volume inherits app ownership and mode 700.
-RUN ln -s ../../src/generated apps/api/dist/src/generated && chown -h app:app apps/api/dist/src/generated  && mkdir -p /app/uploads/avatars /app/hr-private && chown -R app:app /app/uploads /app/hr-private && chmod 700 /app/hr-private
+# so a first boot on a fresh volume inherits app ownership and mode 700. /app/buddy-private (files of
+# Buddy Chat, STORAGE_BUDDY_DIR) is made the same way.
+RUN ln -s ../../src/generated apps/api/dist/src/generated && chown -h app:app apps/api/dist/src/generated  && mkdir -p /app/uploads/avatars /app/hr-private && chown -R app:app /app/uploads /app/hr-private && chmod 700 /app/hr-private \
+  && mkdir -p /app/buddy-private && chown app:app /app/buddy-private && chmod 700 /app/buddy-private
 USER app
 EXPOSE 4000
 CMD ["node", "apps/api/dist/src/server.js"]

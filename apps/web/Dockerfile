@@ -59,5 +59,8 @@ ENV CSP_CONNECT_SRC=""
 # Declared for the same envsubst reason as above; empty = no external images (the default, and
 # correct while the street map is off). With it on: CSP_IMG_SRC="https://tile.openstreetmap.org".
 ENV CSP_IMG_SRC=""
+# Where SCORM packages of learning courses are served from (the API's LEARNING_SCORM_ORIGIN), so the
+# lesson may be framed. Empty: packages stay unavailable.
+ENV LEARNING_SCORM_ORIGIN=""
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 EXPOSE 80

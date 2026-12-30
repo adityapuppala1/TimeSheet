@@ -3,7 +3,7 @@ import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
 import { decryptHrField, encryptHrField, hrKeyRingConfigured } from "../../utils/hr-crypto.js";
 
-export type HrSealedEntity = "HrCase" | "HrCaseEvent" | "HrCaseFile" | "HrReceiptFile" | "HrPrivateCase" | "HrPrivateCaseEvent" | "HrPrivateCaseReader" | "HrPrivateCaseFile" | "HrPrivateCaseAccess" | "HrExitClearance" | "HrPayRecord" | "HrPayRound" | "HrPayRoundLine" | "HrSurveyAnswer" | "HrSurveyNamedAnswer" | "HrTrainingCertificate" | "HrServiceConnection" | "HrServiceRequest" | "HrServiceFile";
+export type HrSealedEntity = "HrSalaryBonusYear" | "HrSalaryBonusLine" | "HrCase" | "HrCaseEvent" | "HrCaseFile" | "HrReceiptFile" | "HrPrivateCase" | "HrPrivateCaseEvent" | "HrPrivateCaseReader" | "HrPrivateCaseFile" | "HrPrivateCaseAccess" | "HrExitClearance" | "HrPayRecord" | "HrPayRound" | "HrPayRoundLine" | "HrSurveyAnswer" | "HrSurveyNamedAnswer" | "HrTrainingCertificate" | "HrLearningAttempt" | "HrServiceConnection" | "HrServiceRequest" | "HrServiceFile" | "HrBenefitEvent" | "HrBenefitFamilyMember" | "HrBenefitNominee" | "HrBenefitEnrolment" | "HrBenefitFile" | "HrBenefitInsurerLine" | "HrSalaryEntry" | "HrSalaryItem" | "HrSalaryMovement" | "HrSalaryRun" | "HrSalaryResult" | "HrSalaryNote" | "HrSalaryCorrection" | "HrSalaryClaim" | "HrSalaryPreviousIncome" | "HrSalaryProof" | "HrSalaryFile" | "HrSalarySettlement";
 
 const aad = (entity: HrSealedEntity, id: string, field: string) => ({ orgId: requireTenantContext().orgId, entity, id, field });
 

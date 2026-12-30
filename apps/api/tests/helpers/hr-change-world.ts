@@ -180,6 +180,43 @@ export interface HrChangeWorld {
   hrTrainingRule: Row[];
   hrTrainingRecord: Row[];
   hrTrainingCertificate: Row[];
+  hrBenefitPlan: Row[];
+  hrBenefitCost: Row[];
+  hrBenefitWindow: Row[];
+  hrBenefitEvent: Row[];
+  hrBenefitFamilyMember: Row[];
+  hrBenefitEnrolment: Row[];
+  hrBenefitCovered: Row[];
+  hrBenefitNominee: Row[];
+  hrBenefitFile: Row[];
+  hrBenefitInsurerFile: Row[];
+  hrBenefitInsurerLine: Row[];
+  hrLearningCourse: Row[];
+  hrLearningLesson: Row[];
+  hrLearningProgress: Row[];
+  hrLearningAttempt: Row[];
+  hrLearningPath: Row[];
+  hrLearningPathEnrolment: Row[];
+  hrLearningCertificate: Row[];
+  hrLearningSuggestion: Row[];
+  hrLearningAuthor: Row[];
+  hrSalarySettings: Row[];
+  hrSalaryEntry: Row[];
+  hrSalaryItem: Row[];
+  hrSalaryMovement: Row[];
+  hrSalaryRun: Row[];
+  hrSalaryResult: Row[];
+  hrSalaryNote: Row[];
+  hrSalaryCorrection: Row[];
+  hrSalaryDeclaration: Row[];
+  hrSalaryTaxChoice: Row[];
+  hrSalaryClaim: Row[];
+  hrSalaryPreviousIncome: Row[];
+  hrSalaryProof: Row[];
+  hrSalaryFile: Row[];
+  hrSalarySettlement: Row[];
+  hrSalaryBonusYear: Row[];
+  hrSalaryBonusLine: Row[];
   hrServiceConnection: Row[];
   hrServiceRequest: Row[];
   hrServiceTask: Row[];
@@ -286,6 +323,27 @@ const UNIQUE: Partial<Record<Table, string[]>> = {
   hrSurveyInvite: ["surveyId+userId"],
   hrSurveyNamedAnswer: ["surveyId+userId"],
   hrTrainingRecord: ["openKey"],
+  hrBenefitCost: ["planId+level+validFrom"],
+  hrBenefitEvent: ["openKey"],
+  hrBenefitEnrolment: ["openKey"],
+  hrBenefitCovered: ["enrolmentId+memberId"],
+  hrBenefitInsurerFile: ["planId+month"],
+  hrLearningProgress: ["recordId+lessonId"],
+  hrLearningAttempt: ["openKey", "recordId+lessonId+number"],
+  hrLearningPathEnrolment: ["pathId+userId"],
+  hrLearningCertificate: ["number", "recordId"],
+  hrLearningSuggestion: ["openKey"],
+  hrSalaryEntry: ["liveKey"],
+  hrSalaryMovement: ["itemId+runId"],
+  hrSalaryRun: ["liveKey"],
+  hrSalaryResult: ["calcId+userId"],
+  hrSalaryNote: ["runId+userId+code"],
+  hrSalaryCorrection: ["openKey"],
+  hrSalaryDeclaration: ["userId+taxYear"],
+  hrSalarySettlement: ["liveKey"],
+  hrSalaryBonusYear: ["liveKey"],
+  hrSalaryBonusLine: ["bonusId+userId"],
+  hrSalaryTaxChoice: ["liveKey"],
   hrServiceRequest: ["openKey"],
   hrServiceTask: ["onceKey"],
   hrServiceEvent: ["deliveryKey"]
@@ -472,6 +530,28 @@ const OMIT: Partial<Record<Table, string[]>> = {
   hrSurveyAnswer: ["textEnc", "groupEnc"],
   hrSurveyNamedAnswer: ["answersEnc"],
   hrTrainingCertificate: ["nameEnc", "sha256", "storageKey", "dataKeyEnc"],
+  hrBenefitEvent: ["detailsEnc"],
+  hrBenefitFamilyMember: ["detailsEnc", "agreedEnc", "pendingEnc"],
+  hrBenefitNominee: ["detailsEnc"],
+  hrBenefitEnrolment: ["memberNumberEnc"],
+  hrBenefitFile: ["nameEnc", "sha256", "storageKey", "dataKeyEnc"],
+  hrBenefitInsurerFile: ["sha256"],
+  hrBenefitInsurerLine: ["detailsEnc"],
+  hrLearningAttempt: ["sheetEnc", "answersEnc"],
+  hrSalaryEntry: ["detailsEnc"],
+  hrSalaryItem: ["detailsEnc"],
+  hrSalaryMovement: ["amountsEnc"],
+  hrSalaryRun: ["saltEnc", "totalsEnc"],
+  hrSalaryResult: ["inputEnc", "resultEnc", "sumsEnc"],
+  hrSalaryNote: ["noteEnc"],
+  hrSalaryCorrection: ["detailsEnc", "noteEnc"],
+  hrSalaryClaim: ["detailsEnc", "reasonEnc"],
+  hrSalaryPreviousIncome: ["detailsEnc", "reasonEnc", "changeReasonEnc"],
+  hrSalaryProof: ["nameEnc", "dataKeyEnc"],
+  hrSalaryFile: ["reasonEnc"],
+  hrSalarySettlement: ["decisionsEnc"],
+  hrSalaryBonusYear: ["decisionsEnc", "replacedEnc", "sentBackReasonEnc"],
+  hrSalaryBonusLine: ["dataEnc"],
   hrServiceConnection: ["secretsEnc", "webhookSecretEnc"],
   hrServiceRequest: ["noteEnc"],
   hrServiceFile: ["nameEnc", "sha256", "storageKey", "dataKeyEnc"]
@@ -827,6 +907,17 @@ const DEFAULTS: Partial<Record<Table, () => Row>> = {
   hrExpenseReceipt: () => ({ shreddedAt: null }),
   hrTrainingRecord: () => ({ status: "ASSIGNED", dueOn: null, sessionId: null, completedOn: null, expiresOn: null, returnNote: "", perfEntryId: null, goalId: null, version: 1 }),
   hrTrainingCertificate: () => ({ shreddedAt: null }),
+  hrBenefitEnrolment: () => ({ planId: null, level: null, costId: null, currency: null, employeeAmount: null, employerAmount: null, allowanceAmount: null, occasionId: null, openKey: null, endsOn: null, endReason: null, leftOn: null, leftFinal: false, deskToldAt: null, rejectReason: null, decidedById: null, decidedAt: null, memberNumberEnc: null, version: 1 }),
+  hrBenefitFamilyMember: () => ({ agreedEnc: null, pendingEnc: null, removedAt: null, version: 1 }),
+  hrBenefitFile: () => ({ shreddedAt: null }),
+  hrLearningProgress: () => ({ doneAt: null, positionSeconds: 0, extraAttempts: 0, scorm: null }),
+  hrLearningAttempt: () => ({ openKey: null, answersEnc: null, endsAt: null, finishedAt: null, scorePercent: null, passed: null, late: false }),
+  hrLearningPathEnrolment: () => ({ status: "ACTIVE", ruleId: null, completedAt: null, doneToldAt: null }),
+  hrLearningCertificate: () => ({ expiresOn: null }),
+  hrLearningSuggestion: () => ({ openKey: null, note: "", status: "OPEN", answeredAt: null }),
+  hrSalaryItem: () => ({ version: 1, fromRunId: null, erasedAt: null }),
+  hrSalaryResult: () => ({ erasedAt: null, refusalCode: null, refusalText: null }),
+  hrSalaryDeclaration: () => ({ version: 0, submittedAt: null, openUntil: null, openedById: null, erasedAt: null }),
   hrServiceConnection: () => ({ testedAt: null, testCode: null, version: 1 }),
   hrServiceRequest: () => ({ applicationId: null, offerId: null, offerVersion: null, url: null, externalId: null, sentHash: null, checks: null, consentOn: null, consentHow: null, consentById: null, consentWithdrawnOn: null, maybeSent: false, result: null, noteEnc: null, errorCode: null, openKey: null, openedOn: null, doneAt: null, version: 1 }),
   hrServiceTask: () => ({ status: "WAITING", attempts: 0, externalId: null, lockedUntil: null, errorCode: null, doneAt: null }),
@@ -971,6 +1062,43 @@ export function emptyHrWorld(): HrChangeWorld {
     hrTrainingRule: [],
     hrTrainingRecord: [],
     hrTrainingCertificate: [],
+    hrBenefitPlan: [],
+    hrBenefitCost: [],
+    hrBenefitWindow: [],
+    hrBenefitEvent: [],
+    hrBenefitFamilyMember: [],
+    hrBenefitEnrolment: [],
+    hrBenefitCovered: [],
+    hrBenefitNominee: [],
+    hrBenefitFile: [],
+    hrBenefitInsurerFile: [],
+    hrBenefitInsurerLine: [],
+    hrLearningCourse: [],
+    hrLearningLesson: [],
+    hrLearningProgress: [],
+    hrLearningAttempt: [],
+    hrLearningPath: [],
+    hrLearningPathEnrolment: [],
+    hrLearningCertificate: [],
+    hrLearningSuggestion: [],
+    hrLearningAuthor: [],
+    hrSalarySettings: [],
+    hrSalaryEntry: [],
+    hrSalaryItem: [],
+    hrSalaryMovement: [],
+    hrSalaryRun: [],
+    hrSalaryResult: [],
+    hrSalaryNote: [],
+    hrSalaryCorrection: [],
+    hrSalaryDeclaration: [],
+    hrSalaryTaxChoice: [],
+    hrSalaryClaim: [],
+    hrSalaryPreviousIncome: [],
+    hrSalaryProof: [],
+    hrSalaryFile: [],
+    hrSalarySettlement: [],
+    hrSalaryBonusYear: [],
+    hrSalaryBonusLine: [],
     hrServiceConnection: [],
     hrServiceRequest: [],
     hrServiceTask: [],
@@ -1307,6 +1435,11 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   let lock: Promise<unknown> = Promise.resolve();
   const tables = Object.keys(world) as Table[];
   const client: Record<string, any> = Object.fromEntries(tables.map((t) => [t, model(world, t, calls)]));
+  // Nobody here has ever chatted: the export and the erase of Buddy Chat are tested on a real database (tests/integration/buddy-upkeep).
+  const noRows = { findMany: async () => [], findFirst: async () => null, findUnique: async () => null, count: async () => 0 };
+  for (const table of ["buddyChat", "buddyChatMember", "buddyMessage", "buddyReaction", "buddyDraft", "buddySaved", "buddyContact", "buddyMention", "buddyPersonChoice", "buddyReport", "buddyReportCopy", "buddyReportEvent", "buddyFile", "buddyBlob", "buddyPendingSend", "buddyPin", "buddyReportFile", "buddyInvestigation", "buddyInvestigationPerson", "buddyInvestigationApproval", "buddyInvestigationApprover", "buddyInvestigationProposal", "buddyPrivatePerson", "buddyPrivateDevice", "buddyPrivateEvent", "buddyPrivateChat", "buddyPrivateMessage"]) client[table] = noRows;
+  // Nor has a device that gets notifications, unless a test brings one.
+  for (const table of ["pushDevice", "pushPersonChoice"]) client[table] ??= noRows;
   // Row locks (SELECT ... FOR UPDATE / FOR SHARE) are what the serialised $transaction already
   // models; the statements are recorded in `raw` so a test can check the lock order (D10), the
   // settings share lock (N6) and the HrDocumentType locks (3a: FOR UPDATE before a type edit counts

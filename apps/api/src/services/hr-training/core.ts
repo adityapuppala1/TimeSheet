@@ -64,6 +64,12 @@ export async function giveCourse(db: Tx, { courseId, userId, dueOn, ruleId, assi
   });
   return count === 1 ? id : null;
 }
+/** The same for many at once, in one statement. Whoever has a course open already is left out. */
+export async function giveCourses(db: Tx, rows: readonly NewTraining[]): Promise<number> {
+  if (rows.length === 0) return 0;
+  const data = rows.map(({ courseId, userId, dueOn, ruleId, assignedById }) => ({ courseId, userId, openKey: `${courseId}:${userId}`, status: "ASSIGNED", dueOn: dueOn === null ? null : dateOf(dueOn), ruleId, assignedById }));
+  return (await db.hrTrainingRecord.createMany({ data, skipDuplicates: true })).count;
+}
 
 /** Ids, days and field names only. */
 export const auditTraining = (tx: Tx, actor: HrTrainingActor, what: string, entity: string, id: string, metadata: object = {}) => auditTx(tx, actor.id, `hr.training_${what}`, entity, id, metadata, ipOf(actor));

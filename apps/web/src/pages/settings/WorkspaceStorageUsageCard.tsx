@@ -32,7 +32,8 @@ const PARTS: Array<{ key: keyof WorkspaceStorageBreakdown; label: string; hint: 
   { key: "attachments", label: "Attachments", hint: "Tickets, timesheets and email intake" },
   { key: "hrDocuments", label: "HR documents", hint: "Employee documents and policies" },
   { key: "avatars", label: "Profile pictures", hint: "One per person" },
-  { key: "logo", label: "Logo", hint: "Workspace branding" }
+  { key: "logo", label: "Logo", hint: "Workspace branding" },
+  { key: "buddyFiles", label: "Chat files", hint: "Pictures, video and documents in Buddy Chat" }
 ];
 
 const TONE_FILL = { ok: "bg-primary", warning: "bg-warning", danger: "bg-destructive" } as const;

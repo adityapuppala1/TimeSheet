@@ -1,0 +1,23 @@
+{
+  "name": "timesphere-mobile",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The phone apps of TimeSphere: a small start page, and each workspace in its own web view.",
+  "type": "module",
+  "scripts": {
+    "sync": "cap sync",
+    "icons": "node scripts/icons.mjs",
+    "ios:version": "node scripts/ios-version.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.2",
+    "@capacitor/core": "8.7.2",
+    "@capacitor/ios": "8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

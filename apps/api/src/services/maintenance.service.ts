@@ -4,9 +4,9 @@
  *
  * WHY THE ACTIVE-CHECK IS CACHED: `isMaintenanceActive` runs inside requireAuth — the hot path of
  * every authenticated request. An uncached read would add one query to every API call for a value
- * that changes a handful of times a year. A 10-second in-memory TTL per tenant means enforcement
- * lags a toggle by at most 10 seconds, which is far inside the tolerance of "we're starting
- * maintenance now", and costs the hot path one Map lookup.
+ * that changes a handful of times a year. A few seconds in memory per tenant (utils/short-cache.ts)
+ * means other servers lag a toggle by at most 5 seconds, which is far inside the tolerance of "we're
+ * starting maintenance now", and costs the hot path one Map lookup.
  *
  * WHY SUPER_ADMIN IS EXEMPT (and only that role): someone has to be able to DO the maintenance,
  * verify the result, and turn the mode off again. Exempting more roles would defeat the point;
@@ -18,19 +18,18 @@ import { AppError } from "../middleware/error.js";
 import { dispatchNotification } from "./notify.service.js";
 import { isPrivateIpAddress, parseUserAgent, type DeviceFormFactor } from "../utils/user-agent.js";
 
+import { ShortCache } from "../utils/short-cache.js";
 import { templates } from "./mail-templates.js";
 import { tenantBaseUrl } from "./workspace-directory.service.js";
 
 const GLOBAL_ID = "global";
-/** How stale the cached settings may be. The trade is explicit: a toggle takes effect within this
- *  many seconds, in exchange for zero per-request queries. */
-const CACHE_TTL_MS = 10_000;
 /** A session counts as "online" when it made an authenticated request this recently. Must be
  *  comfortably larger than the lastSeenAt write throttle (5 min) or active users flicker offline
  *  between throttled writes. */
 const ONLINE_WINDOW_MS = 15 * 60 * 1000;
 
-const cache = new Map<string, { fetchedAt: number; settings: MaintenanceSettingsShape }>();
+/** By workspace. A toggle on this server forgets that one; other servers follow when their copy runs out. */
+const kept = new ShortCache<MaintenanceSettingsShape>();
 
 export interface MaintenanceSettingsShape {
   enabled: boolean;
@@ -60,13 +59,21 @@ export type MaintenanceSource = "tenant" | "platform";
 export const PLATFORM_MANAGED_MESSAGE =
   "This maintenance window was scheduled by platform operations for the whole deployment, so it cannot be changed or cancelled from inside the workspace. It lifts automatically when the platform clears it. Super administrators keep full access throughout — everything is read-only for everyone else.";
 
+/** What a workspace has that never opened these settings: the defaults of the table. */
+const NEVER_SET: MaintenanceSettingsShape = {
+  enabled: false,
+  scheduledStartAt: null,
+  scheduledEndAt: null,
+  message: null,
+  updatedAt: new Date(0),
+  managedByPlatform: false,
+  managedByLabel: null,
+  managedReference: null
+};
+
+/** Only reads: it is asked on the path of every request, so the row is made by the first save and not here. */
 export async function getMaintenanceSettings(): Promise<MaintenanceSettingsShape> {
-  const row = await prisma.maintenanceSettings.upsert({
-    where: { id: GLOBAL_ID },
-    update: {},
-    create: { id: GLOBAL_ID }
-  });
-  return row;
+  return (await prisma.maintenanceSettings.findUnique({ where: { id: GLOBAL_ID } })) ?? { ...NEVER_SET };
 }
 
 /** The window states, in the order they occur. `scheduled` shows users a countdown banner but
@@ -81,33 +88,16 @@ export function phaseOf(settings: MaintenanceSettingsShape, now = new Date()): M
 }
 
 /**
- * The hot-path check. Cached per tenant; callers get at most CACHE_TTL_MS of staleness.
+ * The hot-path check. Cached per tenant; callers get at most KEPT_MS (utils/short-cache.ts) of staleness.
  * Fails OPEN on any error: a broken maintenance lookup must degrade to "app works normally",
  * never to "everyone is locked out by an exception".
  */
 export async function isMaintenanceActive(): Promise<boolean> {
   try {
     const { orgId } = requireTenantContext();
-    const cached = cache.get(orgId);
-    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-      return phaseOf(cached.settings) === "active";
-    }
-    const settings = await getMaintenanceSettings();
-    cache.set(orgId, { fetchedAt: Date.now(), settings });
-    return phaseOf(settings) === "active";
+    return phaseOf(await kept.get(orgId, getMaintenanceSettings)) === "active";
   } catch {
     return false;
-  }
-}
-
-/** Called by the PATCH so a toggle is enforced immediately rather than after the TTL — the one
- *  place where 10 seconds of lag would actually be felt is the admin clicking "enable" and then
- *  watching nothing happen. */
-function invalidateCache(): void {
-  try {
-    cache.delete(requireTenantContext().orgId);
-  } catch {
-    /* outside tenant context — nothing cached under that key anyway */
   }
 }
 
@@ -199,7 +189,9 @@ export async function updateMaintenanceSettings(params: {
       ...provenance
     }
   });
-  invalidateCache();
+  // A toggle is enforced at once here rather than after the few seconds: that is where the lag would be felt, by the admin clicking "enable".
+  // Only this workspace: the write is committed, and the others have nothing to do with it.
+  kept.forget(requireTenantContext().orgId);
   return row;
 }
 

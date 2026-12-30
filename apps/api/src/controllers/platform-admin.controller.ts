@@ -7,7 +7,8 @@
  */
 import { Router } from "express";
 import { z } from "zod";
-import { platformCapabilities, platformRoleHas, UNLIMITED_PLAN_ITEMS } from "@timesheet/shared";
+import { buddyPlanQuotas, platformCapabilities, platformRoleHas } from "@timesheet/shared";
+import { privateChatPossible } from "../config/buddy-private-trial.js";
 import { env } from "../config/env.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { AppError } from "../middleware/error.js";
@@ -43,10 +44,15 @@ import { requireTenantContext } from "../config/tenant-context.js";
 import { resolvePlatformMailConfig, sendPlatformTemplate } from "../services/platform-mail.service.js";
 import { audit } from "../services/audit.service.js";
 import { signInResetBy } from "../services/sign-in-reset.js";
+import { endPrivateAfterReset, tellPrivateEnded } from "../services/buddy/private/end.js";
+import { noteWorkspaceSignIn, tellSignInChangedFor } from "../services/sign-in-changes.js";
+import { voidOutstandingResetTokens } from "../services/reset-token.service.js";
+import { ACTOR_TX, NOBODY_KNOWN, noteSignIn } from "../services/sign-in-people.js";
+import { errorCodeOf } from "../utils/error-code.js";
 import { storageSummaryFor } from "../services/storage-quota.service.js";
 import { clearAllModuleRules } from "../services/module-access.service.js";
 import { clearPlanGaps } from "../services/plan-access.service.js";
-import { versionOf } from "../utils/feature-overrides.js";
+import { beyondTierProblem, quotaCeiling, versionOf } from "../utils/feature-overrides.js";
 
 export const platformAdminRouter = Router();
 
@@ -244,7 +250,7 @@ platformAdminRouter.get("/organizations", requirePlatformAdmin, readOnly, async 
   ]);
   const usageByOrg = new Map(usage.map((row) => [row.organizationId, row]));
   const tierLimitsMb = { STARTER: 0, TEAM: 0, ENTERPRISE: 0, ...Object.fromEntries(tiers.map((t) => [t.tier, t.storageLimitMb])) };
-  res.json(orgs.map((org) => ({ ...org, storage: storageSummaryFor(org, usageByOrg.get(org.id), tierLimitsMb) })));
+  res.json(orgs.map((org) => ({ ...org, storage: storageSummaryFor(org, usageByOrg.get(org.id), tierLimitsMb), ...(privateChatPossible(org.slug, env) ? { privateChatPossible: true } : {}) })));
 });
 
 const createOrgSchema = z.object({
@@ -522,6 +528,13 @@ platformAdminRouter.post("/organizations/:id/restore-password-login", requirePla
     console.warn(`[platform-admin] restore-password-login for ${org.slug}: the workspace's own audit row could not be written: ${(error as Error).message}`);
   }
 
+  // Investigations wait three days after it, and the people with a part in them are told. The way back in never waits for this: it must work when the workspace doesn't.
+  try {
+    await withOrgTenant(org.slug, () => noteWorkspaceSignIn(NOBODY_KNOWN, "AUTH_METHOD"));
+  } catch (error) {
+    console.warn(`[platform-admin] restore-password-login for ${org.slug}: not written down as a change of sign-in: ${errorCodeOf(error)}`);
+  }
+
   res.json({
     orgSlug: org.slug,
     passwordLoginEnabled: updated.passwordLoginEnabled,
@@ -610,13 +623,18 @@ platformAdminRouter.post(
       }
 
       const password = generateTempPassword();
-      await client.user.update({
-        where: { id: user.id },
-        data: { passwordHash: await hashPassword(password), mustChangePassword: true, ...signInResetBy(null, user.id) }
-      });
-      // The same rule the tenant's own reset applies (user.controller.ts): a new hash evicts
-      // nobody by itself, so whoever holds the old sessions is signed out everywhere.
-      await client.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      const passwordHash = await hashPassword(password);
+      const ended = await client.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${user.id} FOR UPDATE`;
+        await tx.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: true, ...signInResetBy(null, user.id) } });
+        await noteSignIn(tx, NOBODY_KNOWN, "PASSWORD", { ofId: user.id });
+        // A link mailed before this must not set another password after it.
+        await voidOutstandingResetTokens(user.id, tx);
+        // The same rule the tenant's own reset applies (user.controller.ts): a new hash evicts
+        // nobody by itself, so whoever holds the old sessions is signed out everywhere, in the same transaction.
+        await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+        return endPrivateAfterReset(tx, null, user.id);
+      }, ACTOR_TX);
       // GUEST, not USER: the actor is a real person but not a member of this workspace, so there is
       // no tenant `actorId` to point at. The label carries who it was, in the customer's own log.
       await audit(
@@ -630,6 +648,8 @@ platformAdminRouter.post(
         { by: actor.email, reason: req.platformReason ?? "platform-admin rescue" },
         { actorType: "GUEST", actorLabel: `platform-admin:${actor.email}` }
       );
+      await tellSignInChangedFor(user.id);
+      tellPrivateEnded(ended);
       // Who must be told: every active super admin, read while we are inside their database.
       const superAdmins: Array<{ email: string }> = await client.user.findMany({
         where: { deletedAt: null, status: "ACTIVE", role: { name: "SUPER_ADMIN" } },
@@ -852,7 +872,8 @@ const quotaKeys = [
   "maxChangePolicies",
   "maxOpenJobs",
   "hrDocumentStorageMb",
-  "storageLimitMb"
+  "storageLimitMb",
+  ...buddyPlanQuotas
 ] as const;
 
 /** What this screen saves, and nothing the Modules table saves: a save there must not outdate a save here. */
@@ -873,7 +894,7 @@ const planTierLimitSchema = z.object({
       allowedSsoProviders: z.array(z.enum(["GOOGLE", "MICROSOFT", "SAML", "LDAP"])).optional(),
       allowedChatPlatforms: z.array(z.enum(["SLACK", "MICROSOFT_TEAMS", "GOOGLE_CHAT", "TELEGRAM"])).optional(),
       ...Object.fromEntries(capabilityKeys.map((key) => [key, z.boolean().optional()])),
-      ...Object.fromEntries(quotaKeys.map((key) => [key, z.number().int().nonnegative().max(UNLIMITED_PLAN_ITEMS).optional()])),
+      ...Object.fromEntries(quotaKeys.map((key) => [key, z.number().int().nonnegative().max(quotaCeiling(key)).optional()])),
       // Managed backups. Not in `capabilityKeys`/`quotaKeys` because the cadence is an enum rather
       // than a boolean or a count, and folding it into either list would make the generated console
       // form render it as the wrong control.
@@ -907,6 +928,8 @@ platformAdminRouter.patch("/plan-tier-limits/:tier", requirePlatformAdmin, billi
     const row = await tx.planTierLimit.findUnique({ where: { tier } });
     if (!row) throw new AppError(404, `This deployment has no plan called ${tier}.`);
     if (withTierVersion(row).version !== version) throw new AppError(409, "Somebody else changed this while you were working. Reload to see their changes.", { code: "PLAN_TIER_CHANGED" });
+    const never = beyondTierProblem(tier, row, data);
+    if (never) throw new AppError(400, `${never} Nothing was saved.`, { code: "PLAN_TIER_NEVER" });
     return { before: row, updated: await tx.planTierLimit.update({ where: { tier }, data }) };
   });
   clearAllModuleRules();

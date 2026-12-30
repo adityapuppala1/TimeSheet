@@ -209,7 +209,7 @@ A person can use Buddy Chat only when the plan, the workspace switch and their r
 
 | Section of the new tab | Choices |
 |---|---|
-| General | On or off; who may use it (people tagged as employees, or every active account) |
+| General | On or off. Only accounts tagged Employee can use it (owner, 2026-12-27). |
 | People and groups | Message anyone, or buddies only; who may create groups; largest group size |
 | Messages | Time allowed to edit or delete; read receipts; online status; polls |
 | Files and links | Allowed types, sizes, video, link previews, blocked sites |

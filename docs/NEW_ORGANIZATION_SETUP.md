@@ -434,6 +434,76 @@ Off by default. In order:
    See [DEPLOYMENT.md § Virus scanning of uploads](DEPLOYMENT.md#virus-scanning-of-uploads).
 10. **Read [PRIVACY_AND_COMPLIANCE.md](PRIVACY_AND_COMPLIANCE.md)** with your counsel.
 
+### The app on phones and computers, and its notifications
+
+People can install the app from their browser right away. Notifications on their devices are off by default.
+
+1. **Name and logo.** Set them first (Workspace settings > Branding): the installed app gets both.
+2. **Key.** The server needs `WEB_PUSH_PRIVATE_KEY`. A new install has one; otherwise see
+   [DEPLOYMENT.md § The installed app and notifications on devices](DEPLOYMENT.md#the-installed-app-and-notifications-on-devices).
+3. **Switch them on.** Workspace settings > Email channels > Notifications on devices, by a super admin.
+4. **Tell people.** Each one switches them on for each device: Profile > App and notifications. On an iPhone the app must be on the home screen first.
+
+### Buddy Chat, if the organization will use it
+
+Off by default. Messages between colleagues, one to one and in groups. Chats are encrypted in transit and in storage; the
+server holds the key.
+
+1. **Entitlements.** Team and Enterprise include it, Starter never can. A platform admin can leave parts out, or change the
+   largest group, the largest file and the storage of a tier or a single workspace.
+2. **Keys.** Set `BUDDY_DATA_KEYS` (`v1:` and 64 hex characters, never a key you use elsewhere) and keep a copy outside the
+   server. Without it every message is lost, database backup or not. A new install has one; an existing install must add it by
+   hand. See [DEPLOYMENT.md § Buddy Chat keys](DEPLOYMENT.md#buddy-chat-keys).
+3. **Switch it on.** Workspace settings > Buddy Chat, by a super admin. Only accounts of type Employee can use it.
+   Somebody must be able to review reported messages: a super admin with an Employee account, or an extra reviewer.
+4. **Roles.** Under Workspace settings > Roles & access, switch off chats, creating groups, sending files or AI help for a role.
+5. **Files, if people will send them.** They stay off until the virus scanner works, because no file is passed on unchecked. Run the scanner, give
+   `STORAGE_BUDDY_DIR` a volume that is backed up with the database, then switch on "Files" in the same settings. See
+   [DEPLOYMENT.md § Files in Buddy Chat](DEPLOYMENT.md#files-in-buddy-chat).
+6. **The rest is off until you choose it:** AI help in chats, cards for TimeSphere links, and how long messages are kept
+   (one year at first). The in-app Help has the steps.
+
+### Benefits and learning courses, if the organization will use them
+
+Both are in the Enterprise plan and off by default. Switch each on under Workspace settings > People (HR).
+
+- **Benefits**: add the plans and their costs, then open a yearly window.
+- **Learning courses**: add the course in the Training register, then write its lessons. Uploaded lessons need the virus
+  scanner. SCORM packages also need `LEARNING_SCORM_ORIGIN`, an https address on another registered domain than the app
+  ([DEPLOYMENT.md](DEPLOYMENT.md#operational-settings)).
+
+### Salary and tax for India, a trial
+
+**Do not pay people from it.** No payroll professional has checked the rules or the figures. It moves no money and files
+nothing. It is off by default and in no plan: a platform admin adds it to Team or Enterprise and switches it on for the
+platform. Then a super admin or HR Admin switches it on under Workspace settings > People (HR), and a super admin names
+who may prepare, approve, set up and see salary. No role includes those rights. The in-app Help, *Set up Salary and tax*,
+has the rest.
+
+For payslips, files, final settlements and the yearly bonus:
+
+- **Payslips**: a super admin switches on *People can see their own results* if people are to open their own. It is off at first.
+- **Files**: a super admin names who may make files. No official layout is included, so every file is for checking only until
+  one is entered and approved in the platform console. TimeSphere sends no file anywhere.
+- **Journal**: enter the accounts in Salary set-up, and have a second person approve them.
+- **Opening figures**: enter what was paid earlier in the tax year, under people in Salary set-up.
+- **Final settlements and bonus** need further legal rules and pay lines. The page names what is missing. A bonus needs
+  twelve approved months.
+
+### Investigations in Buddy Chat, only after legal advice
+
+Enterprise only and off by default. It lets named chats be read for a serious case, after two approvals.
+
+1. **Get legal advice first**, and tell people what your rules on this are.
+2. **Check your super admins.** Two are needed who are independent: neither made, promoted or set the password of the other,
+   and nobody else did that for both. A workspace where one super admin made all the others after the update that brought
+   investigations can't use it, nor can one where the others came by single sign-on or a directory after it.
+3. **Approvers.** In Workspace settings > Buddy Chat, under Privacy and records, one super admin proposes them (choose at
+   least four) and another confirms. Then switch Investigations on. They can decide three days after the confirmation.
+4. **Passwords.** Proposing, confirming, asking, deciding and reading need a password sign-in; single sign-on doesn't count.
+
+The in-app Help, *Investigations in Buddy Chat*, has every step.
+
 ---
 
 ## Go-live verification checklist
@@ -505,7 +575,8 @@ Run through this for the specific organization before calling it live:
   `mysql` and says so, because a snapshot is best-effort and an empty directory usually means a
   missing binary rather than a quiet policy. **Download** hands over the `.sql`; **Restore**
   recreates the database, imports the dump, re-registers an encrypted DSN and reopens the workspace
-  in `GRACE` with its deletion held. A restore is refused where the organization still has a
+  in `GRACE` with its deletion held. Old keys and waiting copies of Private chat are deleted first;
+  if that fails, the workspace stays closed and the error says what to run. A restore is refused where the organization still has a
   database, so a live tenant can never be overwritten. Run `npm run db:migrate:tenants` after a
   restore if the platform has moved on since the dump was taken. Nothing prunes the directory:
   deleting the last copy of a customer's data is never automatic.

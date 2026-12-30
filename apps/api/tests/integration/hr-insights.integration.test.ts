@@ -377,10 +377,19 @@ describe("the numbers", () => {
 
   it("cost the dashboard a fixed number of queries, however many rows there are", async () => {
     const open = () => run(() => library.openHrInsightDashboard(readers.config, {}));
+    // The client reports a query a moment after its answer: a late one of the first call must not count for the second.
+    const settled = async () => {
+      for (let seen = -1; seen !== sql.length; ) {
+        seen = sql.length;
+        await new Promise((done) => setTimeout(done, 100));
+      }
+    };
     const count = async () => {
       await open();
+      await settled();
       sql.length = 0;
       await open();
+      await settled();
       return reading().length;
     };
     const before = await count();
@@ -582,6 +591,8 @@ describe("scheduled reports", () => {
   it("find their readers with the settings read once, and say when there are more", async () => {
     const find = (report: HrReportKey) => run(() => deliveries.searchDeliveryPeople(readers.config, { report, search: "Insight" }));
     const cost = async (report: HrReportKey) => {
+      // Short-lived caches may have run out since the last look; that read is not what is counted here.
+      await find(report);
       sql.length = 0;
       await find(report);
       return reading().length;

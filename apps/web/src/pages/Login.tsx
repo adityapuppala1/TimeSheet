@@ -61,6 +61,7 @@ import { toast } from "../components/ui/toaster";
 import { MfaCodeStep } from "../components/MfaCodeStep";
 import { apiUrl, authApi, brandingApi, brandingLogoUrl, isMaintenanceLockoutError, type LoginResponse } from "../services/api";
 import { useAuthStore } from "../store/auth";
+import { isStoreApp, STORE_APP_WORKSPACES } from "../lib/pwa/install";
 import { ssoErrorMessage } from "../lib/sso-error";
 import { safeReturnTo } from "../utils/return-to";
 import { radioIndexForKey } from "../lib/radio-group-keys";
@@ -663,9 +664,15 @@ export function Login() {
                   few people who need it and is noise to everyone who arrived correctly. */}
               <p className="mt-7 text-center text-sm text-muted-foreground">
                 Not your workspace?{" "}
-                <Link to="/find-workspace" className="focus-ring rounded font-semibold text-primary hover:underline">
-                  Find yours
-                </Link>
+                {isStoreApp() ? (
+                  <a href={STORE_APP_WORKSPACES} className="focus-ring rounded font-semibold text-primary hover:underline">
+                    Change it
+                  </a>
+                ) : (
+                  <Link to="/find-workspace" className="focus-ring rounded font-semibold text-primary hover:underline">
+                    Find yours
+                  </Link>
+                )}
               </p>
 
               {/* Phone-only stand-in for the brand panel, which is `hidden` below lg. Three short

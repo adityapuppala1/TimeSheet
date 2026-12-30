@@ -247,6 +247,8 @@ export interface HrPayrollExportQuery {
   corrections: boolean;
   /** Programme phase 8 D24: the pay columns after the others. Never with corrections. */
   pay: boolean;
+  /** Approved benefit amounts, after those. Never with corrections. */
+  benefits: boolean;
   /** A locked version to export; null is the current one. */
   version: number | null;
 }
@@ -267,6 +269,7 @@ export const hrPayrollExportQuerySchema: z.ZodType<HrPayrollExportQuery> = hrStr
   bank: queryFlag,
   corrections: queryFlag,
   pay: queryFlag,
+  benefits: queryFlag,
   version: z
     .string(VERSION_MESSAGE)
     .regex(/^[1-9]\d{0,5}$/, VERSION_MESSAGE)

@@ -18,7 +18,7 @@
  * about the DEPLOYMENT, not about a workspace". Every entry below carries the reason it qualifies,
  * and a new one without a reason is the thing this test is trying to stop.
  */
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -39,6 +39,7 @@ const ALLOWED: Record<string, string> = {
   "config/deployment-check.ts": "its whole job is inspecting this setting at boot",
   "config/origins.ts": "the CORS allow-list is about the deployment's own origin",
   "server.ts": "prints the boot-time configuration report",
+  "services/push/keys.ts": "whom a push service writes to about this server, once for the whole deployment; no link for a person",
 
   "services/workspace-directory.service.ts": "defines workspaceUrlForSlug and tenantBaseUrl — the fallback lives here",
 
@@ -53,6 +54,7 @@ const ALLOWED: Record<string, string> = {
   "controllers/auth.controller.ts":
     "the workspace-finder mail is cross-tenant by definition — it exists to tell somebody which workspace addresses to try, so a single workspace's address would be the wrong answer",
 
+  "services/hr-learning/scorm-origin.ts": "builds no link: compares the deployment's own host with the separate address of course packages, which must be another domain",
   "services/platform-mail.service.ts": "platform-admin mail, sent by the deployment about itself",
   "services/platform-alerts.service.ts": "links to /platform-admin, which is not a workspace",
   "services/sales-lead.service.ts": "marketing follow-up, sent before any workspace exists",
@@ -68,7 +70,6 @@ const ALLOWED: Record<string, string> = {
 
 /** Every file under src/ that mentions the variable, as a posix-style path relative to src/. */
 function filesMentioningAppBaseUrl(): string[] {
-  const { globSync } = require("node:fs") as typeof import("node:fs");
   return globSync("**/*.ts", { cwd: SRC })
     .map((p: string) => p.split("\\").join("/"))
     .filter((p: string) => !p.startsWith("generated/"))

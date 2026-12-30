@@ -275,6 +275,9 @@ function opensWithoutPassword(record: EncryptionRecord, ids: Buffer[]): boolean 
   return (revision === 5 || revision === 6) && opensNew(record, revision);
 }
 
+/** The mark of encryption is in this piece of a PDF. For files that are too large to be read whole. */
+export const mentionsEncryption = (piece: Buffer): boolean => piece.toString("latin1").search(ENCRYPT) !== -1;
+
 /** True when the PDF is encrypted and does not open with an empty password. */
 export function isLockedPdf(buf: Buffer): boolean {
   const text = buf.toString("latin1");

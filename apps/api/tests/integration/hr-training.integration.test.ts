@@ -253,16 +253,16 @@ describe("reminders and renewal", () => {
 });
 
 describe("your own course", () => {
-  it("is not marked done by whoever set it up last", async () => {
+  it("is not marked done by anybody who ever worked on it", async () => {
     const { id, version } = await course();
     await give(id, ["hr", "ana"]);
     const [mineToo] = await own("hr");
     expect(mineToo!.can.finish).toBe(false);
     expect(await refusal(run(() => mine.finishMyTraining(as("hr"), mineToo!.id, { version: mineToo!.version, completedOn: today })))).toBe("HR_TRAINING_STATE");
     expect((await own("ana"))[0]!.can.finish).toBe(true);
-    // Once somebody else has changed it, it is a course like any other.
+    // A change by somebody else after them takes nothing back.
     await tenant.hrTrainingCourse.update({ where: { id }, data: { updatedById: who.admin, version: version + 1 } });
-    expect((await own("hr"))[0]!.can.finish).toBe(true);
+    expect((await own("hr"))[0]!.can.finish).toBe(false);
   });
 });
 

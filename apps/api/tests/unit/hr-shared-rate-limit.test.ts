@@ -63,6 +63,16 @@ describe("the counter's window", () => {
     expect(await c.get("k", new Date(t0.getTime() + 10 * 60_000))).toBeNull();
   });
 
+  it("a window is forgotten by whoever opened it, and never the newer one of somebody else", async () => {
+    const counter = hrRateLimitCounter();
+    const at = (seconds: number) => new Date(Date.UTC(2030, 0, 1, 0, 0, seconds));
+    const old = await counter.increment("owner", 10_000, at(0));
+    const newer = await counter.increment("owner", 10_000, at(11));
+    await counter.resetWindow("owner", old.resetAt);
+    expect((await counter.get("owner", at(12)))?.hits).toBe(1);
+    await counter.resetWindow("owner", newer.resetAt);
+    expect(await counter.get("owner", at(12))).toBeNull();
+  });
   it("stores a key longer than the column as its sha256, and never a key that does not fit", () => {
     expect(hrCounterStoredKey("hr-reveal:org:user")).toBe("hr-reveal:org:user");
     const long = `hr-reveal:${"o".repeat(200)}:user`;

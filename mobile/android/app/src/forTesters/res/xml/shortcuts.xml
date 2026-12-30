@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- As in src/main, for the id of the tester build: a shortcut has to name the app it is in. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="change"
+        android:shortcutLongLabel="@string/change_workspace"
+        android:shortcutShortLabel="@string/change_workspace">
+        <intent
+            android:action="app.timesphere.mobile.CHOOSE"
+            android:targetClass="app.timesphere.mobile.MainActivity"
+            android:targetPackage="app.timesphere.mobile.tester" />
+    </shortcut>
+</shortcuts>

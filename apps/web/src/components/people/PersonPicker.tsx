@@ -2,6 +2,7 @@
  * One search-as-you-type person picker for every HR form that chooses a person (manager, the person leaving).
  * Searches the HR directory (hr:view; every active person, not scoped to a team), shows active people only, and says
  * "No one called '<query>'." when nothing matches. The chosen person shows as a row with a Clear button.
+ * A module whose people may not hold hr:view gives its own `source` instead (salary: components/salary/SalaryPerson).
  */
 import { useQuery } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
@@ -15,6 +16,24 @@ import { Label } from "../ui/label";
 export interface PickedPerson {
   id: string;
   name: string;
+  /** Only from a source that offers External accounts too. */
+  external?: boolean;
+}
+
+/** Another list to search than the HR directory. It answers active and former people alike: what it offers may be chosen. */
+export interface PersonSource {
+  key: (term: string) => readonly unknown[];
+  find: (term: string) => Promise<{ people: ReadonlyArray<PickedPerson & { detail: string | null }>; total: number }>;
+}
+
+/** The people a term finds: in the module's own source when it gives one, else in the HR directory (active people only). */
+function usePeopleSearch(term: string, listing: boolean, source: PersonSource | undefined) {
+  const directory = useQuery({ queryKey: hrDirectoryKey(term, false), queryFn: () => hrProfileApi.directory({ search: term }), enabled: listing && !source, retry: false });
+  const other = useQuery({ queryKey: source?.key(term) ?? ["person-source"], queryFn: () => source!.find(term), enabled: listing && source !== undefined, retry: false });
+  if (source) return { people: other, listed: other.data?.people ?? [], total: other.data?.total ?? 0 };
+  const listed: Array<PickedPerson & { detail: string | null }> = (directory.data?.items ?? []).filter((p) => p.status === "ACTIVE").map((p) => ({ id: p.id, name: p.name, detail: p.department }));
+  // The directory gives no "more people match" line, as before.
+  return { people: directory, listed, total: 0 };
 }
 
 export function PersonPicker({
@@ -29,6 +48,7 @@ export function PersonPicker({
   excludeId,
   showInitial = false,
   formatError,
+  source,
   className
 }: Readonly<{
   label: string;
@@ -45,6 +65,7 @@ export function PersonPicker({
   showInitial?: boolean;
   /** Turns a failed search into the message shown (default: a generic line). */
   formatError?: (error: unknown) => string;
+  source?: PersonSource;
   className?: string;
 }>) {
   const auto = useId();
@@ -56,8 +77,9 @@ export function PersonPicker({
   const wanted = query.length >= 2 ? query : "";
   const term = useDebouncedValue(wanted, 250);
   const listing = term !== "" || (showInitial && query === "");
-  const people = useQuery({ queryKey: hrDirectoryKey(term, false), queryFn: () => hrProfileApi.directory({ search: term }), enabled: listing, retry: false });
-  const candidates = (people.data?.items ?? []).filter((p) => p.status === "ACTIVE" && p.id !== excludeId).slice(0, showInitial ? 8 : 6);
+  const { people, listed, total } = usePeopleSearch(term, listing, source);
+  const candidates = listed.filter((p) => p.id !== excludeId).slice(0, showInitial ? 8 : 6);
+  const more = total > candidates.length;
   return (
     <div className={`grid min-w-0 gap-1.5 ${className ?? ""}`}>
       <Label id={`${id}-label`} htmlFor={value ? undefined : id}>
@@ -113,20 +135,21 @@ export function PersonPicker({
                     variant="outline"
                     className="min-h-[44px] w-full min-w-0 justify-start break-words text-left"
                     onClick={() => {
-                      onChange({ id: p.id, name: p.name });
+                      onChange(p.external ? { id: p.id, name: p.name, external: true } : { id: p.id, name: p.name });
                       setSearch("");
                       setTimeout(() => clearRef.current?.focus(), 0);
                     }}
                   >
                     <span className="min-w-0">
                       {p.name}
-                      {p.department && <span className="block text-xs font-normal text-muted-foreground">{p.department}</span>}
+                      {p.detail && <span className="block text-xs font-normal text-muted-foreground">{p.detail}</span>}
                     </span>
                   </Button>
                 </li>
               ))}
             </ul>
           )}
+          {more && candidates.length > 0 && <p className="text-xs text-muted-foreground">More people match. Type more of the name.</p>}
         </>
       )}
     </div>

@@ -7,7 +7,7 @@
  * readWorkspaceFileRefs, disk only): membership is proved by the org path segment or by a row in the
  * workspace's own database, links are never followed, and face imagery and `incoming/` are never
  * touched. Each archive path maps to the key the live code reads (`documents/<orgId>/<name>` →
- * `<orgId>/documents/<name>`, a legacy flat file likewise, `avatars/…`, `branding/…`, `hr/<orgId>/…`).
+ * `<orgId>/documents/<name>`, a legacy flat file likewise, `avatars/…`, `branding/…`, `hr/<orgId>/…`, `buddy/<orgId>/…`).
  * When the configured documents directory and the pre-relocation root both hold a name, the first one
  * (the one reads use) is copied.
  *
@@ -81,6 +81,8 @@ export function remoteTargetForArchivePath(orgId: string, archivePath: string): 
     target = { area: "branding", relative: segments[1] };
   } else if (top === "hr" && segments.length === 3 && segments[1] === orgId) {
     target = { area: "hr", relative: segments[2] };
+  } else if (top === "buddy" && segments.length === 3 && segments[1] === orgId) {
+    target = { area: "buddy", relative: segments[2] };
   }
   return target && tryObjectKeyFor(orgId, target.area, target.relative) ? target : null;
 }

@@ -520,6 +520,10 @@ describe("RETENTION_ERASE: a former employee (D10, D11)", () => {
     expect(world.employeeProfile).toHaveLength(1);
   });
 
+  it("the approval has two minutes, and says that nothing was erased when they were not enough", () => {
+    expect(eraseHandler.RETENTION_ERASE_HANDLER.longApply).toMatchObject({ timeoutMs: 120_000, tooLong: { code: "HR_ERASE_TOO_LONG", message: expect.stringContaining("nothing was erased") } });
+  });
+
   it("a deleted former employee can be erased (allowDeletedSubject); the subject never appears as maker or checker", async () => {
     await seedAsha("2016-01-10");
     world.user.find((u) => u.id === ASHA)!.deletedAt = new Date("2016-02-01T00:00:00Z");

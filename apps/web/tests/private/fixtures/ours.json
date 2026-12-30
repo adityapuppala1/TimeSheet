@@ -1,0 +1,162 @@
+{
+  "_about": "Made with Node's own crypto from the words of the plan, not with the product's files. If one of these stops fitting, messages, reports and compared numbers of people who use it stop fitting too.",
+  "envelopes": [
+    {
+      "message": {
+        "v": 1,
+        "workspace": "w1",
+        "from": "u1",
+        "fromDevice": "A1",
+        "to": "u2",
+        "seen": {},
+        "at": "2026-12-30T10:00:00.000Z",
+        "id": "5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c01",
+        "n": 1,
+        "prev": null,
+        "kind": "TEXT",
+        "text": "Grüße 👋\nline two \"quoted\""
+      },
+      "content": {
+        "body": "{\"v\":1,\"workspace\":\"w1\",\"from\":\"u1\",\"fromDevice\":\"A1\",\"to\":\"u2\",\"seen\":{},\"at\":\"2026-12-30T10:00:00.000Z\",\"id\":\"5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c01\",\"n\":1,\"prev\":null,\"kind\":\"TEXT\",\"text\":\"Grüße 👋\\nline two \\\"quoted\\\"\"}",
+        "opening": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      "
+      },
+      "commitment": "P9oES+13egaB878tSbuNx4FM5oBCMhqwv7bErsuvJ6Y",
+      "hash": "bnldcxbw2CibTMFdj9tA3HERjdaQcWaoCxPmPUahc7o",
+      "expected": {
+        "workspace": "w1",
+        "me": "u2",
+        "other": "u1",
+        "sender": {
+          "person": "u1",
+          "device": "A1"
+        }
+      }
+    },
+    {
+      "message": {
+        "v": 1,
+        "workspace": "w1",
+        "from": "u1",
+        "fromDevice": "A1",
+        "to": "u2",
+        "seen": {
+          "B1": 3
+        },
+        "at": "2026-12-30T10:00:00.000Z",
+        "id": "5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c02",
+        "n": 2,
+        "prev": "bnldcxbw2CibTMFdj9tA3HERjdaQcWaoCxPmPUahc7o",
+        "kind": "TEXT",
+        "text": "an answer",
+        "replyTo": "5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c01"
+      },
+      "content": {
+        "body": "{\"v\":1,\"workspace\":\"w1\",\"from\":\"u1\",\"fromDevice\":\"A1\",\"to\":\"u2\",\"seen\":{\"B1\":3},\"at\":\"2026-12-30T10:00:00.000Z\",\"id\":\"5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c02\",\"n\":2,\"prev\":\"bnldcxbw2CibTMFdj9tA3HERjdaQcWaoCxPmPUahc7o\",\"kind\":\"TEXT\",\"text\":\"an answer\",\"replyTo\":\"5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c01\"}",
+        "opening": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           "
+      },
+      "commitment": "wgwGU/qeTmdDxUHH5CALhRaSPyIFYCZn9Z7Lo4EX+SM",
+      "hash": "3aXl2/wrtwZeOw/tIqtx4X1UViucUXoSlCg/hrQ6vnc",
+      "expected": {
+        "workspace": "w1",
+        "me": "u2",
+        "other": "u1",
+        "sender": {
+          "person": "u1",
+          "device": "A1"
+        }
+      }
+    },
+    {
+      "message": {
+        "v": 1,
+        "workspace": "w1",
+        "from": "u1",
+        "fromDevice": "A1",
+        "to": "u2",
+        "seen": {},
+        "at": "2026-12-30T10:00:00.000Z",
+        "id": "5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c03",
+        "n": 3,
+        "prev": "3aXl2/wrtwZeOw/tIqtx4X1UViucUXoSlCg/hrQ6vnc",
+        "kind": "DELETE",
+        "deletes": "5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c01"
+      },
+      "content": {
+        "body": "{\"v\":1,\"workspace\":\"w1\",\"from\":\"u1\",\"fromDevice\":\"A1\",\"to\":\"u2\",\"seen\":{},\"at\":\"2026-12-30T10:00:00.000Z\",\"id\":\"5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c03\",\"n\":3,\"prev\":\"3aXl2/wrtwZeOw/tIqtx4X1UViucUXoSlCg/hrQ6vnc\",\"kind\":\"DELETE\",\"deletes\":\"5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c01\"}",
+        "opening": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        "
+      },
+      "commitment": "n2HPFU4EZPhrW4U6T6IW2DoWUZDNBho1ZaQTkrSeo8U",
+      "hash": "Y2zFFFc4LG8110p3huJc/a7tAIQE4y4aZSaBvHlYhS8",
+      "expected": {
+        "workspace": "w1",
+        "me": "u2",
+        "other": "u1",
+        "sender": {
+          "person": "u1",
+          "device": "A1"
+        }
+      }
+    },
+    {
+      "message": {
+        "v": 1,
+        "workspace": "w1",
+        "from": "u1",
+        "fromDevice": "A1",
+        "to": "u2",
+        "seen": {},
+        "at": "2026-12-30T10:00:00.000Z",
+        "id": "5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c04",
+        "n": 4,
+        "prev": "Y2zFFFc4LG8110p3huJc/a7tAIQE4y4aZSaBvHlYhS8",
+        "kind": "SESSION"
+      },
+      "content": {
+        "body": "{\"v\":1,\"workspace\":\"w1\",\"from\":\"u1\",\"fromDevice\":\"A1\",\"to\":\"u2\",\"seen\":{},\"at\":\"2026-12-30T10:00:00.000Z\",\"id\":\"5b0f7e8e-3a0c-4c39-8d0e-0b6a4a1f2c04\",\"n\":4,\"prev\":\"Y2zFFFc4LG8110p3huJc/a7tAIQE4y4aZSaBvHlYhS8\",\"kind\":\"SESSION\"}",
+        "opening": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ",
+        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "
+      },
+      "commitment": "BDH2VwX7O73wDoMEB6t0R2X6MO/nl+GjN9jaxjWUvHk",
+      "hash": "AGuk5YSpVLtTOqURP15Qn1mWVrbW/5dtam0Lmaa4Wvo",
+      "expected": {
+        "workspace": "w1",
+        "me": "u2",
+        "other": "u1",
+        "sender": {
+          "person": "u1",
+          "device": "A1"
+        }
+      }
+    }
+  ],
+  "security": {
+    "workspace": "w1",
+    "people": [
+      {
+        "person": "u1",
+        "key": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU"
+      },
+      {
+        "person": "u2",
+        "key": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY"
+      }
+    ],
+    "number": "13241 14183 10601 95089 87380 65715 57173 37419 03688 36150 69888 07740"
+  },
+  "device": {
+    "workspace": "w1",
+    "person": "u1",
+    "joining": {
+      "identityKey": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+      "device": "A2",
+      "keys": {
+        "curve25519": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "ed25519": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
+      }
+    },
+    "number": "13241 14183 10601 95089 87380 65715 64745 83158 29880 24992 59166 75593"
+  }
+}

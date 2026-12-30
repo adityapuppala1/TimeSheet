@@ -58,6 +58,8 @@ const chatList = (tier: PlanTier) => {
   return platforms.length === 0 ? false : platforms.map((p) => TIER_LABEL[p] ?? p).join(", ");
 };
 
+const storageCell = (mb: number): string => `${formatStorageBytes(mb * 1024 * 1024)} in all`;
+
 export interface Row {
   label: string;
   /** What this actually means, for rows whose name isn't self-explanatory. */
@@ -68,8 +70,9 @@ export interface Row {
 }
 
 /** A row for an HR module, or nothing while the module is not built (HRMS_MODULES_NOT_READY in the shared package). */
-function hrModuleRow(module: HrmsModule, label: string, key: "hrmsPerformanceEnabled" | "hrmsPerformanceAdvancedEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsConnectorsEnabled"): Row[] {
-  if (!isHrmsModuleReady(module)) return [];
+function hrModuleRow(module: HrmsModule, label: string, key: "hrmsPerformanceEnabled" | "hrmsPerformanceAdvancedEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsBenefitsEnabled" | "hrmsLearningEnabled" | "hrmsConnectorsEnabled" | "hrmsSalaryEnabled"): Row[] {
+  // A module that no plan carries (salary and tax, a trial a platform admin adds by hand) has no line in the price list.
+  if (!isHrmsModuleReady(module) || !Object.values(PLAN_TIER_LIMITS).some((plan) => plan[key])) return [];
   return [{ label, starter: PLAN_TIER_LIMITS.STARTER[key], team: PLAN_TIER_LIMITS.TEAM[key], enterprise: PLAN_TIER_LIMITS.ENTERPRISE[key] }];
 }
 
@@ -200,12 +203,39 @@ const EVERY_GROUP: PlanRowGroup[] = [
       ...hrModuleRow("announcements", "HR announcements with read and confirmed counts", "hrmsAnnouncementsEnabled"),
       ...hrModuleRow("surveys", "Short surveys, anonymous if you want", "hrmsSurveysEnabled"),
       ...hrModuleRow("training", "Training register with certificates", "hrmsTrainingEnabled"),
+      ...hrModuleRow("benefits", "Benefits with choices, family cover and a monthly insurer file", "hrmsBenefitsEnabled"),
+      ...hrModuleRow("learning", "Learning courses with quizzes and certificates", "hrmsLearningEnabled"),
       ...hrModuleRow("connectors", "Job postings, background checks and signed letters", "hrmsConnectorsEnabled"),
+      ...hrModuleRow("salary", "Salary and tax for India, prepared by one person and approved by another", "hrmsSalaryEnabled"),
       {
         label: "Attendance integrations and AI attendance insights",
         starter: PLAN_TIER_LIMITS.STARTER.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.STARTER.attendanceAiInsightsEnabled,
         team: PLAN_TIER_LIMITS.TEAM.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.TEAM.attendanceAiInsightsEnabled,
         enterprise: PLAN_TIER_LIMITS.ENTERPRISE.attendanceIntegrationsEnabled && PLAN_TIER_LIMITS.ENTERPRISE.attendanceAiInsightsEnabled
+      }
+    ]
+  },
+  {
+    group: "Buddy Chat — off until you switch it on",
+    rows: [
+      {
+        label: "Chat and groups between colleagues",
+        starter: PLAN_TIER_LIMITS.STARTER.buddyChatEnabled,
+        team: `Groups up to ${PLAN_TIER_LIMITS.TEAM.buddyMaxGroupSize}`,
+        enterprise: `Groups up to ${PLAN_TIER_LIMITS.ENTERPRISE.buddyMaxGroupSize}`
+      },
+      {
+        label: "Files in chat, checked for viruses",
+        hint: "Needs a virus scanner you run beside the product.",
+        starter: PLAN_TIER_LIMITS.STARTER.buddyFilesEnabled,
+        team: storageCell(PLAN_TIER_LIMITS.TEAM.buddyStorageMb),
+        enterprise: storageCell(PLAN_TIER_LIMITS.ENTERPRISE.buddyStorageMb)
+      },
+      {
+        label: "AI help in chats, on your own key",
+        starter: PLAN_TIER_LIMITS.STARTER.buddyAiEnabled,
+        team: PLAN_TIER_LIMITS.TEAM.buddyAiEnabled,
+        enterprise: PLAN_TIER_LIMITS.ENTERPRISE.buddyAiEnabled
       }
     ]
   },

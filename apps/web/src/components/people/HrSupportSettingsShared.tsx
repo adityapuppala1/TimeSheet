@@ -3,9 +3,10 @@ import { useId, useState, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { PersonPicker, type PickedPerson } from "./PersonPicker";
+import { PersonPicker, type PersonSource, type PickedPerson } from "./PersonPicker";
 
-export function PeopleList({ label, ids, names, onChange, disabled }: Readonly<{ label: string; ids: string[]; names: Record<string, string>; onChange: (ids: string[], added?: PickedPerson) => void; disabled: boolean }>) {
+/** `source`: another list to search than the HR directory. */
+export function PeopleList({ label, ids, names, onChange, disabled, source }: Readonly<{ source?: PersonSource;  label: string; ids: string[]; names: Record<string, string>; onChange: (ids: string[], added?: PickedPerson) => void; disabled: boolean }>) {
   // The picker is made again after each choice, so it is empty for the next one.
   const [turn, setTurn] = useState(0);
   return (
@@ -26,6 +27,7 @@ export function PeopleList({ label, ids, names, onChange, disabled }: Readonly<{
           key={turn}
           label={label}
           value={null}
+          source={source}
           onChange={(p) => {
             if (!p) return;
             if (!ids.includes(p.id)) onChange([...ids, p.id], p);

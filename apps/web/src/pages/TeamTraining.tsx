@@ -5,10 +5,12 @@ import { useState } from "react";
 import type { HrTeamTraining, HrTrainingRecordView } from "@timesheet/shared";
 import { Segmented } from "../components/attendance/attendance-ui";
 import { Load } from "../components/joining/joining-ui";
+import { TeamLearning } from "../components/learning/TeamLearning";
 import { HrEmptyState, HrPageHeader, HrStatTile } from "../components/people/ui";
 import { PersonLine } from "../components/support/support-ui";
 import { TrainingStateBadge } from "../components/training/TrainingParts";
 import { trainingLine } from "../lib/hr-training";
+import { useHrmsStatus } from "../lib/use-hrms";
 import { HR_TRAINING_KEY, hrTrainingApi } from "../services/hr-training-api";
 
 type Show = "attention" | "all";
@@ -16,12 +18,14 @@ const URGENT = new Set(["OVERDUE", "EXPIRED", "EXPIRING"]);
 
 export function TeamTrainingPage() {
   const q = useQuery({ queryKey: [...HR_TRAINING_KEY, "team"], queryFn: hrTrainingApi.team, retry: false });
+  const learning = useHrmsStatus()?.enabled.learning === true;
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title="Team training" icon={GraduationCap} description="How far the people who report to you are with their courses." />
       <Load q={q} fallback="The training of your team could not be loaded.">
         {(team) => (team.items.length === 0 ? <HrEmptyState title="Nobody in your team has a course" description="HR gives courses. They show here with the day they are due." /> : <Team team={team} />)}
       </Load>
+      {learning && <TeamLearning />}
     </div>
   );
 }

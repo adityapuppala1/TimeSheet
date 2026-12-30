@@ -53,6 +53,16 @@ describe("the guard", () => {
     expect(stored.reads).toBe(1);
   });
 
+  it("gives everybody a list of their own: changing it changes nobody else's", async () => {
+    const kept = ["tickets:view"];
+    for (const denies of [null, { leave: ["EMPLOYEE"] }]) {
+      setDenies(denies);
+      const { permissions: mine } = await access.checkModuleAccess({ method: "GET", originalUrl: "/api/tickets" }, "EMPLOYEE", kept);
+      mine.push("users:manage");
+      expect(kept).toEqual(["tickets:view"]);
+    }
+  });
+
   it("refuses the routes of a module that is off for the role, and only for that role", async () => {
     setDenies({ leave: ["EMPLOYEE"] });
     await expect(call("GET", "/api/leave/me/requests")).rejects.toMatchObject({ statusCode: 403, code: "MODULE_OFF_FOR_ROLE", message: expect.stringContaining("Your role can't use") });

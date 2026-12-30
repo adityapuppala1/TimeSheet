@@ -34,6 +34,9 @@ export interface PrivateBody {
   namedEver?: string[];
   /** The names the sender gave: they stay on the list. Read it with private-rules.ts#senderNamed. */
   namedBySender?: string[];
+  /** Who may not read it for a reason that is nowhere shown: whoever reported the chat message it is about (services/buddy/reports/hr.ts). Set by the server only,
+   *  when the report is made. No answer has it, not even the committee's. */
+  keptOut?: string[];
   outcome: HrPrivateOutcome | null;
   /** Dates (D19): copied from the settings when the report was sent. null for a grievance. */
   dates: {

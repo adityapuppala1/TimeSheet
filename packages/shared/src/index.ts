@@ -56,7 +56,30 @@ export * from "./hrms-audience.js";
 export * from "./hrms-announcements.js";
 export * from "./hrms-surveys.js";
 export * from "./hrms-training.js";
+export * from "./hrms-benefits.js";
+export * from "./hrms-learning.js";
 export * from "./hrms-connectors.js";
+export * from "./hrms-salary.js";
+export * from "./hrms-salary-tax.js";
+export * from "./hrms-salary-outputs.js";
+export * from "./hrms-salary-settlement.js";
+export * from "./hrms-salary-bonus.js";
+export * from "./hrms-salary-year.js";
+export * from "./buddy-chat.js";
+export * from "./buddy-messages.js";
+export * from "./buddy-live.js";
+export * from "./buddy-dashboard.js";
+export * from "./buddy-search.js";
+export * from "./buddy-reports.js";
+export * from "./buddy-notices.js";
+export * from "./buddy-files.js";
+export * from "./buddy-stickers.js";
+export * from "./buddy-cards.js";
+export * from "./buddy-ai.js";
+export * from "./buddy-investigations.js";
+export * from "./buddy-private.js";
+export * from "./buddy-private-envelope.js";
+export * from "./push.js";
 export * from "./access-catalogue.js";
 export * from "./access-rules.js";
 export * from "./plan-access.js";
@@ -204,7 +227,9 @@ export const permissions = {
   HR_HIRING: "hr:hiring",
   /// Programme phase 8: read every pay record and prepare changes; with hr:approve, approve those of others. Granted to HR_ADMIN
   /// and SUPER_ADMIN by 20270101100000_hrms_exits_pay. The HR role gets it by name only, in the pay settings.
-  HR_PAY: "hr:pay"
+  HR_PAY: "hr:pay",
+  /// Run the benefits: plans, choices, family and nominees, insurer files. Granted to HR_ADMIN and SUPER_ADMIN by 20270215100000_hr_benefits.
+  HR_BENEFITS: "hr:benefits"
 } as const;
 
 export type Permission = (typeof permissions)[keyof typeof permissions];
@@ -216,7 +241,7 @@ export function isHrRole(role: string): role is HrRoleName {
   return (HR_ROLES as readonly string[]).includes(role);
 }
 
-/** The nine `hr:*` keys, in `permissions` order. RECRUITER holds only hr:hiring. */
+/** The ten `hr:*` keys, in `permissions` order. RECRUITER holds only hr:hiring. */
 export const HR_PERMISSIONS: readonly Permission[] = [
   permissions.HR_VIEW,
   permissions.HR_MANAGE,
@@ -226,7 +251,8 @@ export const HR_PERMISSIONS: readonly Permission[] = [
   permissions.HR_CONFIG,
   permissions.HR_PAYROLL,
   permissions.HR_HIRING,
-  permissions.HR_PAY
+  permissions.HR_PAY,
+  permissions.HR_BENEFITS
 ];
 export function isHrPermission(key: string): boolean {
   return key.startsWith("hr:");
@@ -282,8 +308,7 @@ export function resolveHeldRoles(primaryRole: RoleName, extraRoleNames: RoleName
   return roles.filter((r) => held.has(r));
 }
 
-/* =========================== Platform console governance (5.0.0) ===========================
- *
+/* =========================== Platform console governance (5.0.0) ==================== *
  * WHAT: the role/capability vocabulary for the `/platform-admin` console — the operator plane,
  * NOT a tenant workspace. Deliberately its own set of names beside `roles`/`permissions` above
  * rather than an extension of them: a platform operator has no workspace, no `User` row, and no
@@ -833,6 +858,10 @@ export interface NotificationPreferences {
   emailChangeFreezeConflict: boolean;
   emailChangeOverdueApproval: boolean;
   emailChangeWeeklyDigest: boolean;
+
+  /** A problem of Buddy Chat, to the super admins: keys, messages that are not saved, slow updates, the nightly clean-up, storage
+   *  or unusual sending. On by default. Which problems are told is set under Buddy Chat; the in-app notification always goes. */
+  emailBuddyChatAlert: boolean;
 }
 
 export const notificationPreferenceKeys: ReadonlyArray<keyof NotificationPreferences> = [
@@ -898,8 +927,13 @@ export const notificationPreferenceKeys: ReadonlyArray<keyof NotificationPrefere
   "emailChangePirDue",
   "emailChangeFreezeConflict",
   "emailChangeOverdueApproval",
-  "emailChangeWeeklyDigest"
+  "emailChangeWeeklyDigest",
+  "emailBuddyChatAlert"
 ];
+
+/** Settings of the same kind that the notification screen has no row for yet: none now. The API reads and saves them like the others. When the screen gets its
+ *  row, move the key into `NotificationPreferences` and the list above. */
+export const unlistedNotificationPreferenceKeys = [] as const satisfies readonly string[];
 
 /**
  * Per-role email suppression, layered UNDER the `NotificationPreferences` booleans: a category
@@ -1411,13 +1445,37 @@ export interface PlanTierLimits {
   hrmsSurveysEnabled: boolean;
   /** Courses, sessions, certificates and who has done what. Requires core. */
   hrmsTrainingEnabled: boolean;
+  hrmsBenefitsEnabled: boolean;
+  hrmsLearningEnabled: boolean;
   /** Job boards, background checks and e-signature. Requires core and hiring. */
   hrmsConnectorsEnabled: boolean;
+  /** Salary and tax worked out here. Off in every plan until the owner switches it on; Starter can never have it (SALARY_NEVER_REASON).
+   *  Requires core, pay records and payroll months. */
+  hrmsSalaryEnabled: boolean;
   /** Programme phase 3: jobs open (or on hold) at once. UNLIMITED_PLAN_ITEMS = no limit. */
   maxOpenJobs: number;
   /** Ceiling on encrypted HR document storage per workspace, in megabytes. 0 = the tier cannot
    *  store HR documents at all. */
   hrDocumentStorageMb: number;
+
+  /* --- Buddy Chat ---------------------------------------------------------------------------
+   * Team and Enterprise; Starter can never have it (BUDDY_NEVER_TIERS), not even through an exception. Every one fails CLOSED,
+   * and the workspace switches it on for itself (services/buddy/settings.ts). */
+  buddyChatEnabled: boolean;
+  /** Each needs buddyChatEnabled as well. */
+  buddyGroupsEnabled: boolean;
+  buddyFilesEnabled: boolean;
+  buddyAiEnabled: boolean;
+  /** Reading named chats for an investigation, after two approvals (services/buddy/investigations/). */
+  buddyInvestigationsEnabled: boolean;
+  /** Private chat. The plan alone opens nothing (buddy-private.ts). */
+  buddyPrivateEnabled: boolean;
+  /** People in one group; never above BUDDY_LIMITS.groupPeopleMax. The workspace may choose less. */
+  buddyMaxGroupSize: number;
+  /** Largest file in megabytes; never above BUDDY_LIMITS.fileMbMax. The workspace may choose less. */
+  buddyMaxFileMb: number;
+  /** Megabytes of chat files, a share of `storageLimitMb` and counted inside it, like `hrDocumentStorageMb`. */
+  buddyStorageMb: number;
 
   /* --- Weekly AI/ML Practice Update (3.5.0) ------------------------------------------------ */
   /**
@@ -1569,9 +1627,21 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrmsAnnouncementsEnabled: false,
     hrmsSurveysEnabled: false,
     hrmsTrainingEnabled: false,
+    hrmsBenefitsEnabled: false,
+    hrmsLearningEnabled: false,
     hrmsConnectorsEnabled: false,
+    hrmsSalaryEnabled: false,
     maxOpenJobs: 0,
     hrDocumentStorageMb: 0,
+    buddyChatEnabled: false,
+    buddyGroupsEnabled: false,
+    buddyFilesEnabled: false,
+    buddyAiEnabled: false,
+    buddyInvestigationsEnabled: false,
+    buddyPrivateEnabled: false,
+    buddyMaxGroupSize: 0,
+    buddyMaxFileMb: 0,
+    buddyStorageMb: 0,
     // No automatic backups on Starter. The pre-deletion snapshot the retention programme takes is
     // NOT this — every workspace gets one of those, on every plan.
     backupFrequency: "NONE",
@@ -1636,9 +1706,21 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrmsAnnouncementsEnabled: true,
     hrmsSurveysEnabled: false,
     hrmsTrainingEnabled: false,
+    hrmsBenefitsEnabled: false,
+    hrmsLearningEnabled: false,
     hrmsConnectorsEnabled: false,
+    hrmsSalaryEnabled: false,
     maxOpenJobs: 5,
     hrDocumentStorageMb: 2048,
+    buddyChatEnabled: true,
+    buddyGroupsEnabled: true,
+    buddyFilesEnabled: true,
+    buddyAiEnabled: true,
+    buddyInvestigationsEnabled: false,
+    buddyPrivateEnabled: true,
+    buddyMaxGroupSize: 200,
+    buddyMaxFileMb: 100,
+    buddyStorageMb: 10240,
     // WEEKLY, and one destination. A weekly off-site copy is the honest floor for a paying team:
     // it bounds the worst case at seven days of work, and it costs one dump and one upload a week
     // per workspace. Daily is what Enterprise buys, because daily is what multiplies the cost.
@@ -1693,9 +1775,21 @@ export const PLAN_TIER_LIMITS: Record<PlanTier, PlanTierLimits> = {
     hrmsAnnouncementsEnabled: true,
     hrmsSurveysEnabled: true,
     hrmsTrainingEnabled: true,
+    hrmsBenefitsEnabled: true,
+    hrmsLearningEnabled: true,
     hrmsConnectorsEnabled: true,
+    hrmsSalaryEnabled: false,
     maxOpenJobs: UNLIMITED_PLAN_ITEMS,
     hrDocumentStorageMb: 20480,
+    buddyChatEnabled: true,
+    buddyGroupsEnabled: true,
+    buddyFilesEnabled: true,
+    buddyAiEnabled: true,
+    buddyInvestigationsEnabled: true,
+    buddyPrivateEnabled: true,
+    buddyMaxGroupSize: 1000,
+    buddyMaxFileMb: 250,
+    buddyStorageMb: 102400,
     // DAILY, dedicated, with room for several destinations — a primary bucket plus an off-site
     // copy is a normal enterprise requirement, not an exotic one. HOURLY exists in the model and
     // is deliberately NOT granted by the tier: it is a per-contract conversation, because it
@@ -1721,6 +1815,8 @@ export interface WorkspaceStorageBreakdown {
   hrDocuments: number;
   avatars: number;
   logo: number;
+  /** Files in Buddy Chat, with the space reserved for uploads that are on their way. */
+  buddyFiles: number;
 }
 
 /** GET /settings/storage/usage. `usedBytes` = the last count plus bytes accepted since it. */

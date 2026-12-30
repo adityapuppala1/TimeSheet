@@ -13,6 +13,23 @@ import {
 afterEach(() => __resetAiConcurrencyForTests());
 
 describe("acquireAiSlot", () => {
+  it("a caller that stops waiting leaves the queue at once, and never holds a slot", async () => {
+    const a = await acquireAiSlot("p1", 1, 1000);
+    const leaver = new AbortController();
+    const left = acquireAiSlot("p1", 1, 60_000, leaver.signal);
+    const next = acquireAiSlot("p1", 1, 60_000);
+    leaver.abort();
+    expect(await left).toEqual({ ok: false, reason: "aborted" });
+    if (a.ok) a.release();
+    const b = await next;
+    expect(b.ok).toBe(true);
+    if (b.ok) b.release();
+    expect(__aiSlotsInFlight("p1")).toBe(0);
+    // Gone before it asked: a free slot stays free.
+    expect(await acquireAiSlot("p1", 1, 1000, leaver.signal)).toEqual({ ok: false, reason: "aborted" });
+    expect(__aiSlotsInFlight("p1")).toBe(0);
+  });
+
   it("admits up to maxConcurrent immediately", async () => {
     const a = await acquireAiSlot("p1", 2, 50);
     const b = await acquireAiSlot("p1", 2, 50);

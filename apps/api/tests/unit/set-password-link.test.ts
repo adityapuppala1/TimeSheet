@@ -6,7 +6,15 @@
 import { describe, expect, it, vi } from "vitest";
 
 const create = vi.fn(async ({ data }: { data: Record<string, unknown> }) => data);
-vi.mock("../../src/config/prisma.js", () => ({ prisma: { passwordResetToken: { create } } }));
+vi.mock("../../src/config/prisma.js", () => {
+  const db = {
+    passwordResetToken: { create },
+    user: { findUnique: async () => ({ email: "ada@example.com", status: "ACTIVE", deletedAt: null }) },
+    $queryRaw: async () => [],
+    $transaction: async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(db)
+  };
+  return { prisma: db };
+});
 vi.mock("../../src/services/workspace-directory.service.js", () => ({ tenantBaseUrl: () => "https://acme.timesphere.test" }));
 
 const { issueSetPasswordLink } = await import("../../src/services/set-password-link.service.js");
@@ -14,7 +22,7 @@ const { issueSetPasswordLink } = await import("../../src/services/set-password-l
 describe("issueSetPasswordLink", () => {
   it("stores only a hash, lives as long as asked, and points at the reset page in welcome mode", async () => {
     const before = Date.now();
-    const url = await issueSetPasswordLink("user-1", 72 * 60 * 60 * 1000);
+    const url = await issueSetPasswordLink({ id: "user-1", email: "ada@example.com" }, 72 * 60 * 60 * 1000);
     const row = create.mock.calls[0][0].data as { userId: string; tokenHash: string; expiresAt: Date };
     const token = new URL(url).searchParams.get("token")!;
     expect(url.startsWith("https://acme.timesphere.test/reset-password?")).toBe(true);

@@ -74,6 +74,7 @@ beforeEach(async () => {
   vi.mocked(client.user.findUnique).mockResolvedValue(userRow() as never);
   vi.mocked(client.user.update).mockResolvedValue(userRow() as never);
   vi.mocked(client.session.findMany).mockResolvedValue([] as never);
+  vi.mocked(client.session.updateMany).mockResolvedValue({ count: 1 } as never);
   // No live session on this device yet, so sign-in creates a row rather than re-using one.
   client.session.findFirst = vi.fn().mockResolvedValue(null);
   vi.mocked(client.session.create).mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({ id: SID, ...data })) as never);

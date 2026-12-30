@@ -49,7 +49,7 @@ export const EMAIL_TEMPLATE_CATEGORIES: EmailTemplateCategory[] = [
   { id: "tickets", label: "Tickets", description: "Assignment, status, comments and SLA." },
   { id: "face", label: "Face verification", description: "Enrolment, flagged checks and reviews." },
   { id: "digests", label: "Digests & reports", description: "Scheduled weekly and periodic summaries." },
-  { id: "operations", label: "Workflows & changes", description: "Approvals, change requests and maintenance." },
+  { id: "operations", label: "Workflows & changes", description: "Approvals, change requests, maintenance and Buddy Chat alerts." },
   { id: "other", label: "Other", description: "Templates not in any group above." }
 ];
 
@@ -105,7 +105,8 @@ const PREFIX: Array<[string, EmailTemplateCategoryId]> = [
   ["digest.", "digests"],
   ["workflow.", "operations"],
   ["change.", "operations"],
-  ["maintenance.", "operations"]
+  ["maintenance.", "operations"],
+  ["buddy.", "operations"]
 ];
 
 export function categoryOf(key: string): EmailTemplateCategoryId {

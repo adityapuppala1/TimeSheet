@@ -17,6 +17,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { requireAuth } from "../middleware/auth.js";
 import { requireAttendanceSettings } from "../middleware/hr-access.js";
+import { allowanceEach } from "../middleware/request-limits.js";
 import { validate } from "../middleware/validate.js";
 import { tellRoleHolders } from "../services/admin-notices.js";
 import { createKiosk, isKioskOn, issueKioskCode, kioskCodeUsed, kioskPunch, listKiosks, revokeKiosk, rotateKiosk, updateKiosk } from "../services/attendance-kiosk.service.js";
@@ -86,8 +87,8 @@ export const kioskRouter = Router();
 // A kiosk asks for a code about twice a minute; 30 a minute per IP leaves room for a few devices
 // behind one NAT and makes guessing a 256-bit token pointless.
 const deviceLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true });
-// One person punches once a day; 20 a minute per IP covers a queue at the office door.
-const punchLimiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true });
+// For each person, not for the office: everybody at one door has the same address. The code is signed and works once.
+const punchLimiter = allowanceEach(20);
 
 kioskRouter.get("/status", requireAuth, async (_req, res) => {
   res.json({ enabled: await isKioskOn() });

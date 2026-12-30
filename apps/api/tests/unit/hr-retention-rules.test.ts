@@ -21,6 +21,17 @@ const DOCS = [
 ];
 const RECORDS = { profile: ["asha"], exits: ["x1"], checklists: ["run:r1", "task:t1"], probation_reviews: ["pr1"] };
 
+describe("items with a time of their own", () => {
+  const plan = (until: string | null, today: string) => hrRetentionPlan({ exitDay: "2026-03-31", recordYears: 8, documents: [], records: {}, timed: [{ category: "salary", rowId: "result:1", until, label: "Salary" }] }, today);
+  it("are never due before the rest of the record, and later when their own time says so", () => {
+    expect(plan(null, "2034-03-30")).toMatchObject({ due: [], nextDueOn: "2034-03-31" });
+    expect(plan("2030-03-31", "2034-03-30").due).toEqual([]);
+    expect(plan("2030-03-31", "2034-03-31").due).toEqual([{ id: "salary:result:1", category: "salary", rowId: "result:1", label: "Salary", until: "2034-03-31" }]);
+    expect(plan("2036-03-31", "2036-03-30")).toMatchObject({ due: [], kept: [{ category: "salary", label: "Salary", until: "2036-03-31", count: 1 }] });
+    expect(plan("9999-12-31", "2100-01-01").due).toEqual([]);
+  });
+});
+
 describe("hrRetentionPlan (D10)", () => {
   it("a 2026-03-31 exit with 8 years: the profile is due on 2034-03-31; a 3-year document type on 2029-03-31; nextDueOn is the earliest", () => {
     const input = { exitDay: "2026-03-31", recordYears: 8, documents: DOCS, records: RECORDS };

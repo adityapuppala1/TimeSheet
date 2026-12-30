@@ -24,6 +24,7 @@ import { createUserDirectoryFake, fakeUser } from "../helpers/fake-user-director
 
 const actor = { id: "founder", role: "SUPER_ADMIN" };
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
@@ -212,11 +213,15 @@ describe("the user PATCH: the work-email guard (S1)", () => {
     expect(raw.$transaction.mock.calls.at(-1)?.[1]).toEqual({ isolationLevel: "ReadCommitted" });
   });
 
-  it("a new manager is locked WITH the subject in one ascending statement (D12); no manager, the subject alone", async () => {
+  it("a new manager is locked WITH the subject, in the order of the ids (D12); no manager, the subject alone", async () => {
     const lockedIds = () => {
-      const [strings, ...values] = raw.$queryRaw.mock.calls.at(-1) as [TemplateStringsArray, ...unknown[]];
-      expect(strings.join("?")).toMatch(/FOR UPDATE/);
-      return values.flatMap((v) => (v && typeof v === "object" && "values" in v ? (v as { values: unknown[] }).values : [v]));
+      const calls = raw.$queryRaw.mock.calls as [TemplateStringsArray, ...unknown[]][];
+      const found = calls.map(([strings, ...values]) => {
+        expect(strings.join("?")).toMatch(/FOR UPDATE/);
+        return values[0];
+      });
+      raw.$queryRaw.mockClear();
+      return found;
     };
     // A UUID (the route validates managerId as one), which sorts BEFORE "asha": the order is the ids', not the call's.
     const boss = "00000000-0000-4000-8000-000000000001";
@@ -229,7 +234,6 @@ describe("the user PATCH: the work-email guard (S1)", () => {
     dbClient = logged(fake.raw as unknown as Record<string, any>, "db");
     const raw = fake.raw as unknown as { $queryRaw: ReturnType<typeof vi.fn> };
     await app().patch("/api/users/asha").send({ managerId: boss }).expect(200);
-    expect(raw.$queryRaw.mock.calls.at(-1)![0].join("?")).toMatch(/IN \(.*\) ORDER BY id FOR UPDATE/);
     expect(lockedIds()).toEqual([boss, "asha"]);
     await app().patch("/api/users/asha").send({ managerId: null }).expect(200);
     expect(lockedIds()).toEqual(["asha"]);
@@ -317,8 +321,8 @@ describe("one writer of User.email", () => {
     // The PATCH's data goes through the guard: plainPatchFields sets it, the transaction checks it.
     const user = readFileSync(join(SRC, "controllers/user.controller.ts"), "utf8");
     const patch = user.slice(user.indexOf('userRouter.patch("/:id"'));
-    expect(patch.indexOf("lockProfileSubject(tx")).toBeGreaterThan(-1);
-    expect(patch.indexOf("guardWorkEmailChange(tx")).toBeGreaterThan(patch.indexOf("lockProfileSubject(tx"));
+    expect(patch.indexOf("lockActor(tx")).toBeGreaterThan(-1);
+    expect(patch.indexOf("guardWorkEmailChange(tx")).toBeGreaterThan(patch.indexOf("lockActor(tx"));
     expect(patch.indexOf("guardWorkEmailChange(tx")).toBeLessThan(patch.indexOf(".update({ where: { id: targetId }, data"));
 
     // SCIM changes status only (its create makes a NEW account, which has no previous address).

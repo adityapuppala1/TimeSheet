@@ -804,6 +804,9 @@ export function createPdfKit(geom: PdfGeometry): PdfKit {
 
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(range.start + i);
+      // The footer stands inside the bottom margin of some callers, where PDFKit would start a new page for each text.
+      const bottom = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
 
       if (i >= skipFirst) {
         if (watermark) {
@@ -832,6 +835,7 @@ export function createPdfKit(geom: PdfGeometry): PdfKit {
           doc.fillColor(line.rightColor ?? FOOTER).text(line.right, RIGHT - 200, y, { width: 200, align: "right", lineBreak: false });
         }
       });
+      doc.page.margins.bottom = bottom;
     }
   };
 

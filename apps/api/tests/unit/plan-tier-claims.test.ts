@@ -67,9 +67,21 @@ describe("plan tier limits", () => {
         hrmsAnnouncementsEnabled: false,
         hrmsSurveysEnabled: false,
         hrmsTrainingEnabled: false,
+        hrmsBenefitsEnabled: false,
+        hrmsLearningEnabled: false,
+        hrmsSalaryEnabled: false,
         hrmsConnectorsEnabled: false,
         maxOpenJobs: 0,
         hrDocumentStorageMb: 0,
+        buddyChatEnabled: false,
+        buddyGroupsEnabled: false,
+        buddyFilesEnabled: false,
+        buddyAiEnabled: false,
+        buddyInvestigationsEnabled: false,
+        buddyPrivateEnabled: false,
+        buddyMaxGroupSize: 0,
+        buddyMaxFileMb: 0,
+        buddyStorageMb: 0,
         // Managed backups (3.14.0). Starter gets none — deliberately, because a backup has a real
         // recurring per-workspace cost that scales with cadence. The pre-deletion snapshot the
         // retention programme takes is separate and applies on every plan.
@@ -124,9 +136,21 @@ describe("plan tier limits", () => {
         hrmsAnnouncementsEnabled: true,
         hrmsSurveysEnabled: false,
         hrmsTrainingEnabled: false,
+        hrmsBenefitsEnabled: false,
+        hrmsLearningEnabled: false,
+        hrmsSalaryEnabled: false,
         hrmsConnectorsEnabled: false,
         maxOpenJobs: 5,
         hrDocumentStorageMb: 2048,
+        buddyChatEnabled: true,
+        buddyGroupsEnabled: true,
+        buddyFilesEnabled: true,
+        buddyAiEnabled: true,
+        buddyInvestigationsEnabled: false,
+        buddyPrivateEnabled: true,
+        buddyMaxGroupSize: 200,
+        buddyMaxFileMb: 100,
+        buddyStorageMb: 10240,
         // Weekly, one destination, no test restores — the honest floor for a paying team, bounding
         // the worst case at seven days of work for one dump and one upload a week.
         backupFrequency: "WEEKLY",
@@ -177,9 +201,21 @@ describe("plan tier limits", () => {
         hrmsAnnouncementsEnabled: true,
         hrmsSurveysEnabled: true,
         hrmsTrainingEnabled: true,
+        hrmsBenefitsEnabled: true,
+        hrmsLearningEnabled: true,
+        hrmsSalaryEnabled: false,
         hrmsConnectorsEnabled: true,
         maxOpenJobs: UNLIMITED_PLAN_ITEMS,
         hrDocumentStorageMb: 20480,
+        buddyChatEnabled: true,
+        buddyGroupsEnabled: true,
+        buddyFilesEnabled: true,
+        buddyAiEnabled: true,
+        buddyInvestigationsEnabled: true,
+        buddyPrivateEnabled: true,
+        buddyMaxGroupSize: 1000,
+        buddyMaxFileMb: 250,
+        buddyStorageMb: 102400,
         // Daily and dedicated, several destinations, and the expensive half — test restores and
         // PITR. HOURLY exists in the model and is deliberately NOT granted by the tier: it
         // multiplies egress and storage by twenty-four and is a per-contract conversation.
@@ -281,7 +317,16 @@ describe("plan tier limits", () => {
         "hrmsAnnouncementsEnabled",
         "hrmsSurveysEnabled",
         "hrmsTrainingEnabled",
-        "hrmsConnectorsEnabled"
+        "hrmsBenefitsEnabled",
+        "hrmsLearningEnabled",
+        "hrmsSalaryEnabled",
+        "hrmsConnectorsEnabled",
+        "buddyChatEnabled",
+        "buddyGroupsEnabled",
+        "buddyFilesEnabled",
+        "buddyAiEnabled",
+        "buddyInvestigationsEnabled",
+        "buddyPrivateEnabled"
       ] as const) {
         if (lower[capability]) expect(higher[capability], `${order[i]} ${capability}`).toBe(true);
       }
@@ -293,7 +338,10 @@ describe("plan tier limits", () => {
         "maxDashboards",
         "maxOpenJobs",
         "hrDocumentStorageMb",
-        "storageLimitMb"
+        "storageLimitMb",
+        "buddyMaxGroupSize",
+        "buddyMaxFileMb",
+        "buddyStorageMb"
       ] as const) {
         expect(higher[quota], `${order[i]} ${quota}`).toBeGreaterThanOrEqual(lower[quota]);
       }

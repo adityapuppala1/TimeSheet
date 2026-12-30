@@ -20,6 +20,7 @@ import { authApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { newPasswordProblem } from "../lib/password-change-gate";
 import { SIGN_OUT_UNCONFIRMED, signOut } from "../lib/sign-out";
+import { useSendOnce } from "../lib/use-send-once";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
 import { Input } from "./ui/input";
@@ -76,6 +77,8 @@ export function ForcedPasswordChange() {
       toast.error("Could not change your password", { description: err?.response?.data?.message ?? "Check your current password and try again." })
   });
 
+  const send = useSendOnce(change.mutateAsync);
+
   async function handleSignOut() {
     const outcome = await signOut({
       endSession: authApi.logout,
@@ -105,7 +108,7 @@ export function ForcedPasswordChange() {
             className="mt-6 grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!problem) change.mutate();
+              if (!problem) send();
             }}
           >
             <PasswordField id="forced-current" label="Current password" value={current} onChange={setCurrent} autoComplete="current-password" />

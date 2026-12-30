@@ -26,9 +26,14 @@ describe("People nav", () => {
     expect(vis(find("People directory"), HR, { entitled: true, enabled: false, hasChangeRequests: true })).toBe(false);
   });
 
+  it("has no Learn for a client or a contractor", () => {
+    const learn = (learner?: boolean) => isVisible(nav.find((n) => n.to === "/app/learning")!, HR, undefined, false, false, false, { entitled: true, enabled: true, learning: true, learner });
+    expect([learn(), learn(true), learn(false)]).toEqual([true, true, false]);
+  });
+
   it("People (daily work) and HR admin (setup) sit after Team, in that order, with the same paths as before", () => {
     const inSection = (s: string) => nav.filter((n) => n.section === s).map((n) => [n.label, n.to]);
-    expect(inSection("People")).toEqual([["HR dashboard", "/app/people/dashboard"], ["Reports", "/app/people/reports"], ["People directory", "/app/people"], ["Organisation", "/app/people/organisation"], ["HR approvals", "/app/people/approvals"], ["HR documents", "/app/people/documents"], ["Onboarding", "/app/people/onboarding"], ["Exits", "/app/people/exits"], ["Pay records", "/app/people/pay"], ["Assets", "/app/people/assets"], ["Payroll", "/app/people/payroll"], ["Checklists", "/app/people/checklists"], ["Performance", "/app/people/performance"], ["Probation", "/app/people/probation"], ["Celebrations", "/app/celebrations"], ["HR announcements", "/app/people/announcements"], ["HR surveys", "/app/people/surveys"], ["Training register", "/app/people/training"], ["HR cases", "/app/people/cases"], ["Committee", "/app/hr-help/private"]]);
+    expect(inSection("People")).toEqual([["HR dashboard", "/app/people/dashboard"], ["Reports", "/app/people/reports"], ["People directory", "/app/people"], ["Organisation", "/app/people/organisation"], ["HR approvals", "/app/people/approvals"], ["HR documents", "/app/people/documents"], ["Onboarding", "/app/people/onboarding"], ["Exits", "/app/people/exits"], ["Pay records", "/app/people/pay"], ["Assets", "/app/people/assets"], ["Payroll", "/app/people/payroll"], ["Salary runs", "/app/people/salary"], ["Salary set-up", "/app/people/salary/setup"], ["Tax declarations", "/app/people/salary/declarations"], ["Salary files", "/app/people/salary/files"], ["Checklists", "/app/people/checklists"], ["Performance", "/app/people/performance"], ["Probation", "/app/people/probation"], ["Celebrations", "/app/celebrations"], ["HR announcements", "/app/people/announcements"], ["HR surveys", "/app/people/surveys"], ["Training register", "/app/people/training"], ["Learning courses", "/app/people/learning"], ["Benefits", "/app/people/benefits"], ["HR cases", "/app/people/cases"], ["Committee", "/app/hr-help/private"]]);
     expect(inSection("HR admin")).toEqual([["Document types", "/app/people/document-types"], ["Policy library", "/app/people/policies"], ["HR templates", "/app/people/templates"], ["Retention", "/app/people/retention"], ["Data access log", "/app/people/access-log"]]);
     const src = read("../../src/components/Sidebar.tsx");
     expect(src).toMatch(/SECTION_ORDER: NavSection\[\] = \["Work", "Plan", "My space", "Team", "People", "Hiring", "HR admin"/);

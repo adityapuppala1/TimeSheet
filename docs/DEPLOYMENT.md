@@ -749,6 +749,118 @@ rewrites `Host` and sets no `X-Forwarded-Host` leaves nothing to compare, which 
 values are reported beside it. The route is platform-admin-only on purpose — a public endpoint that
 echoed a resolved slug would hand any anonymous caller a list of which workspaces exist.
 
+### Buddy Chat's live connection
+
+An open Buddy Chat holds one request, `GET /api/buddy/stream`, for as long as the page is open: server-sent events, a line at a time,
+with a heartbeat every 25 seconds. A proxy that collects an answer before passing it on, compresses it, or ends it after a quiet minute
+breaks this. The settings are for this address only; everything else keeps the ones it has.
+
+| In front of the API | What it needs |
+| --- | --- |
+| The `web` container (Compose) | Nothing: it is in `apps/web/nginx.conf.template` |
+| Helm chart | Nothing with ingress-nginx: an Ingress of its own with `ingress.buddyStreamAnnotations`. Another controller needs its own annotations there |
+| Your own nginx in front of the API | The location below |
+| Caddy, Traefik, HAProxy | Nothing for buffering. HAProxy: `timeout server` and `timeout client` above 30 seconds |
+| AWS ALB, Azure Front Door, Cloudflare, other load balancers | An idle timeout above 30 seconds (most have 60 or more), and no compression of `text/event-stream` |
+| The Vite dev server | Nothing |
+
+```nginx
+location /api/buddy/stream {
+    proxy_pass http://127.0.0.1:4000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    gzip off;
+    proxy_read_timeout 1h;
+}
+```
+
+To check it, open the stream with a person's access token: `ready` must come at once and a line with only `:` every 25 seconds.
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" https://timesheet.example.com/api/buddy/stream
+```
+
+**Several API servers.** Nothing has to be installed and no Redis is needed. Each server reads new events from the workspace's database
+once a second, and only while somebody of that workspace is connected to it, so a message written on another server arrives about a second
+later. A session, account, role, plan or switch that changes on another server ends a connection within 60 seconds.
+
+Who is online and who is typing is kept in the memory of the server that holds the connection. So **send `/api/buddy/stream` and
+everything below it by hostname**, everybody of one workspace to the same server. The Compose nginx does (`hash $host`), and so does the
+chart (`upstream-hash-by`). Without it messages still arrive; typing and online status are missing for some people. Nobody is ever shown
+as offline because of it. With one large workspace all its connections are then on one server: about 0.1 MB of memory for each.
+
+**What it takes.** Open connections cost next to nothing. What counts is how much is written, because each message makes every open window
+of its chat ask again. Measured with 500 people connected who work in direct chats and groups of 5 to 200 (22 others in the chat of an
+average message), on a laptop with MySQL 8.4 and `TENANT_DB_CONNECTION_LIMIT=20`, while 10 other pages a second and a search a second
+were opened too. Each time is what 95% stay below, in runs of one minute. For one server the second figure is from a run of ten minutes:
+
+| API servers | Messages a second | Message at the others | Opening a chat | Other pages (0.02 s without chat) | Search |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 0.10 s | 0.09 s | 0.04 s | 0.14 s |
+| 1 | 25 | 0.13 to 0.34 s | 0.10 to 0.24 s | 0.05 to 0.15 s | 0.23 to 0.68 s |
+| 1 | 50 | too much: 0.5 to 10 s | 0.4 to 10 s | 0.2 to 10 s | 1.2 to 11 s |
+| 2 | 50 | 0.2 s | 0.14 s | 0.08 s | 0.24 s |
+
+One server passes 50 messages a second for a minute (0.2 to 0.3 s, up to 0.7 s on MariaDB 10.4), but not for long: its one CPU is then fully used and
+requests begin to wait for each other. Nothing is lost or doubled even then. After a restart everybody is back and up to date in under 60
+seconds from the moment the server answers again: the app waits up to 45 seconds between two tries.
+
+**How many servers.** One API process uses one CPU. Count 25 messages a second for each, and fewer if your CPUs are slower than a new
+laptop's, as most cloud ones are. With one message a minute from everybody at the busiest time, which is a lot:
+
+| People at work at the same time | Messages a second | API servers |
+| --- | --- | --- |
+| up to 1,500 | 25 | 1, or 2 so that one may fail |
+| up to 3,000 | 50 | 2, or 3 so that one may fail |
+
+Only the messages a second are measured, with 500 people connected; the number of people is worked out from them. For more, or for larger groups, measure your own:
+[Testing Buddy Chat under load](#testing-buddy-chat-under-load). The connections of one workspace are all on one server (above). Sending and reading are what
+costs, and they are spread over all servers.
+
+**Memory and CPU in Kubernetes.** With the chart's limit of 1280Mi one server stayed at 0.6 to 0.7 GB over ten minutes, at 25 and at 50
+messages a second, so the limit stays as it is. Face verification needs about 0.5 GB more in the same process: with both, set
+`api.resources.limits.memory` to 2Gi. Without any limit Node.js takes up to 1.4 GB because nothing asks it to clean up. The chart's CPU limit is `2`: with `1`
+a busy chat was held back, because the server used up to 1.4 (its own work is one, cleaning up memory the rest).
+
+**One office, one address.** `RATE_LIMIT_PER_MINUTE` (900) is for each signed-in person, so 500 people behind one router do not use up each
+other's requests. By address count: requests without a valid sign-in, pictures and attachments (`/uploads`), and always signing in, the second
+factor, staying signed in, signing out, resetting a password, finding a workspace, signing up, the platform console and public links.
+
+One address may send ten times that in all (9,000 a minute), and as much again for what open chats ask by themselves. That is enough for about
+900 people with 10 requests a minute each. If a larger office, or a very busy chat, still gets `429`, raise the setting: the ceilings grow with it. Check
+`TRUST_PROXY_HOPS` first: when it is wrong, everybody has the address of the proxy.
+
+Face checks have limits of their own that no setting changes: 10 a minute for each person and 60 for each address. So 500 people can clock in with a face
+check within about 15 minutes.
+
+**Kept in memory for a short time** by each API server. A change counts at once on the server that made it, and on the others after this long at most:
+
+| What | On other servers after |
+| --- | --- |
+| Which workspaces are open and where their database is | 5 seconds |
+| What each role may do, and the choices under Roles & access | 5 seconds |
+| What the plan includes in Buddy Chat, and maintenance mode | 5 seconds |
+| Whether the workspace has paid (billing state) | 10 seconds |
+| Whether the workspace requires two-factor sign-in | 30 seconds |
+| Whether this server can open the workspace's Buddy Chat key | 60 seconds |
+| An open live connection of Buddy Chat, after the account, session or role was taken away | 60 seconds |
+
+Rows of chat messages are shared for 2 seconds between people who read the same page, still encrypted. A message that the nightly clean-up deletes can
+therefore be read for up to 2 seconds more, on every server.
+
+Never kept: whether an account or a session is still good, a person's role, who is in a chat, a block. These are read for every request.
+
+**Prepared statements.** Each database connection keeps some: five for each connection its pool may have, 100 at most. If you raised
+`max_connections` for many workspaces or many API servers, raise `max_prepared_stmt_count` too (16,382 unless it was changed). `SHOW GLOBAL
+STATUS LIKE 'Prepared_stmt_count'` tells how many there are.
+
+Each open browser is one connection. nginx needs two for it (`worker_connections`), and the limit for open files must allow them.
+
 ### Multi-workspace on each deployment shape
 
 What each way of running this needs before one deployment can serve several customers on their own
@@ -896,8 +1008,8 @@ flow; not a deployment.
 
 **Set this. It is the one setting whose wrong value is completely silent.**
 
-Every per-IP control in the app reads `req.ip`: the 20/min login limiter, the 900/min blanket
-limiter, the tighter limits on the public share routes, and the IP hash the public request form
+Every per-IP control in the app reads `req.ip`: the 20/min login limiter, the general
+limits (900/min without a sign-in, and the ceiling for each address), the tighter limits on the public share routes, and the IP hash the public request form
 records. Express derives `req.ip` from the socket address unless `trust proxy` is set — so behind
 a proxy, with `TRUST_PROXY_HOPS` at its default of `0`, **`req.ip` is the proxy's address for
 every caller on earth**. Each of those limiters silently becomes one shared global bucket: a
@@ -1003,8 +1115,9 @@ What is set, and the two entries that are not boilerplate:
   verification runs `@vladmandic/human` in the browser to help the user aim the camera, and
   instantiating WebAssembly counts as script evaluation. It permits WASM compilation only; it does
   *not* re-enable `eval()`.
-- `Permissions-Policy: camera=(self), …` — **removing `camera=(self)` disables face verification
-  entirely.** Everything else is denied.
+- `Permissions-Policy: camera=(self), geolocation=(self), …` — **removing `camera=(self)` disables face
+  verification entirely**, and removing `geolocation=(self)` the location with a punch and *Use my location* for
+  work sites. Everything else is denied. Your own proxy in front must not send a stricter one.
 - `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin` (which protects the
   signed, expiring `/uploads` capability URLs from leaking through a Referer), and
   `Cross-Origin-Opener-Policy: same-origin`.
@@ -1235,6 +1348,7 @@ migration reaches organizations beyond the default one only through the fan-out
 
 | Version | What to do | Detail |
 |---|---|---|
+| **Next release** (not numbered yet) | **Back up first; 21 tenant and 6 control-plane migrations. Migrate before the new code serves traffic**, then every workspace (`npm run migrate:tenants -w apps/api`). Buddy Chat, investigations in it, salary and tax (a trial), learning courses, benefits and notifications on devices are **off until switched on**. Investigations and the salary payslips, files and settlements need no setting of their own. Private chat is a trial for a test server only and stays off on a live one ([how to try it](#trying-private-chat-on-a-test-server)). To use them add by hand: **`BUDDY_DATA_KEYS`** (keep a copy outside the server) with a backed-up volume at **`STORAGE_BUDDY_DIR`**, **`WEB_PUSH_PRIVATE_KEY`** (and optionally `WEB_PUSH_CONTACT`), **`LEARNING_SCORM_ORIGIN`** for SCORM packages only. Files in chats need the virus scanner with `StreamMaxLength` / `MaxFileSize 260M`, `MaxScanSize 1000M`, `MaxScanTime 240000` and its temp folder in memory. Behind your own proxy, set up [the live connection](#buddy-chats-live-connection). The installed app's service worker reaches browsers by itself (`SERVICE_WORKER_ENABLED=false` removes it), and `RATE_LIMIT_PER_MINUTE` now counts per signed-in person. People halfway through a second sign-in step at the update begin again, and signing in another way in the same browser ends the old session there. Fixes the PDF previews that 9.0.x blocked behind the web server. | CHANGELOG, Unreleased |
 | **9.0.1** | **Usual update; no migrations.** If you ever replaced `HR_DATA_KEYS`, keep the old key until you have run `npm run hr:rekey -w apps/api -- --apply` on 9.0.1 and a second run without `--apply` shows nothing left on the old key. | `CHANGELOG.md`, 9.0.1 |
 | **9.0.0** | **Back up first (database and HR files); 19 tenant and 7 control-plane migrations. Migrate before the new code serves traffic**: control plane and default database, then every workspace (`npm run migrate:tenants -w apps/api`). Behaviour changes without a switch: employees send document changes to HR as a request; HR Admin can change attendance, leave and HR settings; intake, integration and AI accounts become System accounts and leave per-person lists and counts (mark auditors and clients External yourself); with virus scanning on, locked files are refused, so set `AlertEncrypted yes`, `AlertExceedsMax yes` and `StreamMaxLength` / `MaxFileSize 110M` on the scanner. New optional **`HR_TEST_CONNECTIONS`**: leave it empty where real people are hired. | CHANGELOG 9.0.0 |
 | **8.1.0** | **Usual update; one additive control-plane migration** (`20261217100000_workspace_storage_limit`), no tenant migration. It sets each plan's file storage limit (Starter 1 GB, Team 25 GB, Enterprise 250 GB) and **the limits apply immediately**: a workspace already over its limit keeps its files but cannot upload until files are deleted or the limit is raised (per workspace: `storageLimitMb` under Feature overrides). Check the console's new Storage column after updating. Managed backups now also write a files archive beside each dump, so give destinations and the API's temp directory room, or set **`BACKUP_INCLUDE_FILES=false`** for dumps only; **`BACKUP_FILES_MAX_MB`** (default 5120) caps one archive. Compose and Helm (`env.backupIncludeFiles`, `env.backupFilesMaxMb`) already pass both. | CHANGELOG 8.1.0; [Files in managed backups](#files-in-managed-backups) |
@@ -1676,6 +1790,7 @@ up, encrypt and audit separately:
 | `STORAGE_AVATARS_DIR` | `<root>/avatars` | profile pictures |
 | `STORAGE_FACE_DIR` | `<root>/face` | face (biometric) imagery |
 | `STORAGE_HR_DIR` | `<dirname(root)>/hr-private`, a sibling of the root (`/app/hr-private` in Docker) | HR documents, encrypted; never served by `/uploads` (see [HR documents tree](#hr-documents-tree)) |
+| `STORAGE_BUDDY_DIR` | `<dirname(root)>/buddy-private`, a sibling of the root (`/app/buddy-private` in Docker) | Files sent in Buddy Chat, encrypted; never served by `/uploads` (see [Files in Buddy Chat](#files-in-buddy-chat)) |
 
 **Leaving all four empty changes nothing** — the resolved layout is byte-for-byte what the
 deployment already uses. Setting only `STORAGE_ROOT` moves all three together keeping that shape
@@ -1760,6 +1875,211 @@ with its own key, and that key is stored wrapped by `HR_DATA_KEYS` in the file's
   data access log rows older than the HR setting "Keep data access log rows for this many years".
   Both follow the once-per-tick rule above.
 
+### Files in Buddy Chat
+
+Off until a super admin switches on "Files" in the Buddy Chat settings. The plan has to include it, and the virus scanner has to work: there is
+no way to send files unchecked.
+
+1. **Give `STORAGE_BUDDY_DIR` a volume.** Compose (`api-buddy-private`) and the chart (`api.buddyVolumeSize`) do. With files in S3 or Azure they go there,
+   under `buddy/`. Every API replica must reach the same folder or store.
+2. **Run the scanner** ([Virus scanning of uploads](#virus-scanning-of-uploads)) and set `CLAMAV_HOST`. Saving the setting tests it: a harmless
+   virus sample, one in a ZIP, a locked ZIP, a ZIP too deep to check, and a file of the largest size you allow. When one of them fails, nothing is
+   saved and the answer says what to change. The switch "Scan uploads for malware" is for other uploads and does not matter here.
+3. **The scanner's own copies.** ClamAV keeps each file in its temp folder, readable, for the seconds it checks it. Compose puts that folder in memory
+   (`tmpfs`, 2 GB). With your own scanner do the same, and let only the API reach it: the connection is not encrypted. All API servers must reach the **same** scanner, or
+   scanners with the same settings: whether it is trusted is one answer for all of them.
+4. **Proxies.** Files come in parts of 8 MB, so no limit has to be raised above 9 MB. A proxy should not write them to its disk: the supplied nginx does not.
+   In your own, for `/api/buddy/chats/*/files/*`: `proxy_request_buffering off;` and `proxy_max_temp_file_size 0;` (ingress-nginx:
+   `nginx.ingress.kubernetes.io/proxy-request-buffering: "off"` and `proxy-max-temp-file-size: "0"`).
+
+- **What is stored** is encrypted in blocks, with a key for each file that is wrapped by the key of its chat. The parts have random names. Deleting a message
+  destroys the key first and the bytes seconds later.
+- **When the scanner is away** people can go on uploading: files wait, and their messages are sent once it is back and has passed the test with the samples again. The super
+  admins get the alert `SCANNER` after 5 minutes. A file that waits for 7 days is given up.
+- **When it answers but fails the test** (every day, after each absence, and every 10 minutes until it is good) nothing is passed and no new file is taken. If it called a sample clean,
+  everything it passed since its last good test is closed ("This file is being checked again"), 500 files at a time and the newest first, until a working scanner has looked at it. That can take a while with many files.
+- **Every minute** each API server looks after the scanner, checks what waits (two files at a time, people and workspaces taking turns), and deletes bytes nothing names and uploads that
+  got no new part for an hour. Then it checks files again, for 30 seconds a minute at most, one of each workspace in turn: those in doubt first, and with new virus definitions those of
+  the last 30 days. The nightly run deletes files that were not sent within 24 hours.
+- **One person** can have 1 GB that is not sent, and send 6 parts at a time to a server, each within 4 minutes. A part lies in `STORAGE_BUDDY_DIR` while it arrives; what a stopped
+  server left half written goes after an hour.
+- **Space.** A file counts from the start of its upload: in the workspace's storage limit and in the plan's space for chats. A server needs no free memory for
+  large files, but opens pictures as a whole to redraw them, one at a time: up to 25 megapixels, and 12 for WebP, which takes most. Allow for **530 MB** more while one is drawn (measured
+  with the worst pictures; ordinary photos take less than 300 MB). See [Memory](#memory-face-verification-changes-the-sizing-not-just-the-feature-set). A picture that ended a server
+  twice is refused. The new picture is counted without asking the limit, and can be larger than the original: then the next upload is stopped.
+- **Backups** include the encrypted files (`buddy/` in the archive), last. When the archive would be larger than `BACKUP_FILES_MAX_MB` without them it fails as before;
+  when only the chat files are too much, they are left out: every run says so and its badge reads "not all". The failure alert is sent
+  as "partial" when that begins, and again only after a run that had room for them. Then raise the limit or back up the volume yourself. They are read back with `BUDDY_DATA_KEYS` and the database.
+- **What the check can't promise.** Macros in today's Office files are found by the parts they need. In old ones (`.doc`, `.xls`, `.ppt`) TimeSphere looks for their marks without
+  reading the whole format: that finds what Office itself writes, VBA in PowerPoint and Excel 4.0 macros (XLM) included, but a file built on purpose can hide them, for example with a mark cut in two by
+  the file's sectors. Then only the scanner can know it.
+  HEIC pictures, videos and documents keep what is written in them, such as the place where they were taken. When a message is deleted at the moment the check of its picture
+  ends, the bytes of the new picture can stay until the next night; their key is gone already.
+
+### Buddy Chat keys
+
+- **The master keys.** `BUDDY_DATA_KEYS` has the form of `HR_DATA_KEYS`. A master key wraps one key per workspace, that one wraps
+  a key per chat, and the chat's key encrypts its messages. The API refuses to boot when the ring is malformed or holds a key
+  that is also `ENCRYPTION_KEY` or an HR key. Without it Buddy Chat cannot be switched on (`BUDDY_KEYS_MISSING`).
+- **Keep a copy outside the server.** A database backup without the master key is unreadable, on purpose.
+- **Upgrading an existing install.** `install.*` generates a ring for a new install; `update.*` does not. Add
+  `BUDDY_DATA_KEYS=v1:$(openssl rand -hex 32)` to the root `.env` (Compose) or to the Secret (Helm) and restart the API.
+- **Replacing a master key.** Add `v2:...` next to `v1` and deploy, with `BUDDY_DATA_KEY_ACTIVE=1` until every replica has both.
+  Unset it, run `npm run buddy:rekey -w apps/api -- --apply`, then run it again without `--apply`. Remove `v1` when that exits 0.
+  Messages are not touched: one small row per workspace is rewritten.
+- **Every night at 02:45** (server time) messages older than the workspace's setting are deleted, and groups whose last owner left get a
+  new one. Nothing is deleted from a chat while anybody who is or was in it is on legal hold (People, retention). A workspace with Buddy
+  Chat switched off is left alone.
+- **Every minute** each API server notes how Buddy Chat works there, and one of them looks for problems and tells the super admins (what counts as
+  one: [API.md](API.md), *The dashboard of Buddy Chat*). It runs without `BUDDY_DATA_KEYS` too: that the keys are missing is one of the things it tells.
+  Once after its start a server asks each workspace whether Buddy Chat is on there, one small question each, spread over up to 8 minutes. Where it is
+  off, nothing more is asked. A server that is down altogether can't tell anybody: keep your own check of `/api/health`.
+- **Search.** Every minute each API server puts new and edited messages into the search tables (`BuddySearchWord`, keyed codes, never words). One server at a time works on a
+  chat, one chat at a time in a workspace, for up to 50 seconds, and it rests as long as it works: it never takes more than half of one database connection for each workspace. That is about
+  150 messages a second on a laptop, so 400,000 older ones take about 45 minutes.
+  After an upgrade the older messages are filled in this way without a stop; until then a search may say that messages are missing. A server that stops leaves the chat to
+  another one after a minute. Where Buddy Chat is off, nothing is done. Plan about 8 rows for each message. The nightly run above takes out what was deleted or edited.
+- **What people search for is in no log.** It is sent in the body of `POST /api/buddy/search`. Don't log request bodies in a proxy.
+- **Reports** are reviewed by the super admins with an employee account, and by whoever is chosen as well in the Buddy Chat settings. Without any reviewer Buddy Chat can't be
+  switched on; a workspace that has it on already keeps working, and its super admins get the alert `REVIEWERS`. Reports are deleted by the nightly run, a year after the decision.
+- **Two new emails**, both with a template: `buddy.report` to reviewers, and `buddy.mentions`, which is off until the workspace switches it on. Mentions written before this
+  version are not counted.
+- **Kept for the dashboard:** totals of each day for 13 months, and numbers of each minute for 3 days. No person, chat or group is in them. The size of the
+  chats is read from `information_schema.TABLES`, which the application's own database account may do for its own tables.
+
+### Trying Private chat on a test server
+
+Private chat of Buddy Chat has had **no independent outside review**. Until it has, it runs only as a **trial on a test server**, never on a live one. It lets two
+people write so that their devices seal the text; see the Help articles about Private chat for what it does not protect against.
+
+**The limits of a trial:** one workspace, at most 25 active employee accounts in it, a last day at most 90 days ahead, and a server that is not a live one.
+
+**It cannot be set up with `docker compose`, the installers or the Helm chart.** They run the server with `NODE_ENV=production` and do not pass
+`BUDDY_PRIVATE_TRIAL` on. Run the API with Node, as below. Do not change those files to get round it.
+
+**You need:** a machine for this alone, Node and MySQL 8 as for [Manual setup](#manual-setup), an **https** address (browsers lock messages only on https), and testers'
+browsers that can reach it. Use **no copy of real data**. The server runs in development mode, which is less strict than live: let only the testers reach it (a VPN or
+an address list).
+
+**The address.** With `ROOT_DOMAIN` unset, a name of three parts or more is read as `<workspace>.<domain>`. So use `default.example.com` (first part = the
+workspace's name), not `trial.example.com`.
+
+1. Check out the release, copy `.env.example` to `apps/api/.env`, and fill in what [Manual setup](#manual-setup) step 2 names (databases, the three
+   `JWT` secrets, `ENCRYPTION_KEY`), with secrets of this server's own.
+2. Set in the same file:
+   ```bash
+   NODE_ENV=development
+   # APP_ENV stays unset
+   WEB_ORIGIN="https://default.example.com"
+   APP_BASE_URL="https://default.example.com"
+   TRUST_PROXY_HOPS=1
+   TENANT_DB_PROVISION_BASE_URL=""
+   PLATFORM_ADMIN_REQUIRE_MFA=true
+   BUDDY_DATA_KEYS="v1:<64 hex characters, from: openssl rand -hex 32>"
+   BUDDY_PRIVATE_TRIAL="default:<YYYY-MM-DD, the last day, at most 90 days ahead>"
+   ```
+   Without `BUDDY_DATA_KEYS` Buddy Chat cannot be switched on. `default` is the workspace's short name (`DEFAULT_ORG_SLUG`).
+3. In the root of the checkout:
+   ```bash
+   npm ci
+   npm run db:generate
+   npm run build
+   cd apps/api
+   npx prisma migrate deploy --schema=prisma/schema.prisma
+   npx prisma migrate deploy --schema=prisma/control/schema.prisma
+   npm run control:seed
+   npm run seed
+   npm run start          # the API, port 4000; keep it running with your service manager
+   ```
+4. Serve the built web app (`apps/web/dist`) on the https address and pass `/api` and `/uploads` to the API, keeping the `Host` header. Do not use the
+   development server. With Caddy, which gets the certificate itself for a public name:
+   ```caddy
+   default.example.com {
+       handle /api/* {
+           reverse_proxy 127.0.0.1:4000
+       }
+       handle /uploads/* {
+           reverse_proxy 127.0.0.1:4000
+       }
+       handle {
+           root * /path/to/checkout/apps/web/dist
+           try_files {path} /index.html
+           file_server
+       }
+   }
+   ```
+   With nginx, also give `/api/buddy/stream` [its own settings](#buddy-chats-live-connection). For a name that is not public, see
+   [Serving over HTTPS](#serving-over-https-required-for-the-camera-and-for-copy-buttons) for a certificate.
+5. Sign in as `superadmin@timesheet.local` and **change the passwords of the three seeded accounts** (`superadmin@`, `manager@` and `employee@timesheet.local`; all start as `Admin@12345`)
+   before testers can reach the server. Add the testers as accounts of the type **Employee**.
+6. **Workspace settings → Buddy Chat:** switch Buddy Chat on, then open **Privacy and records**, read what the workspace gives up, and switch on **Allow Private chat**.
+   It is in the Team and Enterprise plans; the seeded workspace is on Enterprise.
+7. Each tester signs in with **Remember me** and opens Buddy Chat → **New private chat**. Tell them: it is a trial, not reviewed; don't write anything secret.
+
+With a mail server set (`SMTP_*`), device notices are real emails.
+
+**When it is refused.** The API does not start when `BUDDY_PRIVATE_TRIAL` is set and
+
+- `NODE_ENV` is not exactly `development` or `test`, or `APP_ENV` is `production`;
+- the value is not `<workspace>:<YYYY-MM-DD>`, or the day is more than 90 days ahead.
+
+While the server runs, Private chat is off for every other workspace, after the last day, and while the workspace has more than 25 active employee accounts. A day
+that has passed does not stop the server. The value is read when the API starts: restart it after a change.
+
+**Ending a trial.** Let the day pass, or remove `BUDDY_PRIVATE_TRIAL` and restart. Whoever set it up can still read what is on their devices and remove them
+(Profile → Account → Private chat devices), but nothing is sent; for everybody else it is gone. Nothing is deleted by ending it: what the server holds goes with
+the keeping time, by erasing people, or with the test server and its databases.
+
+**What testers should know.** The browser's half of a storage key can be copied from the files of the browser profile, also after signing out, until the device is
+removed or starts again. Protect the computer and its disk. If a device gets false one-time keys from the server, sending to it stops, and *Try again* helps only
+after about 12 seconds.
+
+**Backups** of a trial server hold public keys, the sealed halves of the storage keys, the record of who sent when, and waiting sealed copies (up to 30 days).
+They hold no private key and no text. A backup together with the server's keys also brings back the half of a device that was removed later.
+
+#### After a restore
+
+A restored database has one-time keys and waiting copies of an earlier day, which may have been used since. They have to go before anybody uses it.
+
+**A restore started in the platform console does all of this by itself**, before the workspace opens. If it can't, the approval fails with what to do, and the workspace stays
+Archived with the same words as its reason: run the command below for it, then set it to Grace under Organizations.
+
+**After every other restore, with the API stopped,** run
+
+```bash
+npm run buddy:private-after-restore -w apps/api                 # dry run: counts, writes nothing
+npm run buddy:private-after-restore -w apps/api -- --apply      # every workspace
+```
+
+`--workspace=<slug>` limits it to one. `--until=<time, as 2027-03-01T09:00Z>` keeps copies made after that time: use the time of the restore for a second run once
+people write again. Messages that waited are lost for the devices that had not fetched them; devices bring new keys when they are next opened. With `--apply` it also
+writes down that a backup was put back, so run it even when it finds nothing to delete: otherwise a report of a private message that was lost with the backup can be refused.
+Waiting copies that are dated in the future, because the clock of the old server was ahead, stay: set the clock right, and run it again once that time has passed. Exit codes: 0 nothing
+left, 1 a workspace failed, 2 a bad argument, 3 a dry run found something.
+
+### The installed app and notifications on devices
+
+People can install the app from the browser on a phone or a computer, and get notifications there while it is closed. Nothing goes through an app store.
+
+- **It needs https.** Browsers install an app and allow notifications only on an https address (`localhost` counts too). The web container must serve `/api` under the
+  same address, as it does here. With `VITE_API_URL` on another host the pages work, but there is no installed app.
+- **The name and the icon** come from Workspace settings > Branding, for each address: `GET /api/app/manifest.webmanifest`. Without a name or logo it is TimeSphere. A
+  device that already has the app shows a new name or icon when its browser looks again, which can take days; on an iPhone only when it is added again.
+- **Notifications need a key.** `openssl rand -hex 32` into `WEB_PUSH_PRIVATE_KEY`, in the root `.env` (Compose) or in the Secret (Helm), the same on every replica, then
+  restart the API. A new install has one. Then a super admin switches them on under Workspace settings > Email channels > Notifications on devices, and each person
+  on each of their devices.
+- **Outgoing connections.** The API calls the push service the browser belongs to, on port 443: `fcm.googleapis.com`, `*.push.apple.com`, `*.push.services.mozilla.com`,
+  `*.notify.windows.com`. No other address is ever called, whatever a browser sends. Allow them where outgoing traffic is filtered.
+- **What these services see:** that this server sent something to a certain device and when, and its size, which is always the same. The words are encrypted for the device, and
+  they name neither a message nor a salary, a health detail, a report or a candidate.
+- **`SESSION_IDLE_TIMEOUT_MINUTES` ends them too.** With 480, a device whose owner has not used the app for 8 hours gets nothing until they sign in again, also overnight. The switch
+  in the profile says so.
+- **Changing the key.** Replace it and restart. Each device goes on by itself when its owner next opens the app; until then it gets nothing.
+- **A lost key** loses nothing but that. It needs no backup.
+- **Several replicas** need nothing more: the server that writes a notification sends its push, once. A push that is waiting when the API stops is lost; the bell has the notification.
+- **The service worker** (`/sw.js`) keeps one page, "You are offline", and never an answer of the API, a file or a script. If it ever causes trouble, set `SERVICE_WORKER_ENABLED=false` and
+  restart the API: every browser removes it at its next visit. Notifications stop with it.
+
 ### Files in managed backups
 
 A managed backup (Platform admin → Backups) writes two objects to the workspace's destination: the
@@ -1812,7 +2132,8 @@ in the temp directory about the size of the archive.
    API's user).
 3. **Keys.** Restore `HR_DATA_KEYS` (and `HR_DATA_KEY_ACTIVE`, if you set it) from your own copy. The
    backup never holds them; without them the HR files cannot be read.
-4. Start the API, then open a ticket attachment and an HR document to check both read back.
+4. If the workspace took part in a trial of Private chat, run [`buddy:private-after-restore`](#after-a-restore) now, before the API starts.
+5. Start the API, then open a ticket attachment and an HR document to check both read back.
 
 To check an archive without restoring it, run `sha256sum` on it and compare the value with the
 files checksum on the run (hover the files badge in Backups → Recent runs). The console's test
@@ -1917,7 +2238,8 @@ What a scanner of your own should have in `clamd.conf` (the Compose service has 
 |---|---|---|
 | `AlertEncrypted` | `yes` | Off by default: ClamAV then answers "OK" for files with a password. |
 | `AlertExceedsMax` | `yes` | Off by default: ClamAV then answers "OK" for archives it checked only in part. |
-| `StreamMaxLength`, `MaxFileSize` | `110M` | Above the largest upload. |
+| `StreamMaxLength`, `MaxFileSize` | `110M`; `260M` for files in Buddy Chat | Above the largest upload. |
+| `MaxScanSize`, `MaxScanTime` | `1000M`, `240000` | For large archives in Buddy Chat. |
 
 With scanning on, these are refused: a file with malware; a file with a password (ZIP, Office, PDF), because nobody
 can look inside; an archive too large to check in full, or packed in a way ClamAV cannot read (LZMA, BZip2 or ZIP64
@@ -2030,6 +2352,9 @@ any org has the feature enabled, otherwise on first use — and they cost roughl
 API process**. The chart previously shipped a 512Mi limit, which is under that on its own: switching
 face verification on got pods **OOMKilled mid-verification**, and the symptom reads as a flaky camera
 rather than as a resource limit, which is what makes it worth stating here.
+
+**Files in Buddy Chat** need room as well: about 530 MB on top while a picture is redrawn. With files on and face verification off, 1Gi is
+enough; with both, set the limit to **1792Mi**.
 
 Requests deliberately stay at 256Mi. The cost is only paid by deployments that actually use the
 feature, and reserving 1Gi on every node for something most installs leave off is the wrong default
@@ -2265,10 +2590,12 @@ real deployments.
 | Variable | Default | What it decides |
 |---|---|---|
 | `TRUST_PROXY_HOPS` | `0` | [Reverse proxies and client IP attribution](#reverse-proxies-and-client-ip-attribution-trust_proxy_hops) — **the default is wrong for every proxied deployment, including the shipped Compose stack** |
+| `BUDDY_PRIVATE_TRIAL` | unset | `<workspace>:<YYYY-MM-DD>`, **test servers only**: a trial of Private chat. With it set, a server in production mode does not start. Not passed on by Compose or Helm, on purpose. [Trying Private chat](#trying-private-chat-on-a-test-server) |
 | `ALLOW_PRIVATE_NETWORK_EGRESS` | `false` | Whether the server may fetch private, loopback or link-local addresses for the four URLs a workspace admin can type. `true` only for a self-hosted box whose webhook receivers (or BYOK model) genuinely live on the LAN; development permits private targets regardless. [Outbound request restrictions](#outbound-request-restrictions-allow_private_network_egress) |
 | `HR_TEST_CONNECTIONS` | empty | The workspaces (short names, with commas) that are offered "Test connection (no real service)" under People settings, Outside services, so posting a job, a background check and a signature can be tried without a vendor. It asks nobody anything, and nothing it makes up is filed with a person. Name no workspace where real people are hired; `true` names none. `npm run doctor` lists what is set |
+| `LEARNING_SCORM_ORIGIN` | empty | The separate address SCORM course packages (Learning courses) run on. A package holds other people's program code, so it never runs on the app's own address: this must be an `https` origin on **another registered domain** than the app, `ROOT_DOMAIN` and every custom domain (a subdomain does not count), with its proxy sending every path to this same API and passing the original host name on. The API answers nothing but packages there. Empty, or not really separate: packages can't be imported, and the screen says why. Everything else in courses works without it. The **web** container needs the same value: it goes into the `frame-src` of the content security policy, so the lesson page may show the package (compose and the Helm chart pass it on). The Helm chart also makes the Ingress for that host, with a certificate of its own (`ingress.tls.packagesSecretName`) |
 | `CSP_CONNECT_SRC` | empty | Extra origins appended to the SPA's `connect-src`, read by the **web** container's nginx, not the API. Empty is right for every topology this repo ships; a **split** deployment (SPA on another origin) sets it to its `VITE_API_URL` origin or the browser blocks every API call. [Browser security headers](#browser-security-headers). **Neither compose file nor the chart forwards it** — it is a runtime `ENV` of the web image (`apps/web/Dockerfile`), so set it on the `web` service or container. |
-| `RATE_LIMIT_PER_MINUTE` | `900` | The blanket per-IP request budget, validated 60–1,000,000 at boot. Per **egress** IP — an office NAT or corporate proxy is ONE bucket, and a 9 am rush across a hundred people behind it exceeds 900/min easily. Raise it for NAT-heavy deployments; the strict per-surface limiters (auth 20/min-failed, public share links, webhooks, AI) are deliberately not affected. Load-validated: the cut lands at exactly the configured budget. |
+| `RATE_LIMIT_PER_MINUTE` | `900` | The general request budget, validated 60–1,000,000 at boot: for each signed-in **person**, and for each IP address where nobody is signed in or the request is about signing in, signing up or a public link. One address may send ten times this in all, and as much again for what open Buddy Chats ask by themselves, so an office behind one address fits. The strict per-surface limiters (auth 20/min-failed, public share links, webhooks, AI, face checks) are deliberately not affected. |
 | `TENANT_DB_CONNECTION_LIMIT` | `5` (code) / `20` (shipped by Compose + chart) | Connections per tenant Prisma client. 5 is multi-tenant arithmetic — 50 cached tenant clients × 5 must stay under MySQL `max_connections` (151). A single-org install has ONE live tenant, and load testing measured what 5 costs it: the authed path pinned near 90 req/s at every concurrency while p50 scaled with queue depth alone (51 ms → 480 ms). SaaS fleets with many live tenant databases should set it back toward 5 and mind the ceiling arithmetic in `config/prisma.ts`. A `connection_limit` already present in the DSN still wins. Read outside the boot-time schema, so a value that is not an integer from 1 to 100 silently means 5 rather than failing. |
 | `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL_DAYS` | `15m` / `14` | Token lifetimes. Surfaced in the chart as `env.accessTokenTtl` / `env.refreshTokenTtlDays` because shortening the access-token TTL is a standard security-review request. A sign-in with **Remember me** unticked (the default since 2026-10) gets a browser-session cookie that ends when the browser closes; the server-side session still expires at this TTL. |
 | `SESSION_IDLE_TIMEOUT_MINUTES` | `0` (off) | Minutes without activity after which a workspace session can no longer be refreshed. Activity is any authenticated request — an open tab's heartbeat counts — so this ends sessions whose browser was closed or asleep that long, not ones left open on a desk. Values under about 10 are coarse (activity is stamped at most every 5 minutes). Chart: `env.sessionIdleTimeoutMinutes`. |
@@ -2280,7 +2607,11 @@ real deployments.
 | `SLA_ENABLED`, `SLA_CRON_SCHEDULE`, `SLA_DEFAULT_APPROVAL_HOURS`, `TICKET_SLA_*` | on / `*/15 * * * *` / `48` / `168`·`72`·`24`·`4` h (low → critical) | Approval and ticket escalation. The `*_ENABLED` switches stop the workers, and the cron values are how often they scan. The hour values are where deadlines *start*, not live settings: `TICKET_SLA_*_HOURS` seed `GlobalTicketSettings` the first time a workspace reads it and are edited at runtime from Workspace Settings after that, while `SLA_DEFAULT_APPROVAL_HOURS` is only the fallback for a project with no positive approval window — new projects take the `slaApprovalHours` column's own default of 48, editable per project. Now forwarded by both compose files and the chart (`sla.*`). |
 | `STORAGE_ROOT`, `STORAGE_DOCUMENTS_DIR`, `STORAGE_AVATARS_DIR`, `STORAGE_FACE_DIR` | empty (today's layout under `UPLOAD_DIR`) | [Relocating file storage](#relocating-file-storage) |
 | `STORAGE_HR_DIR` | empty = `<dirname(storage root)>/hr-private`; compose and the chart set `/app/hr-private` on its own volume | The encrypted HR documents tree. Must NOT be inside `STORAGE_ROOT` (the API refuses to boot). Back it up with the database. [HR documents tree](#hr-documents-tree) |
+| `STORAGE_BUDDY_DIR` | empty = `<dirname(storage root)>/buddy-private`; compose and the chart set `/app/buddy-private` on its own volume | The encrypted files of Buddy Chat. The same rules as for `STORAGE_HR_DIR`. Needs `BUDDY_DATA_KEYS` to be read. [Files in Buddy Chat](#files-in-buddy-chat) |
 | `HR_DATA_KEYS`, `HR_DATA_KEY_ACTIVE` | unset / highest version in the ring | The People (HR) key ring (`v1:<64 hex>[,v2:...]`) and the version that encrypts. Optional, so an upgrade needs no new secret, but HR cannot be switched on without it. Never the same value as `ENCRYPTION_KEY`. [People (HR): keys](#people-hr-keys-replicas-and-upgrading) |
+| `BUDDY_DATA_KEYS`, `BUDDY_DATA_KEY_ACTIVE` | unset / highest version in the ring | The Buddy Chat master keys (`v1:<64 hex>[,v2:...]`) and the version that wraps new workspace keys. Optional: without them Buddy Chat cannot be switched on. Never the same value as `ENCRYPTION_KEY` or an HR key. [Buddy Chat keys](#buddy-chat-keys) |
+| `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_CONTACT` | unset / `APP_BASE_URL` when it is https | The key that signs notifications on devices (64 hex characters of its own, a secret), and whom a push service writes to about a problem (`mailto:` or https). Without the key there are none. [The installed app and notifications on devices](#the-installed-app-and-notifications-on-devices) |
+| `SERVICE_WORKER_ENABLED` | `true` | `false` removes the installed app's service worker from every browser at its next visit. The same section |
 | `LOG_DIR`, `LOG_ROTATE_HOURS`, `LOG_RETENTION_DAYS`, `LOG_COMPRESS_ON_ROLLOVER` | empty / `4` / `30` / `true` | [Log files](#log-files) |
 | `API_TELEMETRY_*`, `POD_NAME`, `POD_NAMESPACE`, `CLUSTER_NAME` | off in production (on when `NODE_ENV` is anything else) / unset | [Operating API request telemetry](#operating-api-request-telemetry) |
 | `CLAMAV_HOST`, `CLAMAV_PORT` | unset (= `127.0.0.1`) / `3310` | Where clamd listens, for upload malware scanning. Consulted only once a workspace switches scanning on (`GlobalTicketSettings.virusScanEnabled`), and scanning then fails **closed**: uploads are refused while no scanner answers. See [Virus scanning of uploads](#virus-scanning-of-uploads). Chart: `clamav.*`. |
@@ -2336,6 +2667,37 @@ interleaved concurrent requests never leak one workspace's context into another.
 
 Provisioning and SSO end-to-end against real second/third organizations are still checked by hand
 during development, not by the automated suite.
+
+### Testing Buddy Chat under load
+
+`apps/api/scripts/buddy-load.ts` behaves like many people with the web app open: they hold live connections, write, read, open chats, search
+and open other pages, and some try chats they are not in. It works only on databases with the word `load` in their name.
+`buddy-load-seed.ts` fills them with invented people and messages. Never use a workspace of real people.
+
+```bash
+# 1. Two databases for this only. Every command below, the API too, needs these and secrets of its own (JWT, ENCRYPTION_KEY, BUDDY_DATA_KEYS).
+export DATABASE_URL=mysql://root:pw@127.0.0.1:3306/chat_load CONTROL_DATABASE_URL=mysql://root:pw@127.0.0.1:3306/chat_load_control
+cd apps/api
+npx prisma migrate deploy && npx prisma migrate deploy --schema=prisma/control/schema.prisma
+npm run seed && npm run control:seed
+npx tsx scripts/buddy-load-seed.ts --people 500 --messages 400000
+
+# 2. The built API, with NODE_ENV=production, TRUST_PROXY_HOPS=1 and TENANT_DB_CONNECTION_LIMIT=20.
+
+# 3. The load. For two servers give both addresses with a comma. All options are at the top of the script.
+npx tsx scripts/buddy-load.ts --urls http://localhost:4000 --rate 50 --seconds 60 --pages 10 --searches 1
+```
+
+Run it with nothing else at work on the machine, and three times: the same build differs by a third from run to run. `own delay of this
+script ms` must be near 0, or the script itself was too slow.
+
+| In the answer | What it is |
+| --- | --- |
+| `message reaches others` | From pressing send until the live event is at each other window. The target is 300 ms for 95% |
+| `text on the screen` | The same, until an open chat has fetched the text as well |
+| `open a chat`, `search`, `other pages` | From the click to the answer. For the pages without any chat: `--rate 0` |
+| `lost`, `doubled`, `texts missing on screens` | Must be 0, also when you restart the API while it runs. `reconnect` then says when the first and the last were back |
+| `outsider refused` | Requests for a chat the person is not in. A line that begins with `LEAK` must never appear |
 
 ### Testing two workspaces on a development machine
 

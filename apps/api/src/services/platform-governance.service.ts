@@ -50,7 +50,9 @@ import { platformAudit } from "./platform-audit.service.js";
 export const consoleTwoPersonActions = {
   ...platformTwoPersonActions,
   RETENTION_SETTINGS: "retention.settings",
-  ADMIN_REACTIVATE: "admin.reactivate"
+  ADMIN_REACTIVATE: "admin.reactivate",
+  /** Salary and tax: it turns trials into runs that can be paid, in every workspace. */
+  PAYROLL_APPROVAL: "payroll.approval"
 } as const;
 
 export type ConsoleTwoPersonAction = (typeof consoleTwoPersonActions)[keyof typeof consoleTwoPersonActions];
@@ -58,7 +60,8 @@ export type ConsoleTwoPersonAction = (typeof consoleTwoPersonActions)[keyof type
 export const CONSOLE_TWO_PERSON_LABEL: Record<ConsoleTwoPersonAction, string> = {
   ...(PLATFORM_TWO_PERSON_LABEL as Record<PlatformTwoPersonAction, string>),
   "retention.settings": "Loosen the retention policy's deletion safeguards",
-  "admin.reactivate": "Reactivate a deactivated platform admin"
+  "admin.reactivate": "Reactivate a deactivated platform admin",
+  "payroll.approval": "Record a professional's approval of salary and tax"
 };
 
 export interface TwoPersonContext {
@@ -250,10 +253,12 @@ export async function rejectPlatformAction(requestId: string, actor: { id: strin
   if (!row) throw new AppError(404, "That request no longer exists.");
   if (row.status !== "PENDING") throw new AppError(409, `That request is already ${row.status.toLowerCase()}.`);
 
-  await controlPrisma.pendingPlatformAction.update({
-    where: { id: row.id },
+  // Somebody else can be approving it at this moment: what they decided stays.
+  const { count } = await controlPrisma.pendingPlatformAction.updateMany({
+    where: { id: row.id, status: "PENDING" },
     data: { status: "REJECTED", approvedById: actor.id, approvedByLabel: actor.email, approvedAt: new Date(), resolutionNote: note }
   });
+  if (count !== 1) throw new AppError(409, "Somebody else has just decided about that request. Load it again.");
   await platformAudit("PLATFORM_ADMIN", actor.email, "governance.rejected", "PendingPlatformAction", row.id, {
     action: row.action,
     requestedBy: row.requestedByLabel,
@@ -261,6 +266,14 @@ export async function rejectPlatformAction(requestId: string, actor: { id: strin
   }, { reason: note, ipAddress: undefined, before: { status: "PENDING" }, after: { status: "REJECTED" } });
 
   return { rejected: true as const, requestId: row.id };
+}
+
+/** Ends every waiting request of one kind, because what they were about has changed. One that is being approved right now is left to its handler. */
+export async function endPlatformRequests(action: ConsoleTwoPersonAction, actor: { id: string; email: string }, note: string): Promise<void> {
+  for (const row of await controlPrisma.pendingPlatformAction.findMany({ where: { action, status: "PENDING" } })) {
+    const { count } = await controlPrisma.pendingPlatformAction.updateMany({ where: { id: row.id, status: "PENDING" }, data: { status: "REJECTED", approvedById: actor.id, approvedByLabel: actor.email, approvedAt: new Date(), resolutionNote: note } });
+    if (count === 1) await platformAudit("PLATFORM_ADMIN", actor.email, "governance.rejected", "PendingPlatformAction", row.id, { action, requestedBy: row.requestedByLabel, withdrawn: row.requestedById === actor.id }, { reason: note, before: { status: "PENDING" }, after: { status: "REJECTED" } });
+  }
 }
 
 /**

@@ -19,6 +19,7 @@ import { runInTenant } from "../helpers/tenant-context.js";
 
 let actor: { id: string; role: string } = { id: "actor-sa", role: "SUPER_ADMIN" };
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
@@ -529,13 +530,13 @@ describe("insertUserTx and the one transaction (the deliberate change)", () => {
   it("insertUserTx writes the user, its held roles and user.created in the caller's transaction; a P2002 on the employee-code index maps to USER_EMPLOYEE_CODE_TAKEN and on another index rethrows", async () => {
     const prepared = await inTenant(() => prepareUserCreate(SA, { ...INPUT, employeeCode: "E-9" }, temp));
     log.length = 0;
-    const user = await inTenant(() => client.$transaction((tx: never) => insertUserTx(tx, prepared, "actor-sa")) as Promise<{ id: string }>);
+    const user = await inTenant(() => client.$transaction((tx: never) => insertUserTx(tx, prepared, { id: "actor-sa" })) as Promise<{ id: string }>);
     expect(user.id).toBe("new-1");
     expect(log).toEqual(["user.create@tx", "userRole.deleteMany@tx", "userRole.createMany@tx", "audit:user.created@tx"]);
     expect(auditTx).toHaveBeenCalledWith(expect.anything(), "actor-sa", "user.created", "User", "new-1");
     expect(vi.mocked(client.user.create).mock.calls[0][0].data).toMatchObject({ notificationPreference: { create: {} } });
 
-    const insert = () => inTenant(() => client.$transaction((tx: never) => insertUserTx(tx, prepared, "actor-sa")));
+    const insert = () => inTenant(() => client.$transaction((tx: never) => insertUserTx(tx, prepared, { id: "actor-sa" })));
     createError = p2002({ driverAdapterError: { cause: { constraint: { index: "User_employeeCode_key" } } } });
     expect(await refusal(insert())).toMatchObject({ statusCode: 409, code: "USER_EMPLOYEE_CODE_TAKEN" });
     createError = p2002({ target: ["email"] });
@@ -548,7 +549,7 @@ describe("insertUserTx and the one transaction (the deliberate change)", () => {
     const unnamed = p2002({});
     createError = unnamed;
     expect(await refusal(insert())).toMatchObject({ statusCode: 409, code: "USER_EMPLOYEE_CODE_TAKEN" });
-    const strict = await refusal(inTenant(() => client.$transaction((tx: never) => insertUserTx(tx, prepared, "actor-sa", { strictIndex: true }))));
+    const strict = await refusal(inTenant(() => client.$transaction((tx: never) => insertUserTx(tx, prepared, { id: "actor-sa" }, { strictIndex: true }))));
     expect(strict).toBe(unnamed);
   });
 
@@ -576,7 +577,7 @@ describe("the set-password-link credential and the user.invite mail (D7)", () =>
     expect(hashPassword).toHaveBeenCalledTimes(1);
     expect(hashPassword.mock.calls[0][0]).toHaveLength(48);
     expect(createdData()).toMatchObject({ mustChangePassword: false, passwordHash: "$2b$04$fake.48" });
-    expect(issueSetPasswordLink).toHaveBeenCalledWith("new-1", 72 * 60 * 60 * 1000);
+    expect(issueSetPasswordLink).toHaveBeenCalledWith(expect.objectContaining({ id: "new-1" }), 72 * 60 * 60 * 1000);
     expect(dispatchTransactional).toHaveBeenCalledTimes(1);
     const args = dispatchTransactional.mock.calls[0][0];
     expect(args).toMatchObject({

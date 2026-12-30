@@ -92,7 +92,7 @@ export function createFakeTenantClient(): PrismaClient {
       createMany: vi.fn().mockResolvedValue({ count: 0 })
     },
     // Maintenance mode (services/maintenance.service.ts) + server health pings
-    maintenanceSettings: { upsert: vi.fn() },
+    maintenanceSettings: { findUnique: vi.fn(), upsert: vi.fn() },
     session: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     $queryRaw: vi.fn(),
     // Plan 6 D20: the SCIM reactivation reads whether the person's HR data was erased (no case, by default).
@@ -106,7 +106,8 @@ export function createFakeTenantClient(): PrismaClient {
       update: vi.fn(),
       count: vi.fn()
     },
-    role: { findUniqueOrThrow: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+    // requireAuth reads the role by itself: no permissions here, unless a suite says otherwise.
+    role: { findUnique: vi.fn().mockResolvedValue({ name: "EMPLOYEE", permissions: [] }), findUniqueOrThrow: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     // Billing / attestation (services/billing-rate.service.ts, attestation.service.ts)
     project: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     ticket: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn(), groupBy: vi.fn() },

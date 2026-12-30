@@ -147,6 +147,9 @@ export interface HrChangeHandler<P = unknown> {
   /** Runs inside the decision transaction, the subject's User row locked; throw an AppError to
    *  refuse. Any other error is reported as 500 HR_APPLY_FAILED and logged by code only. */
   apply(ctx: HrApplyContext<P>): Promise<void>;
+  /** Optional: how long the decision's transaction may take when "apply" does much more than one change, and what is said when that
+   *  was not enough. Without it the client's usual limit counts, and running out of time looks like contention. */
+  longApply?: HrLongApply;
   /** Optional (plan 5 D7): a gate run before create's and approve's transaction, never under a lock.
    *  Throw an AppError to refuse; anything else is 500 HR_APPLY_FAILED. Never run by reject, cancel,
    *  reveal or the expiry sweep. */
@@ -165,6 +168,12 @@ export interface HrChangeHandler<P = unknown> {
    *  (self, eligibility). Pure and synchronous: no I/O. A fixed code and message, never a value or a name.
    *  The view sets canDecide false with this message; approve refuses 403 with this code. */
   refuseChecker?(checkerId: string, payload: P): HrCheckerRefusal | null;
+}
+
+export interface HrLongApply {
+  timeoutMs: number;
+  /** Nothing was written then. A fixed text, never a name. */
+  tooLong: HrCheckerRefusal;
 }
 
 export interface HrCheckerRefusal {

@@ -81,6 +81,20 @@ const ACCESS_LOG_ACTIONS = [
   "hr.pay_review_viewed",
   "hr.pay_review_exported",
   "hr.payroll_pay_exported",
+  "hr.benefits_viewed",
+  "hr.benefits_card_opened",
+  "hr.benefits_insurer_previewed",
+  "hr.benefits_insurer_downloaded",
+  "hr.payroll_benefits_exported",
+  "hr.salary_result_viewed",
+  "hr.salary_year_data_viewed",
+  "hr.salary_compared",
+  "hr.salary_list_viewed",
+  "hr.salary_declaration_viewed",
+  "hr.salary_proof_opened",
+  "hr.salary_payslip_downloaded",
+  "hr.salary_file_made",
+  "hr.salary_file_numbers",
   "hr.access_log_pruned"
 ];
 /** Plan 7 D16: the payroll audit entities (the lock row, the snapshot, the legacy export's report). */
@@ -228,9 +242,9 @@ beforeEach(() => {
 describe("hrAuditWhere", () => {
   it("is {} exactly when hr:view, hr:approve, hr:config, hr:pay and hr:documents:sensitive are held, and the hiding clause without hr:view", () => {
     expect(HR_AUDIT_PREFIX).toBe("hr.");
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({});
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_FLAGGED);
-    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({ AND: [HIDE_FLAGGED, HIDE_DOCS] });
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual({});
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, SENS, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual({ AND: [HIDE_FLAGGED, HIDE_DOCS] });
     expect(canSeeHrAudit([permissions.HR_VIEW])).toBe(true);
     for (const keys of [[], [permissions.AUDIT_VIEW], ["hr:manage", "hr:payroll"], ["hr:viewer"], ["HR:VIEW"], [" hr:view"]]) {
       expect(canSeeHrAudit(keys), JSON.stringify(keys)).toBe(false);
@@ -239,18 +253,18 @@ describe("hrAuditWhere", () => {
   });
 
   it("hr.change_flagged needs hr:approve as well as hr:view; hr:approve alone opens nothing", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, SENS, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual(HIDE_FLAGGED);
     expect(hrAuditWhere([permissions.HR_APPROVE])).toEqual(HIDE_HR);
-    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE", SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_FLAGGED);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, "HR:APPROVE", SENS, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual({});
   });
 
   it("hr.document_* rows and HrDocument rows need hr:documents:sensitive as well as hr:view (S3); the key alone opens nothing", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_DOCS);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, "HR:DOCUMENTS:SENSITIVE", permissions.HR_CONFIG, permissions.HR_PAY])).toEqual(HIDE_DOCS);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual(HIDE_DOCS);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, "HR:DOCUMENTS:SENSITIVE", permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual(HIDE_DOCS);
     expect(hrAuditWhere([SENS])).toEqual(HIDE_HR);
     expect(hrAuditWhere([SENS, permissions.HR_APPROVE])).toEqual(HIDE_HR);
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS])).toEqual({});
   });
 
   it("the engine's rows about a DOCUMENT_PURGE or DOCUMENT_CHANGE request (hr.change_* with that metadata.kind) are hidden with the document rows: the field is a document id", () => {
@@ -299,7 +313,7 @@ describe("hrAuditWhere", () => {
   it("programme phase 8 D17: that pay changed is known to hr:pay only, by action, by table and by the kind of request", () => {
     const HR = [permissions.HR_VIEW, permissions.HR_APPROVE, SENS, permissions.HR_CONFIG];
     const [pay, requests] = (hrAuditWhere(HR, null) as { AND: unknown[] }).AND;
-    expect(pay).toEqual({ NOT: { OR: [{ AND: [{ action: { startsWith: "hr.pay_" } }, { NOT: { action: { startsWith: "hr.payroll" } } }] }, { entity: { in: ["HrPayPerson", "HrPayRecord", "HrPayRound"] } }] } });
+    expect(pay).toEqual({ NOT: { OR: [{ AND: [{ action: { startsWith: "hr.pay_" } }, { NOT: { action: { startsWith: "hr.payroll" } } }] }, { entity: { in: ["HrPayPerson", "HrPayRecord", "HrPayRound"] } }, { action: { startsWith: "hr.salary_" } }, { entity: { startsWith: "HrSalary" } }] } });
     // In SQL a missing $.kind is NULL, and so is NOT of it: without the middle branch a row that does not say its kind would vanish.
     expect(requests).toEqual({
       OR: [
@@ -308,7 +322,7 @@ describe("hrAuditWhere", () => {
         { NOT: { OR: ["PAY_RECORD", "PAY_ROUND"].map((kind) => ({ metadata: { path: "$.kind", equals: kind } })) } }
       ]
     });
-    expect(hrAuditWhere([...HR, permissions.HR_PAY], null)).toEqual({});
+    expect(hrAuditWhere([...HR, permissions.HR_PAY, permissions.HR_BENEFITS], null)).toEqual({});
     // Payroll's own rows are another key's business. SQL reads the "_" as any character, so the rule names them (hr-access-report.integration.test.ts proves it on real rows).
     // With the key, the rows about their own pay stay hidden: a change is theirs to see on its first day, under My pay.
     const own = JSON.stringify(visibility.hrOwnSubjectRows("u-1"));
@@ -588,7 +602,7 @@ describe("askAiAuditExclusion and probation (plan 5 D14)", () => {
   });
 
   it("the Audit log page still shows probation rows to an hr:view holder (S4): the blanket exclusion is Ask AI's alone (the caller's own rows: plan 5 D4, below)", () => {
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, SENS])).toEqual({});
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS, SENS])).toEqual({});
     expect(JSON.stringify(hrAuditWhere([permissions.HR_VIEW]))).not.toContain("hr.probation_");
     expect(hrAuditWhere([])).toEqual(HIDE_HR);
   });
@@ -631,7 +645,7 @@ describe("hrAuditWhere and the caller's own probation rows (plan 5 D4, final rev
         return scalar((row as Record<string, unknown>)[key], cond);
       })
     );
-  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, SENS];
+  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS, SENS];
   const shown = (row: AuditRow, callerId: string, keys: string[] = FULL) => evaluate(row, hrAuditWhere(keys, callerId) as Record<string, unknown>) === true;
   const user = (action: string, entityId: string | null, metadata: Record<string, unknown> | null = null): AuditRow => ({ action, entity: "User", entityId, metadata });
   const change = (action: string, kind: string, subjectUserId?: string): AuditRow => ({
@@ -1175,11 +1189,11 @@ describe("plan 8 D8: Ask AI drops every hr.* audit row, failing closed (Task 4 p
 });
 
 describe("plan 8 R3: hrAuditWhere takes the caller explicitly", () => {
-  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, SENS];
+  const FULL = [permissions.AUDIT_VIEW, permissions.HR_VIEW, permissions.HR_APPROVE, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS, SENS];
 
   it("an explicit null keeps no own-row clause; a caller id adds NOT hrOwnSubjectRows(caller, own)", () => {
     expect(hrAuditWhere(FULL, null)).toEqual({});
-    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAY, SENS], null)).toEqual(HIDE_FLAGGED);
+    expect(hrAuditWhere([permissions.HR_VIEW, permissions.HR_CONFIG, permissions.HR_PAY, permissions.HR_BENEFITS, SENS], null)).toEqual(HIDE_FLAGGED);
     const own = { exitIds: ["e-1"], retentionCaseIds: [], hiddenDocumentIds: [], backgroundCheckIds: [] };
     expect(hrAuditWhere(FULL, "u-9", own)).toEqual({ NOT: visibility.hrOwnSubjectRows("u-9", own) });
     expect(andClauses(hrAuditWhere([permissions.HR_VIEW], "u-9") as Record<string, unknown>)).toContainEqual({ NOT: visibility.hrOwnSubjectRows("u-9", undefined) });

@@ -57,8 +57,9 @@ describe("the columns of the plan table", () => {
   it.each(Object.entries(PLAN_COLUMN_OWNER))("%s switches exactly %s", (column, key) => {
     const users = ACCESS_CATALOGUE.filter((e) => e.plan.includes(column)).map((e) => e.key);
     const foreign = users.filter((k) => k !== key && !accessChildren(key).some((c) => c.key === k));
-    // Payroll's attendance register works on Leave, and Connectors as a whole on Hiring.
-    const borrowers: Record<string, (k: string) => boolean> = { leaveManagementEnabled: (k) => k === "payroll.attendance", hrmsHiringEnabled: (k) => k.split(".")[0] === "connectors" };
+    // Payroll's attendance register works on Leave, Connectors as a whole on Hiring, Learning on Training, and Salary on Pay and the payroll months.
+    const salary = (k: string) => k.split(".")[0] === "salary";
+    const borrowers: Record<string, (k: string) => boolean> = { hrmsPayEnabled: salary, hrmsPayrollEnabled: salary, leaveManagementEnabled: (k) => k === "payroll.attendance", hrmsHiringEnabled: (k) => k.split(".")[0] === "connectors", hrmsTrainingEnabled: (k) => k.split(".")[0] === "learning" };
     expect(foreign.filter((k) => !borrowers[column]?.(k))).toEqual([]);
     if (accessChildren(key).length > 0) expect(accessChildren(key).every((c) => c.plan.includes(column))).toBe(true);
   });
@@ -74,7 +75,9 @@ describe("defaults", () => {
   });
   it("Enterprise has every part, Starter keeps timesheets and tickets", () => {
     const cells = planCells(tierChoice("ENTERPRISE"));
-    expect(Object.entries(cells).filter(([, c]) => c.state === "off" || c.state === "partly").map(([k]) => k)).toEqual([]);
+    // Salary is off in every plan until somebody switches it on.
+    expect(Object.entries(cells).filter(([k, c]) => k.split(".")[0] !== "salary" && (c.state === "off" || c.state === "partly")).map(([k]) => k)).toEqual([]);
+    for (const tier of TIERS) expect(planIncludes(tierChoice(tier)).has("salary.runs"), tier).toBe(false);
     const starter = planIncludes(tierChoice("STARTER"));
     expect(starter.has("timesheets.log") && starter.has("tickets.items")).toBe(true);
     expect(starter.has("planning.timeline") || starter.has("ai.workflows")).toBe(false);
@@ -93,6 +96,8 @@ describe("one switch", () => {
       const allowed = familyOf(entry.key);
       for (const key of allowed) for (const need of ACCESS_CATALOGUE.find((e) => e.key === key)!.needs) allowed.add(need);
       if (entry.key.startsWith("connectors")) accessChildren("hiring").forEach((c) => allowed.add(c.key));
+      if (entry.key.startsWith("learning")) accessChildren("training").forEach((c) => allowed.add(c.key));
+      if (entry.key.startsWith("salary")) accessChildren("pay").forEach((c) => allowed.add(c.key));
       if (entry.key === "payroll.attendance") accessChildren("leave").forEach((c) => allowed.add(c.key));
       // The attendance register works on Leave, so it is back when Leave is.
       if (entry.key.startsWith("leave")) allowed.add("payroll.attendance");
@@ -247,7 +252,10 @@ describe("one workspace's exceptions", () => {
 
   it.each(plans)("%s: many answers, taken back in any order, end without a trace", (_name, base) => {
     let seed = 7;
-    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const next = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
     for (let round = 0; round < 40; round += 1) {
       const answers = Array.from({ length: 12 }, (): [string, PlanExceptionValue] => [switchable[next(switchable.length)].key, next(2) ? "on" : "off"]);
       const made = set(base, NO_EXCEPTIONS, ...answers);
@@ -358,9 +366,12 @@ describe("one workspace's exceptions", () => {
       expect(wrong).toEqual([]);
     }, 120_000);
 
-    it("several of them and several answers in a row stop nothing", () => {
-      let seed = 11;
-      const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    it.each([11, 13, 18])("several of them and several answers in a row stop nothing (start %i)", (start) => {
+      let seed = start;
+      const next = (n: number) => {
+        seed = (seed * 48271) % 2147483647;
+        return seed % n;
+      };
       const wrong: string[] = [];
       for (let round = 0; round < 300; round += 1) {
         const tier = TIERS[next(3)];
@@ -373,6 +384,13 @@ describe("one workspace's exceptions", () => {
       }
       expect(wrong).toEqual([]);
     }, 60_000);
+
+    it("a part that works only with another module keeps it when its own module is switched on, in either order", () => {
+      for (const answers of [["payroll.attendance", "payroll"], ["payroll", "payroll.attendance"]]) {
+        const made = set(nothing, NO_EXCEPTIONS, ...answers.map((k): [string, PlanExceptionValue] => [k, "on"]));
+        expect([...has(nothing, made)], answers.join(" then ")).toEqual(expect.arrayContaining(["payroll.attendance", "leave.requests"]));
+      }
+    });
 
     it("Team with Pay from before, then Expenses on: Pay stays", () => {
       const made = set(tierChoice("TEAM"), older({ hrmsPayEnabled: true }), ["expenses", "on"]);

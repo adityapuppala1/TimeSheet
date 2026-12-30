@@ -10,6 +10,7 @@ import Papa from "papaparse";
 import { useEffect, useState } from "react";
 import { readBlobRefusal, saveBlob } from "../../lib/download";
 import { serverMessage } from "../../lib/payroll";
+import { pdfFrameUrl } from "../../lib/pdf-frame";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog";
 import { Skeleton } from "./skeleton";
@@ -76,17 +77,17 @@ async function prepare(blob: Blob, name: string): Promise<Loaded> {
   return { blob, text: await readText(blob.slice(0, TEXT_LIMIT)), cut: blob.size > TEXT_LIMIT };
 }
 
-export function DocumentViewer({ document: doc, onClose }: Readonly<{ document: ViewableDocument | null; onClose: () => void }>) {
+export function DocumentViewer({ document: doc, onClose, download = true }: Readonly<{ document: ViewableDocument | null; onClose: () => void; download?: boolean }>) {
   return (
     <Dialog open={doc !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex max-h-[92dvh] w-[min(96vw,960px)] max-w-none flex-col gap-4 overflow-y-auto">
-        {doc && <Body doc={doc} />}
+        {doc && <Body doc={doc} download={download} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Body({ doc }: Readonly<{ doc: ViewableDocument }>) {
+function Body({ doc, download }: Readonly<{ doc: ViewableDocument; download: boolean }>) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -119,7 +120,7 @@ function Body({ doc }: Readonly<{ doc: ViewableDocument }>) {
         <DialogTitle className="min-w-0 break-all">{doc.name}</DialogTitle>
         <DialogDescription className="sr-only">Document preview</DialogDescription>
       </DialogHeader>
-      {loaded && (
+      {loaded && download && (
         <Button type="button" variant="outline" className="min-h-[44px] self-start" onClick={() => saveBlob(loaded.blob, doc.name)}>
           <Download className="h-4 w-4" aria-hidden="true" />
           Download
@@ -140,7 +141,7 @@ function Body({ doc }: Readonly<{ doc: ViewableDocument }>) {
 function Preview({ loaded, name }: Readonly<{ loaded: Loaded; name: string }>) {
   const kind = documentKind(name);
   // Not sandboxed: Chrome blocks PDFs in sandboxed frames. The blob is typed application/pdf above, so nothing else renders.
-  if (kind === "pdf") return <iframe src={loaded.url} title={name} className="h-[72dvh] w-full shrink-0 rounded-lg border border-border" />;
+  if (kind === "pdf") return <iframe src={pdfFrameUrl(loaded.url ?? "")} title={name} className="h-[72dvh] w-full shrink-0 rounded-lg border border-border" />;
   if (kind === "image") return <img src={loaded.url} alt={name} className="mx-auto max-h-[72dvh] w-auto max-w-full rounded-lg object-contain" />;
   if (kind === "none") {
     return (

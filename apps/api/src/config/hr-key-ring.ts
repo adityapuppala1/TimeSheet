@@ -18,115 +18,28 @@
  *
  * Error messages name entry positions and versions only, never key material.
  *
- * THE RING HIDES ITS KEYS: HrKeyRing keeps them in a private field, prints and serialises as
+ * THE RING HIDES ITS KEYS (config/key-ring.ts, shared with Buddy Chat): it prints and serialises as
  * "HrKeyRing{active:v2, versions:[1,2]}" (util.inspect, console.log, String, JSON.stringify), is
  * frozen, and hands out COPIES (keyFor), so a log line cannot leak a key and a caller cannot
  * change the ring hr-crypto.ts caches for the whole process.
  */
-import { timingSafeEqual } from "node:crypto";
-import { inspect } from "node:util";
+import { KeyRing, parseKeyRing, versionWithKey } from "./key-ring.js";
 
-export class HrKeyRing {
-  /** Version -> the raw 32-byte ring key. Never used directly: hr-crypto.ts derives sub-keys (D4). */
-  readonly #keys: ReadonlyMap<number, Buffer>;
-  readonly #active: number;
-
-  /** Copies `keys`; built by parseHrKeyRing, which has already validated them. */
+/** Never used directly: hr-crypto.ts derives sub-keys (D4). */
+export class HrKeyRing extends KeyRing {
   constructor(keys: ReadonlyMap<number, Buffer>, active: number) {
-    if (!keys.has(active)) throw new Error(`HR key ring has no v${active} to make active.`);
-    this.#keys = new Map([...keys].map(([version, key]) => [version, Buffer.from(key)]));
-    this.#active = active;
-    Object.freeze(this);
-  }
-
-  /** The version new ciphertexts are written under. */
-  get active(): number {
-    return this.#active;
-  }
-
-  /** A COPY of the raw key for `version` (the caller may zero it), or undefined when not in the ring. */
-  keyFor(version: number): Buffer | undefined {
-    const key = this.#keys.get(version);
-    return key ? Buffer.from(key) : undefined;
-  }
-
-  /** The ring's versions, ascending (a fresh array). */
-  versions(): number[] {
-    return [...this.#keys.keys()].sort((a, b) => a - b);
-  }
-
-  toString(): string {
-    return `HrKeyRing{active:v${this.active}, versions:[${this.versions().join(",")}]}`;
-  }
-
-  toJSON(): string {
-    return this.toString();
-  }
-
-  [inspect.custom](): string {
-    return this.toString();
+    super("HrKeyRing", keys, active);
   }
 }
 
-const ENTRY = /^v([1-9]\d{0,3}):([0-9a-fA-F]{64})$/;
-const VERSION = /^[1-9]\d{0,3}$/;
-
-function parseActive(activeRaw: string | number | undefined): number | undefined {
-  if (activeRaw === undefined) return undefined;
-  const text = typeof activeRaw === "number" ? String(activeRaw) : activeRaw.trim();
-  if (text === "") return undefined;
-  if (!VERSION.test(text)) {
-    throw new Error("HR_DATA_KEY_ACTIVE must be a key version number from HR_DATA_KEYS, such as 2.");
-  }
-  return Number(text);
-}
-
-function assertKeyNotReused(keys: ReadonlyMap<number, Buffer>, key: Buffer, version: number): void {
-  for (const [otherVersion, otherKey] of keys) {
-    if (timingSafeEqual(key, otherKey)) {
-      throw new Error(`HR_DATA_KEYS uses the same key for v${otherVersion} and v${version}; each version needs its own key.`);
-    }
-  }
-}
+const VARIABLES = { keys: "HR_DATA_KEYS", active: "HR_DATA_KEY_ACTIVE" };
 
 /**
  * The ring, or null when `raw` is undefined or blank (HR encryption simply not configured).
  * Throws `Error(message)` when malformed; the message never contains key material.
  */
 export function parseHrKeyRing(raw: string | undefined, activeRaw?: string | number): HrKeyRing | null {
-  if (raw === undefined || raw.trim() === "") return null;
-
-  const keys = new Map<number, Buffer>();
-  const entries = raw.split(",");
-  for (const [index, rawEntry] of entries.entries()) {
-    const position = index + 1;
-    const entry = rawEntry.trim();
-    if (entry === "") {
-      throw new Error(`HR_DATA_KEYS entry ${position} is empty (a stray comma).`);
-    }
-    const match = ENTRY.exec(entry);
-    if (!match) {
-      throw new Error(
-        `HR_DATA_KEYS entry ${position} is not of the form v<N>:<64 hex characters> (N from 1, no leading zero). Generate a key with: openssl rand -hex 32`
-      );
-    }
-    const version = Number(match[1]);
-    if (keys.has(version)) {
-      throw new Error(`HR_DATA_KEYS lists v${version} twice; each version must appear once.`);
-    }
-    const key = Buffer.from(match[2], "hex");
-    assertKeyNotReused(keys, key, version);
-    keys.set(version, key);
-  }
-
-  const pinned = parseActive(activeRaw);
-  if (pinned !== undefined && !keys.has(pinned)) {
-    throw new Error(`HR_DATA_KEY_ACTIVE=${pinned} names a version that is not in HR_DATA_KEYS.`);
-  }
-  const active = pinned ?? Math.max(...keys.keys());
-  const ring = new HrKeyRing(keys, active);
-  for (const key of keys.values()) key.fill(0); // the ring holds its own copies
-  return ring;
+  return parseKeyRing(VARIABLES, (keys, active) => new HrKeyRing(keys, active), raw, activeRaw);
 }
 
 /**
@@ -140,18 +53,7 @@ export function hrKeyRingProblem(raw: string | undefined, activeRaw: string | nu
   } catch (error) {
     return (error as Error).message;
   }
-  if (!ring) return null;
-
-  // ENCRYPTION_KEY's own format is env.ts's job; a malformed one has nothing to compare against.
-  if (!/^[0-9a-f]{64}$/i.test(encryptionKeyHex)) return null;
-  const encryptionKey = Buffer.from(encryptionKeyHex, "hex");
-  for (const version of ring.versions()) {
-    const key = ring.keyFor(version);
-    const same = key !== undefined && timingSafeEqual(key, encryptionKey);
-    key?.fill(0);
-    if (same) {
-      return `HR_DATA_KEYS v${version} is the same key as ENCRYPTION_KEY; the HR key ring must use its own keys (generate one with: openssl rand -hex 32).`;
-    }
-  }
-  return null;
+  const same = ring && versionWithKey(ring, encryptionKeyHex);
+  if (!same) return null;
+  return `HR_DATA_KEYS v${same} is the same key as ENCRYPTION_KEY; the HR key ring must use its own keys (generate one with: openssl rand -hex 32).`;
 }

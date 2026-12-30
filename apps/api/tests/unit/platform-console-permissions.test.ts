@@ -447,8 +447,7 @@ const ROUTES: Route[] = [
 ];
 
 const call = (route: Route, role: PlatformRole) => {
-  const req = request(app)
-    [route.method](`/api/platform-admin${route.path}`)
+  const req = request(app)[route.method](`/api/platform-admin${route.path}`)
     .set("Authorization", `Bearer ${tokenFor[role]}`)
     // Every route that demands one gets one, so a 403 here is always the CAPABILITY gate and never
     // the reason gate answering 400 first.
@@ -573,6 +572,29 @@ describe("PATCH /plan-tier-limits leaves the modules to the Modules table", () =
     expect(control.planTierLimit.update).toHaveBeenCalledWith({ where: { tier: "TEAM" }, data: { seatLimit: 20 } });
     // The public price list may read the change at once.
     expect((await import("../../src/services/plan-access.service.js")).clearPlanGaps).toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /plan-tier-limits and Buddy Chat", () => {
+  const send = async (tier: string, body: object) => {
+    const stored = { tier, seatLimit: 10, buddyMaxGroupSize: 0 };
+    control.planTierLimit.findMany.mockResolvedValue([stored]);
+    control.planTierLimit.findUnique.mockResolvedValue(stored);
+    const auth = `Bearer ${tokenFor.OWNER}`;
+    const list = await request(app).get("/api/platform-admin/plan-tier-limits").set("Authorization", auth);
+    control.planTierLimit.update.mockClear();
+    const res = await request(app).patch(`/api/platform-admin/plan-tier-limits/${tier}`).set("Authorization", auth).send({ version: list.body[0].version, ...body });
+    control.planTierLimit.findUnique.mockResolvedValue(null);
+    control.planTierLimit.findMany.mockResolvedValue([]);
+    return [res.status, res.body.code ?? null, control.planTierLimit.update.mock.calls.length];
+  };
+
+  it("sets its limits on Team, up to the ceiling, and never on Starter", async () => {
+    expect(await send("TEAM", { buddyMaxGroupSize: 300, buddyMaxFileMb: 150, buddyStorageMb: 2048 })).toEqual([200, null, 1]);
+    expect((await send("TEAM", { buddyMaxGroupSize: 1001 }))[0]).toBe(422);
+    expect((await send("TEAM", { buddyMaxFileMb: 2001 }))[0]).toBe(422);
+    expect(await send("STARTER", { buddyMaxGroupSize: 5 })).toEqual([400, "PLAN_TIER_NEVER", 0]);
+    expect(await send("STARTER", { buddyMaxGroupSize: 0, seatLimit: 7 })).toEqual([200, null, 1]);
   });
 });
 

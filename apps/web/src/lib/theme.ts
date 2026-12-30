@@ -89,10 +89,17 @@ function paintDensity(): void {
   document.documentElement.dataset.density = density;
 }
 
+/** The bar of a phone or of the installed app's window. The two media rules in index.html hold until this runs; a chosen theme wins over the device's. */
+const BAR: Readonly<Record<Theme, string>> = { light: "#0F9AA8", dark: "#11141d" };
+function paintBar(theme: Theme): void {
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", BAR[theme]);
+}
+
 function renderTheme(theme: Theme): void {
   document.documentElement.classList.toggle("dark", theme === "dark");
   paintAccent(theme);
   paintDensity();
+  paintBar(theme);
   window.dispatchEvent(new Event(THEME_CHANGED));
 }
 

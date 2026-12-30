@@ -1,3 +1,4 @@
+import { BUDDY_HTML } from "@timesheet/shared";
 import DOMPurify from "dompurify";
 
 const ALLOWED_TAGS = [
@@ -111,6 +112,27 @@ export function safeHtml(html: string | null | undefined): { __html: string } {
     ALLOW_DATA_ATTR: false
   });
   return { __html: clean };
+}
+
+const BUDDY_TAGS = [...BUDDY_HTML.tags] as string[];
+const BUDDY_ATTR = [...new Set<string>(Object.values(BUDDY_HTML.attributes).flat())];
+const SAFE_LINK = /^(?:https?:|mailto:)/i;
+
+/**
+ * Chat messages: the same sanitizer with Buddy Chat's smaller list (BUDDY_HTML): no styles, no classes, no headings, no tables.
+ * Every link opens in a new tab, and only web and mail addresses stay links.
+ */
+export function safeBuddyHtml(html: string | null | undefined): { __html: string } {
+  registerHooks();
+  const fragment = DOMPurify.sanitize(html ?? "", { ALLOWED_TAGS: BUDDY_TAGS, ALLOWED_ATTR: BUDDY_ATTR, ALLOW_DATA_ATTR: false, RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
+  for (const link of fragment.querySelectorAll("a")) {
+    if (!SAFE_LINK.test(link.getAttribute("href") ?? "")) link.removeAttribute("href");
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer nofollow");
+  }
+  const holder = document.createElement("div");
+  holder.appendChild(fragment);
+  return { __html: holder.innerHTML };
 }
 
 /**

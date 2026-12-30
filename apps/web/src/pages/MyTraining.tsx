@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GraduationCap } from "lucide-react";
 import { useId, useState } from "react";
+import { Link } from "react-router";
 import type { HrMyTraining, HrTrainingGoalRef } from "@timesheet/shared";
 import { PlainText } from "../components/announcements/PlainText";
 import { HrProblem } from "../components/hiring/HrConflict";
@@ -16,6 +17,7 @@ import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/toaster";
 import { seatsLeft, sessionText, trainingLine } from "../lib/hr-training";
 import { runInBackground } from "../lib/run-in-background";
+import { useHrmsStatus } from "../lib/use-hrms";
 import { HR_MY_TRAINING_KEY, hrTrainingApi } from "../services/hr-training-api";
 
 type Item = HrMyTraining["items"][number];
@@ -64,6 +66,7 @@ function Course({ r, goals }: Readonly<{ r: Item; goals: HrTrainingGoalRef[] }>)
   const [asked, setAsked] = useState<"finish" | "upload" | null>(null);
   const write = useHrWrite<HrMyTraining>();
   const id = useId();
+  const learning = useHrmsStatus()?.enabled.learning === true;
   const keep = (said: string) => (next: HrMyTraining) => {
     qc.setQueryData(HR_MY_TRAINING_KEY, next);
     toast.success(said);
@@ -81,6 +84,11 @@ function Course({ r, goals }: Readonly<{ r: Item; goals: HrTrainingGoalRef[] }>)
       {r.returnNote && <p className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm"><span className="font-medium">HR sent your certificate back: </span>{r.returnNote}</p>}
       {r.state === "CHECK" && <p className="text-sm text-muted-foreground">HR is checking your certificate. You can replace it until then.</p>}
       <CourseLink link={r.course.link} />
+      {learning && r.hasLessons && (
+        <Button asChild variant="outline" className="min-h-[44px] justify-self-start">
+          <Link to={`/app/learning/courses/${encodeURIComponent(r.course.id)}`}>{OPEN.has(r.state) ? "Continue in Learn" : "Open in Learn"}</Link>
+        </Button>
+      )}
       <Certificate r={r} />
       {(r.can.chooseSession || r.session) && <Session r={r} pending={write.pending} onChoose={(sessionId) => write.run(() => hrTrainingApi.chooseMine(r.id, r.version, sessionId), keep(sessionId ? "Your seat is booked." : "Your seat is free again."))} />}
       {r.can.linkGoal && (goals.length > 0 || r.goal) && <Goal r={r} goals={goals} pending={write.pending} onLink={(goal) => write.run(() => hrTrainingApi.linkGoal(r.id, r.version, goal), keep("Saved."))} />}

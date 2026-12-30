@@ -17,10 +17,12 @@ import {
   type NotificationPreferences,
   type RoleName
 } from "@timesheet/shared";
+import { randomUUID } from "node:crypto";
 import { prisma } from "../config/prisma.js";
 import { sendMail, type MailAttachment } from "./mail.service.js";
 import { isNoticeHeldBack, keepReachable } from "./module-access.service.js";
 import { isPrivateMail } from "./private-mail.js";
+import { tellPush } from "./push/hook.js";
 import { errorCodeOf } from "../utils/error-code.js";
 import { renderEmailTemplate } from "./template-store.service.js";
 import { templates } from "./mail-templates.js";
@@ -189,6 +191,10 @@ export type NotificationCategory =
   | "hr.announcement"
   | "hr.survey"
   | "hr.training"
+  /** A window opened, a choice was decided, HR has to look at a cover. Never a plan, an amount or a family member. */
+  | "hr.benefits"
+  /** A salary run waits for approval, was sent back or approved. Never an amount or a name from it. */
+  | "hr.salary"
   /** An outside service: a check is finished, a letter came back, something could not be sent. Never a name or a result. */
   | "hr.service"
   /** Programme phase 9 (D21): HR reminds the people who have to act. The text is HR's own; the link goes to that person's own list. */
@@ -347,7 +353,17 @@ export type NotificationCategory =
   /** An attendance pattern changed sharply for one person (attendance-anomaly.service.ts), to their
    *  manager and the admins; NEVER to the person or a peer. Once per person per rule per 14 days. The
    *  email copy is ON by default (emailAttendanceAnomaly). */
-  | "attendance.anomaly";
+  | "attendance.anomaly"
+  /** Something is wrong with Buddy Chat, or is solved (services/buddy/dashboard/alerts.ts), to every super admin. Totals only: never a person, a chat
+   *  or a group. Once for each problem and at most once a day; the email copy is ON by default (emailBuddyChatAlert). */
+  | "buddy.alert"
+  /** A reported message waits, to the reviewers it does not concern (services/buddy/reports/tell.ts). It names nobody. Email: emailBuddyChatAlert. */
+  | "buddy.report"
+  /** A request for an investigation waits, was decided, stopped or ends today, or the approvers were changed (services/buddy/investigations/), to whoever may look at it.
+   *  Never to somebody involved, and it names nothing. Email: emailBuddyChatAlert. */
+  | "buddy.investigation"
+  /** To whoever reported a message: somebody looked at it. In-app only, and never what was decided. */
+  | "buddy.report_looked_at";
 
 interface EmailPayload {
   templateKey: string;
@@ -449,6 +465,8 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "hr.announcement": "emailLeaveRequested",
   "hr.survey": "emailLeaveRequested",
   "hr.training": "emailLeaveRequested",
+  "hr.benefits": "emailLeaveRequested",
+  "hr.salary": "emailLeaveRequested",
   "hr.service": "emailLeaveRequested",
   // Programme phase 9: news like a decided request, and requests to act.
   "hr.reminder": "emailLeaveRequested",
@@ -505,6 +523,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   "leave.lapse_summary": "emailLeaveLapseSummary",
   "attendance.ai_weekly_summary": "emailAiAttendanceSummary",
   "attendance.anomaly": "emailAttendanceAnomaly",
+  "buddy.alert": "emailBuddyChatAlert",
+  "buddy.report": "emailBuddyChatAlert",
+  "buddy.investigation": "emailBuddyChatAlert",
+  "buddy.report_looked_at": null,
   "workflow.approval": "emailWorkflowApproval",
   "goal.digest": "emailGoalDigest",
   "change.submitted": "emailChangeSubmitted",
@@ -563,7 +585,13 @@ const NO_AUDIT_BCC: ReadonlySet<NotificationCategory> = new Set<NotificationCate
   "attendance.anomaly",
   // The roster: about the recipient's own days, or a swap they have to answer.
   "attendance.roster",
-  "attendance.roster_action"
+  "attendance.roster_action",
+  // Goes to every super admin already: the audit BCC would only send each of them more copies.
+  "buddy.alert",
+  // Not every reviewer gets it: a copy would show who did not, and so whom a report is about.
+  "buddy.report",
+  // The same: whoever is involved gets none.
+  "buddy.investigation"
 ]);
 
 /** True when a category's email goes to its recipient only, never to the audit BCC. */
@@ -604,8 +632,10 @@ export async function dispatchNotification(args: DispatchArgs) {
   );
   if (await isNoticeHeldBack(heldRoleNames, { templateKey: args.email?.templateKey ?? args.category, link: args.link })) return;
 
+  const id = randomUUID();
   await prisma.notification.create({
     data: {
+      id,
       userId: args.userId,
       title: args.title,
       body: args.body,
@@ -613,6 +643,9 @@ export async function dispatchNotification(args: DispatchArgs) {
       link: args.link
     }
   });
+
+  // After the row, and without waiting: a push on the person's devices, when they switched it on (services/push/).
+  tellPush({ kind: "notices", category: args.category, notices: [{ id, userId: args.userId }] });
 
   if (!args.email) return;
 
@@ -692,8 +725,10 @@ export async function dispatchInAppToMany(args: {
   const userIds = await keepReachable(args.userIds, { templateKey: args.category, link: args.link });
   if (userIds.length === 0) return 0;
 
+  const notices = userIds.map((userId) => ({ id: randomUUID(), userId }));
   const created = await prisma.notification.createMany({
-    data: userIds.map((userId) => ({
+    data: notices.map(({ id, userId }) => ({
+      id,
       userId,
       title: args.title,
       body: args.body,
@@ -701,6 +736,7 @@ export async function dispatchInAppToMany(args: {
       link: args.link
     }))
   });
+  tellPush({ kind: "notices", category: args.category, notices });
   return created.count;
 }
 

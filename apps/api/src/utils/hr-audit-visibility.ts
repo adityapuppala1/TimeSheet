@@ -187,6 +187,24 @@ export const HR_ACCESS_LOG_ACTIONS = [
   "hr.pay_review_viewed",
   "hr.pay_review_exported",
   "hr.payroll_pay_exported",
+  // Benefits: every opening of somebody's family, nominees or card, and what left in a file.
+  "hr.benefits_viewed",
+  "hr.benefits_card_opened",
+  "hr.benefits_insurer_previewed",
+  "hr.benefits_insurer_downloaded",
+  "hr.payroll_benefits_exported",
+  // Salary and tax: a person's result was opened, or a month was compared with the provider's file, or a list with pay in it was opened.
+  "hr.salary_result_viewed",
+  "hr.salary_year_data_viewed",
+  "hr.salary_compared",
+  "hr.salary_list_viewed",
+  // Tax declarations: one was opened, or a proof in it.
+  "hr.salary_declaration_viewed",
+  "hr.salary_proof_opened",
+  // What leaves in a file: a payslip somebody else opened, the files of a month, and those with whole bank or identity numbers.
+  "hr.salary_payslip_downloaded",
+  "hr.salary_file_made",
+  "hr.salary_file_numbers",
   // Gap fix A5: the nightly worker's note that it deleted rows past the keep period (a system row, counts and a day only).
   "hr.access_log_pruned"
 ] as const;
@@ -279,6 +297,12 @@ export const HR_PAY_AUDIT_PREFIX = "hr.pay_";
 /** In SQL the "_" of the prefix stands for any one character, so it takes "hr.payroll_..." too. Those rows are not about somebody's pay
  *  record and stay: they are taken out by name. */
 const payActionRows = (): Prisma.AuditLogWhereInput => ({ AND: [{ action: { startsWith: HR_PAY_AUDIT_PREFIX } }, { NOT: { action: { startsWith: "hr.payroll" } } }] });
+/** Salary and tax: that a salary was worked out, corrected or taken back is known to hr:pay at most, whatever the row says. */
+export const HR_SALARY_AUDIT_PREFIX = "hr.salary_";
+export const HR_SALARY_AUDIT_ENTITY_PREFIX = "HrSalary";
+/** Every row on these names metadata.subjectUserId, null when it is about nobody: what is entered or corrected about somebody is not theirs to read here. */
+export const HR_SALARY_SUBJECT_ENTITIES: readonly string[] = ["HrSalaryEntry", "HrSalaryItem", "HrSalaryResult", "HrSalaryNote", "HrSalaryCorrection", "HrSalaryDeclaration", "HrSalarySettlement"];
+const salaryRows = (): Prisma.AuditLogWhereInput[] => [{ action: { startsWith: HR_SALARY_AUDIT_PREFIX } }, { entity: { startsWith: HR_SALARY_AUDIT_ENTITY_PREFIX } }];
 export const HR_PAY_AUDIT_ENTITIES: readonly string[] = [...HR_PAY_SUBJECT_ENTITIES, "HrPayRound"];
 const HR_PAY_KINDS: readonly HrChangeKind[] = ["PAY_RECORD", "PAY_ROUND"];
 /** Every row but the engine's rows about a pay request. NULL-safe: a request row without a kind is not about pay (the engine writes the
@@ -287,6 +311,10 @@ function noPayRequestRows(): Prisma.AuditLogWhereInput {
   const kinds = HR_PAY_KINDS.map((kind) => ({ metadata: { path: "$.kind", equals: kind } }));
   return { OR: [{ entity: { not: HR_CHANGE_AUDIT_ENTITY } }, { metadata: { path: "$.kind", equals: Prisma.DbNull } }, { NOT: { OR: kinds } }] };
 }
+
+/** Benefits: who has which cover, and that somebody reported a life event, is known to hr:benefits only. By action and by table (fails closed). */
+export const HR_BENEFITS_AUDIT_PREFIX = "hr.benefits_";
+export const HR_BENEFITS_AUDIT_ENTITY_PREFIX = "HrBenefit";
 
 /** Programme phase 5 D16: nobody learns from the log that a check on them is kept. Every row on this table names metadata.subjectUserId (null before joining). */
 export const HR_BACKGROUND_CHECK_AUDIT_ENTITY = "HrBackgroundCheck";
@@ -326,6 +354,7 @@ export function hrOwnSubjectRows(callerId: string, own?: HrOwnAuditRefs): Prisma
       { AND: [{ entity: HR_BACKGROUND_CHECK_AUDIT_ENTITY }, aboutCaller] },
       { AND: [{ entity: { in: [...HR_PAY_SUBJECT_ENTITIES] } }, aboutCaller] },
       { AND: [{ action: { startsWith: HR_PAY_LINE_AUDIT_PREFIX } }, aboutCaller] },
+      { AND: [{ entity: { in: [...HR_SALARY_SUBJECT_ENTITIES] } }, aboutCaller] },
       ...hiddenKindChangeRows().map((rows) => ({ AND: [rows, aboutCaller] })),
       ownEntityRows(HR_EXIT_AUDIT_PREFIX, HR_EXIT_AUDIT_ENTITY, own?.exitIds),
       ownEntityRows(HR_RETENTION_AUDIT_PREFIX, HR_RETENTION_AUDIT_ENTITY, own?.retentionCaseIds),
@@ -419,10 +448,13 @@ export function hrAuditWhere(permissionKeys: readonly string[] | null | undefine
     clauses.push({ NOT: { OR: [{ action: { startsWith: HR_DOCUMENT_AUDIT_PREFIX } }, { entity: HR_DOCUMENT_AUDIT_ENTITY }, documentPurgeChangeRows()] } });
   }
   if (!permissionKeys?.includes(permissions.HR_PAY)) {
-    clauses.push({ NOT: { OR: [payActionRows(), { entity: { in: [...HR_PAY_AUDIT_ENTITIES] } }] } }, noPayRequestRows());
+    clauses.push({ NOT: { OR: [payActionRows(), { entity: { in: [...HR_PAY_AUDIT_ENTITIES] } }, ...salaryRows()] } }, noPayRequestRows());
   }
   if (!permissionKeys?.includes(permissions.HR_CONFIG)) {
     clauses.push({ NOT: { OR: [{ entity: { in: [...HR_IMPROVEMENT_PLAN_AUDIT_ENTITIES] } }, { action: { startsWith: HR_IMPROVEMENT_PLAN_AUDIT_PREFIX } }] } });
+  }
+  if (!permissionKeys?.includes(permissions.HR_BENEFITS)) {
+    clauses.push({ NOT: { OR: [{ action: { startsWith: HR_BENEFITS_AUDIT_PREFIX } }, { entity: { startsWith: HR_BENEFITS_AUDIT_ENTITY_PREFIX } }] } });
   }
   if (clauses.length === 0) return {};
   return clauses.length === 1 ? clauses[0] : { AND: clauses };

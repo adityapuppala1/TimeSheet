@@ -46,7 +46,7 @@ export function HrDataProviderField({ rows, chosenId, readOnly }: { rows: readon
         </SelectContent>
       </Select>
       <p id={`${id}-hint`} className="text-xs leading-5 text-muted-foreground">
-        Covers hiring, onboarding, policies, performance, leave, attendance, celebrations and HR reports, and Ask AI and agents once they have read HR data. With a provider chosen
+        Covers hiring, onboarding, policies, performance, leave, attendance, celebrations and HR reports, AI help in Buddy Chat, and Ask AI and agents once they have read HR data. With a provider chosen
         here, those features never send HR data to another one: if it does not answer, they stop and say so. One exception: what somebody types into Ask AI goes to the usual
         provider until HR data has been looked up in that conversation.
       </p>

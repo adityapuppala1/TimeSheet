@@ -357,6 +357,48 @@ export const templates = {
         paragraph(button("Open storage settings", appUrl("/app/settings?tab=storage"), ACCENT))
     ),
 
+  /** An alert about Buddy Chat, or that one is solved (then `todo` is empty). */
+  buddyAlert: (params: { title: string; text: string; todo: string }) =>
+    shell(
+      { title: params.title, preheader: params.text, accentColor: ACCENT },
+      heading(escape(params.title)) + paragraph(escape(params.text)) + paragraph(escape(params.todo)) + paragraph(button("Open Buddy Chat settings", appUrl("/app/settings?tab=buddy"), ACCENT))
+    ),
+
+  /** To a reviewer. It names nobody and no chat. */
+  buddyReport: (params: { title: string; text: string }) =>
+    shell(
+      { title: params.title, preheader: params.text, accentColor: ACCENT },
+      heading(escape(params.title)) + paragraph(escape(params.text)) + paragraph(button("Open Buddy Chat safety", appUrl("/app/chat/safety"), ACCENT))
+    ),
+
+  /** About investigations. It names nobody, no chat and no reason. */
+  buddyInvestigation: (params: { title: string; text: string }) =>
+    shell(
+      { title: params.title, preheader: params.text, accentColor: ACCENT },
+      heading(escape(params.title)) + paragraph(escape(params.text)) + paragraph(button("Open Buddy Chat safety", appUrl("/app/chat/safety?tab=investigations"), ACCENT))
+    ),
+
+  /** To a person about a device of their own Private chat. It names no device, no chat and no person. */
+  buddyPrivateDevice: (params: { title: string; text: string }) =>
+    shell(
+      { title: params.title, preheader: params.text, accentColor: ACCENT },
+      heading(escape(params.title)) +
+        paragraph(escape(params.text)) +
+        paragraph("If this was not you, change your password, sign out your other sessions in your profile, and refuse or remove the device in Private chat.") +
+        paragraph(button("Open Buddy Chat", appUrl("/app/chat"), ACCENT))
+    ),
+
+  /** Missed mentions: how many, and nothing else. */
+  buddyMentions: (params: { name: string; mentions: string }) =>
+    shell(
+      { title: "You were mentioned in Buddy Chat", preheader: `${params.mentions}.`, accentColor: ACCENT },
+      heading("You were mentioned in Buddy Chat") +
+        paragraph(`Hello ${escape(params.name)},`) +
+        paragraph(`${escape(params.mentions)} in Buddy Chat, and you have not read this yet.`) +
+        paragraph(button("Open Buddy Chat", appUrl("/app/chat"), ACCENT)) +
+        paragraph("You can switch these emails off in Buddy Chat, under your notification choices.")
+    ),
+
   /** The "find my workspace" verification code. Deliberately terse: the code IS the content, and a
    *  wall of explanation around a six-digit number is how a phishing template reads. */
   workspaceFind: (code: string) =>

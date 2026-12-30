@@ -18,6 +18,7 @@ import type { NextFunction, Request, Response } from "express";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { verifyAccessToken } from "../utils/security.js";
+import { ShortCache } from "../utils/short-cache.js";
 import { isMaintenanceActive } from "../services/maintenance.service.js";
 import { getOrgStatus } from "../services/org-status.service.js";
 import { workspaceRequiresMfaCached } from "../services/mfa.service.js";
@@ -62,6 +63,8 @@ export interface RequestUser {
   name: string;
   email: string;
   role: string;
+  /** EMPLOYEE or EXTERNAL, read for this request. */
+  accountType?: string;
   permissions: string[];
   /** What this person's active role has lost, through "Roles & access" or the plan (module-access.service.ts). Keys of the
    *  shared access catalogue. */
@@ -155,6 +158,22 @@ function holdAtPasswordChange(req: Request, required: boolean): void {
   }
 }
 
+/**
+ * What each role is called and may do. The same few answers for everybody, and by far the largest part of what signing in used to read.
+ * WHICH role somebody has is not here: it is read with their account on every request, so taking a role away counts at once.
+ * Nothing in the running app changes what a role may do, only the seed at an update does (tests/unit/auth-role-cache.test.ts), and every
+ * server follows that within 5 seconds.
+ */
+export const rolesKept = new ShortCache<{ name: string; permissions: string[] }>();
+async function readRole(id: string): Promise<{ name: string; permissions: string[] }> {
+  const role = await prisma.role.findUnique({ where: { id }, select: { name: true, permissions: { select: { permission: { select: { key: true } } } } } });
+  if (!role) throw new AppError(401, "Invalid session");
+  return { name: role.name, permissions: role.permissions.map((p) => p.permission.key) };
+}
+
+/** Only what is asked below. The account itself is read on every request, never kept. */
+const ACCOUNT = { id: true, name: true, email: true, status: true, deletedAt: true, roleId: true, accountType: true, isAgent: true, mustChangePassword: true, mfaEnabled: true } as const;
+
 export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
   const header = req.headers.authorization ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -189,28 +208,31 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   // so a single-device logout (which revokes that one Session row) takes effect immediately
   // instead of waiting up to ACCESS_TOKEN_TTL for the token to expire on its own. Tokens
   // issued before this change simply have no `sid` and skip this extra check.
+  // The session and the account are asked for together, and the session is judged first.
+  const sid = typeof payload.sid === "string" ? payload.sid : null;
+  const [session, user] = await Promise.all([
+    sid === null ? null : prisma.session.findUnique({ where: { id: sid }, select: { revokedAt: true, authMethod: true } }),
+    prisma.user.findUnique({ where: { id: payload.sub }, select: ACCOUNT })
+  ]);
   let establishedBy: string | null = null;
-  if (typeof payload.sid === "string") {
-    const session = await prisma.session.findUnique({ where: { id: payload.sid }, select: { revokedAt: true, authMethod: true } });
+  if (sid !== null) {
     if (!session || session.revokedAt) throw new AppError(401, "Session revoked");
-    req.sessionId = payload.sid;
+    req.sessionId = sid;
+    requireTenantContext().session = { userId: payload.sub, id: sid };
     establishedBy = session.authMethod ?? null;
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: payload.sub },
-    include: { role: { include: { permissions: { include: { permission: true } } } } }
-  });
   if (!user || user.deletedAt || user.status !== "ACTIVE") throw new AppError(401, "Invalid session");
+  const role = await rolesKept.get(`${requireTenantContext().orgId}:${user.roleId}`, () => readRole(user.roleId));
 
   // MAINTENANCE GATE — one choke point covers every authenticated route, which is exactly why it
   // lives here instead of as a router-level middleware someone forgets to mount on the next
   // controller. SUPER_ADMIN passes: someone has to do the maintenance and switch it back off.
   // 503 with a machine-readable code, not 401: the client must distinguish "your session is bad"
   // (clear tokens, try to log in) from "the workspace is closed" (show the maintenance page) —
-  // and the check is CACHED (10s TTL in maintenance.service.ts), costing this hot path a Map
+  // and the check is CACHED (5s TTL in maintenance.service.ts), costing this hot path a Map
   // lookup, not a query.
-  if (user.role.name !== "SUPER_ADMIN" && (await isMaintenanceActive())) {
+  if (role.name !== "SUPER_ADMIN" && (await isMaintenanceActive())) {
     throw new AppError(503, "This workspace is undergoing scheduled maintenance.", { code: "MAINTENANCE" });
   }
 
@@ -251,7 +273,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     // rather than in the logic.
     const path = req.originalUrl.split("?")[0];
     const alwaysOpen = path.startsWith("/api/auth/") || GRACE_OPEN_PATHS.has(path);
-    const payOrExport = user.role.name === "SUPER_ADMIN" && (path.startsWith("/api/billing/") || GRACE_EXPORT_PATHS.some((p) => path.startsWith(p)));
+    const payOrExport = role.name === "SUPER_ADMIN" && (path.startsWith("/api/billing/") || GRACE_EXPORT_PATHS.some((p) => path.startsWith(p)));
     if (!alwaysOpen && !payOrExport) {
       throw new AppError(402, "This workspace's plan has lapsed. A workspace admin can restore access from Billing.", { code: "PLAN_LAPSED" });
     }
@@ -285,8 +307,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   // At most one UPDATE per session per 5 minutes, tracked in-memory: unconditionally writing
   // would add a database write to EVERY api call, and per-request precision buys nothing for a
   // 15-minute online window. Fire-and-forget — liveness bookkeeping must never fail a request.
-  if (typeof payload.sid === "string") {
-    const sid = payload.sid;
+  if (sid !== null) {
     const now = Date.now();
     const last = lastSeenWrites.get(sid) ?? 0;
     if (now - last > LAST_SEEN_THROTTLE_MS) {
@@ -301,13 +322,15 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
 
   // "ROLES & ACCESS": refuses a module the ACTIVE role has lost (403 MODULE_OFF_FOR_ROLE) or the plan leaves out, and takes
   // the permission keys that go with it. One cached read per workspace (services/module-access.service.ts).
-  const access = await checkModuleAccess(req, user.role.name, user.role.permissions.map((p) => p.permission.key));
+  const access = await checkModuleAccess(req, role.name, role.permissions);
 
   req.user = {
     id: user.id,
     name: user.name,
     email: user.email,
-    role: user.role.name,
+    role: role.name,
+    accountType: user.accountType,
+    ...(user.isAgent ? { isAgent: true } : {}),
     permissions: access.permissions,
     deniedModules: access.deniedModules
   };

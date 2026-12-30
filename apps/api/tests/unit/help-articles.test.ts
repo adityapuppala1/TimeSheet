@@ -63,7 +63,7 @@ describe("role filtering — the same predicate the Help page and the Ask AI too
 
   it("gives approvers the approval articles and the super admin everything", () => {
     expect(visibleHelpArticles("MANAGER").map((a) => a.id)).toContain("approve-timesheets");
-    expect(visibleHelpArticles("SUPER_ADMIN")).toHaveLength(HELP_ARTICLES.length);
+    expect(visibleHelpArticles("SUPER_ADMIN", ["buddy"])).toHaveLength(HELP_ARTICLES.length);
   });
 
   it("treats an absent roles list as everyone — the deliberate default", () => {
@@ -83,6 +83,22 @@ describe("role filtering — the same predicate the Help page and the Ask AI too
   });
 });
 
+describe("articles about a part the workspace does not have", () => {
+  it("leaves them out of the list and the search, whatever the role", () => {
+    for (const role of ["EMPLOYEE", "SUPER_ADMIN"] as const) {
+      expect(visibleHelpArticles(role).filter((a) => a.needs)).toEqual([]);
+      expect(searchHelpArticles("sticker", role).map((a) => a.id)).not.toContain("buddy-stickers");
+    }
+    expect(searchHelpArticles("sticker", "EMPLOYEE", ["buddy"]).map((a) => a.id)).toContain("buddy-stickers");
+  });
+
+  it("every Buddy Chat article needs it, except how to switch it on, which super admins keep", () => {
+    expect(HELP_ARTICLES.filter((a) => a.category === "Buddy Chat" && a.needs !== "buddy").map((a) => a.id)).toEqual(["buddy-setup"]);
+    expect(visibleHelpArticles("SUPER_ADMIN").map((a) => a.id)).toContain("buddy-setup");
+    expect(visibleHelpArticles("ADMIN").map((a) => a.id)).not.toContain("buddy-setup");
+  });
+});
+
 describe("search — the questions people will actually type", () => {
   it.each([
     ["raise a ticket", "raise-ticket"],
@@ -98,9 +114,9 @@ describe("search — the questions people will actually type", () => {
   });
 
   it("respects the role inside search, not just inside listing", () => {
-    // An employee searching "install" must get nothing rather than a SOP for a page they lack —
-    // this is the exact path the Ask AI tool takes.
-    expect(searchHelpArticles("install SOP", "EMPLOYEE")).toHaveLength(0);
+    // An employee searching "install" must not get a SOP for a page they lack — this is the exact path
+    // the Ask AI tool takes. Putting the app on their own phone is the one thing everybody can install.
+    expect(searchHelpArticles("install SOP", "EMPLOYEE").map((a) => a.id)).toEqual(["install-app"]);
   });
 
   it("returns everything visible for an empty query — the Help page's resting state", () => {
@@ -115,12 +131,12 @@ describe("search — the questions people will actually type", () => {
 describe("People (HR) chapters", () => {
   const hr = HELP_ARTICLES.filter((a) => a.category === "People (HR)");
   const idsFor = (role: Parameters<typeof visibleHelpArticles>[0]) => new Set(visibleHelpArticles(role).map((a) => a.id));
-  const everyone = ["hr-my-profile", "hr-sensitive-change", "hr-my-documents", "hr-policies-ack", "hr-my-tasks", "hr-resign", "hr-download-my-data", "hr-my-payroll-days", "hr-hiring-requests", "hr-candidate-review", "hr-refer", "hr-my-interviews", "hr-my-goals", "hr-my-review", "hr-team-reviews", "hr-improvement-plans", "hr-ask-help", "hr-cases", "hr-private-report", "hr-expense-claim", "hr-expense-pay", "hr-my-equipment", "hr-equipment", "hr-leavers-clearance", "hr-handover", "hr-when-you-leave", "hr-my-pay"];
-  const hrSet = ["hr-joiner-page", "hr-joiner-to-employee", "hr-joining-letters", "hr-directory", "hr-approvals", "hr-documents-verify", "hr-onboarding", "hr-checklists", "hr-probation-hr", "hr-exits", "hr-payroll", "hr-policy-library", "hr-organisation", "hr-positions", "hr-headcount-plan", "hr-jobs", "hr-interview-setup", "hr-offers", "hr-post-job-check-sign", "hr-review-cycles", "hr-settlement-letters", "hr-exit-numbers", "hr-pay-records", "hr-pay-reviews", "hr-dashboard", "hr-reports"];
+  const everyone = ["hr-learn", "hr-my-benefits", "hr-my-profile", "hr-sensitive-change", "hr-my-documents", "hr-policies-ack", "hr-my-tasks", "hr-resign", "hr-download-my-data", "hr-my-payroll-days", "hr-hiring-requests", "hr-candidate-review", "hr-refer", "hr-my-interviews", "hr-my-goals", "hr-my-review", "hr-team-reviews", "hr-improvement-plans", "hr-ask-help", "hr-cases", "hr-private-report", "hr-expense-claim", "hr-expense-pay", "hr-my-equipment", "hr-equipment", "hr-leavers-clearance", "hr-handover", "hr-when-you-leave", "hr-my-pay", "hr-my-salary", "hr-my-tax"];
+  const hrSet = ["hr-joiner-page", "hr-joiner-to-employee", "hr-joining-letters", "hr-directory", "hr-approvals", "hr-documents-verify", "hr-onboarding", "hr-checklists", "hr-probation-hr", "hr-exits", "hr-payroll", "hr-policy-library", "hr-organisation", "hr-positions", "hr-headcount-plan", "hr-jobs", "hr-interview-setup", "hr-offers", "hr-post-job-check-sign", "hr-review-cycles", "hr-settlement-letters", "hr-exit-numbers", "hr-pay-records", "hr-pay-reviews", "hr-salary-setup", "hr-salary-run", "hr-salary-approve", "hr-salary-changes", "hr-run-benefits", "hr-learning-write", "hr-dashboard", "hr-reports", "hr-tax-declarations"];
   const adminSet = ["hr-settings", "hr-templates", "hr-retention", "hr-access-log", "hr-numbering", "hr-approval-chains", "hr-ai-settings", "hr-careers-page", "hr-candidate-privacy", "hr-interview-offer-settings", "hr-connect-services", "hr-private-committee"];
 
-  it("has all 76 articles", () => {
-    expect(hr).toHaveLength(76);
+  it("has all 92 articles", () => {
+    expect(hr).toHaveLength(92);
   });
 
   it("an EMPLOYEE sees every everyone-HR article and no HR, HR-admin or super-admin one", () => {
@@ -160,7 +176,7 @@ describe("People (HR) chapters", () => {
   });
 
   it("every where starts with a real entry point", () => {
-    const prefixes = ["My HR profile", "My work", "My team", "People >", "Hiring >", "Users", "Attendance >", "Workspace Settings >", "My interviews", "My goals", "My reviews", "Team reviews", "HR help", "My expenses", "My approvals", "My assets", "My pay", "Leavers", "Announcements", "Surveys", "My training", "Team training"];
+    const prefixes = ["My HR profile", "My work", "My team", "People >", "Hiring >", "Users", "Attendance >", "Workspace Settings >", "My interviews", "My goals", "My reviews", "Team reviews", "HR help", "My expenses", "My approvals", "My assets", "My pay", "My salary", "My tax", "Leavers", "Announcements", "Surveys", "My training", "Team training", "My benefits", "Learn,"];
     for (const a of hr) expect(prefixes.some((p) => a.where.startsWith(p)), a.id).toBe(true);
   });
 

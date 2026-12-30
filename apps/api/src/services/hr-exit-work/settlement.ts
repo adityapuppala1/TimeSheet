@@ -9,6 +9,7 @@ import { HR_TX_OPTIONS } from "../hr-change/hr-change.service.js";
 import { HR_EXIT_ENTITY } from "../hr-offboarding/exit-access.js";
 import { hrOrgPersonOf, ipOf, loadHrOrgPeople } from "../hr-organisation/org-shared.js";
 import { hrToday } from "../hr-positions/position-shared.js";
+import { paidFromSalary } from "../hr-salary/settlements.js";
 import { hrDaysAfter } from "../hr-working-days.js";
 import { assertSettlementSeen, dayOf, dayOrNull, exitWorkTransaction, loadExitSight, momentDay, type ExitSight, type ExitWorkRow } from "./access.js";
 import { newSettlementColumns } from "./due-date.js";
@@ -50,6 +51,7 @@ export async function setExitSettlementPaid(actor: HrExitActor, exitId: string, 
   if (!mayPay(actor)) throw exitForbidden();
   await exitWorkTransaction(actor, early, async (tx, sight) => {
     assertSettlementSeen(sight, seen);
+    if (await paidFromSalary(tx, exitId)) throw settlementState("This settlement is paid under Salary and tax. Record the payment there: the day comes from it.");
     if (sight.exit.fnfStatus !== "SIGNED_OFF") throw settlementState("The settlement has to be signed off first.");
     if (paidOn !== null && paidOn > dayOf(hrToday())) throw exitInvalid("Choose today or an earlier day.");
     await tx.hrExit.update({

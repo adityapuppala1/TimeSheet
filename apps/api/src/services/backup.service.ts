@@ -355,11 +355,21 @@ async function backUpFilesBesideDump(orgId: string, dsn: string, dumpObjectKey: 
   return backUpWorkspaceFiles({ orgId, dsn, dumpObjectKey, target: adapter, maxBytes: env.BACKUP_FILES_MAX_MB * MB });
 }
 
+/** Whether the last run before this one that made a files archive left files of Buddy Chat out as well: then it was said already. */
+async function wasLeftOutBefore(orgId: string, runId: string): Promise<boolean> {
+  const before = await controlPrisma.backupRun
+    .findMany({ where: { organizationId: orgId, id: { not: runId }, kind: { not: "TEST_RESTORE" }, status: "SUCCEEDED" }, orderBy: { startedAt: "desc" }, take: 50, select: { metadata: true } })
+    .catch(() => []);
+  const last = before.map((run) => filesOutcomeOf(run.metadata)).find((files) => files?.status === "SUCCEEDED");
+  return last?.status === "SUCCEEDED" && last.note !== undefined;
+}
+
 /** One sentence about the files archive, for the run's message and the success alert. */
 function describeFiles(files: FilesOutcome): string {
   if (files.status === "SUCCEEDED") {
     const missing = files.missing ? `, ${files.missing} named by a row but missing on disk` : "";
-    return `Files: ${files.count} in ${(files.bytes / MB).toFixed(1)} MB as ${files.objectKey}${missing}.`;
+    const note = files.note ? ` ${files.note}` : "";
+    return `Files: ${files.count} in ${(files.bytes / MB).toFixed(1)} MB as ${files.objectKey}${missing}.${note}`;
   }
   return files.status === "SKIPPED" ? `Files were not backed up: ${files.reason}` : `Files were NOT backed up (${files.status.toLowerCase().replace("_", " ")}): ${files.reason}`;
 }
@@ -447,8 +457,12 @@ export async function runBackup(orgId: string, opts: { kind: RunKind; actorLabel
       });
       // RULE 3. Only after a success, and only over successes.
       await sweepRetention(orgId, policy.id).catch((error) => console.warn(`[backup] retention sweep failed for ${org.slug}: ${(error as Error).message}`));
-      const partial = files.status === "FAILED" || files.status === "TOO_LARGE";
-      if (partial && policy.alertOnFailure) {
+      const leftOut = files.status === "SUCCEEDED" ? files.note : undefined;
+      const filesLine = files.status === "SUCCEEDED" ? describeFiles(files) : `The uploaded files were NOT backed up: ${files.reason}`;
+      const partial = files.status === "FAILED" || files.status === "TOO_LARGE" || leftOut !== undefined;
+      // An archive that failed is said every time. Files of Buddy Chat that don't fit are a warning only when that begins; afterwards the run is a success that names them.
+      const saidBefore = leftOut !== undefined && (await wasLeftOutBefore(orgId, run.id));
+      if (partial && !saidBefore && policy.alertOnFailure) {
         await alert(
           policy,
           {
@@ -456,11 +470,11 @@ export async function runBackup(orgId: string, opts: { kind: RunKind; actorLabel
             slug: org.slug,
             outcome: "PARTIAL",
             destination: destination.name,
-            detail: `The database was backed up and is safe (${dumpLine}) The uploaded files were NOT backed up: ${files.reason}`
+            detail: `The database was backed up and is safe (${dumpLine}) ${filesLine}`
           },
           orgId
         );
-      } else if (!partial && policy.alertOnSuccess) {
+      } else if ((!partial || saidBefore) && policy.alertOnSuccess) {
         await alert(policy, { workspace: org.name, slug: org.slug, outcome: "SUCCEEDED", destination: destination.name, detail: `${dumpLine} ${describeFiles(files)}` }, orgId);
       }
     }

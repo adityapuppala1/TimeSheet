@@ -26,6 +26,10 @@ describe("filesBadgeOf", () => {
     expect(filesBadgeOf({ status: "SKIPPED", reason: "BACKUP_INCLUDE_FILES is off" })).toMatchObject({ label: "no files", variant: "muted" });
   });
 
+  it("warns when something was left out", () => {
+    expect(filesBadgeOf({ status: "SUCCEEDED", count: 3, bytes: 1, missing: 0, note: "Files of Buddy Chat were left out." })).toMatchObject({ label: "files · 3 (not all)", variant: "warning", title: expect.stringContaining("Files of Buddy Chat were left out.") });
+  });
+
   it("marks a pruned archive", () => {
     expect(filesBadgeOf({ status: "SUCCEEDED", count: 3, bytes: 1, missing: 0, pruned: true })).toMatchObject({ label: "files · 3 (pruned)", variant: "muted" });
   });

@@ -31,6 +31,8 @@
  */
 import { planTierPriceLabel, SELF_SERVE_TRIAL_DAYS, SELF_SERVE_TRIAL_TIER } from "@timesheet/shared";
 import {
+  BookOpen,
+  Calculator,
   Brain,
   Activity,
   BarChart3,
@@ -46,6 +48,7 @@ import {
   CreditCard,
   Eye,
   FileCheck2,
+  FileSearch,
   FileSpreadsheet,
   FileText,
   FlaskConical,
@@ -63,10 +66,12 @@ import {
   LogIn,
   Mail,
   MapPin,
+  MessageCircle,
   MessagesSquare,
   Presentation,
   Scale,
   ScanFace,
+  Smartphone,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -79,6 +84,7 @@ import {
   Wallet,
   WifiOff,
   Workflow,
+  HeartPulse
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -230,6 +236,14 @@ const TOUR = [
     image: "/product/changes.png"
   },
   {
+    id: "buddy-chat",
+    label: "Buddy Chat",
+    icon: MessageCircle,
+    title: "Chat next to the work",
+    body: "Groups and one to one chats beside tickets and timesheets, with replies, reactions and checklists. A pasted ticket link shows as a card once an admin switches cards on. Off until a super admin switches Buddy Chat on, for the Team and Enterprise plans.",
+    image: "/product/buddy-chat.png"
+  },
+  {
     id: "attendance-team",
     label: "Attendance",
     icon: CalendarCheck,
@@ -369,7 +383,7 @@ const FEATURES: Feature[] = [
     group: "Track the work",
     gate: "hrmsCoreEnabled",
     title: "People (HR), opt-in and plan-tiered",
-    body: "An HR module that stays off until a workspace switches it on. Team plans get an encrypted HR profile where a second person checks every bank, ID or legal-name change, a private document store with one document per type (a person asks HR to replace or remove one), policy acknowledgements, joining checklists, an equipment register, retention reviews with a two-person erase, and a Download my data export. Enterprise adds probation reviews, exits, a payroll hand-off file for your provider and pay records kept as you type them. No salary or tax is calculated, and Ask AI has no tool that reads HR records."
+    body: "An HR module that stays off until a workspace switches it on. Team plans get an encrypted HR profile where a second person checks every bank, ID or legal-name change, a private document store with one document per type (a person asks HR to replace or remove one), policy acknowledgements, joining checklists, an equipment register, retention reviews with a two-person erase, and a Download my data export. Enterprise adds probation reviews, exits, a payroll hand-off file for your provider and pay records kept as you type them. Ask AI has no tool that reads HR records."
   },
   {
     icon: UsersRound,
@@ -400,6 +414,12 @@ const FEATURES: Feature[] = [
     body: "Claims with receipts, a second currency and a billable-to-client mark go through your own approval steps. Finance groups approved claims into a batch, downloads a CSV, pays in your bank and records the reference; the product moves no money. Reading an amount from a receipt with AI is optional and a person checks it."
   },
   {
+    icon: Calculator,
+    group: "Track the work",
+    title: "Salary and tax for India, as a trial",
+    body: "A trial, off by default and in no plan until a platform admin adds it to Team or Enterprise. A month's salary is worked out from dated rules, prepared by one person and approved by another, with how each figure came about; people choose a tax regime and declare claims with proofs. No payroll professional has checked the rules or the figures. TimeSphere moves no money and files no return."
+  },
+  {
     icon: FileText,
     group: "Track the work",
     gate: "hrmsOffboardingEnabled",
@@ -412,6 +432,46 @@ const FEATURES: Feature[] = [
     gate: "hrmsAnnouncementsEnabled",
     title: "News, surveys and training",
     body: "HR announcements to the whole company or chosen people, with a please-confirm and reminders. On Enterprise, short surveys that can be anonymous, with no result shown for fewer than five answers, and a training register with sessions, seats, due dates and certificates that expire."
+  },
+  {
+    icon: BookOpen,
+    group: "Track the work",
+    gate: "hrmsLearningEnabled",
+    title: "Courses with lessons and quizzes",
+    body: "Video, documents, text, links, quizzes and SCORM packages, learning paths for new joiners and departments, a certificate at the end, and a register that shows who has done what. AI can write a first draft from a document, which a person checks before anyone sees it. Off until a workspace switches it on."
+  },
+  {
+    icon: HeartPulse,
+    group: "Track the work",
+    gate: "hrmsBenefitsEnabled",
+    title: "Benefits people can choose",
+    body: "Health, accident and life cover, savings and allowances: yearly windows, new joiners and life events, family members and nominees, what the employee and the company each pay, and a monthly file of changes for the insurer to download."
+  },
+  {
+    icon: MessageCircle,
+    group: "Track the work",
+    gate: "buddyChatEnabled",
+    title: "Buddy Chat, next to the work",
+    body: "Chat between colleagues, one to one and in groups, with threads, reactions, mentions, checklists, stickers and search. Files are checked for viruses before anyone else sees them. Once cards are switched on, a pasted ticket or sprint link shows as a card and a message can become a ticket. AI help can summarise what you missed or translate a message, each part off until switched on. No role opens a chat it is not in, unless a workspace switches on investigations; a reported message goes to reviewers. Encrypted in transit and in storage. Off until a super admin switches it on."
+  },
+  {
+    icon: Smartphone,
+    group: "Platform & security",
+    title: "An installable app with notifications",
+    body: "Put TimeSphere on a phone or a computer from the browser, with your name and logo and no app store. Notifications on a device are off until a super admin allows them and each person switches them on, and they name no content. It needs https and a connection."
+  },
+  {
+    icon: FileSpreadsheet,
+    group: "Track the work",
+    title: "Payslips, final pay and year-end, in the same trial",
+    body: "Part of the Salary and tax trial, off by default: a final settlement for leavers, the yearly statutory bonus after twelve approved months, opening and year-end figures, PDF payslips, My salary once a super admin lets people see their own, and files for the bank, provident fund, State Insurance and professional tax with an accounts journal. No payroll professional has checked it, it moves no money and files nothing, and the files are for checking only until official layouts are entered."
+  },
+  {
+    icon: FileSearch,
+    group: "Platform & security",
+    gate: "buddyInvestigationsEnabled",
+    title: "Investigations, for a serious case",
+    body: "Named Buddy Chat conversations can be read for named dates, after two different approvers agree, for 14 days at most, and every opening is logged. One super admin proposes the approvers, a second, independent one confirms them, and three days pass. Asking, deciding and reading need a password sign-in. Off by default, and not every workspace can use it. Get legal advice first."
   },
   {
     icon: KeyRound,
@@ -716,7 +776,7 @@ const MODULE_COPY: Record<ModuleId, ModuleCopy> = {
   insights: moduleCopyFor(MODULE_FEATURE_TITLES.insights),
   payroll: {
     title: "Clean numbers for payroll.",
-    body: "A payroll hand-off file for your provider, with a lock on closed months. No salary is ever calculated.",
+    body: "A payroll hand-off file for your provider, with a lock on closed months. No money is moved.",
     tier: `${lowestTierFor("hrmsPayrollEnabled")} plan and up`
   }
 };

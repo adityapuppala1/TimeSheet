@@ -75,6 +75,25 @@ describe("anonymous feedback requests (programme phase 6 D13)", () => {
   });
 });
 
+describe("Buddy Chat", () => {
+  it("the log does not say which chat, message or person a request was about", () => {
+    const person = "9d1c2b3a-1111-4222-8333-000000000001";
+    for (const [path, expected] of [
+      [`/api/buddy/chats/123/members/${person}`, "/api/buddy/chats/:id/members/:id"],
+      ["/API//buddy///Chats/123/messages/45/thread?after=3", "/API/buddy/Chats/:id/messages/:id/thread?after=[redacted]"],
+      [`/api/buddy/contacts/${person}`, "/api/buddy/contacts/:id"],
+      ["/api/buddy/contacts/seed-user-asha/", "/api/buddy/contacts/:id/"],
+      ["/api/buddy/asha", "/api/buddy/:id"],
+      ["/api/buddy/unread", "/api/buddy/unread"],
+      ["/api/buddy/cards", "/api/buddy/cards"],
+      [`/api/buddy/investigations/${person}/chats/2/messages`, "/api/buddy/investigations/:id/chats/:id/messages"],
+      [`/api/buddy/investigations/${person}/files/${person}/open`, "/api/buddy/investigations/:id/files/:id/open"],
+      ["/api/buddy", "/api/buddy"],
+      ["/api/tickets/123", "/api/tickets/123"]
+    ]) expect(redactUrlForLog(path)).toBe(expected);
+  });
+});
+
 describe("request telemetry's route pattern", () => {
   it("never keeps a feed token when Express had no route pattern", async () => {
     const { routePattern } = await import("../../src/middleware/request-telemetry.js");

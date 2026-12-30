@@ -31,6 +31,20 @@ vi.mock("../../src/services/hrms-settings.service.js", async () => {
 });
 /** A review's page asks which plan the workspace has: that is in the control database. */
 vi.mock("../../src/services/plan-limits.service.js", async (importOriginal) => ({ ...(await importOriginal<object>()), getPlanningEntitlements: async () => ({ hrmsPerformanceAdvancedEnabled: false }) }));
+/** What it reads: tests/integration/push, on a real database. */
+vi.mock("../../src/services/push/subject-record.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/services/push/subject-record.js")>();
+  const rows = [{ device: "Chrome on Android", addedAt: "2027-01-01T00:00:00.000Z", lastNotifiedAt: null }];
+  return { ...actual, pushForExport: async (edition: "self" | "hr", userId: string) => (edition === "hr" ? actual.pushForExport(edition, userId) : { rows, note: "Names in chat notifications: hidden." }) };
+});
+/** Opening a chat needs its keys: tests/integration/buddy-upkeep does that on a real database. Here only its place in the file is looked at. */
+vi.mock("../../src/services/buddy/subject-record.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/services/buddy/subject-record.js")>();
+  const own = { chat: "Group 1", kind: "Message", sentAt: "2026-11-02T09:00:00.000Z", editedAt: "2026-11-02T09:01:00.000Z", text: "The slides are ready" };
+  return { ...actual, buddyForExport: async (edition: "self" | "hr", userId: string) => (edition === "hr" ? actual.buddyForExport(edition, userId) : { rows: [own], note: null }) };
+});
+// The names of tax claims come from the installation's rules; without any, a claim is named by its code.
+vi.mock("../../src/services/salary-tax/platform.js", async (importOriginal) => ({ ...(await importOriginal<object>()), loadLegalRules: async () => [] }));
 vi.mock("../../src/services/mail.service.js", () => ({ sendMail: vi.fn(async () => ({ ok: true, status: "SENT" })) }));
 
 // Registers every change handler, as the app does: the HR edition's request visibility reads their viewPermission.
@@ -41,6 +55,8 @@ const { sealExitReason, sealExitInterview } = await import("../../src/services/h
 const { maskSensitive } = await import("../../src/services/hr-profile/profile-fields.js");
 const { HR_SUBJECT_INVENTORY } = await import("../../src/services/hr-retention/subject-inventory.js");
 const { sealHrText } = await import("../../src/services/hr-support/seal.js");
+const { sealDetails } = await import("../../src/services/hr-benefits/core.js");
+const { pack } = await import("../../src/services/hr-salary/core.js");
 const { Prisma } = await import("@prisma/client");
 const { sealHrJoinerData, sealHrQuestion, sealHrCheckNote } = await import("../../src/services/hr-joining/secrets.js");
 const { PAY_EXPORT_NOTE } = await import("../../src/services/hr-pay/subject-record.js");
@@ -103,6 +119,57 @@ async function seedPay(): Promise<void> {
   });
 }
 
+/** Benefits: a cover with her child, a nominee, a birth, and what the insurer was told. */
+async function seedBenefits(): Promise<void> {
+  const at = day("2026-10-01");
+  await run(async () => {
+    const child = { name: "Mina Test", relation: "CHILD", bornOn: "2026-09-20" } as const;
+    world.hrBenefitPlan.push({ id: "bp-1", kind: "LIFE", name: "Life basic" });
+    world.hrBenefitFamilyMember.push({ id: "bm-1", userId: ASHA, detailsEnc: sealDetails("HrBenefitFamilyMember", "bm-1", child), agreedEnc: null, pendingEnc: null, removedAt: null, version: 1, createdAt: at });
+    world.hrBenefitEvent.push({ id: "be-1", userId: ASHA, openKey: null, detailsEnc: sealDetails("HrBenefitEvent", "be-1", { kind: "BIRTH", happenedOn: "2026-09-20" }), createdAt: at });
+    const money = { currency: "INR", employeeAmount: new Prisma.Decimal("250.5"), employerAmount: new Prisma.Decimal("1000"), allowanceAmount: new Prisma.Decimal("0") };
+    world.hrBenefitEnrolment.push({ id: "bc-1", userId: ASHA, slot: "LIFE", choice: "ENROL", planId: "bp-1", level: "SELF_CHILDREN", costId: "co", ...money, occasionKind: "LIFE_EVENT", occasionId: "be-1", status: "APPROVED", openKey: null, startsOn: at, endsOn: null, endReason: null, leftOn: null, leftFinal: false, deskToldAt: null, rejectReason: null, decidedById: "hana", decidedAt: at, memberNumberEnc: sealHrText("HrBenefitEnrolment", "bc-1", "memberNumber", "M-77"), version: 2, createdAt: at });
+    world.hrBenefitCovered.push({ enrolmentId: "bc-1", memberId: "bm-1", userId: ASHA });
+    world.hrBenefitNominee.push({ id: "bn-1", enrolmentId: "bc-1", userId: ASHA, position: 0, detailsEnc: sealDetails("HrBenefitNominee", "bn-1", { name: "Dev Test", relation: "SIBLING", bornOn: "1990-01-01", share: "100", guardian: "" }) });
+    world.hrBenefitInsurerFile.push({ id: "bi-1", planId: "bp-1", month: "2026-10", sha256: "x", closedById: "hana", closedAt: at });
+    world.hrBenefitInsurerLine.push({ id: "bl-1", fileId: "bi-1", planId: "bp-1", userId: ASHA, enrolmentId: "bc-1", memberKey: "bm-1", position: 0, change: "ADDED", detailsEnc: sealDetails("HrBenefitInsurerLine", "bl-1", ["Added", "Asha Test", "Mina Test", "Child", "2026-09-20", "Me and my children", "", "2026-10-01", ""]) });
+  });
+}
+
+/** Salary and tax: an approved month, a trial, a loan, a correction and what the set-up says. */
+async function seedSalary(): Promise<void> {
+  const at = day("2026-11-02");
+  await run(async () => {
+    const seal = (entity: string, id: string, field: string, value: unknown) => sealHrText(entity, id, field, typeof value === "string" ? value : pack(value));
+    const figures = { gross: 10_000_050n, expensesTotal: 0n, returnedTotal: 200_000n, returned: [{ code: "RETURN:1", label: "Contribution returned by the authority, August 2026", amount: 200_000n }], deductionsTotal: 180_000n, netPay: 10_020_050n, earnings: [{ code: "PAY:basic", label: "Basic", amount: 10_000_050n }], expenses: [], deductions: [{ code: "PF_EMPLOYEE", label: "Provident fund", amount: 180_000n }], employerCosts: [] };
+    const month = (n: string, state: string, net: bigint) => {
+      world.hrSalaryRun.push({ id: `sr-${n}`, month: `2026-${n}`, state, calcId: `sc-${n}`, paidOn: state === "PAID" ? "2026-11-05" : null });
+      const id = `ss-${n}`;
+      world.hrSalaryResult.push({ id, runId: `sr-${n}`, calcId: `sc-${n}`, userId: ASHA, state: "OK", erasedAt: null, inputEnc: seal("HrSalaryResult", id, "input", { input: {}, uses: {} }), resultEnc: seal("HrSalaryResult", id, "result", { ...figures, netPay: net }), sumsEnc: seal("HrSalaryResult", id, "sums", { net }) });
+    };
+    month("10", "PAID", 10_020_050n);
+    month("11", "READY", 7_777_700n);
+    world.hrSalaryItem.push({ id: "si-1", kind: "LOAN", userId: ASHA, month: "2026-10", state: "ACTIVE", version: 1, writerIds: [], erasedAt: null, createdAt: at, detailsEnc: seal("HrSalaryItem", "si-1", "details", JSON.stringify({ label: "Laptop", amount: "30000", agreement: "Letter 4", instalment: "5000", yearlyInterestPercent: null, ground: null })) });
+    const diff = (id: string, state: string, net: bigint) => world.hrSalaryCorrection.push({ id, userId: ASHA, forMonth: "2026-10", state, createdAt: at, detailsEnc: seal("HrSalaryCorrection", id, "details", { diff: { earnings: net, deductions: [{ code: "PF_EMPLOYEE", label: "Provident fund", amount: -100n }], employerCosts: [], net: net + 100n }, again: {} }) });
+    diff("sd-1", "PAID", -25_000n);
+    diff("sd-2", "PROPOSED", 6_666_600n);
+    const facts = { state: "IN-KA", taxGroup: "ANY", providentFund: { memberFrom: "2020-04-01" }, stateInsurance: { covered: "NO" }, opening: null };
+    world.hrSalaryEntry.push({ id: "se-1", kind: "PERSON", subject: ASHA, userId: ASHA, fromMonth: "2026-04", state: "APPROVED", createdAt: at, detailsEnc: seal("HrSalaryEntry", "se-1", "details", JSON.stringify(facts)) });
+    const line = (declarationId: string, state: string) => ({ declarationId, state, decidedById: null, decidedAt: null, withdrawnAt: null as Date | null, reasonEnc: null, createdAt: at });
+    const json = (entity: string, id: string, field: string, value: object) => seal(entity, id, field, JSON.stringify(value));
+    for (const [id, userId] of [["sx-1", ASHA], ["sx-2", "someone"]]) world.hrSalaryDeclaration.push({ id, userId, taxYear: "2026-04", version: 3, submittedAt: at, openUntil: null, openedById: null, erasedAt: null });
+    world.hrSalaryTaxChoice.push({ id: "sh-1", declarationId: "sx-1", liveKey: "sx-1", regime: "OLD", chosenAt: at });
+    const claim = (code: string, declared: string, note: string) => ({ code, declared, accepted: null, note, landlord: null });
+    world.hrSalaryClaim.push({ ...line("sx-1", "PARTLY"), id: "sm-1", detailsEnc: json("HrSalaryClaim", "sm-1", "details", { ...claim("SAVINGS", "120000.00", "Two policies"), accepted: "90000.00" }), reasonEnc: json("HrSalaryClaim", "sm-1", "reason", { reason: "One receipt is missing", confirmedBy: null }) });
+    world.hrSalaryClaim.push({ ...line("sx-1", "WAITING"), withdrawnAt: at, id: "sm-2", detailsEnc: json("HrSalaryClaim", "sm-2", "details", claim("SAVINGS", "5000.00", "")) });
+    world.hrSalaryClaim.push({ ...line("sx-2", "WAITING"), id: "sm-3", detailsEnc: json("HrSalaryClaim", "sm-3", "details", claim("SAVINGS", "55555.00", "")) });
+    world.hrSalaryPreviousIncome.push({ ...line("sx-1", "WAITING"), id: "sq-1", replacesId: null, releasedAt: null, releasedById: null, changeReasonEnc: null, detailsEnc: json("HrSalaryPreviousIncome", "sq-1", "details", { employer: "Example Mills", from: "2026-04-01", to: "2026-05-31", taxable: "80000.00", professionalTax: "400.00", taxDeducted: "2000.00" }) });
+    const proof = (id: string, shreddedAt: Date | null) => world.hrSalaryProof.push({ id, declarationId: "sx-1", itemId: "sm-1", nameEnc: shreddedAt ? null : seal("HrSalaryProof", id, "name", "receipts.pdf"), mime: "application/pdf", sizeBytes: 10, sha256: null, storageKey: "k", dataKeyEnc: null, shreddedAt, createdAt: at });
+    proof("sf-1", null);
+    proof("sf-2", at);
+  });
+}
+
 async function seedJoining(): Promise<void> {
   const at = day("2026-10-02");
   await run(async () => {
@@ -118,6 +185,7 @@ async function seedJoining(): Promise<void> {
     world.hrSurveyInvite.push({ surveyId: "su-1", userId: ASHA, told: true, answered: true });
     world.hrTrainingCourse.push({ id: "co-1", title: "First aid" });
     world.hrTrainingRecord.push({ id: "tr-1", courseId: "co-1", userId: ASHA, openKey: `co-1:${ASHA}`, createdAt: at });
+    world.hrLearningCertificate.push({ id: "lc-1", number: "CERT-TEST", recordId: "tr-1", userId: ASHA, courseId: "co-1", courseTitle: "First aid", issuedOn: at, expiresOn: null });
     world.hrAssetType.push({ id: "at-1", name: "Laptop", prefix: "LAP", needsSerial: true, archivedAt: null });
     world.hrAsset.push({ id: "as-1", code: "LAP-0001", typeId: "at-1", model: "Think", serial: "SN1", cost: 91234, currency: "INR", condition: "GOOD", status: "ISSUED", statusAt: at, note: `${HR_ONLY} asset note`, createdAt: at, updatedAt: at });
     world.hrAssetIssue.push({ id: "is-1", assetId: "as-1", userId: ASHA, openKey: "as-1", issuedOn: at, issuedById: "hal", conditionOut: "GOOD", note: "With charger", dueBackOn: null, confirmState: "CONFIRMED", confirmedAt: at, confirmNote: "", returnedOn: null, conditionIn: null, createdAt: at });
@@ -441,6 +509,8 @@ beforeEach(async () => {
   await seed();
   await seedSupport();
   await seedPay();
+  await seedBenefits();
+  await seedSalary();
   await seedJoining();
 });
 
@@ -501,6 +571,75 @@ describe("pay and clearance (programme phase 8 D28)", () => {
   });
 });
 
+describe("benefits in the export", () => {
+  it("the person has their plan, family, nominees, card number and what the insurer was told", async () => {
+    const data = await self();
+    expect(sectionOf(data, "benefits").rows).toEqual([expect.objectContaining({ plan: "Life basic", covered: "Mina Test", nominees: "Dev Test (Brother or sister, born 1990-01-01) 100%", youPayPerMonth: "250.50", companyPaysPerMonth: "1000.00", memberNumber: "M-77" })]);
+    expect(sectionOf(data, "benefitFamily").rows).toEqual([expect.objectContaining({ what: "Family member", name: "Mina Test", relation: "Child", date: "2026-09-20" }), expect.objectContaining({ what: "Life event: Birth of a child", date: "2026-09-20" })]);
+    expect(sectionOf(data, "benefitInsurer").rows).toEqual([expect.objectContaining({ month: "2026-10", change: "Added", person: "Mina Test" })]);
+  });
+
+  it("leaves the headings out while the module is off and there is nothing, and only then", async () => {
+    const settings = await import("../../src/services/hrms-settings.service.js");
+    const keys = async () => (await self()).sections.map((x: { key: string }) => x.key).filter((k: string) => k.startsWith("benefit"));
+    const all = ["benefits", "benefitFamily", "benefitInsurer"];
+    expect(await keys()).toEqual(all);
+    for (const model of ["hrBenefitEnrolment", "hrBenefitFamilyMember", "hrBenefitEvent", "hrBenefitInsurerLine"] as const) world[model].length = 0;
+    expect(await keys()).toEqual([]);
+    vi.mocked(settings.isHrmsModuleOn).mockResolvedValue(true);
+    expect(await keys()).toEqual(all);
+    vi.mocked(settings.isHrmsModuleOn).mockResolvedValue(false);
+  });
+
+  it("HR's copy holds none of it without access to benefits, and says so", async () => {
+    const full = await hrEdition(actor("hana", [...permissionsOf("HR_ADMIN"), "hr:benefits"]));
+    expect(sectionOf(full, "benefitFamily").rows).toHaveLength(2);
+    const less = await hrEdition(actor("hana", permissionsOf("HR_ADMIN").filter((p) => p !== "hr:benefits")));
+    for (const key of ["benefits", "benefitFamily", "benefitInsurer"]) expect(sectionOf(less, key)).toMatchObject({ rows: [], note: expect.stringContaining("needs access to benefits") });
+    for (const hidden of ["Mina Test", "Dev Test", "M-77"]) expect(JSON.stringify(less)).not.toContain(hidden);
+  });
+});
+
+describe("salary in the export", () => {
+  const KEYS = ["salary", "salaryItems", "salaryCorrections", "salaryFacts"];
+  const TAX_KEYS = ["salaryTax", "salaryClaims", "salaryPrevious", "salaryProofs"];
+  it("she gets approved months, her loan, decided corrections and what the set-up says; nothing that is not approved", async () => {
+    const data = await self();
+    expect(sectionOf(data, "salary").rows).toEqual([{ month: "October 2026", gross: "100000.50", expenses: "0.00", returned: "2000.00", deductions: "1800.00", netPay: "100200.50", paidOn: "2026-11-05", lines: "Basic 100000.50; Contribution returned by the authority, August 2026 2000.00; Provident fund, own share 1800.00", employerCosts: "" }]);
+    expect(sectionOf(data, "salaryItems").rows).toMatchObject([{ kind: "Loan", name: "Laptop", amount: "30000", open: "30000.00", instalment: "5000" }]);
+    expect(sectionOf(data, "salaryCorrections").rows).toEqual([{ month: "October 2026", difference: "-250.00", status: "Paid" }]);
+    expect(sectionOf(data, "salaryFacts").rows).toMatchObject([{ state: "IN-KA", providentFund: "Member from 2020-04-01", stateInsurance: "Not covered" }]);
+    expect(sectionOf(data, "salaryTax").rows).toEqual([{ year: "2026-27", regime: "Old regime", chosenOn: "2026-11-02" }]);
+    expect(sectionOf(data, "salaryClaims").rows).toEqual([
+      { year: "2026-27", name: "Savings", amount: "120000.00", accepted: "90000.00", status: "Accepted in part", reason: "One receipt is missing", note: "Two policies", landlord: null },
+      { year: "2026-27", name: "Savings", amount: "5000.00", accepted: null, status: "Withdrawn", reason: "", note: "", landlord: null }
+    ]);
+    expect(sectionOf(data, "salaryPrevious").rows).toMatchObject([{ employer: "Example Mills", taxable: "80000.00", taxDeducted: "2000.00" }]);
+    expect(sectionOf(data, "salaryProofs").rows).toEqual([{ year: "2026-27", name: "Savings", file: "receipts.pdf", addedOn: "2026-11-02" }]);
+    for (const hidden of ["77777", "66666", "55555"]) expect(JSON.stringify(data)).not.toContain(hidden);
+  });
+
+  it("HR's copy holds it only when the person who makes it may open salary results; the right to pay records is not enough", async () => {
+    const less = await hrEdition(actor("hana", [...permissionsOf("HR_ADMIN"), "hr:pay", "hr:salary:setup"]));
+    for (const key of KEYS) expect(sectionOf(less, key)).toMatchObject({ rows: [], note: expect.stringContaining("needs access to salary results") });
+    expect(JSON.stringify(less)).not.toContain("98200");
+    expect(sectionOf(await hrEdition(actor("hana", [...permissionsOf("HR_ADMIN"), "hr:salary:view"])), "salary").rows).toHaveLength(1);
+  });
+
+  it("HR's copy holds the tax declaration only for somebody who may check proofs, and then no result", async () => {
+    const view = await hrEdition(actor("hana", [...permissionsOf("HR_ADMIN"), "hr:salary:view"]));
+    for (const key of TAX_KEYS) expect(sectionOf(view, key)).toMatchObject({ rows: [], note: expect.stringContaining("needs the right to check tax proofs") });
+    const proofs = await hrEdition(actor("hana", [...permissionsOf("HR_ADMIN"), "hr:salary:proofs"]));
+    expect(sectionOf(proofs, "salaryClaims").rows).toHaveLength(2);
+    for (const key of KEYS) expect(sectionOf(proofs, key).rows).toEqual([]);
+  });
+
+  it("leaves the headings out while the module is off and there is nothing", async () => {
+    for (const t of ["hrSalaryRun", "hrSalaryResult", "hrSalaryItem", "hrSalaryCorrection", "hrSalaryEntry", "hrSalaryDeclaration"] as const) world[t].length = 0;
+    expect((await self()).sections.filter((s) => [...KEYS, ...TAX_KEYS].includes(s.key))).toEqual([]);
+  });
+});
+
 describe("Download my data: the inventory decides every key (D12)", () => {
   it("the self edition holds every exportSelf inventory column present for Asha, and nothing else", async () => {
     const data = await self();
@@ -532,6 +671,12 @@ describe("Download my data: the inventory decides every key (D12)", () => {
     }
     const hrModels = new Set(HR_SUBJECT_INVENTORY.filter((c) => c.exportHr).map((c) => c.model));
     expect([...hrModels].filter((m) => !svc.HR_EXPORT_SECTIONS.some((d) => d.model === m))).toEqual([]);
+  });
+
+  it("somebody's devices, when they were last notified and what they chose are in their own file only", async () => {
+    expect(sectionOf(await self(), "pushDevices")).toMatchObject({ rows: [{ device: "Chrome on Android" }], note: "Names in chat notifications: hidden." });
+    expect(sectionOf(await hrEdition(), "pushDevices")).toMatchObject({ rows: [], note: "Devices and notification choices are never included in this file. The person can download them themselves." });
+    expect(svc.HR_EXPORT_SECTIONS.find((d) => d.key === "pushDevices")!.derived).not.toHaveProperty("hr");
   });
 });
 
@@ -736,7 +881,8 @@ describe("Download my data: masking and the HR edition", () => {
     expect(JSON.parse(mine.body.toString("utf8")).sections.length).toBeGreaterThan(5);
     expect(settings.assertHrmsModuleEnabled).not.toHaveBeenCalled();
     // A review is read through its page, which asks for its buttons only: on or off, the file is the same.
-    expect(new Set(vi.mocked(settings.isHrmsModuleOn).mock.calls.flat())).toEqual(new Set(["performance"]));
+    // Benefits ask too, but only for somebody who has none: then a company without them has no empty heading.
+    expect(new Set(vi.mocked(settings.isHrmsModuleOn).mock.calls.flat())).toEqual(new Set(["performance", "benefits"]));
     vi.mocked(settings.isHrmsModuleOn).mockResolvedValue(true);
     const on = await run(() => svc.exportMyHrData(ASHA_ACTOR(), "json", NOW));
     const onTheirs = await run(() => svc.exportPersonHrData(HANA(), ASHA, "json", NOW));

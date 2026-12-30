@@ -320,8 +320,11 @@ export type HrExpenseBatchStatus = (typeof hrExpenseBatchStatuses)[number];
 export const HR_EXPENSE_BATCH_STATUS_LABELS: Record<HrExpenseBatchStatus, string> = { OPEN: "Being paid", PAID: "Paid", CANCELLED: "Cancelled" };
 export const HR_EXPENSE_BATCH_MAX = 200;
 export const hrExpenseBatchCreateSchema = z.strictObject({
-  claimIds: z.array(id).min(1, "Choose at least one claim.").max(HR_EXPENSE_BATCH_MAX, `Pay up to ${HR_EXPENSE_BATCH_MAX} claims at a time.`).refine((all) => uniqueBy(all, (c) => c))
+  claimIds: z.array(id).min(1, "Choose at least one claim.").max(HR_EXPENSE_BATCH_MAX, `Pay up to ${HR_EXPENSE_BATCH_MAX} claims at a time.`).refine((all) => uniqueBy(all, (c) => c)),
+  /** Paid with the salary of this month instead of by hand: never both. Needs Salary and tax, and rupees. */
+  salaryMonth: z.string().regex(/^2\d{3}-(0[1-9]|1[0-2])$/, "Choose a month.").optional()
 });
+export type HrExpenseBatchCreateInput = z.infer<typeof hrExpenseBatchCreateSchema>;
 export const hrExpenseBatchPaidSchema = z.strictObject({ paidOn: day, reference: optional(80) });
 export type HrExpenseBatchPaidInput = z.infer<typeof hrExpenseBatchPaidSchema>;
 /** Finance sends an approved claim back: it becomes REJECTED and can be corrected and sent again. */
@@ -337,6 +340,8 @@ export interface HrExpenseBatchRow {
   createdBy: HrOrgPerson | null;
   paidOn: string | null;
   reference: string | null;
+  /** The salary of this month pays it. null: it is paid by hand. */
+  salaryMonth: string | null;
 }
 export interface HrExpenseBatchView extends HrExpenseBatchRow {
   items: HrExpenseRow[];

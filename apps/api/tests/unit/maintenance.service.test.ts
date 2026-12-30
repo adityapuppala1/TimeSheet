@@ -23,6 +23,7 @@ vi.mock("../../src/services/notify.service.js", () => ({
 const { dispatchNotification } = await import("../../src/services/notify.service.js");
 const {
   phaseOf,
+  getMaintenanceSettings,
   isMaintenanceActive,
   updateMaintenanceSettings,
   getOnlineUsers,
@@ -33,7 +34,7 @@ const {
 let client: ReturnType<typeof createFakeTenantClient>;
 
 /** Each test that touches `isMaintenanceActive` runs under its OWN orgId — the service caches
- *  per-org for 10s, and a shared orgId would let one test's cached settings leak into the next. */
+ *  per-org for 5s, and a shared orgId would let one test's cached settings leak into the next. */
 let orgCounter = 0;
 const freshOrg = () => `org-maint-${++orgCounter}`;
 
@@ -55,14 +56,16 @@ function settingsRow(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+/** What the row holds, for whoever reads it and as the answer to a save. */
+function stored(row: ReturnType<typeof settingsRow>) {
+  vi.mocked(client.maintenanceSettings.findUnique).mockResolvedValue(row as never);
+  vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(row as never);
+}
+
 beforeEach(() => {
   client = createFakeTenantClient();
   vi.mocked(dispatchNotification).mockClear();
-  // A default row, because `getMaintenanceSettings` upserts and therefore ALWAYS has one in
-  // production — `updateMaintenanceSettings` now reads it before validating anything, to answer
-  // "you may not change this at all" ahead of "your dates are wrong". A stub that returns
-  // undefined would be testing a state the database cannot be in.
-  vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow({ enabled: false }) as never);
+  stored(settingsRow({ enabled: false }));
 });
 
 describe("phaseOf", () => {
@@ -91,30 +94,32 @@ describe("phaseOf", () => {
 
 describe("isMaintenanceActive", () => {
   it("is true inside an active window", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow() as never);
+    stored(settingsRow());
     expect(await runInTenant(client, () => isMaintenanceActive(), freshOrg())).toBe(true);
   });
 
   it("FAILS OPEN when the settings lookup throws", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockRejectedValue(new Error("db down"));
+    vi.mocked(client.maintenanceSettings.findUnique).mockRejectedValue(new Error("db down"));
     expect(await runInTenant(client, () => isMaintenanceActive(), freshOrg())).toBe(false);
   });
 
   it("caches per org — a second check inside the TTL does not re-query", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow() as never);
+    stored(settingsRow());
     const orgId = freshOrg();
     await runInTenant(client, () => isMaintenanceActive(), orgId);
     await runInTenant(client, () => isMaintenanceActive(), orgId);
-    expect(client.maintenanceSettings.upsert).toHaveBeenCalledTimes(1);
+    expect(client.maintenanceSettings.findUnique).toHaveBeenCalledTimes(1);
+    // The path of every request never writes.
+    expect(client.maintenanceSettings.upsert).not.toHaveBeenCalled();
   });
 
   it("a settings update takes effect immediately (cache invalidated), not after the TTL", async () => {
     const orgId = freshOrg();
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow() as never);
+    stored(settingsRow());
     expect(await runInTenant(client, () => isMaintenanceActive(), orgId)).toBe(true);
 
-    // Admin turns it off. The very next check must see it without waiting out the 10s TTL.
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow({ enabled: false }) as never);
+    // Admin turns it off. The very next check must see it without waiting out the TTL.
+    stored(settingsRow({ enabled: false }));
     await runInTenant(
       client,
       () =>
@@ -128,6 +133,45 @@ describe("isMaintenanceActive", () => {
       orgId
     );
     expect(await runInTenant(client, () => isMaintenanceActive(), orgId)).toBe(false);
+  });
+});
+
+describe("a toggle in one workspace", () => {
+  const toggle = (orgId: string, as = client) =>
+    runInTenant(as, () => updateMaintenanceSettings({ enabled: false, scheduledStartAt: null, scheduledEndAt: null, message: null, userId: "admin-1" }), orgId);
+  const active = (orgId: string, as = client) => runInTenant(as, () => isMaintenanceActive(), orgId);
+
+  it("costs that workspace one more read, and the others none", async () => {
+    const [one, other] = [freshOrg(), freshOrg()];
+    const theirs = createFakeTenantClient();
+    vi.mocked(theirs.maintenanceSettings.findUnique).mockResolvedValue(settingsRow() as never);
+    expect(await active(other, theirs)).toBe(true);
+    await toggle(one);
+    vi.mocked(client.maintenanceSettings.findUnique).mockClear();
+    for (let i = 0; i < 5; i++) {
+      expect(await active(one)).toBe(false);
+      expect(await active(other, theirs)).toBe(true);
+    }
+    expect(client.maintenanceSettings.findUnique).toHaveBeenCalledTimes(1);
+    expect(theirs.maintenanceSettings.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not undone by a read that began before it and ends after it", async () => {
+    const orgId = freshOrg();
+    let answer!: (row: unknown) => void;
+    vi.mocked(client.maintenanceSettings.findUnique).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)) as never);
+    const before = active(orgId);
+    await toggle(orgId);
+    answer(settingsRow());
+    await before;
+    expect(await active(orgId)).toBe(false);
+  });
+
+  it("is off in a workspace that never saved these settings, and reading does not make the row", async () => {
+    vi.mocked(client.maintenanceSettings.findUnique).mockResolvedValue(null as never);
+    expect(await active(freshOrg())).toBe(false);
+    expect(await runInTenant(client, () => getMaintenanceSettings(), freshOrg())).toMatchObject({ enabled: false, scheduledStartAt: null, managedByPlatform: false });
+    expect(client.maintenanceSettings.upsert).not.toHaveBeenCalled();
   });
 });
 
@@ -174,7 +218,7 @@ describe("updateMaintenanceSettings validation", () => {
   });
 
   it("disabling never validates the window — clearing a stale schedule must always work", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow({ enabled: false }) as never);
+    stored(settingsRow({ enabled: false }));
     await expect(attempt({ enabled: false, scheduledStartAt: null, scheduledEndAt: null })).resolves.toBeTruthy();
   });
 });
@@ -210,12 +254,12 @@ describe("platform-managed windows", () => {
     );
 
   it("refuses a workspace admin who tries to cancel it", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(armedByPlatform() as never);
+    stored(armedByPlatform());
     await expect(tenantWrite()).rejects.toMatchObject({ statusCode: 409, code: "MAINTENANCE_PLATFORM_MANAGED" });
   });
 
   it("refuses a workspace admin who tries to move it, before complaining about the dates", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(armedByPlatform() as never);
+    stored(armedByPlatform());
     // Deliberately an INVALID window as well: the lock must be reported, not the date error. An
     // admin told "your end time is wrong" will fix the end time and try again, forever.
     await expect(
@@ -224,17 +268,17 @@ describe("platform-managed windows", () => {
   });
 
   it("treats a caller that forgot to say who it is as the workspace — the lock fails closed", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(armedByPlatform() as never);
+    stored(armedByPlatform());
     await expect(tenantWrite({ source: undefined })).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it("lets the platform change and clear its own window", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(armedByPlatform() as never);
+    stored(armedByPlatform());
     await expect(tenantWrite({ source: "platform", userId: "platform-admin@x.io" })).resolves.toBeTruthy();
   });
 
   it("hands control back when the platform clears it — the flag rides with the window", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(armedByPlatform() as never);
+    stored(armedByPlatform());
     await tenantWrite({ source: "platform", userId: "platform-admin@x.io" });
     const update = vi.mocked(client.maintenanceSettings.upsert).mock.calls.at(-1)?.[0]?.update as Record<string, unknown>;
     expect(update).toMatchObject({ enabled: false, managedByPlatform: false, managedByLabel: null, managedReference: null });
@@ -263,7 +307,7 @@ describe("platform-managed windows", () => {
   it("leaves a workspace's OWN window entirely theirs", async () => {
     // The lock must not leak into the ordinary case: a window this workspace armed for itself is
     // still theirs to cancel, which is most windows.
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow({ enabled: true, managedByPlatform: false }) as never);
+    stored(settingsRow({ enabled: true, managedByPlatform: false }));
     await expect(tenantWrite()).resolves.toBeTruthy();
   });
 });
@@ -356,7 +400,7 @@ describe("forceLogoutNonAdmins", () => {
 
 describe("notifyUsersOfMaintenance", () => {
   it("refuses when no window is enabled — the notification quotes the schedule", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow({ enabled: false }) as never);
+    stored(settingsRow({ enabled: false }));
     await expect(runInTenant(client, () => notifyUsersOfMaintenance(), freshOrg())).rejects.toMatchObject({
       statusCode: 422
     });
@@ -364,7 +408,7 @@ describe("notifyUsersOfMaintenance", () => {
   });
 
   it("notifies online non-admins only — SUPER_ADMINs are running the maintenance, not warned of it", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(settingsRow() as never);
+    stored(settingsRow());
     vi.mocked(client.session.findMany).mockResolvedValue([
       { lastSeenAt: new Date(), user: { id: "emp", name: "Emp", email: "e@x.io", deletedAt: null, role: { name: "EMPLOYEE" } } },
       { lastSeenAt: new Date(), user: { id: "boss", name: "Boss", email: "b@x.io", deletedAt: null, role: { name: "SUPER_ADMIN" } } }
@@ -380,9 +424,7 @@ describe("notifyUsersOfMaintenance", () => {
   });
 
   it("pre-renders the email fallback — no {{placeholders}} can reach an inbox literally", async () => {
-    vi.mocked(client.maintenanceSettings.upsert).mockResolvedValue(
-      settingsRow({ message: "<b>DB upgrade</b>" }) as never
-    );
+    stored(settingsRow({ message: "<b>DB upgrade</b>" }));
     vi.mocked(client.session.findMany).mockResolvedValue([
       { lastSeenAt: new Date(), user: { id: "emp", name: "Emp", email: "e@x.io", deletedAt: null, role: { name: "EMPLOYEE" } } }
     ] as never);

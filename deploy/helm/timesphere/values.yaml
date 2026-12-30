@@ -14,7 +14,8 @@ image:
 # apps/api/src/config/env.ts requires with no default: DATABASE_URL, CONTROL_DATABASE_URL,
 # JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PLATFORM_ADMIN_JWT_SECRET, ENCRYPTION_KEY, and
 # (if mysql.enabled) MYSQL_ROOT_PASSWORD. Optional: HR_DATA_KEYS (People (HR) key ring; without it the
-# module cannot be switched on) and HR_DATA_KEY_ACTIVE. Keeping secret creation out of `helm install` is
+# module cannot be switched on) and HR_DATA_KEY_ACTIVE; BUDDY_DATA_KEYS (Buddy Chat, the same way) and
+# BUDDY_DATA_KEY_ACTIVE; WEB_PUSH_PRIVATE_KEY (notifications on devices, off without it). Keeping secret creation out of `helm install` is
 # deliberate - a chart value or a `helm history` entry is not where long-lived credentials
 # belong; use your cluster's actual secret manager (sealed-secrets, External Secrets, Vault, or
 # plain `kubectl create secret` for a first pass) and just point this chart at the result.
@@ -41,9 +42,11 @@ api:
   # the scheduler should not reserve 1Gi on every node for something most installs leave off.
   # Face verification OFF and staying off: 512Mi is genuinely enough, and lowering it back is a
   # reasonable saving on a large fleet.
+  # FILES IN BUDDY CHAT take up to about 530MB more while a picture is redrawn (one at a time per pod):
+  # at least 1Gi with files on, and 1792Mi with files and face verification.
   resources:
     requests: { cpu: 250m, memory: 256Mi }
-    limits: { cpu: "1", memory: 1280Mi }
+    limits: { cpu: "2", memory: 1280Mi }
   # Real autoscaling - this is the capability docker-compose.yml has no equivalent for (its one
   # manual lever is `docker compose up --scale api=N`). HPA here reacts to load automatically.
   autoscaling:
@@ -69,6 +72,9 @@ api:
   # mounted at storage.hrDir. Back it up WITH the database: a file without its row's wrapped key
   # is unreadable. Same multi-node caveat as the uploads claim above.
   hrVolumeSize: 5Gi
+  # Files sent in Buddy Chat, encrypted, mounted at storage.buddyDir. The plans include up to 10 GB (Team) and
+  # 100 GB (Enterprise) for each workspace: size it for what yours use.
+  buddyVolumeSize: 10Gi
 
 web:
   replicaCount: 2
@@ -107,6 +113,8 @@ ingress:
   tls:
     enabled: true
     secretName: timesphere-tls
+    # The certificate of env.learningScormOrigin, used only when that is set.
+    packagesSecretName: timesphere-packages-tls
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     # ingress-nginx defaults proxy-body-size to 1m, exactly like plain nginx — and every browser
@@ -118,6 +126,16 @@ ingress:
     # NOTE: this annotation is ingress-nginx-specific. On Traefik use a buffering middleware; on
     # an AWS ALB / GCE ingress there is no body-size cap to lift in the first place.
     nginx.ingress.kubernetes.io/proxy-body-size: 210m
+  # For Buddy Chat's live connection only (/api/buddy/stream): nothing collected on the way, and no end
+  # after 60 quiet seconds (the API sends a heartbeat every 25). `upstream-hash-by` sends everybody of one
+  # workspace, which is one hostname, to the same api pod: a browser says which chat it shows to the pod
+  # that holds its connection, and only that pod knows who is online. Messages arrive whichever pod it is.
+  # ingress-nginx only; docs/DEPLOYMENT.md, "Buddy Chat's live connection", has the settings for others.
+  # Don't repeat cert-manager.io/cluster-issuer here: the certificate belongs to the Ingress above.
+  buddyStreamAnnotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$host"
 
 # Non-secret environment - everything with a default in env.ts is safe to leave unset here.
 env:
@@ -171,9 +189,10 @@ env:
   # forge req.ip — and req.ip is what every per-IP rate limit in the app reads. Wrong-low means
   # one shared global bucket for every user; wrong-high means a forgeable one.
   trustProxyHops: 1
-  # Per-IP blanket request budget per minute. Raise for deployments where many real users share
-  # one egress IP (office NAT, corporate proxy) — the per-surface limiters (auth, public shares,
-  # webhooks) stay fixed regardless. Default matches what the code has always shipped.
+  # General request budget per minute, for each signed-in person and for each address without a
+  # sign-in; one address may send ten times this in all. Raise it only when a very large office
+  # behind one address still gets 429s — the per-surface limiters (auth, public shares, webhooks,
+  # face checks) stay fixed regardless. Default matches what the code has always shipped.
   rateLimitPerMinute: 900
   # May the API fetch private / loopback / link-local addresses? Four features let a workspace
   # admin type a URL the server then requests (outbound webhooks, the Google Chat webhook, Bot
@@ -185,6 +204,9 @@ env:
   # The workspaces (short names, with commas) that are offered the made-up "Test connection (no real
   # service)" for job boards, background checks and e-signature. Never one where people are hired.
   hrTestConnections: ""
+  # The separate https address of SCORM course packages, on another registered domain than the app. Set, it gets an Ingress of
+  # its own to the API (with ingress.enabled); point its DNS there. Empty: packages can't be imported. See .env.example.
+  learningScormOrigin: ""
   # Connections per tenant Prisma client. The code default (5) is multi-tenant arithmetic —
   # 50 cached tenant clients x 5 must stay under MySQL max_connections. A Shape-1 single-org
   # install has ONE live tenant, and load testing showed 5 caps the authed path near 90 req/s
@@ -238,8 +260,10 @@ mail:
 # clamd as a sidecar. Point it at a Service name to use a shared scanner.
 #
 # The chart does not install clamd. Run yours with these clamd.conf settings (the clamav/clamav image takes
-# them as CLAMD_CONF_<name> variables): AlertEncrypted yes, AlertExceedsMax yes, StreamMaxLength 110M,
-# MaxFileSize 110M. See docs/DEPLOYMENT.md, "Virus scanning of uploads".
+# them as CLAMD_CONF_<name> variables): AlertEncrypted yes, AlertExceedsMax yes, StreamMaxLength 260M,
+# MaxFileSize 260M, MaxScanSize 1000M, MaxScanTime 240000 (files in Buddy Chat need these sizes), and a /tmp in
+# memory (an emptyDir with medium Memory, about 2Gi): clamd keeps each file there, readable, while it checks it.
+# See docs/DEPLOYMENT.md, "Virus scanning of uploads".
 clamav:
   host: ""
   port: 3310
@@ -292,6 +316,15 @@ storage:
   # HR documents tree (STORAGE_HR_DIR). Never under /app/uploads: the api refuses to boot if it is
   # inside the storage root. api-deployment.yaml mounts the hr-private PVC exactly here.
   hrDir: "/app/hr-private"
+  # Files sent in Buddy Chat (STORAGE_BUDDY_DIR), with the same rules and a PVC of their own.
+  buddyDir: "/app/buddy-private"
+
+# The installable app and its notifications on devices. The key is WEB_PUSH_PRIVATE_KEY in the Secret; without it there are none.
+installableApp:
+  # Whom a push service writes to about a problem: mailto:it@example.com or an https address. Empty = the app's own https address.
+  pushContact: ""
+  # false removes the app's service worker from every browser at its next visit.
+  serviceWorker: true
 
 # Rotating file logs. Empty logDir = OFF, which is the right default on Kubernetes: stdout is
 # what `kubectl logs` and every cluster log shipper already collect, and files inside a pod are

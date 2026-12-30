@@ -44,6 +44,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
     }
   };
 });
+vi.mock("../../src/services/sign-in-changes.js", () => ({ noteSignInChange: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/config/control-prisma.js", () => {
   let nextId = 0;

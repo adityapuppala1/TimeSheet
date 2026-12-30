@@ -157,6 +157,7 @@ import {
   type HrAfterApprovedContext,
   type HrChangeHandler,
   type HrCheckerRefusal,
+  type HrLongApply,
   type HrMatchIndex
 } from "./registry.js";
 import { decisionNoteColumns, readDecisionNote } from "./decision-note.js";
@@ -690,10 +691,18 @@ const busy = () => new AppError(409, "Someone else is acting on this request. Tr
 /** A create's or a decision's transaction (create, approve, reject, cancel): READ COMMITTED, and a
  *  loss to lock contention is 409 HR_REQUEST_BUSY (nothing was written; trying again is safe), never
  *  a 500. Any other error passes through unchanged. */
-async function hrTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+async function hrTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, long?: HrLongApply): Promise<T> {
+  const started = Date.now();
+  let begun = false;
+  const timed = (tx: Prisma.TransactionClient) => {
+    begun = true;
+    return fn(tx);
+  };
   try {
-    return await prisma.$transaction(fn, HR_TX_OPTIONS);
+    return await prisma.$transaction(timed, long ? { ...HR_TX_OPTIONS, maxWait: 10_000, timeout: long.timeoutMs } : HR_TX_OPTIONS);
   } catch (error) {
+    // Nobody else was in the way: it ran for all the time it had.
+    if (long && begun && Date.now() - started >= long.timeoutMs && isHrLockContention(error)) throw new AppError(409, long.tooLong.message, { code: long.tooLong.code });
     if (isHrLockContention(error)) throw busy();
     throw error;
   }
@@ -1732,7 +1741,7 @@ export async function approveHrChangeRequest(actor: HrActor, id: string, body: u
     // Plan 5 D7: what afterApproved gets once this commits (canonical ids, the payload parsed here).
     const after = { requestId: current.id, subjectUserId: current.subjectUserId, makerId: current.makerId, checkerId, payload, before };
     return { flagged: false, row: await reread(tx, current.id), after };
-  });
+  }, handler.longApply);
   if (outcome.flagged) throw flagChanged();
   const decided = outcome.row;
   noticeDecision(decided, "APPROVED", handler.sensitive, handler.subjectLink);

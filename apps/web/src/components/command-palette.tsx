@@ -15,7 +15,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import {
+import { Calculator, SlidersHorizontal,
   BarChart3,
   Bot,
   BrainCircuit,
@@ -67,7 +67,12 @@ import {
   Megaphone,
   DoorOpen,
   IndianRupee,
-  UserCheck
+  FileCheck2,
+  FileDown,
+  Percent,
+  ReceiptText,
+  UserCheck,
+  HeartPulse
 } from "lucide-react";
 import { ticketsHref } from "../lib/project-tree";
 import { comboForRoute, formatCombo, SHORTCUTS } from "../lib/shortcuts";
@@ -135,7 +140,7 @@ interface NavRoute {
   hrms?: boolean;
   /** Needs company assets in the plan. */
   /** Needs this module switched on. */
-  on?: "announcements" | "surveys" | "training";
+  on?: "announcements" | "surveys" | "training" | "benefits" | "learning";
   assets?: boolean;
   /** Also shown to a named asset keeper, who holds no hr:* permission. */
   assetKeeper?: boolean;
@@ -175,8 +180,14 @@ const navRoutes: NavRoute[] = [
   { label: "AI overview", to: "/app/ai", icon: Sparkles, hint: "How the AI surfaces relate, and what they cost" },
   { label: "AI suggestions", to: "/app/proposals", icon: Sparkles, permission: permissions.TICKETS_VIEW, feature: "planning", hint: "Review before anything applies" },
   { label: "My approvals", to: "/app/my-approvals", icon: CheckCheck, approver: true, hint: "Everything waiting for your decision" },
+  { label: "Salary runs", to: "/app/people/salary", icon: Calculator, menu: "salaryRuns", hint: "Monthly salary, checked and approved" },
+  { label: "Salary set-up", to: "/app/people/salary/setup", icon: SlidersHorizontal, menu: "salarySetup", hint: "Company rules, pay lines and each person's facts" },
+  { label: "Tax declarations", to: "/app/people/salary/declarations", icon: FileCheck2, menu: "salaryProofs", hint: "Check tax claims and their proofs" },
+  { label: "Salary files", to: "/app/people/salary/files", icon: FileDown, menu: "salaryFiles", hint: "Files of approved months and the journal" },
   { label: "Pay records", to: "/app/people/pay", icon: IndianRupee, menu: "payPeople", hint: "Pay history and pay reviews" },
   { label: "My pay", to: "/app/my-pay", icon: IndianRupee, menu: "payOwn", hint: "Your pay records" },
+  { label: "My salary", to: "/app/my-salary", icon: ReceiptText, menu: "salaryOwn", hint: "Your approved monthly results" },
+  { label: "My tax", to: "/app/my-tax", icon: Percent, menu: "salaryTax", hint: "Regime, claims and proofs" },
   { label: "Team pay review", to: "/app/team-pay", icon: IndianRupee, menu: "payTeam", hint: "Propose raises for your team" },
   { label: "Leavers", to: "/app/exit-work", icon: DoorOpen, menu: "leavers", hint: "Clearance and handover waiting for you" },
   { label: "Announcements", to: "/app/announcements", icon: Megaphone, on: "announcements", hint: "News from HR" },
@@ -186,6 +197,10 @@ const navRoutes: NavRoute[] = [
   { label: "My training", to: "/app/training", icon: GraduationCap, on: "training", hint: "Your courses and certificates" },
   { label: "Team training", to: "/app/team/training", icon: GraduationCap, approver: true, on: "training", hint: "Who is late with a course" },
   { label: "Training register", to: "/app/people/training", icon: GraduationCap, permission: permissions.HR_MANAGE, on: "training", hint: "Courses, sessions and certificates" },
+  { label: "Learn", to: "/app/learning", icon: BookOpen, on: "learning", hint: "Your courses, the catalogue and certificates" },
+  { label: "Learning courses", to: "/app/people/learning", icon: BookOpen, permission: permissions.HR_MANAGE, on: "learning", hint: "Lessons, quizzes, paths and results" },
+  { label: "My benefits", to: "/app/benefits", icon: HeartPulse, on: "benefits", hint: "Your plans, family cover and card" },
+  { label: "Benefits", to: "/app/people/benefits", icon: HeartPulse, permission: permissions.HR_BENEFITS, on: "benefits", hint: "Choices, plans and insurer files" },
   { label: "My assets", to: "/app/my-assets", icon: Laptop, assets: true, hint: "Company equipment you have" },
   { label: "Assets", to: "/app/people/assets", icon: Laptop, permission: permissions.HR_VIEW, assets: true, assetKeeper: true, hint: "Equipment register" },
   { label: "Probation", to: "/app/people/probation", icon: UserCheck, probation: true, hint: "Who is on probation and when it ends" },

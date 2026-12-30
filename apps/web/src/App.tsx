@@ -16,6 +16,7 @@ import { AppLoader } from "./components/ui/app-loader";
 import { createBrowserRouter, Navigate, RouterProvider, useLocation, useSearchParams } from "react-router";
 import { permissions, type Permission, type PlatformRole } from "@timesheet/shared";
 import { AppLayout } from "./layouts/AppLayout";
+import { BuddyInvestigationReadRoute, BuddyRoute, BuddySafetyRoute } from "./components/buddy/BuddyShell";
 import { authApi } from "./services/api";
 import { HR_STATUS_KEY, hrApi } from "./services/hr-api";
 import { platformAdminAuthApi } from "./services/platform-admin-api";
@@ -23,6 +24,7 @@ import { useAuthStore } from "./store/auth";
 import { loginUrlFor, safeReturnTo } from "./utils/return-to";
 import { canOpenWorkspaceSettings } from "./utils/settings-tabs";
 import { initializeTheme } from "./lib/theme";
+import { runInBackground } from "./lib/run-in-background";
 import { hrSettingsHref } from "./lib/hr-settings-section";
 import { hasSeenPlatformAdminSession, usePlatformAdminAuthStore } from "./store/platform-admin-auth";
 import { Toaster } from "./components/ui/toaster";
@@ -31,6 +33,8 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { BackendHealthGate } from "./components/BackendHealthGate";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { RouteError } from "./components/RouteError";
+import { InstalledApp } from "./components/push/InstalledApp";
+import { OpenNotification } from "./components/push/OpenNotification";
 
 const Landing = lazy(() => import("./pages/Landing").then((m) => ({ default: m.Landing })));
 const PitchDeck = lazy(() => import("./pages/PitchDeck").then((m) => ({ default: m.PitchDeck })));
@@ -100,6 +104,18 @@ const PeopleOnboardingPersonPage = lazy(() => peopleOnboardingPages().then((m) =
 const peopleExitPages = () => import("./pages/PeopleExits");
 const PeopleExitsPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitsPage })));
 const PeopleExitPage = lazy(() => peopleExitPages().then((m) => ({ default: m.PeopleExitPage })));
+const PeopleSalaryPage = lazy(() => import("./pages/PeopleSalary").then((m) => ({ default: m.PeopleSalaryPage })));
+const PeopleSalarySetupPage = lazy(() => import("./pages/PeopleSalarySetup").then((m) => ({ default: m.PeopleSalarySetupPage })));
+const PeopleSalaryRunPage = lazy(() => import("./pages/PeopleSalaryRun").then((m) => ({ default: m.PeopleSalaryRunPage })));
+const PeopleTaxDeclarationsPage = lazy(() => import("./pages/PeopleTaxDeclarations").then((m) => ({ default: m.PeopleTaxDeclarationsPage })));
+const PeopleTaxDeclarationPage = lazy(() => import("./pages/PeopleTaxDeclaration").then((m) => ({ default: m.PeopleTaxDeclarationPage })));
+const PeopleSalaryFilesPage = lazy(() => import("./components/salary/files/FilesPages").then((m) => ({ default: m.PeopleSalaryFilesPage })));
+const PeopleSalaryRunFilesPage = lazy(() => import("./components/salary/files/FilesPages").then((m) => ({ default: m.PeopleSalaryRunFilesPage })));
+const PeopleSalarySettlementPage = lazy(() => import("./components/salary/leaving/SettlementPage").then((m) => ({ default: m.PeopleSalarySettlementPage })));
+const PeopleSalaryBonusPage = lazy(() => import("./components/salary/leaving/BonusPage").then((m) => ({ default: m.PeopleSalaryBonusPage })));
+const PeopleSalaryYearPage = lazy(() => import("./components/salary/leaving/YearPage").then((m) => ({ default: m.PeopleSalaryYearPage })));
+const PeopleSalaryResultPage = lazy(() => import("./pages/PeopleSalaryResult").then((m) => ({ default: m.PeopleSalaryResultPage })));
+const PlatformPayrollRulesPage = lazy(() => import("./pages/platform-admin/PayrollRules").then((m) => ({ default: m.PlatformPayrollRulesPage })));
 const peoplePayrollPages = () => import("./pages/PeoplePayroll");
 const ExitLettersPage = lazy(() => import("./pages/ExitLetters").then((m) => ({ default: m.ExitLettersPage })));
 const ExitHandoverPage = lazy(() => import("./pages/ExitHandover").then((m) => ({ default: m.ExitHandoverPage })));
@@ -115,6 +131,9 @@ const payReviewNewPages = () => import("./pages/PeoplePayReviewNew");
 const PeoplePayReviewNewPage = lazy(() => payReviewNewPages().then((m) => ({ default: m.PeoplePayReviewNewPage })));
 const PeoplePayLoadPage = lazy(() => payReviewNewPages().then((m) => ({ default: m.PeoplePayLoadPage })));
 const PeoplePayReviewPage = lazy(() => import("./pages/PeoplePayReview").then((m) => ({ default: m.PeoplePayReviewPage })));
+const MyTaxPage = lazy(() => import("./pages/MyTax").then((m) => ({ default: m.MyTaxPage })));
+const MySalaryPage = lazy(() => import("./pages/MySalary").then((m) => ({ default: m.MySalaryPage })));
+const MySalaryMonthPage = lazy(() => import("./pages/MySalary").then((m) => ({ default: m.MySalaryMonthPage })));
 const MyPayPage = lazy(() => import("./pages/MyPay").then((m) => ({ default: m.MyPayPage })));
 const PeoplePayrollPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollPage })));
 const PeoplePayrollMonthPage = lazy(() => peoplePayrollPages().then((m) => ({ default: m.PeoplePayrollMonthPage })));
@@ -171,6 +190,12 @@ const PeopleSurveysPage = lazy(() => import("./pages/PeopleSurveys").then((m) =>
 const MyTrainingPage = lazy(() => import("./pages/MyTraining").then((m) => ({ default: m.MyTrainingPage })));
 const TeamTrainingPage = lazy(() => import("./pages/TeamTraining").then((m) => ({ default: m.TeamTrainingPage })));
 const PeopleTrainingPage = lazy(() => import("./pages/PeopleTraining").then((m) => ({ default: m.PeopleTrainingPage })));
+const MyLearningPage = lazy(() => import("./pages/MyLearning").then((m) => ({ default: m.MyLearningPage })));
+const LearningCoursePage = lazy(() => import("./pages/LearningCourse").then((m) => ({ default: m.LearningCoursePage })));
+const PeopleLearningPage = lazy(() => import("./pages/PeopleLearning").then((m) => ({ default: m.PeopleLearningPage })));
+const PeopleLearningCoursePage = lazy(() => import("./pages/PeopleLearningCourse").then((m) => ({ default: m.PeopleLearningCoursePage })));
+const MyBenefitsPage = lazy(() => import("./pages/MyBenefits").then((m) => ({ default: m.MyBenefitsPage })));
+const PeopleBenefitsPage = lazy(() => import("./pages/PeopleBenefits").then((m) => ({ default: m.PeopleBenefitsPage })));
 const MyAssetsPage = lazy(() => import("./pages/MyAssets").then((m) => ({ default: m.MyAssetsPage })));
 const MyJoinersPage = lazy(() => import("./pages/MyJoiners").then((m) => ({ default: m.MyJoinersPage })));
 const PeopleDashboardPage = lazy(() => import("./pages/PeopleDashboard").then((m) => ({ default: m.PeopleDashboardPage })));
@@ -316,6 +341,7 @@ const router = createBrowserRouter([
       { path: "changes/:id", element: <PageShell><ChangeDetailPage /></PageShell> },
       // The inbox is personal: no permission, no entitlement, no feature flag. Everyone has
       // notifications, so everyone has an inbox — the same reasoning as "my-work" above.
+      { path: "open/:id", element: <OpenNotification /> },
       { path: "inbox", element: <PageShell><InboxPage /></PageShell> },
       // Reading the roster needs tickets:view — anybody working alongside a teammate may ask what
       // it is and what it has been doing. Creating one is SUPER_ADMIN, checked in the page and
@@ -352,6 +378,16 @@ const router = createBrowserRouter([
       // No permission gate: this is the caller's own assigned work, and gating a personal queue
       // would leave most users with an empty nav entry.
       { path: "my-work", element: <PageShell><MyWorkPage /></PageShell> },
+      // Buddy Chat: BuddyRoute asks GET /buddy/status first, and loads the page only when there is something to show.
+      { path: "chat", element: <PageShell><BuddyRoute page="chat" /></PageShell> },
+      { path: "chat/buddies", element: <PageShell><BuddyRoute page="buddies" /></PageShell> },
+      // Reported messages. No status check: it must open while Buddy Chat is off; the server says who may review.
+      { path: "chat/safety", element: <PageShell><BuddySafetyRoute /></PageShell> },
+      // Reading for an approved investigation; the server says who may.
+      { path: "chat/safety/investigations/:id", element: <PageShell><BuddyInvestigationReadRoute /></PageShell> },
+      { path: "chat/private", element: <PageShell><BuddyRoute page="private" /></PageShell> },
+      { path: "chat/private/:chatId", element: <PageShell><BuddyRoute page="private" /></PageShell> },
+      { path: "chat/:chatId", element: <PageShell><BuddyRoute page="chat" /></PageShell> },
       { path: "profile", element: <PageShell><Profile /></PageShell> },
       // No permission gate (S8): every signed-in person has an HR record. Reads stay open when People (HR) is off.
       { path: "profile/hr", element: <PageShell><MyHrProfileRedirect /></PageShell> },
@@ -460,6 +496,12 @@ const router = createBrowserRouter([
       { path: "training", element: <PageShell><MyTrainingPage /></PageShell> },
       { path: "team/training", element: <PageShell><TeamTrainingPage /></PageShell> },
       { path: "people/training", element: <RequirePermission permission={permissions.HR_MANAGE}><PageShell><PeopleTrainingPage /></PageShell></RequirePermission> },
+      { path: "learning", element: <PageShell><MyLearningPage /></PageShell> },
+      { path: "learning/courses/:courseId", element: <PageShell><LearningCoursePage /></PageShell> },
+      { path: "people/learning", element: <RequirePermission permission={permissions.HR_MANAGE}><PageShell><PeopleLearningPage /></PageShell></RequirePermission> },
+      { path: "people/learning/courses/:courseId", element: <RequirePermission permission={permissions.HR_MANAGE}><PageShell><PeopleLearningCoursePage /></PageShell></RequirePermission> },
+      { path: "benefits", element: <PageShell><MyBenefitsPage /></PageShell> },
+      { path: "people/benefits", element: <RequirePermission permission={permissions.HR_BENEFITS}><PageShell><PeopleBenefitsPage /></PageShell></RequirePermission> },
       { path: "my-assets", element: <PageShell><MyAssetsPage /></PageShell> },
       { path: "my-joiners", element: <PageShell><MyJoinersPage /></PageShell> },
       // Insights (phase 9). Reports need no hr:* key: the server decides what each person may open. Before :userId.
@@ -471,12 +513,29 @@ const router = createBrowserRouter([
       { path: "exit-work", element: <PageShell><ExitWorkListPage /></PageShell> },
       { path: "exit-work/:exitId", element: <PageShell><ExitWorkPage /></PageShell> },
       { path: "exit-work/:exitId/handover", element: <PageShell><ExitHandoverPage /></PageShell> },
+      // Salary and tax: who may see them is a named right and no role permission; the pages ask /hr/salary/access.
+      { path: "people/salary", element: <PageShell><PeopleSalaryPage /></PageShell> },
+      { path: "people/salary/setup", element: <PageShell><PeopleSalarySetupPage /></PageShell> },
+      { path: "people/salary/declarations", element: <PageShell><PeopleTaxDeclarationsPage /></PageShell> },
+      { path: "people/salary/declarations/:id", element: <PageShell><PeopleTaxDeclarationPage /></PageShell> },
+      { path: "people/salary/settlements/:id", element: <PageShell><PeopleSalarySettlementPage /></PageShell> },
+      { path: "people/salary/bonus/:id", element: <PageShell><PeopleSalaryBonusPage /></PageShell> },
+      { path: "people/salary/year/:userId", element: <PageShell><PeopleSalaryYearPage /></PageShell> },
+      { path: "people/salary/runs/:id", element: <PageShell><PeopleSalaryRunPage /></PageShell> },
+      { path: "people/salary/files", element: <PageShell><PeopleSalaryFilesPage /></PageShell> },
+      { path: "people/salary/runs/:id/files", element: <PageShell><PeopleSalaryRunFilesPage /></PageShell> },
+      { path: "people/salary/runs/:id/people/:userId", element: <PageShell><PeopleSalaryResultPage /></PageShell> },
       { path: "people/pay", element: <PageShell><PeoplePayPage /></PageShell> },
       { path: "people/pay/reviews/new", element: <PageShell><PeoplePayReviewNewPage /></PageShell> },
       { path: "people/pay/reviews/:id", element: <PageShell><PeoplePayReviewPage /></PageShell> },
       { path: "people/pay/load/:id", element: <PageShell><PeoplePayLoadPage /></PageShell> },
       { path: "people/pay/:userId", element: <PageShell><PeoplePayPersonPage /></PageShell> },
       { path: "people/pay/:userId/change", element: <PageShell><PeoplePayChangePage /></PageShell> },
+      // The server takes the person from the sign-in, and answers only while the workspace lets people see their own results.
+      { path: "my-salary", element: <PageShell><MySalaryPage /></PageShell> },
+      { path: "my-salary/:month", element: <PageShell><MySalaryMonthPage /></PageShell> },
+      // Whose tax page it is, is who is signed in. It stays open when "My salary" is off.
+      { path: "my-tax", element: <PageShell><MyTaxPage /></PageShell> },
       { path: "my-pay", element: <PageShell><MyPayPage /></PageShell> },
       { path: "team-pay", element: <PageShell><TeamPayPage /></PageShell> },
       { path: "people/:userId", element: <RequirePermission permission={permissions.HR_VIEW}><PageShell><PeoplePersonPage /></PageShell></RequirePermission> },
@@ -519,6 +578,7 @@ const router = createBrowserRouter([
          their head ("the workspace list, then this workspace") matches the URL. */
       { path: "organizations/:orgId", element: <PageShell><PlatformAdminOrgProfile /></PageShell> },
       { path: "plan-tiers", element: <PageShell><PlatformAdminPlanTiers /></PageShell> },
+      { path: "payroll-rules", element: <PageShell><PlatformPayrollRulesPage /></PageShell> },
       { path: "analytics", element: <PageShell><PlatformAdminAnalytics /></PageShell> },
       /* Not role-gated: every figure on it is aggregate, and an operator who cannot see the
          business cannot run it. Editing the list price the numbers are derived from IS gated —
@@ -566,6 +626,8 @@ const router = createBrowserRouter([
   ] }
 ]);
 
+const goTo = (path: string) => runInBackground(router.navigate(path));
+
 export function App() {
   return (
     // ErrorBoundary is outermost so it catches a render throw from ANY of the providers or routes
@@ -576,6 +638,7 @@ export function App() {
           <AuthBootstrap />
           <PlatformAdminAuthBootstrap />
           <ThemeBootstrap />
+          <InstalledApp go={goTo} />
           {/* Mounted at the app root, not inside AppLayout, so the outage overlay also covers
               /login, the public landing page, and the platform-admin console — all of which are
               equally useless with the API down. */}

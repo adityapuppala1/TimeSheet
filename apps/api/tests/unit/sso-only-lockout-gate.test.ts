@@ -35,6 +35,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
     }
   };
 });
+vi.mock("../../src/services/sign-in-changes.js", () => ({ noteSignInChange: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/services/plan-limits.service.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/services/plan-limits.service.js")>("../../src/services/plan-limits.service.js");

@@ -22,7 +22,9 @@ export default defineConfig({
       // Test-only HR key ring (utils/hr-crypto.ts), not a credential. Set here rather than inherited
       // from apps/api/.env so the integration tier always has one; it must differ from the
       // ENCRYPTION_KEY that .env supplies (env.ts refuses to boot when a ring key equals it).
-      HR_DATA_KEYS: "v1:7e44dff877728ea858fee936c0471128ff0767cdfcbecf2603de1bc9a7443e46"
+      HR_DATA_KEYS: "v1:7e44dff877728ea858fee936c0471128ff0767cdfcbecf2603de1bc9a7443e46",
+      // The same for Buddy Chat (utils/buddy-crypto.ts).
+      BUDDY_DATA_KEYS: "v1:ee3d9c600126d30d466448dc2a168ba3be0e4042e437bb20ac75d619b8c0bab8"
       // JWT_*_SECRET / ENCRYPTION_KEY / ANTHROPIC_API_KEY are deliberately NOT overridden here —
       // they fall through from the developer's real apps/api/.env (dotenv.config() in env.ts
       // never clobbers an already-set process.env var), so encryptSecret/decryptSecret used by

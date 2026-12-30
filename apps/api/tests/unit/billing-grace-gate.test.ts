@@ -35,7 +35,8 @@ let client: ReturnType<typeof createFakeTenantClient>;
  *  middleware decided: 200 when it let the request through, otherwise the AppError's status. */
 async function gate(role: string, method: string, originalUrl: string): Promise<number> {
   vi.mocked(client.session.findUnique).mockResolvedValue({ revokedAt: null } as never);
-  vi.mocked(client.user.findUnique).mockResolvedValue({ id: USER_ID, name: "Ada", email: "ada@acme.test", status: "ACTIVE", deletedAt: null, role: { name: role, permissions: [] } } as never);
+  vi.mocked(client.user.findUnique).mockResolvedValue({ id: USER_ID, name: "Ada", email: "ada@acme.test", status: "ACTIVE", deletedAt: null, roleId: role } as never);
+  vi.mocked(client.role.findUnique).mockResolvedValue({ name: role, permissions: [] } as never);
   vi.mocked(client.session.update).mockResolvedValue({} as never);
   const req = { method, originalUrl, headers: { authorization: `Bearer ${signAccessToken(USER_ID, `s-${Math.random()}`, ORG_ID)}` } } as unknown as Request;
   try {

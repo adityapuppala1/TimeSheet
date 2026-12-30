@@ -17,6 +17,8 @@ const DAY = 86_400_000;
 /** Somebody who got a course yesterday needs no reminder today. */
 const QUIET_AFTER_TOLD_MS = 2 * DAY;
 export const TRAINING_LINK = "/app/training";
+/** Learn: what somebody can start, and what they have started themselves. */
+export const LEARNING_LINK = "/app/learning";
 const TEAM_LINK = "/app/team/training";
 const longDay = (day: string) => dateOf(day).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 

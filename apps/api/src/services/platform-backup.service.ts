@@ -33,12 +33,17 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { PrismaClient } from "@prisma/client";
 import { PrismaClient as ControlPrismaClient } from "../generated/control-client/index.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { env } from "../config/env.js";
+import { tenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { encryptSecret } from "../utils/encryption.js";
+import { errorCodeOf } from "../utils/error-code.js";
+import { clearAfterRestore, noteRestore } from "./buddy/private/after-restore.js";
 import { reclaimAfterRestore } from "./company-domain-claims.service.js";
+import { NOBODY_KNOWN, noteSignIn } from "./sign-in-people.js";
 import { getRetentionSettings } from "./retention.service.js";
 import { platformAudit } from "./platform-audit.service.js";
 import { isRegularFileInside, resolveSnapshotDir } from "./snapshot-root.js";
@@ -204,6 +209,44 @@ function importDump(databaseName: string, file: string, baseUrl: string): Promis
   });
 }
 
+/**
+ * The sign-in providers are kept in the control database, so what a snapshot says about who set them up can be older than they are. From now on nobody is known to have
+ * done it, which investigations in Buddy Chat go by (sign-in-people.ts). A snapshot from before that table has nothing that could be wrong.
+ */
+export async function noteRestoredSignIn(dsn: string): Promise<void> {
+  const db = new ControlPrismaClient({ adapter: mysqlAdapter(dsn) });
+  try {
+    for (const what of ["SSO_GOOGLE", "SSO_MICROSOFT", "SSO_SAML", "SSO_LDAP"] as const) await noteSignIn(db, NOBODY_KNOWN, what);
+  } catch (error) {
+    if (!/SignInChange/.test(String((error as Error).message))) throw error;
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+/** Later than any copy a snapshot can hold, also one that a clock or a time zone running ahead has dated. */
+const ALL_OF_THEM = new Date("9999-01-01T00:00:00Z");
+
+/**
+ * The keys and waiting copies of Private chat in a snapshot are of an earlier day and may have been used since (buddy/private/after-restore.ts). They go before the workspace opens, through a
+ * client of its own: a cached one could belong to the database that was deleted. It is written down first, so that a message lost with the days since can still be reported. A snapshot from
+ * before these tables has nothing to clean up.
+ */
+async function clearRestoredPrivateChat(org: { id: string; slug: string }, dsn: string): Promise<{ keys: number; copies: number }> {
+  const client = new PrismaClient({ adapter: mysqlAdapter(dsn) });
+  try {
+    const [{ tables }] = await client.$queryRaw<[{ tables: bigint }]>`
+      SELECT COUNT(*) AS tables FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('BuddyPrivateKey', 'BuddyPrivateItem')`;
+    if (Number(tables) === 0) return { keys: 0, copies: 0 };
+    return await tenantContext.run({ orgId: org.id, orgSlug: org.slug, client }, async () => {
+      await noteRestore(new Date());
+      return clearAfterRestore(ALL_OF_THEM);
+    });
+  } finally {
+    await client.$disconnect();
+  }
+}
+
 export interface RestoreResult {
   restored: true;
   organizationId: string;
@@ -213,6 +256,8 @@ export interface RestoreResult {
   /** Its company-domain claim, released at deletion: re-made if still free ("claimed"), left with the
    *  workspace that took it since ("taken"), or nothing to claim ("none"). */
   domainClaim: "claimed" | "taken" | "none";
+  /** What went of Private chat: public keys and waiting copies from the day of the snapshot. */
+  privateChat: { keys: number; copies: number };
 }
 
 /**
@@ -224,6 +269,9 @@ export interface RestoreResult {
  * else — with the retention clock HELD so the daily pass cannot delete it again while somebody is
  * still deciding. It is deliberately not returned to ACTIVE: what happens next is a commercial
  * conversation, not a database operation.
+ *
+ * Unless Private chat could not be cleaned up: then the workspace is back but stays ARCHIVED, so nobody gets in, and the error says what to do. Its reason on the
+ * Organizations page says the same.
  */
 export async function restoreSnapshot(id: string, orgId: string, confirmSlug: string, actorLabel: string): Promise<RestoreResult> {
   if (!env.TENANT_DB_PROVISION_BASE_URL) {
@@ -271,16 +319,27 @@ export async function restoreSnapshot(id: string, orgId: string, confirmSlug: st
   await controlPrisma.orgDatabase.create({
     data: { organizationId: org.id, encryptedDsn: encryptSecret(dsn.toString()), host: base.hostname, databaseName, migratedAt: new Date() }
   });
+  await noteRestoredSignIn(dsn.toString());
+  let privateChat = { keys: 0, copies: 0 };
+  let stillToDo: string | null = null;
+  try {
+    privateChat = await clearRestoredPrivateChat(org, dsn.toString());
+  } catch (error) {
+    stillToDo =
+      `The database of "${org.slug}" was restored from ${id}, but the workspace is still closed: Private chat could not be cleaned up (${errorCodeOf(error)}). ` +
+      `On the API host run "npm run buddy:private-after-restore -w apps/api -- --workspace=${org.slug} --apply" until it reports no failure. Then set the workspace to Grace under Organizations.`;
+    console.error(`[platform-backup] ${stillToDo}`);
+  }
   const updated = await controlPrisma.organization.update({
     where: { id: org.id },
     data: {
-      status: "GRACE",
+      status: stillToDo ? "ARCHIVED" : "GRACE",
       graceStartedAt: new Date(),
       retentionDeletedAt: null,
       // Held, so the daily pass cannot delete what an operator has just spent effort restoring.
       retentionHold: true,
       suspendedAt: null,
-      suspendedReason: `Restored from snapshot ${id}.`
+      suspendedReason: stillToDo ?? `Restored from snapshot ${id}.`
     },
     select: { status: true }
   });
@@ -294,7 +353,9 @@ export async function restoreSnapshot(id: string, orgId: string, confirmSlug: st
     slug: org.slug,
     snapshot: id,
     databaseName,
-    domainClaim
+    domainClaim,
+    privateChat: stillToDo ? "failed" : privateChat
   });
-  return { restored: true, organizationId: org.id, slug: org.slug, databaseName, status: updated.status, domainClaim };
+  if (stillToDo) throw new AppError(502, stillToDo, { code: "PRIVATE_CHAT_CLEANUP_FAILED" });
+  return { restored: true, organizationId: org.id, slug: org.slug, databaseName, status: updated.status, domainClaim, privateChat };
 }

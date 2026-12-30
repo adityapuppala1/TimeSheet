@@ -6,7 +6,7 @@ import type { Request, RequestHandler, Response } from "express";
 import multer from "multer";
 import { AppError } from "../middleware/error.js";
 import { hrDocumentUploadAdmission, hrDocumentUploadSlot } from "../middleware/hr-document-rate-limit.js";
-import { HR_SUPPORT_FORM_MAX_BYTES, hrSupportUpload, preserveTenantContext } from "../middleware/upload.js";
+import { HR_SUPPORT_FORM_MAX_BYTES, hrLearningUpload, hrSupportUpload, preserveTenantContext } from "../middleware/upload.js";
 import { hrSupportFileInvalid, hrSupportFileTooLarge, type HrSupportUpload } from "../services/hr-support/files.js";
 
 const MESSAGE_MAX_BYTES = 25 * 1024 * 1024;
@@ -25,14 +25,15 @@ function uploadError(error: unknown): AppError {
   return error.code === "LIMIT_FILE_COUNT" || error.code === "LIMIT_UNEXPECTED_FILE" ? hrSupportFileInvalid("Choose fewer files: one receipt or certificate, or up to five files with a message.") : formInvalid();
 }
 
-const parse = (field: "files" | "file"): RequestHandler => {
-  const read = field === "file" ? hrSupportUpload.array("file", 1) : hrSupportUpload.array("files");
+const READ = { file: hrSupportUpload.array("file", 1), files: hrSupportUpload.array("files"), lesson: hrLearningUpload.array("file", 1) };
+const parse = (field: keyof typeof READ): RequestHandler => {
+  const read = READ[field];
   return preserveTenantContext((req, res, next) => {
     read(req, res, (error?: unknown) => next(error === undefined || error === null ? undefined : uploadError(error)));
   });
 };
-/** After the route's rate limit. */
-export const receiveHrFiles = (field: "files" | "file"): RequestHandler[] => [checkEnvelope, hrDocumentUploadAdmission, parse(field)];
+/** After the route's rate limit. "lesson": one `file` of up to 25 MB, the most a message holds. */
+export const receiveHrFiles = (field: keyof typeof READ): RequestHandler[] => [checkEnvelope, hrDocumentUploadAdmission, parse(field)];
 
 const filesOf = (req: Request): Express.Multer.File[] => (Array.isArray(req.files) ? req.files : []);
 

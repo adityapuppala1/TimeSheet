@@ -2,7 +2,7 @@
  * WHAT: the only producer of object keys for live files in a remote store (storage phase C,
  * docs/superpowers/specs/2026-12-18-storage-phase-c-design.md), and its inverse for listings.
  *
- *   <orgId>/<area>/<relative>        area: documents | avatars | branding | hr
+ *   <orgId>/<area>/<relative>        area: documents | avatars | branding | hr | buddy
  *
  * ONE BUCKET, A PREFIX PER WORKSPACE. Containment is the property this file exists for, with the
  * same rigour as storage-paths.ts#resolveWithin: a workspace can only ever name keys under its own
@@ -19,9 +19,9 @@
  */
 import { isOrgSegment } from "../../config/storage-paths.js";
 
-export type FileArea = "documents" | "avatars" | "branding" | "hr";
+export type FileArea = "documents" | "avatars" | "branding" | "hr" | "buddy";
 
-export const FILE_AREAS: readonly FileArea[] = ["documents", "avatars", "branding", "hr"];
+export const FILE_AREAS: readonly FileArea[] = ["documents", "avatars", "branding", "hr", "buddy"];
 
 export const PROBE_PREFIX = "_probe/";
 
@@ -31,6 +31,8 @@ const MAX_SEGMENT_BYTES = 255;
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const HR_NAME = /^([0-9a-f-]{36})\.bin$/i;
+/** A sealed part of a Buddy Chat file (services/buddy/files/store.ts): `<blob uuid>.<part>.<nonce>`. */
+const BUDDY_NAME = /^([0-9a-f-]{36})\.[1-9]\d{0,3}\.[0-9a-f]{16}$/;
 
 export class InvalidObjectKeyError extends Error {
   constructor(reason: string) {
@@ -64,6 +66,10 @@ function relativeSegments(area: FileArea, relative: string): string[] | null {
   if (segments.length !== 1) return null;
   if (area === "hr") {
     const match = HR_NAME.exec(segments[0]);
+    return match && isOrgSegment(match[1]) ? segments : null;
+  }
+  if (area === "buddy") {
+    const match = BUDDY_NAME.exec(segments[0]);
     return match && isOrgSegment(match[1]) ? segments : null;
   }
   return segments;

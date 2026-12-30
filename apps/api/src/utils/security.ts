@@ -14,7 +14,7 @@
  * "alg: none" JWT vulnerability class).
  * WHO calls this: `services/auth.service.ts` (mint), `middleware/auth.ts` (verify).
  */
-import { createHash, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createSecretKey, randomInt, timingSafeEqual } from "node:crypto";
 
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -111,6 +111,11 @@ export interface AccessTokenPayload {
   org?: string;
 }
 
+/** Made once. Given the text, jsonwebtoken first tries on every request whether it is a public key, which costs more than the check of the
+ *  signature itself. */
+const ACCESS_KEY = createSecretKey(env.JWT_ACCESS_SECRET, "utf8");
+const REFRESH_KEY = createSecretKey(env.JWT_REFRESH_SECRET, "utf8");
+
 export function signAccessToken(userId: string, sessionId: string, orgId?: string) {
   return jwt.sign({ sid: sessionId, org: orgId }, env.JWT_ACCESS_SECRET, {
     subject: userId,
@@ -127,7 +132,7 @@ export function signAccessToken(userId: string, sessionId: string, orgId?: strin
  * checked either way — an expired token is still one this server minted.
  */
 export function verifyAccessToken(token: string, opts: { ignoreExpiration?: boolean } = {}): AccessTokenPayload {
-  return jwt.verify(token, env.JWT_ACCESS_SECRET, {
+  return jwt.verify(token, ACCESS_KEY, {
     algorithms: [JWT_ALGORITHM],
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,
@@ -147,7 +152,7 @@ export function signRefreshToken(userId: string, sessionId: string, days: number
 }
 
 export function verifyRefreshToken(token: string, opts: { ignoreExpiration?: boolean } = {}): { sub: string; sid: string; org?: string } {
-  return jwt.verify(token, env.JWT_REFRESH_SECRET, {
+  return jwt.verify(token, REFRESH_KEY, {
     algorithms: [JWT_ALGORITHM],
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,

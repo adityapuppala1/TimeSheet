@@ -51,6 +51,8 @@ const STARTER = {
   hrmsAnnouncementsEnabled: false,
   hrmsSurveysEnabled: false,
   hrmsTrainingEnabled: false,
+  hrmsBenefitsEnabled: false,
+  hrmsSalaryEnabled: false,
   hrmsConnectorsEnabled: false,
   maxOpenJobs: 0,
   hrmsCoreEnabled: false,
@@ -411,6 +413,19 @@ describe("setOrgFeatureOverrides", () => {
     ).rejects.toThrow(/maxDashboards/);
   });
 
+  it("saves a Starter workspace holding a Buddy limit from a higher plan, asking no confirmation and keeping it", async () => {
+    tierRows = { STARTER: { ...STARTER, buddyStorageMb: 0, buddyMaxFileMb: 0 }, TEAM };
+    orgRow = org({ featureOverrides: { buddyStorageMb: 500, buddyMaxFileMb: 50 } });
+    expect((await getOrgFeatureOverrides("org-1")).grants).toEqual([]);
+    const view = await save({ orgId: "org-1", overrides: { buddyStorageMb: 500, buddyMaxFileMb: 50, maxGoals: 0 }, acknowledgeGrants: false, actorLabel: "ops@x.test" });
+    expect(orgRow!.featureOverrides).toMatchObject({ buddyStorageMb: 500, buddyMaxFileMb: 50, maxGoals: 0 });
+    expect(view.grants).toEqual([]);
+    // A new one is still refused.
+    await expect(
+      save({ orgId: "org-1", overrides: { buddyStorageMb: 900 }, acknowledgeGrants: true, actorLabel: "ops@x.test" })
+    ).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_NOT_IN_TIER" });
+  });
+
   it("reads back what it wrote, with the effect of each key", async () => {
     orgRow = org({ featureOverrides: { practiceUpdateEnabled: true } });
     const view = await getOrgFeatureOverrides("org-1");
@@ -436,6 +451,25 @@ describe("next to the module table, which stores in the same column", () => {
     await expect(save({ orgId: "org-1", overrides: { maxGoals: 900 }, acknowledgeGrants: false, actorLabel: "ops@x.test" })).rejects.toMatchObject({ code: "OVERRIDE_GRANTS_BEYOND_PLAN" });
     await save({ orgId: "org-1", overrides: {}, acknowledgeGrants: false, actorLabel: "ops@x.test" });
     expect(orgRow!.featureOverrides).toEqual(MODULES);
+  });
+
+  it("offers and takes the limits of Buddy Chat only above Starter, and never past their own ceiling", async () => {
+    const limits = ["buddyMaxGroupSize", "buddyMaxFileMb", "buddyStorageMb"];
+    const offered = async () => (await getOrgFeatureOverrides("org-1")).available.map((a) => a.key).filter((key) => key.startsWith("buddy"));
+    const give = (overrides: object) => save({ orgId: "org-1", overrides, acknowledgeGrants: true, actorLabel: "ops@x.test" });
+    orgRow = org({ planTier: "TEAM" });
+    expect(await offered()).toEqual(limits);
+    await expect(give({ buddyMaxGroupSize: 1001 })).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_INVALID" });
+    await expect(give({ buddyMaxFileMb: 2001 })).rejects.toMatchObject({ code: "OVERRIDE_INVALID" });
+    await give({ buddyMaxGroupSize: 500 });
+    expect(orgRow!.featureOverrides).toEqual({ buddyMaxGroupSize: 500 });
+    // Moved down: the stored one may be sent back, another one may not be set.
+    orgRow!.planTier = "STARTER";
+    expect(await offered()).toEqual([]);
+    await give({ buddyMaxGroupSize: 500, maxGoals: 1 });
+    await expect(give({ buddyMaxGroupSize: 600 })).rejects.toMatchObject({ statusCode: 422, code: "OVERRIDE_NOT_IN_TIER" });
+    await expect(give({ buddyStorageMb: 10 })).rejects.toMatchObject({ code: "OVERRIDE_NOT_IN_TIER" });
+    expect(orgRow!.featureOverrides).toEqual({ buddyMaxGroupSize: 500, maxGoals: 1 });
   });
 
   it("refuses the keys of Modules, and a wider one while a part needs it", async () => {

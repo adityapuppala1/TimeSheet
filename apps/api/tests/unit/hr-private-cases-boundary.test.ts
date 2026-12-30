@@ -57,6 +57,8 @@ describe("who may touch a private report", () => {
       // The committee's settings page.
       "controllers/hr-help.controller.ts",
       "controllers/hr-private-cases.controller.ts",
+      // "Pass to HR" on a report in Buddy Chat raises a case as the reviewer, and reads none.
+      "services/buddy/reports/hr.ts",
       // Which kinds can be reported, and who is on the committee: known to everyone.
       "services/hr-helpdesk/cases.service.ts",
       // The worker.

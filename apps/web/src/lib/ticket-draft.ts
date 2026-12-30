@@ -33,6 +33,12 @@ export function pickableTicketTypes<T extends { name: string }>(types: ReadonlyA
   return types.filter((t) => t.name !== CHANGE_TICKET_TYPE);
 }
 
+/** For a ticket that is something to do: the type for tasks if there is one, otherwise the first. "" without any. */
+export function taskLikeType(types: ReadonlyArray<{ name: string }>): string {
+  const type = types.find((t) => /^tasks?$/i.test(t.name)) ?? types.find((t) => /task|to-?do/i.test(t.name)) ?? types[0];
+  return type?.name ?? "";
+}
+
 const isPickableType = (type: string): boolean => Boolean(type) && type !== CHANGE_TICKET_TYPE;
 
 /** Everything the active filters pin down. "all" pins nothing. */

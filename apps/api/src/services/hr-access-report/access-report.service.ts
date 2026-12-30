@@ -294,8 +294,8 @@ async function viewsOf(rows: readonly RawRow[]): Promise<HrAccessLogRow[]> {
     switch (info.subjectFrom) {
       case "subjectUserId":
         if (subjectUserId) return person(subjectUserId);
-        // A workspace-scope request (a payroll month re-open) is about everyone.
-        return action === "hr.change_revealed" ? { kind: "workspace", rows: null } : { kind: "none" };
+        // A workspace-scope request (a payroll month re-open) is about everyone, and so is a list of salaries.
+        return action === "hr.change_revealed" || action === "hr.salary_list_viewed" ? { kind: "workspace", rows: null } : { kind: "none" };
       case "documentOwner": {
         if (subjectUserId) return person(subjectUserId);
         const preJoinerId = metaPersonId(meta, "preJoinerId");

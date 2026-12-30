@@ -243,6 +243,10 @@ describe("the @rerunnable marker", () => {
 
   it("is carried only by migrations that guard their DDL", () => {
     for (const migration of marked) {
+      // CREATE TABLE IF NOT EXISTS is its own guard, when the file holds nothing else.
+      const statements = migration.code.split(";").map((statement) => statement.trim()).filter(Boolean);
+      // Writes are not DDL: the test below asks for their guard.
+      if (statements.every((statement) => /^(create table if not exists|insert into|update)\s/.test(statement))) continue;
       expect(migration.code, `${migration.name} is marked ${RERUNNABLE_MARKER} but its DDL is unguarded`).toMatch(
         /\bprepare\b[\s\S]*\bexecute\b[\s\S]*\bdeallocate\s+prepare\b/
       );

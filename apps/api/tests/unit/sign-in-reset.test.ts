@@ -33,6 +33,16 @@ describe("a sign-in reset by somebody else", () => {
     expect(signInResetBy("asha", "asha", now)).toEqual({});
   });
 
+  it("nothing ever changes or removes what investigations go by, and one file writes it", () => {
+    const files = walk(SRC).map((file) => ({ name: relative(SRC, file).split(sep).join("/"), text: readFileSync(file, "utf8") }));
+    const named = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).map((f) => f.name);
+    expect(named(/INTO\s+\\?`SignInChange/i)).toEqual(["services/sign-in-record.ts"]);
+    expect(named(/signInChange\.(?:create|update|upsert|delete)|(?:UPDATE|FROM|TABLE)\s+\\?`?SignInChange/i)).toEqual([]);
+    // Since when it is kept is written by the migration alone.
+    expect(named(/signInRecord\.(?:create|update|upsert|delete)|SignInRecord`/i)).toEqual([]);
+    expect(named(/signInResetByOtherAt: null/)).toEqual(["services/hr-private-cases/reports.service.ts"]);
+  });
+
   it("every write that sets somebody's password locks, but the person's own", () => {
     expect(changes.filter((c) => c.locks).map((c) => c.file).sort()).toEqual(["controllers/platform-admin.controller.ts", "controllers/user.controller.ts", "controllers/user.controller.ts"]);
     // Their own change and their own emailed reset; the platform files write the console's own staff (control database), who have no HR records.

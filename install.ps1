@@ -357,6 +357,9 @@ PLATFORM_ADMIN_JWT_SECRET=$(New-RandomBase64 48)
 ENCRYPTION_KEY=$(New-RandomHex32)
 # People (HR) key ring (a fresh install only; not in $RequiredKeys so upgrades boot without it).
 HR_DATA_KEYS=v1:$(New-RandomHex32)
+# Buddy Chat master keys (a fresh install only, for the same reason).
+BUDDY_DATA_KEYS=v1:$(New-RandomHex32)
+WEB_PUSH_PRIVATE_KEY=$(New-RandomHex32)
 WEB_ORIGIN=$WebOrigin
 APP_BASE_URL=$AppBaseUrl
 # Reverse-proxy hops in front of the API. Every per-IP rate limit reads req.ip, which Express

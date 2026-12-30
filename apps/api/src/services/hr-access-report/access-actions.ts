@@ -13,6 +13,7 @@
  * whose metadata somehow carried a value, an id or a free text shows a bare label.
  */
 import {
+  HR_SALARY_FILE_LABELS,
   HR_ACCESS_LOG_CATEGORIES,
   HR_CHANGE_KIND_LABELS,
   HR_PAYROLL_PROFILE_LABELS,
@@ -88,7 +89,23 @@ const REGISTRY: Record<HrAccessLogAction, HrAccessLogActionInfo> = {
   "hr.pay_viewed": { category: "VIEW", label: "Opened a pay record", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
   "hr.pay_review_viewed": { category: "VIEW", label: "Opened the lines of a pay review", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
   "hr.pay_review_exported": { category: "EXPORT", label: "Downloaded a pay review", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  // Salary and tax.
+  "hr.salary_year_data_viewed": { category: "VIEW", label: "Opened somebody's salary figures of a tax year", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.salary_result_viewed": { category: "VIEW", label: "Opened somebody's salary", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.salary_compared": { category: "PAYROLL", label: "Compared a month with the provider's file", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  "hr.salary_list_viewed": { category: "VIEW", label: "Opened a list of salaries", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.salary_declaration_viewed": { category: "VIEW", label: "Opened somebody's tax declaration", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.salary_proof_opened": { category: "DOCUMENT", label: "Opened the proof of a tax claim", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.salary_payslip_downloaded": { category: "DOCUMENT", label: "Downloaded somebody's payslip", subjectFrom: "subjectUserId", sensitive: true, holds: "PAY" },
+  "hr.salary_file_made": { category: "PAYROLL", label: "Made a file of an approved salary month", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  "hr.salary_file_numbers": { category: "PAYROLL", label: "Made a salary file with whole bank or identity numbers", subjectFrom: "workspace", sensitive: true, holds: "BANK_PAN" },
   "hr.payroll_pay_exported": { category: "PAYROLL", label: "Downloaded a payroll file with pay", subjectFrom: "workspace", sensitive: true, holds: "PAY" },
+  // Benefits.
+  "hr.benefits_viewed": { category: "VIEW", label: "Opened somebody's benefits", subjectFrom: "subjectUserId", sensitive: true, holds: "BENEFITS" },
+  "hr.benefits_card_opened": { category: "DOCUMENT", label: "Opened an insurance card", subjectFrom: "subjectUserId", sensitive: true, holds: "BENEFITS" },
+  "hr.benefits_insurer_previewed": { category: "VIEW", label: "Looked at an insurer file", subjectFrom: "workspace", sensitive: true, holds: "BENEFITS" },
+  "hr.benefits_insurer_downloaded": { category: "EXPORT", label: "Downloaded an insurer file", subjectFrom: "workspace", sensitive: true, holds: "BENEFITS" },
+  "hr.payroll_benefits_exported": { category: "PAYROLL", label: "Downloaded a payroll file with benefit amounts", subjectFrom: "workspace", sensitive: true, holds: "BENEFITS" },
   // Programme phase 9 D14.
   "hr.report_downloaded": { category: "EXPORT", label: "Downloaded an HR report", subjectFrom: "workspace", sensitive: false },
   "hr.report_opened": { category: "VIEW", label: "Opened a sensitive HR report", subjectFrom: "workspace", sensitive: false },
@@ -188,6 +205,13 @@ function payrollFileLabel(meta: AuditMetadata): string | null {
   return profile ? HR_PAYROLL_PROFILE_LABELS[profile] : null;
 }
 
+const SALARY_LISTS: Record<string, string> = { RUN_PEOPLE: "People of a salary run", LOAN: "Loans", RECOVERY: "Recoveries", ONE_OFF: "Payments made once", CORRECTIONS: "Corrections", SETUP: "Salary set-up", SETUP_PEOPLE: "People in the salary set-up", TAX_DECLARATIONS: "Tax declarations", SETTLEMENTS: "Final settlements", BONUS: "Statutory bonus", YEAR_DATA: "Figures for the year's certificates" };
+/** "2027-04" as "Tax year 2027-28". */
+const taxYearLabel = (year: string | null): string | null => (year !== null && /^\d{4}-04$/.test(year) ? `Tax year ${year.slice(0, 4)}-${String(Number(year.slice(0, 4)) + 1).slice(2)}` : null);
+const SALARY_FILES: Record<string, string> = HR_SALARY_FILE_LABELS;
+const salaryFileDetail = (meta: AuditMetadata): string | null => joined([SALARY_FILES[textOf(meta, "file") ?? ""] ?? null, monthLabel(textOf(meta, "month"))]);
+const salaryListDetail = (meta: AuditMetadata): string | null => joined([SALARY_LISTS[textOf(meta, "list") ?? ""] ?? null, monthLabel(textOf(meta, "month"))]);
+
 function payrollDetail(meta: AuditMetadata, withCorrections: boolean): string | null {
   const version = countOf(meta, "version");
   return joined([
@@ -281,7 +305,21 @@ const DETAIL_BUILDERS: Record<HrAccessLogAction, (meta: AuditMetadata, documentT
   "hr.pay_viewed": () => null,
   "hr.pay_review_viewed": () => null,
   "hr.pay_review_exported": () => null,
+  "hr.salary_year_data_viewed": (meta) => taxYearLabel(textOf(meta, "year")),
+  "hr.salary_result_viewed": (meta) => monthLabel(textOf(meta, "month")),
+  "hr.salary_compared": (meta) => monthLabel(textOf(meta, "month")),
+  "hr.salary_list_viewed": (meta) => salaryListDetail(meta),
+  "hr.salary_declaration_viewed": (meta) => taxYearLabel(textOf(meta, "year")),
+  "hr.salary_proof_opened": (meta) => taxYearLabel(textOf(meta, "year")),
+  "hr.salary_payslip_downloaded": (meta) => monthLabel(textOf(meta, "month")),
+  "hr.salary_file_made": (meta) => salaryFileDetail(meta),
+  "hr.salary_file_numbers": (meta) => salaryFileDetail(meta),
   "hr.payroll_pay_exported": (meta) => payrollDetail(meta, false),
+  "hr.benefits_viewed": () => null,
+  "hr.benefits_card_opened": () => null,
+  "hr.benefits_insurer_previewed": (meta) => monthLabel(textOf(meta, "month")),
+  "hr.benefits_insurer_downloaded": (meta) => monthLabel(textOf(meta, "month")),
+  "hr.payroll_benefits_exported": (meta) => payrollDetail(meta, false),
   "hr.report_downloaded": reportDetail,
   "hr.report_opened": reportDetail,
   "hr.access_log_pruned": pruneDetail

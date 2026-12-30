@@ -9,7 +9,7 @@
  * them. This is the single definition; each caller supplies only its own trigger.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, Compass, FileClock, LogOut, Repeat, Sparkles, UserRound, CircleHelp } from "lucide-react";
+import { ArrowLeftRight, Compass, Download, FileClock, LogOut, Repeat, Sparkles, UserRound, CircleHelp } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import type { RoleName } from "@timesheet/shared";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
@@ -27,8 +27,12 @@ import { useTourController } from "./ProductTour";
 import { authApi, fileUrl, systemApi } from "../services/api";
 import { hasUnseenRelease } from "../lib/whats-new-seen";
 import { useAuthStore } from "../store/auth";
+import { install, useInstallState } from "../lib/pwa/install";
 import { runInBackground } from "../lib/run-in-background";
 import { SIGN_OUT_UNCONFIRMED, signOut } from "../lib/sign-out";
+
+/** The account settings, with or without the People module. */
+const DEVICES_PAGE = "/app/profile?tab=account#devices";
 
 export function initialsFor(name?: string) {
   if (!name) return "?";
@@ -88,6 +92,7 @@ export function AccountMenuContent() {
     void navigate("/login");
   }
 
+  const installState = useInstallState();
   const avatarSrc = fileUrl(user?.avatarUrl);
 
   return (
@@ -150,6 +155,16 @@ export function AccountMenuContent() {
       <DropdownMenuItem asChild>
         <Link to="/app/help"><CircleHelp /> Help &amp; how-to</Link>
       </DropdownMenuItem>
+      {installState === "READY" && (
+        <DropdownMenuItem onSelect={() => runInBackground(install())}>
+          <Download /> Install the app
+        </DropdownMenuItem>
+      )}
+      {installState === "IPHONE" && (
+        <DropdownMenuItem asChild>
+          <Link to={DEVICES_PAGE}><Download /> Install the app</Link>
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem asChild>
         <Link to="/app/whats-new" className="relative">
           <Sparkles /> What's new

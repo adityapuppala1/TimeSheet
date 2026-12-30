@@ -9,7 +9,7 @@
  *     search_tickets and the Tickets page use. Unrestricted roles see every project. Comments carry
  *     no visibility flag of their own in this schema (no internal/private notes): whoever may open
  *     the ticket may read its comments, so the same project rule covers them.
- *   - HELP_ARTICLE: only the articles visibleHelpArticles(role) returns — the same rule as the Help
+ *   - HELP_ARTICLE: only the articles visibleHelpArticles(role, modules) returns — the same rule as the Help
  *     page and help_articles, so an admin-only article never reaches an employee.
  * Tenant isolation is the database: `prisma` resolves to the active tenant's own client.
  *
@@ -25,6 +25,7 @@ import { ticketProjectScope } from "./ticket.service.js";
 import { decodeEmbedding, rankCandidates, tokenize } from "./ai-doc-rank.js";
 import { embedTexts } from "./ai-doc-embeddings.js";
 import { hasModule } from "./module-access.service.js";
+import { helpModulesFor } from "./help-modules.js";
 
 export const DOC_SOURCE_TYPES = ["TICKET", "TICKET_COMMENT", "HELP_ARTICLE"] as const;
 export type DocSourceType = (typeof DOC_SOURCE_TYPES)[number];
@@ -50,7 +51,7 @@ export interface DocHit {
 
 /** The visibility rule as a where fragment — exported so the access test can pin it. */
 export async function docAccessWhere(ctx: DocSearchContext): Promise<Prisma.AiDocChunkWhereInput> {
-  const helpIds = visibleHelpArticles(ctx.req.user.role as RoleName).map((a) => a.id);
+  const helpIds = visibleHelpArticles(ctx.req.user.role as RoleName, await helpModulesFor(ctx.req.user)).map((a) => a.id);
   const helpRule: Prisma.AiDocChunkWhereInput = { sourceType: "HELP_ARTICLE", sourceId: { in: helpIds } };
   if (!hasModule(ctx.req.user, "tickets.items")) return helpRule;
   const scope = await ticketProjectScope(ctx.req);

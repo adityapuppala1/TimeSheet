@@ -5,6 +5,8 @@ import { prisma } from "../../config/prisma.js";
 import type { HrAudiencePerson } from "../hr-audience.js";
 import { getHrModuleSettings } from "../hr-module-settings.js";
 import { isHrmsModuleOn } from "../hrms-settings.service.js";
+import { whyNotAlone } from "../hr-learning/authors.js";
+import { coursesWithLessons } from "../hr-learning/guard.js";
 import { openHrText } from "../hr-support/seal.js";
 import { mayConfigure, mayView } from "../hr-performance/core.js";
 import { goalsOf } from "../hr-performance/records.js";
@@ -76,13 +78,17 @@ export async function linkableGoals(actor: TrainingActor): Promise<HrTrainingGoa
 
 /* ---------- Records ---------- */
 
-/** Whoever set the course up last could mark their own done by switching off what stands in the way: somebody else does that. */
-export const setUpBy = (course: Pick<HrTrainingCourse, "createdById" | "updatedById">, userId: string): boolean => (course.updatedById ?? course.createdById) === userId;
+/** The courses the reader may mark done themselves, by the rules of finishMyTraining (mine.ts). */
+async function finishedAlone(courses: readonly HrTrainingCourse[], userId: string): Promise<Set<string>> {
+  const possible = courses.filter((c) => c.selfComplete && !c.needsCertificate);
+  const reasons = await Promise.all(possible.map((c) => whyNotAlone(prisma, c, userId)));
+  return new Set(possible.filter((_, i) => reasons[i] === null).map((c) => c.id));
+}
 
-function canOf(r: HrTrainingRecord, course: HrTrainingCourse, reader: TrainingReader, own: boolean): HrTrainingRecordView["can"] {
+function canOf(r: HrTrainingRecord, course: HrTrainingCourse, reader: TrainingReader, own: boolean, alone: boolean): HrTrainingRecordView["can"] {
   const [todo, open, hr, self] = [r.status === "ASSIGNED", isOpenRecord(r), reader === "HR", reader === "SELF"];
   return {
-    finish: todo && ((self && course.selfComplete && !course.needsCertificate && !setUpBy(course, r.userId)) || (hr && !own)),
+    finish: todo && ((self && alone) || (hr && !own)),
     upload: self && open && course.needsCertificate,
     check: hr && !own && r.status === "CHECK",
     takeBack: hr && open,
@@ -98,13 +104,16 @@ export interface TrainingViewer {
 /** In the order given. A record of somebody who is not in `people` is left out: the register is about the people who work here. */
 export async function recordViews(rows: readonly HrTrainingRecord[], people: ReadonlyMap<string, HrAudiencePerson>, viewer: TrainingViewer, clock?: TrainingClock): Promise<HrTrainingRecordView[]> {
   const seesFiles = viewer.reader !== "MANAGER";
-  const [at, courses, sessions, files, goals] = await Promise.all([
+  const [at, courses, sessions, files, goals, lessons] = await Promise.all([
     clock ?? trainingClock(),
     prisma.hrTrainingCourse.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.courseId))] } } }),
     prisma.hrTrainingSession.findMany({ where: { id: { in: rows.flatMap((r) => r.sessionId ?? []) } } }).then(sessionViews),
     seesFiles ? prisma.hrTrainingCertificate.findMany({ where: { recordId: { in: rows.map((r) => r.id) }, shreddedAt: null }, select: { id: true, recordId: true, nameEnc: true, mime: true, sizeBytes: true } }) : [],
-    goalTitles(rows, viewer.actor)
+    goalTitles(rows, viewer.actor),
+    coursesWithLessons(rows.map((r) => r.courseId))
   ]);
+  const todo = new Set(rows.filter((r) => r.status === "ASSIGNED").map((r) => r.courseId));
+  const alone = viewer.reader === "SELF" ? await finishedAlone(courses.filter((c) => todo.has(c.id)), viewer.actor.id) : new Set<string>();
   const courseOf = new Map(courses.map((c) => [c.id, c]));
   const fileOf = new Map(files.map((f) => [f.recordId, { id: f.id, name: openHrText("HrTrainingCertificate", f.id, "name", f.nameEnc) ?? "Certificate", mime: f.mime, sizeBytes: f.sizeBytes }]));
   return rows.flatMap((r) => {
@@ -126,7 +135,8 @@ export async function recordViews(rows: readonly HrTrainingRecord[], people: Rea
         session: r.sessionId === null ? null : (sessions.get(r.sessionId) ?? null),
         certificate: fileOf.get(r.id) ?? null,
         goal: goalTitle === undefined ? null : { entryId: r.perfEntryId!, goalId: r.goalId!, title: goalTitle },
-        can: canOf(r, course, viewer.reader, r.userId === viewer.actor.id)
+        can: canOf(r, course, viewer.reader, r.userId === viewer.actor.id, alone.has(course.id)),
+        ...(lessons.has(course.id) ? { hasLessons: true as const } : {})
       }
     ];
   });

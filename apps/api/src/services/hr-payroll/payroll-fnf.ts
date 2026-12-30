@@ -131,6 +131,12 @@ async function encashableOf(people: readonly FnfPerson[], lastDayOf: (id: string
   return out;
 }
 
+/** Of one person. null: there is no rule for paying out leave on leaving, or nothing is known. */
+export async function encashableDaysOn(userId: string, lastDay: string, now: Date = new Date()): Promise<number | null> {
+  const person = await prisma.user.findUnique({ where: { id: userId }, select: PERSON_SELECT });
+  return person === null ? null : ((await encashableOf([person], () => lastDay, now)).get(userId) ?? null);
+}
+
 function byCodeThenName(a: { code: string | null; name: string }, b: { code: string | null; name: string }): number {
   if (a.code !== b.code) {
     if (a.code === null) return 1;

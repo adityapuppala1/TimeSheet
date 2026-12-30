@@ -6,11 +6,15 @@
  *
  * `hr.survey`: a reminder goes to those who have not answered, so the list of its mails is the list of who has.
  *
+ * `buddy.report`: every reviewer of reported messages gets it but the one a report is about, so the list would name that person. `buddy.mentions`: who does
+ * not read their messages, and when, is nobody's business. `buddy.investigation`: whoever is involved gets none, so that they are not warned.
+ * `buddy.private_device`: who uses Private chat, and when they changed their devices.
+ *
  * They are left out of the totals too. A total that kept them would give them back: total minus the shown parts, read once an hour.
  */
 import { Prisma } from "@prisma/client";
 
-const PRIVATE_MAIL_TEMPLATES = ["hr.help_update", "hr.survey"] as const;
+const PRIVATE_MAIL_TEMPLATES = ["hr.help_update", "hr.survey", "buddy.report", "buddy.investigation", "buddy.mentions", "buddy.private_device"] as const;
 
 /** True for a real send. A test send of the template from the editor (`<key>.test`) is about nobody and stays visible. */
 export const isPrivateMail = (template: string): boolean => (PRIVATE_MAIL_TEMPLATES as readonly string[]).includes(template);

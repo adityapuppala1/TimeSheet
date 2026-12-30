@@ -8,7 +8,7 @@
  * session heartbeat) sends non-admins to /maintenance within seconds.
  * WHY it polls the PUBLIC status endpoint (60s): the phase can flip from "off" to "scheduled"
  * at any moment by admin action, and the endpoint is served from a 10s in-memory cache
- * server-side, so this costs almost nothing. 60s is well inside the 30/min per-IP limit.
+ * server-side, so this costs almost nothing. 60s is well inside the limit of 240 a minute.
  * DISMISSAL SCOPES, deliberately different: the pop-up is once per window per BROWSER
  * (localStorage — being interrupted again in every new tab would teach people to click it away
  * blind), while the banner is per-tab-session (sessionStorage — cheap to re-show, and a

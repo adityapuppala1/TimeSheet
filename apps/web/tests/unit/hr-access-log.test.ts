@@ -37,6 +37,8 @@ const page = (rows: HrAccessLogRow[], nextCursor: string | null = null): HrAcces
 
 let root: Root | undefined;
 beforeEach(() => {
+  // A day on which the range of `page` is not the last 30 days: the range button would then say that instead of the dates.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-15T10:00:00Z") });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   useAuthStore.setState({ user: { id: "u-asha", permissions: ["hr:view", "hr:config"] } as never });
@@ -44,6 +46,7 @@ beforeEach(() => {
   saveBlob.mockReset();
 });
 afterEach(() => {
+  vi.useRealTimers();
   if (root) act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";

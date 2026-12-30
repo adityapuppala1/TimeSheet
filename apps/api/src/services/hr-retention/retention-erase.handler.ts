@@ -105,6 +105,11 @@ export const RETENTION_ERASE_HANDLER: HrChangeHandler<HrRetentionErasePayload> =
   after: (payload) => `${AFTER_PREFIX}${payload.caseId}`,
   mask,
   apply,
+  // Somebody may have written for years in Buddy Chat, and all of it goes in the one transaction.
+  longApply: {
+    timeoutMs: 120_000,
+    tooLong: { code: "HR_ERASE_TOO_LONG", message: "This person has so much data that erasing it took too long, so nothing was erased. Try again at a quieter time." }
+  },
   // After the commit: the bytes are unreadable already; the files go now rather than overnight.
   afterApproved: async (ctx) => {
     await removeErasedHrDocumentFiles({ kind: "USER", userId: ctx.subjectUserId });

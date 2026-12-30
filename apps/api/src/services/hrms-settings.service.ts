@@ -83,7 +83,10 @@ const MODULE_SWITCH = {
   announcements: "announcementsEnabled",
   surveys: "surveysEnabled",
   training: "trainingEnabled",
-  connectors: "connectorsEnabled"
+  connectors: "connectorsEnabled",
+  benefits: "benefitsEnabled",
+  learning: "learningEnabled",
+  salary: "salaryEnabled"
 } as const satisfies Record<HrmsModule, keyof HrmsSettingsInput>;
 
 /** Names in the "<Label> is not included in this plan." refusal. */
@@ -103,7 +106,10 @@ const MODULE_LABEL: Record<HrmsModule, string> = {
   announcements: "Announcements",
   surveys: "Surveys",
   training: "Training",
-  connectors: "Outside services"
+  connectors: "Outside services",
+  benefits: "Benefits",
+  learning: "Learning courses",
+  salary: "Salary and tax"
 };
 
 /* ------------------------------------------------------------------ *
@@ -147,7 +153,10 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
     announcementsEnabled: z.boolean().optional(),
     surveysEnabled: z.boolean().optional(),
     trainingEnabled: z.boolean().optional(),
+    learningEnabled: z.boolean().optional(),
     connectorsEnabled: z.boolean().optional(),
+    benefitsEnabled: z.boolean().optional(),
+    salaryEnabled: z.boolean().optional(),
     positionRequired: z.boolean().optional(),
     overBudgetRule: z.enum(hrOverBudgetRules, "Choose who may go over budget.").optional()
   })
@@ -160,9 +169,11 @@ export const hrmsSettingsInputSchema: z.ZodType<HrmsSettingsInput> = z
 type PlanningEntitlements = Awaited<ReturnType<typeof getPlanningEntitlements>>;
 export type HrmsEntitlements = Pick<
   PlanningEntitlements,
-  "hrmsCoreEnabled" | "hrmsDocumentsEnabled" | "hrmsOnboardingEnabled" | "hrmsOffboardingEnabled" | "hrmsPayrollEnabled" | "hrmsPositionsEnabled" | "hrmsHiringEnabled" | "hrmsPerformanceEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsConnectorsEnabled" | "attendanceEnabled" | "hrDocumentStorageMb"
+  "hrmsCoreEnabled" | "hrmsDocumentsEnabled" | "hrmsOnboardingEnabled" | "hrmsOffboardingEnabled" | "hrmsPayrollEnabled" | "hrmsPositionsEnabled" | "hrmsHiringEnabled" | "hrmsPerformanceEnabled" | "hrmsHelpdeskEnabled" | "hrmsExpensesEnabled" | "hrmsAssetsEnabled" | "hrmsPayEnabled" | "hrmsAnnouncementsEnabled" | "hrmsSurveysEnabled" | "hrmsTrainingEnabled" | "hrmsBenefitsEnabled" | "hrmsLearningEnabled" | "hrmsConnectorsEnabled" | "hrmsSalaryEnabled" | "attendanceEnabled" | "hrDocumentStorageMb"
 >;
 
+const bothOn = (core: boolean, own: boolean | null | undefined): boolean => core && Boolean(own);
+const allOn = (...needed: ReadonlyArray<boolean | null | undefined>): boolean => needed.every(Boolean);
 function entitledModules(e: HrmsEntitlements): Record<HrmsModule, boolean> {
   const core = Boolean(e.hrmsCoreEnabled);
   return {
@@ -181,7 +192,10 @@ function entitledModules(e: HrmsEntitlements): Record<HrmsModule, boolean> {
     announcements: core && Boolean(e.hrmsAnnouncementsEnabled),
     surveys: core && Boolean(e.hrmsSurveysEnabled),
     training: core && Boolean(e.hrmsTrainingEnabled),
-    connectors: core && Boolean(e.hrmsHiringEnabled) && Boolean(e.hrmsConnectorsEnabled)
+    connectors: core && Boolean(e.hrmsHiringEnabled) && Boolean(e.hrmsConnectorsEnabled),
+    benefits: bothOn(core, e.hrmsBenefitsEnabled),
+    learning: [core, e.hrmsTrainingEnabled, e.hrmsLearningEnabled].every(Boolean),
+    salary: allOn(core, e.hrmsPayEnabled, e.hrmsPayrollEnabled, e.attendanceEnabled, e.hrmsSalaryEnabled)
   };
 }
 
@@ -196,6 +210,10 @@ function statusFrom(plan: Pick<HrmsStatus, "entitled" | "documentStorageMb">, s:
   ) as Record<HrmsModule, boolean>;
   // Outside services work on jobs, applications and offers.
   enabled.connectors &&= enabled.hiring;
+  // A learning course is a course of the training register.
+  enabled.learning &&= enabled.training;
+  // A run reads the agreed pay and the approved month.
+  enabled.salary &&= enabled.pay && enabled.payroll;
   return { entitled: { ...entitled }, enabled, documentStorageMb: plan.documentStorageMb };
 }
 
@@ -232,7 +250,10 @@ function toView(row: HrmsSettingsRow): HrmsSettingsView {
     announcementsEnabled: row.announcementsEnabled ?? false,
     surveysEnabled: row.surveysEnabled ?? false,
     trainingEnabled: row.trainingEnabled ?? false,
+    learningEnabled: row.learningEnabled ?? false,
     connectorsEnabled: row.connectorsEnabled ?? false,
+    benefitsEnabled: row.benefitsEnabled ?? false,
+    salaryEnabled: row.salaryEnabled ?? false,
     positionRequired: row.positionRequired ?? false,
     overBudgetRule: hrOverBudgetRules.find((r) => r === row.overBudgetRule) ?? "ANYONE",
     noticeDaysByType: notice.success ? notice.data : {},
@@ -287,7 +308,10 @@ const INPUT_KEYS = [
   "announcementsEnabled",
   "surveysEnabled",
   "trainingEnabled",
+  "learningEnabled",
   "connectorsEnabled",
+  "benefitsEnabled",
+  "salaryEnabled",
   "positionRequired",
   "overBudgetRule"
 ] as const satisfies readonly (keyof HrmsSettingsInput)[];
@@ -348,7 +372,10 @@ export async function saveHrmsSettings(actor: SettingsActor & { ip?: string }, b
     announcementsEnabled: parsed.announcementsEnabled ?? current.announcementsEnabled,
     surveysEnabled: parsed.surveysEnabled ?? current.surveysEnabled,
     trainingEnabled: parsed.trainingEnabled ?? current.trainingEnabled,
+    learningEnabled: parsed.learningEnabled ?? current.learningEnabled,
     connectorsEnabled: parsed.connectorsEnabled ?? current.connectorsEnabled,
+    benefitsEnabled: parsed.benefitsEnabled ?? current.benefitsEnabled,
+    salaryEnabled: parsed.salaryEnabled ?? current.salaryEnabled,
     positionRequired: parsed.positionRequired ?? current.positionRequired,
     overBudgetRule: parsed.overBudgetRule ?? current.overBudgetRule
   };
@@ -410,7 +437,10 @@ export async function saveHrmsSettings(actor: SettingsActor & { ip?: string }, b
       announcementsEnabled: input.announcementsEnabled,
       surveysEnabled: input.surveysEnabled,
       trainingEnabled: input.trainingEnabled,
+      learningEnabled: input.learningEnabled,
       connectorsEnabled: input.connectorsEnabled,
+      benefitsEnabled: input.benefitsEnabled,
+      salaryEnabled: input.salaryEnabled,
       positionRequired: input.positionRequired,
       overBudgetRule: input.overBudgetRule,
       updatedById: actor.id
@@ -475,7 +505,10 @@ const ALL_SWITCHES_OFF: HrmsSwitches = {
   announcementsEnabled: false,
   surveysEnabled: false,
   trainingEnabled: false,
-  connectorsEnabled: false
+  connectorsEnabled: false,
+  benefitsEnabled: false,
+  learningEnabled: false,
+  salaryEnabled: false
 };
 
 /** The column of every switch, for a read that takes nothing else. */
@@ -495,7 +528,10 @@ const SWITCH_COLUMNS = {
   announcementsEnabled: true,
   surveysEnabled: true,
   trainingEnabled: true,
-  connectorsEnabled: true
+  connectorsEnabled: true,
+  benefitsEnabled: true,
+  learningEnabled: true,
+  salaryEnabled: true
 } as const satisfies Record<keyof HrmsSwitches, true>;
 
 /** A status for a re-check inside a transaction that already holds its row locks (the HR change
@@ -530,7 +566,8 @@ export function forgetHrmsStatus(orgId: string): void {
 
 /** Why `module` cannot be used with this status, the core module first; null when it can. */
 export function hrmsModuleRefusal(status: Pick<HrmsStatus, "entitled" | "enabled">, module: HrmsModule): AppError | null {
-  const needed: HrmsModule[] = module === "connectors" ? ["core", "hiring"] : ["core"];
+  const neededBy: Partial<Record<HrmsModule, HrmsModule[]>> = { connectors: ["core", "hiring"], learning: ["core", "training"] };
+  const needed: HrmsModule[] = neededBy[module] ?? ["core"];
   const chain: HrmsModule[] = module === "core" ? ["core"] : [...needed, module];
   for (const m of chain) {
     if (!status.entitled[m]) return new AppError(403, `${MODULE_LABEL[m]} is not included in this plan.`, { code: "HRMS_NOT_IN_PLAN" });

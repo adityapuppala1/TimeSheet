@@ -9,14 +9,16 @@ import { HrLoadError } from "../components/people/hr-org-ui";
 import { HrEmptyState, HrPageHeader } from "../components/people/ui";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
-import { HR_PAY_NOTE, HR_PAY_REASON_LABELS } from "@timesheet/shared";
+import { HR_PAY_NOTE, HR_PAY_NOTE_WITH_SALARY, HR_PAY_REASON_LABELS } from "@timesheet/shared";
 import { monthDay } from "../lib/hr-exit-work";
 import { money } from "../lib/hr-pay";
 import { HR_PAY_KEY, PAY_QUERY, hrPayApi } from "../services/hr-pay-api";
+import { useSalaryModule } from "../lib/use-hr-salary";
 
 const since = (day: string) => `${monthDay(day)} ${day.slice(0, 4)}`;
 
 export function MyPayPage() {
+  const salary = useSalaryModule();
   const q = useQuery({ queryKey: [...HR_PAY_KEY, "mine"], queryFn: hrPayApi.mine, ...PAY_QUERY });
   const header = <HrPageHeader title="My pay" icon={IndianRupee} description="Your yearly pay, from the first day it applies." />;
   if (q.isLoading) return <div className="grid gap-4">{header}<Skeleton className="h-48 w-full" aria-busy="true" aria-label="Loading your pay" /></div>;
@@ -41,7 +43,7 @@ export function MyPayPage() {
             <p className="text-2xl font-bold tabular-nums">{`${money(current.total, current.pay.currency)} a year`}</p>
             <p className="text-xs text-muted-foreground">{`From ${since(current.effectiveFrom)}`}</p>
             <PayParts pay={current.pay} components={q.data.components ?? []} />
-            <NoteBox>{HR_PAY_NOTE}</NoteBox>
+            <NoteBox>{salary.enabled ? HR_PAY_NOTE_WITH_SALARY : HR_PAY_NOTE}</NoteBox>
           </WorkCard>
         ) : (
           <HrEmptyState icon={IndianRupee} title="No pay record yet" description="Ask HR if you need your figures." />

@@ -22,6 +22,7 @@ import { emptyHrWorld, hrWorldClient, type HrChangeWorld } from "../helpers/hr-c
 const actor = { id: "founder", role: "SUPER_ADMIN", permissions: ["users:manage"] as string[] };
 const spy = vi.hoisted(() => ({ callThrough: true, events: [] as string[] }));
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
@@ -80,13 +81,16 @@ const dayOffset = (n: number) => new Date(new Date(`${TODAY}T00:00:00Z`).getTime
 const EARLIER = new Date("2026-01-02T00:00:00Z");
 
 type Row = Record<string, any>;
-type AccessWorld = HrChangeWorld & { session: Row[]; calendarFeedToken: Row[]; passwordResetToken: Row[]; approvalDelegation: Row[]; mcpCredential: Row[] };
+type AccessWorld = HrChangeWorld & { buddyPrivatePerson: Row[]; session: Row[]; calendarFeedToken: Row[]; pushDevice: Row[]; passwordResetToken: Row[]; approvalDelegation: Row[]; mcpCredential: Row[] };
 
 /** The HR world plus the five credential tables (a local extension: the shared world changes only in Task 1). */
 function accessWorld(): AccessWorld {
   const world = Object.assign(emptyHrWorld(), {
+    // Nobody here ever set up Private chat; who did: tests/integration/buddy-private-ends.integration.test.ts.
+    buddyPrivatePerson: [] as Row[],
     session: [] as Row[],
     calendarFeedToken: [] as Row[],
+    pushDevice: [] as Row[],
     passwordResetToken: [] as Row[],
     approvalDelegation: [] as Row[],
     mcpCredential: [] as Row[]
@@ -100,6 +104,7 @@ function accessWorld(): AccessWorld {
     { id: "s-asha-old", userId: "asha", revokedAt: EARLIER },
     { id: "s-ravi-live", userId: "ravi", revokedAt: null }
   );
+  world.pushDevice.push({ id: "phone-asha", userId: "asha" }, { id: "phone-ravi", userId: "ravi" });
   world.calendarFeedToken.push({ id: "feed-asha", userId: "asha", tokenHash: "h1" }, { id: "feed-ravi", userId: "ravi", tokenHash: "h2" });
   world.passwordResetToken.push(
     { id: "reset-asha-unused", userId: "asha", usedAt: null },
@@ -160,6 +165,7 @@ describe("revokeUserAccess", () => {
     expect(byId(world.session, "s-ravi-live").revokedAt).toBeNull();
     // The feed token is deleted (revoking a feed deletes its row), only hers.
     expect(world.calendarFeedToken.map((r) => r.id)).toEqual(["feed-ravi"]);
+    expect(world.pushDevice.map((r) => r.id)).toEqual(["phone-ravi"]);
     // Unused reset links are deleted; a used one stays (history); Ravi's stays.
     expect(world.passwordResetToken.map((r) => r.id).sort()).toEqual(["reset-asha-used", "reset-ravi-unused"]);
     // MCP credentials act AS the person: hers are revoked.

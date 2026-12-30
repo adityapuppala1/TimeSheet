@@ -114,10 +114,39 @@ describe("every scheduled worker goes through runOncePerTick", () => {
   const server = fs.readFileSync(path.join(apiSrc, "server.ts"), "utf8");
   const started = [...server.matchAll(/import \{ (start\w+Worker) \} from "\.\/workers\/([\w-]+)\.worker\.js";/g)]
     .map(([, fn, file]) => ({ fn, file }))
+    .filter(({ file }) => file !== "buddy-watch" && file !== "buddy-search" && file !== "buddy-files")
     .filter(({ fn }) => new RegExp(`\\b${fn}\\(\\)`).test(server));
 
   it("finds the workers server.ts starts", () => {
     expect(started.length).toBeGreaterThan(25);
+  });
+
+  it("buddy-watch runs on every replica, because each writes down its own counters; what may happen once is claimed in the workspace's database", () => {
+    const watch = fs.readFileSync(path.join(apiSrc, "services/buddy/dashboard/watch.ts"), "utf8");
+    // Nothing is told or counted before the turn is taken. Two replicas at once: tests/integration/buddy-dashboard.integration.test.ts.
+    const [before, after] = watch.split('if (!(await takeTurn("checkedAt"');
+    expect(before).not.toMatch(/await (applyVerdicts|countIfDue)\(/);
+    expect(after).toMatch(/await applyVerdicts\(/);
+  });
+
+  it("buddy-search runs on every replica too: each knows only the workspaces it was asked about, and a chat is claimed in its own row", () => {
+    const fill = fs.readFileSync(path.join(apiSrc, "services/buddy/search/fill.ts"), "utf8");
+    // No message is read before the chat is claimed. Two replicas at once: tests/integration/buddy-search-index.integration.test.ts.
+    expect(fill.indexOf("withTurn(")).toBeGreaterThan(-1);
+    expect(fs.readFileSync(path.join(apiSrc, "workers/buddy-search.worker.ts"), "utf8")).toContain("switchedOn().length === 0) return;");
+  });
+
+  it("buddy-files runs on every replica as well: a file is claimed in its own row, and the daily test of the scanner by one of them", () => {
+    const read = (file: string) => fs.readFileSync(path.join(apiSrc, file), "utf8");
+    // Nothing is opened before the row says who is at it. Servers that stop or overlap: tests/integration/buddy-files-upkeep.integration.test.ts.
+    const next = read("services/buddy/files/check.ts").split("export async function checkNext")[1];
+    expect(next.indexOf("await claim(orgId)")).toBeGreaterThan(-1);
+    expect(next.indexOf("await claim(orgId)")).toBeLessThan(next.indexOf("look("));
+    // And nothing is claimed while the scanner is not trusted.
+    expect(next.indexOf("await trustNow()")).toBeGreaterThan(-1);
+    expect(next.indexOf("await trustNow()")).toBeLessThan(next.indexOf("await claim(orgId)"));
+    expect(read("services/buddy/files/scanner.ts")).toMatch(/if \(count === 1\) \{\s+const \{ found, began \} = await testOnce\(/);
+    expect(read("workers/buddy-files.worker.ts")).toContain("switchedOn().length === 0) return;");
   });
 
   it.each(started.map(({ file }) => [file]))("%s claims each tick for the deployment", (file) => {

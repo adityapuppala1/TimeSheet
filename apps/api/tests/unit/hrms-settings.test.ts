@@ -31,6 +31,9 @@ function freshRow(): Row {
     announcementsEnabled: false,
     surveysEnabled: false,
     trainingEnabled: false,
+    benefitsEnabled: false,
+    learningEnabled: false,
+    salaryEnabled: false,
     connectorsEnabled: false,
     positionRequired: false,
     overBudgetRule: "ANYONE",
@@ -70,6 +73,9 @@ const TEAM = {
   hrmsAnnouncementsEnabled: false,
   hrmsSurveysEnabled: false,
   hrmsTrainingEnabled: false,
+  hrmsBenefitsEnabled: false,
+  hrmsLearningEnabled: false,
+  hrmsSalaryEnabled: false,
   hrmsConnectorsEnabled: false,
   attendanceEnabled: true,
   hrDocumentStorageMb: 2048
@@ -126,6 +132,9 @@ const ALL_ON = {
   announcementsEnabled: false,
   surveysEnabled: false,
   trainingEnabled: false,
+  benefitsEnabled: false,
+  learningEnabled: false,
+  salaryEnabled: false,
   connectorsEnabled: false,
   noticeDaysByType: {},
   probationReviewCheckpoints: [30, 60, 90],
@@ -148,14 +157,14 @@ beforeEach(() => {
 describe("computeHrmsStatus", () => {
   it("TEAM-like entitlements with every switch on: offboarding and payroll stay off", () => {
     const s = computeHrmsStatus(TEAM, ALL_ON);
-    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
-    expect(s.enabled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
+    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, benefits: false, connectors: false, learning: false, salary: false });
+    expect(s.enabled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, benefits: false, connectors: false, learning: false, salary: false });
     expect(s.documentStorageMb).toBe(2048);
   });
 
   it("core switched off: every module reads not enabled, entitlement unchanged", () => {
     const s = computeHrmsStatus(TEAM, { ...ALL_ON, enabled: false });
-    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
+    expect(s.entitled).toEqual({ core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: true, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, benefits: false, connectors: false, learning: false, salary: false });
     expect(Object.values(s.enabled).every((v) => v === false)).toBe(true);
   });
 
@@ -353,7 +362,7 @@ describe("outside services", () => {
 });
 
 describe("modules that are not built yet", () => {
-  const SWITCHES = { performance: "performanceEnabled", helpdesk: "helpdeskEnabled", expenses: "expensesEnabled", assets: "assetsEnabled", pay: "payEnabled", announcements: "announcementsEnabled", surveys: "surveysEnabled", training: "trainingEnabled", connectors: "connectorsEnabled" } as const;
+  const SWITCHES = { performance: "performanceEnabled", helpdesk: "helpdeskEnabled", expenses: "expensesEnabled", assets: "assetsEnabled", pay: "payEnabled", announcements: "announcementsEnabled", surveys: "surveysEnabled", training: "trainingEnabled", benefits: "benefitsEnabled", connectors: "connectorsEnabled", learning: "learningEnabled", salary: "salaryEnabled" } as const;
 
   it("are in the plan when it sells them, and on only when switched on", () => {
     const sold = { ...TEAM, hrmsPerformanceEnabled: true, hrmsHelpdeskEnabled: true, hrmsExpensesEnabled: true, hrmsAssetsEnabled: true, hrmsPayEnabled: true };
@@ -420,7 +429,7 @@ describe("saveHrmsSettings without an HR key ring", () => {
 describe("shared canViewHrms / canConfigureHrms", () => {
   it("the key only (SUPER_ADMIN through its seeded grant); never the role name, never a signed-out caller", async () => {
     const { canViewHrms, canConfigureHrms, hrmsModules, HRMS_DEFAULT_CHECKPOINTS } = await import("@timesheet/shared");
-    expect(hrmsModules).toEqual(["core", "documents", "onboarding", "offboarding", "payroll", "positions", "hiring", "performance", "helpdesk", "expenses", "assets", "pay", "announcements", "surveys", "training", "connectors"]);
+    expect(hrmsModules).toEqual(["core", "documents", "onboarding", "offboarding", "payroll", "positions", "hiring", "performance", "helpdesk", "expenses", "assets", "pay", "announcements", "surveys", "training", "connectors", "benefits", "learning", "salary"]);
     expect(HRMS_DEFAULT_CHECKPOINTS).toEqual([30, 60, 90]);
     expect(canViewHrms({ role: "SUPER_ADMIN", permissions: [] })).toBe(false);
     expect(canViewHrms({ role: "SUPER_ADMIN", permissions: ["hr:view", "hr:config"] })).toBe(true);
@@ -443,7 +452,7 @@ describe("getHrmsStatus", () => {
     row = { ...freshRow(), enabled: true, documentsEnabled: true };
     const status = await getHrmsStatus();
     expect(entitlementsCalls).toHaveBeenCalledWith("org-1");
-    expect(status.enabled).toEqual({ core: true, documents: true, onboarding: false, offboarding: false, payroll: false, positions: false, hiring: false, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false });
+    expect(status.enabled).toEqual({ core: true, documents: true, onboarding: false, offboarding: false, payroll: false, positions: false, hiring: false, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, benefits: false, connectors: false, learning: false, salary: false });
   });
 
   it("fails closed: a control-plane error is not read as 'entitled'", async () => {

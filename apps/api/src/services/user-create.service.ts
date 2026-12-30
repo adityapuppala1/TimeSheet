@@ -43,6 +43,7 @@ import { passwordSignInRefused } from "./password-sign-in.js";
 import { assertValidManager } from "./reporting-line.service.js";
 import { assertSeatAvailable, syncSeatsAfterChange, type SeatHeadroom } from "./seats.service.js";
 import { issueSetPasswordLink } from "./set-password-link.service.js";
+import { ACTOR_TX, lockActor, noteSignIn, orBusy, type Actor } from "./sign-in-people.js";
 import { cleanProfileFields } from "./user-csv.service.js";
 import { assertMayGrant } from "./user-authority.service.js";
 import { rememberWorkspaceMembership, tenantBaseUrl } from "./workspace-directory.service.js";
@@ -335,7 +336,9 @@ export function withEmployeeCode(prepared: PreparedUserCreate, code: string): Pr
  * anything else is rethrown. `strictIndex: true` (conversion, plan 4b D9) drops that fallback: a P2002 that names no
  * index is rethrown as it is, for the caller to treat as contention.
  */
-export async function insertUserTx(tx: Prisma.TransactionClient, prepared: PreparedUserCreate, actorId: string, options: { strictIndex?: boolean } = {}) {
+export async function insertUserTx(tx: Prisma.TransactionClient, prepared: PreparedUserCreate, actor: Actor, options: { strictIndex?: boolean } = {}) {
+  // Whoever makes the account is asked again first: signed out meanwhile, or with another role now, they make none.
+  const by = await (await lockActor(tx, actor, [], prepared.data.managerId ? [prepared.data.managerId] : []))();
   const user = await tx.user.create({ data: { ...prepared.data, notificationPreference: { create: {} } } }).catch((error: unknown) => {
     if (!isUniqueViolation(error)) throw error;
     const index = uniqueIndexOf(error);
@@ -345,7 +348,10 @@ export async function insertUserTx(tx: Prisma.TransactionClient, prepared: Prepa
     throw error;
   });
   await replaceHeldRoles(user.id, prepared.heldRoles, tx);
-  await auditTx(tx, actorId, "user.created", "User", user.id);
+  await noteSignIn(tx, by, "CREATED", { ofId: user.id });
+  // Typed by whoever makes the account, or shown to them.
+  if (prepared.credential === "temporary-password") await noteSignIn(tx, by, "PASSWORD", { ofId: user.id });
+  await auditTx(tx, actor.id, "user.created", "User", user.id);
   return user;
 }
 
@@ -360,7 +366,7 @@ async function workspaceName(orgId: string): Promise<string> {
  * signs in through SSO only gets the sign-in page, and no link is issued at all (an unused credential is still one).
  * Sensitive: the body carries a live link, so it stays out of EmailLog bodies and the super-admin BCC.
  */
-async function sendInviteEmail(user: CreatedUser): Promise<MailOutcome> {
+export async function sendInviteEmail(user: CreatedUser): Promise<MailOutcome> {
   // Logs say which step failed, by user id and error code only: never the address, never the SMTP text.
   let vars: { name: string; workspaceName: string; actionUrl: string; actionLabel: string };
   try {
@@ -394,7 +400,7 @@ async function inviteVars(user: CreatedUser) {
   const { orgId } = requireTenantContext();
   const name = await workspaceName(orgId);
   const ssoOnly = await passwordSignInRefused(orgId);
-  const actionUrl = ssoOnly ? `${tenantBaseUrl()}/login` : await issueSetPasswordLink(user.id, INVITE_LINK_TTL_MS);
+  const actionUrl = ssoOnly ? `${tenantBaseUrl()}/login` : await issueSetPasswordLink(user, INVITE_LINK_TTL_MS);
   const actionLabel = ssoOnly ? "Sign in with your company account" : "Choose your password";
   return { name: user.name, workspaceName: name, actionUrl, actionLabel };
 }
@@ -452,7 +458,7 @@ function mailAuditMetadata(invite: boolean, mail: FinishResult["welcomeEmail"]):
  */
 export async function createUser(actor: UserCreateActor, input: CreateUserInput, options: CreateUserOptions) {
   const prepared = await prepareUserCreate(actor, input, options);
-  const user = await prisma.$transaction((tx) => insertUserTx(tx, prepared, actor.id));
+  const user = await prisma.$transaction((tx) => insertUserTx(tx, prepared, actor), ACTOR_TX).catch(orBusy("Someone else is changing accounts right now. Try again."));
   const { welcomeEmail } = await finishUserCreate(prepared, user, actor.id);
   // Secrets stripped (utils/user-secrets.ts): create returns every scalar, and the bcrypt hash has no business in a browser.
   return { user: withoutUserSecrets(user), generatedPassword: prepared.generatedPassword, welcomeEmail };

@@ -242,13 +242,13 @@ export const hrAiFeatures = ["DEPARTMENT_MATCH", "JOB_DESCRIPTION", "RESUME_FILL
   "POLICY_ANSWERS", "CASE_REPLY", "CASE_CATEGORY", "RECEIPT_FILL",
   "EXIT_HANDOVER", "EXIT_THEMES",
   "HR_BRIEFING", "REPORT_QUESTIONS",
-  "ANNOUNCEMENT_WORDING", "SURVEY_THEMES"
+  "ANNOUNCEMENT_WORDING", "SURVEY_THEMES",
+  "COURSE_DRAFT"
 ] as const;
 export type HrAiFeature = (typeof hrAiFeatures)[number];
 /** Switches whose helper is not built yet: hidden in the settings, and the API refuses to switch one on (409 HR_AI_NOT_READY).
  *  The phase that builds a helper deletes its line, and nothing else. */
-export const HR_AI_FEATURES_NOT_READY: readonly HrAiFeature[] = [];
+export const HR_AI_FEATURES_NOT_READY: readonly HrAiFeature[] = Object.freeze<HrAiFeature[]>([]);
 export function isHrAiFeatureReady(feature: HrAiFeature): boolean {
-  // eslint-disable-next-line sonarjs/no-empty-collection -- the next phase that adds a switch puts it in the list first
   return !HR_AI_FEATURES_NOT_READY.includes(feature);
 }

@@ -29,8 +29,8 @@ export const everNamed = (body: Pick<PrivateBody, "aboutIds" | "namedEver">): st
 /** The names the sender gave. In a body from before this was kept, nobody can tell, so all present names count. */
 export const senderNamed = (body: Pick<PrivateBody, "aboutIds" | "namedBySender">): string[] => body.namedBySender ?? body.aboutIds;
 
-/** Who may never read a report as a member: everyone ever named in it, and whoever raised it. */
-export const shutOutOf = (report: { raisedById: string; body: Pick<PrivateBody, "aboutIds" | "namedEver"> }): string[] => [...everNamed(report.body), report.raisedById];
+/** Who may never read a report as a member: everyone ever named in it, whoever raised it, and whoever is kept out without a word about it. */
+export const shutOutOf = (report: { raisedById: string; body: Pick<PrivateBody, "aboutIds" | "namedEver" | "keptOut"> }): string[] => [...everNamed(report.body), report.raisedById, ...(report.body.keptOut ?? [])];
 
 /** The last day something is kept that is kept `years` years from `day`. */
 export const keptUntil = (day: string, years: number): Date => {

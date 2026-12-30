@@ -19,6 +19,7 @@ import { HR_ORG_PERSON_WHERE, hrOrgPersonOf, hrOrgTransaction, ipOf, loadHrOrgPe
 import { nextHrCodes } from "../hr-positions/position-shared.js";
 import { tellHrExpense } from "../hr-support/notices.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
+import { assertSalaryTakes } from "../hr-salary/expense-door.js";
 import { claimBatched, claimForbidden, claimInvalid, claimNotFound, claimState, lockHrExpenseClaims, ownApproval, ownClaim, type HrExpenseClaimRecord } from "./access.js";
 import { expenseRowsOf, projectNames } from "./claim-views.js";
 import { moneyText } from "./money.js";
@@ -93,7 +94,8 @@ async function rowsOf(batches: readonly BatchRecord[]): Promise<HrExpenseBatchRo
     createdAt: b.createdAt.toISOString(),
     createdBy: hrOrgPersonOf(people, b.createdById),
     paidOn: b.paidOn && dayText(b.paidOn),
-    reference: b.reference
+    reference: b.reference,
+    salaryMonth: b.salaryMonth
   }));
 }
 
@@ -114,13 +116,14 @@ export async function getHrExpenseBatch(actor: HrHiringActor, id: string): Promi
   const [row] = await rowsOf([batch]);
   const open = batch.status === "OPEN";
   const barred = claims.some((c) => c.personId === actor.id) || (open && (await approvedByActor(prisma, actor, claims)).refused.length > 0);
-  return { ...row, items: await expenseRowsOf(claims), can: { markPaid: open && !barred, cancel: open, download: batch.status !== "CANCELLED" } };
+  return { ...row, items: await expenseRowsOf(claims), can: { markPaid: open && !barred && batch.salaryMonth === null, cancel: open && batch.salaryRunId === null, download: batch.status !== "CANCELLED" && batch.salaryMonth === null } };
 }
 
 /** For the bank run. Cells are safe in a spreadsheet; it holds no bank details. */
 export async function hrExpenseBatchCsv(actor: HrHiringActor, id: string): Promise<{ name: string; text: string }> {
   const { batch, claims } = await loadBatch(actor, id);
   if (batch.status === "CANCELLED") throw claimState("This batch was cancelled, so there is nothing to pay.");
+  if (batch.salaryMonth !== null) throw claimState("This batch is paid with the salary, so there is no file for the bank: it would be paid twice.");
   const [people, projects] = await Promise.all([prisma.user.findMany({ where: { id: { in: claims.map((c) => c.personId) } }, select: { id: true, name: true, employeeCode: true } }), projectNames(claims.map((c) => c.projectId))]);
   const lines = claims.map((c) => {
     const person = people.find((p) => p.id === c.personId);
@@ -134,9 +137,10 @@ export async function hrExpenseBatchCsv(actor: HrHiringActor, id: string): Promi
 /* ---------- Writing ---------- */
 
 export async function createHrExpenseBatch(actor: HrHiringActor, body: unknown): Promise<HrExpenseBatchView> {
-  const { claimIds } = hrExpenseBatchCreateSchema.parse(body);
+  const { claimIds, salaryMonth = null } = hrExpenseBatchCreateSchema.parse(body);
   await assertPays(actor);
   await assertHrmsModuleEnabled("expenses");
+  if (salaryMonth !== null) await assertHrmsModuleEnabled("salary");
   const id = randomUUID();
   await hrOrgTransaction(
     async (tx) => {
@@ -148,11 +152,12 @@ export async function createHrExpenseBatch(actor: HrHiringActor, body: unknown):
       if ((await tx.hrExpenseBatchClaim.count({ where: { liveKey: { in: claimIds } } })) > 0) throw claimBatched();
       const [{ currency }] = claims;
       if (claims.some((c) => c.currency !== currency)) throw mixedCurrency();
+      if (salaryMonth !== null) await assertSalaryTakes(tx, salaryMonth, currency);
       const total = hrSumMoney(claims.map((c) => (c.total === null ? "0" : moneyText(c.total, currency))), currency);
       const [code] = await nextHrCodes(tx, "EXPENSE_BATCH");
-      const batch = await tx.hrExpenseBatch.create({ data: { id, code, status: "OPEN", currency, total, createdById: actor.id } });
+      const batch = await tx.hrExpenseBatch.create({ data: { id, code, status: "OPEN", currency, total, createdById: actor.id, salaryMonth } });
       await tx.hrExpenseBatchClaim.createMany({ data: claims.map((c) => ({ batchId: id, claimId: c.id, liveKey: c.id })) });
-      await auditBatch(tx, actor, "created", batch, { claims: claims.map((c) => c.code) });
+      await auditBatch(tx, actor, "created", batch, { claims: claims.map((c) => c.code), ...(salaryMonth === null ? {} : { salaryMonth }) });
     },
     (names) => (names.some((n) => n.includes("liveKey")) ? claimBatched() : null)
   );
@@ -177,6 +182,7 @@ export async function payHrExpenseBatch(actor: HrHiringActor, id: string, body: 
   if (paidOn > hrChecklistToday()) throw claimInvalid("The day it was paid cannot be in the future.");
   const paid = await hrOrgTransaction(async (tx) => {
     const { batch, claims } = await lockOpenBatch(tx, id);
+    if (batch.salaryMonth !== null) throw claimState("This batch is paid with the salary, so it can't be paid here as well. Cancel it to pay it by hand.");
     const alone = await assertMayPay(tx, actor, claims);
     await tx.hrExpenseClaim.updateMany({ where: { id: { in: claims.map((c) => c.id) } }, data: { status: "PAID", paidAt: new Date(), version: { increment: 1 } } });
     await tx.hrExpenseBatch.update({ where: { id }, data: { status: "PAID", paidOn: new Date(`${paidOn}T00:00:00.000Z`), reference: reference || null, paidById: actor.id }, select: { id: true } });
@@ -193,6 +199,7 @@ export async function cancelHrExpenseBatch(actor: HrHiringActor, id: string): Pr
   await assertPays(actor);
   await hrOrgTransaction(async (tx) => {
     const { batch } = await lockOpenBatch(tx, id);
+    if (batch.salaryRunId !== null) throw claimState("An approved salary run pays this batch, so it can't be cancelled.");
     await tx.hrExpenseBatchClaim.updateMany({ where: { batchId: id }, data: { liveKey: null } });
     await tx.hrExpenseBatch.update({ where: { id }, data: { status: "CANCELLED" }, select: { id: true } });
     await auditBatch(tx, actor, "cancelled", batch);

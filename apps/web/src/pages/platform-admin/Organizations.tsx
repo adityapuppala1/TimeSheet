@@ -35,6 +35,7 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../co
 import { Textarea } from "../../components/ui/textarea";
 import { toast } from "../../components/ui/toaster";
 import { cn } from "../../lib/utils";
+import { PrivateResetWarning } from "../../components/PrivateResetWarning";
 import { platformAdminOrgApi, type OrgListRow, type OrgStatus, type PlanTier, type ResetAdminPasswordResult } from "../../services/platform-admin-api";
 import { exportCsv, type CsvColumn } from "../../utils/console-csv";
 import { endOfDayIso, hasLiveTrial, trialEditNote } from "../../utils/org-trial";
@@ -561,6 +562,7 @@ function RescueAdminDialogInner({ org, onOpenChange }: { org: OrgListRow; onOpen
                 Only an existing super admin of this workspace can be reset from here - this never creates an account. Confirm who is asking through a channel you
                 trust first: you are about to hand out access to their whole workspace.
               </p>
+              <PrivateResetWarning show={org.privateChatPossible === true} />
               <FieldGrid cols={1}>
                 <Field label="Super admin email" htmlFor="rescue-email">
                   <Input id="rescue-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@acme.com" />

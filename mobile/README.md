@@ -1,0 +1,112 @@
+# TimeSphere phone apps
+
+> **Audience:** whoever builds and publishes the apps · **Type:** how-to · Index: [docs/README.md](../docs/README.md)
+
+One app for all workspaces. It asks for the address of a workspace and then shows that workspace's own web app. Why it is made this way,
+what it protects against, and what is missing: [the plan](../docs/superpowers/plans/2026-12-29-phone-apps.md).
+
+**State.** Android is built and was tried in an emulator, not yet on a real phone. **The iPhone app has never been built or run.** Nothing is published.
+
+| Not in the app yet | What people do instead |
+| --- | --- |
+| Single sign-on | Sign in with email and password, or use the browser |
+| Push notifications | Install the web app from the browser, which has them |
+| Links in mails opening the app | They open in the browser. For servers the app does not know in advance this is not possible |
+| Certificates of a company's own authority | The workspace needs a public certificate |
+
+## What is where
+
+| Folder | What |
+| --- | --- |
+| `www/` | The start page |
+| `native/files.js` | Runs in a workspace's page and hands downloads to the app. Used by both apps |
+| `rules/cases.json` | Which addresses are accepted, and what may open where. The tests of both apps read it |
+| `capacitor.config.json` | Settings of the start page's web view. Leave `CapacitorCookies` disabled: it would mix the cookies of the workspaces. `npx cap sync` copies the file into both apps |
+| `android/`, `ios/` | The two apps |
+| `store/` | Texts for the stores, in draft |
+
+The version is the one in `VERSION` at the top of the repository. 9.0.1 has the store's build number 90001.
+
+## What you must have
+
+- A **Google Play** developer account and an **Apple** Developer Program membership. Both cost money and check who you are.
+- **Your own signing key for Android**, kept outside this repository, with a copy in a safe place. Apple's certificates are made by Xcode.
+- For an iPhone build: a Mac with Xcode 26 or newer, or a cloud service with Macs.
+- A public page with your privacy policy, and a test workspace with a test account. Both stores ask for them.
+
+The app id is `app.timesphere.mobile`. After the first upload to a store it can never change.
+
+## Android
+
+Needs Node 22, JDK 21, and the Android SDK with platform 36 and build-tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME`.
+
+```
+cd mobile
+npm ci
+npx cap sync android
+cd android
+./gradlew testDebugUnitTest lintRelease
+./gradlew assembleDebug                    # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleForTesters               # app/build/outputs/apk/forTesters/app-forTesters.apk
+./gradlew bundleRelease assembleRelease    # unsigned, in app/build/outputs
+```
+
+| Build | For | Rules |
+| --- | --- | --- |
+| `debug` | The person who works on the app | Takes plain http and a certificate the phone does not trust, but only from `localhost`, `127.0.0.1` and private network addresses (10.x, 172.16-31.x, 192.168.x). A server with a real name needs a good certificate here too. Web view debugging is on, and what pages write to the console is in the phone's log |
+| `forTesters` | Testers | The rules of a release. Its own id (`app.timesphere.mobile.tester`) and name, "TimeSphere (test)", so it can stand beside the app from the store. Signed with the debug key of the computer that built it: install an update from the same computer, or remove the app first |
+| `release` | The stores | Unsigned until you sign it |
+
+Never give a debug build to employees, and never put a tester build in a store.
+
+**Sign.** Make the key once, in a folder outside the repository:
+
+```
+keytool -genkeypair -v -keystore <folder>/timesphere-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then sign the bundle for each version. `jarsigner` asks for the password; don't write it in a script:
+
+```
+jarsigner -keystore <folder>/timesphere-upload.jks app/build/outputs/bundle/release/app-release.aab upload
+```
+
+For an APK that you give out yourself, use the SDK's `zipalign -P 16 4 in.apk out.apk`, then `apksigner sign --ks <folder>/timesphere-upload.jks out.apk`.
+
+**Publish.** In the Play Console make the app, turn on Play App Signing, and upload the signed bundle to **internal testing** first. Fill in
+the texts and the data safety form from [store/](store/listing.md). Try it on real phones, then ask for production. New personal accounts
+must first run a closed test; the console says how long and with how many people.
+
+## iPhone (unbuilt and untested)
+
+The project was made on Windows. Expect to correct small things at the first build. On a Mac:
+
+1. `cd mobile && npm ci && npm run ios:version && npx cap sync ios`
+2. `cd ios/App/WorkspaceRules && swift test`. This checks the address and navigation rules without a phone.
+3. Open `mobile/ios/App/App.xcodeproj` in Xcode and let it load the packages. Under **Signing & Capabilities** choose your team.
+4. Run it in a simulator, then on a real iPhone. Go through the list below.
+5. **Product > Archive**, then **Distribute App > App Store Connect**. Try it with TestFlight before you send it for review.
+
+Without a Mac, use a cloud service with macOS (for example GitHub Actions `macos` machines, Codemagic or Xcode Cloud) and the same steps. The archive step is:
+
+```
+xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination "generic/platform=iOS" \
+  -archivePath build/App.xcarchive -allowProvisioningUpdates archive
+```
+
+Keep the signing files in the service's secret store. Look especially at these, which could not be tried: downloads (`WorkspaceViewController.swift`,
+and that nothing stays in the app's temporary folder after the sheet is closed), the camera question for each workspace, dark mode, and whether removing a workspace also ends its sign-in. Apple may ask why this is an app and not a website
+(guideline 4.2): name the camera, the files and the several workspaces, and give the reviewer a test account.
+
+## Try before each release
+
+A wrong address; sign-in with password and second step; close the app and open it again, with and without "Remember me"; "Change workspace" (hold the icon), which signs nobody out; upload a file and
+a photo; download a PDF and an export, open, save and cancel them; a link to another website; the back button; flight mode and "Try again"; dark
+mode; the keyboard over a long form; a second workspace, and removing one; camera and location, which each workspace has to ask for again, and changing the answer under "Permissions" in the list.
+
+## Updating
+
+- **Capacitor 9** needs Android platform 37: install it, run `npx cap migrate`, and go through the list above.
+- Google asks every year for a newer target version (`android/variables.gradle`).
+- **Gradle:** change `distributionUrl` and `distributionSha256Sum` together. The sum is at the address of the zip with `.sha256` after it.
+- `npm run icons` makes the icons again from the web app's icon. It uses the packages of the repository's root (`npm ci` there first).

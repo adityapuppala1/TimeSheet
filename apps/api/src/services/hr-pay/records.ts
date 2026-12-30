@@ -65,6 +65,9 @@ export async function loadPayRecords(db: Tx, userIds: readonly string[], where: 
   });
 }
 
+/** Has a record that holds on or before this day been approved after that time? For the months of a salary that is paid already. */
+export const payApprovedLate = async (db: Tx, after: Date, day: string): Promise<boolean> => (await db.hrPayRecord.count({ where: { approvedAt: { gt: after }, effectiveFrom: { lte: dateKeyToUtc(day) }, liveKey: { not: null } } })) > 0;
+
 /** Pure: the record that counts on a day: the latest live one that has started. `records`: newest first, of one person. */
 export const payInForce = <T extends { effectiveFrom: string; live: boolean }>(records: readonly T[], day: string): T | null => records.find((r) => r.live && r.effectiveFrom <= day) ?? null;
 

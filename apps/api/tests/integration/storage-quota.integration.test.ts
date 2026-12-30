@@ -21,6 +21,8 @@ const onePage = <T>(rows: T[]) => ({ findMany: async (args: { cursor?: unknown }
 
 /** The few reads the walk and the warnings make of a tenant database: one live timesheet attachment, `a.pdf`. */
 const tenantClient = {
+  // What Buddy Chat's files take, by their rows.
+  $queryRaw: async () => [{ held: 200 }],
   attachment: onePage([{ id: "att-1", url: `/uploads/${ORG}/a.pdf`, storageKey: `${ORG}/a.pdf` }]),
   ticketAttachment: onePage([]),
   leaveRequest: onePage([]),
@@ -79,21 +81,23 @@ describe("storage holds on a real control database", () => {
     await fs.writeFile(path.join(trees.hr, ORG, "doc.bin"), Buffer.alloc(500));
 
     const usage = await inOrg(() => recountWorkspaceStorage(trees));
-    expect(usage.breakdown).toEqual({ attachments: 3000, hrDocuments: 500, avatars: 0, logo: 0 });
-    expect(usage.usedBytes).toBe(3500);
+    expect(usage.breakdown).toEqual({ attachments: 3000, hrDocuments: 500, avatars: 0, logo: 0, buddyFiles: 1024 * 1024 });
+    // Counted to the byte, and shown in whole megabytes.
+    expect(usage.usedBytes).toBe(1024 * 1024);
     expect(usage.limitBytes).toBe(LIMIT_MB * 1024 * 1024);
     const row = await controlPrisma.orgStorageUsage.findUniqueOrThrow({ where: { organizationId: ORG } });
     expect(row.warnedLevel).toBe(0);
+    expect(row.usedBytes).toBe(3700);
 
     // The walk's write is conditional on scannedAt (another replica's walk wins); on a real database that
     // must still match a never-counted row (scannedAt IS NULL) and a counted one (an exact DATETIME(3)).
     await controlPrisma.orgStorageUsage.delete({ where: { organizationId: ORG } });
     const first = await inOrg(() => recountWorkspaceStorage(trees));
-    expect(first.usedBytes).toBe(3500);
+    expect(first.usedBytes).toBe(1024 * 1024);
     expect(first.countedAt).not.toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = await inOrg(() => recountWorkspaceStorage(trees));
-    expect(second.usedBytes).toBe(3500);
+    expect(second.usedBytes).toBe(1024 * 1024);
     expect(new Date(second.countedAt!).getTime()).toBeGreaterThan(new Date(first.countedAt!).getTime());
   });
 });

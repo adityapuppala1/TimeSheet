@@ -43,7 +43,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { platformCapabilities, platformRoleHas } from "@timesheet/shared";
+import { buddyPlanQuotas, neverInTier, platformCapabilities, platformRoleHas, type PlanTier } from "@timesheet/shared";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -60,7 +60,8 @@ import {
   platformRevenueApi,
   type FeatureOverrideEffect,
   type OrgOverrideView,
-  type TimelineEntry
+  type TimelineEntry,
+  PLAN_QUOTAS
 } from "../../services/platform-admin-api";
 import {
   ConsolePage,
@@ -80,7 +81,7 @@ import {
 } from "./console-ui";
 import { HealthBandPill, HealthSignals } from "./health-ui";
 import { MicrosoftSignInFlag } from "./MicrosoftSignInFlag";
-import { orgPlanAccessKey } from "./plan-access-ui";
+import { orgPlanAccessKey, TIER_NAME } from "./plan-access-ui";
 import { WorkspaceModules } from "./WorkspaceModules";
 import { usePlatformAdminAuthStore } from "../../store/platform-admin-auth";
 import { runInBackground } from "../../lib/run-in-background";
@@ -585,6 +586,10 @@ export function FeatureOverridesCard({ orgId }: { orgId: string }) {
   // What the Modules card holds is neither sent by the server here nor touched by a save.
   const listed = view?.classified ?? [];
   const offered = view?.available ?? [];
+  /* Kept from a higher plan: this tier can never have it, so it is neither offered nor a grant. */
+  const never = (key: string) => view !== undefined && neverInTier(view.effectiveTier as PlanTier, key);
+  const tierName = view ? (TIER_NAME[view.effectiveTier as PlanTier] ?? view.effectiveTier) : "";
+  const nameOfKey = (key: string) => PLAN_QUOTAS.find((q) => q.key === key && (buddyPlanQuotas as readonly string[]).includes(key))?.label ?? key;
   const editing = draft !== null;
   /* Judged against the tier as it stands, using the same classification the server will apply — so
      the warning the operator reads and the refusal they would get cannot disagree. */
@@ -672,11 +677,15 @@ export function FeatureOverridesCard({ orgId }: { orgId: string }) {
         <ul className="grid gap-2">
           {listed.map((entry) => (
             <li key={entry.key} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-sm">
-              <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.key}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs">{nameOfKey(entry.key)}</span>
               <span className="tabular-nums text-muted-foreground">
                 plan {String(entry.tierValue)} → <span className="font-semibold text-foreground">{String(entry.overrideValue)}</span>
               </span>
-              <Badge variant={OVERRIDE_EFFECT_VARIANT[entry.effect]}>{OVERRIDE_EFFECT_LABEL[entry.effect]}</Badge>
+              {never(entry.key) ? (
+                <Badge variant="muted">{`No effect on ${tierName}`}</Badge>
+              ) : (
+                <Badge variant={OVERRIDE_EFFECT_VARIANT[entry.effect]}>{OVERRIDE_EFFECT_LABEL[entry.effect]}</Badge>
+              )}
             </li>
           ))}
         </ul>
@@ -749,21 +758,26 @@ export function FeatureOverridesCard({ orgId }: { orgId: string }) {
               .map((entry) => {
                 const current = draft?.[entry.key];
                 const grants = typeof current === "number" && typeof entry.tierValue === "number" && current > entry.tierValue;
+                const buddy = (buddyPlanQuotas as readonly string[]).includes(entry.key);
                 return (
                   <li
                     key={entry.key}
                     className={cn("flex min-w-0 flex-wrap items-center gap-2 rounded-lg border p-3 text-sm", grants ? "border-warning/40 bg-warning/10" : "border-border")}
                   >
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={entry.key}>
-                      {entry.key}
-                    </span>
+                    {buddy ? (
+                      <span className="min-w-0 flex-1 basis-40 break-words text-xs font-medium">{PLAN_QUOTAS.find((q) => q.key === entry.key)?.label}</span>
+                    ) : (
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={entry.key}>
+                        {entry.key}
+                      </span>
+                    )}
                     <span className="shrink-0 text-[11px] text-muted-foreground">plan: {String(entry.tierValue)}</span>
                     <input
                       type="number"
                       min={0}
                       step={1}
                       inputMode="numeric"
-                      aria-label={`${entry.key} override`}
+                      aria-label={`${nameOfKey(entry.key)} override`}
                       placeholder="—"
                       className="h-8 w-24 shrink-0 rounded-md border border-border bg-background px-2 text-right text-sm tabular-nums"
                       value={current === undefined ? "" : String(current)}
@@ -801,6 +815,18 @@ export function FeatureOverridesCard({ orgId }: { orgId: string }) {
                   </li>
                 );
               })}
+            {/* No input for these: the value is kept for a higher plan, and can be taken away. */}
+            {Object.keys(draft ?? {})
+              .filter(never)
+              .map((key) => (
+                <li key={key} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-sm">
+                  <span className="min-w-0 flex-1 basis-40 break-words text-xs font-medium">{nameOfKey(key)}</span>
+                  <span className="text-xs text-muted-foreground">{`${String(draft?.[key])}, no effect on ${tierName}`}</span>
+                  <Button variant="outline" size="sm" aria-label={`Clear ${nameOfKey(key)}`} onClick={() => setDraft((d) => { const copy = { ...(d ?? {}) }; delete copy[key]; return copy; })}>
+                    Clear
+                  </Button>
+                </li>
+              ))}
           </ul>
           <Button
             variant="outline"

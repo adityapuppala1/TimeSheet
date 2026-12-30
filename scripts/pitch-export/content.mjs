@@ -86,7 +86,11 @@ export const SLIDES = [
       ["Plan", "Gantt with four dependency types, baselines, critical path, portfolios, capacity, budgets, and a risk score from six measured signals."],
       ["Track", "Timesheets and Jira-style ticketing on the same rows, with saved views, custom fields and admin-defined workflows."],
       ["Attend", "Optional punch-in, rosters, leave and overtime, late marks and a payroll month lock. From Team up."],
-      ["People", "Opt-in HR, plan-tiered: hiring, joining, encrypted records, reviews and HR help; exits, expenses and pay records on Enterprise. No salary is calculated."],
+      ["People", "Opt-in HR: hiring, joining, records, reviews and help; courses, benefits, exits and pay records on Enterprise. Salary and tax for India is a trial, off by default, not checked by a payroll professional."],
+      ["Chat", "Buddy Chat: groups, threads, search, virus-checked files, ticket cards. Encrypted in transit and in storage. Team and up, off until switched on."],
+      ["App", "Installs from the browser, under your own name. Device notifications are off until allowed and name no content."],
+      ["Pay", "In the salary trial: final settlement for leavers, yearly statutory bonus, year-end figures, payslips, and files for bank and statutory returns with an accounts journal. Off by default and not checked by a payroll professional; it moves no money, files nothing, and the files are for checking only until official layouts are entered."],
+      ["Investigate", "For a serious case, named chats and dates can be read for at most 14 days, after two different people approve. Every opening is logged. Enterprise, off by default, not for every workspace; get legal advice first."],
       ["Intake", "Email, Slack, Teams, Google Chat, Telegram and public request forms — all landing as routed, prioritized tickets."],
       ["Connect", "GitHub repo, branch and PR pickers; webhooks from GitLab, Bitbucket, Gitea, Forgejo and Azure DevOps; SonarQube's quality gate and issues, and eslint --format json, taken verbatim; an optional CI or quality gate on Resolved."],
       ["Verify", "A resolved security ticket is a claim the next scan settles — verified fixed with the run and commit that proved it, or reopened with the evidence and the SLA clock restarted. Findings are fingerprinted so a nightly scan stops multiplying them, and routed by repository and path to the module that owns the code."],
@@ -244,7 +248,9 @@ export const GALLERY = [
   ["practice-update.png", "Weekly practice update — counted, drafted, reviewed"],
   ["attendance-team.png", "Attendance — the Team calendar, with who was in and who was off"],
   ["attendance-person.png", "Attendance — one person's week, and a reasoned undo for super admins"],
-  ["ask-ai.png", "Ask AI — answers as layouts, with sources and follow-ups"]
+  ["ask-ai.png", "Ask AI — answers as layouts, with sources and follow-ups"],
+  ["buddy-chat.png", "Buddy Chat — chat next to the work, with ticket cards"],
+  ["learning.png", "Learn — courses with lessons, quizzes and certificates"]
 ];
 
 /**

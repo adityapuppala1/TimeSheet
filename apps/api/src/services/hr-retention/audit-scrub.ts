@@ -44,7 +44,8 @@ export const HR_AUDIT_FREE_TEXT_KEYS: Readonly<Record<string, readonly string[]>
   "hr.probation_extended": Object.freeze(["reason"]),
   "hr.change_requested": Object.freeze(["beforeMasked", "afterMasked"]),
   "hr.change_approved": Object.freeze(["beforeMasked", "afterMasked"]),
-  "hr.change_expired": Object.freeze(["beforeMasked", "afterMasked"])
+  "hr.change_expired": Object.freeze(["beforeMasked", "afterMasked"]),
+  "hr.learning_attempt_given": Object.freeze(["reason"])
 });
 
 const PAGE = 500;

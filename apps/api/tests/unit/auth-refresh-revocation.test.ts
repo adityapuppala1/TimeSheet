@@ -44,7 +44,7 @@ async function seedSession() {
 
 beforeEach(async () => {
   client = {
-    session: { findUnique: vi.fn(), update: vi.fn().mockResolvedValue({}) },
+    session: { findUnique: vi.fn(), update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     user: { findUnique: vi.fn().mockResolvedValue({ status: "ACTIVE", deletedAt: null }) }
   } as unknown as PrismaClient;
   await seedSession();

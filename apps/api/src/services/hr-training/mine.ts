@@ -8,8 +8,9 @@ import { loadRecord, relationTo } from "../hr-performance/records.js";
 import type { HrPerfActor } from "../hr-performance/core.js";
 import { auditTraining, dateOf, HR_TRAINING_RECORD, isOpenRecord, lockRecord, OPEN_TRAINING, trainingInvalid, trainingNotFound, trainingState, trainingToday, type HrTrainingActor, type Tx } from "./core.js";
 import { assertModule, hasModule } from "../module-access.service.js";
+import { whyNotAlone } from "../hr-learning/authors.js";
 import { trainingEnd } from "./sending.js";
-import { linkableGoals, recordViews, sessionViews, setUpBy, trainingClock } from "./views.js";
+import { linkableGoals, recordViews, sessionViews, trainingClock } from "./views.js";
 
 export async function getMyTraining(actor: HrTrainingActor): Promise<HrMyTraining> {
   const userId = actor.id;
@@ -42,9 +43,11 @@ export async function finishMyTraining(actor: HrTrainingActor, id: string, body:
     const row = await lockOwnRecord(tx, actor, id, version);
     const course = await tx.hrTrainingCourse.findUniqueOrThrow({ where: { id: row.courseId } });
     if (row.status !== "ASSIGNED") throw trainingState("This training is not open any more.");
+    const alone = await whyNotAlone(tx, course, actor.id);
+    if (alone === "LESSONS") throw trainingState("This course has lessons. It is done when you have finished them, or when HR marks it done.");
     if (course.needsCertificate) throw trainingState("Upload the certificate: HR marks it done.");
     if (!course.selfComplete) throw trainingState("HR marks this training done.");
-    if (setUpBy(course, actor.id)) throw trainingState("You set this course up, so somebody else in HR marks it done for you.");
+    if (alone === "WROTE") throw trainingState("You worked on this course, so somebody else in HR marks it done for you.");
     await closeRecordTx(tx, actor, row, completedOn, trainingEnd(completedOn, course.validMonths));
   });
   return getMyTraining(actor);

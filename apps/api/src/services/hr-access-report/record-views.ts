@@ -7,6 +7,7 @@
  *   - what a joiner typed on their page (programme phase 5 D10)              hr.joining_details_viewed { preJoinerId }
  *   - one person's pay, and the lines of a pay review (phase 8 D17)         hr.pay_viewed { subjectUserId }, hr.pay_review_viewed
  *   - a background check (phase 5 D16)                                       hr.background_check_viewed { preJoinerId, subjectUserId }
+ *   - a list that shows pay: the people of a salary run, loans, recoveries, payments made once, corrections, the set-up, the list of tax declarations   hr.salary_list_viewed { subjectUserId, list, month }
  * The directory list is not logged: it has no single subject. Neither is a person opening their OWN record (their data,
  * not an access to someone else's; the log's A4 rule would hide it from them anyway).
  *
@@ -36,6 +37,7 @@ export interface HrRecordViewer {
   ip?: string | null;
 }
 
+export type HrSalaryListName = "RUN_PEOPLE" | "LOAN" | "RECOVERY" | "ONE_OFF" | "CORRECTIONS" | "SETUP" | "SETUP_PEOPLE" | "TAX_DECLARATIONS" | "SETTLEMENTS" | "BONUS" | "YEAR_DATA";
 export type HrRecordView =
   | { area: "profile"; subjectUserId: string }
   | { area: "pre_joiner"; preJoinerId: string }
@@ -44,6 +46,8 @@ export type HrRecordView =
   | { area: "joining"; preJoinerId: string }
   | { area: "pay"; subjectUserId: string }
   | { area: "pay_review"; roundId: string }
+  /** `month`: of the run, for its people only. `subjectUserId`: when the list was asked for one person. */
+  | { area: "salary_list"; list: HrSalaryListName; month: string | null; subjectUserId: string | null }
   | { area: "background"; checkId: string; preJoinerId: string | null; subjectUserId: string | null };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -51,6 +55,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 function recordIdOf(view: HrRecordView): string {
   if (view.area === "profile" || view.area === "pay") return view.subjectUserId;
   if (view.area === "pay_review") return view.roundId;
+  if (view.area === "salary_list") return `${view.list}:${view.month ?? ""}:${view.subjectUserId ?? ""}`;
   if (view.area === "performance") return view.entryId;
   if (view.area === "background") return view.checkId;
   return view.area === "exit" ? view.exitId : view.preJoinerId;
@@ -87,6 +92,8 @@ async function write(viewer: HrRecordViewer, view: HrRecordView): Promise<void> 
     await audit(viewer.id, "hr.pay_viewed", "HrPayPerson", view.subjectUserId, { subjectUserId: view.subjectUserId }, provenance);
   } else if (view.area === "pay_review") {
     await audit(viewer.id, "hr.pay_review_viewed", "HrPayRound", view.roundId, undefined, provenance);
+  } else if (view.area === "salary_list") {
+    await audit(viewer.id, "hr.salary_list_viewed", "HrSalaryResult", undefined, { subjectUserId: view.subjectUserId, list: view.list, month: view.month }, provenance);
   } else if (view.area === "profile") {
     await audit(viewer.id, "hr.profile_viewed", "EmployeeProfile", view.subjectUserId, { subjectUserId: view.subjectUserId }, provenance);
   } else if (view.area === "pre_joiner") {

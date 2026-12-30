@@ -31,7 +31,7 @@ export interface AccessMatrixProps {
   disabled?: boolean;
   caption: string;
   /** Rows that never change here, whatever their state. A press opens the details. */
-  locked?: (key: string) => boolean;
+  locked?: (key: string, column: string) => boolean;
   /** Another control in place of the cell's switch, or undefined to keep it. */
   slot?: (column: string, key: string) => ReactNode;
   /** Tailwind width the table never gets narrower than. */
@@ -68,7 +68,7 @@ function ariaChecked(cell: AccessCell): boolean | "mixed" {
 function MatrixCell({ entry, column, props }: Readonly<{ entry: AccessEntry; column: MatrixColumn; props: AccessMatrixProps }>) {
   const cell = props.cellFor(column.key, entry.key);
   const changed = props.changed(column.key, entry.key);
-  const open = canToggle(cell) && !props.disabled && !props.locked?.(entry.key);
+  const open = canToggle(cell) && !props.disabled && !props.locked?.(entry.key, column.key);
   const description = cellDescription(cell, changed);
   const slot = props.slot?.(column.key, entry.key);
   if (slot !== undefined) return <td className="p-1 text-center">{slot}</td>;

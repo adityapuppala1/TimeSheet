@@ -41,3 +41,16 @@ describe("errorHandler translates body-parser failures", () => {
     expect(res.body.message).toBe("Request body is too large.");
   });
 });
+
+describe("errorHandler when no database connection became free in time", () => {
+  it("says so with a 503, and nothing of the driver's own words", async () => {
+    const app = express();
+    app.get("/x", () => {
+      throw Object.assign(new Error("failed to retrieve a connection from pool (active=5 limit=5)"), { cause: { originalCode: "45028" } });
+    });
+    app.use(errorHandler);
+    const res = await request(app).get("/x");
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ message: "Many people are using the app right now. Try again in a moment.", code: "SERVER_BUSY" });
+  });
+});

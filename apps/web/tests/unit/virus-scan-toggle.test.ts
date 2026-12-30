@@ -65,4 +65,13 @@ describe("VirusScanToggle", () => {
     await act(async () => button("Test the scanner").click());
     await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Try again."));
   });
+
+  it("says it in the server's words when it was tested too often, and keeps the focus on the button", async () => {
+    vi.spyOn(settingsApi, "testVirusScanner").mockRejectedValue({ response: { status: 429, data: { message: "The scanner was tested several times just now." } } });
+    show(true);
+    button("Test the scanner").focus();
+    await act(async () => button("Test the scanner").click());
+    await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("tested several times just now"));
+    expect(document.activeElement).toBe(button("Test the scanner"));
+  });
 });

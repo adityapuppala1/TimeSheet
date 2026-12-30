@@ -27,11 +27,13 @@ function modelOf(model: string) {
 const bodyOf = (table: string) => sql.split(`CREATE TABLE IF NOT EXISTS \`${table}\` (`)[1].split("\n  )")[0].split("\n").map((l) => l.trim().replace(/,$/, ""));
 
 describe(`tenant migration ${NAME}`, () => {
+  /** Columns that a later migration added. */
+  const LATER: Record<string, string[]> = { HrExpenseBatch: ["salaryMonth", "salaryRunId"] };
   it.each(TABLES)("%s has exactly the model's columns, sizes, unique keys and indexes", (table) => {
     const body = bodyOf(table);
     const model = modelOf(table);
     const columns = body.filter((l) => l.startsWith("`"));
-    const { fields } = model;
+    const fields = model.fields.filter((f) => !LATER[table]?.includes(f.name));
     expect(columns.map((c) => /`(\w+)`/.exec(c)![1])).toEqual(fields.map((f) => f.name));
     for (const [i, field] of fields.entries()) {
       expect(/ NOT NULL/.test(columns[i]), columns[i]).toBe(!field.optional);
@@ -40,7 +42,7 @@ describe(`tenant migration ${NAME}`, () => {
     }
     const keys = (prefix: string) => body.filter((l) => l.startsWith(prefix)).map((l) => /\(([^)]+)\)$/.exec(l)![1].replaceAll("`", "").split(", ").join("+")).sort();
     expect(keys("UNIQUE INDEX")).toEqual([...model.unique].sort());
-    expect(keys("INDEX")).toEqual([...model.index].sort());
+    expect(keys("INDEX")).toEqual(model.index.filter((i) => !LATER[table]?.includes(i)).sort());
   });
 
   it("covers every table of the phase", () => {

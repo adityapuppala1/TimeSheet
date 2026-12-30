@@ -105,7 +105,12 @@ import {
 import { ROSTER_EXPORT_KEYS, rosterForExport, type RosterExport } from "../attendance-roster/subject-record.js";
 import { ANNOUNCEMENT_EXPORT_KEYS, announcementsForExport } from "../hr-announcements/subject-record.js";
 import { SURVEY_EXPORT_KEYS, surveysForExport } from "../hr-surveys/subject-record.js";
+import { SALARY_EXPORT_KEYS, salaryForExport } from "../hr-salary/subject-record.js";
 import { TRAINING_EXPORT_KEYS, trainingForExport } from "../hr-training/subject-record.js";
+import { BENEFIT_EXPORT_KEYS, benefitsForExport } from "../hr-benefits/subject-record.js";
+import { LEARNING_EXPORT_KEYS, learningForExport } from "../hr-learning/subject-record.js";
+import { BUDDY_EXPORT_KEYS, buddyForExport } from "../buddy/subject-record.js";
+import { PUSH_EXPORT_KEYS, pushForExport } from "../push/subject-record.js";
 import { ASSET_EXPORT_KEYS, assetsForExport } from "../hr-assets/subject-record.js";
 import { BACKGROUND_EXPORT_KEYS, JOINING_EXPORT_KEYS, joiningForExport, type JoiningExport } from "../hr-joining/subject-record.js";
 import { CLEARANCE_EXPORT_KEYS, clearanceForExport, HANDOVER_EXPORT_KEYS, handoverNotesForExport } from "../hr-exit-work/subject-record.js";
@@ -201,6 +206,20 @@ export const HR_EXPORT_SECTIONS: readonly HrExportSectionDef[] = Object.freeze([
   { key: "announcements", title: "Announcements read", model: null, derived: { self: ANNOUNCEMENT_EXPORT_KEYS, hr: ANNOUNCEMENT_EXPORT_KEYS } },
   { key: "surveys", title: "Surveys", model: null, derived: { self: SURVEY_EXPORT_KEYS, hr: SURVEY_EXPORT_KEYS } },
   { key: "training", title: "Training", model: null, derived: { self: TRAINING_EXPORT_KEYS, hr: TRAINING_EXPORT_KEYS } },
+  { key: "benefits", title: "Benefits", model: null, derived: { self: BENEFIT_EXPORT_KEYS.benefits, hr: BENEFIT_EXPORT_KEYS.benefits } },
+  { key: "benefitFamily", title: "Family members and life events", model: null, derived: { self: BENEFIT_EXPORT_KEYS.benefitFamily, hr: BENEFIT_EXPORT_KEYS.benefitFamily } },
+  { key: "benefitInsurer", title: "Told to the insurer", model: null, derived: { self: BENEFIT_EXPORT_KEYS.benefitInsurer, hr: BENEFIT_EXPORT_KEYS.benefitInsurer } },
+  { key: "learning", title: "Learning courses", model: null, derived: { self: LEARNING_EXPORT_KEYS, hr: LEARNING_EXPORT_KEYS } },
+  { key: "salary", title: "Salary", model: null, derived: { self: SALARY_EXPORT_KEYS.salary, hr: SALARY_EXPORT_KEYS.salary } },
+  { key: "salaryItems", title: "Loans, recoveries and payments made once", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryItems, hr: SALARY_EXPORT_KEYS.salaryItems } },
+  { key: "salaryCorrections", title: "Corrections of salary", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryCorrections, hr: SALARY_EXPORT_KEYS.salaryCorrections } },
+  { key: "salaryFacts", title: "What the salary set-up says about them", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryFacts, hr: SALARY_EXPORT_KEYS.salaryFacts } },
+  { key: "salaryTax", title: "Tax regime", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryTax, hr: SALARY_EXPORT_KEYS.salaryTax } },
+  { key: "salaryClaims", title: "Tax claims", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryClaims, hr: SALARY_EXPORT_KEYS.salaryClaims } },
+  { key: "salaryPrevious", title: "Earlier employers of the tax year", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryPrevious, hr: SALARY_EXPORT_KEYS.salaryPrevious } },
+  { key: "salaryProofs", title: "Proofs of tax claims", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryProofs, hr: SALARY_EXPORT_KEYS.salaryProofs } },
+  { key: "buddyMessages", title: "Buddy Chat, what they wrote", model: null, derived: { self: BUDDY_EXPORT_KEYS } },
+  { key: "pushDevices", title: "Devices that get notifications", model: null, derived: { self: PUSH_EXPORT_KEYS } },
   { key: "rosterDays", title: "Roster", model: null, derived: { self: ROSTER_EXPORT_KEYS.rosterDays, hr: ROSTER_EXPORT_KEYS.rosterDays } },
   { key: "rosterSwaps", title: "Roster swaps", model: null, derived: { self: ROSTER_EXPORT_KEYS.rosterSwaps, hr: ROSTER_EXPORT_KEYS.rosterSwaps } },
   { key: "history", title: "HR history", model: "AuditLog", derived: { self: ["actor"] } }
@@ -430,6 +449,11 @@ interface Loaded {
   announcements: Awaited<ReturnType<typeof announcementsForExport>>;
   surveys: Awaited<ReturnType<typeof surveysForExport>>;
   training: Awaited<ReturnType<typeof trainingForExport>>;
+  benefits: Awaited<ReturnType<typeof benefitsForExport>>;
+  learning: Awaited<ReturnType<typeof learningForExport>>;
+  salary: Awaited<ReturnType<typeof salaryForExport>>;
+  buddyMessages: Awaited<ReturnType<typeof buddyForExport>>;
+  pushDevices: Awaited<ReturnType<typeof pushForExport>>;
   /** Programme phase 9. */
   roster: RosterExport;
   /** Programme phase 8 D28. */
@@ -566,7 +590,7 @@ const showsPayroll = (edition: HrExportEdition, viewer: HrActor) => edition === 
 async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrActor, names: Names): Promise<Loaded> {
   const id = subject.id;
   const withPayroll = showsPayroll(edition, viewer);
-  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll, hiring, performance, helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training] = await Promise.all([
+  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll, hiring, performance, helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training, benefits, learning, salary, buddyMessages, pushDevices] = await Promise.all([
     prisma.employeeProfile.findUnique({ where: { userId: id }, select: selectOf(hrExportColumns("EmployeeProfile", edition)) as Prisma.EmployeeProfileSelect }),
     loadDocuments(id, edition, viewer, names),
     loadPolicies(id, edition, names),
@@ -594,7 +618,12 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
     payForExport(edition, viewer, id),
     announcementsForExport(id),
     surveysForExport(edition, id),
-    trainingForExport(id)
+    trainingForExport(id),
+    benefitsForExport(edition, viewer, id),
+    learningForExport(id),
+    salaryForExport(edition, viewer, id),
+    buddyForExport(edition, id),
+    pushForExport(edition, id)
   ]);
   const payrollVersions = edition === "hr" && payroll ? await payrollVersionHistory([...new Set(payroll.map((m) => m.month))]) : [];
   return {
@@ -622,7 +651,12 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
     pay,
     announcements,
     surveys,
-    training
+    training,
+    benefits,
+    learning,
+    salary,
+    buddyMessages,
+    pushDevices
   };
 }
 
@@ -743,7 +777,7 @@ function performanceSections(performance: PerfExport, edition: HrExportEdition, 
 /** Programme phase 7 D16: in every file, word for word, so it says nothing about this person. */
 export const HR_EXPORT_PRIVATE_REPORTS_NOTE = "Private reports to the internal committee are never included in this file. The person who sent one can open it in HR help.";
 
-function supportSections({ helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training }: Pick<Loaded, "helpdesk" | "expenses" | "joining" | "assets" | "roster" | "clearance" | "handoverNotes" | "pay" | "announcements" | "surveys" | "training">, edition: HrExportEdition, names: Names): Record<string, HrExportSection> {
+function supportSections({ helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training, benefits, learning, salary, buddyMessages, pushDevices }: Pick<Loaded, "helpdesk" | "expenses" | "joining" | "assets" | "roster" | "clearance" | "handoverNotes" | "pay" | "announcements" | "surveys" | "training" | "benefits" | "learning" | "salary" | "buddyMessages" | "pushDevices">, edition: HrExportEdition, names: Names): Record<string, HrExportSection> {
   const built = (key: string, rows: readonly Record<string, Cell>[], note: string | null = null) => section(defOf(key), rows.map((r) => rowOf(defOf(key), edition, {}, names, r)), note);
   return {
     hrCases: built("hrCases", helpdesk.rows, helpdesk.note),
@@ -755,6 +789,11 @@ function supportSections({ helpdesk, expenses, joining, assets, roster, clearanc
     announcements: built("announcements", announcements),
     surveys: built("surveys", surveys),
     training: built("training", training),
+    ...Object.fromEntries((benefits.absent ? [] : Object.entries(benefits.sections)).map(([key, rows]) => [key, built(key, rows, benefits.note)])),
+    learning: built("learning", learning),
+    ...Object.fromEntries((salary.absent ? [] : Object.entries(salary.sections)).map(([key, rows]) => [key, built(key, rows, salary.note)])),
+    buddyMessages: built("buddyMessages", buddyMessages.rows, buddyMessages.note),
+    pushDevices: built("pushDevices", pushDevices.rows, pushDevices.note),
     exitClearance: built("exitClearance", clearance),
     exitHandoverNotes: built("exitHandoverNotes", handoverNotes),
     pay: built("pay", pay.rows, pay.note),
@@ -862,7 +901,7 @@ async function sectionsOf(subject: Subject, loaded: Loaded, history: readonly Hr
     ...supportSections(loaded, edition, names),
     history: historySection(defOf("history"), history, subject.id, edition, names)
   };
-  return HR_EXPORT_SECTIONS.filter((d) => edition === "hr" || !d.hrOnly).map((d) => built[d.key]);
+  return HR_EXPORT_SECTIONS.filter((d) => edition === "hr" || !d.hrOnly).flatMap((d) => built[d.key] ?? []);
 }
 
 /** D12. One HrSubjectExport for `subjectUserId` in `edition`, as `viewer` may read it. The caller has already checked who may

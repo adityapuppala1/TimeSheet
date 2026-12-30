@@ -2,6 +2,7 @@ import { PrismaClient, type Prisma } from "@prisma/client";
 import { dbTimingStore } from "./db-timing.js";
 import { requireTenantContext } from "./tenant-context.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
+import { notifyAccountWrite } from "./account-change-hook.js";
 import { notifyDocSourceWrite } from "./doc-index-hook.js";
 
 /**
@@ -91,6 +92,18 @@ function withDocIndexHook(client: PrismaClient): PrismaClient {
   }) as unknown as PrismaClient;
 }
 
+/** Tells whoever holds connections open that somebody's session or account may have ended (account-change-hook.ts). No query of its own. */
+function withAccountChangeHook(client: PrismaClient, orgId: string): PrismaClient {
+  const hook = (model: "user" | "session") => ({
+    async $allOperations({ operation, args, query }: { operation: string; args: unknown; query: (args: unknown) => Promise<unknown> }) {
+      const result = await query(args);
+      notifyAccountWrite(orgId, model, operation, args);
+      return result;
+    }
+  });
+  return client.$extends({ query: { user: hook("user"), session: hook("session") } } as unknown as Parameters<PrismaClient["$extends"]>[0]) as unknown as PrismaClient;
+}
+
 interface CachedClient {
   client: PrismaClient;
   lastUsedAt: number;
@@ -100,7 +113,7 @@ interface CachedClient {
 // must stay comfortably under the MySQL server's max_connections (default 151). This is a
 // known scaling ceiling for the database-per-tenant model, not something this phase solves —
 // flagged again where it matters, in docs/DEPLOYMENT.md once Track B's later phases land.
-const MAX_CACHED_CLIENTS = 50;
+export const MAX_CACHED_CLIENTS = 50;
 /**
  * Connections per tenant client. The default of 5 is the multi-tenant number above — but load
  * testing measured what it costs a SINGLE-ORG deployment: the authed request path runs several
@@ -176,8 +189,28 @@ async function evictLeastRecentlyUsed() {
  *     and letters. Only services/hr-joining/ and hr-letters/, the anonymiser and the export name them.
  *   - HRMS programme phase 8: clearance notes, and every amount and note of pay records and pay reviews. Only services/hr-offboarding/,
  *     hr-exit-work/ and hr-pay/, the anonymiser and the export name them.
+ *   - Buddy Chat: every wrapped key and everything somebody wrote. Only services/buddy/ names them.
  */
 export const TENANT_CLIENT_OMIT = {
+  buddyWorkspaceKey: { wrappedKey: true },
+  buddyChat: { titleEnc: true, descriptionEnc: true, wrappedKey: true },
+  buddyChatMember: { leftTitleEnc: true },
+  buddyMessage: { bodyEnc: true },
+  buddyContact: { noteEnc: true },
+  buddyDraft: { bodyEnc: true },
+  buddyReport: { wrappedKey: true, detailsEnc: true, noteEnc: true },
+  buddyReportCopy: { bodyEnc: true },
+  buddyReportEvent: { noteEnc: true },
+  buddyFile: { nameEnc: true, wrappedKey: true },
+  buddyPendingSend: { bodyEnc: true },
+  buddyReportFile: { nameEnc: true, wrappedKey: true },
+  buddyInvestigation: { wrappedKey: true, detailsEnc: true, scopeEnc: true, peopleEnc: true, closingEnc: true },
+  buddyInvestigationChat: { namedEnc: true },
+  // Private chat: the server's half of the key that opens what a device stored, and copies it has no key for.
+  buddyPrivateDevice: { shareEnc: true },
+  buddyPrivateItem: { copyEnc: true },
+  buddyInvestigationApproval: { sealEnc: true, noteEnc: true },
+  pushDevice: { addressEnc: true },
   user: { dateOfBirth: true, gender: true },
   hrChangeRequest: { payloadEnc: true, beforeEnc: true, decisionNoteEnc: true, matchIdx: true },
   employeeProfile: {
@@ -238,9 +271,35 @@ export const TENANT_CLIENT_OMIT = {
   hrSurveyAnswer: { textEnc: true, groupEnc: true },
   hrSurveyNamedAnswer: { answersEnc: true },
   hrTrainingCertificate: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true },
+  // Benefits: family, nominees, life events, member numbers, cards and what an insurer was told.
+  hrBenefitEvent: { detailsEnc: true },
+  hrBenefitFamilyMember: { detailsEnc: true, agreedEnc: true, pendingEnc: true },
+  hrBenefitNominee: { detailsEnc: true },
+  hrBenefitEnrolment: { memberNumberEnc: true },
+  hrBenefitFile: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true },
+  hrBenefitInsurerFile: { sha256: true },
+  hrBenefitInsurerLine: { detailsEnc: true },
+  // The right answers of the question bank too: only the code that scores or edits names them.
+  hrLearningFilePart: { dataKeyEnc: true, sha256: true, storageKey: true },
+  hrLearningQuestion: { correct: true, explanation: true },
+  hrLearningAttempt: { sheetEnc: true, answersEnc: true },
   hrServiceConnection: { secretsEnc: true, webhookSecretEnc: true },
   hrServiceRequest: { noteEnc: true },
-  hrServiceFile: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true }
+  hrServiceFile: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true },
+  hrSalaryEntry: { detailsEnc: true, noteEnc: true },
+  hrSalaryItem: { detailsEnc: true },
+  hrSalaryMovement: { amountsEnc: true },
+  hrSalaryRun: { saltEnc: true, totalsEnc: true, sentBackReasonEnc: true },
+  hrSalaryResult: { refusalEnc: true, inputEnc: true, resultEnc: true, sumsEnc: true },
+  hrSalaryNote: { noteEnc: true },
+  hrSalaryCorrection: { detailsEnc: true, noteEnc: true },
+  hrSalaryClaim: { detailsEnc: true, reasonEnc: true },
+  hrSalaryFile: { reasonEnc: true },
+  hrSalarySettlement: { decisionsEnc: true },
+  hrSalaryBonusYear: { decisionsEnc: true, replacedEnc: true, sentBackReasonEnc: true },
+  hrSalaryBonusLine: { dataEnc: true },
+  hrSalaryPreviousIncome: { detailsEnc: true, reasonEnc: true, changeReasonEnc: true },
+  hrSalaryProof: { nameEnc: true, dataKeyEnc: true, sha256: true, storageKey: true }
 } satisfies Prisma.GlobalOmitConfig;
 
 /**
@@ -258,14 +317,14 @@ export async function getTenantClient(orgId: string, dsn: string): Promise<Prism
 
   if (clientCache.size >= MAX_CACHED_CLIENTS) await evictLeastRecentlyUsed();
 
-  const client = withDocIndexHook(withDbTiming(
+  const client = withAccountChangeHook(withDocIndexHook(withDbTiming(
     new PrismaClient({
       // Prisma 7 connects through a driver adapter; the pool size rides in the URL as before.
       adapter: mysqlAdapter(withConnectionLimit(dsn)),
       log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
       omit: TENANT_CLIENT_OMIT
     }) as unknown as PrismaClient
-  ));
+  )), orgId);
   clientCache.set(orgId, { client, lastUsedAt: Date.now() });
   await applyDatabaseTimezone(client).catch((error) => {
     console.warn(`[tenant:${orgId}] timezone alignment failed:`, (error as Error).message);

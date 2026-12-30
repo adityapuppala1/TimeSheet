@@ -18,6 +18,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Maximize2, Minimize2, X } from "lucide-react";
+import { useReturnFocus } from "../../lib/use-return-focus";
 import { cn } from "../../lib/utils";
 
 export const Sheet = DialogPrimitive.Root;
@@ -256,6 +257,15 @@ export function SheetMaximizeButton({ state }: Readonly<{ state: SheetResizeStat
   );
 }
 
+/** Mounts only while open (the portal renders it lazily), so the hook sees the element that opened the sheet. */
+const ReturnFocusContent = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Content>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
+>(({ onCloseAutoFocus, ...props }, ref) => (
+  <DialogPrimitive.Content ref={ref} onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)} {...props} />
+));
+ReturnFocusContent.displayName = "ReturnFocusContent";
+
 export interface SheetContentProps
   extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>,
     VariantProps<typeof sheetVariants> {}
@@ -266,13 +276,13 @@ export const SheetContent = React.forwardRef<
 >(({ side = "right", className, children, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
-    <DialogPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
+    <ReturnFocusContent ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
       {children}
       <DialogPrimitive.Close className="focus-ring absolute right-4 top-4 z-20 rounded-sm opacity-70 transition after:absolute after:-inset-[15px] hover:opacity-100">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
+    </ReturnFocusContent>
   </SheetPortal>
 ));
 SheetContent.displayName = DialogPrimitive.Content.displayName;

@@ -527,9 +527,10 @@ model Session {
   /// browser ends it. True: the cookie expires with the session. NULL: SSO, LDAP, and every row from
   /// before the column existed — they keep the expiring cookie they always had. Security audit #14.
   rememberMe          Boolean?
-  /// How this session was established: "PASSWORD" for password sign-in. NULL for SSO and LDAP, and
-  /// for every row from before the column existed. The mustChangePassword gate (middleware/auth.ts)
-  /// applies only to PASSWORD sessions — an SSO sign-in never used the password an admin set.
+  /// How this session was established: "PASSWORD" for password sign-in, "SSO_GOOGLE", "SSO_MICROSOFT",
+  /// "SSO_SAML" or "SSO_LDAP" for the others. NULL for every row from before that was written down. The
+  /// mustChangePassword gate (middleware/auth.ts) applies only to PASSWORD sessions — an SSO sign-in
+  /// never used the password an admin set.
   authMethod          String?   @db.VarChar(16)
 
   @@index([userId, expiresAt])
@@ -2536,6 +2537,8 @@ model GlobalNotificationSettings {
   /// Default ON: the admin pressed a button that says "notify users" — suppressing the email
   /// leg by default would make that button quietly half-work.
   emailMaintenanceScheduled Boolean @default(true)
+  /// The alerts of Buddy Chat, to super admins (services/buddy/dashboard/alerts.ts). Which problems they are told of is in BuddyChatSettings.
+  emailBuddyChatAlert       Boolean @default(true)
   /// "The assistant changed six things on your project." Sent when a capability set to
   /// AUTO_APPLY applies its own proposal — see services/ai-proposal.service.ts.
   ///
@@ -6383,8 +6386,12 @@ model HrmsSettings {
   announcementsEnabled        Boolean  @default(false)
   surveysEnabled              Boolean  @default(false)
   trainingEnabled             Boolean  @default(false)
+  learningEnabled             Boolean  @default(false)
   /// Job boards, background checks and e-signature. Migration 20270108100000_hr_outside_services.
   connectorsEnabled           Boolean  @default(false)
+  benefitsEnabled             Boolean  @default(false)
+  /// Salary and tax (20270220100000_hr_salary). Has no effect without pay records and payroll months.
+  salaryEnabled               Boolean  @default(false)
   /// A requisition must name a position. No effect while positions are off.
   positionRequired            Boolean  @default(false)
   /// ANYONE or HR_ADMIN_ONLY; anything else reads as ANYONE.
@@ -9550,10 +9557,15 @@ model HrExpenseBatch {
   paidOn      DateTime? @db.Date
   reference   String?   @db.VarChar(80)
   paidById    String?   @db.VarChar(191)
+  /// Paid with the salary of this month ("YYYY-MM"), never by hand (20270220100000_hr_salary). null: paid outside the program.
+  salaryMonth String?   @db.VarChar(7)
+  /// The approved salary run that pays it.
+  salaryRunId String?   @db.VarChar(191)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@index([status, createdAt])
+  @@index([salaryMonth])
 }
 
 /// The claims of a batch. liveKey = claimId while the batch is OPEN or PAID: a claim is in one of those at most.
@@ -10627,6 +10639,508 @@ model HrTrainingCertificate {
   @@index([shreddedAt])
 }
 
+/// Benefits (migration 20270215100000_hr_benefits). What a company offers; about nobody.
+model HrBenefitPlan {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  /// HrBenefitKind.
+  kind          String    @db.VarChar(16)
+  name          String    @db.VarChar(120)
+  insurer       String    @default("") @db.VarChar(120)
+  policyNumber  String    @default("") @db.VarChar(80)
+  summary       String    @db.Text
+  claimHelp     String    @db.Text
+  claimLink     String    @default("") @db.VarChar(500)
+  claimPhone    String    @default("") @db.VarChar(40)
+  levels        Json
+  relations     Json
+  maxCovered    Int       @default(0)
+  needsNominees Boolean   @default(false)
+  /// HrBenefitRules: who may choose it.
+  rules         Json
+  archivedAt    DateTime?
+  version       Int       @default(1)
+  createdById   String    @db.VarChar(191)
+  updatedById   String?   @db.VarChar(191)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+/// What a level of a plan costs per month from a day on. A row never changes; the next one has a later day.
+model HrBenefitCost {
+  id              String   @id @default(uuid()) @db.VarChar(191)
+  planId          String   @db.VarChar(191)
+  level           String   @db.VarChar(16)
+  validFrom       DateTime @db.Date
+  currency        String   @db.Char(3)
+  employeeAmount  Decimal  @db.Decimal(16, 3)
+  employerAmount  Decimal  @db.Decimal(16, 3)
+  allowanceAmount Decimal  @db.Decimal(16, 3)
+  createdById     String   @db.VarChar(191)
+  createdAt       DateTime @default(now())
+
+  @@unique([planId, level, validFrom])
+}
+
+/// A yearly window. Two never overlap: written under the lock of HrmsSettings.
+model HrBenefitWindow {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  name        String    @db.VarChar(120)
+  opensOn     DateTime  @db.Date
+  closesOn    DateTime  @db.Date
+  coverFrom   DateTime  @db.Date
+  cancelledAt DateTime?
+  /// Everybody who may choose was told that it is open.
+  toldAt      DateTime?
+  version     Int       @default(1)
+  createdById String    @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([closesOn])
+}
+
+/// A life event somebody reported. What and when is sealed: { kind, happenedOn }.
+model HrBenefitEvent {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  userId     String   @db.VarChar(191)
+  /// The person's id while it is open, so there is one at a time.
+  openKey    String?  @unique @db.VarChar(191)
+  detailsEnc String   @db.Text
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+}
+
+/// A family member, sealed: { name, relation, bornOn }. For the person and hr:benefits only.
+model HrBenefitFamilyMember {
+  id         String    @id @default(uuid()) @db.VarChar(191)
+  userId     String    @db.VarChar(191)
+  detailsEnc String    @db.Text
+  /// What HR agreed to when a cover with them was approved, and a change that waits for HR. Sealed.
+  agreedEnc  String?   @db.Text
+  pendingEnc String?   @db.Text
+  /// Taken off the list. Kept while the insurer may still have to be told that their cover ended.
+  removedAt  DateTime?
+  version    Int       @default(1)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+/// One choice of one person: a plan, or none. The amounts are frozen from HrBenefitCost when it is sent.
+model HrBenefitEnrolment {
+  id              String    @id @default(uuid()) @db.VarChar(191)
+  userId          String    @db.VarChar(191)
+  /// The kind, or "plan:<id>" for a kind of which somebody may have several.
+  slot            String    @db.VarChar(64)
+  /// ENROL or DECLINE.
+  choice          String    @db.VarChar(8)
+  planId          String?   @db.VarChar(191)
+  level           String?   @db.VarChar(16)
+  costId          String?   @db.VarChar(191)
+  currency        String?   @db.Char(3)
+  employeeAmount  Decimal?  @db.Decimal(16, 3)
+  employerAmount  Decimal?  @db.Decimal(16, 3)
+  allowanceAmount Decimal?  @db.Decimal(16, 3)
+  /// YEARLY, NEW_JOINER or LIFE_EVENT, and the window or the event.
+  occasionKind    String    @db.VarChar(16)
+  occasionId      String?   @db.VarChar(191)
+  /// SUBMITTED, APPROVED, REJECTED, WITHDRAWN or REPLACED.
+  status          String    @db.VarChar(16)
+  /// "<userId>:<slot>" while it waits, so nobody has two waiting choices of one kind.
+  openKey         String?   @unique @db.VarChar(191)
+  startsOn        DateTime  @db.Date
+  /// The last day of cover.
+  endsOn          DateTime? @db.Date
+  /// Why endsOn is there: CHANGED or ENDED.
+  endReason       String?   @db.VarChar(16)
+  /// The last working day, once the worker or HR has ended the cover for it. The one on the account counts before this one.
+  leftOn          DateTime? @db.Date
+  /// They came back, so a later last working day does not make this cover run again.
+  leftFinal       Boolean   @default(false)
+  /// The people who run benefits were told that they have to look at it.
+  deskToldAt      DateTime?
+  decidedById     String?   @db.VarChar(191)
+  decidedAt       DateTime?
+  rejectReason    String?   @db.VarChar(24)
+  /// The number on the insurance card, sealed.
+  memberNumberEnc String?   @db.Text
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId, status])
+  @@index([planId, status])
+  @@index([status, createdAt])
+}
+
+/// A family member on a choice.
+model HrBenefitCovered {
+  enrolmentId String @db.VarChar(191)
+  memberId    String @db.VarChar(191)
+  userId      String @db.VarChar(191)
+
+  @@id([enrolmentId, memberId])
+  @@index([memberId])
+  @@index([userId])
+}
+
+/// A nominee of a choice, sealed: { name, relation, bornOn, share, guardian }.
+model HrBenefitNominee {
+  id          String @id @default(uuid()) @db.VarChar(191)
+  enrolmentId String @db.VarChar(191)
+  userId      String @db.VarChar(191)
+  position    Int
+  detailsEnc  String @db.Text
+
+  @@index([enrolmentId])
+  @@index([userId])
+}
+
+/// A document of a plan (planId) or the insurance card of a person (enrolmentId and userId). Sealed and shredded like every HR file.
+model HrBenefitFile {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  planId       String?   @db.VarChar(191)
+  enrolmentId  String?   @db.VarChar(191)
+  userId       String?   @db.VarChar(191)
+  nameEnc      String?   @db.Text
+  mime         String    @db.VarChar(100)
+  sizeBytes    Int
+  sha256       String?   @db.VarChar(64)
+  storageKey   String?   @db.VarChar(191)
+  dataKeyEnc   String?   @db.Text
+  shreddedAt   DateTime?
+  uploadedById String    @db.VarChar(191)
+  createdAt    DateTime  @default(now())
+
+  @@index([planId])
+  @@index([enrolmentId])
+  @@index([userId])
+  @@index([shreddedAt])
+}
+
+/// A closed month of a plan. It and its lines never change; only an erasure empties lines.
+model HrBenefitInsurerFile {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  planId     String   @db.VarChar(191)
+  month      String   @db.Char(7)
+  /// Of the CSV as it was closed. Omitted.
+  sha256     String   @db.VarChar(64)
+  closedById String   @db.VarChar(191)
+  closedAt   DateTime @default(now())
+
+  @@unique([planId, month])
+}
+
+/// One line of it, sealed as it was written. Null after the person was erased.
+model HrBenefitInsurerLine {
+  id          String  @id @default(uuid()) @db.VarChar(191)
+  fileId      String  @db.VarChar(191)
+  planId      String  @db.VarChar(191)
+  userId      String  @db.VarChar(191)
+  enrolmentId String  @db.VarChar(191)
+  /// SELF, or the id of the family member.
+  memberKey   String  @db.VarChar(191)
+  position    Int
+  /// ADDED, CHANGED or REMOVED.
+  change      String  @db.VarChar(8)
+  detailsEnc  String? @db.Text
+
+  @@unique([fileId, position])
+  @@index([planId])
+  @@index([userId])
+}
+
+/// Learning courses (docs/superpowers/plans/2026-12-28-learning-courses.md, migration 20270210100000_learning_courses).
+/// The content of a course of the training register: the id is HrTrainingCourse.id.
+model HrLearningCourse {
+  id          String    @id @db.VarChar(191)
+  /// DRAFT or PUBLISHED.
+  status      String    @default("DRAFT") @db.VarChar(16)
+  category    String    @default("") @db.VarChar(80)
+  /// People find it in the catalogue and can start it themselves.
+  catalogue   Boolean   @default(false)
+  /// One lesson after the other.
+  ordered     Boolean   @default(false)
+  certificate Boolean   @default(true)
+  publishedAt DateTime?
+  /// Every change of the content counts it up.
+  version     Int       @default(1)
+  createdById String    @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, catalogue])
+}
+
+model HrLearningSection {
+  id        String   @id @default(uuid()) @db.VarChar(191)
+  courseId  String   @db.VarChar(191)
+  position  Int
+  title     String   @db.VarChar(150)
+  createdAt DateTime @default(now())
+
+  @@index([courseId, position])
+}
+
+model HrLearningLesson {
+  id        String    @id @default(uuid()) @db.VarChar(191)
+  courseId  String    @db.VarChar(191)
+  sectionId String    @db.VarChar(191)
+  position  Int
+  /// VIDEO, DOCUMENT, TEXT, LINK, QUIZ or SCORM.
+  kind      String    @db.VarChar(16)
+  title     String    @db.VarChar(150)
+  minutes   Int?
+  required  Boolean   @default(true)
+  preview   Boolean   @default(false)
+  body      String?   @db.MediumText
+  link      String?   @db.VarChar(1000)
+  fileId    String?   @db.VarChar(191)
+  /// The settings of a quiz (hrLearningQuizSchema without its questions).
+  quiz      Json?
+  /// Taken out of the course after somebody had started it.
+  retiredAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([courseId])
+  @@index([fileId])
+}
+
+/// A video, document or package, scanned and complete. One that no lesson uses is removed by the worker.
+model HrLearningFile {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  /// VIDEO, DOCUMENT or PACKAGE.
+  kind        String    @db.VarChar(16)
+  name        String    @db.VarChar(200)
+  mime        String    @db.VarChar(100)
+  sizeBytes   Int
+  createdById String    @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  removedAt   DateTime?
+
+  @@index([createdAt])
+}
+
+/// A block of a file, sealed in the HR file store under its own id and key.
+model HrLearningFilePart {
+  id         String @id @db.VarChar(191)
+  fileId     String @db.VarChar(191)
+  position   Int
+  sizeBytes  Int
+  sha256     String @db.VarChar(64)
+  storageKey String @db.VarChar(191)
+  dataKeyEnc String @db.Text
+
+  @@unique([fileId, position])
+}
+
+/// What is inside a SCORM 1.2 package: the id is HrLearningFile.id. The package itself is never unpacked.
+model HrLearningPackage {
+  id        String   @id @db.VarChar(191)
+  title     String   @db.VarChar(200)
+  launch    String   @db.VarChar(500)
+  /// [[path, method, offset, packed, size], ...], checked at the import (services/hr-learning/scorm-zip.ts).
+  entries   Json
+  createdAt DateTime @default(now())
+}
+
+/// The question bank. `correct` and `explanation` are omitted by default (config/prisma.ts).
+model HrLearningQuestion {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  topic       String    @db.VarChar(80)
+  /// SINGLE, MULTIPLE or TRUE_FALSE.
+  kind        String    @db.VarChar(16)
+  text        String    @db.Text
+  /// [{ id, text }]
+  options     Json
+  /// The ids of the right ones.
+  correct     Json
+  explanation String    @db.Text
+  archivedAt  DateTime?
+  version     Int       @default(1)
+  createdById String    @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([topic])
+}
+
+/// Who has ever written a course (its register entry or its content) or a question of the bank: they can't finish such a course by themselves.
+model HrLearningAuthor {
+  /// COURSE or QUESTION.
+  kind      String   @db.VarChar(16)
+  subjectId String   @db.VarChar(191)
+  userId    String   @db.VarChar(191)
+  createdAt DateTime @default(now())
+
+  @@id([kind, subjectId, userId])
+  @@index([userId])
+}
+
+model HrLearningQuizQuestion {
+  lessonId   String @db.VarChar(191)
+  questionId String @db.VarChar(191)
+  position   Int
+
+  @@id([lessonId, questionId])
+  @@index([questionId])
+}
+
+/// How far one training record is with one lesson.
+model HrLearningProgress {
+  recordId        String    @db.VarChar(191)
+  lessonId        String    @db.VarChar(191)
+  userId          String    @db.VarChar(191)
+  openedAt        DateTime  @default(now())
+  doneAt          DateTime?
+  positionSeconds Int       @default(0)
+  /// Quiz attempts HR allowed on top.
+  extraAttempts   Int       @default(0)
+  /// What a package reported, checked but not trusted.
+  scorm           Json?
+  updatedAt       DateTime  @updatedAt
+
+  @@id([recordId, lessonId])
+  @@index([userId])
+  @@index([lessonId])
+}
+
+/// One attempt at a quiz. The sheet holds the questions as asked with their right answers; it and the answers are sealed and omitted.
+model HrLearningAttempt {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  recordId     String    @db.VarChar(191)
+  lessonId     String    @db.VarChar(191)
+  userId       String    @db.VarChar(191)
+  number       Int
+  /// "<recordId>:<lessonId>" while it is open, so there is one at a time.
+  openKey      String?   @unique @db.VarChar(191)
+  sheetEnc     String    @db.MediumText
+  answersEnc   String?   @db.MediumText
+  passPercent  Int
+  startedAt    DateTime
+  endsAt       DateTime?
+  finishedAt   DateTime?
+  scorePercent Int?
+  passed       Boolean?
+  /// The time ran out.
+  late         Boolean   @default(false)
+
+  @@unique([recordId, lessonId, number])
+  @@index([userId])
+  @@index([lessonId])
+}
+
+model HrLearningPath {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  title       String    @db.VarChar(150)
+  summary     String    @db.Text
+  archivedAt  DateTime?
+  version     Int       @default(1)
+  createdById String    @db.VarChar(191)
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model HrLearningPathCourse {
+  pathId   String @db.VarChar(191)
+  courseId String @db.VarChar(191)
+  position Int
+  /// Days after they get the course. Null: no due date.
+  dueDays  Int?
+
+  @@id([pathId, courseId])
+  @@index([courseId])
+}
+
+model HrLearningPathRule {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  pathId      String    @db.VarChar(191)
+  /// DEPARTMENT, DESIGNATION or NEW_JOINER.
+  targetKind  String    @db.VarChar(16)
+  targetId    String?   @db.VarChar(191)
+  createdById String    @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  endedAt     DateTime?
+
+  @@index([pathId])
+  @@index([endedAt])
+}
+
+model HrLearningPathEnrolment {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  pathId       String    @db.VarChar(191)
+  userId       String    @db.VarChar(191)
+  /// ACTIVE, DONE or CANCELLED.
+  status       String    @default("ACTIVE") @db.VarChar(16)
+  ruleId       String?   @db.VarChar(191)
+  assignedById String    @db.VarChar(191)
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+  /// When the person was told that they finished it. Null with DONE: still to tell.
+  doneToldAt   DateTime?
+
+  /// Once for each person: a path is not given twice.
+  @@unique([pathId, userId])
+  @@index([userId])
+  @@index([status])
+}
+
+/// Written when a course is done. The names are those of that day; the PDF is made from them when it is opened.
+model HrLearningCertificate {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  number      String    @unique @db.VarChar(40)
+  recordId    String    @unique @db.VarChar(191)
+  courseId    String    @db.VarChar(191)
+  userId      String    @db.VarChar(191)
+  personName  String    @db.VarChar(191)
+  courseTitle String    @db.VarChar(150)
+  issuedOn    DateTime  @db.Date
+  expiresOn   DateTime? @db.Date
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// A manager suggests a course to somebody who reports to them.
+model HrLearningSuggestion {
+  id         String    @id @default(uuid()) @db.VarChar(191)
+  courseId   String    @db.VarChar(191)
+  userId     String    @db.VarChar(191)
+  managerId  String    @db.VarChar(191)
+  /// "<courseId>:<userId>" while it waits for an answer.
+  openKey    String?   @unique @db.VarChar(191)
+  note       String    @default("") @db.VarChar(300)
+  /// OPEN, ACCEPTED or DECLINED.
+  status     String    @default("OPEN") @db.VarChar(16)
+  createdAt  DateTime  @default(now())
+  answeredAt DateTime?
+
+  @@index([userId])
+  @@index([managerId])
+}
+
+/// What AI drafted from a document, until a person takes it over or discards it. The document itself is not kept.
+model HrLearningDraft {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  /// OUTLINE or QUESTIONS.
+  kind        String   @db.VarChar(16)
+  title       String   @db.VarChar(80)
+  content     Json
+  version     Int      @default(1)
+  createdById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
 /// The service a workspace uses for one kind of work: the id is the kind (HrServiceKind), so there is one of each.
 /// Migration 20270108100000_hr_outside_services.
 model HrServiceConnection {
@@ -10751,4 +11265,1396 @@ model HrServiceFile {
 
   @@index([requestId])
   @@index([shreddedAt])
+}
+
+/**
+ * ---------- Buddy Chat (migrations 20270111100000_buddy_chat_foundation, 20270112100000_buddy_chat_room, 20270113100000_buddy_chat_groups,
+ * 20270114100000_buddy_chat_former_members, 20270115100000_buddy_chat_dashboard, 20270117100000_buddy_chat_search_index,
+ * 20270118100000_buddy_chat_reports, 20270119100000_buddy_chat_notices, 20270201100000_buddy_chat_files) ----------
+ * Everything somebody wrote is stored encrypted (…Enc, utils/buddy-crypto.ts); the database holds who, when and how many.
+ * People are plain ids: a chat outlives an account. The codes are checked by the services, not by an ENUM, so a later phase
+ * can add one without rewriting a large table.
+ */
+
+/// The workspace's choices, one row "global" (services/buddy/settings.ts). No row means the defaults, which are off.
+model BuddyChatSettings {
+  id          String   @id @db.VarChar(16)
+  version     Int      @default(1)
+  value       Json
+  updatedById String?  @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// The workspace's own key, wrapped by a server master key (BUDDY_DATA_KEYS). Losing this row makes every chat unreadable.
+model BuddyWorkspaceKey {
+  version    Int      @id
+  wrappedKey String   @db.VarChar(255)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model BuddyChat {
+  id               Int       @id @default(autoincrement())
+  /// DIRECT or GROUP.
+  kind             String    @db.VarChar(16)
+  /// Of a DIRECT chat: both user ids in order, so two people have one chat. Null for a group.
+  directKey        String?   @unique @db.VarChar(191)
+  titleEnc         Bytes?    @db.Blob
+  descriptionEnc   Bytes?    @db.Blob
+  /// Of a group: EVERYONE, or ADMINS (owners and admins).
+  whoCanSend       String    @default("EVERYONE") @db.VarChar(16)
+  /// Of a group: who adds people. OWNERS, ADMINS (owners and admins) or EVERYONE.
+  whoCanAdd        String    @default("ADMINS") @db.VarChar(16)
+  /// Of a group: its picture, a BuddyFile that was checked. Nothing else opens one (services/buddy/files/group-picture.ts).
+  pictureId        String?   @db.VarChar(36)
+  /// When the owner chose what counts now, a picture or none. One that was chosen earlier and is checked later does not replace it.
+  pictureAt        DateTime? @db.DateTime(3)
+  /// The chat's key, wrapped by the workspace key. Null = destroyed: what is left of the chat can't be read any more.
+  wrappedKey       String?   @db.VarChar(255)
+  /// The number of the newest message, of the newest change, and of the newest message in the search table.
+  lastSeq          Int       @default(0)
+  lastChangeSeq    Int       @default(0)
+  indexedSeq       Int       @default(0)
+  /// The search table holds every edited text up to this change, and no word of an old text up to `cleanedChangeSeq`.
+  indexedChangeSeq Int       @default(0)
+  cleanedChangeSeq Int       @default(0)
+  /// One server works on this chat's search table until then. By the database's clock, in UTC.
+  indexingUntil    DateTime? @db.DateTime(3)
+  lastMessageAt    DateTime? @db.DateTime(3)
+  createdById      String?   @db.VarChar(191)
+  archivedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  members  BuddyChatMember[]
+  messages BuddyMessage[]
+
+  @@index([lastMessageAt])
+}
+
+model BuddyChatMember {
+  chatId       Int
+  userId       String    @db.VarChar(191)
+  /// OWNER, ADMIN or MEMBER.
+  role         String    @default("MEMBER") @db.VarChar(16)
+  joinedAt     DateTime  @default(now())
+  /// Set when they left or were taken out. The row stays, so the history keeps its people.
+  leftAt       DateTime?
+  /// They see messages after this number.
+  fromSeq      Int       @default(0)
+  /// The last message they see once they left: the chat's lastSeq, read under the chat's lock when leftAt is set. Null while they
+  /// are in the chat. Decided by this number, never by comparing times with leftAt. leftAt without it means they see nothing.
+  toSeq        Int?
+  /// The chat's lastChangeSeq at that same moment. What was edited or reacted to with a higher number they do not see. Null counts
+  /// as 0: then nothing that was ever changed is shown to them.
+  toChangeSeq  Int?
+  /// The group's name when they left. They do not learn a later one.
+  leftTitleEnc Bytes?    @db.Blob
+  lastReadSeq  Int       @default(0)
+  mutedUntil   DateTime?
+  favourite    Boolean   @default(false)
+
+  chat BuddyChat @relation(fields: [chatId], references: [id], onDelete: Restrict)
+
+  @@id([chatId, userId])
+  @@index([userId, leftAt])
+}
+
+/// Keyed by chat and number, so the messages of a chat lie next to each other.
+model BuddyMessage {
+  chatId        Int
+  seq           Int
+  id            String    @unique @db.VarChar(36)
+  senderId      String?   @db.VarChar(191)
+  /// Made by the sender's device: sending the same message again finds the first one.
+  clientId      String    @db.VarChar(36)
+  /// TEXT or SYSTEM (somebody joined, a new name).
+  kind          String    @default("TEXT") @db.VarChar(16)
+  /// Null once deleted.
+  bodyEnc       Bytes?    @db.Blob
+  replyToSeq    Int?
+  /// The first message of the thread this one belongs to.
+  threadSeq     Int?
+  sentAt        DateTime  @default(now()) @db.DateTime(3)
+  editedAt      DateTime? @db.DateTime(3)
+  deletedAt     DateTime? @db.DateTime(3)
+  deletedById   String?   @db.VarChar(191)
+  /// The chat's change number when this message last changed, so a device asks for what it missed.
+  changeSeq     Int       @default(0)
+  /// The chat's change number when its text was last edited. 0: never. Compared with BuddyChatMember.toChangeSeq.
+  editChangeSeq Int       @default(0)
+
+  chat      BuddyChat       @relation(fields: [chatId], references: [id], onDelete: Restrict)
+  reactions BuddyReaction[]
+  saves     BuddySaved[]
+  pins      BuddyPin[]
+
+  @@id([chatId, seq])
+  @@unique([chatId, senderId, clientId])
+  @@index([chatId, threadSeq])
+  @@index([chatId, changeSeq])
+  @@index([sentAt])
+  /// When somebody last wrote, for counting the active people.
+  @@index([senderId, sentAt])
+  /// The messages of a day and how many people wrote them, without reading a message.
+  @@index([kind, sentAt, senderId])
+}
+
+/// `emoji` is compared byte by byte (utf8mb4_bin): the usual collation treats many emoji as equal.
+model BuddyReaction {
+  chatId    Int
+  seq       Int
+  userId    String   @db.VarChar(191)
+  emoji     String   @db.VarChar(32)
+  createdAt DateTime @default(now())
+  /// The chat's change number when it was put there. Compared with BuddyChatMember.toChangeSeq.
+  changeSeq Int      @default(0)
+
+  message BuddyMessage @relation(fields: [chatId, seq], references: [chatId, seq], onDelete: Cascade)
+
+  @@id([chatId, seq, userId, emoji])
+}
+
+/// One person's view of another.
+model BuddyContact {
+  userId    String   @db.VarChar(191)
+  otherId   String   @db.VarChar(191)
+  /// INVITED, DECLINED (an invitation the other person declined; its sender still sees INVITED), BUDDY or BLOCKED.
+  state     String   @db.VarChar(16)
+  /// The few words sent with an invitation. Gone once it is answered.
+  noteEnc   String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, otherId])
+  @@index([otherId, state])
+}
+
+model BuddyDraft {
+  chatId    Int
+  userId    String   @db.VarChar(191)
+  bodyEnc   Bytes    @db.Blob
+  updatedAt DateTime @updatedAt
+
+  @@id([chatId, userId])
+  @@index([userId])
+}
+
+/// Messages somebody kept for later. Only they see it.
+model BuddySaved {
+  userId    String   @db.VarChar(191)
+  chatId    Int
+  seq       Int
+  createdAt DateTime @default(now())
+
+  message BuddyMessage @relation(fields: [chatId, seq], references: [chatId, seq], onDelete: Cascade)
+
+  @@id([userId, chatId, seq])
+  @@index([chatId, seq])
+}
+
+/// What the live connection still has to tell, for every copy of the server. Numbers and ids, never text. Kept for a short time.
+///
+/// IDS CAN BECOME VISIBLE OUT OF ORDER: an id is given when the row is written, and others see it when that transaction commits. So
+/// "everything after the last id I saw" loses events. The rule for whoever reads this table:
+///   - ask for every row whose createdAt is at most 15 seconds older than the newest one seen, and drop the ids already told;
+///   - write the event as the last statement of its transaction, which may take 10 seconds at most, with the database's own clock;
+///   - a device that reconnects asks by the chat's change number and does not rely on this table.
+model BuddyEvent {
+  id        BigInt   @id @default(autoincrement())
+  chatId    Int
+  /// Only for this person (a read mark, a draft). Null = for everybody in the chat. chatId is 0 for a buddy request.
+  userId    String?  @db.VarChar(191)
+  /// The kinds and their meaning: services/buddy/events.ts, the only writer.
+  kind      String   @db.VarChar(24)
+  seq       Int?
+  createdAt DateTime @default(now()) @db.DateTime(3)
+
+  @@index([createdAt])
+}
+
+/// Which messages of a chat hold a word: `code` is a keyed code of it, `positions` two bytes per message within the block of 1,024.
+///
+/// THE RULE FOR WHOEVER FILLS IT: a full block is 2,048 bytes, and a repeated batch or an edited message adds a position again. So
+/// lock the row, merge with mergeBuddySearchPositions (utils/buddy-crypto.ts), and write the whole value. Appending in SQL is
+/// allowed only while the result stays within the column; the merge is what makes room again.
+model BuddySearchWord {
+  chatId    Int
+  code      Bytes @db.Binary(8)
+  block     Int
+  positions Bytes @db.VarBinary(8192)
+
+  @@id([chatId, code, block])
+  /// For deleting old blocks.
+  @@index([chatId, block])
+}
+
+/// Who is mentioned in a message, so that mentions can be counted without opening it (services/buddy/notices/mentions.ts). `userId` is a person or
+/// "everyone". Written and removed with the text, in the same transaction.
+model BuddyMention {
+  chatId Int
+  seq    Int
+  userId String   @db.VarChar(191)
+  /// When the message was sent, or edited to mention them.
+  at     DateTime @db.DateTime(3)
+
+  @@id([chatId, seq, userId])
+  @@index([userId, chatId, seq])
+  /// For the emails about missed mentions.
+  @@index([at])
+}
+
+/// What a person chose about notices, and when they last got an email about missed mentions. No row: the defaults (BUDDY_DEFAULT_CHOICES).
+model BuddyPersonChoice {
+  userId        String    @id @db.VarChar(191)
+  notices       Boolean   @default(true)
+  showText      Boolean   @default(false)
+  /// WORKSPACE, HOLD or SEND.
+  outsideHours  String    @default("WORKSPACE") @db.VarChar(16)
+  emailMentions Boolean   @default(true)
+  /// Set before the email is sent, by the one server that sends it.
+  mentionMailAt DateTime? @db.DateTime(3)
+  /// Nobody sees what they have read, and they don't see what others have (services/buddy/privacy.ts).
+  hideReads     Boolean   @default(false)
+  /// Nobody sees whether they are online, away, on leave or after their shift, or that they type.
+  hideStatus    Boolean   @default(false)
+  updatedAt     DateTime  @updatedAt
+}
+
+/// A reported message (services/buddy/reports/). Only the chosen reviewers read it, never one it concerns. It has a key of its own under the
+/// workspace key, so whoever opens a report has nothing that opens the chat.
+model BuddyReport {
+  id         String    @id @db.VarChar(36)
+  /// Of the kind PRIVATE it is a BuddyPrivateChat, whose numbers are its own: never look for it among the other chats.
+  chatId     Int
+  seq        Int
+  /// DIRECT, GROUP or PRIVATE.
+  chatKind   String    @db.VarChar(16)
+  /// Of the kind PRIVATE, where the text came from the reporter's device: PROVEN, NOT_PROVEN or NO_TRACE. Null for the others, whose text the server had.
+  proof      String?   @db.VarChar(16)
+  /// Whose message it is: they never see the report, and don't decide it.
+  authorId   String    @db.VarChar(191)
+  /// Never given to a reviewer without a recorded reason. Null once that person was erased.
+  reporterId String?   @db.VarChar(191)
+  /// Of chat, message and reporter, while the report is open: one open report for a person and message.
+  openKey    String?   @unique @db.VarChar(64)
+  wrappedKey String    @db.VarChar(255)
+  /// The reason and the group's name.
+  detailsEnc Bytes     @db.Blob
+  noteEnc    Bytes?    @db.Blob
+  /// OPEN or DECIDED.
+  state      String    @default("OPEN") @db.VarChar(16)
+  /// REMOVE, NOTHING_WRONG, DEALT_WITH or PASS_TO_HR.
+  decision   String?   @db.VarChar(16)
+  decidedAt  DateTime? @db.DateTime(3)
+  /// Not used any more: passing it to HR is one transaction with the decision.
+  passingTo  DateTime? @db.DateTime(3)
+  /// When the reviewers were told that it waits, and told again.
+  toldAt     DateTime? @db.DateTime(3)
+  remindedAt DateTime? @db.DateTime(3)
+  createdAt  DateTime  @db.DateTime(3)
+
+  copies BuddyReportCopy[]
+  events BuddyReportEvent[]
+  files  BuddyReportFile[]
+
+  @@index([state, createdAt])
+  @@index([state, decidedAt])
+  @@index([reporterId, createdAt])
+  @@index([authorId])
+}
+
+/// `n`: 0 the reported message, 1 to 5 the ones before it (1 is the nearest), 9 the text as it was removed when it had been edited since.
+model BuddyReportCopy {
+  reportId  String    @db.VarChar(36)
+  n         Int
+  seq       Int
+  messageId String    @db.VarChar(36)
+  senderId  String?   @db.VarChar(191)
+  sentAt    DateTime  @db.DateTime(3)
+  editedAt  DateTime? @db.DateTime(3)
+  /// Null once its writer was erased.
+  bodyEnc   Bytes?    @db.Blob
+
+  report BuddyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@id([reportId, n])
+  @@index([senderId])
+}
+
+/// Who opened a report, asked for the reporter's name, or decided, and when.
+model BuddyReportEvent {
+  id       BigInt   @id @default(autoincrement())
+  reportId String   @db.VarChar(36)
+  /// OPENED, NAME_ASKED or DECIDED. TOLD and REMINDED: this reviewer got the notice while another one could not be told; no screen shows them.
+  what     String   @db.VarChar(16)
+  byId     String   @db.VarChar(191)
+  noteEnc  Bytes?   @db.Blob
+  at       DateTime @db.DateTime(3)
+
+  report BuddyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId, id])
+}
+
+/// Usage and health, one row a day and per measure (services/buddy/dashboard/daily.ts names them), kept for 13 months. Totals only: no table of
+/// this group may ever hold a person, a chat or a group.
+model BuddyDailyTotal {
+  /// YYYY-MM-DD in the server's time zone.
+  day       String   @db.VarChar(10)
+  measure   String   @db.VarChar(24)
+  value     BigInt
+  updatedAt DateTime @updatedAt
+
+  @@id([day, measure])
+}
+
+/// What one server counted for this workspace in one minute, kept for 3 days (services/buddy/dashboard/health-rows.ts). `server` is made up anew at each
+/// start of a server.
+model BuddyHealthMinute {
+  /// Minutes since 1970.
+  minute      Int
+  server      String  @db.VarChar(36)
+  sent        Int     @default(0)
+  failedSends Int     @default(0)
+  opened      Int     @default(0)
+  /// Live connections that could not be opened because of the server.
+  openFailed  Int     @default(0)
+  reconnects  Int     @default(0)
+  slowClosed  Int     @default(0)
+  /// How many people reached the sending limit in their tenth minute of an hour.
+  fastPeople  Int     @default(0)
+  /// Open at the end of the minute, and of how many people.
+  connections Int     @default(0)
+  people      Int     @default(0)
+  /// The events were not read for more than 10 seconds.
+  stalled     Boolean @default(false)
+  keysWrong   Boolean @default(false)
+  /// Deliveries by how long they took, in milliseconds.
+  under100    Int     @default(0)
+  under300    Int     @default(0)
+  under1000   Int     @default(0)
+  under1500   Int     @default(0)
+  under5000   Int     @default(0)
+  under10000  Int     @default(0)
+  over10000   Int     @default(0)
+
+  @@id([minute, server])
+}
+
+/// One row "global": what the dashboard shows besides the totals, and which server does the counting now.
+model BuddyDashboardState {
+  id              String    @id @db.VarChar(16)
+  /// Since when the checks have run without Buddy Chat being switched off. Null: off, or not checked yet.
+  onSince         DateTime?
+  /// Set by the server that does the checks of this minute.
+  checkedAt       DateTime?
+  /// Set by the server that counts now, again and again while it does; `countedAt` when it is done.
+  countingAt      DateTime?
+  countedAt       DateTime?
+  /// An estimate.
+  storageBytes    BigInt?
+  storageAt       DateTime?
+  nightDay        String?   @db.VarChar(10)
+  nightAt         DateTime?
+  nightOk         Boolean?
+  nightUnfinished Boolean?
+  /// In a row, up to the last one.
+  nightsFailed    Int       @default(0)
+  updatedAt       DateTime  @updatedAt
+}
+
+/// One row for each kind of problem that was ever found (services/buddy/dashboard/alerts.ts).
+model BuddyAlert {
+  /// buddyProblemCodes in the shared contract.
+  code      String    @id @db.VarChar(32)
+  /// OPEN, SOLVED, or PAUSED (Buddy Chat was switched off meanwhile).
+  state     String    @db.VarChar(16)
+  since     DateTime
+  lastBadAt DateTime
+  /// Since when it looks solved. It counts as solved after a quiet time.
+  goodSince DateTime?
+  /// When the super admins were last told that it is there. Null: never, for this problem.
+  toldAt    DateTime?
+  /// A percentage or a number of people, for the sentence. Of live updates: 1 = deliveries were slow, 0 = updates only stopped.
+  amount    Int?
+  updatedAt DateTime  @updatedAt
+}
+
+/// A file of Buddy Chat (services/buddy/files/). The bytes are a BuddyBlob, which several files can share: a forwarded one, and the copy of a report.
+/// Deleting this row destroys its key; the bytes go when no file and no report names them any more.
+model BuddyFile {
+  id          String    @id @db.VarChar(36)
+  chatId      Int
+  /// Who uploaded or forwarded it.
+  ownerId     String    @db.VarChar(191)
+  /// MESSAGE, or GROUP_PICTURE: that one never gets a `seq`, and BuddyChat.pictureId names it.
+  purpose     String    @default("MESSAGE") @db.VarChar(16)
+  /// UPLOADING, WAITING (to be checked), CLEAN, REFUSED, or WITHDRAWN (something harmful was found later).
+  state       String    @db.VarChar(16)
+  /// Of a REFUSED one: buddyFileProblems in the shared contract.
+  problem     String?   @db.VarChar(24)
+  /// The message, once it has its number. Null: only the owner knows of it.
+  seq         Int?
+  place       Int       @default(0)
+  /// BuddyPendingSend: "Send" was pressed, and not every file is checked yet.
+  pendingId   String?   @db.VarChar(36)
+  /// PICTURE, VIDEO, AUDIO, DOCUMENT or ARCHIVE.
+  kind        String    @db.VarChar(16)
+  contentType String    @db.VarChar(100)
+  nameEnc     Bytes     @db.Blob
+  /// The file's key, wrapped by the chat's key. Null: destroyed.
+  wrappedKey  String?   @db.VarChar(255)
+  /// Null: the bytes are gone.
+  blobId      String?   @db.VarChar(36)
+  thumbId     String?   @db.VarChar(36)
+  bytes       Int
+  width       Int?
+  height      Int?
+  createdAt   DateTime  @db.DateTime(3)
+  /// When the last part arrived, or the file was finished.
+  touchedAt   DateTime  @db.DateTime(3)
+  /// Of a group picture: when it was put up.
+  sentAt      DateTime? @db.DateTime(3)
+  /// How often checking it was begun without an end, and when it is tried again.
+  tries       Int       @default(0)
+  /// How often drawing it was begun and no server lived to say how it ended.
+  draws       Int       @default(0)
+  nextTryAt   DateTime? @db.DateTime(3)
+  /// One server checks it until then. By the database's clock, in UTC. `leaseId`: which check it is.
+  leaseUntil  DateTime? @db.DateTime(3)
+  leaseId     String?   @db.VarChar(36)
+
+  @@index([chatId, seq, place])
+  /// The library.
+  @@index([chatId, kind, seq])
+  @@index([ownerId, state])
+  @@index([state, createdAt])
+  @@index([pendingId])
+  @@index([blobId])
+  @@index([thumbId])
+  @@index([createdAt])
+}
+
+/// Stored bytes, encrypted. What they are and who may see them is not here.
+model BuddyBlob {
+  id         String    @id @db.VarChar(36)
+  /// Of the file itself, and of what is stored (or reserved, while it is uploaded).
+  bytes      Int
+  heldBytes  Int
+  parts      Int
+  createdAt  DateTime  @db.DateTime(3)
+  /// The scanner's version and definitions of the last check, and when it was.
+  scannedAt  DateTime? @db.DateTime(3)
+  scannedBy  String?   @db.VarChar(100)
+  /// Something harmful was found in it. Nothing opens it from then on, also while a legal hold keeps it.
+  infectedAt DateTime? @db.DateTime(3)
+  /// The scanner that passed it turned out not to work. Closed until it is checked again, which begins at this time.
+  doubtAt    DateTime? @db.DateTime(3)
+  /// A file that named it was deleted: look whether another one does.
+  releasedAt DateTime? @db.DateTime(3)
+  /// Nothing names it. It is being deleted and can't be used again.
+  goneAt     DateTime? @db.DateTime(3)
+
+  stored BuddyBlobPart[]
+
+  @@index([releasedAt])
+  @@index([createdAt])
+  @@index([scannedAt])
+  @@index([doubtAt])
+}
+
+/// One stored part. `nonce` is in its name in the store and bound to its content: a part that arrives twice is two objects, and only the one named here counts.
+model BuddyBlobPart {
+  blobId String @db.VarChar(36)
+  part   Int
+  nonce  String @db.VarChar(16)
+
+  blob BuddyBlob @relation(fields: [blobId], references: [id], onDelete: Cascade)
+
+  @@id([blobId, part])
+}
+
+/// A message that waits until its files are checked. Nobody but its sender knows of it.
+model BuddyPendingSend {
+  id         String   @id @db.VarChar(36)
+  chatId     Int
+  senderId   String   @db.VarChar(191)
+  /// As in BuddyMessage: sending again finds this one, or the message it became.
+  clientId   String   @db.VarChar(36)
+  bodyEnc    Bytes    @db.Blob
+  replyToSeq Int?
+  threadSeq  Int?
+  /// WAITING, REFUSED (one of its files) or FAILED (it can't be sent there any more).
+  state      String   @db.VarChar(16)
+  /// Of a FAILED one: the sentence its sender is shown.
+  reason     String?  @db.VarChar(255)
+  createdAt  DateTime @db.DateTime(3)
+  updatedAt  DateTime @updatedAt
+
+  @@unique([chatId, senderId, clientId])
+  @@index([senderId])
+  @@index([createdAt])
+}
+
+/// The files of a reported message, under the report's own key. They stay when the message is deleted.
+model BuddyReportFile {
+  reportId    String  @db.VarChar(36)
+  place       Int
+  kind        String  @db.VarChar(16)
+  contentType String  @db.VarChar(100)
+  nameEnc     Bytes   @db.Blob
+  /// Null, with `blobId`: its sender was erased, or something harmful was found in it.
+  wrappedKey  String? @db.VarChar(255)
+  blobId      String? @db.VarChar(36)
+  thumbId     String? @db.VarChar(36)
+  bytes       Int
+  width       Int?
+  height      Int?
+
+  report BuddyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@id([reportId, place])
+  @@index([blobId])
+  @@index([thumbId])
+}
+
+/// Reading named chats for a serious case, after two approvals (services/buddy/investigations/). It never holds a message. What was asked for is
+/// sealed with a key of its own, and once more by each approval: a row that was changed since opens nothing.
+model BuddyInvestigation {
+  id           String    @id @db.VarChar(36)
+  /// The only person who may ever read.
+  askedById    String    @db.VarChar(191)
+  /// WAITING, APPROVED, REFUSED, STOPPED or LAPSED. That access is over is not stored: `accessEndsAt` says it, so no job can forget it.
+  state        String    @default("WAITING") @db.VarChar(16)
+  wrappedKey   String    @db.VarChar(255)
+  /// Title and reason.
+  detailsEnc   Bytes     @db.Blob
+  /// The approved scope: asker, chats, first and last moment, days of access. With a random part, so that nobody can find out from the hash
+  /// which chat it names.
+  scopeEnc     Bytes     @db.Blob
+  scopeHash    String    @db.Char(64)
+  /// Everybody involved when it was made, for the seal: a row of theirs that is changed or taken away is seen.
+  peopleEnc    Bytes     @db.MediumBlob
+  /// The first and the last moment that is covered.
+  fromAt       DateTime  @db.DateTime(3)
+  toAt         DateTime  @db.DateTime(3)
+  days         Int
+  /// How many entries the log has, and a mark over that number and the last entry: whoever removes the newest entries has to change both.
+  /// Once the two were found not to fit, the mark is never made again, so the log stays damaged (services/buddy/investigations/log.ts).
+  entries      Int       @default(0)
+  entriesMark  String    @default("") @db.VarChar(64)
+  createdAt    DateTime  @db.DateTime(3)
+  lapsesAt     DateTime  @db.DateTime(3)
+  /// Who else could have been signed in as the asker then (services/sign-in-people.ts).
+  askedBehind  String    @db.Text
+  approvedAt   DateTime? @db.DateTime(3)
+  accessEndsAt DateTime? @db.DateTime(3)
+  /// When it was refused, stopped or lapsed, and by whom.
+  endedAt      DateTime? @db.DateTime(3)
+  endedById    String?   @db.VarChar(191)
+  closingEnc   Bytes?    @db.Blob
+  /// The approvers were told that it waits, and the asker that access ends today.
+  toldAt       DateTime? @db.DateTime(3)
+  remindedAt   DateTime? @db.DateTime(3)
+  /// The general audit log got its rows, which it does only once everything is over.
+  auditedAt    DateTime? @db.DateTime(3)
+
+  chats     BuddyInvestigationChat[]
+  people    BuddyInvestigationPerson[]
+  approvals BuddyInvestigationApproval[]
+  events    BuddyInvestigationEvent[]
+
+  @@index([state, accessEndsAt])
+  @@index([askedById, createdAt])
+  @@index([createdAt])
+  @@index([auditedAt])
+}
+
+/// The chats of a request, as they were named. `chatId` has no foreign key: the record outlives the chat.
+model BuddyInvestigationChat {
+  investigationId String @db.VarChar(36)
+  position        Int
+  /// DIRECT or GROUP: how it was named.
+  kind            String @db.VarChar(16)
+  /// FOUND, NONE or SEVERAL. Told to nobody before the second approval.
+  result          String @db.VarChar(16)
+  chatId          Int?
+  /// The two people, or the group's name and one person in it. Null once one of the two was erased.
+  namedEnc        Bytes? @db.Blob
+
+  investigation BuddyInvestigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@id([investigationId, position])
+  @@index([chatId])
+}
+
+/// Everybody who is named in a request: it does not exist for them.
+model BuddyInvestigationPerson {
+  investigationId String @db.VarChar(36)
+  userId          String @db.VarChar(191)
+  /// NAMED in the request, or a MEMBER of a chat that fitted it when it was made: also when several groups fitted, without saying which.
+  how             String @default("NAMED") @db.VarChar(16)
+
+  investigation BuddyInvestigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@id([investigationId, userId])
+  @@index([userId])
+}
+
+/// One decision for a person and request: the key itself keeps the same person from approving twice.
+model BuddyInvestigationApproval {
+  investigationId String   @db.VarChar(36)
+  approverId      String   @db.VarChar(191)
+  /// APPROVED or REFUSED.
+  decision        String   @db.VarChar(16)
+  /// The hash of the scope, the approver and the time, sealed.
+  sealEnc         Bytes    @db.Blob
+  noteEnc         Bytes?   @db.Blob
+  /// Since when they had been an approver then, and who chose them.
+  approverSince   DateTime @db.DateTime(3)
+  chosenById      String?  @db.VarChar(191)
+  /// As it stood in BuddyInvestigationApprover then: they may be off the list later.
+  chosenBehind    String   @db.Text
+  confirmedById   String?  @db.VarChar(191)
+  confirmedBehind String   @db.Text
+  /// Everybody the approver depended on then (services/separate-people.ts).
+  behind          String   @db.Text
+  at              DateTime @db.DateTime(3)
+
+  investigation BuddyInvestigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@id([investigationId, approverId])
+  @@index([approverId])
+}
+
+/// The log. The app only ever adds to it (services/buddy/investigations/log.ts) and deletes it with the whole request, years later. `no` counts
+/// within the request and `mark` depends on every entry before it, so an entry that was changed or removed in the database shows.
+model BuddyInvestigationEvent {
+  id              BigInt   @id @default(autoincrement())
+  investigationId String   @db.VarChar(36)
+  no              Int
+  /// ASKED, APPROVED, REFUSED, OPENED_CHAT, OPENED_FILE, STOPPED, CLOSED or SCOPE_WRONG.
+  what            String   @db.VarChar(16)
+  byId            String   @db.VarChar(191)
+  position        Int?
+  fromSeq         Int?
+  toSeq           Int?
+  messages        Int?
+  fileId          String?  @db.VarChar(36)
+  at              DateTime @db.DateTime(3)
+  mark            String   @db.Char(64)
+
+  investigation BuddyInvestigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@unique([investigationId, no])
+}
+
+/// Every change of how somebody could sign in: for the whole workspace (`ofId` null), or of one person. ONLY EVER ADDED TO (services/sign-in-record.ts): whoever
+/// makes one of them could act as somebody else, however long ago it was.
+model SignInChange {
+  id     BigInt   @id @default(autoincrement())
+  /// SSO_GOOGLE, SSO_MICROSOFT, SSO_SAML, SSO_LDAP, AUTH_METHOD, MAIL_SERVER or MAIL_TEXT; of one person PASSWORD, RESET_LINK, EMAIL, ACTIVE, CREATED, ROLE
+  /// (a role with power over accounts) or TYPE. PASSWORD_BEFORE: somebody had set it before this table was there.
+  what   String   @db.VarChar(16)
+  /// null: nobody of this workspace, or not known.
+  byId   String?  @db.VarChar(191)
+  /// Who else could have been signed in as them, as a JSON list. "?" is somebody unknown.
+  behind String   @db.Text
+  ofId   String?  @db.VarChar(191)
+  /// A sign-in provider that was not set up before.
+  fresh  Boolean  @default(false)
+  at     DateTime @db.DateTime(3)
+
+  @@index([at])
+  @@index([ofId])
+}
+
+/// One row: since when all of that is written down. An account made later without a row is one that nobody can answer for.
+model SignInRecord {
+  id      String   @id @db.VarChar(16)
+  begunAt DateTime @db.DateTime(3)
+}
+
+/// Since when somebody is an approver, and who chose them. Kept in step with the setting `investigationApproverIds` in the same transaction.
+model BuddyInvestigationApprover {
+  userId     String   @id @db.VarChar(191)
+  since      DateTime @db.DateTime(3)
+  chosenById String?  @db.VarChar(191)
+  /// Everybody whoever proposed them depended on (services/separate-people.ts), and the same for whoever confirmed them.
+  chosenBehind    String  @db.Text
+  confirmedById   String? @db.VarChar(191)
+  confirmedBehind String  @db.Text
+}
+
+/// People proposed as approvers, until another super admin confirms or refuses them. One row, `open`, or none: a new proposal takes the place of the last.
+model BuddyInvestigationProposal {
+  id        String   @id @db.VarChar(16)
+  /// A JSON list.
+  peopleIds String   @db.Text
+  byId      String   @db.VarChar(191)
+  /// Everybody the one who proposed depends on (services/separate-people.ts).
+  behind    String   @db.Text
+  at        DateTime @db.DateTime(3)
+}
+
+/// Messages somebody pinned in a chat, for everybody in it.
+model BuddyPin {
+  chatId Int
+  seq    Int
+  byId   String   @db.VarChar(191)
+  at     DateTime @db.DateTime(3)
+  /// The chat's change number then. Compared with BuddyChatMember.toChangeSeq.
+  changeSeq Int
+
+  message BuddyMessage @relation(fields: [chatId, seq], references: [chatId, seq], onDelete: Cascade)
+
+  @@id([chatId, seq])
+}
+
+/// Private chat (services/buddy/private/): two people write to each other and only their own devices can open it. A row exists once somebody set it up.
+/// Whoever changes a device locks this row first, so that no message slips past a device that is being removed.
+model BuddyPrivatePerson {
+  userId          String    @id @db.VarChar(191)
+  /// The three public keys of the person, as JSON exactly as their first device sent them. Null: not set up, or everything was removed.
+  identityKeys    String?   @db.Text
+  /// They grow with every change of the keys above, and of the devices.
+  identityVersion Int       @default(0)
+  deviceVersion   Int       @default(0)
+  createdAt       DateTime  @default(now()) @db.DateTime(3)
+  startedAgainAt  DateTime? @db.DateTime(3)
+}
+
+/// One browser of one person.
+model BuddyPrivateDevice {
+  id         String    @id @db.VarChar(36)
+  userId     String    @db.VarChar(191)
+  /// WEB. A store app would be another one.
+  kind       String    @default("WEB") @db.VarChar(16)
+  name       String    @db.VarChar(60)
+  /// The browser it is, as in Session.deviceId.
+  browserId  String    @db.VarChar(64)
+  /// Its public keys with their signatures, as JSON.
+  deviceKeys String?   @db.Text
+  /// The server's half of the key that opens what the device stored, sealed with the workspace key. Null once removed: what is stored there stays shut.
+  shareEnc   String?   @db.VarChar(255)
+  /// WAITING, ACTIVE or REMOVED.
+  state      String    @default("WAITING") @db.VarChar(16)
+  /// The first one: only it can approve another.
+  main       Boolean   @default(false)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
+  approvedAt DateTime? @db.DateTime(3)
+  lastSeenAt DateTime  @default(now()) @db.DateTime(3)
+  removedAt  DateTime? @db.DateTime(3)
+  /// One of buddyPrivateRemovals.
+  removedWhy String?   @db.VarChar(16)
+
+  keys  BuddyPrivateKey[]
+  items BuddyPrivateItem[]
+
+  @@index([userId, state])
+  @@index([lastSeenAt])
+}
+
+/// Public keys a sender takes to begin with a device: each is given out once and deleted. The fallback key is given when none is left, and stays.
+/// Of one that was given out the name stays for a day, with an empty `value`: the browser may send it again when an answer was lost, and it must not come back.
+model BuddyPrivateKey {
+  deviceId String    @db.VarChar(36)
+  /// The library's name for it, counted apart for the two kinds, so `fallback` is part of the key. "AAAAAAAAAAa" and "AAAAAAAAAAA" are two keys, so the column compares letter by letter (utf8mb4_bin).
+  keyId    String    @db.VarChar(64)
+  /// JSON, with its signature.
+  value    String    @db.Text
+  fallback Boolean   @default(false)
+  /// When it was given out, a fallback key for the first time. The device makes a new one then.
+  givenAt  DateTime? @db.DateTime(3)
+
+  device BuddyPrivateDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([deviceId, fallback, keyId])
+}
+
+model BuddyPrivateChat {
+  id            Int       @id @default(autoincrement())
+  /// Both user ids in order, so two people have one chat. Null once one of them was erased.
+  pairKey       String?   @unique @db.VarChar(191)
+  /// The same two, each in a column of its own to find somebody's chats by. Null once that person was erased.
+  firstId       String?   @db.VarChar(191)
+  secondId      String?   @db.VarChar(191)
+  createdById   String?   @db.VarChar(191)
+  lastSeq       Int       @default(0)
+  lastMessageAt DateTime? @db.DateTime(3)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  /// Since when it is there for the one who did not create it: they opened it too, or the first message was sent. Null: they are not told of it.
+  joinedAt      DateTime? @db.DateTime(3)
+
+  messages BuddyPrivateMessage[]
+
+  @@index([firstId])
+  @@index([secondId])
+}
+
+/// That a message was sent, and when: never what it says.
+model BuddyPrivateMessage {
+  chatId         Int
+  seq            Int
+  /// Made by the sender's device: sending the same message again finds the first one.
+  id             String    @unique @db.VarChar(36)
+  senderId       String?   @db.VarChar(191)
+  senderDeviceId String?   @db.VarChar(36)
+  /// HMAC-SHA256 over the text with a key only the devices have: proves a reported text, and tells nothing about it before.
+  commitment     Bytes?    @db.Binary(32)
+  sentAt         DateTime  @db.DateTime(3)
+  /// When the workspace removed it. The devices learn of it and drop theirs.
+  removedAt      DateTime? @db.DateTime(3)
+
+  chat BuddyPrivateChat @relation(fields: [chatId], references: [id], onDelete: Restrict)
+
+  @@id([chatId, seq])
+  @@index([sentAt])
+  @@index([senderId, sentAt])
+  @@index([chatId, removedAt])
+}
+
+/// A sealed copy that waits for one device. It goes as soon as the device says that it has it.
+model BuddyPrivateItem {
+  id        BigInt   @id @default(autoincrement())
+  deviceId  String   @db.VarChar(36)
+  chatId    Int
+  seq       Int
+  silent    Boolean  @default(false)
+  /// As the sender's device made it. The server has no key for it. Left out of ordinary queries like every sealed column.
+  copyEnc   Bytes    @db.MediumBlob
+  createdAt DateTime @default(now()) @db.DateTime(3)
+
+  device BuddyPrivateDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, id])
+  /// The copies of one message, when it is removed.
+  @@index([chatId, seq])
+  @@index([createdAt])
+}
+
+/// What changed about somebody's devices, for themselves and for the people they write to.
+model BuddyPrivateEvent {
+  id         BigInt   @id @default(autoincrement())
+  userId     String   @db.VarChar(191)
+  /// SET_UP, ASKED, APPROVED, REFUSED, REMOVED or STARTED_AGAIN. Contacts get all but ASKED and REFUSED. RESTORED has an empty userId: when a backup was put back (after-restore.ts).
+  what       String   @db.VarChar(16)
+  deviceName String   @db.VarChar(60)
+  at         DateTime @db.DateTime(3)
+
+  @@index([userId, id])
+  @@index([at])
+}
+
+/// One row "global": the virus scanner as Buddy Chat last found it. Locked while an upload is counted against the limits.
+model BuddyFileState {
+  id            String    @id @db.VarChar(16)
+  /// OK, AWAY, FAILED or UNKNOWN.
+  scanner       String    @default("UNKNOWN") @db.VarChar(16)
+  /// Since when it is not OK.
+  since         DateTime? @db.DateTime(3)
+  /// What to do, for administrators.
+  message       String?   @db.VarChar(500)
+  version       String?   @db.VarChar(100)
+  definitionsAt DateTime? @db.DateTime(3)
+  /// The last full test with samples, and the size in MB it was done with.
+  testedAt      DateTime? @db.DateTime(3)
+  testedMb      Int       @default(0)
+  /// When the last test that it passed began: what was passed since then is only as good as the next test.
+  goodAt        DateTime? @db.DateTime(3)
+  /// How many tests it failed. A check that has another number at its end than at its beginning counts for nothing.
+  failures      Int       @default(0)
+  /// What was passed since then is still to be closed, after a failed test. Empty: all of it is.
+  closeFrom     DateTime? @db.DateTime(3)
+  askedAt       DateTime? @db.DateTime(3)
+  /// When something harmful was last found.
+  infectedAt    DateTime? @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Salary and tax (migration 20270220100000_hr_salary; docs/superpowers/plans/2026-12-28-salary-and-tax.md). No FKs: people, sites and
+// runs are plain ids. Every amount is sealed (services/hr-support/seal.ts) and left out of ordinary queries (config/prisma.ts).
+// Months are "YYYY-MM" text.
+// ---------------------------------------------------------------------------
+
+/// Who may do what, beside the permissions hr:salary:*. One row, "default".
+model HrSalarySettings {
+  id          String   @id @default("default") @db.VarChar(16)
+  version     Int      @default(1)
+  prepareIds  Json
+  approveIds  Json
+  setupIds    Json
+  viewIds     Json
+  /// Who checks tax proofs. null: nobody was ever named.
+  proofIds    Json?
+  /// Who makes the files of an approved month. null: nobody was ever named.
+  fileIds     Json?
+  /// Least years results are kept. null: not decided, nothing is deleted.
+  keepYears   Int?
+  /// "People can see their own results". Off: nobody opens their own.
+  peopleSeeOwn Boolean @default(false)
+  updatedById String   @db.VarChar(191)
+  updatedAt   DateTime @updatedAt
+}
+
+/// One dated thing of the set-up: a company rule, the class of a pay line, the state of a site, a registration, or the facts of a person.
+/// Never edited: a later entry takes over. Entered by one person, approved by another.
+model HrSalaryEntry {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  /// POLICY | PART | SITE | REGISTRATION | PERSON | ACCOUNTS
+  kind         String    @db.VarChar(14)
+  /// The policy, the key of the pay line, the site, "PF|IN-KA", or the person.
+  subject      String    @db.VarChar(191)
+  name         String    @db.VarChar(191)
+  userId       String?   @db.VarChar(191)
+  fromMonth    String    @db.VarChar(7)
+  /// WAITING | APPROVED | REJECTED | WITHDRAWN | REPLACED
+  state        String    @db.VarChar(10)
+  /// Hash of kind, subject, month and state while WAITING or APPROVED: one of each at most.
+  liveKey      String?   @unique @db.VarChar(64)
+  /// POLICY, PART, SITE and ACCOUNTS.
+  values       Json?
+  /// REGISTRATION and PERSON, sealed.
+  detailsEnc   String?   @db.Text
+  proposedById String    @db.VarChar(191)
+  decidedById  String?   @db.VarChar(191)
+  decidedAt    DateTime?
+  /// What the second person wrote, sealed.
+  noteEnc      String?   @db.Text
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([kind, state, fromMonth])
+  @@index([userId])
+}
+
+/// A loan, a recovery, a payment made once, or an own contribution that an authority gave back (made by the program, paid once).
+model HrSalaryItem {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  /// LOAN | RECOVERY | ONE_OFF | RETURN
+  kind          String    @db.VarChar(10)
+  userId        String    @db.VarChar(191)
+  /// The first month it counts in.
+  month         String    @db.VarChar(7)
+  /// ACTIVE | DONE | CLOSED
+  state         String    @db.VarChar(8)
+  version       Int       @default(1)
+  detailsEnc    String?   @db.Text
+  /// Everybody who entered or changed it. None of them can approve a run that uses it.
+  writerIds     Json
+  /// The run that made it: what a month had to carry forward.
+  fromRunId     String?   @db.VarChar(191)
+  createdById   String    @db.VarChar(191)
+  updatedById   String    @db.VarChar(191)
+  erasedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([state, month])
+  @@index([userId, kind])
+}
+
+/// Money of the company that somebody gave up. A hand in the next run: that run lists it, and its approval writes its id here.
+model HrSalaryGiveUp {
+  id           String   @id @default(uuid()) @db.VarChar(191)
+  /// One of the two.
+  itemId       String?  @db.VarChar(191)
+  correctionId String?  @db.VarChar(191)
+  /// CLOSED | LATER | LOWER | REJECTED
+  how          String   @db.VarChar(8)
+  byId         String   @db.VarChar(191)
+  inRunId      String?  @db.VarChar(191)
+  createdAt    DateTime @default(now())
+
+  @@index([inRunId])
+  @@index([correctionId])
+  @@index([itemId])
+}
+
+/// What an approved run took of or paid for an item: its balance history.
+model HrSalaryMovement {
+  id         String   @id @default(uuid()) @db.VarChar(191)
+  itemId     String   @db.VarChar(191)
+  runId      String   @db.VarChar(191)
+  month      String   @db.VarChar(7)
+  amountsEnc String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@unique([itemId, runId])
+  @@index([runId])
+}
+
+/// One month. NEW | CALCULATING | READY | SENT | APPROVED | PAID | DISCARDED. After APPROVED only the payment is added.
+model HrSalaryRun {
+  id                String    @id @default(uuid()) @db.VarChar(191)
+  /// MONTH: everybody. SETTLEMENT: one person who leaves, with a row in HrSalarySettlement.
+  kind              String    @default("MONTH") @db.VarChar(12)
+  month             String    @db.VarChar(7)
+  /// The month, until the run is thrown away: one run for a month. Always null for a settlement.
+  liveKey           String?   @unique @db.VarChar(7)
+  state             String    @db.VarChar(12)
+  version           Int       @default(1)
+  /// Without the overall approval of a professional. It can never be approved.
+  trial             Boolean   @default(true)
+  snapshotId        String?   @db.VarChar(191)
+  snapshotVersion   Int?
+  /// The calculation whose results count, and the one being made.
+  calcId            String?   @db.VarChar(191)
+  pendingCalcId     String?   @db.VarChar(191)
+  heartbeatAt       DateTime?
+  done              Int       @default(0)
+  total             Int       @default(0)
+  /// The key of the marks below, sealed.
+  saltEnc           String?   @db.Text
+  /// Of everything that was read.
+  factsMac          String?   @db.VarChar(64)
+  /// Of everything that was worked out. The approver sends it back.
+  fingerprint       String?   @db.VarChar(64)
+  totalsEnc         String?   @db.Text
+  outOfDate         Boolean   @default(false)
+  stopped           String?   @db.Text
+  /// Everybody who had a hand in it. None of them can approve it.
+  touchedIds        Json
+  payBy             Json
+  ruleIds           Json
+  engineVersion     Int?
+  startedById       String    @db.VarChar(191)
+  sentById          String?   @db.VarChar(191)
+  sentAt            DateTime?
+  approvedById      String?   @db.VarChar(191)
+  approvedAt        DateTime?
+  /// The moment before everything was read again for the approval. What is newer is not in the run.
+  factsAt           DateTime?
+  sentBackReasonEnc String?   @db.Text
+  paidOn            String?   @db.VarChar(10)
+  reference         String    @default("") @db.VarChar(80)
+  paidById          String?   @db.VarChar(191)
+  /// Who threw it away. The reasons for leaving people out stay for the approver of the next run of the month.
+  discardedById     String?   @db.VarChar(191)
+  discardedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([month])
+}
+
+/// The statutory bonus of one accounting year: prepared by one person, approved by another, then paid by the usual run as payments made once.
+model HrSalaryBonusYear {
+  id                String    @id @default(uuid()) @db.VarChar(191)
+  /// The first of its twelve months.
+  firstMonth        String    @db.VarChar(7)
+  /// The first month, until it is thrown away: one bonus for a year.
+  liveKey           String?   @unique @db.VarChar(7)
+  /// NEW, READY, SENT, APPROVED, DISCARDED.
+  state             String    @default("NEW") @db.VarChar(12)
+  version           Int       @default(1)
+  trial             Boolean   @default(false)
+  /// The percent, the minimum wages, who gets none, and why, sealed together. null: not decided yet. One that is thrown away keeps them
+  /// for the approver of the next one.
+  decisionsEnc      String?   @db.MediumText
+  decidedById       String?   @db.VarChar(191)
+  /// Decisions that named somebody and were replaced, with who and when, sealed together. The approver sees them.
+  replacedEnc       String?   @db.MediumText
+  /// Why it has to be worked out again.
+  stopped           String?   @db.VarChar(500)
+  /// Whoever had a hand in it can't approve it.
+  touchedIds        Json
+  startedById       String    @db.VarChar(191)
+  sentById          String?   @db.VarChar(191)
+  sentBackReasonEnc String?   @db.Text
+  approvedById      String?   @db.VarChar(191)
+  approvedAt        DateTime?
+  discardedById     String?   @db.VarChar(191)
+  discardedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+/// One person's bonus of a year, with everything it was worked out from, sealed.
+model HrSalaryBonusLine {
+  id        String   @id @default(uuid()) @db.VarChar(191)
+  bonusId   String   @db.VarChar(191)
+  userId    String   @db.VarChar(191)
+  /// DUE, NONE, LEFT_OUT, DAYS_UNKNOWN, REFUSED.
+  state     String   @db.VarChar(12)
+  dataEnc   String?  @db.MediumText
+  /// The payment made once (HrSalaryItem) the approval has written.
+  itemId    String?  @db.VarChar(191)
+  createdAt DateTime @default(now())
+
+  @@unique([bonusId, userId])
+  @@index([userId])
+}
+
+/// What belongs to a final settlement beside its run (same id): whose, the decisions of people, and the two payments with their last days.
+model HrSalarySettlement {
+  /// The run.
+  id              String    @id @db.VarChar(191)
+  userId          String    @db.VarChar(191)
+  exitId          String    @db.VarChar(191)
+  /// The exit, until the settlement is thrown away: one settlement for an exit.
+  liveKey         String?   @unique @db.VarChar(191)
+  lastDay         String    @db.VarChar(10)
+  /// Reasons and amounts, sealed together. null: not decided yet.
+  decisionsEnc    String?   @db.Text
+  decidedById     String?   @db.VarChar(191)
+  wagesDueOn      String?   @db.VarChar(10)
+  gratuityDueOn   String?   @db.VarChar(10)
+  wagesPaidOn     String?   @db.VarChar(10)
+  wagesRef        String    @default("") @db.VarChar(80)
+  gratuityPaidOn  String?   @db.VarChar(10)
+  gratuityRef     String    @default("") @db.VarChar(80)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+/// One person in one calculation.
+model HrSalaryResult {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  runId         String    @db.VarChar(191)
+  calcId        String    @db.VarChar(191)
+  userId        String    @db.VarChar(191)
+  /// OK | REFUSED | LEFT_OUT
+  state         String    @db.VarChar(8)
+  refusalCode   String?   @db.VarChar(40)
+  /// Why, sealed: it can say something about the pay or name a pay line.
+  refusalEnc    String?   @db.Text
+  mac           String    @db.VarChar(64)
+  ruleIds       Json
+  engineVersion Int
+  inputEnc      String?   @db.MediumText
+  resultEnc     String?   @db.MediumText
+  /// The few figures lists and later months need.
+  sumsEnc       String?   @db.Text
+  /// The amounts were destroyed after the time to keep them.
+  erasedAt      DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@unique([calcId, userId])
+  @@index([runId, userId])
+  @@index([userId])
+}
+
+/// Why a person is left out (LEAVE_OUT), why an unusual change is right, or why a figure differs from the provider's (COMPARE_*).
+model HrSalaryNote {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  runId       String   @db.VarChar(191)
+  userId      String   @db.VarChar(191)
+  /// LEAVE_OUT, a flag, COMPARE_ and a field, or LEFT_OUT_BEFORE: and an id: a reason that was changed or taken back, with who and when.
+  code        String   @db.VarChar(40)
+  /// The result it was written for. A new figure needs a new note.
+  mac         String   @default("") @db.VarChar(64)
+  noteEnc     String?  @db.Text
+  createdById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([runId, userId, code])
+}
+
+/// The difference an approved month makes when it is worked out again.
+model HrSalaryCorrection {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  userId        String    @db.VarChar(191)
+  forMonth      String    @db.VarChar(7)
+  /// PROPOSED | ACCEPTED | REJECTED | PAID
+  state         String    @db.VarChar(10)
+  version       Int       @default(1)
+  /// Person and month while PROPOSED or ACCEPTED: one at a time.
+  openKey       String?   @unique @db.VarChar(199)
+  /// Of the difference: the same rejected one is not proposed again.
+  mac           String    @db.VarChar(64)
+  detailsEnc    String?   @db.MediumText
+  noteEnc       String?   @db.Text
+  decidedById   String?   @db.VarChar(191)
+  decidedAt     DateTime?
+  /// The run that paid it.
+  inRunId       String?   @db.VarChar(191)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([userId, forMonth])
+  @@index([state])
+}
+
+/// Tax through the year (migration 20270305100000_hr_salary_tax). One person's tax year: the row every change of it locks, and whose
+/// version a run remembers. It holds no amount. A year is named by its first month: "2027-04".
+model HrSalaryDeclaration {
+  id          String    @id @default(uuid()) @db.VarChar(191)
+  userId      String    @db.VarChar(191)
+  taxYear     String    @db.VarChar(7)
+  version     Int       @default(1)
+  submittedAt DateTime?
+  /// Open for this person beyond the last day for changes.
+  openUntil   String?   @db.VarChar(10)
+  openedById  String?   @db.VarChar(191)
+  /// The amounts were destroyed after the time to keep them.
+  erasedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, taxYear])
+  @@index([taxYear])
+}
+
+/// The regime a person chose, each choice a row of its own. Without one the new regime applies.
+model HrSalaryTaxChoice {
+  id            String   @id @default(uuid()) @db.VarChar(191)
+  declarationId String   @db.VarChar(191)
+  /// The declaration while this is the choice that counts.
+  liveKey       String?  @unique @db.VarChar(191)
+  /// NEW | OLD
+  regime        String   @db.VarChar(3)
+  chosenAt      DateTime @default(now())
+
+  @@index([declarationId])
+}
+
+/// One claim. What it is for is sealed too: some claims tell about health.
+model HrSalaryClaim {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  declarationId String    @db.VarChar(191)
+  /// WAITING | ACCEPTED | PARTLY | REFUSED
+  state         String    @db.VarChar(9)
+  /// Code, declared and accepted amount, note and landlord, sealed.
+  detailsEnc    String?   @db.Text
+  /// Why it was decided so, and which professional confirmed the amount, sealed.
+  reasonEnc     String?   @db.Text
+  decidedById   String?   @db.VarChar(191)
+  decidedAt     DateTime?
+  /// Taken out by the person, or replaced by a line with other figures. State, decision and proofs stay as they were.
+  withdrawnAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([declarationId])
+}
+
+/// Salary, professional tax and income tax of an earlier employer in the same tax year.
+model HrSalaryPreviousIncome {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  declarationId String    @db.VarChar(191)
+  /// WAITING | ACCEPTED | REFUSED
+  state         String    @db.VarChar(9)
+  detailsEnc    String?   @db.Text
+  reasonEnc     String?   @db.Text
+  decidedById   String?   @db.VarChar(191)
+  decidedAt     DateTime?
+  /// The person wants it out, or other figures in its place. State, decision and proofs stay as they were.
+  withdrawnAt   DateTime?
+  /// The decided line whose place this one is to take.
+  replacesId    String?   @db.VarChar(191)
+  /// HR accepted that it goes. Until then a decided line that is withdrawn goes on counting.
+  releasedAt    DateTime?
+  releasedById  String?   @db.VarChar(191)
+  /// Why HR didn't let it go, sealed.
+  changeReasonEnc String? @db.Text
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([declarationId])
+}
+
+/// The proof of a claim or of an earlier employer, sealed in the HR document store. Shredding drops the key at once; the bytes follow.
+model HrSalaryProof {
+  id            String    @id @default(uuid()) @db.VarChar(191)
+  declarationId String    @db.VarChar(191)
+  /// The claim or the earlier employer.
+  itemId        String    @db.VarChar(191)
+  nameEnc       String?   @db.Text
+  mime          String    @db.VarChar(100)
+  sizeBytes     Int
+  sha256        String?   @db.VarChar(64)
+  storageKey    String?   @db.VarChar(191)
+  dataKeyEnc    String?   @db.Text
+  shreddedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([declarationId])
+  @@index([itemId])
+  @@index([shreddedAt])
+}
+
+/// A file of an approved month that somebody was given (migration 20270315100000_hr_salary_outputs). Its content is stored nowhere.
+model HrSalaryFile {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  runId       String   @db.VarChar(191)
+  month       String   @db.VarChar(7)
+  /// PF | ESI | PROFESSIONAL_TAX | INCOME_TAX | BANK | JOURNAL
+  kind        String   @db.VarChar(16)
+  /// The approved format. null: the list for checking.
+  formatId    String?  @db.VarChar(191)
+  formatName  String?  @db.VarChar(80)
+  /// With whole bank or identity numbers.
+  numbers     Boolean  @default(false)
+  /// Why the whole numbers were needed, and why accounts the approver had not seen were paid, sealed.
+  reasonEnc   String?  @db.Text
+  /// The month was recorded as paid when it was made.
+  afterPayment Boolean @default(false)
+  /// Of a bank list of a final settlement: WAGES or GRATUITY.
+  part        String?  @db.VarChar(10)
+  rowCount    Int
+  /// Of the figures that were approved, and of the bytes that were given out.
+  fingerprint String   @db.VarChar(64)
+  sha256      String   @db.VarChar(64)
+  madeById    String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+
+  @@index([runId])
+}
+
+/// ---------- Push notifications on a device (migration 20270301100000_web_push, services/push/) ----------
+/// The workspace's switch.
+model PushSettings {
+  id          String   @id @default("global") @db.VarChar(191)
+  enabled     Boolean  @default(false)
+  updatedById String?  @db.VarChar(191)
+  updatedAt   DateTime @updatedAt
+}
+
+/// Without a row: packages/shared/src/push.ts, PUSH_DEFAULT_CHOICES.
+model PushPersonChoice {
+  userId       String   @id @db.VarChar(191)
+  chat         Boolean  @default(true)
+  tickets      Boolean  @default(true)
+  time         Boolean  @default(true)
+  other        Boolean  @default(true)
+  /// Say who wrote a chat message.
+  showNames    Boolean  @default(false)
+  /// HOLD or SEND.
+  outsideHours String   @default("HOLD") @db.VarChar(8)
+  updatedAt    DateTime @updatedAt
+}
+
+/// A browser that gets pushes. It counts only while its session does.
+model PushDevice {
+  id           String    @id @default(uuid()) @db.VarChar(191)
+  userId       String    @db.VarChar(191)
+  sessionId    String    @db.VarChar(191)
+  /// WEB. A store app would be another one.
+  channel      String    @default("WEB") @db.VarChar(16)
+  /// SHA-256 of the address: a browser belongs to one person at a time.
+  endpointHash String    @unique @db.Char(64)
+  /// The push service's address and the browser's keys, sealed with ENCRYPTION_KEY (utils/encryption.ts). Whoever has them can send to this device.
+  addressEnc   String    @db.Text
+  /// The server's key it was subscribed with.
+  keyId        String    @db.VarChar(16)
+  /// "Chrome on Android 14"
+  name         String    @db.VarChar(120)
+  /// The browser it is, as in Session.deviceId: whoever signs in there next ends the devices of others by it.
+  browserId    String?   @db.VarChar(64)
+  createdAt    DateTime  @default(now())
+  lastSentAt   DateTime?
+  /// The first failure since a push last arrived, and the latest one.
+  failingSince DateTime?
+  lastFailedAt DateTime?
+
+  @@index([userId])
+  @@index([sessionId])
+  @@index([browserId])
 }

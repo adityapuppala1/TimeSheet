@@ -16,6 +16,7 @@ import { createUserDirectoryFake, fakeUser } from "../helpers/fake-user-director
 
 const actor: { id: string; role: string; permissions: string[] } = { id: "founder", role: "SUPER_ADMIN", permissions: ["users:manage"] };
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {

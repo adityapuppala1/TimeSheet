@@ -3,8 +3,8 @@
  * module the switch belongs to.
  *
  * WHY THE SWITCHES STAY WHERE THEY ARE: each feature already asks its own store (GlobalAISettings, HrmsSettings.aiFeatures,
- * GlobalAttendanceSettings) before it calls a model. One screen needs one way to change them, not one table: moving them would
- * change what is on during an upgrade. So this file reads and writes those three stores through the code that already guards them.
+ * GlobalAttendanceSettings, BuddyChatSettings) before it calls a model. One screen needs one way to change them, not one table: moving them would
+ * change what is on during an upgrade. So this file reads and writes those stores through the code that already guards them.
  *
  * TURNING ON AND TURNING OFF ARE NOT SYMMETRICAL: on is refused with the owning module's own refusal (plan, module off); off is
  * never refused, so a workspace whose plan lapsed can still stop a feature. `lockedReason` is that same refusal, asked in advance,
@@ -23,6 +23,7 @@ import { AI_CAPABILITIES, findCapability, type AiCapabilityArea, type AiCapabili
 import { getGlobalAISettings } from "./ai.service.js";
 import { assertAttendanceEntitled, getAttendanceSettings, type AttendanceSettingsInput } from "./attendance-settings.service.js";
 import { audit } from "./audit.service.js";
+import { buddyAiRefusal, readBuddyStored, setBuddyAiSwitch } from "./buddy/settings.js";
 import { getHrAiSwitches, setHrAiFeature } from "./hr-organisation/ai-features.js";
 import { getHrmsStatus, hrmsModuleRefusal } from "./hrms-settings.service.js";
 import { saveAttendanceSettings, validateAttendanceSettings } from "./settings-save.service.js";
@@ -52,7 +53,7 @@ export interface AiCapabilityEntry extends AutonomyCatalogueEntry {
   area: AiCapabilityArea;
   reads: string | null;
   /** Where the switch is stored. null: no switch of its own. */
-  control: { source: "ai" | "hrms" | "attendance"; key: string } | null;
+  control: { source: "ai" | "hrms" | "attendance" | "buddy"; key: string } | null;
   /** What is stored. A stored `true` can still do nothing while AI itself, the plan or the module is off. */
   enabled: boolean;
   /** Why it cannot be switched ON now. Switching off always works. */
@@ -119,8 +120,9 @@ interface SwitchState {
   ai: Awaited<ReturnType<typeof getGlobalAISettings>>;
   hrms: Awaited<ReturnType<typeof getHrAiSwitches>>;
   attendance: Awaited<ReturnType<typeof getAttendanceSettings>>;
+  buddy: Awaited<ReturnType<typeof readBuddyStored>>["settings"];
   /** `hrms`: by switch. */
-  locks: { hrms: Partial<Record<HrAiFeature, string | null>>; aiInsights: string | null; aiAttendanceSummaryEnabled: string | null };
+  locks: { hrms: Partial<Record<HrAiFeature, string | null>>; aiInsights: string | null; aiAttendanceSummaryEnabled: string | null; buddy: string | null };
 }
 
 async function hrLocks(): Promise<SwitchState["locks"]["hrms"]> {
@@ -139,15 +141,20 @@ async function hrLocks(): Promise<SwitchState["locks"]["hrms"]> {
 }
 
 async function loadSwitchState(): Promise<SwitchState> {
-  const [ai, hrms, attendance, hrmsLock, insightsLock, summaryLock] = await Promise.all([
+  const [ai, hrms, attendance, buddy, hrmsLock, insightsLock, summaryLock, buddyLock] = await Promise.all([
     getGlobalAISettings(),
     getHrAiSwitches(),
     getAttendanceSettings(),
+    readBuddyStored(),
     hrLocks(),
     refusalOf(() => checkAttendance(INSIGHT_OPTIONS.map((o) => o.column))),
-    refusalOf(() => checkAttendance(["aiAttendanceSummaryEnabled"]))
+    refusalOf(() => checkAttendance(["aiAttendanceSummaryEnabled"])),
+    refusalOf(async () => {
+      const refusal = await buddyAiRefusal();
+      if (refusal) throw refusal;
+    })
   ]);
-  return { ai, hrms, attendance, locks: { hrms: hrmsLock, aiInsights: insightsLock, aiAttendanceSummaryEnabled: summaryLock } };
+  return { ai, hrms, attendance, buddy: buddy.settings, locks: { hrms: hrmsLock, aiInsights: insightsLock, aiAttendanceSummaryEnabled: summaryLock, buddy: buddyLock } };
 }
 
 /** The greetings belong to the Celebrations page: with that page off, they can be switched off but not on. */
@@ -160,6 +167,7 @@ function switchOf(spec: AiCapabilitySpec, state: SwitchState): Pick<AiCapability
     return { enabled: Boolean(state.ai[spec.featureToggle]), lockedReason, options: [] };
   }
   if (spec.moduleSwitch?.source === "hrms") return { enabled: state.hrms[spec.moduleSwitch.key], lockedReason: state.locks.hrms[spec.moduleSwitch.key] ?? null, options: [] };
+  if (spec.moduleSwitch?.source === "buddy") return { enabled: state.buddy[spec.moduleSwitch.key], lockedReason: state.locks.buddy, options: [] };
   if (spec.moduleSwitch?.source === "attendance") {
     const lockedReason = state.locks[spec.moduleSwitch.key];
     const enabled = attendanceKeys(spec).some((key) => Boolean(state.attendance[key]));
@@ -236,6 +244,7 @@ async function writeSwitch(actor: { id: string; ip?: string }, spec: AiCapabilit
     return;
   }
   if (spec.moduleSwitch?.source === "hrms") return setHrAiFeature(actor, spec.moduleSwitch.key, input.enabled, spec.moduleSwitch.modules);
+  if (spec.moduleSwitch?.source === "buddy") return setBuddyAiSwitch(actor, spec.moduleSwitch.key, input.enabled);
   if (spec.moduleSwitch?.source === "attendance") {
     const keys = attendanceKeys(spec, input.option);
     // Only switching on asks the plan and the module.

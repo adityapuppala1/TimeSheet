@@ -250,6 +250,12 @@ describe("the ceilings themselves", () => {
     }
   });
 
+  it("caps the helpers of Buddy Chat at SUGGEST: people write what they read, and a person sends or creates", async () => {
+    for (const id of ["buddy_catch_up", "buddy_improve_text", "buddy_translate", "buddy_draft_ticket"]) {
+      expect(findCapability(id), id).toMatchObject({ maxLevel: "SUGGEST", actsOnUntrustedInput: true, tools: [] });
+    }
+  });
+
   it("caps the evaluation judge, so the measuring stick cannot move with the thing measured", async () => {
     expect(findCapability("eval_judge")!.maxLevel).toBe("SUGGEST");
   });

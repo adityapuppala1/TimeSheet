@@ -106,8 +106,11 @@ import { SecurityDevOpsSettingsCard } from "./settings/SecurityDevOpsSettingsCar
 import { FaceVerificationSettingsCard } from "./settings/FaceVerificationSettingsCard";
 import { HrSettingsSections } from "../components/people/HrSettingsSections";
 import { PartClosed } from "../components/access/PartClosed";
+import { UsageAndHealth } from "../components/buddy/dashboard/UsageAndHealth";
+import { BuddyChatSettingsCard } from "./settings/BuddyChatSettingsCard";
 import { useModuleAllowed } from "../lib/module-access";
 import { AttendanceSettingsCard } from "./settings/AttendanceSettingsCard";
+import { PushSettingsCard } from "../components/push/PushSettingsCard";
 import { BrandingSettingsCard } from "./settings/BrandingSettingsCard";
 import { MaintenanceSettingsCard } from "./settings/MaintenanceSettingsCard";
 import { ChangeManagementSettingsCard } from "./settings/ChangeManagementSettingsCard";
@@ -175,6 +178,7 @@ const emailRows = [
   { group: "Workspace", key: "emailMaintenanceScheduled", label: "Maintenance warning", description: "\"Save your work\" email when a super admin sends the maintenance-window notice from the Maintenance tab. The in-app notification always fires — this only gates the email copy.", icon: <Wrench className="h-4 w-4 text-warning" /> },
   { group: "Workspace", key: "emailAiAutonomyApplied", label: "Assistant acted on its own", description: "Tells the person a change was made for them when a capability set to Apply or Act freely in the AI tab applies its own change set. On by default — those levels move your job from approving a change to vetoing it, and a veto nobody is told about is not a veto.", icon: <Bot className="h-4 w-4 text-primary" /> },
   { group: "Workspace", key: "emailWorkflowApproval", label: "A workflow is waiting for a decision", description: "Sent to the person a workflow's approval step names, when a run stops at that step. On by default: a gate blocks everything after it, sometimes for days, and an approval request nobody sees is a workflow that looks broken rather than blocked.", icon: <Workflow className="h-4 w-4 text-primary" /> },
+  { group: "Workspace", key: "emailBuddyChatAlert", label: "Buddy Chat alert", description: "Tells the super admins about a problem of Buddy Chat, with what to do: once, again after a day while it lasts, and once when it is solved. On by default. Which problems are told is set under Buddy Chat, Alerts. The in-app notification always goes.", icon: <BellRing className="h-4 w-4 text-warning" /> },
   { group: "Workspace", key: "emailGoalDigest", label: "Weekly goal digest", description: "Monday morning, to a goal's OWNER only: which of their goals are off track and which periods close this week. Off by default, like every other digest — and it stays quiet in a week where nothing needs a look.", icon: <Target className="h-4 w-4 text-primary" /> },
   { group: "Tickets", key: "emailTicketNeedsReview", label: "Email-sourced ticket needs review", description: "Alert project admins/managers when an inbound email is classified with low confidence.", icon: <Sparkles className="h-4 w-4 text-warning" /> },
   // Face (identity) verification lifecycle — none of these ever carry a captured image or a
@@ -261,6 +265,7 @@ export function WorkspaceSettingsPage() {
   const [searchParams] = useSearchParams();
   const attendanceMine = useModuleAllowed("attendance.setup");
   const hrMine = useModuleAllowed("hr_settings");
+  const buddyMine = useModuleAllowed("buddy.setup");
   const [tab, setTab] = useState(() => {
     const first = initialSettingsTab(searchParams, user?.role);
     return first === "attendance" && !searchParams.has("tab") && !attendanceMine && hrMine ? "people" : first;
@@ -273,7 +278,7 @@ export function WorkspaceSettingsPage() {
   }, [locationKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The long tabs stay mounted once opened: a link to another tab must not drop a staged draft.
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
-  if ((tab === "attendance" || tab === "people" || tab === "access") && !seen.has(tab)) setSeen(new Set([...seen, tab]));
+  if ((tab === "attendance" || tab === "people" || tab === "access" || tab === "buddy") && !seen.has(tab)) setSeen(new Set([...seen, tab]));
 
   return (
     <div className="grid min-w-0 gap-5">
@@ -313,6 +318,7 @@ export function WorkspaceSettingsPage() {
               <TabsTrigger value="changes">Change management</TabsTrigger>
               <TabsTrigger value="ai">AI</TabsTrigger>
               <TabsTrigger value="email-intake">Email intake</TabsTrigger>
+              <TabsTrigger value="buddy">Buddy Chat</TabsTrigger>
               <TabsTrigger value="chat-integrations">Chat integrations</TabsTrigger>
               <TabsTrigger value="security-devops">Security & DevOps</TabsTrigger>
               <TabsTrigger value="face-verification">Face verification</TabsTrigger>
@@ -350,12 +356,23 @@ export function WorkspaceSettingsPage() {
             </TabsContent>
 
             <TabsContent value="emails">
-              <EmailChannelsCard readOnly={!isSuperAdmin} />
+              <div className="grid min-w-0 gap-6">
+                <PushSettingsCard />
+                <EmailChannelsCard readOnly={!isSuperAdmin} />
+              </div>
             </TabsContent>
 
             {/* Kept mounted once opened: staged changes survive a look at another tab. */}
             <TabsContent value="access" forceMount={seen.has("access") || undefined} className="data-[state=inactive]:hidden">
               <RoleAccessCard />
+            </TabsContent>
+
+            <TabsContent value="buddy" forceMount={seen.has("buddy") || undefined} className="data-[state=inactive]:hidden">
+              <div className="grid min-w-0 gap-6">
+                {/* Also out of the plan: what was counted before stays, with the reason. */}
+                <UsageAndHealth active={tab === "buddy"} />
+                {buddyMine ? <BuddyChatSettingsCard active={tab === "buddy"} /> : <PartClosed part="buddy.setup" />}
+              </div>
             </TabsContent>
 
             <TabsContent value="mail-server">

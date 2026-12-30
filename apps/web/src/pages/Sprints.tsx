@@ -18,6 +18,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { CheckCircle2, Loader2, Lock, Plus, Timer, Trash2 } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { permissions } from "@timesheet/shared";
@@ -57,6 +58,14 @@ function burndownHeadline(progress: ReturnType<typeof sprintProgress> | null): s
   return `${progress.remaining} of ${progress.total} points still open · ${progress.percentDone}% done`;
 }
 
+/** What the address (?project=…&sprint=…) leads to, when that is not simply a sprint. A project somebody lost and one that never was: the same words. */
+function addressNotice({ failed, lostProject, lostSprint, archived }: { failed: boolean; lostProject: boolean; lostSprint: boolean; archived: boolean }): string {
+  if (failed) return "The sprints could not be loaded. Reload the page to try again.";
+  if (lostProject) return "This project was not found. It may have been deleted, or you may not have access to it. Choose another project above.";
+  const readOnly = archived ? "This project is archived. You can look at its sprints, but not change them." : "";
+  return lostSprint ? `This sprint was not found. It may have been deleted. Choose another one below. ${readOnly}`.trim() : readOnly;
+}
+
 function PageTitle() {
   return <PageHeader title="Sprints" description="Time-boxed iterations per project, with a burndown that is replayed from what actually happened." icon={Timer} />;
 }
@@ -67,17 +76,42 @@ function carryOverSummary(count: number, to: string | undefined, rows: SprintRow
   return `${count} unfinished ticket${count === 1 ? "" : "s"} moved to ${where}.`;
 }
 
+/** The project the address names; without one, the first. An archived one is found too. Never another project in its place. */
+function useAddressedProject(projectId: string, enabled: boolean) {
+  const projects = useQuery({ queryKey: ["projects"], queryFn: () => projectApi.list(), enabled });
+  const offered = (projects.data ?? []) as { id: string; name: string }[];
+  // An archived project is not offered, but a link to one of its sprints still opens it.
+  const elsewhere = projects.data !== undefined && projectId !== "" && !offered.some((p) => p.id === projectId);
+  const all = useQuery({ queryKey: ["projects", "admin"], queryFn: () => projectApi.list({ includeArchived: true }), enabled: enabled && elsewhere });
+  const archived = elsewhere ? ((all.data ?? []) as { id: string; name: string }[]).find((p) => p.id === projectId) : undefined;
+  const found = !elsewhere || archived !== undefined;
+  // What the address names, or nothing: never another project in its place.
+  const effectiveProjectId = found && projects.data ? projectId || offered[0]?.id || "" : "";
+  return {
+    offered,
+    archived,
+    found,
+    effectiveProjectId,
+    waiting: projects.isLoading || all.isLoading,
+    failed: projects.isLoadingError || (elsewhere && all.isLoadingError),
+    lost: elsewhere && all.data !== undefined && !all.isFetching && !archived
+  };
+}
+
 export function SprintsPage() {
   const { features } = usePlanningFeatures();
   const user = useAuthStore((s) => s.user);
-  const canManage = Boolean(user?.permissions.includes(permissions.PLAN_WRITE));
+  const mayManage = Boolean(user?.permissions.includes(permissions.PLAN_WRITE));
   const queryClient = useQueryClient();
-  const [projectId, setProjectId] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // In the address (?project=…&sprint=…), so that a sprint can be linked to. Chat shows a card for such a link (lib/buddy/item-links.ts).
+  const [search, setSearch] = useSearchParams();
+  const projectId = search.get("project") ?? "";
+  const selectedId = search.get("sprint");
+  const choose = (project: string, sprint: string | null) => setSearch({ project, ...(sprint ? { sprint } : {}) }, { replace: true });
   const [editing, setEditing] = useState<SprintRow | "new" | null>(null);
 
-  const projects = useQuery({ queryKey: ["projects"], queryFn: () => projectApi.list(), enabled: features.sprints });
-  const effectiveProjectId = projectId || (projects.data?.[0]?.id as string | undefined) || "";
+  const { offered, archived, found, effectiveProjectId, ...asked } = useAddressedProject(projectId, features.sprints);
+  const canManage = mayManage && !archived;
   const sprints = useQuery({
     queryKey: ["sprints", effectiveProjectId],
     queryFn: () => sprintApi.list(effectiveProjectId),
@@ -87,8 +121,15 @@ export function SprintsPage() {
   /** The sprint whose completion is being reviewed, and where its unfinished tickets go. */
   const [completing, setCompleting] = useState<SprintRow | null>(null);
   const [carryTo, setCarryTo] = useState("backlog");
-  // The active sprint is the natural selection; otherwise the most recent.
-  const selected = useMemo(() => rows.find((s) => s.id === selectedId) ?? rows.find((s) => s.status === "ACTIVE") ?? rows[0] ?? null, [rows, selectedId]);
+  // The sprint of the address and no other one. Without one, the active sprint is the natural selection; otherwise the most recent.
+  const selected = useMemo(() => (selectedId ? rows.find((s) => s.id === selectedId) : (rows.find((s) => s.status === "ACTIVE") ?? rows[0])) ?? null, [rows, selectedId]);
+  const waiting = asked.waiting || sprints.isLoading;
+  const notice = addressNotice({
+    failed: asked.failed || sprints.isLoadingError,
+    lostProject: asked.lost,
+    lostSprint: Boolean(selectedId) && sprints.data !== undefined && !sprints.isFetching && !selected,
+    archived: Boolean(archived)
+  });
   usePublishAskContext(selected ? { kind: "sprint", id: selected.id } : null);
   const burndown = useQuery({
     queryKey: ["sprints", selected?.id, "burndown"],
@@ -115,7 +156,7 @@ export function SprintsPage() {
     mutationFn: (id: string) => sprintApi.remove(id),
     onSuccess: () => {
       toast.success("Sprint deleted", { description: "Its tickets are un-planned, not deleted." });
-      setSelectedId(null);
+      choose(effectiveProjectId, null);
       invalidate();
     },
     onError: (err) => toast.error("Could not delete", { description: serverMessage(err, "Try again.") })
@@ -199,10 +240,11 @@ export function SprintsPage() {
           <>
             <div className="grid gap-1.5">
               <Label htmlFor="sprint-project" className="sr-only">Project</Label>
-              <Select value={effectiveProjectId} onValueChange={(v) => { setProjectId(v); setSelectedId(null); }}>
+              <Select value={effectiveProjectId} onValueChange={(v) => choose(v, null)}>
                 <SelectTrigger id="sprint-project" className="w-[220px]"><SelectValue placeholder="Choose a project" /></SelectTrigger>
                 <SelectContent>
-                  {(projects.data ?? []).map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                  {offered.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                  {archived && <SelectItem value={archived.id}>{archived.name} (archived)</SelectItem>}
                 </SelectContent>
               </Select>
             </div>
@@ -215,6 +257,8 @@ export function SprintsPage() {
         }
       />
 
+      {notice && <p role="status" data-sprint-notice className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</p>}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card>
           <CardHeader className="pb-3">
@@ -222,8 +266,8 @@ export function SprintsPage() {
             <CardDescription>Newest first. One sprint is active per project at a time.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2">
-            {sprints.isLoading && <Skeleton className="h-24 w-full" />}
-            {!sprints.isLoading && rows.length === 0 && (
+            {waiting && <Skeleton className="h-24 w-full" />}
+            {!waiting && found && sprints.data && rows.length === 0 && (
               <EmptyState
                 compact
                 icon={Timer}
@@ -237,7 +281,7 @@ export function SprintsPage() {
               const action = nextSprintAction(s.status);
               return (
                 <div key={s.id} data-sprint-row className={cn("rounded-lg border bg-card p-3 transition-colors", isSelected ? "border-primary/60 shadow-xs" : "hover:border-primary/30")}>
-                  <button type="button" className="w-full text-left" onClick={() => setSelectedId(s.id)} aria-pressed={isSelected}>
+                  <button type="button" className="w-full text-left" onClick={() => choose(effectiveProjectId, s.id)} aria-pressed={isSelected}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold">{s.name}</span>
                       <Badge variant={STATUS_VARIANT[s.status]}>{SPRINT_STATUS_LABEL[s.status]}</Badge>

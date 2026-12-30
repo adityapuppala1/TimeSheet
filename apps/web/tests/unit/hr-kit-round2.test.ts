@@ -2,7 +2,7 @@
 /** The round 2 HRMS kit pieces: HrStepper, HrBorderBeam, HrSheet. Behaviour, not pixels. */
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stepState } from "../../src/lib/hr-ui-kit";
 import { HrBorderBeam, HrSheet, HrStepper } from "../../src/components/people/ui";
 
@@ -83,7 +83,8 @@ describe("HrSheet", () => {
       dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(opener);
+    // The dialog gives the focus back in a timer of its own.
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
   });
   it("closes from its Close button, and declares no description when none is given", async () => {
     mount(createElement(Harness));

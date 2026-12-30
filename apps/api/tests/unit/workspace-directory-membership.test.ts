@@ -22,6 +22,7 @@ const { rememberWorkspaceMembership, forgetWorkspaceMembership } = vi.hoisted(()
   forgetWorkspaceMembership: vi.fn()
 }));
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {

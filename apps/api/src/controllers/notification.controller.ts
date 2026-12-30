@@ -11,6 +11,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
+import { AppError } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { shownInBell } from "../services/inbox.service.js";
 
@@ -57,6 +58,15 @@ notificationRouter.post(
     res.status(204).send();
   }
 );
+
+/** Where a push leads (services/push/words.ts): it names only the notification, and this answers its page, to its owner. Opening it reads it. */
+notificationRouter.post("/:id/open", validate(z.object({ params: z.object({ id: z.string().uuid() }) })), async (req, res) => {
+  const where = { id: String(req.params.id), userId: req.user!.id };
+  const row = await prisma.notification.findFirst({ where, select: { link: true } });
+  if (!row) throw new AppError(404, "This notification is not there any more.");
+  await prisma.notification.updateMany({ where: { ...where, readAt: null }, data: { readAt: new Date() } });
+  res.json({ link: row.link });
+});
 
 notificationRouter.post("/read-all", async (req, res) => {
   const now = new Date();

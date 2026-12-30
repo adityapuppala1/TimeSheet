@@ -4,7 +4,7 @@ import { errorCodeOf } from "../utils/error-code.js";
 import { templates } from "./mail-templates.js";
 import { dispatchNotification } from "./notify.service.js";
 
-export type HrNoticeCategory = "hr.announcement" | "hr.survey" | "hr.training" | "hr.service";
+export type HrNoticeCategory = "hr.announcement" | "hr.survey" | "hr.training" | "hr.service" | "hr.benefits" | "hr.salary";
 export interface HrNotice {
   title: string;
   body: string;

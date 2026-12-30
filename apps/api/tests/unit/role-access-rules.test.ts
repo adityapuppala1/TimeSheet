@@ -75,8 +75,10 @@ describe("what only named people can open", () => {
     expect(cells["assets.register"]).toEqual({ state: "on", reason: "Only for the people named as keepers in Equipment settings.", because: null });
     expect(cells["expenses.pay"].reason).toMatch(/named in Expense settings/);
     expect(menuOf("MANAGER").filter((key) => named.some((e) => e.key === key))).toEqual([]);
+    // Even HR admins have to be named for the salary.
+    expect(menuOf("HR_ADMIN").filter((key) => key === "salary.runs" || key === "salary.setup")).toEqual([]);
     // Without a page of its own (outside services are on the job, the application and the offer) it has no line in the menu.
-    expect(menuOf("HR_ADMIN")).toEqual(expect.arrayContaining(named.filter((e) => e.pages.length > 0).map((e) => e.key)));
+    expect(menuOf("HR_ADMIN")).toEqual(expect.arrayContaining(named.filter((e) => e.pages.length > 0 && e.byName!.roles.includes("HR_ADMIN")).map((e) => e.key)));
   });
 
   it("can still be switched off for them", () => {

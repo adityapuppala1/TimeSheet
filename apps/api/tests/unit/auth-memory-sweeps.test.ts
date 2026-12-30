@@ -138,7 +138,7 @@ function userRow() {
     email: "ada@example.com",
     status: "ACTIVE",
     deletedAt: null,
-    role: { name: "EMPLOYEE", permissions: [] }
+    roleId: "role-1"
   };
 }
 

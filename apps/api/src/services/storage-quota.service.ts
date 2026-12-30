@@ -13,7 +13,7 @@
  * (backup-files.service.ts#collectWorkspaceFiles) over `readCountedFileRefs`: in `<documents>/<orgId>/`
  * only the files a LIVE row names (an attachment of a timesheet or ticket that is not deleted, a leave
  * document, a Requirements Studio source file), plus legacy flat files, avatars, the logo and sealed HR
- * files. Links are never followed; face imagery and `incoming/` are never included. Files no row reaches
+ * files, and the space of Buddy Chat's files as its rows state it. Links are never followed; face imagery and `incoming/` are never included. Files no row reaches
  * (a deleted attachment, the earlier files of a multi-file upload that then failed) stay on disk and in
  * backups, but stop counting at the next walk.
  *
@@ -55,6 +55,7 @@ import { AppError } from "../middleware/error.js";
 import { readFeatureOverrides, resolveEntitlement } from "../utils/feature-overrides.js";
 import { runInBackground } from "../utils/run-in-background.js";
 import { collectWorkspaceFiles, defaultStorageTrees, readCountedFileRefs, type CollectedFiles, type StorageTrees } from "./backup-files.service.js";
+import { heldByFiles } from "./buddy/files/space.js";
 import { templates } from "./mail-templates.js";
 import { dispatchInAppToMany, dispatchTransactional } from "./notify.service.js";
 import { effectiveTier, getPlanningQuota } from "./plan-limits.service.js";
@@ -83,7 +84,7 @@ export const isStorageLimitReached = (error: unknown): boolean => error instance
 /** A limit in bytes; anything that is not a positive, finite number of MB is no storage at all (fails closed). */
 export const limitBytesOf = (limitMb: number): number => (Number.isFinite(limitMb) && limitMb > 0 ? limitMb * MB : 0);
 
-const EMPTY_BREAKDOWN: WorkspaceStorageBreakdown = { attachments: 0, hrDocuments: 0, avatars: 0, logo: 0 };
+const EMPTY_BREAKDOWN: WorkspaceStorageBreakdown = { attachments: 0, hrDocuments: 0, avatars: 0, logo: 0, buddyFiles: 0 };
 
 /** Which tree a collected file came from, by the first segment of its archive path (backup-files.service.ts). */
 const TREE_OF: Record<string, keyof WorkspaceStorageBreakdown> = {
@@ -107,7 +108,7 @@ export function breakdownOf(collected: CollectedFiles): WorkspaceStorageBreakdow
 const breakdownFrom = (raw: unknown): WorkspaceStorageBreakdown => {
   const value = (raw ?? {}) as Partial<Record<keyof WorkspaceStorageBreakdown, unknown>>;
   const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
-  return { attachments: num(value.attachments), hrDocuments: num(value.hrDocuments), avatars: num(value.avatars), logo: num(value.logo) };
+  return { attachments: num(value.attachments), hrDocuments: num(value.hrDocuments), avatars: num(value.avatars), logo: num(value.logo), buddyFiles: num(value.buddyFiles) };
 };
 
 /* ------------------------------------------------------------------ *
@@ -139,12 +140,18 @@ async function limitBytesFor(orgId: string): Promise<number> {
 
 const isStale = (row: MeterRow, now = Date.now()) => !row.scannedAt || now - row.scannedAt.getTime() > STORAGE_RECOUNT_AFTER_MS;
 
+/** Whole megabytes, upwards. */
+const inMb = (bytes: number) => Math.ceil(bytes / MB) * MB;
+
+/** Files of Buddy Chat are shown in whole megabytes, and with them the sums they are part of: the exact size of one file would tell which one somebody sent. */
 function usageOf(row: MeterRow, limitBytes: number): WorkspaceStorageUsage {
+  const breakdown = breakdownFrom(row.breakdown);
+  const shown = breakdown.buddyFiles > 0 ? inMb : (bytes: number) => bytes;
   return {
-    usedBytes: Math.max(0, row.usedBytes),
+    usedBytes: shown(Math.max(0, row.usedBytes)),
     limitBytes,
-    breakdown: breakdownFrom(row.breakdown),
-    sinceCountBytes: Math.max(0, row.usedBytes - row.scannedBytes),
+    breakdown: { ...breakdown, buddyFiles: inMb(breakdown.buddyFiles) },
+    sinceCountBytes: shown(Math.max(0, row.usedBytes - row.scannedBytes)),
     countedAt: row.scannedAt ? row.scannedAt.toISOString() : null
   };
 }
@@ -164,8 +171,9 @@ async function walk(orgId: string, client: PrismaClient, trees: StorageTrees): P
   const before = await readRow(orgId);
   const startedWith = before?.usedBytes ?? 0;
   const collected = await collectWorkspaceFiles(orgId, await readCountedFileRefs(client, orgId), trees);
-  const breakdown = breakdownOf(collected);
-  const total = breakdown.attachments + breakdown.hrDocuments + breakdown.avatars + breakdown.logo;
+  // Files of Buddy Chat by their rows, not from the disk: the space of an upload counts from its start, before its bytes are there.
+  const breakdown = { ...breakdownOf(collected), buddyFiles: await heldByFiles(client) };
+  const total = breakdown.attachments + breakdown.hrDocuments + breakdown.avatars + breakdown.logo + breakdown.buddyFiles;
   const json: Record<string, number> = { ...breakdown };
   // Relative, so whatever was held while the walk ran survives it. Conditional on scannedAt (null on the
   // first count) being what this walk read: if another replica's walk wrote in between, its total already

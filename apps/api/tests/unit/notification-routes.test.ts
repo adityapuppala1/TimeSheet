@@ -15,6 +15,7 @@ import request from "supertest";
 const actor = { id: "u-1", name: "Emp", email: "e@x.io", role: "EMPLOYEE", permissions: [] as string[] };
 const updateMany = vi.fn().mockResolvedValue({ count: 0 });
 const findMany = vi.fn().mockResolvedValue([]);
+const findFirst = vi.fn().mockResolvedValue(null);
 const count = vi.fn().mockResolvedValue(0);
 
 vi.mock("../../src/middleware/auth.js", async () => {
@@ -27,7 +28,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
     }
   };
 });
-vi.mock("../../src/config/prisma.js", () => ({ prisma: { notification: { findMany, count, updateMany } } }));
+vi.mock("../../src/config/prisma.js", () => ({ prisma: { notification: { findMany, findFirst, count, updateMany } } }));
 
 const { notificationRouter } = await import("../../src/controllers/notification.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
@@ -56,6 +57,22 @@ describe("mark all read", () => {
   it("marks only what the bell shows — a snoozed or handled row keeps its unread state for later", async () => {
     expect((await request(app()).post("/notifications/read-all")).status).toBe(204);
     expect(updateMany).toHaveBeenCalledWith({ where: { ...visibleTo("u-1"), readAt: null }, data: { readAt: expect.any(Date) } });
+  });
+});
+
+describe("opening one from a push", () => {
+  const id = "3f0c3a52-8f0e-4b55-9d51-0c8f9f2a7f11";
+  it("answers the page to the owner only, and marks it read", async () => {
+    findFirst.mockResolvedValue({ link: "/app/tickets/abc" });
+    const res = await request(app()).post(`/notifications/${id}/open`);
+    expect(res.body).toEqual({ link: "/app/tickets/abc" });
+    expect(findFirst).toHaveBeenCalledWith({ where: { id, userId: "u-1" }, select: { link: true } });
+    expect(updateMany).toHaveBeenCalledWith({ where: { id, userId: "u-1", readAt: null }, data: { readAt: expect.any(Date) } });
+  });
+  it("says 404 for somebody else's and for none, in the same words", async () => {
+    findFirst.mockResolvedValue(null);
+    expect((await request(app()).post(`/notifications/${id}/open`)).status).toBe(404);
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });
 

@@ -10,6 +10,8 @@
  *  - Ticket, timesheet, leave, requirements and email-intake files: `<documents>/<orgId>/` in every
  *    documents directory `documentReadDirs()` lists (the legacy root too, after a relocation), plus
  *    the pre-org flat files this workspace's attachment rows name.
+ *  - Files of Buddy Chat, `<buddy dir>/<orgId>/`, in the encrypted parts they are stored in. When everything together is over the size limit, they
+ *    are left out before anything else is, and the manifest says so.
  *  - The avatars this workspace's users point at, and the workspace logo.
  *  - NOT face imagery. It is stored unencrypted, and a destination can be a third party's drive. The
  *    manifest says so, so nobody restoring from it wonders where it went.
@@ -36,7 +38,7 @@ import os from "node:os";
 import path from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { getTenantClient } from "../config/prisma.js";
-import { avatarsDir, brandingDir, documentReadDirs, faceDir, hrDocumentsDir, isOrgSegment, resolveWithin, stagingDir } from "../config/storage-paths.js";
+import { avatarsDir, brandingDir, buddyFilesDir, documentReadDirs, faceDir, hrDocumentsDir, isOrgSegment, resolveWithin, stagingDir } from "../config/storage-paths.js";
 import { pipeline } from "node:stream/promises";
 import { createTarGzWriter, extractTarGz, TarEntrySkipped, type ArchivedFile, type TarGzWriter } from "../utils/tar-archive.js";
 import { remoteFileStore, type FileArea, type WorkspaceFiles, type WorkspaceObject } from "./file-store/file-store.js";
@@ -52,12 +54,14 @@ export interface StorageTrees {
   avatars: string;
   branding: string;
   hr: string;
+  /** Files of Buddy Chat. Left out by callers that do not back up or move them. */
+  buddy?: string;
   face: string;
   staging: string;
 }
 
 export function defaultStorageTrees(): StorageTrees {
-  return { documents: documentReadDirs(), avatars: avatarsDir(), branding: brandingDir(), hr: hrDocumentsDir(), face: faceDir(), staging: stagingDir() };
+  return { documents: documentReadDirs(), avatars: avatarsDir(), branding: brandingDir(), hr: hrDocumentsDir(), buddy: buddyFilesDir(), face: faceDir(), staging: stagingDir() };
 }
 
 export interface DocumentRef {
@@ -107,6 +111,8 @@ export const FILES_MANIFEST_FORMAT = "timesphere-files/1";
 
 const FACE_EXCLUDED_NOTE =
   "Face imagery is never included: it is stored unencrypted on the server, and a backup destination can be a third party's drive.";
+const BUDDY_KEYS_NOTE = "Files of Buddy Chat are included as stored (encrypted). Their keys are in the database backup, and BUDDY_DATA_KEYS is never included.";
+const BUDDY_LEFT_OUT = "Files of Buddy Chat were left out: with them the archive would be over BACKUP_FILES_MAX_MB. Raise it, or back up STORAGE_BUDDY_DIR yourself.";
 const HR_KEYS_NOTE = "HR documents are included as stored (encrypted). HR_DATA_KEYS is never included; restore it from your own copy, or the HR files cannot be read.";
 /** A manifest bigger than this is not one we wrote (it would describe millions of files). */
 const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
@@ -397,7 +403,7 @@ async function collectOrgDocuments(c: Collector, orgId: string, trees: StorageTr
       if (archivePath === `${prefix}${name}` && claimed.has(name)) return false;
       return unclaimed ? archivePath.startsWith(prefix) && unclaimed.delete(archivePath.slice(prefix.length)) : true;
     };
-    await c.walkOrgDirectory(dir, label, [trees.hr, trees.avatars, trees.branding], accept);
+    await c.walkOrgDirectory(dir, label, [trees.hr, trees.avatars, trees.branding, ...(trees.buddy ? [trees.buddy] : [])], accept);
   }
 }
 
@@ -407,13 +413,16 @@ interface RemoteClaims {
   avatars: Set<string>;
   branding: Set<string>;
   hr: Set<string>;
+  buddy: Set<string>;
 }
 
-const noClaims = (): RemoteClaims => ({ documents: new Set(), avatars: new Set(), branding: new Set(), hr: new Set() });
+const noClaims = (): RemoteClaims => ({ documents: new Set(), avatars: new Set(), branding: new Set(), hr: new Set(), buddy: new Set() });
 
 /** Where a listed HR or documents object goes in the archive, or null when it is not taken (see below). */
 function remoteArchivePath(orgId: string, object: WorkspaceObject, legacyNames: ReadonlySet<string>, unclaimed: Set<string> | null): string | null {
   if (object.area === "hr") return object.relative.includes(".tmp-") ? null : `hr/${orgId}/${object.relative}`;
+  // Not for the meter (`unclaimed`): it asks the database, which also knows what is reserved.
+  if (object.area === "buddy") return unclaimed ? null : `buddy/${orgId}/${object.relative}`;
   if (object.area !== "documents") return null;
   if (legacyNames.has(object.relative)) return `documents/${object.relative}`;
   return !unclaimed || unclaimed.delete(object.relative) ? `documents/${orgId}/${object.relative}` : null;
@@ -490,6 +499,7 @@ export async function collectWorkspaceFiles(
 
   // Sealed HR files only: a `<id>.bin.tmp-…` is a write in progress, not a document.
   await c.walkOrgDirectory(trees.hr, "hr", [], (name) => !name.includes(".tmp-") && !claimed.hr.has(name));
+  if (trees.buddy && !unclaimed) await c.walkOrgDirectory(trees.buddy, "buddy", [], (name) => !name.startsWith(".tmp-") && !claimed.buddy.has(name));
   return c.result;
 }
 
@@ -506,7 +516,7 @@ async function sha256File(file: string): Promise<string> {
 const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
 
 export type BuiltArchive =
-  | { status: "SUCCEEDED"; bytes: number; checksum: string; count: number; missing: number }
+  | { status: "SUCCEEDED"; bytes: number; checksum: string; count: number; missing: number; note?: string }
   | { status: "TOO_LARGE"; reason: string };
 
 /**
@@ -529,7 +539,8 @@ async function addRemoteFile(writer: TarGzWriter, file: CollectedFile, orgId: st
 
 async function writeArchive(
   input: { orgId: string; trees: StorageTrees; outFile: string; dumpObjectKey: string; remote: WorkspaceFiles | null },
-  collected: CollectedFiles
+  collected: CollectedFiles,
+  buddyLeftOut: boolean
 ): Promise<{ files: ManifestFile[]; missing: string[] }> {
   const writer = createTarGzWriter(input.outFile);
   const files: ManifestFile[] = [];
@@ -557,10 +568,11 @@ async function writeArchive(
         avatars: input.trees.avatars,
         branding: input.trees.branding,
         hr: input.trees.hr,
+        ...(input.trees.buddy ? { buddy: input.trees.buddy } : {}),
         // Storage phase C: files that came from the remote store are under the same folders.
         ...(input.remote ? { remoteStore: input.remote.driver } : {})
       },
-      excluded: { face: FACE_EXCLUDED_NOTE, hrDataKeys: HR_KEYS_NOTE },
+      excluded: { face: FACE_EXCLUDED_NOTE, hrDataKeys: HR_KEYS_NOTE, buddyFiles: buddyLeftOut ? BUDDY_LEFT_OUT : BUDDY_KEYS_NOTE },
       files,
       missing,
       skipped: collected.skipped
@@ -589,8 +601,13 @@ export async function buildWorkspaceFilesArchive(input: {
   remote?: WorkspaceFiles | null;
 }): Promise<BuiltArchive> {
   const remote = input.remote === undefined ? remoteFileStore() : input.remote;
-  const collected = await collectWorkspaceFiles(input.orgId, input.refs, input.trees, remote);
-  const total = collected.files.reduce((sum, f) => sum + f.bytes, 0);
+  const found = await collectWorkspaceFiles(input.orgId, input.refs, input.trees, remote);
+  const sum = (files: CollectedFile[]) => files.reduce((bytes, f) => bytes + f.bytes, 0);
+  // Chats can hold far more than everything else: they must not cost the workspace the backup of its documents.
+  const others = found.files.filter((f) => !f.archivePath.startsWith("buddy/"));
+  const buddyLeftOut = others.length < found.files.length && sum(found.files) > input.maxBytes;
+  const collected = buddyLeftOut ? { ...found, files: others } : found;
+  const total = sum(collected.files);
   const tooLarge = (bytes: number): BuiltArchive => ({
     status: "TOO_LARGE",
     reason: `The workspace's files come to ${mb(bytes)}, over the BACKUP_FILES_MAX_MB cap of ${mb(input.maxBytes)}. The database was backed up; the files were not.`
@@ -599,7 +616,7 @@ export async function buildWorkspaceFilesArchive(input: {
 
   let written: { files: ManifestFile[]; missing: string[] };
   try {
-    written = await writeArchive({ ...input, remote }, collected);
+    written = await writeArchive({ ...input, remote }, collected, buddyLeftOut);
   } catch (error) {
     await fs.rm(input.outFile, { force: true }).catch(() => undefined);
     throw error;
@@ -609,7 +626,7 @@ export async function buildWorkspaceFilesArchive(input: {
     await fs.rm(input.outFile, { force: true }).catch(() => undefined);
     return tooLarge(stat.size);
   }
-  return { status: "SUCCEEDED", bytes: stat.size, checksum: await sha256File(input.outFile), count: written.files.length, missing: written.missing.length };
+  return { status: "SUCCEEDED", bytes: stat.size, checksum: await sha256File(input.outFile), count: written.files.length, missing: written.missing.length, ...(buddyLeftOut ? { note: BUDDY_LEFT_OUT } : {}) };
 }
 
 function parseManifest(raw: string): { files: ManifestFile[] } {
@@ -663,7 +680,8 @@ export async function verifyFilesArchive(archiveFile: string, expectedChecksum: 
 
 /** What `metadata.files` on a backup run records. */
 export type FilesOutcome =
-  | { status: "SUCCEEDED"; objectKey: string; bytes: number; checksum: string; count: number; missing: number }
+  /** `note`: something was left out on purpose, and administrators must hear of it. */
+  | { status: "SUCCEEDED"; objectKey: string; bytes: number; checksum: string; count: number; missing: number; note?: string }
   | { status: "FAILED" | "TOO_LARGE" | "SKIPPED"; reason: string };
 
 /** The slice of a destination adapter this needs. */
@@ -699,7 +717,7 @@ export async function backUpWorkspaceFiles(input: {
       await input.target.remove(key).catch(() => undefined);
       throw error;
     }
-    return { status: "SUCCEEDED", objectKey: key, bytes: built.bytes, checksum: built.checksum, count: built.count, missing: built.missing };
+    return { status: "SUCCEEDED", objectKey: key, bytes: built.bytes, checksum: built.checksum, count: built.count, missing: built.missing, ...(built.note === undefined ? {} : { note: built.note }) };
   } catch (error) {
     return { status: "FAILED", reason: ((error as Error).message || "The files archive could not be written.").slice(0, 500) };
   } finally {
@@ -712,7 +730,7 @@ export async function backUpWorkspaceFiles(input: {
  * good, if the process died then), and with `objectKey: null` + `prunedAt` once retention removed it.
  */
 export type StoredFilesOutcome =
-  | { status: "SUCCEEDED"; objectKey: string | null; bytes: number; checksum: string; count: number; missing: number; prunedAt?: string }
+  | { status: "SUCCEEDED"; objectKey: string | null; bytes: number; checksum: string; count: number; missing: number; note?: string; prunedAt?: string }
   | { status: "FAILED" | "TOO_LARGE" | "SKIPPED"; reason: string; prunedAt?: string }
   | { status: "RUNNING"; prunedAt?: string };
 

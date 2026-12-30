@@ -11,13 +11,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { canChangeHrReachSettings, canChangeHrSettings, hrAiFeatures, hrmsModules, type HrmsModule } from "@timesheet/shared";
+import { canChangeHrReachSettings, canChangeHrSettings, hrAiFeatures, hrmsModules, isHrAiFeatureReady, type HrmsModule } from "@timesheet/shared";
 
 const world = vi.hoisted(() => ({
   role: "SUPER_ADMIN",
   ai: {} as Record<string, unknown>,
   attendance: {} as Record<string, unknown>,
   hrAi: {} as Record<string, unknown>,
+  buddy: null as null | { version: number; value: Record<string, unknown> },
   plan: {} as Record<string, boolean>,
   switchedOff: [] as string[],
   notInPlan: [] as string[],
@@ -48,6 +49,13 @@ vi.mock("../../src/config/prisma.js", () => {
       findUnique: async () => ({ aiFeatures: world.hrAi }),
       update: async ({ data }: { data: { aiFeatures: Record<string, unknown> } }) => ((world.hrAi = data.aiFeatures), { id: "global" })
     },
+    buddyChatSettings: {
+      findUnique: async () => world.buddy,
+      update: async ({ data }: { data: object }) => Object.assign(world.buddy!, data)
+    },
+    // Nobody approves investigations here, and nobody was proposed.
+    buddyInvestigationApprover: { findMany: async () => [] },
+    buddyInvestigationProposal: { findUnique: async () => null },
     aiCapabilityPolicy: { findMany: async () => [], findUnique: async () => null },
     agentProfile: { findMany: async () => [] },
     aIUsageLog: { groupBy: async ({ by }: { by: string[] }) => (by.includes("success") ? world.usage : world.lastUse) },
@@ -67,6 +75,7 @@ vi.mock("../../src/services/plan-limits.service.js", async (importOriginal) => {
   return {
     ...(await importOriginal<object>()),
     getEffectiveAiBudgetCeiling: async () => 100,
+    getSubModuleDenies: async () => [],
     getPlanningEntitlements: async () => plan(),
     isPlanningCapabilityAllowed: async (_org: string, key: string) => plan()[key]
   };
@@ -116,7 +125,8 @@ beforeEach(() => {
     ai: { aiEnabled: true, aiAutonomyEnabled: false },
     attendance: { attendanceEnabled: true, celebrationsEnabled: true },
     hrAi: {},
-    plan: { attendanceEnabled: true, attendanceAiInsightsEnabled: true },
+    buddy: { version: 3, value: { enabled: true } },
+    plan: { attendanceEnabled: true, attendanceAiInsightsEnabled: true, buddyChatEnabled: true, buddyAiEnabled: true },
     switchedOff: [],
     notInPlan: [],
     lockError: null,
@@ -191,7 +201,14 @@ describe("switching", () => {
     expect((await setTo(AI_ONLY.id, false)).enabled).toBe(false);
   });
 
-  it.each([...hrAiFeatures])("%s goes to its own HR switch and leaves the others alone", async (key) => {
+  it.each(hrAiFeatures.filter((f) => !isHrAiFeatureReady(f)))("%s has no screens yet: on is refused, off still works", async (key) => {
+    const { id } = hrCapability(key);
+    await expect(setTo(id, true)).rejects.toMatchObject({ statusCode: 409, code: "HR_AI_NOT_READY" });
+    expect((await setTo(id, false)).enabled).toBe(false);
+    expect(world.hrAi[key]).not.toBe(true);
+  });
+
+  it.each(hrAiFeatures.filter(isHrAiFeatureReady))("%s goes to its own HR switch and leaves the others alone", async (key) => {
     const other = hrAiFeatures.find((f) => f !== key)!;
     world.hrAi = { [other]: true };
     expect(await setTo(hrCapability(key).id, true)).toMatchObject({ control: { source: "hrms", key }, enabled: true });
@@ -222,7 +239,8 @@ describe("switching", () => {
     // Only its own modules matter.
     const { modules } = hrCapability(key).moduleSwitch as { modules: readonly string[] };
     Object.assign(world, { switchedOff: hrmsModules.filter((m) => m !== "core" && !modules.includes(m)), notInPlan: [] });
-    expect((await setTo(id, true)).enabled).toBe(true);
+    if (isHrAiFeatureReady(key)) expect((await setTo(id, true)).enabled).toBe(true);
+    else await expect(setTo(id, true)).rejects.toMatchObject({ code: "HR_AI_NOT_READY" });
   });
 
   it.each([{ code: "P2028" }, { code: "P2034" }, { cause: { code: 1205 } }, { cause: { code: 1213 } }])("a lock lost to another save (%o) is a 409 that says what to do, and nothing is written", async (error) => {
@@ -290,6 +308,34 @@ function loggedFeatures(): Set<string> {
   const source = readFileSync(path.join(dir, "ai.service.ts"), "utf8");
   return new Set([...source.matchAll(/\bfeature: (?:"(\w+)"|(\w+_FEATURE)\b)/g)].map(([, literal, name]) => literal ?? constants.get(name) ?? name));
 }
+
+describe("the helpers of Buddy Chat", () => {
+  const CHAT = AI_CAPABILITIES.flatMap((c) => (c.moduleSwitch?.source === "buddy" ? [[c.id, c.moduleSwitch.key] as const] : []));
+  it.each(CHAT)("%s is the setting %s of Buddy Chat, saved and recorded as its own form does", async (id, key) => {
+    expect(await setTo(id, true)).toMatchObject({ area: "chat", control: { source: "buddy", key }, enabled: true, lockedReason: null });
+    expect(world.buddy).toMatchObject({ version: 4, value: { enabled: true, [key]: true } });
+    expect(CHAT.filter(([, other]) => world.buddy!.value[other]).map(([other]) => other)).toEqual([id]);
+    expect(world.audits).toEqual([["root", "buddy.settings_updated", "BuddyChatSettings", "global", { version: 4, changed: [key] }, { ipAddress: "10.0.0.1" }]]);
+    expect(await setTo(id, true)).toMatchObject({ enabled: true });
+    expect(world.buddy!.version).toBe(4);
+  });
+  it("cannot be switched on without the plan or while Buddy Chat is off, and always off", async () => {
+    const [id, key] = CHAT[0];
+    const refused = async (message: string) => {
+      world.buddy!.value[key] = true;
+      expect(await entry(id)).toMatchObject({ enabled: true, lockedReason: message });
+      expect((await setTo(id, false)).enabled).toBe(false);
+      await expect(setTo(id, true)).rejects.toMatchObject({ statusCode: 403, message });
+    };
+    world.plan.buddyAiEnabled = false;
+    await refused("AI help in chats is not in your plan.");
+    world.plan.buddyChatEnabled = false;
+    await refused("Buddy Chat is not in your plan.");
+    Object.assign(world.plan, { buddyAiEnabled: true, buddyChatEnabled: true });
+    world.buddy!.value.enabled = false;
+    await refused("Buddy Chat is switched off for this workspace.");
+  });
+});
 
 describe("usage is read under the name the calls are logged with", () => {
   it("each capability names a logged feature, or none at all", () => {

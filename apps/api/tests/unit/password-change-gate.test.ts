@@ -51,7 +51,7 @@ function userRow(overrides: Record<string, unknown> = {}) {
   return {
     id: USER, name: "Ada", email: "ada@example.com", passwordHash, status: "ACTIVE", deletedAt: null, mustChangePassword: true,
     avatarUrl: null, bio: null, phoneNumber: null, timezone: null, managerId: null, manager: null, appearance: null, aiPreferences: null,
-    role: { name: "EMPLOYEE", permissions: [] }, userRoles: [], firstLoginAt: new Date(), isAgent: false,
+    roleId: "role-1", role: { name: "EMPLOYEE", permissions: [] }, userRoles: [], firstLoginAt: new Date(), isAgent: false,
     ...overrides
   };
 }
@@ -71,7 +71,7 @@ function buildApp() {
 
 const bearer = () => ({ Authorization: `Bearer ${signAccessToken(USER, SID, "org-1")}` });
 const sessionEstablishedBy = (authMethod: string | null) =>
-  vi.mocked(client.session.findUnique).mockResolvedValue({ revokedAt: null, authMethod } as never);
+  vi.mocked(client.session.findUnique).mockResolvedValue({ userId: USER, revokedAt: null, authMethod } as never);
 
 beforeEach(async () => {
   __resetLoginLockoutsForTests();

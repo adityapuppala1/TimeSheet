@@ -28,6 +28,22 @@ spec:
   resources:
     requests:
       storage: {{ .Values.api.hrVolumeSize }}
+---
+# Files sent in Buddy Chat: encrypted at rest, served only by the authenticated download route, never by
+# /uploads. Back it up WITH the database: a file without its row's wrapped key is unreadable.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "timesphere.fullname" . }}-api-buddy-private
+  labels:
+    {{- include "timesphere.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.api.buddyVolumeSize }}
 
 {{- if and .Values.nativeAi.enabled (eq .Values.nativeAi.mode "embedded") }}
 ---

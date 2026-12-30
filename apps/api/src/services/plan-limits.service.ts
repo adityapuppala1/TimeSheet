@@ -6,9 +6,10 @@
  * platform admin lowers a tier's limit (or an org's override) mid-month, that must take effect
  * on the very next check, not after some cache/reconciliation job catches up.
  */
-import { PLAN_TIER_LIMITS, PLAN_TIER_SUB_MODULE_DENIES, withExceptions } from "@timesheet/shared";
+import { limitToTier, PLAN_TIER_LIMITS, PLAN_TIER_SUB_MODULE_DENIES, withExceptions, type BuddyPlanCapability, type BuddyPlanQuota } from "@timesheet/shared";
 import { controlPrisma } from "../config/control-prisma.js";
-import { planChoiceOf, planExceptionsOf, readFeatureOverrides, resolveEntitlement } from "../utils/feature-overrides.js";
+import { planChoiceOf, planExceptionsOf, readFeatureOverrides, resolveEntitlement, withinTier } from "../utils/feature-overrides.js";
+import { isSalaryPlatformOn } from "./salary-tax/platform.js";
 
 /**
  * The tier a workspace is entitled to RIGHT NOW, which is not always what it has paid for.
@@ -46,8 +47,9 @@ export function effectiveTier(org: { planTier: "STARTER" | "TEAM" | "ENTERPRISE"
  */
 async function getOrgAndTierLimit(orgId: string) {
   const org = await controlPrisma.organization.findUniqueOrThrow({ where: { id: orgId } });
-  const tierLimit = await controlPrisma.planTierLimit.findUniqueOrThrow({ where: { tier: effectiveTier(org) } });
-  return { org, tierLimit, overrides: readFeatureOverrides(org.featureOverrides) };
+  const tier = effectiveTier(org);
+  const tierLimit = await controlPrisma.planTierLimit.findUniqueOrThrow({ where: { tier } });
+  return { org, ...withinTier(tier, tierLimit, readFeatureOverrides(org.featureOverrides)) };
 }
 
 export async function getEffectiveSeatLimit(orgId: string): Promise<number> {
@@ -135,7 +137,11 @@ export type PlanningCapability =
   | "hrmsAnnouncementsEnabled"
   | "hrmsSurveysEnabled"
   | "hrmsTrainingEnabled"
-  | "hrmsConnectorsEnabled";
+  | "hrmsBenefitsEnabled"
+  | "hrmsLearningEnabled"
+  | "hrmsConnectorsEnabled"
+  | "hrmsSalaryEnabled"
+  | BuddyPlanCapability;
 
 export type PlanningQuota =
   | "maxPortfolios"
@@ -147,7 +153,8 @@ export type PlanningQuota =
   | "maxChangePolicies"
   | "maxOpenJobs"
   | "hrDocumentStorageMb"
-  | "storageLimitMb";
+  | "storageLimitMb"
+  | BuddyPlanQuota;
 
 /** One boolean capability. Callers should 403 with an upgrade message when this is false. */
 export async function isPlanningCapabilityAllowed(orgId: string, capability: PlanningCapability): Promise<boolean> {
@@ -163,7 +170,7 @@ export async function getSubModuleDenies(orgId: string): Promise<string[]> {
   const tier = effectiveTier(org);
   const stored = await controlPrisma.planTierLimit.findUnique({ where: { tier } });
   const row = stored ?? { ...PLAN_TIER_LIMITS[tier], subModuleDenies: PLAN_TIER_SUB_MODULE_DENIES[tier] };
-  return [...withExceptions(planChoiceOf(row), planExceptionsOf(org)).denies];
+  return [...limitToTier(tier, withExceptions(planChoiceOf(tier, row), planExceptionsOf(org))).denies];
 }
 
 /** Every capability at once — for the settings screen, which needs to render the whole matrix
@@ -205,7 +212,17 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     hrmsAnnouncementsEnabled: Boolean(value("hrmsAnnouncementsEnabled")),
     hrmsSurveysEnabled: Boolean(value("hrmsSurveysEnabled")),
     hrmsTrainingEnabled: Boolean(value("hrmsTrainingEnabled")),
+    hrmsBenefitsEnabled: Boolean(value("hrmsBenefitsEnabled")),
+    hrmsLearningEnabled: Boolean(value("hrmsLearningEnabled")),
     hrmsConnectorsEnabled: Boolean(value("hrmsConnectorsEnabled")),
+    // The platform's own switch comes on top of the plan and of every exception.
+    hrmsSalaryEnabled: Boolean(value("hrmsSalaryEnabled")) && (await isSalaryPlatformOn()),
+    buddyChatEnabled: Boolean(value("buddyChatEnabled")),
+    buddyGroupsEnabled: Boolean(value("buddyGroupsEnabled")),
+    buddyFilesEnabled: Boolean(value("buddyFilesEnabled")),
+    buddyAiEnabled: Boolean(value("buddyAiEnabled")),
+    buddyInvestigationsEnabled: Boolean(value("buddyInvestigationsEnabled")),
+    buddyPrivateEnabled: Boolean(value("buddyPrivateEnabled")),
     maxPortfolios: value<number>("maxPortfolios"),
     maxRequestForms: value<number>("maxRequestForms"),
     maxBlueprints: value<number>("maxBlueprints"),
@@ -215,7 +232,10 @@ export async function getPlanningEntitlements(orgId: string): Promise<Record<Pla
     maxChangePolicies: value<number>("maxChangePolicies"),
     maxOpenJobs: value<number>("maxOpenJobs"),
     hrDocumentStorageMb: value<number>("hrDocumentStorageMb"),
-    storageLimitMb: value<number>("storageLimitMb")
+    storageLimitMb: value<number>("storageLimitMb"),
+    buddyMaxGroupSize: value<number>("buddyMaxGroupSize"),
+    buddyMaxFileMb: value<number>("buddyMaxFileMb"),
+    buddyStorageMb: value<number>("buddyStorageMb")
   };
 }
 

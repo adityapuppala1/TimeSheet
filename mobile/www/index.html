@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- This page is part of the app and talks to nothing but the app. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'" />
+    <meta name="color-scheme" content="light dark" />
+    <title>TimeSphere</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <p class="brand"><span class="tile" aria-hidden="true">T</span>TimeSphere</p>
+
+      <p id="old" class="notice" hidden>Your phone's web view is too old for TimeSphere. Update <strong>Android System WebView</strong> and <strong>Chrome</strong> in the Play Store, then open the app again.</p>
+
+      <section id="saved" aria-labelledby="saved-title" hidden>
+        <h1 id="saved-title">Your workspaces</h1>
+        <ul id="list"></ul>
+        <button type="button" id="another" class="quiet">Add another workspace</button>
+      </section>
+
+      <form id="form" novalidate hidden>
+        <h1 id="form-title">Open your workspace</h1>
+        <p class="soft">Each company has its own address for TimeSphere. It is the one you see in your browser.</p>
+        <label for="address">Workspace address</label>
+        <input id="address" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="hr.yourcompany.com" aria-describedby="hint" />
+        <p id="problem" class="problem" role="alert"></p>
+        <p id="hint" class="soft small">You don't know it? It is in your invitation mail, or ask your administrator.</p>
+        <button type="submit" id="go">Continue</button>
+        <button type="button" id="back" class="quiet" hidden>Back to your workspaces</button>
+      </form>
+
+      <p id="status" class="unseen" role="status"></p>
+    </main>
+    <footer id="version"></footer>
+
+    <dialog id="forget" aria-labelledby="forget-title">
+      <form method="dialog">
+        <h2 id="forget-title"></h2>
+        <p class="soft">You will be signed out there on this phone. Nothing is deleted in the workspace itself.</p>
+        <p class="soft">Workspaces on the same server name, or on a sister address such as a.example.com and b.example.com, are signed out as well.</p>
+        <p class="soft">Files that you opened in another app from here, from any workspace, are deleted from this phone, also if that app is still showing them. Files you saved stay.</p>
+        <button value="yes" class="danger">Remove</button>
+        <button value="no" class="quiet" autofocus>Keep it</button>
+      </form>
+    </dialog>
+
+    <dialog id="permissions" aria-labelledby="permissions-title">
+      <form method="dialog">
+        <h2 id="permissions-title"></h2>
+        <p>
+          <label for="CAMERA">Camera</label>
+          <select id="CAMERA">
+            <option value="true">Allowed</option>
+            <option value="false">Not allowed</option>
+            <option value="ask">Ask me again</option>
+          </select>
+        </p>
+        <p>
+          <label for="LOCATION">Location</label>
+          <select id="LOCATION">
+            <option value="true">Allowed</option>
+            <option value="false">Not allowed</option>
+            <option value="ask">Ask me again</option>
+          </select>
+        </p>
+        <button value="yes">Save</button>
+        <button value="no" class="quiet">Cancel</button>
+      </form>
+    </dialog>
+    <script src="app.js"></script>
+  </body>
+</html>

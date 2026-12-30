@@ -1,5 +1,5 @@
 /** Pure sums and words of the pay screens. Money is whole numbers only: a decimal point is refused, never cut off. */
-import { hrPayTotal, formatHrPayChange, hrPayBasic, hrPayChange, type HrPay, type HrPayComponent, type HrPersonPay } from "@timesheet/shared";
+import { HR_EXCLUDED_PARTS_TEXT, hrPayTotal, formatHrPayChange, hrPayBasic, hrPayChange, type HrPay, type HrPayComponent, type HrPersonPay } from "@timesheet/shared";
 import { wholeAmount } from "./hr-offers";
 import { payText } from "./hr-pay-text";
 
@@ -47,7 +47,8 @@ export const changeAgainst = (now: HrPay | null, next: Pick<HrPay, "lines">) => 
 export function basicWarning(pay: Pick<HrPay, "lines">, minPercent: number, after: string): { head: string; rest: string } | null {
   const basic = hrPayBasic(pay, minPercent);
   if (basic.ok || basic.total === 0) return null;
-  return { head: `Basic pay and dearness allowance are ${basic.percent}% of the total.`, rest: `Your setting asks for at least ${minPercent}%. ${after}` };
+  const why = basic.percent < 50 ? HR_EXCLUDED_PARTS_TEXT : `Your setting asks for at least ${minPercent}%.`;
+  return { head: `Basic pay and dearness allowance are ${basic.percent}% of the total.`, rest: `${why} ${after}` };
 }
 
 export const money = (amount: number, currency: HrPay["currency"]) => payText(amount, currency);

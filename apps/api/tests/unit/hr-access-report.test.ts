@@ -76,7 +76,7 @@ describe("the D2 allowlist and the category filter", () => {
     expect(payroll.rows[1]).toMatchObject({ label: "Downloaded a payroll file with bank and PAN", subject: { kind: "workspace", rows: 12 }, detail: "November 2026 · Keka · version 1" });
     // The where narrows inside the allowlist: action IN (the payroll actions) only.
     const actionClause = JSON.stringify(w.state.reads.at(-1));
-    expect(actionClause).toContain('"in":["hr.payroll_exported","hr.payroll_sensitive_exported","hr.payroll_fnf_exported","hr.payroll_pay_exported"]');
+    expect(actionClause).toContain('"in":["hr.payroll_exported","hr.payroll_sensitive_exported","hr.payroll_fnf_exported","hr.payroll_pay_exported","hr.payroll_benefits_exported","hr.salary_compared","hr.salary_file_made","hr.salary_file_numbers"]');
     for (const bad of ["POLICY", "hr.policy_viewed", "reveal"]) {
       const error = await refusal({ category: bad });
       expect(error.statusCode, bad).toBe(422);

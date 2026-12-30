@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- Asks again by itself. The address is still the page the person wanted. -->
+    <meta http-equiv="refresh" content="20" />
+    <meta name="robots" content="noindex" />
+    <title>You are offline</title>
+    <style>
+      :root { color-scheme: light dark; --page: #f7f9fb; --text: #17202b; --soft: #51606f; --button: #0b7a86; --on: #ffffff; }
+      @media (prefers-color-scheme: dark) { :root { --page: #11141d; --text: #eef2f6; --soft: #a9b4c0; --button: #4fc3cf; --on: #0d1218; } }
+      * { box-sizing: border-box; margin: 0; }
+      body { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      main { width: 100%; max-width: 22rem; text-align: center; }
+      svg { width: 56px; height: 56px; }
+      h1 { margin: 20px 0 8px; font-size: 1.375rem; line-height: 1.3; }
+      p { color: var(--soft); }
+      a { display: inline-block; margin-top: 24px; min-height: 44px; padding: 10px 24px; border-radius: 10px; background: var(--button); color: var(--on); font-weight: 600; text-decoration: none; }
+      a:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 20h.01M8.5 16.43a5 5 0 0 1 7 0M5 12.86a10 10 0 0 1 5.17-2.69M19 12.86a10 10 0 0 0-2-1.52M2 8.82a15 15 0 0 1 4.18-2.64M22 8.82a15 15 0 0 0-11.29-3.76M2 2l20 20" />
+      </svg>
+      <h1>You are offline</h1>
+      <p>The app needs a connection. This page tries again by itself.</p>
+      <a href="">Try again</a>
+    </main>
+  </body>
+</html>

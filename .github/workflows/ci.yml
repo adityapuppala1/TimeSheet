@@ -45,6 +45,8 @@ on:
       - ".env.example"
       - "LICENSE"
       - ".gitignore"
+      # The phone apps: not an npm workspace, not linted or built here. mobile/README.md says how they are tested.
+      - "mobile/**"
   pull_request:
     branches: ["**"]
   # A hand-triggered run on any branch gets the FULL tier (e2e, installer, Windows) — the way to
@@ -150,6 +152,8 @@ jobs:
       ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       # CI-only HR key ring (a fixed pattern, not a credential). Differs from ENCRYPTION_KEY on purpose.
       HR_DATA_KEYS: "v1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+      # CI-only Buddy Chat master key, the same way.
+      BUDDY_DATA_KEYS: "v1:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
       WEB_ORIGIN: "http://localhost:5173"
       APP_BASE_URL: "http://localhost:5173"
       DEFAULT_ORG_SLUG: "default"
@@ -371,6 +375,8 @@ jobs:
       ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       # CI-only HR key ring (a fixed pattern, not a credential). Differs from ENCRYPTION_KEY on purpose.
       HR_DATA_KEYS: "v1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+      # CI-only Buddy Chat master key, the same way.
+      BUDDY_DATA_KEYS: "v1:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
       WEB_ORIGIN: "http://localhost:5173"
       APP_BASE_URL: "http://localhost:5173"
       DEFAULT_ORG_SLUG: "default"

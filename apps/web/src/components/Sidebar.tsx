@@ -12,6 +12,9 @@ import { useOvertimeInboxCount } from "./attendance/Overtime";
 import { useChangesOn } from "../lib/use-changes-on";
 import { useCorrectionsToDecide } from "./attendance/Regularization";
 import {
+  BookOpen,
+  Calculator,
+  SlidersHorizontal,
   BarChart3,
   BrainCircuit,
   Bot,
@@ -54,12 +57,14 @@ import {
   PartyPopper,
   ClipboardCheck,
   FileCheck2,
+  FileDown,
   Contact,
   UserCheck,
   ListChecks,
   UserPlus,
   Laptop,
   Megaphone,
+  MessageSquareText,
   DoorOpen,
   IndianRupee,
   Archive,
@@ -74,7 +79,10 @@ import {
   LifeBuoy,
   FileBarChart,
   Receipt,
-  Scale
+  Percent,
+  ReceiptText,
+  Scale,
+  HeartPulse
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { probationHidden } from "../lib/attendance-analytics";
@@ -111,6 +119,8 @@ import { attendanceApi, MY_TODAY_QUERY_KEY, regularizationApi } from "../service
 import { LEAVE_STATUS_KEY, leaveApi } from "../services/leave-api";
 import { CELEBRATIONS_WEEK_KEY, celebrationsApi } from "./attendance/Celebrations";
 import { moduleAllowed, pageAllowed } from "../lib/module-access";
+import { useBuddyOn } from "../lib/buddy-shell";
+import { BuddyNavMark } from "./buddy/BuddyShell";
 
 /**
  * Section headings group the nav so 15 items don't read as one undifferentiated list.
@@ -166,11 +176,13 @@ export interface NavItem {
   attendance?: boolean;
   /** V17 UI v2: shown only while leave is on (toggle AND plan) — GET /api/leave/status. */
   leave?: boolean;
+  /** Shown only while GET /api/buddy/status says Buddy Chat is on, or this person has old chats to read. */
+  buddy?: boolean;
   /** V28: shown only while birthdays & anniversaries are on — the strip's own GET /attendance/celebrations. */
   celebrations?: boolean;
   /** People (HR): "enabled" = core entitled AND switched on; "entitled" = core in the plan (so HR
    *  settings can switch it on). Always combined with the item's hr:* permission. */
-  hrms?: "enabled" | "entitled" | "inbox" | "documents" | "onboarding" | "offboarding" | "payroll" | "hiring" | "hiring-dashboard" | "hiring-jobs" | "hiring-refer" | "my-interviews" | "hiring-offers" | "hr-help" | "hr-cases" | "hr-committee" | "expenses" | "assets" | "insights" | "reports" | "hiring-reports" | "pay-people" | "pay-own" | "pay-team" | "leavers" | "announcements" | "surveys" | "training";
+  hrms?: "enabled" | "entitled" | "inbox" | "documents" | "onboarding" | "offboarding" | "payroll" | "hiring" | "hiring-dashboard" | "hiring-jobs" | "hiring-refer" | "my-interviews" | "hiring-offers" | "hr-help" | "hr-cases" | "hr-committee" | "expenses" | "assets" | "insights" | "reports" | "hiring-reports" | "salary-runs" | "salary-setup" | "salary-own" | "salary-tax" | "salary-proofs" | "salary-files" | "pay-people" | "pay-own" | "pay-team" | "leavers" | "announcements" | "surveys" | "training" | "benefits" | "learning";
   /** Performance entries follow /performance/access (lib/hr-perf perfMenus), not the plan flags. */
   perf?: "mine" | "reviews" | "cycles";
   /** Shown while probation tracking is on, to those who manage it (canManageProbation). */
@@ -183,6 +195,8 @@ export interface NavItem {
 
 /** What /api/hr/status says about core. The default (both false) hides every People entry. */
 export interface HrmsNavState extends Partial<ExitPayMenus> {
+  /** Buddy Chat is on, or readable. */
+  buddy?: boolean;
   /** Change management is known to be off for the workspace. */
   changesOff?: boolean;
   entitled: boolean;
@@ -218,6 +232,10 @@ export interface HrmsNavState extends Partial<ExitPayMenus> {
   announcements?: boolean;
   surveys?: boolean;
   training?: boolean;
+  benefits?: boolean;
+  learning?: boolean;
+  /** Courses are for employees. Unknown counts as one. */
+  learner?: boolean;
   /** Probation tracking is switched on (attendance HR status, not the People (HR) module). */
   probation?: boolean;
   /** From the HR help and expense access answers (lib/hr-support supportMenus). */
@@ -243,6 +261,7 @@ export const nav: NavItem[] = [
   // First in Work and deliberately ungated: it is where the day starts, and its brief reads
   // definitions that exist whether or not any optional feature is on.
   { to: "/app/inbox", label: "Inbox", icon: Mailbox, section: "Work" },
+  { to: "/app/chat", label: "Buddy Chat", icon: MessageSquareText, section: "Work", buddy: true },
   { to: "/app/intelligence", label: "Intelligence", icon: BrainCircuit, section: "Work" },
   { to: "/app/ask-ai", label: "Ask AI", icon: MessagesSquare, permission: permissions.TICKETS_VIEW, section: "Work" },
   { to: "/app/requests", label: "Requests", icon: Inbox, permission: permissions.TICKETS_VIEW, section: "Work", feature: "requestForms" },
@@ -308,10 +327,14 @@ export const nav: NavItem[] = [
   { to: "/app/announcements", label: "Announcements", icon: Megaphone, section: "My space", hrms: "announcements" },
   { to: "/app/surveys", label: "Surveys", icon: ClipboardList, section: "My space", hrms: "surveys" },
   { to: "/app/training", label: "My training", icon: GraduationCap, section: "My space", hrms: "training" },
+  { to: "/app/learning", label: "Learn", icon: BookOpen, section: "My space", hrms: "learning" },
+  { to: "/app/benefits", label: "My benefits", icon: HeartPulse, section: "My space", hrms: "benefits" },
   { to: "/app/hr-help", label: "HR help", icon: LifeBuoy, section: "My space", hrms: "hr-help" },
   { to: "/app/my-assets", label: "My assets", icon: Laptop, section: "My space", hrms: "assets" },
   { to: "/app/expenses", label: "My expenses", icon: Receipt, section: "My space", hrms: "expenses" },
   { to: "/app/my-pay", label: "My pay", icon: IndianRupee, section: "My space", hrms: "pay-own" },
+  { to: "/app/my-salary", label: "My salary", icon: ReceiptText, section: "My space", hrms: "salary-own" },
+  { to: "/app/my-tax", label: "My tax", icon: Percent, section: "My space", hrms: "salary-tax" },
 
   // People (HR). The HR records entries need an hr:* key AND the plan including HRMS core; ADMIN holds
   // no hr:* key, so it never sees them. Probation and Celebrations have their own switches and work with
@@ -329,6 +352,10 @@ export const nav: NavItem[] = [
   { to: "/app/people/pay", label: "Pay records", icon: IndianRupee, section: "People", hrms: "pay-people" },
   { to: "/app/people/assets", label: "Assets", icon: Laptop, permission: permissions.HR_VIEW, section: "People", hrms: "assets", assetKeeper: true },
   { to: "/app/people/payroll", label: "Payroll", icon: Banknote, permission: permissions.HR_PAYROLL, section: "People", hrms: "payroll" },
+  { to: "/app/people/salary", label: "Salary runs", icon: Calculator, end: true, section: "People", hrms: "salary-runs" },
+  { to: "/app/people/salary/setup", label: "Salary set-up", icon: SlidersHorizontal, section: "People", hrms: "salary-setup" },
+  { to: "/app/people/salary/declarations", label: "Tax declarations", icon: FileCheck2, section: "People", hrms: "salary-proofs" },
+  { to: "/app/people/salary/files", label: "Salary files", icon: FileDown, section: "People", hrms: "salary-files" },
   { to: "/app/people/checklists", label: "Checklists", icon: ListChecks, permission: permissions.HR_VIEW, section: "People", hrms: "onboarding" },
 
   { to: "/app/people/performance", label: "Performance", icon: TrendingUp, section: "People", perf: "cycles" },
@@ -337,6 +364,8 @@ export const nav: NavItem[] = [
   { to: "/app/people/announcements", label: "HR announcements", icon: Megaphone, permission: permissions.HR_VIEW, allPermissions: [permissions.HR_MANAGE], section: "People", hrms: "announcements" },
   { to: "/app/people/surveys", label: "HR surveys", icon: ClipboardList, permission: permissions.HR_VIEW, allPermissions: [permissions.HR_MANAGE], section: "People", hrms: "surveys" },
   { to: "/app/people/training", label: "Training register", icon: GraduationCap, permission: permissions.HR_VIEW, allPermissions: [permissions.HR_MANAGE], section: "People", hrms: "training" },
+  { to: "/app/people/learning", label: "Learning courses", icon: BookOpen, permission: permissions.HR_VIEW, allPermissions: [permissions.HR_MANAGE], section: "People", hrms: "learning" },
+  { to: "/app/people/benefits", label: "Benefits", icon: HeartPulse, permission: permissions.HR_BENEFITS, section: "People", hrms: "benefits" },
 
   // Phase 7: no hr:* key. An owner of a case category (IT, say) holds none, and the committee is appointed by name.
   { to: "/app/people/cases", label: "HR cases", icon: Inbox, section: "People", hrms: "hr-cases" },
@@ -401,10 +430,10 @@ const HIRING_GATES: Partial<Record<NonNullable<NavItem["hrms"]>, "hiringMenu" | 
 const SUPPORT_GATES: Partial<Record<NonNullable<NavItem["hrms"]>, "helpMenu" | "deskMenu" | "committeeMenu" | "expensesMenu">> = { "hr-help": "helpMenu", "hr-cases": "deskMenu", "hr-committee": "committeeMenu", expenses: "expensesMenu" };
 
 /** Phase 8 entries (lib/use-hr-exit-pay-menus). */
-const EXIT_PAY_GATES = { "pay-people": "payPeople", "pay-own": "payOwn", "pay-team": "payTeam", leavers: "leavers" } as const;
+const EXIT_PAY_GATES = { "pay-people": "payPeople", "pay-own": "payOwn", "pay-team": "payTeam", leavers: "leavers", "salary-runs": "salaryRuns", "salary-setup": "salarySetup", "salary-own": "salaryOwn", "salary-tax": "salaryTax", "salary-proofs": "salaryProofs", "salary-files": "salaryFiles" } as const;
 
 /** Entries that show while their module is switched on. */
-const ON_GATES = { announcements: "announcements", surveys: "surveys", training: "training" } as const;
+const ON_GATES = { announcements: "announcements", surveys: "surveys", training: "training", benefits: "benefits", learning: "learning" } as const;
 
 const ANSWERED_GATES = { ...HIRING_GATES, ...SUPPORT_GATES, ...EXIT_PAY_GATES, ...ON_GATES };
 
@@ -428,6 +457,7 @@ function hrmsHidden(item: NavItem, hrms: HrmsNavState): boolean {
   if (planned) return !(hrms.entitled && hrms[planned] === true);
   const insight = INSIGHT_GATES[item.hrms as keyof typeof INSIGHT_GATES];
   if (insight) return hrms[insight] !== true;
+  if (item.to === "/app/learning" && hrms.learner === false) return true;
   const answered = ANSWERED_GATES[item.hrms as keyof typeof ANSWERED_GATES];
   if (answered) return hrms[answered] !== true;
   return perfHidden(item, hrms);
@@ -468,6 +498,7 @@ function isOffered(
   if (hrmsHidden(item, hrms)) return false;
   if (switchedOff(item, attendanceOn, leaveOn, celebrationsOn, hrms.changesOff)) return false;
   if (probationHidden(item, hrms.probation, user)) return false;
+  if (item.buddy && !hrms.buddy) return false;
   if (item.role && user?.role !== item.role) return false;
   if (item.allowed && !item.allowed(user)) return false;
   if (item.approver && !servesApprovals(user) && !hrms.approvalsWaiting) return false;
@@ -487,6 +518,7 @@ function useHrmsNav(): HrmsNavState {
   const library = useInsightsLibrary().data;
   const insightsThere = useInsightsThere();
   const changesOff = useChangesOn() === false;
+  const buddy = useBuddyOn();
   const hrViewer = useAuthStore((s) => Boolean(s.user?.permissions.includes(permissions.HR_VIEW)));
   const hasReports = (library?.items.length ?? 0) > 0;
   const access = useHiringAccess().data;
@@ -494,7 +526,7 @@ function useHrmsNav(): HrmsNavState {
   const performance = usePerfAccess().data;
   const perf = perfMenus(performance);
   const exitPay = useExitPayMenus();
-  return { ...exitPay, changesOff, probation, insights: insightsThere, reports: hasReports, hiringReports: hasReports && !hrViewer, helpMenu: own.help, deskMenu: own.desk, committeeMenu: own.committee, expensesMenu: own.expenses, hiringMenu: menus.requisitions, hiringDashboard: menus.dashboard, hiringJobs: menus.jobs, hiringRefer: menus.refer, myInterviews: interviewMenus(access).mine, offers: interviewMenus(access).offers, perfMine: perf.mine, perfReviews: perf.reviews, perfCycles: perf.cycles, approvalsWaiting: (access?.waiting ?? 0) + (performance?.waiting ?? 0) > 0, announcements: status?.enabled.announcements, surveys: status?.enabled.surveys, training: status?.enabled.training, entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false, offboarding: status?.entitled.offboarding ?? false, payroll: status?.entitled.payroll ?? false, assets: status?.entitled.assets ?? false, assetKeeper: status?.assetKeeper === true };
+  return { ...exitPay, buddy, changesOff, probation, insights: insightsThere, reports: hasReports, hiringReports: hasReports && !hrViewer, helpMenu: own.help, deskMenu: own.desk, committeeMenu: own.committee, expensesMenu: own.expenses, hiringMenu: menus.requisitions, hiringDashboard: menus.dashboard, hiringJobs: menus.jobs, hiringRefer: menus.refer, myInterviews: interviewMenus(access).mine, offers: interviewMenus(access).offers, perfMine: perf.mine, perfReviews: perf.reviews, perfCycles: perf.cycles, approvalsWaiting: (access?.waiting ?? 0) + (performance?.waiting ?? 0) > 0, announcements: status?.enabled.announcements, surveys: status?.enabled.surveys, training: status?.enabled.training, benefits: status?.enabled.benefits, learning: status?.enabled.learning, learner: status?.learner, entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false, offboarding: status?.entitled.offboarding ?? false, payroll: status?.entitled.payroll ?? false, assets: status?.entitled.assets ?? false, assetKeeper: status?.assetKeeper === true };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */
@@ -602,6 +634,7 @@ function NavLinkRow({ item, onNavigate, slim = false }: { item: NavItem; onNavig
           {/* The label leaves the layout in slim mode rather than being clipped — a truncated
               "Wor…" next to an icon reads as broken, an icon with a tooltip reads as designed. */}
           {!slim && label}
+          {item.buddy && <BuddyNavMark slim={slim} />}
           {pending > 0 && (
             <span
               className={cn(
@@ -1087,7 +1120,7 @@ export function MobileNav() {
   const hrms = useHrmsNav();
   const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms)).slice(0, 5);
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-background/95 px-1 py-1.5 shadow-soft backdrop-blur-xl lg:hidden">
+    <nav data-mobile-nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-background/95 px-1 py-1.5 shadow-soft backdrop-blur-xl lg:hidden">
       {visible.map((item) => (
         <NavLink
           key={item.to}

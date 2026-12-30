@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Download, KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useSendOnce } from "../lib/use-send-once";
 import { authApi } from "../services/api";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Badge } from "./ui/badge";
@@ -104,6 +105,7 @@ function ScanStep({
     mutationFn: () => authApi.mfaConfirm(code.trim()),
     onSuccess: (data) => onConfirmed(data.recoveryCodes)
   });
+  const send = useSendOnce(confirm.mutateAsync);
   const valid = /^\d{6}$/.test(code.trim());
   const confirmError = confirm.isError ? errorMessage(confirm.error, "That code doesn't match.") : null;
   return (
@@ -111,7 +113,7 @@ function ScanStep({
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid) confirm.mutate();
+        if (valid) send();
       }}
     >
       <p className="text-sm text-muted-foreground">
@@ -173,6 +175,7 @@ function EnabledView({ status, onNewCodes, onChanged }: Readonly<{ status: MfaSt
       onChanged();
     }
   });
+  const send = useSendOnce(manage.mutateAsync);
   const manageError = manage.isError ? errorMessage(manage.error, "That didn't work.") : null;
   const codesLabel = `${status.recoveryCodesLeft} recovery ${status.recoveryCodesLeft === 1 ? "code" : "codes"} left`;
   const cancel = () => {
@@ -200,7 +203,7 @@ function EnabledView({ status, onNewCodes, onChanged }: Readonly<{ status: MfaSt
           className="grid max-w-sm gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (code.trim().length >= 6) manage.mutate();
+            if (code.trim().length >= 6) send();
           }}
         >
           <Label htmlFor="mfa-manage">{action === "disable" ? "Enter a current code to turn two-factor off" : "Enter a current code to make new recovery codes"}</Label>
@@ -214,7 +217,7 @@ function EnabledView({ status, onNewCodes, onChanged }: Readonly<{ status: MfaSt
             <Button type="submit" variant={action === "disable" ? "destructive" : "default"} disabled={code.trim().length < 6 || manage.isPending}>
               {action === "disable" ? "Turn off two-factor" : "Make new codes"}
             </Button>
-            <Button type="button" variant="outline" onClick={cancel}>
+            <Button type="button" variant="outline" disabled={manage.isPending} onClick={cancel}>
               Cancel
             </Button>
           </div>
@@ -253,6 +256,8 @@ export function TwoFactorPanel({ required = false, onEnabled }: Readonly<{ requi
     onSuccess: (data) => setPhase({ kind: "scan", secret: data.secret, otpauthUrl: data.otpauthUrl }),
     onError: (error) => toast.error(errorMessage(error, "Couldn't start setup. Try again."))
   });
+
+  const start = useSendOnce(setup.mutateAsync);
 
   if (status.isLoading) return <Skeleton className="h-24" />;
   if (status.isError || !status.data) {
@@ -299,7 +304,7 @@ export function TwoFactorPanel({ required = false, onEnabled }: Readonly<{ requi
     <div className="flex flex-wrap items-center justify-between gap-3">
       {/* In `required` mode the screen around it (ForcedMfaSetup) already explains why. */}
       {!required && <p className="text-sm text-muted-foreground">Ask for a code from an authenticator app each time you sign in with a password.</p>}
-      <Button type="button" onClick={() => setup.mutate()} disabled={setup.isPending}>
+      <Button type="button" onClick={() => start()} disabled={setup.isPending}>
         <ShieldCheck className="h-4 w-4" /> {setup.isPending ? "Starting…" : "Set up two-factor"}
       </Button>
     </div>

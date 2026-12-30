@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CheckCheck, MailOpen } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { BUDDY_INVESTIGATIONS_PAGE } from "@timesheet/shared";
 import { Button } from "./ui/button";
 import { EmptyState } from "./ui/empty-state";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -114,7 +115,8 @@ export function NotificationsBell() {
                   <p className="min-w-0 flex-1 wrap-break-word text-sm font-semibold">{item.title}</p>
                   {!item.readAt && <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden />}
                 </div>
-                <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">{item.body}</p>
+                {/* A notice of investigations names what was changed about signing in: all of it has to be readable. */}
+                <p className={cn("mt-1 wrap-break-word text-xs text-muted-foreground", item.link !== BUDDY_INVESTIGATIONS_PAGE && "line-clamp-3")}>{item.body}</p>
                 <p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground/80">{formatRelative(item.createdAt)}</p>
               </>
             );

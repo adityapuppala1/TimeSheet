@@ -30,7 +30,8 @@ beforeEach(async () => {
 async function request(role: string, originalUrl: string) {
   vi.mocked(client.session.findUnique).mockResolvedValue({ revokedAt: null } as never);
   vi.mocked(client.session.update).mockResolvedValue({} as never);
-  vi.mocked(client.user.findUnique).mockResolvedValue({ id: USER, name: "Ada", email: "a@x.test", status: "ACTIVE", deletedAt: null, role: { name: role, permissions: [{ permission: { key: "timesheets:approve" } }, { permission: { key: "tickets:view" } }] } } as never);
+  vi.mocked(client.user.findUnique).mockResolvedValue({ id: USER, name: "Ada", email: "a@x.test", status: "ACTIVE", deletedAt: null, roleId: role } as never);
+  vi.mocked(client.role.findUnique).mockResolvedValue({ name: role, permissions: [{ permission: { key: "timesheets:approve" } }, { permission: { key: "tickets:view" } }] } as never);
   const req = { method: "GET", originalUrl, headers: { authorization: `Bearer ${signAccessToken(USER, `s-${Math.random()}`, ORG)}` } } as unknown as Request;
   await run(() => requireAuth(req, {} as Response, () => undefined));
   return req.user!;

@@ -11,6 +11,7 @@
  * never fans out to every super admin via the workspace's BCC setting.
  * WHO calls this: `apps/web/src/pages/EmailTemplates.tsx`.
  */
+import type { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
@@ -39,6 +40,7 @@ import {
   sampleVariables,
   templateDefault
 } from "../services/template-store.service.js";
+import { noteSignInChange, SIGN_IN_MAILS } from "../services/sign-in-changes.js";
 
 export const emailTemplatesRouter = Router();
 emailTemplatesRouter.use(requireAuth, requireSuperAdmin);
@@ -224,31 +226,34 @@ emailTemplatesRouter.put("/:key", validate(upsertSchema), async (req, res) => {
   const safeBody = sanitizeEmailHtml(req.body.bodyHtml);
   if (safeBody.length < 20) throw new AppError(422, "Body is empty after sanitization");
 
-  const row = await prisma.emailTemplate.upsert({
-    where: { key },
-    update: {
-      subject: req.body.subject.trim(),
-      bodyHtml: safeBody,
-      enabled: req.body.enabled ?? true,
-      updatedById: req.user!.id
-    },
-    create: {
-      key,
-      subject: req.body.subject.trim(),
-      bodyHtml: safeBody,
-      enabled: req.body.enabled ?? true,
-      variables: TEMPLATE_VARIABLES[key] ?? [],
-      description: TEMPLATE_DESCRIPTIONS[key] ?? null,
-      updatedById: req.user!.id
-    }
-  });
+  const change = (tx: Prisma.TransactionClient) =>
+    tx.emailTemplate.upsert({
+      where: { key },
+      update: {
+        subject: req.body.subject.trim(),
+        bodyHtml: safeBody,
+        enabled: req.body.enabled ?? true,
+        updatedById: req.user!.id
+      },
+      create: {
+        key,
+        subject: req.body.subject.trim(),
+        bodyHtml: safeBody,
+        enabled: req.body.enabled ?? true,
+        variables: TEMPLATE_VARIABLES[key] ?? [],
+        description: TEMPLATE_DESCRIPTIONS[key] ?? null,
+        updatedById: req.user!.id
+      }
+    });
+  const row = await (SIGN_IN_MAILS.has(key) ? noteSignInChange(req, "MAIL_TEXT", { change }) : change(prisma));
   await audit(req.user!.id, "email_template.updated", "EmailTemplate", row.id, { key });
   res.json(row);
 });
 
 emailTemplatesRouter.delete("/:key", async (req, res) => {
   const key = String(req.params.key);
-  await prisma.emailTemplate.deleteMany({ where: { key } });
+  const change = (tx: Prisma.TransactionClient) => tx.emailTemplate.deleteMany({ where: { key } });
+  await (SIGN_IN_MAILS.has(key) ? noteSignInChange(req, "MAIL_TEXT", { change }) : change(prisma));
   await audit(req.user!.id, "email_template.reverted", "EmailTemplate", key);
   res.status(204).send();
 });

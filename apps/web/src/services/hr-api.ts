@@ -552,6 +552,8 @@ export interface HrPayrollFileOptions {
   version: number | null;
   /** Phase 8: pay columns. Left out unless asked, so the file without pay is unchanged. */
   pay?: boolean;
+  /** Approved benefit amounts, after the pay columns. */
+  benefits?: boolean;
 }
 
 export async function saveFile(url: string, params: Record<string, string> | undefined, fallbackName: string): Promise<void> {
@@ -575,6 +577,7 @@ export const hrPayrollApi = {
     const params: Record<string, string> = { profile: o.profile.toLowerCase(), bank: o.bank ? "1" : "0", corrections: o.corrections ? "1" : "0" };
     if (o.version !== null) params.version = String(o.version);
     if (o.pay) params.pay = "1";
+    if (o.benefits) params.benefits = "1";
     await saveFile(`${payrollBase(month)}/export.csv`, params, `payroll-${month}.csv`);
   },
   downloadFnf: (month: string) => saveFile(`${payrollBase(month)}/fnf.csv`, undefined, `payroll-${month}-fnf.csv`),

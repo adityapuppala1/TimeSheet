@@ -47,7 +47,6 @@ const PERSON_SELECT = { id: true, name: true, managerId: true, timezone: true, h
 type Person = { id: string; name: string; managerId: string | null; timezone: string | null; holidayCalendarId: string | null; weeklyCapacityHours: unknown };
 type Recipient = { id: string; name: string };
 
-const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
 const dayDate = (key: string) => new Date(`${key}T00:00:00Z`);
 
 export interface AnomalyConfig {
@@ -68,12 +67,10 @@ export function anomalyConfigOf(settings: Record<string, unknown> | null | undef
 
 /** Claims (person, rule) for 14 days. True when THIS call claimed it. */
 export async function claimAnomaly(userId: string, rule: AnomalyRule, now: Date): Promise<boolean> {
-  try {
-    await prisma.attendanceAnomalyAlert.create({ data: { userId, rule, alertedAt: now } });
-    return true;
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-  }
+  // skipDuplicates, not create + catch P2002: "already claimed" is the normal answer on every tick, and Prisma logs a
+  // thrown unique violation as an error before any catch runs. The unique key still decides the race.
+  const { count } = await prisma.attendanceAnomalyAlert.createMany({ data: [{ userId, rule, alertedAt: now }], skipDuplicates: true });
+  if (count === 1) return true;
   const expired = new Date(now.getTime() - ANOMALY_COOLDOWN_DAYS * DAY_MS);
   const taken = await prisma.attendanceAnomalyAlert.updateMany({ where: { userId, rule, alertedAt: { lt: expired } }, data: { alertedAt: now } });
   return taken.count === 1;

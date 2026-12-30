@@ -30,6 +30,10 @@ import { NotForRole } from "../components/access/NotForRole";
 import { moduleOpen, pageAllowed } from "../lib/module-access";
 import { MODULE_REFUSED_EVENT } from "../services/api";
 import { loginUrlFor } from "../utils/return-to";
+import { BuddyHost } from "../components/buddy/BuddyShell";
+
+/** The chat list and conversations; the Buddies page is an ordinary page. */
+const isChatScreen = (path: string) => /^\/app\/chat(\/\d+)?\/?$/.test(path);
 
 export function AppLayout() {
   const location = useLocation();
@@ -116,13 +120,19 @@ export function AppLayout() {
           {/* pb-32 reserves clearance for MobileNav (fixed, ~56-60px) plus the floating AI button above it (<lg only) —
               without it the last ~56px of every page's content renders underneath the fixed
               bar on phone/tablet (e.g. a page-bottom submit button becomes unreachable). */}
-          <div className="mx-auto w-full max-w-7xl p-4 pb-32 lg:p-6 lg:pb-6">
+          {/* The chat page takes the whole space, with its own scrolling. */}
+          <div className={isChatScreen(location.pathname) ? "w-full" : "mx-auto w-full max-w-7xl p-4 pb-32 lg:p-6 lg:pb-6"}>
             {pageAllowed(user, `${location.pathname}${location.search}`) ? <Outlet /> : <NotForRole />}
           </div>
-          <MobileNav />
+          {/* On a phone an open chat has the whole height; its own back button leads out. */}
+          <div className={/^\/app\/chat\/\d+/.test(location.pathname) ? "max-sm:hidden" : "contents"}>
+            <MobileNav />
+          </div>
         </main>
       </div>
-      {user.permissions.includes("tickets:view") && moduleOpen(user, "ai.ask") && <ContextualAiPanel key={`${user.id}:${user.role}`} />}
+      <BuddyHost />
+      {/* Not over a conversation: the button would cover the send button. */}
+      {!isChatScreen(location.pathname) && user.permissions.includes("tickets:view") && moduleOpen(user, "ai.ask") && <ContextualAiPanel key={`${user.id}:${user.role}`} />}
       {/* Overlays the shell rather than replacing it, for the same reason BackendHealthGate does:
           unmounting the app would destroy in-progress state, and the gate lifts on its own the
           moment the server says the requirements are met. */}

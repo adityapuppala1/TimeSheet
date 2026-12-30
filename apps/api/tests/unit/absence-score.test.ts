@@ -83,10 +83,11 @@ function clientFor(w: LeaveWorld): Record<string, any> {
       .filter((g) => g._min.workDate);
   };
   c.absenceScoreAlert = {
-    create: async ({ data }: { data: Row }) => {
-      if (alerts.some((a) => a.userId === data.userId && a.band === data.band)) throw Object.assign(new Error("unique"), { code: "P2002" });
+    createMany: async ({ data: [data], skipDuplicates }: { data: Row[]; skipDuplicates: boolean }) => {
+      expect(skipDuplicates).toBe(true);
+      if (alerts.some((a) => a.userId === data.userId && a.band === data.band)) return { count: 0 };
       alerts.push({ ...data });
-      return data;
+      return { count: 1 };
     },
     updateMany: async ({ where, data }: { where: Row; data: Row }) => {
       const hit = alerts.filter((a) => a.userId === where.userId && a.band === where.band && a.alertedAt.getTime() < where.alertedAt.lt.getTime());

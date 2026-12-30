@@ -24,7 +24,7 @@ import type { PrismaClient } from "@prisma/client";
 import { runInTenant } from "../helpers/tenant-context.js";
 
 vi.mock("../../src/config/control-prisma.js", () => ({
-  controlPrisma: { orgAuthMethod: { findUnique: vi.fn().mockResolvedValue(null) } }
+  controlPrisma: { orgAuthMethod: { findUnique: vi.fn().mockResolvedValue(null) }, orgSsoConfig: { findUnique: vi.fn().mockResolvedValue({ isEnabled: true }) } }
 }));
 vi.mock("../../src/services/workspace-switches.service.js", () => ({ readClosedModules: async () => [] }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ isMaintenanceActive: vi.fn().mockResolvedValue(false) }));
@@ -39,7 +39,7 @@ const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:151.0) Gecko/20100
 
 let client: PrismaClient;
 /** Whatever `findFirst` should hand back as the reusable row for the next call. */
-let existingForDevice: { id: string } | null = null;
+let existingForDevice: { id: string; authMethod?: string | null } | null = null;
 /** What `findMany` reports as the user's live sessions, for the cap sweep. */
 let liveSessions: Array<{ id: string; lastSeenAt: Date | null; createdAt: Date }> = [];
 
@@ -47,6 +47,8 @@ beforeEach(() => {
   existingForDevice = null;
   liveSessions = [];
   client = {
+    $transaction: async (work: (tx: PrismaClient) => Promise<unknown>) => work(client),
+    $queryRaw: async () => [],
     user: {
       findUnique: vi.fn().mockResolvedValue({ firstLoginAt: new Date(), role: { name: "EMPLOYEE" } }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({ id: USER_ID }),
@@ -54,7 +56,7 @@ beforeEach(() => {
       count: vi.fn().mockResolvedValue(1)
     },
     session: {
-      findFirst: vi.fn().mockImplementation(() => Promise.resolve(existingForDevice)),
+      findFirst: vi.fn().mockImplementation(() => Promise.resolve(existingForDevice && { authMethod: null, ...existingForDevice })),
       findMany: vi.fn().mockImplementation(() => Promise.resolve(liveSessions)),
       create: vi.fn().mockResolvedValue({ id: "new-session" }),
       update: vi.fn().mockResolvedValue({ id: "reused-session" }),
@@ -66,10 +68,10 @@ beforeEach(() => {
 
 /** `completeSsoLogin` is the shortest path to `establishSession` — it skips password
  *  verification while going through the exact same session-issuing tail every login uses. */
-const signIn = (deviceId?: string, userAgent = CHROME) =>
+const signIn = (deviceId?: string, userAgent = CHROME, provider?: "GOOGLE") =>
   runInTenant(
     client,
-    () => completeSsoLogin(ORG, { email: "someone@x.io", name: "Someone" }, userAgent, "203.0.113.9", deviceId),
+    () => completeSsoLogin(ORG, { email: "someone@x.io", name: "Someone", provider }, userAgent, "203.0.113.9", deviceId),
     ORG
   );
 
@@ -78,7 +80,7 @@ function userExists() {
   (client.user.findUnique as ReturnType<typeof vi.fn>).mockImplementation((args: any) =>
     args?.where?.email
       ? Promise.resolve({ id: USER_ID, email: "someone@x.io", status: "ACTIVE", deletedAt: null, role: { name: "EMPLOYEE", permissions: [] }, userRoles: [] })
-      : Promise.resolve({ firstLoginAt: new Date(), role: { name: "EMPLOYEE" } })
+      : Promise.resolve({ email: "someone@x.io", status: "ACTIVE", deletedAt: null, firstLoginAt: new Date(), role: { name: "EMPLOYEE" } })
   );
 }
 
@@ -105,6 +107,13 @@ describe("a known device reuses its session row", () => {
     const data = vi.mocked(client.session.update).mock.calls[0][0].data as Record<string, unknown>;
     expect(data.previousRefreshHash).toBeNull();
     expect(data.refreshRotatedAt).toBeNull();
+  });
+
+  it("another way in is another session: the row of the old one ends, and nothing it does counts as done by the new one", async () => {
+    existingForDevice = { id: "existing-session", authMethod: "PASSWORD" };
+    await signIn("device-abc", CHROME, "GOOGLE");
+    expect(vi.mocked(client.session.update).mock.calls.map(([call]) => call)).toEqual([{ where: { id: "existing-session" }, data: { revokedAt: expect.any(Date) } }]);
+    expect(vi.mocked(client.session.create).mock.calls[0][0].data).toMatchObject({ authMethod: "SSO_GOOGLE", deviceId: "device-abc" });
   });
 
   it("INSERTS for a device that has never signed in", async () => {

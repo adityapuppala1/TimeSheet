@@ -20,6 +20,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileText, Info } from "lucide-react";
 import { AiRichContent } from "../ui/ai-rich-content";
 import { Skeleton } from "../ui/skeleton";
+import { pdfFrameUrl } from "../../lib/pdf-frame";
 import { safeHtml } from "../../lib/safe-html";
 import { requirementsDocApi } from "../../services/api";
 
@@ -64,7 +65,7 @@ function PdfPreview({ docId }: { docId: string }) {
   if (!url) return <Skeleton className="h-[60dvh] w-full" />;
   // `title` is what a screen reader announces for the frame; without it this is an unlabelled
   // region. Sandboxed on the server side too via the response's own CSP header.
-  return <iframe src={url} title="Uploaded document" className="h-[60dvh] w-full rounded-md border border-border" />;
+  return <iframe src={pdfFrameUrl(url)} title="Uploaded document" className="h-[60dvh] w-full rounded-md border border-border" />;
 }
 
 /**

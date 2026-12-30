@@ -425,6 +425,12 @@
     --chart-other: #898781;
   }
 
+  /* Without this the browser fills an empty round or square box with white, and it looks chosen,
+     and draws the calendar button of a date field black on dark. */
+  .dark :is(input[type="radio"], input[type="checkbox"], input[type="date"], input[type="month"], input[type="week"], input[type="time"], input[type="datetime-local"]) {
+    color-scheme: dark;
+  }
+
   .dark {
     --background: 225 28% 9%;
     --foreground: 210 30% 96%;
@@ -1765,3 +1771,39 @@ html.theme-switching *::after {
     }
   }
 }
+
+/* Buddy Chat: what a message can hold, in the message box and in the chat. The editor's own rules already give these to `.tiptap`. */
+/* The server can't be reached and the small chat window is open: only it, and what it opens, goes above the overlay (z 100).
+   In order: the window and its dialogs, their backdrops, its menus, and the list of people to mention. */
+body[data-buddy-raised] [data-buddy-layer],
+body[data-buddy-raised] > :has(+ [data-buddy-layer]),
+body[data-buddy-raised] > [data-radix-popper-content-wrapper]:has([data-buddy-layer]),
+body[data-buddy-raised]:has([data-buddy-layer] .ProseMirror-focused) > [data-mention-list] { z-index: 101 !important; }
+
+.buddy-text { overflow-wrap: anywhere; }
+.buddy-text p { margin: 0; }
+.buddy-text p + p { margin-top: 0.35em; }
+.buddy-text ul { list-style: disc; padding-left: 1.25rem; }
+.buddy-text ol { list-style: decimal; padding-left: 1.25rem; }
+.buddy-text ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+.buddy-text ul[data-type="taskList"] li { display: flex; gap: 0.5rem; }
+.buddy-text ul[data-type="taskList"] li > div { min-width: 0; flex: 1; }
+.buddy-text ul[data-type="taskList"] li > label input { width: 1.05rem; height: 1.05rem; margin-top: 0.2rem; accent-color: hsl(var(--primary)); }
+/* A sent checklist has no boxes of its own: the mark says what is done, in words for screen readers. */
+.buddy-text ul[data-type="taskList"] li[data-checked]:not(:has(> label))::before { content: "\2610"; content: "\2610" / "Not done:"; flex: none; }
+.buddy-text ul[data-type="taskList"] li[data-checked="true"]:not(:has(> label))::before { content: "\2611"; content: "\2611" / "Done:"; }
+/* A new reaction or sticker pops up once, and one's own message rises into the chat. Nothing moves for whoever wants less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .buddy-pop { animation: buddy-pop 0.36s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .buddy-rise { animation: buddy-rise 0.18s ease-out; }
+}
+@keyframes buddy-pop { from { transform: scale(0.4); opacity: 0; } }
+@keyframes buddy-rise { from { transform: translateY(10px); opacity: 0.3; } }
+.buddy-text blockquote { border-left: 3px solid hsl(var(--border)); padding-left: 0.6rem; color: hsl(var(--muted-foreground)); }
+.buddy-text pre { overflow-x: auto; white-space: pre-wrap; border-radius: 0.375rem; background: hsl(var(--muted)); padding: 0.5rem; }
+.buddy-text code { font-family: ui-monospace, monospace; font-size: 0.9em; }
+/* Links, mentions and small brand-coloured text in Buddy Chat. The plain accent is below 4.5:1 on a message's tint; with 40% of the
+   text colour all accents pass in both themes (tests/unit/buddy-contrast.test.ts). */
+:root { --buddy-ink: color-mix(in srgb, hsl(var(--primary)) 60%, hsl(var(--foreground))); }
+.buddy-text a { color: var(--buddy-ink); text-decoration: underline; }
+.buddy-text.prose-sm span[data-mention-id], .buddy-text.tiptap span[data-mention-id] { color: var(--buddy-ink); }

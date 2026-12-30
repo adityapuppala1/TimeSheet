@@ -79,7 +79,7 @@ export function ServerHealthCard() {
   const health = useQuery({
     queryKey: ["maintenance", "health"],
     queryFn: maintenanceApi.health,
-    // 10s keeps the panel live while staying well inside the /api/maintenance 30/min limiter
+    // 10s keeps the panel live while staying well inside the /api/maintenance limit (240 a minute)
     // alongside the admin view's own 30s poll. A failed poll keeps the last snapshot on screen.
     refetchInterval: 10_000,
     retry: false

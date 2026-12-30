@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { hrDocumentMimes } from "@timesheet/shared";
 import { downloadErrorMessage } from "../../lib/hr-documents";
+import { pdfFrameUrl } from "../../lib/pdf-frame";
 import { runInBackground } from "../../lib/run-in-background";
 import { cn } from "../../lib/utils";
 import { hrDocumentsApi } from "../../services/hr-api";
@@ -75,5 +76,5 @@ function PreviewBody({ url, loadError, canOpen, mime, title, onAgain }: Readonly
   if (mime.startsWith("image/")) return <img src={url} alt={title} className="mx-auto block max-h-[75dvh] w-auto max-w-full object-contain" />;
   // Deliberately NOT sandboxed: Chrome blocks PDFs inside sandboxed frames. Safe because the blob is re-typed to
   // application/pdf only (see hrDocumentMimes), so no HTML or SVG can render here.
-  return <iframe src={url} title={title} className="h-[60dvh] w-full border-0 lg:h-[78dvh]" />;
+  return <iframe src={pdfFrameUrl(url)} title={title} className="h-[60dvh] w-full border-0 lg:h-[78dvh]" />;
 }

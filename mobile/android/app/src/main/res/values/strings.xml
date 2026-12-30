@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TimeSphere</string>
+    <string name="title_activity_main">TimeSphere</string>
+    <string name="package_name">app.timesphere.mobile</string>
+    <string name="custom_url_scheme">app.timesphere.mobile</string>
+
+    <string name="try_again">Try again</string>
+    <string name="change_workspace">Change workspace</string>
+    <string name="offline_title">Can\'t reach %1$s</string>
+    <string name="offline_text">Check your connection, then try again. If other websites work, your workspace may be down for a moment.</string>
+    <string name="not_secure_title">The connection to %1$s is not secure</string>
+    <string name="not_secure_text">Your phone does not trust the certificate of this address, so the app did not open it. Tell your administrator.</string>
+    <string name="strayed_title">%1$s leads to another website</string>
+    <string name="strayed_text">The app opens only pages of your workspace, so it stopped. Tell your administrator.</string>
+    <string name="loading">Loading</string>
+
+    <string name="sign_on_title">Single sign-on is not in the app yet</string>
+    <string name="sign_on_text">Sign in here with your email and password, or use single sign-on in your phone\'s browser.</string>
+    <string name="open_browser">Open the browser</string>
+    <string name="close">Close</string>
+
+    <string name="take_photo">Take a photo</string>
+    <string name="choose_file">Choose a file</string>
+    <string name="ask_camera">Allow %1$s to use the camera?</string>
+    <string name="ask_location">Allow %1$s to use your location?</string>
+    <string name="ask_details">The app remembers your answer for this workspace. You can change it in the list of your workspaces.</string>
+    <string name="allow">Allow</string>
+    <string name="dont_allow">Don\'t allow</string>
+    <string name="camera_refused">The camera is off for this workspace. You can change it in the list of workspaces.</string>
+    <string name="location_refused">Your location is off for this workspace. You can change it in the list of workspaces.</string>
+    <string name="camera_not_allowed">The app may not use the camera. Allow it in your phone\'s settings.</string>
+    <string name="location_not_allowed">The app may not use your location. Allow it in your phone\'s settings.</string>
+
+    <string name="file_ready">Open it in another app, or save it on your phone.</string>
+    <string name="file_not_shown_here">The app can\'t show this file itself. Open it in another app, or save it on your phone.</string>
+    <string name="open">Open</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="downloading">Downloading</string>
+    <string name="file_saved">File saved</string>
+    <string name="download_failed">The file could not be downloaded. Try again.</string>
+    <string name="download_too_large">This file is too large for the app, or for the free space on your phone.</string>
+    <string name="one_file_at_a_time">One file at a time. Finish with the first one, then download the next.</string>
+    <string name="too_many_files">Too many files at once. Wait a minute, then try again.</string>
+    <string name="no_app_for_file">No app on this phone opens this type of file. You can save it instead.</string>
+    <string name="no_app_for_link">No app on this phone opens this link.</string>
+</resources>

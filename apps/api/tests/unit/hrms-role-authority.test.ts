@@ -22,6 +22,7 @@ let actor: { id: string; role: string } = { id: "founder", role: "SUPER_ADMIN" }
 let hrmsCore = true;
 const capability = vi.fn(async (_org: string, key: string) => key === "hrmsCoreEnabled" && hrmsCore);
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
   return {
@@ -313,7 +314,7 @@ describe("a NEWLY granted HR role re-keys the account (separation of duties)", (
   const expectSecured = (id: string) => {
     expect(fake.raw.session.updateMany).toHaveBeenCalledWith({ where: { userId: id, revokedAt: null }, data: { revokedAt: expect.any(Date) } });
     expect(fake.byId(id)!.mustChangePassword).toBe(true);
-    expect(issueSetPasswordLink).toHaveBeenCalledWith(id, 72 * 60 * 60 * 1000);
+    expect(issueSetPasswordLink).toHaveBeenCalledWith(expect.objectContaining({ id }), 72 * 60 * 60 * 1000);
     expect(dispatchTransactional).toHaveBeenCalledWith(
       expect.objectContaining({ to: `${id}@x.io`, sensitive: true, vars: expect.objectContaining({ resetUrl: SET_PASSWORD_URL }) })
     );

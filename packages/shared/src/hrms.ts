@@ -11,15 +11,14 @@ import type { HrPayrollProfile } from "./hrms-payroll.js";
 
 /** core = roles, profiles, maker-checker. The others each need core (and payroll also attendance). positions and hiring (programme
  *  phase 2) do not need each other: a requisition can stand on a title alone. */
-export const hrmsModules = ["core", "documents", "onboarding", "offboarding", "payroll", "positions", "hiring", "performance", "helpdesk", "expenses", "assets", "pay", "announcements", "surveys", "training", "connectors"] as const;
+export const hrmsModules = ["core", "documents", "onboarding", "offboarding", "payroll", "positions", "hiring", "performance", "helpdesk", "expenses", "assets", "pay", "announcements", "surveys", "training", "connectors", "benefits", "learning", "salary"] as const;
 export type HrmsModule = (typeof hrmsModules)[number];
 
 /** Modules whose contract and plan limits exist but whose feature does not yet. While a module is here its switch is hidden, the
  *  API refuses to switch it on (409 HRMS_MODULE_NOT_READY), the pricing table leaves it out and the platform console says so.
  *  The phase that builds a module deletes its line, and nothing else. */
-export const HRMS_MODULES_NOT_READY: readonly HrmsModule[] = [];
+export const HRMS_MODULES_NOT_READY: readonly HrmsModule[] = Object.freeze<HrmsModule[]>([]);
 export function isHrmsModuleReady(module: HrmsModule): boolean {
-  // eslint-disable-next-line sonarjs/no-empty-collection -- the next phase that adds a module puts it in the list first
   return !HRMS_MODULES_NOT_READY.includes(module);
 }
 
@@ -39,6 +38,8 @@ export interface HrmsStatusView extends HrmsStatus {
   hasChangeRequests: boolean;
   /** Programme phase 5: the caller runs the asset register as a keeper (keepers on, and named). The menu shows it to them. Absent = false. */
   assetKeeper?: boolean;
+  /** Courses are for employees only. False for a client or a contractor, whose menu has no Learn. */
+  learner?: boolean;
 }
 
 export type EmploymentTypeKey = "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERN";
@@ -67,8 +68,14 @@ export interface HrmsSettingsView {
   announcementsEnabled: boolean;
   surveysEnabled: boolean;
   trainingEnabled: boolean;
+  /** Courses with content: needs the training register. */
+  learningEnabled: boolean;
   /** Job boards, background checks and e-signature. Needs hiring. */
   connectorsEnabled: boolean;
+  /** Plans, choices, family and nominees, the insurer file. */
+  benefitsEnabled: boolean;
+  /** Salary and tax worked out here. Has no effect without pay records and payroll months. */
+  salaryEnabled: boolean;
   /** A requisition must name an approved position. Has no effect while positions are off. */
   positionRequired: boolean;
   overBudgetRule: HrOverBudgetRule;
@@ -96,7 +103,7 @@ export interface HrmsSettingsView {
  *  send one keeps the stored value. */
 export type HrmsSettingsInput = Omit<
   HrmsSettingsView,
-  "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile" | "accessLogRetentionYears" | "positionsEnabled" | "hiringEnabled" | "performanceEnabled" | "helpdeskEnabled" | "expensesEnabled" | "assetsEnabled" | "payEnabled" | "announcementsEnabled" | "surveysEnabled" | "trainingEnabled" | "connectorsEnabled" | "positionRequired" | "overBudgetRule"
+  "updatedAt" | "encryptionKeysConfigured" | "hrRecordRetentionYears" | "payrollExportProfile" | "accessLogRetentionYears" | "positionsEnabled" | "hiringEnabled" | "performanceEnabled" | "helpdeskEnabled" | "expensesEnabled" | "assetsEnabled" | "payEnabled" | "announcementsEnabled" | "surveysEnabled" | "trainingEnabled" | "learningEnabled" | "connectorsEnabled" | "benefitsEnabled" | "salaryEnabled" | "positionRequired" | "overBudgetRule"
 > & {
   /** Programme phase 2: optional, so an older client keeps the stored values. */
   positionsEnabled?: boolean;
@@ -109,7 +116,10 @@ export type HrmsSettingsInput = Omit<
   announcementsEnabled?: boolean;
   surveysEnabled?: boolean;
   trainingEnabled?: boolean;
+  learningEnabled?: boolean;
   connectorsEnabled?: boolean;
+  benefitsEnabled?: boolean;
+  salaryEnabled?: boolean;
   positionRequired?: boolean;
   overBudgetRule?: HrOverBudgetRule;
   hrRecordRetentionYears?: number;

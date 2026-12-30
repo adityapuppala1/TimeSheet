@@ -10,6 +10,132 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### ✨ Buddy Chat
+
+Chat between colleagues, inside TimeSphere. **Off until a super admin switches it on**, for the Team and Enterprise plans.
+
+- **Write**: one to one and groups, with formatting, mentions, reactions, replies and threads, checklists, stickers, pins,
+  forwarding, mute and favourites. Online, away, on leave and shift ended show beside a name. A group can have a picture,
+  and can be started from a department, a project or the people who joined lately.
+- **Files**: pictures, videos and documents, each checked for viruses before anyone else sees it. Files stay off until the
+  scanner works.
+- **Find**: search your own chats, and a library of files, links and pinned messages in each chat.
+- **Work**: a pasted ticket, project or sprint link shows as a card, and a message can become a ticket.
+- **AI help**, on your own key and off until switched on: summarise what you missed, improve a text, translate a message,
+  draft a ticket from a discussion.
+- **Safety and records**: buddy requests and blocking, reports with named reviewers, blocked words and sites, how long
+  messages are kept, and a dashboard of totals with alerts. No role opens a chat it is not in; the one exception is an
+  investigation, below.
+- Chats are encrypted in transit and in storage. The server holds the key. Private chat, below, is different.
+
+### ✨ An app on phones and computers
+
+- **Install** TimeSphere from the browser, with your name and logo, on a phone or a computer. No app store.
+- **Notifications on devices**, off until a super admin allows them and each person switches them on. They name no message,
+  salary or health detail.
+- **Android app**, for you to build and sign yourself: the project and its guide are in `mobile/`. It asks for your workspace's
+  address and opens it. This first version has no notifications and no single sign-on, and it is in no app store. The iPhone
+  project is there too, but has never been built or tried.
+
+### ✨ Benefits and learning
+
+- **Benefits** (Enterprise): plans and costs, yearly windows, joiners and life events, family members and nominees,
+  insurance cards and a monthly file for the insurer.
+- **Learning courses** (Enterprise): lessons with video, documents, text, links, quizzes and SCORM packages, learning
+  paths, certificates and results. AI drafts are optional and a person checks them.
+
+### ✨ Salary and tax for India — a trial
+
+- A month's salary from dated rules, prepared by one person and approved by another, with how each figure came about.
+  Loans, one-off payments and corrections; tax regime choice, declarations with proofs, and My salary.
+- **Final settlement** for leavers, with wages and gratuity as two payments, approved by somebody who had no hand in it.
+- **Yearly statutory bonus**, once twelve months are approved. People decide the percent and who gets none.
+- **Year data**: opening figures for what was paid before, and each person's figures for the year's tax certificate.
+- **Payslips** as PDF. People open their own on My salary only once a super admin allows it; that is off at first.
+- **Files** for the bank, provident fund, State Insurance, professional tax and income tax, and an accounts journal. They
+  are for checking only until official layouts are entered.
+- **It is a trial.** It is off by default, in no plan until a platform admin adds it, and a payroll professional has not
+  checked the rules or the figures. It moves no money and files nothing. Don't pay people from it.
+
+### ✨ Investigations in Buddy Chat
+
+For a serious complaint or a legal request. Enterprise only and **off by default**. **Get legal advice before you use it.**
+
+- A request names the chats, the dates and the reason. **Two different approvers** have to agree. Then only the person who
+  asked can read, for 14 days at most, and every opening is logged.
+- One super admin proposes the approvers and a second, independent one confirms them. They can decide three days later.
+- Proposing, confirming, asking, deciding and reading need a password sign-in. Single sign-on doesn't count.
+- While it is on, everybody is told that it can happen.
+- **Not every workspace can use it:** where one super admin made or promoted all the others after this update, or the others
+  came by single sign-on or a directory after it.
+
+### ✨ Private chat in Buddy Chat — a trial
+
+Two people write to each other, and their devices seal the text. **No independent outside team has reviewed it.** It runs only as a trial on a test server, for one
+workspace with at most 25 active employees and for at most 90 days, and is off on every other server.
+
+- Text only: write, reply, delete for both, copy and report. No groups, files, search or AI help.
+- Each person sets it up on their own devices and can compare a security number with the other. New devices start empty.
+- The server sees who writes with whom and when, and gets the text only of a message that is reported.
+- How to try it: [DEPLOYMENT.md](docs/DEPLOYMENT.md#trying-private-chat-on-a-test-server). A restore in the platform console deletes the old keys and waiting copies by itself; after any other database restore run `buddy:private-after-restore`.
+
+### 🔒 Security
+
+These are for everybody's sign-in, with or without the new parts.
+
+- Something begun before a password reset (a second step, a sign-in, a password change, an emailed link, a session refresh
+  or a role switch) no longer takes effect after it.
+- An administrator's password reset, or a changed email address, ends the links mailed earlier.
+- When many people sign in at once, sign-in waits longer, and then says "Many people are signing in".
+
+### 🐛 Fixes
+
+- **PDF previews** were blocked in 9.0.x behind the supplied web server: HR documents and requirement sources showed a
+  broken page instead. They open now.
+- **Location** was blocked behind the supplied web server, so punching in with location and *Use my location* for work
+  sites always failed. They work now; the browser still asks each person first.
+- Switching a whole module on in the platform console no longer closes a part that needs another module.
+- The attendance AI summary and attendance scores no longer log a database error when two servers pick up the same job.
+
+### ⬆️ Upgrading
+
+- **Back up first**, the database and the HR files. 21 tenant migrations and 6 control-plane migrations run.
+- **Migrate before the new code serves traffic**: control plane and default database, then every workspace with
+  `npm run migrate:tenants -w apps/api`. `update.sh` / `update.cmd` run it for you; on Kubernetes and manual installs
+  run it yourself.
+- **Off until switched on:** Buddy Chat, Salary and tax, Learning courses, Benefits, investigations and
+  notifications on devices.
+- **Changes you will notice without switching anything on:**
+  - People who are halfway through a second sign-in step at the moment of the update begin again.
+  - Signing in another way in the same browser ends the old session there.
+  - People can install the app, and browsers get its service worker, which keeps only an offline page.
+    `SERVICE_WORKER_ENABLED=false` removes it.
+  - `RATE_LIMIT_PER_MINUTE` now counts for each signed-in person, and for each address only where nobody is signed in.
+    One address may send ten times as much in all.
+- **New settings.** None is needed to start. A fresh install by `install.*` generates the two keys; an existing install
+  adds them by hand, to `.env` (Compose) or the Secret (Helm):
+  - `BUDDY_DATA_KEYS` (`v1:` and 64 hex characters, never a key used elsewhere) for Buddy Chat, with
+    `BUDDY_DATA_KEY_ACTIVE` during a key change. **Keep a copy outside the server: without it every message is lost.**
+  - `STORAGE_BUDDY_DIR`, the folder of chat files. Compose and Helm mount a new volume there; back it up with the
+    database.
+  - `WEB_PUSH_PRIVATE_KEY` (64 hex characters) and optionally `WEB_PUSH_CONTACT`, for notifications on devices. They
+    need https and outgoing access to the browsers' push services.
+  - `LEARNING_SCORM_ORIGIN`, only for SCORM packages: an https address on another registered domain than the app.
+- **Virus scanner.** Files in Buddy Chat need ClamAV with larger limits: `StreamMaxLength` and `MaxFileSize 260M`,
+  `MaxScanSize 1000M`, `MaxScanTime 240000`, and a temporary folder in memory. The Compose `scanner` service is set up
+  this way and now uses up to 2 GB more memory while it checks large files.
+- **Proxies.** Buddy Chat holds one connection open. The supplied Compose and Helm files are ready; behind your own proxy
+  see [DEPLOYMENT.md](docs/DEPLOYMENT.md#buddy-chats-live-connection).
+- **Kubernetes:** the chart adds a 10 Gi volume for chat files, an Ingress for the live connection, and raises the API's
+  CPU limit to 2.
+- **Plans:** Team gains Buddy Chat. Enterprise gains Buddy Chat, investigations, benefits and learning courses.
+
+### ⚠️ Known limits
+
+- Salary and tax is a trial: not checked by a payroll professional. No official file layout is included.
+- Investigations can't stop two people who work together, or whoever has the server, the database or its mail.
+- Notifications have not been tried with the real push services on real phones, or in Safari and Firefox.
+
 ## 9.0.1 — HR key replacement fixed — 2026-12-27
 
 A small release for whoever runs the server. Nothing changes on screen, and there are no migrations.

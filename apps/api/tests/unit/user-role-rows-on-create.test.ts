@@ -27,6 +27,7 @@ vi.mock("../../src/middleware/auth.js", async () => {
     requirePermission: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
   };
 });
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchTransactional: vi.fn().mockResolvedValue({ ok: true }) }));
 vi.mock("../../src/services/maintenance.service.js", () => ({ getOnlineSeenByUser: vi.fn().mockResolvedValue(new Map()) }));
@@ -78,8 +79,10 @@ describe("prisma/seed.ts", () => {
         {
           get: (_target, method: string) =>
             vi.fn(async (args?: { where?: { name?: string } }) => {
-              (calls[`${name}.${method}`] ??= []).push(args);
+              calls[`${name}.${method}`] = [...(calls[`${name}.${method}`] ?? []), args];
               if (name === "user" && method === "findMany") return users;
+              // Nobody is there yet, so the founder is made.
+              if (name === "user" && method === "findUnique") return null;
               if (method === "findMany") return [];
               if (method === "count") return 0;
               if (method.endsWith("Many")) return { count: 0 };
@@ -87,7 +90,12 @@ describe("prisma/seed.ts", () => {
             })
         }
       );
-    const client = new Proxy({}, { get: (_target, name: string) => (name.startsWith("$") ? vi.fn() : model(name)) });
+    const client: object = new Proxy({}, {
+      get: (_target, name: string) => {
+        if (name === "$transaction") return async (work: (tx: unknown) => unknown) => work(client);
+        return name.startsWith("$") ? vi.fn() : model(name);
+      }
+    });
     return { client: client as unknown as PrismaClient, calls };
   }
 
@@ -114,8 +122,8 @@ describe("prisma/seed.ts", () => {
     const founderCreate = async (options: Record<string, unknown>) => {
       const { client, calls } = recordingClient([]);
       await seedTenant(client, { adminEmail: "owner@acme.test", adminName: "Owner", adminPassword: "Owner@12345", includeDemoData: false, ...options } as never);
-      const upserts = calls["user.upsert"] as Array<{ where: { email: string }; create: Record<string, unknown> }>;
-      return upserts.find((u) => u.where.email === "owner@acme.test")!.create;
+      const created = calls["user.create"] as Array<{ data: Record<string, unknown> }>;
+      return created.find((u) => u.data.email === "owner@acme.test")!.data;
     };
     expect(await founderCreate({ mustChangePassword: true })).toMatchObject({ mustChangePassword: true });
     expect(await founderCreate({})).toMatchObject({ mustChangePassword: false });

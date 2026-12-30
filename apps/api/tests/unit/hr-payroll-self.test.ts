@@ -287,7 +287,8 @@ describe("Download my data: Payroll days (D14)", () => {
     moduleOn.payroll = false;
     const off = await run(() => hrExport.buildHrSubjectExport(ASHA, "self", actor(ASHA), NOW));
     expect(sectionOf(off, "payroll")!.rows).toHaveLength(6);
-    expect(settings.isHrmsModuleOn).not.toHaveBeenCalled();
+    // Benefits alone ask, and only for somebody who has none.
+    expect(vi.mocked(settings.isHrmsModuleOn).mock.calls.flat().filter((m) => m !== "benefits")).toEqual([]);
 
     const hr = await run(() => hrExport.buildHrSubjectExport(ASHA, "hr", actor("hal", permissionsOf("HR")), NOW));
     expect(sectionOf(hr, "payroll")!.rows).toEqual(days.rows);

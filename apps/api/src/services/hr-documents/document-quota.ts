@@ -85,7 +85,7 @@ export async function hrDocumentUsageBytes(db: Prisma.TransactionClient): Promis
   const documents = await sumSizes(db, { purgedAt: null });
   const kept = { where: { shreddedAt: null }, _sum: { sizeBytes: true } } as const;
   // One after the other: this also runs inside a transaction.
-  const files = [await db.hrCandidateFile.aggregate(kept), await db.hrCaseFile.aggregate(kept), await db.hrPrivateCaseFile.aggregate(kept), await db.hrExpenseReceipt.aggregate(kept), await db.hrTrainingCertificate.aggregate(kept), await db.hrServiceFile.aggregate(kept)];
+  const files = [await db.hrCandidateFile.aggregate(kept), await db.hrCaseFile.aggregate(kept), await db.hrPrivateCaseFile.aggregate(kept), await db.hrExpenseReceipt.aggregate(kept), await db.hrTrainingCertificate.aggregate(kept), await db.hrServiceFile.aggregate(kept), await db.hrBenefitFile.aggregate(kept), await db.hrSalaryProof.aggregate(kept)];
   return files.reduce((sum, { _sum }) => sum + Number(_sum.sizeBytes ?? 0), documents);
 }
 
@@ -99,7 +99,9 @@ async function isStoredHrFile(id: string): Promise<boolean> {
     (await prisma.hrPrivateCaseFile.findUnique(one)) !== null ||
     (await prisma.hrExpenseReceipt.findUnique(one)) !== null ||
     (await prisma.hrTrainingCertificate.findUnique(one)) !== null ||
-    (await prisma.hrServiceFile.findUnique(one)) !== null
+    (await prisma.hrServiceFile.findUnique(one)) !== null ||
+    (await prisma.hrBenefitFile.findUnique(one)) !== null ||
+    (await prisma.hrSalaryProof.findUnique(one)) !== null
   );
 }
 

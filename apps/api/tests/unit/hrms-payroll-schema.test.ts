@@ -78,8 +78,8 @@ describe("the payroll contract", () => {
   });
 
   it("the export query schema refuses an unknown profile, '2' as a flag, and a version below 1, with fixed messages", () => {
-    expect(hrPayrollExportQuerySchema.parse({ profile: "keka" })).toEqual({ profile: "KEKA", bank: false, corrections: false, pay: false, version: null });
-    expect(hrPayrollExportQuerySchema.parse({ profile: "GENERIC", bank: "1", corrections: "0", version: "3" })).toEqual({ profile: "GENERIC", bank: true, corrections: false, pay: false, version: 3 });
+    expect(hrPayrollExportQuerySchema.parse({ profile: "keka" })).toEqual({ profile: "KEKA", bank: false, corrections: false, pay: false, benefits: false, version: null });
+    expect(hrPayrollExportQuerySchema.parse({ profile: "GENERIC", bank: "1", corrections: "0", version: "3" })).toEqual({ profile: "GENERIC", bank: true, corrections: false, pay: false, benefits: false, version: 3 });
 
     expect(messages(hrPayrollExportQuerySchema.safeParse({ profile: "sap" }))).toEqual([HR_PAYROLL_PROFILE_MESSAGE]);
     expect(messages(hrPayrollExportQuerySchema.safeParse({}))).toEqual([HR_PAYROLL_PROFILE_MESSAGE]);

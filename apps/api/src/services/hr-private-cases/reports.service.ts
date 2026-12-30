@@ -279,7 +279,8 @@ async function assertAbout(db: Tx, aboutIds: readonly string[], raisedById: stri
   if (!aboutIds.every((id) => known.some((k) => k.id === id))) throw privatePersonInvalid();
 }
 
-export async function raisePrivateReport(actor: HrOrgActor, body: unknown, uploads: readonly HrSupportUpload[]): Promise<HrPrivateCaseView> {
+/** `alongside`: work of another part of the app that must be stored together with the report or not at all. It answers who may never read the report (`keptOut`). */
+async function raise(actor: HrOrgActor, body: unknown, uploads: readonly HrSupportUpload[], alongside: (tx: Tx) => Promise<string[]> = async () => []): Promise<string> {
   const input = hrPrivateRaiseSchema.parse(body);
   await assertHrmsModuleEnabled("helpdesk");
   assertHrKeysReady();
@@ -291,12 +292,13 @@ export async function raisePrivateReport(actor: HrOrgActor, body: unknown, uploa
       const committee = await shareCommitteeTx(tx);
       if (!openKinds(committee).includes(input.kind)) throw closedKind();
       const settings = await getPrivateSettings(tx);
-      const readers = readersFor(committee, input.kind, [...input.aboutIds, actor.id]);
+      const keptOut = await alongside(tx);
+      const readers = readersFor(committee, input.kind, [...input.aboutIds, actor.id, ...keptOut]);
       if (readers.every((r) => r.locked)) throw noReader(settings.outsideHelp);
       const now = new Date();
       const { kind, details, happenedOn, aboutIds, aboutText } = input;
       const dates: PrivateBody["dates"] = kind === "POSH" ? { days: settings.poshDays, remindBeforeDays: settings.remindBeforeDays, inquiryEndedOn: null, done: [], reminded: [] } : null;
-      const id = await createReport(tx, actor.id, { kind, details, happenedOn, aboutIds, aboutText, namedEver: aboutIds, namedBySender: aboutIds, outcome: null, dates, toldNobodyReads: false }, now);
+      const id = await createReport(tx, actor.id, { kind, details, happenedOn, aboutIds, aboutText, namedEver: aboutIds, namedBySender: aboutIds, outcome: null, dates, toldNobodyReads: false, ...(keptOut.length > 0 ? { keptOut } : {}) }, now);
       await addEvent(tx, id, { kind: "RAISED", by: actor.id, text: null }, now);
       await forEachInOrder(readers, (r) => addReader(tx, id, r.personId, now));
       await attach(tx, id, held, null, false);
@@ -304,9 +306,20 @@ export async function raisePrivateReport(actor: HrOrgActor, body: unknown, uploa
     })
   );
   tellHrHelpUpdate(readers);
+  return id;
+}
+
+export async function raisePrivateReport(actor: HrOrgActor, body: unknown, uploads: readonly HrSupportUpload[]): Promise<HrPrivateCaseView> {
+  const id = await raise(actor, body, uploads);
   // Sending works on a locked account too: it gets back what it has just sent, and nothing else is opened by that.
   const seen = await seenBy(prisma, actor.id, await readReport(prisma, id));
   return viewOf(seen);
+}
+
+/** For the server itself, never for a request: a report that is stored in one transaction with `alongside`. LOCKS: the committee's row, then those of `alongside`,
+ *  then the new report. */
+export async function raisePrivateReportWith(actor: HrOrgActor, body: unknown, alongside: (tx: Tx) => Promise<string[]>): Promise<void> {
+  await raise(actor, body, [], alongside);
 }
 
 export async function searchPrivatePeople(actor: HrOrgActor, body: unknown): Promise<{ items: HrOrgPerson[] }> {

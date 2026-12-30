@@ -83,6 +83,19 @@ describe("the window", () => {
     expect(await tenant.$queryRaw<unknown[]>`SELECT 1 FROM HrRateLimitCounter WHERE \`key\` = ${other}`).toEqual([]);
   });
 
+  it("a window is forgotten by whoever opened it, and never the newer one", async () => {
+    const k = key("owner");
+    const c = hrRateLimitCounter();
+    // To the millisecond, as the column keeps it.
+    const at = (ms: number) => new Date(Date.UTC(2030, 0, 1) + ms);
+    const old = await run(() => c.increment(k, 10_000, at(7)));
+    const newer = await run(() => c.increment(k, 10_000, at(10_123)));
+    await run(() => c.resetWindow(k, old.resetAt));
+    expect((await run(() => c.get(k, at(10_200))))?.hits).toBe(1);
+    await run(() => c.resetWindow(k, newer.resetAt));
+    expect(await run(() => c.get(k, at(10_200)))).toBeNull();
+  });
+
   it("two workspaces' keys never share a counter; a long key is stored hashed", async () => {
     const now = new Date();
     const c = hrRateLimitCounter();

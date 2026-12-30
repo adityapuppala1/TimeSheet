@@ -12,6 +12,7 @@
  */
 import { ACCESS_CATALOGUE, type AccessEntry, type AccessLink } from "./access-catalogue.js";
 import { ACCESS_LEAVES, accessChildren, accessEntry, accessTitle, deniedByPlan, dependents, normalisePlanDenies, type AccessCell } from "./access-rules.js";
+import { BUDDY_NEVER_REASON, BUDDY_NEVER_TIERS, BUDDY_PLAN_COLUMNS, BUDDY_PLAN_LATER } from "./buddy-chat.js";
 import type { PlanTier } from "./index.js";
 
 export interface PlanChoice {
@@ -48,8 +49,17 @@ export const PLAN_COLUMN_OWNER: Readonly<Record<string, string>> = {
   hrmsAnnouncementsEnabled: "announcements",
   hrmsSurveysEnabled: "surveys",
   hrmsTrainingEnabled: "training",
+  hrmsBenefitsEnabled: "benefits",
+  hrmsLearningEnabled: "learning",
   hrmsConnectorsEnabled: "connectors",
-  hrmsHelpdeskEnabled: "helpdesk"
+  hrmsSalaryEnabled: "salary",
+  hrmsHelpdeskEnabled: "helpdesk",
+  buddyChatEnabled: "buddy",
+  buddyGroupsEnabled: "buddy.groups",
+  buddyFilesEnabled: "buddy.files",
+  buddyAiEnabled: "buddy.ai",
+  buddyInvestigationsEnabled: "buddy.investigations",
+  buddyPrivateEnabled: "buddy.private"
 };
 /** Serve several modules, all of them in the catalogue: off once the last of them is off. */
 export const PLAN_SHARED_COLUMNS: readonly string[] = ["ganttEnabled", "aiPmCopilotEnabled", "hrmsCoreEnabled"];
@@ -77,6 +87,34 @@ export function planLockReason(key: string): string | null {
   if (entry.area === "admin") return "Administration is part of every plan, so nobody loses their workspace.";
   return isSettingsPart(entry) ? "The settings go with the module." : null;
 }
+
+/* ---------- What a tier can never have ---------- */
+
+/** Is this column out of reach for the tier, whatever a plan or an exception says? */
+const SALARY_COLUMN = "hrmsSalaryEnabled";
+export const SALARY_NEVER_REASON = "Salary and tax is for the Team and Enterprise plans.";
+export const neverInTier = (tier: PlanTier, column: string): boolean => (BUDDY_NEVER_TIERS.includes(tier) && BUDDY_PLAN_COLUMNS.includes(column)) || (tier === "STARTER" && column === SALARY_COLUMN);
+export const neverReason = (column: string): string => (column === SALARY_COLUMN ? SALARY_NEVER_REASON : BUDDY_NEVER_REASON);
+
+/** Why a row can't be switched on for this tier, or null. Said on top of planLockReason, which holds for every tier. A part that is not released yet is
+ *  locked in every tier; what the plan holds for it counts once it is. */
+export function tierLockReason(tier: PlanTier, key: string): string | null {
+  const never = accessEntry(key)?.plan.find((column) => neverInTier(tier, column));
+  if (never !== undefined) return neverReason(never);
+  const later = BUDDY_PLAN_LATER.find((part) => `buddy.${part.key}` === key);
+  return later ? `${later.title} are not available yet.` : null;
+}
+
+/** The choice as the tier may have it. Applied last, over plan and exceptions, by the server and by the screens. */
+export function limitToTier(tier: PlanTier, choice: PlanChoice): PlanChoice {
+  const never = Object.keys(choice.capabilities).filter((column) => choice.capabilities[column] && neverInTier(tier, column));
+  return never.length === 0 ? choice : { ...choice, capabilities: { ...choice.capabilities, ...Object.fromEntries(never.map((column) => [column, false])) } };
+}
+
+/** What a change would switch on that the tier can never have. What was stored before (from a higher tier) is not counted, so an
+ *  old exception never blocks another save. */
+export const beyondTier = (tier: PlanTier, before: Readonly<Record<string, boolean>>, after: Readonly<Record<string, boolean>>): string[] =>
+  Object.keys(after).filter((column) => after[column] && !before[column] && neverInTier(tier, column));
 
 /** The parts that hold routes and that a plan can leave out. */
 const PLAN_LEAVES = ACCESS_LEAVES.filter((e) => !outsidePlans(e));
@@ -126,6 +164,8 @@ const QUOTA_OF: Readonly<Record<string, string>> = {
   "planning.goals": "maxGoals",
   "hiring.jobs": "maxOpenJobs",
   "documents.files": "hrDocumentStorageMb",
+  "buddy.groups": "buddyMaxGroupSize",
+  "buddy.files": "buddyStorageMb",
   dashboards: "maxDashboards"
 };
 const quotaOf = (entry: AccessEntry): string | undefined => QUOTA_OF[entry.key] ?? (entry.switches.includes("ai") ? "aiMonthlyBudgetCeilingUsd" : undefined);
@@ -410,10 +450,13 @@ function takeBack(answers: Record<string, boolean>, key: string): void {
   for (const child of accessChildren(key)) delete answers[child.key];
 }
 
+/** Works only with another module, which the answer of its own module doesn't open: its own "on" says more than the module's. */
+const needsForeign = (key: string): boolean => accessChildren(key).length === 0 && foreignOwners(accessEntry(key)!).length > 0;
+
 function giveAnswer(answers: Record<string, boolean>, key: string, on: boolean): void {
   delete answers[key];
-  for (const child of accessChildren(key)) delete answers[child.key];
-  if (answers[accessEntry(key)!.parent ?? ""] !== on) answers[key] = on;
+  for (const child of accessChildren(key)) if (!(on && answers[child.key] && needsForeign(child.key))) delete answers[child.key];
+  if (answers[accessEntry(key)!.parent ?? ""] !== on || (on && needsForeign(key))) answers[key] = on;
   if (!on) return;
   // What it can't work without must not stay answered "off".
   const isOff = (k: string) => switchablePartsOf(k).some((e) => answerFor(answers, e) === false);

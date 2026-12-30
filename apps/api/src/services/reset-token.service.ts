@@ -23,8 +23,10 @@
  * submitted value only reaches it when it has the exact legacy shape.
  */
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { nanoid } from "nanoid";
 import { prisma } from "../config/prisma.js";
+import { signInTransaction } from "./sign-in-people.js";
 import { constantTimeEqual, verifyTokenHash } from "../utils/security.js";
 
 /** 16 nanoid characters is ~96 bits: unique without a retry loop, and not a secret anyway. */
@@ -46,13 +48,43 @@ export interface ResetTokenRow {
 }
 
 /** Creates the row and returns the raw `<selector>.<verifier>` for the emailed link. */
-export async function issueResetToken(userId: string, ttlMs: number): Promise<string> {
+export async function issueResetToken(userId: string, ttlMs: number, client: Pick<typeof prisma, "passwordResetToken"> = prisma): Promise<string> {
   const selector = nanoid(SELECTOR_LENGTH);
   const verifier = nanoid(VERIFIER_LENGTH);
-  await prisma.passwordResetToken.create({
+  await client.passwordResetToken.create({
     data: { userId, selector, tokenHash: hashVerifier(verifier), expiresAt: new Date(Date.now() + ttlMs) }
   });
   return `${selector}.${verifier}`;
+}
+
+/**
+ * A link for the address it is about to be mailed to, or null: the account has another address by now, or can't be signed in to, or `allowed` said no.
+ *
+ * WITH THE ACCOUNT LOCKED. Whoever changes an address holds the same row and voids the links that are there. So this one is there before that and void with it, or it is
+ * never made. Without the lock it could be made just after, and be good in a mailbox that isn't theirs any more. The mail is the caller's, afterwards.
+ *
+ * `wait: false`: when somebody else holds the account it fails at once with a 409 USER_BUSY, and keeps no connection while it waits.
+ */
+export async function issueResetTokenFor(
+  user: { id: string; email: string },
+  ttlMs: number,
+  { allowed = async () => true, wait = true }: { allowed?: (tx: Prisma.TransactionClient) => Promise<boolean>; wait?: boolean } = {}
+): Promise<string | null> {
+  return signInTransaction("This account is being changed right now. Try again.", async (tx) => {
+    if (wait) await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${user.id} FOR UPDATE`;
+    else await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${user.id} FOR UPDATE NOWAIT`;
+    const now = await tx.user.findUnique({ where: { id: user.id }, select: { email: true, status: true, deletedAt: true } });
+    if (now?.email !== user.email || now.status !== "ACTIVE" || now.deletedAt || !(await allowed(tx))) return null;
+    return issueResetToken(user.id, ttlMs, tx);
+  });
+}
+
+/** A link lives this long at most when somebody asked for it on the sign-in page. One to choose a first password lives for days. */
+export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
+/** Is somebody still to choose their password with a link they were sent? Every way to set one voids it, so then they have none that they know. */
+export async function awaitsFirstPassword(tx: Prisma.TransactionClient, userId: string): Promise<boolean> {
+  const live = await tx.passwordResetToken.findMany({ where: { userId, usedAt: null, expiresAt: { gt: new Date() } }, select: { createdAt: true, expiresAt: true } });
+  return live.some((t) => t.expiresAt.getTime() - t.createdAt.getTime() > 2 * RESET_TOKEN_TTL_MS);
 }
 
 /**
@@ -84,8 +116,9 @@ export async function findLiveResetToken(rawToken: string): Promise<ResetTokenRo
 }
 
 /**
- * Voids every outstanding link for one person. Called when the password changes by any route the
- * person drives — a link sent before the change must not still work after it.
+ * Voids every outstanding link for one person. Called in the transaction of every change of a password
+ * or an address, whoever makes it: a link sent before the change must not still work after it. A link
+ * that the same action sends is made afterwards.
  */
 export async function voidOutstandingResetTokens(userId: string, client: Pick<typeof prisma, "passwordResetToken"> = prisma) {
   return client.passwordResetToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } });

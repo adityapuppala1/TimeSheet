@@ -7,6 +7,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Check, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { serverMessage } from "../../lib/payroll";
 import { settingsApi, type VirusScannerTest } from "../../services/api";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
@@ -52,7 +53,7 @@ export function VirusScanToggle({ enabled, readOnly, saving, onToggle }: VirusSc
   const test = useMutation({
     mutationFn: () => settingsApi.testVirusScanner(),
     onSuccess: setResult,
-    onError: () => setResult({ ok: false, message: "The check itself couldn't run. Try again." })
+    onError: (error) => setResult({ ok: false, message: serverMessage(error, "The check itself couldn't run. Try again.") })
   });
 
   return (
@@ -77,7 +78,7 @@ export function VirusScanToggle({ enabled, readOnly, saving, onToggle }: VirusSc
       )}
 
       <div>
-        <Button variant="outline" className="min-h-11" disabled={readOnly || test.isPending} onClick={() => test.mutate()}>
+        <Button variant="outline" className="min-h-11 aria-disabled:opacity-60" disabled={readOnly} aria-disabled={test.isPending || undefined} onClick={() => !test.isPending && test.mutate()}>
           <ShieldCheck className="h-3.5 w-3.5" />
           {test.isPending ? "Testing…" : "Test the scanner"}
         </Button>

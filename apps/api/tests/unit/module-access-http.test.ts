@@ -35,7 +35,8 @@ function workspace(role: string, denies: object | null) {
   const permissions = grants[role as keyof typeof grants].map((key) => ({ permission: { key } }));
   client.session.findUnique.mockResolvedValue({ revokedAt: null });
   client.session.update.mockResolvedValue({});
-  client.user.findUnique.mockResolvedValue({ id: ME, name: "Ada", email: "ada@x.test", status: "ACTIVE", deletedAt: null, role: { name: role, permissions } });
+  client.user.findUnique.mockResolvedValue({ id: ME, name: "Ada", email: "ada@x.test", status: "ACTIVE", deletedAt: null, roleId: role });
+  client.role.findUnique.mockResolvedValue({ name: role, permissions });
   client.user.count = vi.fn(async () => 1);
   client.user.findMany.mockResolvedValue([{ id: OTHER, name: "Bo", email: "bo@x.test", status: "ACTIVE", avatarUrl: null, bio: null, role: { name: "EMPLOYEE" } }]);
   Object.assign(client, {

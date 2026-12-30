@@ -22,6 +22,7 @@
  *   face      = STORAGE_FACE_DIR      or  <root>/face
  *   staging   =                           <root>/incoming   ← multer's landing zone, never served
  *   hr        = STORAGE_HR_DIR        or  <dirname(root)>/hr-private  ← HRMS 3a, see below
+ *   buddy     = STORAGE_BUDDY_DIR     or  <dirname(root)>/buddy-private  ← files of Buddy Chat, as private as `hr`
  *
  * ── WHY DOCUMENTS ARE NOW NESTED UNDER AN ORG ID ────────────────────────────────────────────
  *
@@ -126,6 +127,9 @@ const resolvedStaging = path.join(resolvedRoot, "incoming");
  */
 const resolvedHr = env.STORAGE_HR_DIR ? path.resolve(env.STORAGE_HR_DIR) : path.join(path.dirname(resolvedRoot), "hr-private");
 
+/** Files of Buddy Chat, in encrypted parts (services/buddy/files/store.ts). Beside the root for the same reasons as the HR tree. */
+const resolvedBuddy = env.STORAGE_BUDDY_DIR ? path.resolve(env.STORAGE_BUDDY_DIR) : path.join(path.dirname(resolvedRoot), "buddy-private");
+
 export const storageRoot = (): string => resolvedRoot;
 export const documentsDir = (): string => resolvedDocuments;
 export const avatarsDir = (): string => resolvedAvatars;
@@ -134,6 +138,8 @@ export const stagingDir = (): string => resolvedStaging;
 export const brandingDir = (): string => resolvedBranding;
 /** The HR documents tree (C8): STORAGE_HR_DIR, else <dirname(storage root)>/hr-private. Never served by any static mount. */
 export const hrDocumentsDir = (): string => resolvedHr;
+/** STORAGE_BUDDY_DIR, else <dirname(storage root)>/buddy-private. Never served by any static mount. */
+export const buddyFilesDir = (): string => resolvedBuddy;
 
 /**
  * Organization ids are control-plane UUIDs. Matching that exact shape (rather than "any path
@@ -207,7 +213,7 @@ export function isInsideNonPublicSubtree(absolutePath: string): boolean {
   // second door to them: they have exactly one reader, `GET /api/branding/logo`, which is where
   // the tenant scoping lives. Two paths to one file is how the two drift.
   // The HR tree (C8) joins it because its only reader is the authenticated, audited download route.
-  return [resolvedFace, resolvedStaging, resolvedBranding, resolvedHr].some((dir) => isSameOrInside(target, dir));
+  return [resolvedFace, resolvedStaging, resolvedBranding, resolvedHr, resolvedBuddy].some((dir) => isSameOrInside(target, dir));
 }
 
 /**
@@ -256,6 +262,10 @@ function realOrResolved(dir: string): string {
 }
 
 export function hrDirProblem(hr: string, publicDirs: readonly string[], privateSiblings: readonly string[]): string | null {
+  return privateDirProblem({ variable: "STORAGE_HR_DIR", tree: "HR" }, hr, publicDirs, privateSiblings);
+}
+
+export function privateDirProblem({ variable, tree }: { variable: string; tree: string }, hr: string, publicDirs: readonly string[], privateSiblings: readonly string[]): string | null {
   // Compared with symlinks followed; named in the message as configured.
   const resolved = path.resolve(hr);
   const real = realOrResolved(hr);
@@ -263,14 +273,14 @@ export function hrDirProblem(hr: string, publicDirs: readonly string[], privateS
     const served = path.resolve(dir);
     const where = overlap(real, realOrResolved(dir));
     if (where) {
-      return `STORAGE_HR_DIR (${resolved}) ${where} ${served}, which /uploads serves. Put the HR tree outside every upload directory.`;
+      return `${variable} (${resolved}) ${where} ${served}, which /uploads serves. Put the ${tree} tree outside every upload directory.`;
     }
   }
   for (const dir of privateSiblings) {
     const sibling = path.resolve(dir);
     const where = overlap(real, realOrResolved(dir));
     if (where) {
-      return `STORAGE_HR_DIR (${resolved}) ${where} ${sibling}, which holds other private files (face, staging or branding). Give the HR tree its own directory.`;
+      return `${variable} (${resolved}) ${where} ${sibling}, which holds other private files (${tree === "HR" ? "face, staging or branding" : "HR, face, staging or branding"}). Give the ${tree} tree its own directory.`;
     }
   }
   return null;
@@ -315,6 +325,8 @@ export function uploadsPathIsPrivate(decodedPath: string): boolean {
  */
 const hrLayoutProblem = hrDirProblem(resolvedHr, [resolvedRoot, ...documentReadDirs(), resolvedAvatars], [resolvedFace, resolvedStaging, resolvedBranding]);
 if (hrLayoutProblem) throw new Error(hrLayoutProblem);
+const buddyLayoutProblem = privateDirProblem({ variable: "STORAGE_BUDDY_DIR", tree: "Buddy Chat" }, resolvedBuddy, [resolvedRoot, ...documentReadDirs(), resolvedAvatars], [resolvedHr, resolvedFace, resolvedStaging, resolvedBranding]);
+if (buddyLayoutProblem) throw new Error(buddyLayoutProblem);
 
 /**
  * Validates a candidate directory the way the admin UI needs it validated: strictly, and with a
@@ -405,18 +417,21 @@ export function ensureStorageDirectories(): string[] {
   // tree that is looser (a fresh volume or PVC created root-owned 0755, an operator's mkdir) is
   // tightened to 0700 below. POSIX only: Windows has no mode bits to tighten, and ACLs are the
   // operator's. Best-effort like the rest: a failure is reported, never thrown.
-  let hrExists = false;
-  try {
-    fs.mkdirSync(resolvedHr, { recursive: true, mode: 0o700 });
-    hrExists = true;
-  } catch (error) {
-    failures.push(`${resolvedHr}: ${(error as Error).message}`);
-  }
-  if (hrExists && process.platform !== "win32") {
+  // The files of Buddy Chat are kept the same way.
+  for (const dir of [resolvedHr, resolvedBuddy]) {
+    let exists = false;
     try {
-      if ((fs.statSync(resolvedHr).mode & 0o077) !== 0) fs.chmodSync(resolvedHr, 0o700);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      exists = true;
     } catch (error) {
-      failures.push(`${resolvedHr}: exists but could not be restricted to owner-only (mode 700): ${(error as Error).message}`);
+      failures.push(`${dir}: ${(error as Error).message}`);
+    }
+    if (exists && process.platform !== "win32") {
+      try {
+        if ((fs.statSync(dir).mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
+      } catch (error) {
+        failures.push(`${dir}: exists but could not be restricted to owner-only (mode 700): ${(error as Error).message}`);
+      }
     }
   }
   // The face tree is created lazily by face.service.ts#storeFaceImage instead: the feature is off

@@ -127,8 +127,8 @@ export type HrAccessLogSubject =
   /** This log's own rows. */
   | { kind: "none" };
 
-export type HrAccessLogHolds = "BANK_PAN" | "PAY";
-export const HR_ACCESS_LOG_HOLDS_LABELS: Record<HrAccessLogHolds, string> = { BANK_PAN: "Bank and PAN", PAY: "Pay" };
+export type HrAccessLogHolds = "BANK_PAN" | "PAY" | "BENEFITS";
+export const HR_ACCESS_LOG_HOLDS_LABELS: Record<HrAccessLogHolds, string> = { BANK_PAN: "Bank and PAN", PAY: "Pay", BENEFITS: "Family and nominees" };
 
 export interface HrAccessLogRow {
   /** Opaque row key for React, never shown. */

@@ -1,5 +1,5 @@
 /** The fixed checks beside an offer's pay (programme phase 4 D15). Rules, not AI, and a warning only: none stops an offer. */
-import { formatHrPay, hrPayBasic, hrPayTotal, type HrOfferCheck, type HrOfferPay, type HrPayRange } from "@timesheet/shared";
+import { formatHrPay, hrBasicShareText, hrPayBasic, hrPayTotal, type HrOfferCheck, type HrOfferPay, type HrPayRange } from "@timesheet/shared";
 import { HR_DAY_MS } from "../hr-hiring/job-shared.js";
 
 export interface HrOfferCheckFacts {
@@ -23,8 +23,7 @@ function basicShare({ pay, minBasicPercent }: HrOfferCheckFacts): HrOfferCheck[]
   if (minBasicPercent === 0) return [];
   const { percent, ok } = hrPayBasic(pay, minBasicPercent);
   // Rounded down, so that 49.6 never reads as the 50 it has not reached.
-  const verdict = ok ? "meets your setting" : `is less than the ${minBasicPercent}% in your settings`;
-  return [{ kind: "BASIC_SHARE", ok, text: `Basic pay is ${percent}% of the total, which ${verdict}.` }];
+  return [{ kind: "BASIC_SHARE", ok, text: hrBasicShareText(percent, ok, minBasicPercent) }];
 }
 
 function budgetRange({ pay, budget }: HrOfferCheckFacts): HrOfferCheck[] {

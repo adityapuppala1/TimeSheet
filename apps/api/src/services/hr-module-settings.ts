@@ -5,14 +5,20 @@
 import type { Prisma } from "@prisma/client";
 import {
   HR_DEFAULT_ANNOUNCEMENT_SETTINGS,
+  HR_DEFAULT_BENEFIT_SETTINGS,
   HR_DEFAULT_SURVEY_SETTINGS,
   HR_DEFAULT_TRAINING_SETTINGS,
+  HR_DEFAULT_LEARNING_SETTINGS,
   hrAnnouncementSettingsSchema,
+  hrBenefitSettingsSchema,
   hrSurveySettingsSchema,
   hrTrainingSettingsSchema,
+  hrLearningSettingsSchema,
   type HrAnnouncementSettings,
+  type HrBenefitSettings,
   type HrSurveySettings,
-  type HrTrainingSettings
+  type HrTrainingSettings,
+  type HrLearningSettings
 } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
@@ -23,10 +29,12 @@ interface SettingsOf {
   announcements: HrAnnouncementSettings;
   surveys: HrSurveySettings;
   training: HrTrainingSettings;
+  benefits: HrBenefitSettings;
+  learning: HrLearningSettings;
 }
 export type HrSmallModule = keyof SettingsOf;
-const DEFAULTS: SettingsOf = { announcements: HR_DEFAULT_ANNOUNCEMENT_SETTINGS, surveys: HR_DEFAULT_SURVEY_SETTINGS, training: HR_DEFAULT_TRAINING_SETTINGS };
-const SCHEMAS = { announcements: hrAnnouncementSettingsSchema, surveys: hrSurveySettingsSchema, training: hrTrainingSettingsSchema };
+const DEFAULTS: SettingsOf = { announcements: HR_DEFAULT_ANNOUNCEMENT_SETTINGS, surveys: HR_DEFAULT_SURVEY_SETTINGS, training: HR_DEFAULT_TRAINING_SETTINGS, benefits: HR_DEFAULT_BENEFIT_SETTINGS, learning: HR_DEFAULT_LEARNING_SETTINGS };
+const SCHEMAS = { announcements: hrAnnouncementSettingsSchema, surveys: hrSurveySettingsSchema, training: hrTrainingSettingsSchema, benefits: hrBenefitSettingsSchema, learning: hrLearningSettingsSchema };
 
 const changedMeanwhile = () => new AppError(409, "Somebody else changed these settings. Load the latest, then make your change again.", { code: "HR_SETTINGS_CHANGED" });
 

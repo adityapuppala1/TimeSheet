@@ -546,7 +546,7 @@ describe("Round 3: the document viewer", () => {
     expect(get.mock.calls.some((c) => String(c[0]).endsWith("/hr/documents/d1/download"))).toBe(true);
     expect(created[0]?.type).toBe("application/pdf");
     const frame = document.querySelector("iframe");
-    expect(frame?.getAttribute("src")).toBe("blob:test-1");
+    expect(frame?.getAttribute("src")).toBe("blob:test-1#navpanes=0&view=FitH");
     const text = document.body.textContent ?? "";
     expect(text).toContain("Compressed 3.4 MB → 556 KB");
     expect(text).toContain("New version");

@@ -39,6 +39,7 @@ import { AI_CHAT_SELF_TOOLS } from "./ai-chat-self-tools.js";
 import { buildTimesheetReport, type GroupByKey } from "./timesheet-report.service.js";
 import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 import type { ToolAccess } from "./ai-chat-guardrails.js";
+import { helpModulesFor } from "./help-modules.js";
 
 /** What the model sees per tool: the name it must use, and when to use it. */
 export interface AiChatToolSpec {
@@ -633,7 +634,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
     args: '{ "query": string, "limit"?: number }',
     run: async (args, ctx) => {
       /*
-       * THE SAME ARTICLES THE HELP PAGE RENDERS, through the same role filter — @timesheet/shared
+       * THE SAME ARTICLES THE HELP PAGE RENDERS, through the same role and module filter — @timesheet/shared
        * owns both, which is what makes the page and the assistant incapable of giving different
        * steps. No Prisma here: the manual is data, not workspace rows.
        *
@@ -642,7 +643,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
        * enforce access.
        */
       const role = ctx.req.user.role as RoleName;
-      const matches = searchHelpArticles(String(args.query ?? ""), role).slice(0, Math.min(Number(args.limit) || 3, 5));
+      const matches = searchHelpArticles(String(args.query ?? ""), role, await helpModulesFor(ctx.req.user)).slice(0, Math.min(Number(args.limit) || 3, 5));
       if (matches.length === 0) {
         return "No help articles matched for this person's role. Answer from what you know of the product, and say which role the task may need.";
       }

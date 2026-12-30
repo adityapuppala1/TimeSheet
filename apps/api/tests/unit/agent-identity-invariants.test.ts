@@ -68,16 +68,18 @@ describe("an agent can never authenticate", () => {
    *  terminates in — password, Google, Microsoft, SAML and LDAP. Guarding there is what stops the
    *  next auth path from becoming a side door, so that is what this exercises. */
   async function loadAuth(userRow: Record<string, unknown>) {
-    vi.doMock("../../src/config/prisma.js", () => ({
-      prisma: {
+    const prisma = {
+        // The session is made in a transaction, with the account locked and read again.
+        $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(prisma)),
+        $queryRaw: vi.fn().mockResolvedValue([]),
         user: {
           findUnique: findUnique.mockResolvedValue(userRow),
           update: vi.fn().mockResolvedValue({})
         },
         session: { create: sessionCreate, updateMany: vi.fn().mockResolvedValue({ count: 0 }), findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
         auditLog: { create: vi.fn().mockResolvedValue({}) }
-      }
-    }));
+      };
+    vi.doMock("../../src/config/prisma.js", () => ({ prisma }));
     vi.doMock("../../src/config/control-prisma.js", () => ({
       controlPrisma: { orgAuthMethod: { findUnique: vi.fn().mockResolvedValue(null) } }
     }));

@@ -39,7 +39,8 @@ export function SearchableSelect({
   clearable = false,
   clearLabel = "None",
   className,
-  "aria-label": ariaLabel
+  "aria-label": ariaLabel,
+  "aria-describedby": describedBy
 }: {
   options: SearchableOption[];
   value: string;
@@ -52,6 +53,7 @@ export function SearchableSelect({
   clearLabel?: string;
   className?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
 }) {
   const [open, setOpen] = useState(false);
   const selected = options.find((option) => option.id === value);
@@ -92,6 +94,7 @@ export function SearchableSelect({
           role="combobox"
           aria-expanded={open}
           aria-label={ariaLabel}
+          aria-describedby={describedBy}
           disabled={disabled}
           /* `min-w-0` is load-bearing, not tidying. `truncate` sets overflow:hidden +
              text-overflow:ellipsis, but a flex/grid item defaults to `min-width: auto`, which

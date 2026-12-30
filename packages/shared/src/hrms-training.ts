@@ -131,6 +131,8 @@ export interface HrTrainingRecordView {
   session: HrTrainingSessionView | null;
   certificate: HrTrainingCertificateView | null;
   goal: HrTrainingGoalRef | null;
+  /** The course is learned here (hrms-learning.ts): the person finishes it by its lessons, not with a button. */
+  hasLessons?: true;
   can: { finish: boolean; upload: boolean; check: boolean; takeBack: boolean; linkGoal: boolean; chooseSession: boolean };
 }
 /** The person's own list, with the sessions they can still join. */

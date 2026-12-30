@@ -47,4 +47,74 @@ spec:
                   name: http
     {{- end }}
     {{- end }}
+---
+# Buddy Chat's live connection. An Ingress of its own, because annotations count for every path of the
+# Ingress they are on, and these are for this address only.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "timesphere.fullname" . }}-buddy-stream
+  labels:
+    {{- include "timesphere.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.ingress.buddyStreamAnnotations | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+        {{- if .Values.ingress.wildcardHost }}
+        - {{ .Values.ingress.wildcardHost | quote }}
+        {{- end }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    {{- range (list .Values.ingress.host .Values.ingress.wildcardHost) }}
+    {{- if . }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /api/buddy/stream
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "timesphere.fullname" $ }}-api
+                port:
+                  name: http
+    {{- end }}
+    {{- end }}
+{{- with .Values.env.learningScormOrigin }}
+---
+# SCORM course packages: their own registered domain (env.learningScormOrigin), every path to the api, and a
+# certificate of its own, because the one above does not name this host.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "timesphere.fullname" $ }}-packages
+  labels:
+    {{- include "timesphere.labels" $ | nindent 4 }}
+  annotations:
+    {{- toYaml $.Values.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: {{ $.Values.ingress.className }}
+  {{- $host := (urlParse .).hostname | required "env.learningScormOrigin must be an address such as https://packages.example.net" }}
+  {{- if $.Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ $.Values.ingress.tls.packagesSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "timesphere.fullname" $ }}-api
+                port:
+                  name: http
+{{- end }}
 {{- end }}

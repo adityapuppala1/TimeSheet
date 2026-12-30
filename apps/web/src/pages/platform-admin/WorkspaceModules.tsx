@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ACCESS_CATALOGUE, accessChildren, accessTitle, applyExceptionChange, exceptionNeededBy, exceptionOf, planCells, planDifference, planItemTitle, withExceptions, type OrgPlanAccessView, type PlanExceptions, type PlanExceptionValue } from "@timesheet/shared";
+import { ACCESS_CATALOGUE, accessChildren, accessTitle, applyExceptionChange, exceptionNeededBy, exceptionOf, limitToTier, planCells, planDifference, planItemTitle, tierLockReason, withExceptions, type OrgPlanAccessView, type PlanExceptions, type PlanExceptionValue } from "@timesheet/shared";
 import { AccessDetails } from "../../components/access/AccessDetails";
 import { AccessFilters } from "../../components/access/AccessFilters";
 import { AccessList } from "../../components/access/AccessList";
@@ -81,17 +81,21 @@ function Editor({ orgId, view, canEdit, reload }: Readonly<{ orgId: string; view
   const now = useMemo(() => {
     const exceptions = answered(view, staged);
     const settings = (from: PlanExceptions): Record<string, Setting> => Object.fromEntries(ACCESS_CATALOGUE.map((e) => [e.key, exceptionOf(tier, from, e.key)]));
+    // What this tier can never have is off, whatever an exception from a higher plan says.
+    const cells = (choice: Parameters<typeof planCells>[0]) => planCells(limitToTier(view.tier, choice), view.limits);
     return {
       exceptions,
-      plan: planCells(tier, view.limits),
-      workspace: planCells(withExceptions(tier, exceptions), view.limits),
-      saved: planCells(withExceptions(tier, view.exceptions), view.limits),
+      plan: cells(tier),
+      workspace: cells(withExceptions(tier, exceptions)),
+      saved: cells(withExceptions(tier, view.exceptions)),
       settings: settings(exceptions),
       savedSettings: settings(view.exceptions)
     };
   }, [tier, view, staged]);
 
   const cellFor = (col: string, key: string) => {
+    const never = tierLockReason(view.tier, key);
+    if (never) return { ...(col === "plan" ? now.plan : now.workspace)[key], reason: never };
     if (col === "plan") return explained(key, now.plan[key]);
     const cell = now.workspace[key];
     const neededBy = cell.state === "on" && now.plan[key].state !== "on" && now.settings[key] === "tier" ? exceptionNeededBy(tier, now.exceptions, key) : [];
@@ -139,7 +143,7 @@ function Editor({ orgId, view, canEdit, reload }: Readonly<{ orgId: string; view
 
   const picker = (key: string) =>
     isLocked(key) ? null : (
-      <AnswerPicker name={accessTitle(key)} value={now.settings[key]} disabled={!canEdit || save.isPending} onChange={(value) => answer(key, value)} />
+      <AnswerPicker name={accessTitle(key)} value={now.settings[key]} never={tierLockReason(view.tier, key)} disabled={!canEdit || save.isPending} onChange={(value) => answer(key, value)} />
     );
   const columns: MatrixColumn[] = [
     { key: "plan", label: `${TIER_NAME[view.tier]} plan` },
@@ -208,16 +212,19 @@ function differsText(count: number): string {
   return count === 1 ? "1 part has its own setting." : `${count} parts have their own setting.`;
 }
 
-function AnswerPicker({ name, value, disabled, onChange }: Readonly<{ name: string; value: Setting; disabled: boolean; onChange: (value: PlanExceptionValue) => void }>) {
+function AnswerPicker({ name, value, never, disabled, onChange }: Readonly<{ name: string; value: Setting; never: string | null; disabled: boolean; onChange: (value: PlanExceptionValue) => void }>) {
+  // Nothing to choose. An answer kept from a higher plan has no effect, and can still be taken back.
+  if (never && value === "tier") return <span className="block min-h-[44px] content-center text-xs text-muted-foreground" title={never}>Not available<span className="sr-only">. {never}</span></span>;
   return (
     <Select value={value === "mixed" ? "" : value} onValueChange={(v) => onChange(v as PlanExceptionValue)} disabled={disabled}>
       <SelectTrigger aria-label={`${name} for this workspace`} className={cn("min-h-[44px] w-full text-left", value !== "tier" && "border-primary/60 font-medium")}>
         <SelectValue placeholder="Parts differ" />
       </SelectTrigger>
       <SelectContent>
-        {CHOICES.map((v) => (
+        {/* "On" cannot be newly chosen where the plan can never have it; a stored one is still shown. */}
+        {CHOICES.filter((v) => !never || v !== "on" || value === "on").map((v) => (
           <SelectItem key={v} value={v}>
-            {ANSWERS[v]}
+            {never && v === "on" ? "On (no effect on this plan)" : ANSWERS[v]}
           </SelectItem>
         ))}
       </SelectContent>

@@ -32,6 +32,8 @@ export default defineConfig({
       // Test-only HR key ring (utils/hr-crypto.ts), not a credential. Must differ from ENCRYPTION_KEY above:
       // env.ts refuses to boot when a ring key equals it.
       HR_DATA_KEYS: "v1:7e44dff877728ea858fee936c0471128ff0767cdfcbecf2603de1bc9a7443e46",
+      // Test-only Buddy Chat master key (utils/buddy-crypto.ts), different from both.
+      BUDDY_DATA_KEYS: "v1:ee3d9c600126d30d466448dc2a168ba3be0e4042e437bb20ac75d619b8c0bab8",
       WEB_ORIGIN: "http://localhost:5173",
       APP_BASE_URL: "http://localhost:5173",
       DEFAULT_ORG_SLUG: "default",

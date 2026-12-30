@@ -72,7 +72,7 @@ const SCAN_TIMEOUT_MS = 30_000;
  * this was being written. In ONE place, so the verdict parser and the connectivity check cannot
  * disagree about what a reply looks like.
  */
-function stripNuls(raw: string): string {
+export function stripNuls(raw: string): string {
   return raw.split(String.fromCharCode(0)).join('').trim();
 }
 
@@ -87,7 +87,7 @@ function stripNuls(raw: string): string {
  * `writeBody` runs after the command is sent, for INSTREAM's length-prefixed frames. PING and
  * VERSION pass nothing and just read the reply.
  */
-function talkToClamd(
+export function talkToClamd(
   host: string,
   port: number,
   command: string,
@@ -139,9 +139,9 @@ function clamdScan(buffer: Buffer, host: string, port: number): Promise<string> 
 }
 
 /** clamd's reply, in our words. Neither OK nor FOUND is the daemon reporting a problem with itself. */
-type Reply = { kind: "ok" } | { kind: "found"; signature: string } | { kind: "error" };
+export type Reply = { kind: "ok" } | { kind: "found"; signature: string } | { kind: "error" };
 
-function readReply(raw: string): Reply {
+export function readReply(raw: string): Reply {
   if (/\bOK\s*$/.test(raw)) return { kind: "ok" };
   // Split rather than a regex: a lazy `.+?` followed by `\s+` backtracks.
   const foundAt = raw.indexOf(" FOUND");
@@ -156,7 +156,7 @@ const REFUSED: Record<UnreadableReason, string> = {
 };
 
 /** clamd's alerts that mean "not looked at" (AlertEncrypted, AlertExceedsMax), not "malware". */
-function unreadableSignature(signature: string): UnreadableReason | null {
+export function unreadableSignature(signature: string): UnreadableReason | null {
   if (signature.startsWith("Heuristics.Encrypted.")) return "locked";
   if (signature.startsWith("Heuristics.Limits.Exceeded")) return "too-much";
   return null;

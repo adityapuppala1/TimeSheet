@@ -36,6 +36,7 @@ data:
   # matters most: the pod can reach the cloud metadata endpoint and every ClusterIP service.
   ALLOW_PRIVATE_NETWORK_EGRESS: {{ .Values.env.allowPrivateNetworkEgress | quote }}
   HR_TEST_CONNECTIONS: {{ .Values.env.hrTestConnections | quote }}
+  LEARNING_SCORM_ORIGIN: {{ .Values.env.learningScormOrigin | quote }}
   TENANT_DB_CONNECTION_LIMIT: {{ .Values.env.tenantDbConnectionLimit | quote }}
   ACCESS_TOKEN_TTL: {{ .Values.env.accessTokenTtl | quote }}
   REFRESH_TOKEN_TTL_DAYS: {{ .Values.env.refreshTokenTtlDays | quote }}
@@ -97,6 +98,13 @@ data:
   STORAGE_FACE_DIR: {{ .faceDir | quote }}
   # HR documents: encrypted, never under /uploads; its own PVC (api-pvc.yaml) is mounted here.
   STORAGE_HR_DIR: {{ .hrDir | default "/app/hr-private" | quote }}
+  # Files sent in Buddy Chat: encrypted, never under /uploads; its own PVC is mounted here.
+  STORAGE_BUDDY_DIR: {{ .buddyDir | default "/app/buddy-private" | quote }}
+  {{- end }}
+  {{- with .Values.installableApp }}
+  # The key itself is in the Secret (WEB_PUSH_PRIVATE_KEY).
+  WEB_PUSH_CONTACT: {{ .pushContact | default "" | quote }}
+  SERVICE_WORKER_ENABLED: {{ ternary "false" "true" (eq (toString .serviceWorker) "false") | quote }}
   {{- end }}
   {{- with .Values.logging }}
   # Empty dir = console only, which is what `kubectl logs` and cluster log shippers read.

@@ -13,6 +13,7 @@
  *       - the private calendar feed (CalendarFeedToken: revoking a feed deletes its row);
  *       - every unused PasswordResetToken (a link mailed before the deactivation must not be redeemable after a
  *         reactivation);
+ *       - every private chat device, with the server's half of what opens it and the copies that wait for it (buddy/private/end.ts);
  *       - every live McpCredential that acts AS the person (a bearer token carrying their authority);
  *       - the ApprovalDelegations where the person is the delegate or the delegator and whose window has not ended
  *         (endDate on or after the server's today), revokedById null: the system did it.
@@ -36,6 +37,7 @@ import { prisma } from "../config/prisma.js";
 import { errorCodeOf } from "../utils/error-code.js";
 import { dateKeyToUtc } from "../utils/recipient-time.js";
 import { todayKeyFor } from "./attendance-day-status.js";
+import { endPrivateOfLeaver } from "./buddy/private/end.js";
 
 /** Why access is being revoked: logged on a failure, so an operator can tell the paths apart. */
 export type UserAccessCause = "admin" | "bulk" | "delete" | "exit" | "scim";
@@ -57,6 +59,8 @@ type RevokeStep = readonly [name: string, run: (userId: string, now: Date) => Pr
 
 const REVOKE_STEPS: readonly RevokeStep[] = [
   ["sessions", (userId, now) => prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } })],
+  ["push_devices", (userId) => prisma.pushDevice.deleteMany({ where: { userId } })],
+  ["private_chat_devices", (userId) => endPrivateOfLeaver(userId)],
   ["calendar_feed", (userId) => prisma.calendarFeedToken.deleteMany({ where: { userId } })],
   ["password_reset_links", (userId) => prisma.passwordResetToken.deleteMany({ where: { userId, usedAt: null } })],
   ["mcp_credentials", (userId, now) => prisma.mcpCredential.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } })],

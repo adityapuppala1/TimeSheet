@@ -43,10 +43,11 @@ import { AppError } from "../middleware/error.js";
 import { hrSharedRateLimit } from "../middleware/hr-shared-rate-limit.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { getHrmsSettings } from "../services/hrms-settings.service.js";
+import { assertBenefitExportAllowed } from "../services/hr-benefits/payroll.js";
 import { assertPayExportAllowed } from "../services/hr-pay/export-columns.js";
 import { assertPayrollAccess, payrollModeOf } from "../services/hr-payroll/payroll-access.js";
 import { exportFnfCsv } from "../services/hr-payroll/payroll-fnf.js";
-import { exportPayrollCsv, exportRegisterCsv, payWithCorrections } from "../services/hr-payroll/payroll-render.js";
+import { benefitsWithCorrections, exportPayrollCsv, exportRegisterCsv, payWithCorrections } from "../services/hr-payroll/payroll-render.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn } from "./hr-documents.controller.js";
 
 const ROUTE_TAG = "hr-payroll-export";
@@ -73,8 +74,9 @@ function limiter(bucket: string, limit: number, skip?: (req: Request) => boolean
 
 const wantsBank = (req: Request) => req.query.bank === "1";
 const wantsPay = (req: Request) => req.query.pay === "1";
+const wantsBenefits = (req: Request) => req.query.benefits === "1";
 export const hrPayrollExportRateLimit = limiter("hr-payroll-export", HR_PAYROLL_EXPORTS_PER_HOUR);
-export const hrPayrollBankExportRateLimit = limiter("hr-payroll-bank-export", HR_PAYROLL_BANK_EXPORTS_PER_HOUR, (req) => !wantsBank(req) && !wantsPay(req));
+export const hrPayrollBankExportRateLimit = limiter("hr-payroll-bank-export", HR_PAYROLL_BANK_EXPORTS_PER_HOUR, (req) => !wantsBank(req) && !wantsPay(req) && !wantsBenefits(req));
 
 /** :month first: a malformed month is refused before any gate. */
 const monthCheck: RequestHandler = (req, _res, next) => {
@@ -114,6 +116,18 @@ const payGate: RequestHandler = async (req, _res, next) => {
   }
 };
 
+/** benefits=1 needs the module and hr:benefits; never in a corrections file. */
+const benefitsGate: RequestHandler = async (req, _res, next) => {
+  try {
+    if (!wantsBenefits(req)) return next();
+    if (req.query.corrections === "1") throw benefitsWithCorrections();
+    await assertBenefitExportAllowed(hrActorOf(req));
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 /** A missing or unknown profile has its own code (the dialog says which format to pick). */
 function exportQueryOf(req: Request) {
   const raw = req.query.profile;
@@ -137,7 +151,7 @@ const base = [hrNoStore, hrSignedIn, monthCheck, payrollGate];
 
 export const hrPayrollExportRouter = Router();
 
-hrPayrollExportRouter.get("/:month/export.csv", ...base, bankGate, payGate, hrPayrollExportRateLimit, hrPayrollBankExportRateLimit, async (req, res) => {
+hrPayrollExportRouter.get("/:month/export.csv", ...base, bankGate, payGate, benefitsGate, hrPayrollExportRateLimit, hrPayrollBankExportRateLimit, async (req, res) => {
   const query = exportQueryOf(req);
   const file = await exportPayrollCsv(hrActorOf(req), {
     month: monthOf(req),
@@ -145,6 +159,7 @@ hrPayrollExportRouter.get("/:month/export.csv", ...base, bankGate, payGate, hrPa
     withBank: query.bank,
     corrections: query.corrections,
     withPay: query.pay,
+    withBenefits: query.benefits,
     version: query.version,
     actor: hrActorOf(req),
     mode: await payrollModeOf()

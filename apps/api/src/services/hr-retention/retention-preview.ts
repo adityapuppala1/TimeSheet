@@ -14,6 +14,7 @@ import { auditTx } from "../audit.service.js";
 import type { HrActor } from "../hr-change/registry.js";
 import { hrChecklistToday } from "../hr-checklists/run-views.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
+import { isInsurerUntold } from "../hr-benefits/insurer.js";
 import { HR_RETENTION_CASE_ENTITY, hrAuditScrubCount, hrRetentionCaseNotFound, planHrErase } from "./anonymiser.js";
 import { assertHrRetentionConfig, hrSubjectOfCase, visibleHrRetentionCase } from "./retention-cases.js";
 import { hrRetentionDueSummary } from "./retention-rules.js";
@@ -35,6 +36,7 @@ export async function previewHrRetentionCase(actor: HrActor, caseId: string, now
     previewHash: planning.previewHash,
     dueNow: [...hrRetentionDueSummary(planning.plan.due), ...(auditCount > 0 ? [{ category: "audit", label: AUDIT_LABEL, count: auditCount }] : [])],
     keptUntil: planning.plan.kept.map((k) => ({ category: k.category, label: k.label, until: k.until, count: k.count })),
-    blockers: planning.blockers
+    blockers: planning.blockers,
+    warnings: subject?.kind === "USER" && (await isInsurerUntold(prisma, subject.userId, today)) ? ["INSURER_NOT_TOLD"] : []
   };
 }

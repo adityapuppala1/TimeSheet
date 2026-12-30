@@ -20,6 +20,10 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "billing.plan_changed": ["workspace", "plan", "billingUrl", "appUrl"],
   // Storage phase B (storage-quota.service.ts), spelled like its notification category.
   "storage.warning": ["level", "used", "limit", "appUrl"],
+  "buddy.alert": ["title", "text", "todo", "appUrl"],
+  "buddy.report": ["title", "text", "appUrl"],
+  "buddy.investigation": ["title", "text", "appUrl"],
+  "buddy.mentions": ["name", "count", "mentions", "appUrl"],
   "timesheet.submitted": ["name", "hours", "date", "project", "managerName", "module", "submodule", "activity", "description", "ticketRef", "appUrl"],
   "timesheet.awaiting_review": ["name", "authorName", "hours", "date", "project", "module", "submodule", "activity", "description", "ticketRef", "appUrl"],
   "timesheet.approved": ["name", "hours", "date", "reviewer", "project", "module", "submodule", "activity", "description", "appUrl"],
@@ -81,6 +85,8 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "hr.announcement": ["name", "subject", "message", "appUrl"],
   "hr.survey": ["name", "subject", "message", "appUrl"],
   "hr.training": ["name", "subject", "message", "appUrl"],
+  "hr.benefits": ["name", "subject", "message", "appUrl"],
+  "hr.salary": ["name", "subject", "message", "appUrl"],
   "hr.service": ["name", "subject", "message", "appUrl"],
   // Programme phase 9 (D16, D21, notices of the roster).
   "hr.report_ready": ["name", "subject", "message", "appUrl"],
@@ -181,6 +187,11 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "billing.plan_changed": "The receipt for a plan change — sent to the workspace's super admins when a tier actually changes, not when a seat count syncs.",
   "storage.warning":
     "To the workspace's super admins when its file storage passes 80% of the plan's limit, and again at 95%. Once per crossing; at 100% new uploads are refused.",
+  "buddy.alert":
+    "To the workspace's super admins when Buddy Chat has a problem (keys, saving, live updates, the nightly clean-up, storage, unusual sending), and once when it is solved. Totals only, never a name. Each alert has a switch in the Buddy Chat settings.",
+  "buddy.report": "To the reviewers of reported messages when one waits in Buddy Chat, and once more after two days. It names nobody and no chat.",
+  "buddy.investigation": "To the people who may look at a request for an investigation in Buddy Chat: it waits, was decided, was stopped, or access ends today. Also when the approvers are changed. It names nobody and no chat.",
+  "buddy.mentions": "To a person whose mentions in Buddy Chat stayed unread for an hour, at most once every four hours, where the workspace switched it on. It says how many, never who or what.",
   "workspace.find": "Verification code for \"find my workspaces\" — sent only when the address matches one, and expires in 10 minutes.",
   "timesheet.submitted": "Confirmation to the employee when a timesheet enters the approval queue.",
   "timesheet.awaiting_review":
@@ -221,6 +232,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   "hr.announcement": "News from HR: an announcement was published or changed, or waits to be confirmed. Its title and a link, never the text: reading it on the page is what counts.",
   "hr.survey": "A survey opened, or still waits for an answer. Its title and the last day. An anonymous one says so.",
   "hr.training": "Training: a course to take, a due date, a certificate that was sent back or that ends soon. To a manager: how many people are late, never who.",
+  "hr.benefits": "Benefits: a window to choose opened, a choice was approved or not, HR has to look at a cover. Never a plan, an amount or a family member.",
+  "hr.salary": "Salary: a run waits for approval, was sent back or was approved. Never an amount or the name of an employee.",
   "hr.service": "Outside services for hiring: a check, a signature or a posting finished, was declined or did not work. Never a name or a result.",
   "hr.report_ready": "Scheduled HR report: a link to the report, never a figure. Keep it that way: the email log keeps what is sent.",
   "hr.reminder": "A reminder HR wrote, to the people who have to act. The link goes to their own list.",
@@ -410,6 +423,13 @@ export function sampleVariables(key: string): Record<string, string> {
     "billing.trial_ended": { workspace: "Acme", billingUrl: "https://timesphere.local/app/settings?tab=billing", appUrl: "https://timesphere.local" },
     "billing.payment_failed": { workspace: "Acme", billingUrl: "https://timesphere.local/app/settings?tab=billing", appUrl: "https://timesphere.local" },
     "billing.plan_changed": { workspace: "Acme", plan: "Enterprise", billingUrl: "https://timesphere.local/app/settings?tab=billing", appUrl: "https://timesphere.local" },
+    "buddy.alert": {
+      title: "Buddy Chat: storage is filling up", text: "Chat data uses about 82% of the space in your plan.",
+      todo: "Keep messages for a shorter time, or choose a plan with more space.", appUrl: "https://timesphere.local"
+    },
+    "buddy.report": { title: "A report is waiting", text: "A message was reported in Buddy Chat. Please look at it.", appUrl: "https://timesphere.local" },
+    "buddy.investigation": { title: "An investigation request waits for you", text: "An investigation request waits for your decision in Buddy Chat.", appUrl: "https://timesphere.local" },
+    "buddy.mentions": { name: "Aanya Sharma", count: "3", mentions: "3 messages mention you", appUrl: "https://timesphere.local" },
     "storage.warning": { level: "80", used: "820 MB", limit: "1 GB", appUrl: "https://timesphere.local" },
     "timesheet.submitted": {
       module: "Payments", submodule: "Checkout", activity: "Development",
@@ -609,6 +629,8 @@ export function sampleVariables(key: string): Record<string, string> {
     "hr.announcement": { name: "Aanya Sharma", subject: "News from HR: Office closed on Friday", message: "HR published \"Office closed on Friday\". Open Announcements to read it.", appUrl: "https://timesphere.local" },
     "hr.survey": { name: "Aanya Sharma", subject: "A survey for you: Working from home", message: "HR asks you to answer \"Working from home\" by 14 January 2027. It takes a few minutes. This survey is anonymous.", appUrl: "https://timesphere.local" },
     "hr.training": { name: "Aanya Sharma", subject: "A course for you: Fire safety", message: "HR asks you to take \"Fire safety\" by 14 January 2027. Open Training to see it.", appUrl: "https://timesphere.local" },
+    "hr.benefits": { name: "Aanya Sharma", subject: "You can choose your benefits", message: "You can choose your benefits until 31 January 2027. Open My benefits to see the plans.", appUrl: "https://timesphere.local" },
+    "hr.salary": { name: "Aanya Sharma", subject: "The salary run of January 2027 waits for your approval", message: "Open the run to check it.", appUrl: "https://timesphere.local" },
     "hr.service": { name: "Aanya Sharma", subject: "A signed letter came back", message: "Open the offer to see it.", appUrl: "https://timesphere.local" },
     "hr.candidate_received": { name: "Priya Nair", jobTitle: "Backend engineer", companyName: "Acme" },
     "hr.candidate_referred": {
@@ -922,6 +944,10 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "billing.trial_ended": { subject: "Your TimeSphere trial has ended", html: compiledTemplates.trialEnded(V("workspace"), 14, V("billingUrl")) },
   "billing.payment_failed": { subject: "A payment for TimeSphere didn't go through", html: compiledTemplates.paymentFailed(V("workspace"), 14, V("billingUrl")) },
   "billing.plan_changed": { subject: "Your TimeSphere plan is now {{plan}}", html: compiledTemplates.planChanged(V("workspace"), V("plan"), V("billingUrl")) },
+  "buddy.alert": { subject: "{{title}}", html: compiledTemplates.buddyAlert({ title: V("title"), text: V("text"), todo: V("todo") }) },
+  "buddy.report": { subject: "{{title}}", html: compiledTemplates.buddyReport({ title: V("title"), text: V("text") }) },
+  "buddy.investigation": { subject: "{{title}}", html: compiledTemplates.buddyInvestigation({ title: V("title"), text: V("text") }) },
+  "buddy.mentions": { subject: "You were mentioned in Buddy Chat", html: compiledTemplates.buddyMentions({ name: V("name"), mentions: V("mentions") }) },
   "storage.warning": { subject: "File storage is {{level}}% full", html: compiledTemplates.storageWarning({ level: V("level"), used: V("used"), limit: V("limit") }) },
 
   "timesheet.submitted": {
@@ -1101,6 +1127,14 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "hr.training": {
     subject: "{{subject}}",
     html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/training" })
+  },
+  "hr.benefits": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/benefits" })
+  },
+  "hr.salary": {
+    subject: "{{subject}}",
+    html: compiledTemplates.hrNotice({ name: V("name"), subject: V("subject"), message: V("message"), path: "/app/people/salary" })
   },
   "hr.service": {
     subject: "{{subject}}",

@@ -6,7 +6,7 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ACCESS_CATALOGUE, accessChildren, accessTitle, applyPlanChange, planCells, planChangeBrings, planDifference, type AccessCell, type PlanAccessPreview, type PlanAccessView, type PlanChange, type PlanChoice, type PlanTier, type PlanTierAccess } from "@timesheet/shared";
+import { ACCESS_CATALOGUE, accessChildren, accessTitle, applyPlanChange, limitToTier, planCells, planChangeBrings, planDifference, tierLockReason, BUDDY_NOT_READY, BUDDY_PLAN_LATER, BUDDY_PRIVATE_REVIEW, type AccessCell, type PlanAccessPreview, type PlanAccessView, type PlanChange, type PlanChoice, type PlanTier, type PlanTierAccess } from "@timesheet/shared";
 import { AccessDetails } from "../../components/access/AccessDetails";
 import { AccessFilters } from "../../components/access/AccessFilters";
 import { AccessList } from "../../components/access/AccessList";
@@ -35,6 +35,18 @@ const FILTERS: readonly { value: StatusFilter; label: string }[] = [
   { value: "unsaved", label: "Unsaved changes" }
 ];
 
+/** Parts with a switch here that are not built yet, by the setting that waits for each. */
+const NOT_BUILT = ([["buddy.files", "filesEnabled"], ["buddy.ai", "aiCatchUp"]] as const).filter(([, setting]) => BUDDY_NOT_READY[setting]).map(([key]) => ACCESS_CATALOGUE.find((e) => e.key === key)!.title);
+
+const BE = NOT_BUILT.length > 1 ? "are" : "is";
+const notBuiltNote = NOT_BUILT.length ? ` ${NOT_BUILT.join(" and ")} ${BE} not available yet, so On has no effect.` : "";
+
+const laterNote = BUDDY_PLAN_LATER.length ? ` Parts that come later, with no switch in any plan: ${BUDDY_PLAN_LATER.map((p) => p.title).join(" and ")}.` : "";
+/** Private chat has a switch here, but a plan alone does not open it before the outside review. */
+const privateNote = BUDDY_PRIVATE_REVIEW === null ? " No outside team has reviewed Private chat yet: until then, On has an effect only on a test server set up for its trial." : "";
+/** Said under the table. Nothing, once every part is built, reviewed and in the plans. */
+const buddyNote = `${laterNote}${notBuiltNote}${privateNote}`;
+
 const workspacesText = (n: number) => (n === 1 ? "1 workspace" : `${n} workspaces`);
 const isOut = (cell: AccessCell) => cell.state === "off" || cell.state === "partly";
 
@@ -50,8 +62,9 @@ const sameCells = (a: TierDraft["cells"], b: TierDraft["cells"]) => ACCESS_CATAL
 
 function draftOf(row: PlanTierAccess, changes: readonly PlanChange[] = []): TierDraft {
   const choice = changes.reduce<PlanChoice>(applyPlanChange, { capabilities: row.capabilities, denies: row.denies });
-  const cells = planCells(choice, row.limits);
-  const saved = planCells(row, row.limits);
+  // What a tier can never have is off whatever is stored, so nothing reads as included.
+  const cells = planCells(limitToTier(row.tier, choice), row.limits);
+  const saved = planCells(limitToTier(row.tier, row), row.limits);
   return { row, choice, cells, saved, dirty: !sameCells(cells, saved) };
 }
 
@@ -94,7 +107,10 @@ function Editor({ view, canEdit, reload }: Readonly<{ view: PlanAccessView; canE
 
   const drafts = useMemo(() => view.tiers.map((row) => draftOf(row, staged[row.tier])), [view, staged]);
   const draft = (tier: string) => drafts.find((d) => d.row.tier === tier)!;
-  const cellFor = (tier: string, key: string) => explained(key, draft(tier).cells[key]);
+  const cellFor = (tier: string, key: string) => {
+    const never = tierLockReason(tier as PlanTier, key);
+    return never ? { ...draft(tier).cells[key], reason: never } : explained(key, draft(tier).cells[key]);
+  };
   const changed = (tier: string, key: string) => draft(tier).cells[key].state !== draft(tier).saved[key].state;
   const shown = phone ? drafts.filter((d) => d.row.tier === focus) : drafts;
   const dirty = drafts.filter((d) => d.dirty);
@@ -167,7 +183,7 @@ function Editor({ view, canEdit, reload }: Readonly<{ view: PlanAccessView; canE
     narrowed: search.trim() !== "" || status !== "all" || area !== "all",
     cellFor,
     changed,
-    locked: isLocked,
+    locked: (key: string, column: string) => isLocked(key) || tierLockReason(column as PlanTier, key) !== null,
     onToggle: toggle,
     onDetails: (key: string, column?: string) => {
       if (column) setFocus(column as PlanTier);
@@ -201,6 +217,7 @@ function Editor({ view, canEdit, reload }: Readonly<{ view: PlanAccessView; canE
       {rows.length > 0 && !phone && <AccessMatrix {...table} />}
       {rows.length > 0 && phone && <AccessList {...table} />}
       <StateLegend states={["on", "partly", "off", "always_on"]} />
+      {buddyNote && <p className="text-xs text-muted-foreground">{`Buddy Chat.${buddyNote}`}</p>}
       <p className="text-xs text-muted-foreground">The price list on the public site leaves out what is taken away here. It does not add anything by itself.</p>
 
       {conflict && (

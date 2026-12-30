@@ -34,7 +34,10 @@ const controller = (name: string) => readFileSync(path.resolve(here, "../../src/
 
 let seq = 0;
 /** A fresh person per test, so no test spends another's allowance. */
-const freshUser = () => `9d1c2b3a-1111-4222-8333-${String((seq += 1)).padStart(12, "0")}`;
+const freshUser = () => {
+  seq += 1;
+  return `9d1c2b3a-1111-4222-8333-${String(seq).padStart(12, "0")}`;
+};
 
 function appWith(limiters: Record<string, express.RequestHandler>, userId: string) {
   const a = express();
@@ -55,7 +58,7 @@ const AREAS = Object.keys(HR_WRITE_RATE_LIMIT_MESSAGES) as HrWriteArea[];
 
 describe("plan 8 R7: each HR limiter's 429 names its own action", () => {
   it("every HR write area answers its own words with the shared code; only the checklist one says 'checklist'", async () => {
-    expect(AREAS.sort()).toEqual(["announcements", "approvals", "assets", "checklists", "documentRequests", "exitRequests", "exits", "hiring", "joining", "organisation", "payroll", "performance", "positions", "preJoiners", "probation", "requisitions", "retention", "services", "surveys", "training"]);
+    expect(AREAS.sort()).toEqual(["announcements", "approvals", "assets", "benefits", "checklists", "documentRequests", "exitRequests", "exits", "hiring", "joining", "learning", "organisation", "payroll", "performance", "positions", "preJoiners", "probation", "requisitions", "retention", "salary", "services", "surveys", "training"]);
     for (const area of AREAS) {
       const app = appWith({ [area]: hrWriteRateLimit(area) }, freshUser());
       await exhaust(app, area, HR_CHECKLIST_TASK_ACTIONS_PER_MINUTE);
@@ -64,7 +67,7 @@ describe("plan 8 R7: each HR limiter's 429 names its own action", () => {
       expect(limited.body, area).toEqual({ message: HR_WRITE_RATE_LIMIT_MESSAGES[area], code: "HR_CHECKLIST_RATE_LIMITED" });
       if (area !== "checklists") expect(limited.body.message, area).not.toMatch(/checklist/i);
     }
-  });
+  }, 60_000); // Hundreds of real requests: about 7 s alone, more when the whole suite runs.
 
   it("the areas still share ONE allowance per person (the bucket did not change, only the words)", async () => {
     const user = freshUser();

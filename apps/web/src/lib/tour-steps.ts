@@ -43,6 +43,36 @@ export interface TourStep {
  * viewports/roles where the feature target is hidden (e.g. desktop tables below `sm`).
  */
 const DESTINATION_COPY: Record<string, { title: string; body: string; selector?: string }> = {
+  "/app/people/salary": {
+    title: "Salary runs",
+    body: "One month at a time: calculate, compare with last month, send, and somebody else approves. Until a payroll professional has checked the rules, every run is a trial. No money is moved and nothing is filed.",
+    selector: "main h1"
+  },
+  "/app/people/salary/files": {
+    title: "Salary files",
+    body: "Files of approved months for a person to check and upload, and the accounting journal. TimeSphere sends none of them, and no official layout is included.",
+    selector: "main h1"
+  },
+  "/app/people/salary/setup": {
+    title: "Salary set-up",
+    body: "The company's rules, the class of each pay line, work-site states and each person's facts. One person enters, another approves.",
+    selector: "main h1"
+  },
+  "/app/people/salary/declarations": {
+    title: "Tax declarations",
+    body: "What people declare for income tax, beside their proofs. Accept, accept in part or refuse with a reason. No pay is shown here.",
+    selector: "main h1"
+  },
+  "/app/my-tax": {
+    title: "My tax",
+    body: "Choose your regime, declare your claims and upload the proofs. Nothing here is advice.",
+    selector: "main h1"
+  },
+  "/app/my-salary": {
+    title: "My salary",
+    body: "Your own approved salary, month by month, with how each amount was worked out. It is not a payslip.",
+    selector: "main h1"
+  },
   "/app": {
     title: "Your dashboard",
     body: "Everything waiting on you, in one place — hours still to log, approvals in your queue, and how the week is tracking. It changes shape by role, so you only ever see your own work.",
@@ -147,6 +177,26 @@ const DESTINATION_COPY: Record<string, { title: string; body: string; selector?:
     title: "Security insights",
     body: "Findings your CI posted in, rolled up by severity and repository. This product never runs a scanner itself; it turns what yours reports into tickets with owners.",
     selector: '[data-tour="security-overview"]'
+  },
+  "/app/learning": {
+    title: "Learn",
+    body: "Your courses, the ones you may join yourself, learning paths and your certificates.",
+    selector: "main h1"
+  },
+  "/app/people/learning": {
+    title: "Learning courses",
+    body: "Write lessons and quizzes, put courses into paths, and see how people are getting on.",
+    selector: "main h1"
+  },
+  "/app/benefits": {
+    title: "My benefits",
+    body: "The plans you have, what you and the company pay a month, whom they cover, and how to claim. When a window is open you choose here.",
+    selector: "main h1"
+  },
+  "/app/people/benefits": {
+    title: "Benefits",
+    body: "Plans and their costs, yearly windows, the choices waiting for a decision and the monthly insurer file.",
+    selector: "main h1"
   },
   "/app/users": {
     title: "Users",

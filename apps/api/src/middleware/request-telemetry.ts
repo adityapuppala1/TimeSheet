@@ -21,7 +21,7 @@ import type { NextFunction, Request, Response } from "express";
 import { dbTimingStore } from "../config/db-timing.js";
 import { env } from "../config/env.js";
 import { tenantContext } from "../config/tenant-context.js";
-import { redactFeedTokens } from "../utils/log-redact.js";
+import { isBuddyPath, redactBuddyIds, redactFeedTokens, redactMediaTickets } from "../utils/log-redact.js";
 import {
   currentHostSnapshot,
   enqueueApiRequestSample,
@@ -39,9 +39,11 @@ import {
  *
  * `/api/hr/private-cases` is never recorded (programme phase 7 D16): a row holds the user and the route, and admins read this table,
  * so it would say who sent or opened a private report. `/api/hr/performance/peer-requests` for the same reason (phase 6 D13): it would
- * say who answered an anonymous feedback request. Compared without case and with repeated slashes folded, as Express routes.
+ * say who answered an anonymous feedback request. `/api/buddy/stream` is open for minutes, which is no response time, and below it are the
+ * notices that somebody is typing. The rest of Buddy Chat is recorded without the person (userId null): with it, the times of two people's
+ * requests would say who talks to whom. Compared without case and with repeated slashes folded, as Express routes.
  */
-const SKIP_PREFIXES = ["/api/health", "/api/maintenance/api-performance", "/api/hr/private-cases", "/api/hr/performance/peer-requests", "/api/hr/surveys/mine"];
+const SKIP_PREFIXES = ["/api/health", "/api/maintenance/api-performance", "/api/hr/private-cases", "/api/hr/performance/peer-requests", "/api/hr/surveys/mine", "/api/buddy/stream"];
 const isSkipped = (url: string) => {
   const path = url.replaceAll(/\/{2,}/g, "/").toLowerCase();
   return SKIP_PREFIXES.some((prefix) => path.startsWith(prefix));
@@ -62,7 +64,7 @@ function redactIdSegments(pathname: string): string {
 
 export function routePattern(req: Request): string {
   // Feed tokens redacted: the fallback below keeps "<token>.ics" (not a bare hex segment) verbatim.
-  const pathname = redactFeedTokens(req.originalUrl.split("?")[0] || "/").slice(0, 200);
+  const pathname = redactMediaTickets(redactBuddyIds(redactFeedTokens(req.originalUrl.split("?")[0] || "/"))).slice(0, 200);
   const raw = (req as Request & { route?: { path?: unknown } }).route?.path;
   const routePath = typeof raw === "string" ? raw : Array.isArray(raw) && typeof raw[0] === "string" ? raw[0] : null;
 
@@ -123,7 +125,7 @@ export function recordApiRequest(req: Request, res: Response, next: NextFunction
         statusCode: res.statusCode,
         // Populated by requireAuth, which runs per-router AFTER this middleware — so it is read
         // here at the end of the request, never at the start where it would always be undefined.
-        userId: req.user?.id ?? null,
+        userId: isBuddyPath(req.originalUrl) ? null : (req.user?.id ?? null),
         apiRequestAt,
         apiResponseAt: new Date(),
         apiResponseTime: Math.round(finishedAt - startedAt),

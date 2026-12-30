@@ -19,6 +19,9 @@ const settings: HrmsSettingsView = {
   announcementsEnabled: false,
   surveysEnabled: false,
   trainingEnabled: false,
+  benefitsEnabled: false,
+  learningEnabled: false,
+  salaryEnabled: false,
   connectorsEnabled: false,
   positionRequired: false,
   overBudgetRule: "ANYONE",
@@ -29,8 +32,8 @@ const settings: HrmsSettingsView = {
   updatedAt: null
 };
 const status = (entitled: Partial<HrmsStatus["entitled"]>, enabled: Partial<HrmsStatus["enabled"]> = {}): HrmsStatus => ({
-  entitled: { core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: false, performance: true, helpdesk: true, expenses: true, assets: true, pay: false, announcements: true, surveys: false, training: false, connectors: false, ...entitled },
-  enabled: { core: false, documents: false, onboarding: false, offboarding: false, payroll: false, positions: false, hiring: false, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, connectors: false, ...enabled },
+  entitled: { core: true, documents: true, onboarding: true, offboarding: false, payroll: false, positions: false, hiring: false, performance: true, helpdesk: true, expenses: true, assets: true, pay: false, announcements: true, surveys: false, training: false, benefits: false, connectors: false, learning: false, salary: false, ...entitled },
+  enabled: { core: false, documents: false, onboarding: false, offboarding: false, payroll: false, positions: false, hiring: false, performance: false, helpdesk: false, expenses: false, assets: false, pay: false, announcements: false, surveys: false, training: false, benefits: false, connectors: false, learning: false, salary: false, ...enabled },
   documentStorageMb: 0
 });
 const row = (rows: ReturnType<typeof hrmsSwitchRows>, key: string) => rows.find((r) => r.key === key)!;

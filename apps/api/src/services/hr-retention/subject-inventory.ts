@@ -15,14 +15,15 @@
  *     its holder, replaced person, requester or approver; phase 3: a job, a referral they made, an entry they wrote), or
  *     "candidate" (phase 3: somebody who applied, no account), or "via_performance" (phase 6: through their HrPerfEntry or
  *     HrImprovementPlan), or "via_support" (phase 7: through their HrCase or HrExpenseClaim), or "via_joining" (phase 5: through
- *     their pre-joiner record, their account, a document of theirs, or an asset they had), or "via_exit" (phase 8: through their HrExit), or "via_training" (through their HrTrainingRecord). HrPayPerson, like User, IS the person: its id is theirs.
+ *     their pre-joiner record, their account, a document of theirs, or an asset they had), or "via_exit" (phase 8: through their HrExit), or "via_training" (through their HrTrainingRecord), or "via_salary" (through their HrSalaryItem, HrSalaryCorrection or HrSalaryDeclaration). HrPayPerson, like User, IS the person: its id is theirs.
  *   - erase (D11): "delete_row" (the row goes: EmployeeProfile), "null", "crypto_shred" (a sealed value made
  *     unreadable for good: HrDocument's data key as DOCUMENT_PURGE does it; HrChangeRequest.payloadEnc set to "",
  *     the column being NOT NULL), "replace_text" ("Erased" / "Former candidate"), "remove_audit_keys" (JSON_REMOVE of
  *     the free-text keys, HR_AUDIT_FREE_TEXT_KEYS, Task 5) or "keep" (ids, codes, days and statuses: attrition
  *     counts, and the stub row's shape).
  *   - retention: "record" (HrmsSettings.hrRecordRetentionYears after exit, D10), "document_type" (the document
- *     type's retentionYearsAfterExit) or "pre_joiner" (the candidate rule, D10) or "candidate" (HrHiringSettings, phase 3).
+ *     type's retentionYearsAfterExit) or "pre_joiner" (the candidate rule, D10) or "candidate" (HrHiringSettings, phase 3)
+ *     or "salary" (the tax year of the month plus the years set in Salary and tax, never shorter than "record").
  *   - "candidate_rule": a candidate's own data inside a row that also names staff. This anonymiser leaves it; it is erased, and
  *     exported, by services/hr-hiring/candidates.service.ts on the candidate's own clock.
  *   - exportSelf / exportHr (D12): the self edition never carries a probation review, the exit interview, a
@@ -37,6 +38,9 @@
  * (PayrollMonthLock). They are wage records with their own legal retention: the anonymiser never touches them, and they
  * are not in this table. A snapshot holds names, work emails, employee codes and day counts (no bank or PAN). Download
  * my data carries a person's own rows from them (plan 7 D14, Task 5), read from the snapshots, not through this table.
+ *
+ * NOT HR MODELS EITHER, BUT ERASED: Buddy Chat (Buddy*). services/buddy/subject-record.ts says what goes and what the person's own
+ * file carries (investigations: services/buddy/investigations/upkeep.ts; Private chat: services/buddy/private/records.ts); nothing of it is ever in the file HR prepares.
  */
 
 export type HrEraseAction = "delete_row" | "null" | "crypto_shred" | "replace_text" | "remove_audit_keys" | "candidate_rule" | "keep";
@@ -44,9 +48,9 @@ export type HrEraseAction = "delete_row" | "null" | "crypto_shred" | "replace_te
 export interface HrInventoryColumn {
   model: string;
   column: string;
-  subject: "userId" | "subjectUserId" | "preJoinerId" | "via_run" | "via_user_entity" | "via_hiring" | "candidate" | "via_performance" | "via_support" | "via_joining" | "via_exit" | "via_training";
+  subject: "userId" | "subjectUserId" | "preJoinerId" | "via_run" | "via_user_entity" | "via_hiring" | "candidate" | "via_performance" | "via_support" | "via_joining" | "via_exit" | "via_training" | "via_salary";
   erase: HrEraseAction;
-  retention: "record" | "document_type" | "pre_joiner" | "candidate";
+  retention: "record" | "document_type" | "pre_joiner" | "candidate" | "salary";
   exportSelf: boolean;
   exportHr: boolean;
 }
@@ -126,6 +130,29 @@ export const HR_INVENTORY_NON_SUBJECT_MODELS: readonly string[] = Object.freeze(
   "HrTrainingCourse",
   "HrTrainingSession",
   "HrTrainingRule",
+  "HrBenefitPlan",
+  "HrBenefitCost",
+  "HrBenefitWindow",
+  "HrBenefitInsurerFile",
+  // Learning courses: what HR writes, its files, and the rules of a path. What a person does in them is below.
+  "HrLearningCourse",
+  "HrLearningSection",
+  "HrLearningLesson",
+  "HrLearningFile",
+  "HrLearningFilePart",
+  "HrLearningPackage",
+  "HrLearningQuestion",
+  "HrLearningQuizQuestion",
+  "HrLearningPath",
+  "HrLearningPathCourse",
+  "HrLearningPathRule",
+  "HrLearningDraft",
+  // Salary and tax: who works with it and how long it is kept, and the runs. A run holds the company's own totals; what names a person in it is
+  // a plain id. HrSalaryEntry is about the company too, but for the kind PERSON.
+  "HrSalarySettings",
+  "HrSalaryRun",
+  "HrSalaryBonusYear",
+  "HrSalaryFile",
   // Outside services: the keys of a connected one, and the calls still to make. HrServiceTask.externalId of a call that takes something back
   // is the vendor's reference to a person's check or letter. It has to outlive the erasure here, because the vendor deletes by it, and it
   // goes as soon as that is done or a person says so (hr-connectors/leftovers.ts).
@@ -1310,6 +1337,348 @@ export const HR_SUBJECT_INVENTORY: readonly HrInventoryColumn[] = Object.freeze(
     ...model("HrTrainingCertificate", "via_training", "record", {
       id: KEEP_HIDDEN,
       recordId: KEEP_HIDDEN,
+      nameEnc: NULL_HIDDEN,
+      mime: KEEP_HIDDEN,
+      sizeBytes: KEEP_HIDDEN,
+      sha256: NULL_HIDDEN,
+      storageKey: KEEP_HIDDEN,
+      dataKeyEnc: ["crypto_shred", false, false],
+      shreddedAt: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN
+    }),
+
+    // Benefits. The export rows come from hr-benefits/subject-record.ts. What a closed insurer file said stays as an empty line.
+    ...model("HrBenefitEvent", "userId", "record", {
+      id: ROW_GONE,
+      userId: ROW_GONE,
+      openKey: ROW_GONE,
+      detailsEnc: ROW_GONE,
+      createdAt: ROW_GONE,
+      updatedAt: ROW_GONE
+    }),
+    ...model("HrBenefitFamilyMember", "userId", "record", {
+      id: ROW_GONE,
+      userId: ROW_GONE,
+      detailsEnc: ROW_GONE,
+      agreedEnc: ROW_GONE,
+      pendingEnc: ROW_GONE,
+      removedAt: ROW_GONE,
+      version: ROW_GONE,
+      createdAt: ROW_GONE,
+      updatedAt: ROW_GONE
+    }),
+    ...model("HrBenefitEnrolment", "userId", "record", {
+      id: ROW_GONE,
+      userId: ROW_GONE,
+      slot: ROW_GONE,
+      choice: ROW_GONE,
+      planId: ROW_GONE,
+      level: ROW_GONE,
+      costId: ROW_GONE,
+      currency: ROW_GONE,
+      employeeAmount: ROW_GONE,
+      employerAmount: ROW_GONE,
+      allowanceAmount: ROW_GONE,
+      occasionKind: ROW_GONE,
+      occasionId: ROW_GONE,
+      status: ROW_GONE,
+      openKey: ROW_GONE,
+      startsOn: ROW_GONE,
+      endsOn: ROW_GONE,
+      endReason: ROW_GONE,
+      leftOn: ROW_GONE,
+      leftFinal: ROW_GONE,
+      deskToldAt: ROW_GONE,
+      decidedById: ROW_GONE,
+      decidedAt: ROW_GONE,
+      rejectReason: ROW_GONE,
+      memberNumberEnc: ROW_GONE,
+      version: ROW_GONE,
+      createdAt: ROW_GONE,
+      updatedAt: ROW_GONE
+    }),
+    ...model("HrBenefitCovered", "userId", "record", {
+      enrolmentId: ROW_GONE,
+      memberId: ROW_GONE,
+      userId: ROW_GONE
+    }),
+    ...model("HrBenefitNominee", "userId", "record", {
+      id: ROW_GONE,
+      enrolmentId: ROW_GONE,
+      userId: ROW_GONE,
+      position: ROW_GONE,
+      detailsEnc: ROW_GONE
+    }),
+    ...model("HrBenefitFile", "userId", "record", {
+      id: KEEP_HIDDEN,
+      planId: KEEP_HIDDEN,
+      enrolmentId: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      nameEnc: NULL_HIDDEN,
+      mime: KEEP_HIDDEN,
+      sizeBytes: KEEP_HIDDEN,
+      sha256: NULL_HIDDEN,
+      storageKey: KEEP_HIDDEN,
+      dataKeyEnc: ["crypto_shred", false, false],
+      shreddedAt: KEEP_HIDDEN,
+      uploadedById: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN
+    }),
+    ...model("HrBenefitInsurerLine", "userId", "record", {
+      id: KEEP_HIDDEN,
+      fileId: KEEP_HIDDEN,
+      planId: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      enrolmentId: KEEP_HIDDEN,
+      memberKey: KEEP_HIDDEN,
+      position: KEEP_HIDDEN,
+      change: KEEP_HIDDEN,
+      detailsEnc: NULL_HIDDEN
+    }),
+
+    // Learning courses. The export rows come from hr-learning/subject-record.ts.
+    ...model("HrLearningProgress", "userId", "record", {
+      recordId: ROW_GONE,
+      lessonId: ROW_GONE,
+      userId: ROW_GONE,
+      openedAt: ROW_GONE,
+      doneAt: ROW_GONE,
+      positionSeconds: ROW_GONE,
+      extraAttempts: ROW_GONE,
+      scorm: ROW_GONE,
+      updatedAt: ROW_GONE
+    }),
+    ...model("HrLearningAttempt", "userId", "record", {
+      id: ROW_GONE,
+      recordId: ROW_GONE,
+      lessonId: ROW_GONE,
+      userId: ROW_GONE,
+      number: ROW_GONE,
+      openKey: ROW_GONE,
+      sheetEnc: ROW_GONE,
+      answersEnc: ROW_GONE,
+      passPercent: ROW_GONE,
+      startedAt: ROW_GONE,
+      endsAt: ROW_GONE,
+      finishedAt: ROW_GONE,
+      scorePercent: ROW_GONE,
+      passed: ROW_GONE,
+      late: ROW_GONE
+    }),
+    ...model("HrLearningPathEnrolment", "userId", "record", {
+      id: ROW_GONE,
+      pathId: ROW_GONE,
+      userId: ROW_GONE,
+      status: ROW_GONE,
+      ruleId: ROW_GONE,
+      assignedById: ROW_GONE,
+      createdAt: ROW_GONE,
+      completedAt: ROW_GONE,
+      doneToldAt: ROW_GONE
+    }),
+    ...model("HrLearningAuthor", "userId", "record", {
+      kind: ROW_GONE,
+      subjectId: ROW_GONE,
+      userId: ROW_GONE,
+      createdAt: ROW_GONE
+    }),
+    ...model("HrLearningCertificate", "userId", "record", {
+      id: ROW_GONE,
+      number: ROW_GONE,
+      recordId: ROW_GONE,
+      courseId: ROW_GONE,
+      userId: ROW_GONE,
+      personName: ROW_GONE,
+      courseTitle: ROW_GONE,
+      issuedOn: ROW_GONE,
+      expiresOn: ROW_GONE,
+      createdAt: ROW_GONE
+    }),
+    ...model("HrLearningSuggestion", "userId", "record", {
+      id: ROW_GONE,
+      courseId: ROW_GONE,
+      userId: ROW_GONE,
+      managerId: ROW_GONE,
+      openKey: ROW_GONE,
+      note: ROW_GONE,
+      status: ROW_GONE,
+      createdAt: ROW_GONE,
+      answeredAt: ROW_GONE
+    }),
+
+    // Salary and tax. The export rows come from hr-salary/subject-record.ts, which also has the clock of these records.
+    ...model("HrSalaryEntry", "userId", "salary", {
+      id: ROW_GONE,
+      kind: ROW_GONE,
+      subject: ROW_GONE,
+      name: ROW_GONE,
+      userId: ROW_GONE,
+      fromMonth: ROW_GONE,
+      state: ROW_GONE,
+      liveKey: ROW_GONE,
+      values: ROW_GONE,
+      detailsEnc: ROW_GONE,
+      proposedById: ROW_GONE,
+      decidedById: ROW_GONE,
+      decidedAt: ROW_GONE,
+      noteEnc: ROW_GONE,
+      createdAt: ROW_GONE,
+      updatedAt: ROW_GONE
+    }),
+    ...model("HrSalaryItem", "userId", "salary", {
+      id: KEEP_HIDDEN,
+      kind: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      month: KEEP_HIDDEN,
+      state: KEEP_HIDDEN,
+      version: KEEP_HIDDEN,
+      detailsEnc: NULL_HIDDEN,
+      writerIds: KEEP_HIDDEN,
+      fromRunId: KEEP_HIDDEN,
+      createdById: KEEP_HIDDEN,
+      updatedById: KEEP_HIDDEN,
+      erasedAt: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN,
+      updatedAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryGiveUp", "via_salary", "salary", {
+      id: KEEP_HIDDEN,
+      itemId: KEEP_HIDDEN,
+      correctionId: KEEP_HIDDEN,
+      how: KEEP_HIDDEN,
+      byId: KEEP_HIDDEN,
+      inRunId: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryMovement", "via_salary", "salary", {
+      id: KEEP_HIDDEN,
+      itemId: KEEP_HIDDEN,
+      runId: KEEP_HIDDEN,
+      month: KEEP_HIDDEN,
+      amountsEnc: NULL_HIDDEN,
+      createdAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryResult", "userId", "salary", {
+      id: KEEP_HIDDEN,
+      runId: KEEP_HIDDEN,
+      calcId: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      state: KEEP_HIDDEN,
+      refusalCode: KEEP_HIDDEN,
+      refusalEnc: NULL_HIDDEN,
+      mac: KEEP_HIDDEN,
+      ruleIds: KEEP_HIDDEN,
+      engineVersion: KEEP_HIDDEN,
+      inputEnc: NULL_HIDDEN,
+      resultEnc: NULL_HIDDEN,
+      sumsEnc: NULL_HIDDEN,
+      erasedAt: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryBonusLine", "userId", "salary", {
+      id: KEEP_HIDDEN,
+      bonusId: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      state: KEEP_HIDDEN,
+      dataEnc: NULL_HIDDEN,
+      itemId: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalarySettlement", "userId", "salary", {
+      id: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      exitId: KEEP_HIDDEN,
+      liveKey: KEEP_HIDDEN,
+      lastDay: KEEP_HIDDEN,
+      decisionsEnc: NULL_HIDDEN,
+      decidedById: KEEP_HIDDEN,
+      wagesDueOn: KEEP_HIDDEN,
+      gratuityDueOn: KEEP_HIDDEN,
+      wagesPaidOn: KEEP_HIDDEN,
+      wagesRef: KEEP_HIDDEN,
+      gratuityPaidOn: KEEP_HIDDEN,
+      gratuityRef: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN,
+      updatedAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryNote", "userId", "salary", {
+      id: ROW_GONE,
+      runId: ROW_GONE,
+      userId: ROW_GONE,
+      code: ROW_GONE,
+      mac: ROW_GONE,
+      noteEnc: ROW_GONE,
+      createdById: ROW_GONE,
+      createdAt: ROW_GONE,
+      updatedAt: ROW_GONE
+    }),
+    ...model("HrSalaryCorrection", "userId", "salary", {
+      id: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      forMonth: KEEP_HIDDEN,
+      state: KEEP_HIDDEN,
+      version: KEEP_HIDDEN,
+      openKey: KEEP_HIDDEN,
+      mac: KEEP_HIDDEN,
+      detailsEnc: NULL_HIDDEN,
+      noteEnc: NULL_HIDDEN,
+      decidedById: KEEP_HIDDEN,
+      decidedAt: KEEP_HIDDEN,
+      inRunId: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN,
+      updatedAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryDeclaration", "userId", "salary", {
+      id: KEEP_HIDDEN,
+      userId: KEEP_HIDDEN,
+      taxYear: KEEP_HIDDEN,
+      version: KEEP_HIDDEN,
+      submittedAt: KEEP_HIDDEN,
+      openUntil: NULL_HIDDEN,
+      openedById: KEEP_HIDDEN,
+      erasedAt: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN,
+      updatedAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryTaxChoice", "via_salary", "salary", {
+      id: ROW_GONE,
+      declarationId: ROW_GONE,
+      liveKey: ROW_GONE,
+      regime: ROW_GONE,
+      chosenAt: ROW_GONE
+    }),
+    ...model("HrSalaryClaim", "via_salary", "salary", {
+      id: KEEP_HIDDEN,
+      declarationId: KEEP_HIDDEN,
+      state: KEEP_HIDDEN,
+      detailsEnc: NULL_HIDDEN,
+      reasonEnc: NULL_HIDDEN,
+      decidedById: KEEP_HIDDEN,
+      decidedAt: KEEP_HIDDEN,
+      withdrawnAt: KEEP_HIDDEN,
+      createdAt: KEEP_HIDDEN,
+      updatedAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryPreviousIncome", "via_salary", "salary", {
+      id: KEEP_HIDDEN,
+      declarationId: KEEP_HIDDEN,
+      state: KEEP_HIDDEN,
+      detailsEnc: NULL_HIDDEN,
+      reasonEnc: NULL_HIDDEN,
+      decidedById: KEEP_HIDDEN,
+      decidedAt: KEEP_HIDDEN,
+      withdrawnAt: KEEP_HIDDEN,
+      replacesId: KEEP_HIDDEN,
+      releasedAt: KEEP_HIDDEN,
+      releasedById: KEEP_HIDDEN,
+      changeReasonEnc: NULL_HIDDEN,
+      createdAt: KEEP_HIDDEN,
+      updatedAt: KEEP_HIDDEN
+    }),
+    ...model("HrSalaryProof", "via_salary", "salary", {
+      id: KEEP_HIDDEN,
+      declarationId: KEEP_HIDDEN,
+      itemId: KEEP_HIDDEN,
       nameEnc: NULL_HIDDEN,
       mime: KEEP_HIDDEN,
       sizeBytes: KEEP_HIDDEN,

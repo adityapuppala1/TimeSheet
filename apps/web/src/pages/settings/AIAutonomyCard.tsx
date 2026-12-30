@@ -52,6 +52,7 @@ import { Switch } from "../../components/ui/switch";
 import { toast } from "../../components/ui/toaster";
 import { runInBackground } from "../../lib/run-in-background";
 import { settingsApi, type AutonomyCatalogue, type AutonomyEntry, type AutonomyLevel, type CapabilityControl } from "../../services/api";
+import { BUDDY_SETTINGS_KEY, BUDDY_STATUS_KEY } from "../../services/buddy-api";
 import { HR_ORG_KEY } from "../../services/hr-org-api";
 
 const CATALOGUE_KEY = ["ai-autonomy"] as const;
@@ -61,7 +62,8 @@ const GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] ite
 const ALSO_STALE: Record<CapabilityControl["source"], QueryKey[]> = {
   ai: [["settings", "ai"], ["settings", "effective-flags"]],
   hrms: [HR_ORG_KEY],
-  attendance: [["attendance-admin", "settings"], ["attendance"]]
+  attendance: [["attendance-admin", "settings"], ["attendance"]],
+  buddy: [BUDDY_SETTINGS_KEY, BUDDY_STATUS_KEY]
 };
 
 const serverMessage = (error: unknown, fallback: string): string =>

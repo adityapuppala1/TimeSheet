@@ -92,6 +92,7 @@ describe("offers", () => {
 
   it("warns about the basic share and the budget without stopping", () => {
     expect(liveChecks(draft, 50, null)).toEqual([{ kind: "BASIC_SHARE", ok: true, text: "Basic pay is 50% of the total, which meets your setting." }]);
+    expect(liveChecks({ ...draft, lines: [{ label: "Basic", amount: "4,00,000", basic: true }, { label: "Allowance", amount: "6,00,000", basic: false }] }, 50, null)[0]).toMatchObject({ ok: false, text: expect.stringContaining("Excluded parts") });
     expect(liveChecks(draft, 60, { currency: "INR", min: 1, max: 2 }).map((c) => c.ok)).toEqual([false, false]);
   });
 

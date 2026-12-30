@@ -145,6 +145,8 @@ export async function hrInsightsAiOn(): Promise<{ brief: boolean; questions: boo
 /** Wording of an announcement, and the themes of a survey's own words: each while its switch is on and AI is set up, allowed and within budget. */
 export const hrAnnouncementWordingOn = async (): Promise<boolean> => (await switchesIn(prisma)).ANNOUNCEMENT_WORDING && (await isHrOrgMatchAiReady());
 export const hrSurveyThemesOn = async (): Promise<boolean> => (await switchesIn(prisma)).SURVEY_THEMES && (await isHrOrgMatchAiReady());
+/** Course outlines and questions from a document, on the same terms. */
+export const hrCourseDraftOn = async (): Promise<boolean> => (await switchesIn(prisma)).COURSE_DRAFT && (await isHrOrgMatchAiReady());
 
 /** Phase 2 D11: a draft the requester edits. The caller has checked that they may raise a requisition. */
 export async function draftHrJobDescriptionWithAi(facts: HrJobDraftFacts, userId: string): Promise<HrJobDraft> {

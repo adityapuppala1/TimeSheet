@@ -16,6 +16,7 @@ import { z } from "zod";
 import { accountTypes, permissions, resolveHeldRoles, roles, type AccountType, type RoleName } from "@timesheet/shared";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { awaitsFirstPassword, voidOutstandingResetTokens } from "../services/reset-token.service.js";
 import { issueSetPasswordLink } from "../services/set-password-link.service.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
@@ -42,13 +43,17 @@ import { guardWorkEmailChange } from "../services/hr-profile/email-swap.js";
 import { syncHrChecklistSubjectSafely } from "../services/hr-checklists/checklist-sync.js";
 import { deactivateUserTx, revokeUserAccess, type UserAccessCause } from "../services/user-access.service.js";
 import { assertNotReactivatingErased } from "../services/hr-erased.js";
+import { ACTOR_TX, gainsPower, lockActor, noteSignIn, orBusy, type Actor, type By } from "../services/sign-in-people.js";
 import { signInResetBy } from "../services/sign-in-reset.js";
+import { endPrivateAfterReset, tellPrivateEnded } from "../services/buddy/private/end.js";
+import { tellSignInChangedFor } from "../services/sign-in-changes.js";
 import {
   ANY_ROLE,
   checkedProfileFields,
   createUser,
   employeeCodeClash,
   replaceHeldRoles,
+  sendInviteEmail,
   sendWelcomeEmail,
   type CreateUserInput
 } from "../services/user-create.service.js";
@@ -70,6 +75,8 @@ import {
   type AuthorityTarget,
   type GrantContext
 } from "../services/user-authority.service.js";
+
+const USER_BUSY = "Someone else is changing this person right now. Try again.";
 
 export const userRouter = Router();
 userRouter.use(requireAuth, requirePermission(permissions.USERS_MANAGE));
@@ -98,7 +105,7 @@ async function rekeyNewHrHolder(actorId: string, user: { id: string; name: strin
   try {
     await endSessionsOf(user.id);
     sessionsEnded = true;
-    const resetUrl = await issueSetPasswordLink(user.id, HR_GRANT_LINK_TTL_MS);
+    const resetUrl = await issueSetPasswordLink(user, HR_GRANT_LINK_TTL_MS);
     const result = await dispatchTransactional({
       to: user.email,
       templateKey: "reset",
@@ -128,26 +135,50 @@ async function rekeyIfNewHrHolder(
 }
 
 /**
+ * The links that are out went to the old address, or could be used by somebody else after the new password: they end with the change. Says whether one of them was for a first
+ * password, so that the person needs a new one. A new HR holder gets one anyway (rekeyNewHrHolder).
+ */
+async function voidEarlierLinks(tx: Prisma.TransactionClient, userId: string, { resets, grantsHrRole }: { resets: boolean; grantsHrRole: boolean }): Promise<boolean> {
+  if (!resets) return false;
+  const owed = !grantsHrRole && (await awaitsFirstPassword(tx, userId));
+  await voidOutstandingResetTokens(userId, tx);
+  return owed;
+}
+
+/**
+ * PATCH's `newLink` field, only when the change of address voided the link that somebody was to choose their first password with. A new one goes to the new address, by the mail that
+ * new people get. `sent: false` tells the admin to point them at Forgot password.
+ */
+async function linkToNewAddress(owed: boolean, actorId: string, user: { id: string; name: string; email: string; status: string }): Promise<{ newLink?: { sent: boolean } }> {
+  if (!owed || user.status !== "ACTIVE") return {};
+  // Never throws: the change is saved.
+  const { ok, status } = await sendInviteEmail(user);
+  await audit(actorId, ok ? "user.welcome_resent" : "user.welcome_failed", "User", user.id, { template: "user.invite", status });
+  return { newLink: { sent: ok } };
+}
+
+/**
  * Runs `write` while holding the target's User row lock, after re-reading the roles it holds and
  * re-running the act-on rule against them. The route's guard judged a row read earlier; a super
  * admin's concurrent PATCH may have granted HR or SUPER_ADMIN since (re-keying the account), and a
  * write landing after that would act on an account this actor may no longer touch — a password
  * reset would hand an ADMIN a password to a fresh HR account. So it is refused (409), not re-judged.
+ * The actor is asked again as well (lockActor), and `by` is who was behind the change.
  * Keep `write` to database work on `tx`: hash before calling, so the lock is held briefly.
  */
 async function writeUnderActOnLock<T>(
-  actor: Parameters<typeof actOnRefusal>[0],
+  actor: Actor & Parameters<typeof actOnRefusal>[0],
   targetId: string,
-  write: (tx: Prisma.TransactionClient) => Promise<T>
+  write: (tx: Prisma.TransactionClient, by: () => Promise<By>) => Promise<T>
 ): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${targetId} FOR UPDATE`;
+    const by = await lockActor(tx, actor, [targetId]);
     const locked = await tx.user.findUnique({ where: { id: targetId }, select: AUTHORITY_TARGET_SELECT });
     if (!locked) throw new AppError(404, "User not found");
     const refusal = actOnRefusal(actor, toAuthorityTarget(locked));
     if (refusal) throw new AppError(409, `This person's roles changed while you were working. ${refusal}`);
-    return write(tx);
-  });
+    return write(tx, by);
+  }, ACTOR_TX).catch(orBusy(USER_BUSY));
 }
 
 /** Same members, any order. */
@@ -474,13 +505,13 @@ function bulkSkipReason(actor: { id: string; role: string }, target: Parameters<
 type BulkTarget = { id: string; name: string; email: string; status: string };
 type BulkContext = {
   /** Re-checked against each target under its row lock (writeUnderActOnLock). */
-  actor: Parameters<typeof actOnRefusal>[0];
+  actor: Actor & Parameters<typeof actOnRefusal>[0];
   password?: string;
   generatedPasswords: Array<{ id: string; name: string; email: string; password: string }>;
 };
 
-async function endSessionsOf(userId: string): Promise<void> {
-  await prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+async function endSessionsOf(userId: string, db: Pick<Prisma.TransactionClient, "session"> = prisma): Promise<void> {
+  await db.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
 /** One function per bulk action. Each answers null when applied, or the reason it skipped that person.
@@ -490,12 +521,14 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
   ACTIVATE: async (target, { actor }) => {
     // Review SF1: no credential from before the deactivation comes back with the account.
     await revokeBeforeReactivation(target.status, "ACTIVE", target.id, "bulk");
-    await writeUnderActOnLock(actor, target.id, async (tx) => {
+    await writeUnderActOnLock(actor, target.id, async (tx, by) => {
       // Plan 6 D20: never an erased former employee (under the row lock writeUnderActOnLock took; the status re-read with it).
       const current = await tx.user.findUnique({ where: { id: target.id }, select: { status: true } });
       await assertNotReactivatingErased(tx, target.id, current?.status ?? target.status, "ACTIVE");
+      if (current?.status !== "ACTIVE") await noteSignIn(tx, await by(), "ACTIVE", { ofId: target.id });
       return tx.user.update({ where: { id: target.id }, data: { status: "ACTIVE" } });
     });
+    if (target.status !== "ACTIVE") await tellSignInChangedFor(target.id);
     return null;
   },
   DEACTIVATE: async (target, { actor }) => {
@@ -516,15 +549,22 @@ const BULK_ACTIONS: Record<BulkAction, (target: BulkTarget, ctx: BulkContext) =>
     const nextPassword = password || generateTempPassword();
     // Hashed before the lock is taken: bcrypt is the slow part, and the lock should be short.
     const passwordHash = await hashPassword(nextPassword);
-    await writeUnderActOnLock(actor, target.id, (tx) =>
-      tx.user.update({ where: { id: target.id }, data: { passwordHash, mustChangePassword: true, ...signInResetBy(actor.id, target.id) } })
-    );
-    // Same reasoning as the emailed-reset path (auth.service.ts#resetPassword): the reason
-    // an admin resets somebody's password is usually that the account is compromised, and
-    // a new hash alone evicts nobody — an attacker's refresh token keeps rotating for the
-    // rest of the session's 30 days. ALL sessions, not "all but the current": the actor
-    // here is the admin, never the target.
-    await endSessionsOf(target.id);
+    const ended = await writeUnderActOnLock(actor, target.id, async (tx, by) => {
+      await noteSignIn(tx, await by(), "PASSWORD", { ofId: target.id });
+      // A link mailed before this must not set another password after it.
+      await voidOutstandingResetTokens(target.id, tx);
+      await tx.user.update({ where: { id: target.id }, data: { passwordHash, mustChangePassword: true, ...signInResetBy(actor.id, target.id) } });
+      // Same reasoning as the emailed-reset path (auth.service.ts#resetPassword): the reason
+      // an admin resets somebody's password is usually that the account is compromised, and
+      // a new hash alone evicts nobody — an attacker's refresh token keeps rotating for the
+      // rest of the session's 30 days. ALL sessions, not "all but the current": the actor
+      // here is the admin, never the target. In the same transaction: a session that outlives the
+      // password it came from, even for a moment, could still make a change.
+      await endSessionsOf(target.id, tx);
+      return endPrivateAfterReset(tx, actor.id, target.id);
+    });
+    await tellSignInChangedFor(target.id);
+    tellPrivateEnded(ended);
     if (!password) generatedPasswords.push({ id: target.id, name: target.name, email: target.email, password: nextPassword });
     return null;
   },
@@ -591,7 +631,7 @@ userRouter.post("/bulk-action", validate(bulkActionSchema), async (req, res) => 
       if (action === "DEACTIVATE" || action === "DELETE") {
         await assertNotLastSuperAdmin(toAuthorityTarget(target), { status: "INACTIVE", deleted: action === "DELETE" });
       }
-      const refusal = await BULK_ACTIONS[action](target, { actor: req.user!, password, generatedPasswords });
+      const refusal = await BULK_ACTIONS[action](target, { actor: { ...req.user!, sessionId: req.sessionId }, password, generatedPasswords });
       if (refusal) skipped.push({ id: target.id, name: target.name, reason: refusal });
       else done.push(target.id);
     } catch (err) {
@@ -772,26 +812,34 @@ async function createImportedUser(
   const passwordProblem = typed ? passwordPolicyProblem(typed, { email: row.email }) : null;
   if (passwordProblem) throw new Error(passwordProblem);
 
+  const passwordHash = await hashPassword(typed ?? generateTempPassword());
   try {
-    return await prisma.user.create({
-      data: {
-        name: row.name,
-        email: row.email,
-        roleId: role.id,
-        status: row.status ?? "ACTIVE",
-        ...(accountType ? { accountType } : {}),
-        passwordHash: await hashPassword(typed ?? generateTempPassword()),
-        // Whether the CSV carried a password (the uploader knows it) or one was generated
-        // (nobody knows it — an admin reset hands it over later), the person should choose
-        // their own at first sign-in.
-        mustChangePassword: true,
-        ...profileData(row, siteId),
-        notificationPreference: { create: {} },
-        // The account holds the role it was created with — see services/user-authority.service.ts
-        // for why a missing row mattered. Nested, so the user and the row land together.
-        userRoles: { create: { roleId: role.id } }
-      }
-    });
+    return await prisma.$transaction(async (tx) => {
+      const by = await (await lockActor(tx, actor))();
+      const user = await tx.user.create({
+        data: {
+          name: row.name,
+          email: row.email,
+          roleId: role.id,
+          status: row.status ?? "ACTIVE",
+          ...(accountType ? { accountType } : {}),
+          passwordHash,
+          // Whether the CSV carried a password (the uploader knows it) or one was generated
+          // (nobody knows it — an admin reset hands it over later), the person should choose
+          // their own at first sign-in.
+          mustChangePassword: true,
+          ...profileData(row, siteId),
+          notificationPreference: { create: {} },
+          // The account holds the role it was created with — see services/user-authority.service.ts
+          // for why a missing row mattered. Nested, so the user and the row land together.
+          userRoles: { create: { roleId: role.id } }
+        }
+      });
+      await noteSignIn(tx, by, "CREATED", { ofId: user.id });
+      // A generated one is shown to nobody here.
+      if (typed) await noteSignIn(tx, by, "PASSWORD", { ofId: user.id });
+      return user;
+    }, ACTOR_TX).catch(orBusy("Someone else is changing accounts right now. Import this row again."));
   } catch (error) {
     throw uniqueClash(error, row);
   }
@@ -1344,7 +1392,7 @@ async function probationPatchRules(data: PatchData): Promise<{ endRequestOnly: b
 
 /** A PATCH transaction lost to lock contention (it waits on the same User row as an HR change and a
  *  profile save, D12): 409, nothing written, safe to retry; never a 500. */
-const userBusy = () => new AppError(409, "Someone else is changing this person right now. Try again.", { code: "USER_BUSY" });
+const userBusy = () => new AppError(409, USER_BUSY, { code: "USER_BUSY" });
 
 /**
  * 7.0.0: join date (any user manager) and birthday (super admins only: the birth year is private).
@@ -1443,6 +1491,9 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   const probationRules = await probationPatchRules(data);
   let probationEndFrozen = false;
   let typeChange: ReturnType<typeof accountTypeChange> = null;
+  let signInChanged = false;
+  let owesLink = false;
+  let privateEnded = 0;
   // Plan 6 C12: likewise for a last working day (People (HR) offboarding on), read before the transaction.
   const lastDayExitOnly = await lastDayNeedsExit(data.lastWorkingDate !== undefined);
 
@@ -1452,6 +1503,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // it is locked WITH the subject, in one ascending statement (D12). Locked whenever one is sent, not
   // only when it differs from the row read above: that read is outside the lock and may be stale.
   const managerLock = [data.managerId].filter((id): id is string => typeof id === "string");
+  const morePower = gainsPower(target.heldRoles, newHeldRoleNames);
   // Review SF1: a reactivation revokes the old credentials before the write.
   await revokeBeforeReactivation(row.status, data.status, targetId, "admin");
 
@@ -1463,10 +1515,10 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       // The guards above judged the held roles read at the top. Lock the row and re-read them: if a
       // concurrent PATCH changed them since (granted HR, say, which only a super admin may then act on),
       // every check above was answered for a different account, so the edit is refused, not re-judged.
-      // The lock is D12's (lockProfileSubject: the subject's User row, plus the new manager's; this
-      // transaction audits nobody, so no actor row): an HR change, a profile save and this PATCH
-      // serialise on it.
-      await lockProfileSubject(tx, targetId, undefined, ...managerLock);
+      // The lock is D12's (as lockProfileSubject: the subject's User row, plus the new manager's, in the
+      // order of their ids): an HR change, a profile save and this PATCH serialise on it. With it the
+      // actor is asked again, and is still the one who may do this.
+      const changedBy = await lockActor(tx, { ...req.user!, sessionId: req.sessionId }, [targetId, ...managerLock]);
       const locked = await tx.user.findUnique({
         where: { id: targetId },
         select: { ...AUTHORITY_TARGET_SELECT, email: true, accountType: true, isAgent: true, dateOfBirth: dateOfBirthNeedsRequest, lastWorkingDate: lastDayExitOnly, ...PROBATION_FREEZE_SELECT }
@@ -1495,19 +1547,31 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
       // a sensitive HR request about the person waits, and is recorded for the bank cooling and the
       // 30-day old-address notices. Through `tx`, after the lock: a request committed before the lock
       // was granted is seen, and one made after waits for this commit, then meets the cooling.
-      if (data.email && data.email.toLowerCase() !== locked.email.toLowerCase()) {
-        await guardWorkEmailChange(tx, locked.id, locked.email, new Date());
-      }
-      const resets = grantsHrRole || (data.email !== undefined && data.email.toLowerCase() !== locked.email.toLowerCase());
+      const addressChanged = data.email !== undefined && data.email.toLowerCase() !== locked.email.toLowerCase();
+      if (addressChanged) await guardWorkEmailChange(tx, locked.id, locked.email, new Date());
+      const resets = grantsHrRole || addressChanged;
+      const back = data.status === "ACTIVE" && locked.status !== "ACTIVE";
+      signInChanged = resets || back;
+      if (back) await noteSignIn(tx, await changedBy(), "ACTIVE", { ofId: targetId });
+      if (addressChanged) await noteSignIn(tx, await changedBy(), "EMAIL", { ofId: targetId });
+      if (grantsHrRole) await noteSignIn(tx, await changedBy(), "PASSWORD", { ofId: targetId });
+      if (morePower) await noteSignIn(tx, await changedBy(), "ROLE", { ofId: targetId });
+      if (typeChange) await noteSignIn(tx, await changedBy(), "TYPE", { ofId: targetId });
+      // With the password it came from, not after it (rekeyNewHrHolder says so in the audit).
+      if (grantsHrRole) await endSessionsOf(targetId, tx);
+      owesLink = await voidEarlierLinks(tx, targetId, { resets, grantsHrRole });
       const updated = await tx.user
         .update({ where: { id: targetId }, data: { ...data, ...(resets ? signInResetBy(req.user!.id, targetId) : {}) }, include: { role: true }, omit: { gender: false } })
         .catch((e: unknown) => {
           throw employeeCodeClash(e, data.employeeCode);
         });
       if (newHeldRoleNames) await replaceHeldRoles(updated.id, newHeldRoleNames, tx);
+      privateEnded = await endPrivateAfterReset(tx, req.user!.id, targetId, resets);
       return updated;
     }, userBusy);
   await audit(req.user!.id, "user.updated", "User", user.id, auditablePatch(req.body));
+  if (signInChanged) await tellSignInChangedFor(user.id);
+  tellPrivateEnded(privateEnded);
   await auditSelfGrant(req.user!.id, user.id, selfGranted, selfRemoved);
   await auditAccountTypeChange(req.user!.id, user.id, typeChange);
   await auditProbationEndFrozen(req.user!.id, user.id, probationEndFrozen);
@@ -1516,6 +1580,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   // Plan 6 D8: a PATCH that deactivates ends the person's access too, after the commit (it used to leave sessions alive).
   await revokeAccessAfterPatch(data.status, user.id);
   const rekeyReport = await rekeyIfNewHrHolder(grantsHrRole, req.user!.id, user);
+  const newLink = await linkToNewAddress(owesLink, req.user!.id, user);
   if (req.body.status && req.body.status !== row.status) await syncSeatsAfterChange();
 
   // The person just became individually covered by the face policy — tell them now, not at
@@ -1530,7 +1595,7 @@ userRouter.patch("/:id", validate(patchSchema), async (req, res) => {
   }
 
   // Never the raw row: it carries the password hash and the two-factor secrets.
-  res.json({ ...withoutUserSecrets(user), ...rekeyReport });
+  res.json({ ...withoutUserSecrets(user), ...rekeyReport, ...newLink });
 });
 
 /** What the edit dialog warns about before a super admin changes the account type. Counts only. */
@@ -1552,7 +1617,7 @@ userRouter.delete("/:id", async (req, res) => {
   assertMayActOn(req.user!, target);
   assertNotSelfLockout(req.user!, id, "delete");
   await assertNotLastSuperAdmin(target, { deleted: true });
-  const deleted = await writeUnderActOnLock(req.user!, id, (tx) =>
+  const deleted = await writeUnderActOnLock({ ...req.user!, sessionId: req.sessionId }, id, (tx) =>
     tx.user.update({ where: { id }, data: { deletedAt: new Date(), status: "INACTIVE" } })
   );
   // Removing somebody frees a seat, and a customer who is billed for people who left will
@@ -1588,20 +1653,24 @@ userRouter.post("/:id/reset-password", async (req, res) => {
   // write; writeUnderActOnLock re-reads it under the row lock, so a super admin's concurrent HR grant
   // (which re-keys the account) cannot be overwritten with a password this actor is about to be shown.
   const passwordHash = await hashPassword(password);
-  await writeUnderActOnLock(req.user!, String(req.params.id), (tx) =>
-    tx.user.update({
+  // See the bulk RESET_PASSWORD case: a new hash on its own does not evict whoever prompted the
+  // reset, so every session of the target ends with it, including the one on their own phone.
+  const ended = await writeUnderActOnLock({ ...req.user!, sessionId: req.sessionId }, String(req.params.id), async (tx, by) => {
+    // Also of one's own: this asks for no present password.
+    await noteSignIn(tx, await by(), "PASSWORD", { ofId: String(req.params.id) });
+    // A link mailed before this must not set another password after it.
+    await voidOutstandingResetTokens(String(req.params.id), tx);
+    await tx.user.update({
       where: { id: String(req.params.id) },
       // Admin-known passwords are temporary by definition — prompt the person to pick their own.
       data: { passwordHash, mustChangePassword: true, ...signInResetBy(req.user!.id, String(req.params.id)) }
-    })
-  );
-  // See the bulk RESET_PASSWORD case: a new hash on its own does not evict whoever prompted the
-  // reset, so every session of the target ends here — including the one on their own phone.
-  await prisma.session.updateMany({
-    where: { userId: String(req.params.id), revokedAt: null },
-    data: { revokedAt: new Date() }
+    });
+    await endSessionsOf(String(req.params.id), tx);
+    return endPrivateAfterReset(tx, req.user!.id, String(req.params.id));
   });
   await audit(req.user!.id, "user.password_reset", "User", String(req.params.id));
+  await tellSignInChangedFor(String(req.params.id));
+  tellPrivateEnded(ended);
   res.json({
     message: "Password reset. They've been signed out everywhere.",
     generatedPassword: provided ? null : password

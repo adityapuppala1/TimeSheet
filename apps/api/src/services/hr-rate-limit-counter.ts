@@ -60,6 +60,8 @@ export interface HrCounterBackend {
   decrement(key: string, now: Date): Promise<void>;
   /** Forgets the key. */
   reset(key: string): Promise<void>;
+  /** Forgets the window that ends at `resetAt`, and leaves a newer one of the same key alone. */
+  resetWindow(key: string, resetAt: Date): Promise<void>;
   get(key: string, now: Date): Promise<HrCounterHit | null>;
   /** Deletes up to `limit` rows whose window has ended; returns how many. */
   sweepExpired(now: Date, limit: number): Promise<number>;
@@ -143,6 +145,10 @@ export const hrDbCounterBackend: HrCounterBackend = {
     const prisma = await db();
     await prisma.$executeRaw`DELETE FROM \`HrRateLimitCounter\` WHERE \`key\` = ${hrCounterStoredKey(key)}`;
   },
+  async resetWindow(key, resetAt) {
+    const prisma = await db();
+    await prisma.$executeRaw`DELETE FROM \`HrRateLimitCounter\` WHERE \`key\` = ${hrCounterStoredKey(key)} AND \`resetAt\` = ${resetAt}`;
+  },
   async get(key, now) {
     const prisma = await db();
     const rows = await prisma.$queryRaw<CounterRow[]>`SELECT \`hits\`, \`resetAt\` FROM \`HrRateLimitCounter\` WHERE \`key\` = ${hrCounterStoredKey(key)} AND \`resetAt\` > ${now}`;
@@ -182,6 +188,10 @@ export const hrMemoryCounterBackend: HrCounterBackend = {
   },
   async reset(key) {
     memory.delete(hrCounterStoredKey(key));
+  },
+  async resetWindow(key, resetAt) {
+    const stored = hrCounterStoredKey(key);
+    if (memory.get(stored)?.resetAt === resetAt.getTime()) memory.delete(stored);
   },
   async get(key, now) {
     const row = memory.get(hrCounterStoredKey(key));

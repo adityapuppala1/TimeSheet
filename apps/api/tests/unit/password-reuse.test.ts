@@ -32,6 +32,7 @@ vi.setConfig({ testTimeout: 45_000, hookTimeout: 45_000 });
 import type { PrismaClient } from "@prisma/client";
 import { runInTenant } from "../helpers/tenant-context.js";
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/services/audit.service.js", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
 // The "your password was changed" mail is pinned in auth-audit-trail.test.ts; here it must not try.
 vi.mock("../../src/services/notify.service.js", () => ({ dispatchTransactional: vi.fn().mockResolvedValue({ ok: true }) }));
@@ -67,7 +68,8 @@ beforeEach(async () => {
       update: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockResolvedValue({ count: 1 })
     },
-    $transaction: vi.fn().mockResolvedValue([])
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(client))
   } as unknown as PrismaClient;
 });
 

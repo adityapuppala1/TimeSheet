@@ -44,7 +44,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { BACKUP_FREQUENCY_LABEL, platformCapabilities, platformRoleHas, UNLIMITED_PLAN_ITEMS, type BackupFrequency } from "@timesheet/shared";
+import { BACKUP_FREQUENCY_LABEL, BUDDY_NEVER_REASON, BUDDY_QUOTA_CEILINGS, neverInTier, platformCapabilities, platformRoleHas, UNLIMITED_PLAN_ITEMS, type BackupFrequency } from "@timesheet/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -94,6 +94,8 @@ type NumberRow = {
   hint?: string;
   min?: number;
   max?: number;
+  /** Why this tier can never have it: shown as "None" instead of a box. */
+  lock?: (tier: PlanTier) => string | null;
   get: (draft: TierDraft) => string;
   set: (draft: TierDraft, value: string) => TierDraft;
 };
@@ -275,7 +277,8 @@ const ENTITLEMENT_GROUPS: EntitlementGroup[] = [
       id: quota.key,
       label: quota.label,
       min: 0,
-      max: UNLIMITED_PLAN_ITEMS,
+      max: BUDDY_QUOTA_CEILINGS[quota.key] ?? UNLIMITED_PLAN_ITEMS,
+      lock: (tier: PlanTier) => (neverInTier(tier, quota.key) ? BUDDY_NEVER_REASON : null),
       get: (d: TierDraft) => d.quotas[quota.key],
       set: (d: TierDraft, v: string): TierDraft => ({ ...d, quotas: { ...d.quotas, [quota.key]: v } })
     }))
@@ -485,6 +488,16 @@ function TierMatrix({
   );
 }
 
+/** A limit this tier can never have, with the reason in sight. */
+function NotInTier({ reason }: Readonly<{ reason: string }>) {
+  return (
+    <span className="inline-block py-2 text-sm text-muted-foreground">
+      None<span className="sr-only">. </span>
+      <span className="block whitespace-normal font-sans text-xs">{reason}</span>
+    </span>
+  );
+}
+
 function MatrixCell({ row, tier, draft, onEdit }: { row: EntitlementRow; tier: PlanTier; draft: TierDraft; onEdit: TierEdit }) {
   const tierLabel = TIER_LABEL[tier];
   if (isSelectRow(row)) {
@@ -506,6 +519,14 @@ function MatrixCell({ row, tier, draft, onEdit }: { row: EntitlementRow; tier: P
     );
   }
   if (isNumberRow(row)) {
+    const locked = row.lock?.(tier);
+    if (locked) {
+      return (
+        <Num className="align-top">
+          <NotInTier reason={locked} />
+        </Num>
+      );
+    }
     return (
       <Num className="align-top">
         <Input
@@ -622,6 +643,14 @@ function TierCard({
  *  the write-back closure is one level deep instead of four. */
 function CardNumberField({ row, tier, draft, onEdit }: { row: NumberRow; tier: PlanTier; draft: TierDraft; onEdit: TierEdit }) {
   const id = `${tier}-${row.id}`;
+  const locked = row.lock?.(tier);
+  if (locked) {
+    return (
+      <Field label={row.label}>
+        <NotInTier reason={locked} />
+      </Field>
+    );
+  }
   return (
     <Field label={row.label} htmlFor={id}>
       <Input

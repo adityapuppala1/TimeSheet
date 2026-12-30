@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DEBUG BUILD ONLY: development servers without encryption. This file can't name a whole private network, so it allows plain http, and
+  WorkspaceAddress.isDevelopmentHost decides for which hosts the app uses it. Certificates: only those the phone itself trusts, as in a release. The one
+  exception, for development hosts, is in DevTrust.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

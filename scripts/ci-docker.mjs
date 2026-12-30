@@ -48,6 +48,7 @@ cleanup();
 
 // 1. MySQL exactly as CI's service container.
 console.log("[ci-docker] ▶ MySQL 8.4");
+// eslint-disable-next-line sonarjs/no-hardcoded-passwords -- throwaway password of a local container that publishes no port and is removed after the run
 if (docker(["run", "-d", "--name", DB, "-e", "MYSQL_ROOT_PASSWORD=root_ci_password", "-e", "MYSQL_DATABASE=ci_placeholder", "mysql:8.4"], { stdio: "ignore" }).status !== 0) {
   fail("could not start mysql:8.4");
 }
@@ -87,6 +88,8 @@ const env = {
   ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   // CI-only HR key ring (a fixed pattern, not a credential); differs from ENCRYPTION_KEY on purpose.
   HR_DATA_KEYS: "v1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  // CI-only Buddy Chat master key, the same way.
+  BUDDY_DATA_KEYS: "v1:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
   WEB_ORIGIN: "http://localhost:5173",
   APP_BASE_URL: "http://localhost:5173",
   DEFAULT_ORG_SLUG: "default"

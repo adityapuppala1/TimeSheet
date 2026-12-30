@@ -62,6 +62,8 @@ spec:
               mountPath: /app/uploads
             - name: hr-private
               mountPath: {{ .Values.storage.hrDir | default "/app/hr-private" }}
+            - name: buddy-private
+              mountPath: {{ .Values.storage.buddyDir | default "/app/buddy-private" }}
             {{- if and .Values.nativeAi.enabled (eq .Values.nativeAi.mode "embedded") }}
             - name: models
               mountPath: {{ .Values.nativeAi.modelDir }}
@@ -73,6 +75,9 @@ spec:
         - name: hr-private
           persistentVolumeClaim:
             claimName: {{ include "timesphere.fullname" . }}-api-hr-private
+        - name: buddy-private
+          persistentVolumeClaim:
+            claimName: {{ include "timesphere.fullname" . }}-api-buddy-private
         {{- if and .Values.nativeAi.enabled (eq .Values.nativeAi.mode "embedded") }}
         - name: models
           persistentVolumeClaim:

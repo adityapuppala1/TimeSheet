@@ -27,9 +27,10 @@ const { ssoRow, mocks } = vi.hoisted(() => ({
   }
 }));
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/config/control-prisma.js", () => ({
   controlPrisma: {
-    orgSsoConfig: { findUnique: async () => ssoRow.current },
+    orgSsoConfig: { findUnique: async ({ select }: { select?: { isEnabled?: true } }) => (select?.isEnabled ? { isEnabled: true, ...ssoRow.current } : ssoRow.current) },
     orgAuthMethod: { findUnique: async () => null }
   }
 }));
@@ -63,9 +64,16 @@ beforeEach(() => {
   existing = null;
   auditRows = [];
   client = {
+    $transaction: async (work: (tx: PrismaClient) => Promise<unknown>) => work(client),
+    $queryRaw: async () => [],
     user: {
       findUnique: vi.fn().mockImplementation((args: { where: { email?: string; id?: string } }) =>
-        Promise.resolve(args.where.email ? existing : { firstLoginAt: null, isAgent: false, email: "x", role: { name: "EMPLOYEE" } })
+        {
+        if (args.where.email) return Promise.resolve(existing);
+        // Read again when the session is made: the account as it was found, or made a moment ago.
+        const made = vi.mocked(client.user.create).mock.calls[0]?.[0].data.email;
+        return Promise.resolve({ ...(existing ?? profileRow(NEW_USER_ID, made ?? "x")), firstLoginAt: null, isAgent: false });
+      }
       ),
       findMany: vi.fn().mockResolvedValue([{ id: "sa-1" }, { id: "sa-2" }]),
       create: vi.fn().mockImplementation((args: { data: { email: string } }) => Promise.resolve(profileRow(NEW_USER_ID, args.data.email))),

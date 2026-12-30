@@ -24,7 +24,7 @@ type Row = {
 
 type NumberWhere = number | { lt?: number; lte?: number; gt?: number };
 
-const state = vi.hoisted(() => ({ row: null as Row | null, limitMb: 1, admins: ["sa-1", "sa-2"] }));
+const state = vi.hoisted(() => ({ row: null as Row | null, limitMb: 1, admins: ["sa-1", "sa-2"], buddyBytes: 0n }));
 
 /** `scannedAt` in a where clause: an exact match, null included (MySQL `IS NULL`). Absent = any. */
 function sameScan(row: Row, where: { scannedAt?: Date | null }): boolean {
@@ -81,7 +81,8 @@ vi.mock("../../src/services/backup-files.service.js", () => ({
   defaultStorageTrees: () => ({ documents: ["/d"], avatars: "/a", branding: "/b", hr: "/h", face: "/f", staging: "/s" })
 }));
 
-const tenantClient = { user: { findMany: vi.fn(async () => state.admins.map((id) => ({ id, email: `${id}@acme.test` }))) } };
+/** `$queryRaw`: what Buddy Chat's files take, by their rows. */
+const tenantClient = { $queryRaw: async () => [{ held: state.buddyBytes }], user: { findMany: vi.fn(async () => state.admins.map((id) => ({ id, email: `${id}@acme.test` }))) } };
 
 const svc = await import("../../src/services/storage-quota.service.js");
 
@@ -162,7 +163,20 @@ describe("breakdownOf", () => {
         ["branding/logo.png", 3]
       ])
     );
-    expect(breakdown).toEqual({ attachments: 105, hrDocuments: 40, avatars: 7, logo: 3 });
+    expect(breakdown).toEqual({ attachments: 105, hrDocuments: 40, avatars: 7, logo: 3, buddyFiles: 0 });
+  });
+});
+
+describe("files of Buddy Chat in the figures", () => {
+  it("are shown in whole megabytes, and the sums with them; without any, every byte is shown", async () => {
+    const shown = async (buddyFiles: number) => {
+      Object.assign(state.row!, { usedBytes: 700 + buddyFiles, scannedBytes: 700, breakdown: { attachments: 700, hrDocuments: 0, avatars: 0, logo: 0, buddyFiles }, scannedAt: new Date() });
+      const { usedBytes, sinceCountBytes, breakdown } = await inOrg(() => svc.getWorkspaceStorageUsage());
+      return [usedBytes, sinceCountBytes, breakdown.attachments, breakdown.buddyFiles];
+    };
+    expect(await shown(0)).toEqual([700, 0, 700, 0]);
+    expect(await shown(123)).toEqual([MB, MB, 700, MB]);
+    expect(await shown(5 * MB + 1)).toEqual([6 * MB, 6 * MB, 700, 6 * MB]);
   });
 });
 
@@ -238,7 +252,7 @@ describe("recountWorkspaceStorage", () => {
     const usage = await inOrg(() => svc.recountWorkspaceStorage());
     expect(state.row!.scannedBytes).toBe(800);
     expect(state.row!.usedBytes).toBe(850);
-    expect(usage).toMatchObject({ usedBytes: 850, limitBytes: MB, sinceCountBytes: 50, breakdown: { attachments: 700, hrDocuments: 100, avatars: 0, logo: 0 } });
+    expect(usage).toMatchObject({ usedBytes: 850, limitBytes: MB, sinceCountBytes: 50, breakdown: { attachments: 700, hrDocuments: 100, avatars: 0, logo: 0, buddyFiles: 0 } });
   });
 
   it("runs one walk at a time per workspace", async () => {

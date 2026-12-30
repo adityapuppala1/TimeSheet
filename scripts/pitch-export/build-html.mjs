@@ -171,7 +171,7 @@ function slideHtml(slide, index) {
 
 const galleryHtml = `<section class="slide" id="gallery">
   <p class="eyebrow"><span class="num">${String(SLIDES.length + 1).padStart(2, "0")}</span>The product</p>
-  <h2>Twelve screens, captured from the running application</h2>
+  <h2>${GALLERY.length} screens from the running application</h2>
   <div class="gallery">${GALLERY.map(
     ([file, caption]) => `<figure><img src="${dataUri(file)}" alt="${esc(caption)}"><figcaption>${esc(caption)}</figcaption></figure>`
   ).join("")}</div>
@@ -262,6 +262,7 @@ const html = `<!doctype html>
   .member span { color: var(--muted); font-size: 12.5px; }
   .member small { color: var(--muted); font-size: 11px; }
 
+  @media (max-width: 480px) { .market > * { min-width: 0; overflow-x: auto; } .funds { grid-template-columns: 1fr; } .sensrow { grid-template-columns: 40px 1fr 52px; } .sensrow .sensnote { grid-column: 2 / -1; } }
   @media print {
     /* One slide per sheet, in ink rather than in toner. */
     :root { --bg: #fff; --panel: #f6f8fb; --line: #d6deea; --ink: #0b1220; --muted: #4a5a75; }

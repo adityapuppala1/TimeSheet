@@ -611,6 +611,26 @@ key). Why each exists: [AUDIT_2026-10.md](AUDIT_2026-10.md).
   (any spelling — the column is case-insensitive) move to BUG, since only the change module creates a
   change's ticket.
 
+## Private chat tables (Buddy Chat, a trial)
+
+Tenant migration `20270325100000_buddy_chat_private` adds seven tables and one column, and changes nothing that is there. Control migration
+`20270325110000_buddy_private_entitlement` adds `PlanTierLimit.buddyPrivateEnabled` (Team and Enterprise). The migrations can be run again.
+
+| Table | A row is | Holds |
+|---|---|---|
+| `BuddyPrivatePerson` | a person who set it up | the three public identity keys, version numbers |
+| `BuddyPrivateDevice` | one browser of one person | its name, public keys, state (`WAITING`, `ACTIVE`, `REMOVED`), why it was removed, and the server's half of the storage key (`shareEnc`, sealed with the workspace key, null once removed, left out of ordinary queries) |
+| `BuddyPrivateKey` | a public key a sender takes to begin | a one-time or fallback key; `keyId` compares letter by letter (`utf8mb4_bin`) |
+| `BuddyPrivateChat` | two people | `pairKey`, both ids, the last number and time |
+| `BuddyPrivateMessage` | the fact that a message was sent | chat, number, id, sender and device, a commitment to the text, times. **Never the text** |
+| `BuddyPrivateItem` | a sealed copy waiting for one device | `copyEnc`, as the sender's device made it: the server has no key for it. Deleted when the device confirms it, or after 30 days |
+| `BuddyPrivateEvent` | a change of somebody's devices | who, what, the device's name, when. One row without a person, `RESTORED`, says until when something may be missing because a backup was put back |
+| `BuddyReport.proof` | (column) | `PROVEN`, `NOT_PROVEN` or `NO_TRACE` for a report of a private message, else null. A report of one has `chatKind` `PRIVATE` |
+
+- Keys, items and messages have foreign keys to their device or chat. A person is a plain id, with no foreign key to `User`: leaving and erasing are done by the application, not by cascades.
+- A key, a sealed copy and a reported text are never logged.
+- Restoring a backup brings old keys and waiting copies back. A restore in the platform console deletes them by itself; after any other, run `buddy:private-after-restore` ([DEPLOYMENT.md](DEPLOYMENT.md#after-a-restore)).
+
 ## API request telemetry (`ApiRequestSample`)
 
 One row per completed HTTP request, as measured by the instance that served it. Created by

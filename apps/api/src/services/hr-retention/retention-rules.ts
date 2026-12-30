@@ -45,7 +45,12 @@ export const HR_RETENTION_CATEGORIES = [
   "pay",
   "announcements",
   "surveys",
-  "training"
+  "training",
+  "benefits",
+  "learning",
+  "salary",
+  "buddy_chat",
+  "chat_reports"
 ] as const;
 export type HrRetentionCategory = (typeof HR_RETENTION_CATEGORIES)[number];
 /** Every category but documents: governed by the record period (or the candidate day). */
@@ -70,7 +75,13 @@ export const HR_RETENTION_CATEGORY_LABELS: Readonly<Record<HrRetentionCategory, 
   pay: "Pay records and proposals",
   announcements: "When they read announcements",
   surveys: "Their answers to surveys that are not anonymous",
-  training: "Training and certificates"
+  training: "Training and certificates",
+  benefits: "Benefits, family members and nominees",
+  learning: "Progress in courses, quiz answers and course certificates",
+  salary: "Salary",
+  buddy_chat: "Chat messages, files, reactions, drafts and buddies. What a colleague forwarded stays with that colleague. Requests for investigations that they made or decided stay without their name",
+  // Counted by itself, so that HR sees that nobody will decide them any more.
+  chat_reports: "Open reports about their chat messages"
 });
 
 /** What a restricted document type is called in a plan (never its name). */
@@ -113,6 +124,8 @@ export interface HrRetentionPlanInput {
   documents: readonly HrRetentionDocumentFact[];
   /** Per record category, the ids of the rows that still hold something to erase. */
   records: Partial<Record<HrRecordCategory, readonly string[]>>;
+  /** Items with a time of their own. They are never due before the rest of the record. `until` null: with the rest. */
+  timed?: ReadonlyArray<{ category: HrRecordCategory; rowId: string; until: string | null; label: string }>;
 }
 
 const DAY_MS = 86_400_000;
@@ -161,6 +174,9 @@ function split(items: readonly HrErasePlanItem[], today: string): HrRetentionPla
 export function hrRetentionPlan(input: HrRetentionPlanInput, today: string): HrRetentionPlan {
   const recordUntil = hrRetentionUntil(input.exitDay, input.recordYears);
   const items = recordItems(input.records, recordUntil);
+  for (const t of input.timed ?? []) {
+    items.push({ id: `${t.category}:${t.rowId}`, category: t.category, rowId: t.rowId, label: t.label, until: t.until !== null && t.until > recordUntil ? t.until : recordUntil });
+  }
   for (const d of input.documents) {
     items.push({ id: `documents:${d.id}`, category: "documents", rowId: d.id, label: documentLabel(d), until: hrRetentionUntil(input.exitDay, d.typeYears) });
   }

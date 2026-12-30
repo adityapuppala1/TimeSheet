@@ -8,7 +8,7 @@
  */
 import { isHrmsModuleReady, type HrmsModule, type HrmsSettingsView, type HrmsStatus } from "@timesheet/shared";
 
-export type HrmsSwitchKey = "enabled" | "documentsEnabled" | "onboardingEnabled" | "offboardingEnabled" | "payrollEnabled" | "positionsEnabled" | "hiringEnabled" | "performanceEnabled" | "helpdeskEnabled" | "expensesEnabled" | "assetsEnabled" | "payEnabled" | "announcementsEnabled" | "surveysEnabled" | "trainingEnabled" | "connectorsEnabled";
+export type HrmsSwitchKey = "enabled" | "documentsEnabled" | "onboardingEnabled" | "offboardingEnabled" | "payrollEnabled" | "positionsEnabled" | "hiringEnabled" | "performanceEnabled" | "helpdeskEnabled" | "expensesEnabled" | "assetsEnabled" | "payEnabled" | "announcementsEnabled" | "surveysEnabled" | "trainingEnabled" | "benefitsEnabled" | "learningEnabled" | "connectorsEnabled" | "salaryEnabled";
 
 export interface HrmsSwitchRow {
   key: HrmsSwitchKey;
@@ -16,7 +16,7 @@ export interface HrmsSwitchRow {
   description: string;
   checked: boolean;
   entitled: boolean;
-  disabledReason: "Not in your plan" | "Switch on People (HR) first" | "Switch on Hiring first" | null;
+  disabledReason: "Not in your plan" | "Switch on People (HR) first" | "Switch on Hiring first" | "Switch on Pay records and Payroll hand-off first" | null;
 }
 
 const ROWS: Array<{ key: HrmsSwitchKey; module: HrmsModule; label: string; description: string }> = [
@@ -35,7 +35,10 @@ const ROWS: Array<{ key: HrmsSwitchKey; module: HrmsModule; label: string; descr
   { key: "announcementsEnabled", module: "announcements", label: "Announcements", description: "News from HR on Home and on its own page, with who has read and confirmed it." },
   { key: "surveysEnabled", module: "surveys", label: "Surveys", description: "Short surveys of up to ten questions, anonymous if you want." },
   { key: "trainingEnabled", module: "training", label: "Training", description: "Courses, sessions, due dates and certificates that end." },
-  { key: "connectorsEnabled", module: "connectors", label: "Outside services", description: "Where a job is posted, background checks and signed letters, by hand or through a connected service. Needs Hiring." }
+  { key: "benefitsEnabled", module: "benefits", label: "Benefits", description: "Insurance and other plans, what people choose, whom they cover, and a monthly file for the insurer." },
+  { key: "learningEnabled", module: "learning", label: "Learning courses", description: "Lessons, quizzes, paths and certificates for the courses of the register. Needs Training." },
+  { key: "connectorsEnabled", module: "connectors", label: "Outside services", description: "Where a job is posted, background checks and signed letters, by hand or through a connected service. Needs Hiring." },
+  { key: "salaryEnabled", module: "salary", label: "Salary and tax", description: "Works out the monthly pay for India. One person prepares a month, another approves it. Needs Pay records and Payroll hand-off." }
 ];
 
 export function hrmsSwitchRows(status: HrmsStatus, settings: HrmsSettingsView): HrmsSwitchRow[] {
@@ -48,6 +51,7 @@ export function hrmsSwitchRows(status: HrmsStatus, settings: HrmsSettingsView): 
       if (!entitled) disabledReason = "Not in your plan";
       else if (module !== "core" && !settings.enabled) disabledReason = "Switch on People (HR) first";
       else if (module === "connectors" && !settings.hiringEnabled) disabledReason = "Switch on Hiring first";
+      else if (module === "salary" && !(settings.payEnabled && settings.payrollEnabled)) disabledReason = "Switch on Pay records and Payroll hand-off first";
     }
     return { key, label, description, checked, entitled, disabledReason };
   });

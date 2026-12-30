@@ -81,7 +81,9 @@ describe("the checks beside the pay", () => {
   const facts = { pay, budget: null, minBasicPercent: 50, noticeDays: null, joiningDate: new Date("2027-01-31T00:00:00Z"), today };
 
   it("a share below the setting never reads as the setting, and 0 asks for none", () => {
-    expect(hrOfferChecks(facts)).toEqual([{ kind: "BASIC_SHARE", ok: false, text: "Basic pay is 49% of the total, which is less than the 50% in your settings." }]);
+    expect(hrOfferChecks(facts)).toEqual([{ kind: "BASIC_SHARE", ok: false, text: "Basic pay is 49% of the total. Excluded parts are more than half. The part above half counts as wages for PF, ESI and gratuity." }]);
+    // The law's half is one thing, a higher share the company sets another.
+    expect(hrOfferChecks({ ...facts, pay: { currency: "INR", lines: [{ label: "Basic", amount: 55, basic: true }, { label: "Other", amount: 45, basic: false }] }, minBasicPercent: 60 })).toMatchObject([{ ok: false, text: "Basic pay is 55% of the total, which is less than the 60% in your settings." }]);
     expect(hrOfferChecks({ ...facts, minBasicPercent: 0 })).toEqual([]);
   });
 

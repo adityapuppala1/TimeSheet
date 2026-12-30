@@ -55,7 +55,15 @@ export type AccessSwitch =
   | "hrAnnouncements"
   | "hrSurveys"
   | "hrTraining"
-  | "hrConnectors";
+  | "hrBenefits"
+  | "hrLearning"
+  | "hrConnectors"
+  | "hrSalary"
+  | "buddyChat"
+  | "buddyFiles"
+  | "buddyAi"
+  | "buddyInvestigations"
+  | "buddyPrivate";
 
 export interface AccessArea {
   key: AccessAreaKey;
@@ -137,6 +145,7 @@ const LEADS_ONLY = "Only admins, managers and team leads can open this.";
 const HR_ONLY = "It shows other people's HR records, so only the HR roles can open it.";
 const HR_ADMIN_ONLY = "Only super admins and HR Admins can open this.";
 const HIRING_ONLY = "Only HR and recruiters can open this.";
+const SALARY_TEAM: AccessByName = { roles: [], note: "Only for the people a super admin names for salary, whatever their role." };
 const JOB_TEAM: AccessByName = { roles: HIRING_TEAM, note: "Only for the jobs they are the hiring manager of." };
 
 /* ---------- Builders ---------- */
@@ -299,6 +308,17 @@ const WORK = [
         worksWith: [["tickets.items", "A request can be read, but the ticket made from it can't be opened."]]
       }
     ]
+  ]),
+  // Reading chats is among the open routes below: old chats stay readable after the plan or the switch ends, so services/buddy decides.
+  ...mod("work", "buddy", "Buddy Chat", "Messages between colleagues.", { plan: ["buddyChatEnabled"], switches: ["buddyChat"] }, [
+    ["chat", "Chats", "Write to colleagues and read your own chats.", { api: ["/buddy"], emails: ["buddy.mentions"] }],
+    ["groups", "Creating groups", "Start a group and choose who is in it.", { plan: ["buddyGroupsEnabled"], api: ["/buddy/groups"], needs: ["buddy.chat"] }],
+    ["files", "Sending files", "Send pictures, videos and documents in a chat.", { plan: ["buddyFilesEnabled"], switches: ["buddyFiles"], needs: ["buddy.chat"] }],
+    ["ai", "AI help in chats", "Catch up, improve a text, translate, or draft a ticket.", { plan: ["buddyAiEnabled"], switches: ["ai", "buddyAi"], needs: ["buddy.chat"] }],
+    ["investigations", "Investigations", "In a serious case, read named chats after two approvals. Every view is logged.", { plan: ["buddyInvestigationsEnabled"], switches: ["buddyInvestigations"], api: ["/buddy/investigations"], needs: ["buddy.chat"] }],
+    // Its routes are among the open ones below: what is on a device stays readable after the plan or the switch ends.
+    ["private", "Private chat", "A trial: messages only the two people's own devices can open.", { plan: ["buddyPrivateEnabled"], switches: ["buddyPrivate"], needs: ["buddy.chat"] }],
+    ["setup", "Buddy Chat settings", "Switch it on and set its rules.", { api: ["/buddy/settings"], roles: SUPER, why: SUPER_ONLY }]
   ]),
   ...mod("work", "projects", "Projects", "Create projects and choose who works on them.", {
     permissions: ["projects:manage"],
@@ -540,6 +560,17 @@ const PEOPLE = [
     ],
     ["setup", "Training settings", "Reminders before a due date and before a certificate ends.", { permissions: ["hr:config"], api: ["/hr/training/settings"], roles: HR_ADMINS, why: HR_ADMIN_ONLY }]
   ]),
+  ...mod("people", "learning", "Learning courses", "Courses with lessons, quizzes, paths and certificates.", { plan: ["hrmsCoreEnabled", "hrmsTrainingEnabled", "hrmsLearningEnabled"], switches: ["hrCore", "hrTraining", "hrLearning"] }, [
+    ["mine", "Learn", "Take courses, look through the catalogue and open your certificates.", { api: ["/hr/learning/mine"], pages: ["/app/learning"], needs: ["training.mine"], worksWith: [["learning.manage", "Somebody must still write the courses."]] }],
+    ["team", "Team learning", "How far the people who report to you are, and suggesting a course to them.", { api: ["/hr/learning/team"], needs: ["training.team"], worksWith: [["learning.mine", "Roles without it can't take the course."]] }],
+    [
+      "manage",
+      "Write courses",
+      "Write courses, quizzes and paths, import packages and read the results.",
+      { permissions: ["hr:view", "hr:manage"], api: ["/hr/learning"], pages: ["/app/people/learning"], roles: HR_TEAM, why: HR_ONLY, needs: ["training.register"] }
+    ],
+    ["setup", "Learning settings", "What a new quiz starts with, whether answers are shown, and suggestions by managers.", { permissions: ["hr:config"], api: ["/hr/learning/settings"], roles: HR_ADMINS, why: HR_ADMIN_ONLY }]
+  ]),
   ...mod("people", "hr_approvals", "HR approvals", "Changes to HR records that a second person must confirm.", { ...HR_BASE, permissions: ["hr:view", "hr:approve", "hr:sensitive:view"], api: ["/hr/approvals"], pages: ["/app/people/approvals"], roles: HR_TEAM, why: HR_ONLY }),
   ...mod("people", "records", "Records and privacy", "How long records are kept, who opened them, and data exports.", { ...HR_BASE, roles: HR_ADMINS, why: HR_ADMIN_ONLY }, [
     ["retention", "Retention", "Erase the records of people who left when their time is up.", { permissions: ["hr:view", "hr:config"], api: ["/hr/retention"], pages: ["/app/people/retention"], emails: ["hr.retention_due"] }],
@@ -729,6 +760,34 @@ const MONEY = [
     ],
     ["attendance", "Attendance register", "The month's attendance and leave days for payroll, and its lock.", { plan: ["leaveManagementEnabled"], switches: ["leave"], permissions: ["hr:payroll"], api: ["/leave/payroll"], roles: ["SUPER_ADMIN", "ADMIN", "HR_ADMIN", "HR"], why: "Only admins and HR prepare payroll.", emails: ["attendance.payroll_lock"] }]
   ]),
+  ...mod("money", "benefits", "Benefits", "Health cover, savings and allowances: the plans, who has what, and the insurer file.", { plan: ["hrmsCoreEnabled", "hrmsBenefitsEnabled"], switches: ["hrCore", "hrBenefits"] }, [
+    ["mine", "My benefits", "Your plans, whom they cover, your nominees and your insurance card.", { api: ["/hr/benefits/mine", "GET /hr/benefits/files/*"], pages: ["/app/benefits"], emails: ["hr.benefits"], worksWith: [["benefits.desk", "Somebody must still set up the plans."]] }],
+    [
+      "desk",
+      "Run benefits",
+      "Set up plans, costs and windows, decide choices, and close the monthly insurer file.",
+      { permissions: ["hr:benefits"], api: ["/hr/benefits", "GET /hr/benefits/files/*"], pages: ["/app/people/benefits"], roles: HR_TEAM, why: "Family and nominee details are private. Only the HR roles with access to benefits see them.", worksWith: [["benefits.mine", "People can't choose a plan."]] }
+    ],
+    ["setup", "Benefit settings", "Days to choose for new joiners and life events, and the currency.", { permissions: ["hr:config"], api: ["/hr/benefits/settings"], roles: HR_ADMINS, why: HR_ADMIN_ONLY }]
+  ]),
+  ...mod(
+    "money",
+    "salary",
+    "Salary and tax",
+    "Works out the monthly pay for India: a run that one person prepares and another approves.",
+    { plan: ["hrmsCoreEnabled", "hrmsPayEnabled", "hrmsPayrollEnabled", "hrmsSalaryEnabled"], switches: ["hrCore", "hrPay", "hrPayroll", "hrSalary"] },
+    [
+      ["mine", "My salary", "Your own approved results, with how each figure was worked out.", { api: ["/hr/salary/me", "/hr/salary/access"], pages: ["/app/my-salary", "/app/my-tax"], needs: ["pay.records", "payroll.months"], worksWith: [["salary.runs", "There are no new results to see."]] }],
+      [
+        "runs",
+        "Salary runs",
+        "Work out a month, check it, approve it, and correct an earlier one.",
+        { api: ["/hr/salary", "/hr/salary/access", "/hr/salary/people", "/hr/salary/pay-lines"], pages: ["/app/people/salary", "/app/people/salary/files", "/app/people/salary/settlements/:id", "/app/people/salary/bonus/:id", "/app/people/salary/year/:userId"], needs: ["pay.records", "payroll.months"], emails: ["hr.salary"], byName: SALARY_TEAM }
+      ],
+      ["declarations", "Tax declarations", "Check what people declare for income tax, and their proofs. Opens no pay results.", { api: ["/hr/salary/declarations", "/hr/salary/access"], pages: ["/app/people/salary/declarations"], needs: ["salary.mine"], emails: ["hr.salary"], byName: SALARY_TEAM }],
+      ["setup", "Salary set-up", "Company rules, pay lines, sites, registrations and people. Every change needs a second person.", { api: ["/hr/salary/setup", "/hr/salary/rules", "/hr/salary/access", "/hr/salary/people", "/hr/salary/pay-lines"], pages: ["/app/people/salary/setup"], needs: ["pay.records", "payroll.months"], byName: SALARY_TEAM }]
+    ]
+  ),
   ...mod("money", "expenses", "Expenses", "Claims, receipts and paying them back.", { plan: ["hrmsCoreEnabled", "hrmsExpensesEnabled"], switches: ["hrCore", "hrExpenses"] }, [
     ["claims", "My expenses", "Claim what you paid for work, and approve the claims asked of you.", { api: ["/hr/expenses"], pages: ["/app/expenses"], emails: ["hr.expense_paid", "hr.expense_returned", "hr.approval_waiting", "hr.approval_decided"] }],
     ["pay", "Paying claims", "Collect approved claims in a batch and mark them paid.", { api: ["/hr/expenses/batches", "/hr/expenses/numbers"], pages: ["/app/expenses/pay"], needs: ["expenses.claims"], byName: { roles: HR_ADMINS, note: "Only for the people named in Expense settings as the ones who pay claims." } }],
@@ -808,7 +867,7 @@ const ADMIN = [
   ...mod("admin", "audit", "Audit log", "Who changed what, and when.", { permissions: ["audit:view"], api: ["/audit"], pages: ["/app/audit"], roles: ADMINS, why: ADMINS_ONLY }),
   ...mod("admin", "face", "Face checks", "Review face check attempts and missing enrolments.", { switches: ["faceVerification"], api: ["/face"], roles: ADMINS, why: ADMINS_ONLY, emails: ["face.review_overdue"] }),
   ...mod("admin", "settings", "Workspace settings", "How the workspace is set up.", { roles: SUPER, why: SUPER_ONLY }, [
-    ["workspace", "General settings", "Sign-in, email, storage, planning, branding and access.", { api: ["/settings", "WRITE /planning", "WRITE /branding", "/email-intake", "/chat-integrations", "/finding-routing"], pages: ["/app/settings"], emails: ["storage.warning"] }],
+    ["workspace", "General settings", "Sign-in, email, storage, planning, branding and access.", { api: ["/settings", "WRITE /planning", "WRITE /branding", "/email-intake", "/chat-integrations", "/finding-routing"], pages: ["/app/settings"], emails: ["storage.warning", "buddy.alert"] }],
     ["ai", "AI settings", "Providers, prompts, limits and quality checks.", { api: ["/settings/ai", "/ai"], pages: ["/app/ai"] }],
     ["email_templates", "Email templates", "Change and test the emails the app sends.", { api: ["/email-templates"], pages: ["/app/email-templates"] }],
     ["practice_update", "Practice update", "The weekly update for leaders.", { plan: ["practiceUpdateEnabled"], api: ["/practice-update"], pages: ["/app/practice-update"] }],
@@ -826,6 +885,14 @@ export interface AccessOpenRule {
   rule: string;
   reason: string;
 }
+
+const BUDDY_READS = "Own chats stay readable when the plan ends. The service refuses a role or account that may not use Buddy Chat.";
+const BUDDY_RECORDS = "Records of investigations stay readable, and access can be stopped, when the plan or the switch ends. The service answers only the asker, approvers and super admins who are not involved, and gives no message.";
+const BUDDY_REPORTS = "Reports go on when the plan or the switch ends. The service answers only the reviewers, and each person about their own reports.";
+/** The same for all of them. A refusal by the role rules would tell that there is something, and would close what is on a device when only the plan ended. */
+const BUDDY_PRIVATE = "The service asks server, plan, switch, role and account for each request, and answers 404 when one says no. After the plan or the switch ends, only reading goes on.";
+
+const OWN_DEVICES = "A person's own devices and choices. What a push may be about is asked for each one when it is sent.";
 
 /** Signed-in routes no role can lose, each with its reason. Those marked "filtered" leave out what the role has lost. */
 export const ACCESS_OPEN_ROUTES: readonly AccessOpenRule[] = [
@@ -849,6 +916,61 @@ export const ACCESS_OPEN_ROUTES: readonly AccessOpenRule[] = [
   { rule: "GET /attendance/hr/status", reason: "The menu needs to know what is switched on." },
   { rule: "GET /attendance/roster/status", reason: "The menu needs to know what is switched on." },
   { rule: "GET /leave/status", reason: "The menu needs to know what is switched on." },
+  { rule: "GET /buddy/status", reason: "The menu needs to know what is switched on." },
+  { rule: "GET /buddy/dashboard", reason: "Super admins only, checked by the route. What was counted stays readable when the plan or the switch ends." },
+  { rule: "GET /buddy/unread", reason: BUDDY_READS },
+  { rule: "GET /buddy/contacts", reason: BUDDY_READS },
+  { rule: "POST /buddy/catch-up", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*/members", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*/reads", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*/changes", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*/messages", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*/messages/*/thread", reason: BUDDY_READS },
+  { rule: "GET /buddy/chats/*/messages/*/reactions", reason: BUDDY_READS },
+  { rule: "GET /buddy/choices", reason: BUDDY_READS },
+  { rule: "POST /buddy/search", reason: BUDDY_READS },
+  { rule: "POST /buddy/cards", reason: `${BUDDY_READS} Each card asks for the item's own module and permission.` },
+  { rule: "POST /buddy/chats/*/messages/*/report", reason: "Whoever can read a message can report it. The service refuses a role or account that may not use Buddy Chat." },
+  { rule: "GET /buddy/reports/mine", reason: BUDDY_REPORTS },
+  { rule: "GET /buddy/reports/waiting", reason: BUDDY_REPORTS },
+  { rule: "GET /buddy/reports", reason: BUDDY_REPORTS },
+  { rule: "GET /buddy/reports/*", reason: BUDDY_REPORTS },
+  { rule: "POST /buddy/reports/*/reporter", reason: BUDDY_REPORTS },
+  { rule: "POST /buddy/reports/*/decision", reason: BUDDY_REPORTS },
+  { rule: "GET /buddy/investigations/access", reason: BUDDY_RECORDS },
+  { rule: "GET /buddy/investigations", reason: BUDDY_RECORDS },
+  { rule: "GET /buddy/investigations/*", reason: BUDDY_RECORDS },
+  { rule: "GET /buddy/investigations/*/log", reason: BUDDY_RECORDS },
+  { rule: "POST /buddy/investigations/*/stop", reason: BUDDY_RECORDS },
+  { rule: "GET /buddy/private/state", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/devices", reason: BUDDY_PRIVATE },
+  { rule: "DELETE /buddy/private/devices/*", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/devices/*/approve", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/devices/here/share", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/start-again", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/keys/upload", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/keys/query", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/keys/claim", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/keys/identity", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/keys/signatures", reason: BUDDY_PRIVATE },
+  { rule: "GET /buddy/private/people", reason: BUDDY_PRIVATE },
+  { rule: "GET /buddy/private/chats", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/chats", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/chats/*/messages", reason: BUDDY_PRIVATE },
+  { rule: "GET /buddy/private/inbox", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/inbox/received", reason: BUDDY_PRIVATE },
+  { rule: "GET /buddy/private/events/*", reason: BUDDY_PRIVATE },
+  { rule: "POST /buddy/private/reports", reason: BUDDY_PRIVATE },
+  { rule: "GET /push", reason: OWN_DEVICES },
+  { rule: "POST /push/devices", reason: OWN_DEVICES },
+  { rule: "POST /push/devices/check", reason: OWN_DEVICES },
+  { rule: "DELETE /push/devices/*", reason: OWN_DEVICES },
+  { rule: "POST /push/devices/*/test", reason: OWN_DEVICES },
+  { rule: "PUT /push/choices", reason: OWN_DEVICES },
+  { rule: "GET /push/settings", reason: "Super admins only, checked by the route." },
+  { rule: "PUT /push/settings", reason: "Super admins only, checked by the route." },
   { rule: "GET /hr/performance/access", reason: "The menu needs to know what the person may open." },
   { rule: "GET /hr/help/access", reason: "The menu needs to know what the person may open." },
   { rule: "GET /hr/requisitions/access", reason: "The menu needs to know what the person may open." },

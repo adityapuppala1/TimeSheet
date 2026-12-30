@@ -18,6 +18,11 @@ function formatMb(bytes: number | undefined): string {
   return `${((bytes ?? 0) / 1_048_576).toFixed(1)} MB`;
 }
 
+const completeBadge = (count: number, missing: number, base: string): FilesBadge =>
+  missing > 0
+    ? { label: `files · ${count}`, variant: "warning", title: `${base}. ${missing} file${missing === 1 ? "" : "s"} named by a row ${missing === 1 ? "was" : "were"} missing on disk.` }
+    : { label: `files · ${count}`, variant: "success", title: base };
+
 export function filesBadgeOf(files: BackupRunFiles | null): FilesBadge | null {
   if (!files) return null;
   switch (files.status) {
@@ -26,9 +31,8 @@ export function filesBadgeOf(files: BackupRunFiles | null): FilesBadge | null {
       const checksum = files.checksum ? ` · sha256 ${files.checksum}` : "";
       const base = `${files.count ?? 0} files, ${formatMb(files.bytes)}${checksum}`;
       if (files.pruned) return { label: `files · ${files.count ?? 0} (pruned)`, variant: "muted", title: `${base}. Removed by retention with its dump.` };
-      return missing > 0
-        ? { label: `files · ${files.count ?? 0}`, variant: "warning", title: `${base}. ${missing} file${missing === 1 ? "" : "s"} named by a row ${missing === 1 ? "was" : "were"} missing on disk.` }
-        : { label: `files · ${files.count ?? 0}`, variant: "success", title: base };
+      if (files.note) return { label: `files · ${files.count ?? 0} (not all)`, variant: "warning", title: `${base}. ${files.note}` };
+      return completeBadge(files.count ?? 0, missing, base);
     }
     case "FAILED":
       return { label: "files failed", variant: "destructive", title: `The database was backed up; the files were not. ${files.reason ?? ""}`.trim() };

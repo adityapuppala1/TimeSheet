@@ -23,8 +23,10 @@ import {
 import { prisma } from "../../config/prisma.js";
 import { runInBackground } from "../../utils/run-in-background.js";
 import { loadHrAudience } from "../hr-audience.js";
+import { writtenBy } from "../hr-learning/authors.js";
 import { hrOrgTransaction } from "../hr-organisation/org-shared.js";
 import { assertTrainingWriter, auditTraining, giveCourse, HR_TRAINING_COURSE, HR_TRAINING_RECORD, isOpenRecord, lockCourse, lockRecord, trainingInvalid, trainingNotFound, trainingState, trainingToday, type HrTrainingActor, type Tx } from "./core.js";
+import { certifyConfirmedTx } from "../hr-learning/completion.js";
 import { shredCertificatesTx } from "./certificates.js";
 import { assertDoneDay, chooseSessionTx, closeRecordTx } from "./mine.js";
 import { applyRule } from "./rules.js";
@@ -83,6 +85,7 @@ export async function createTrainingCourse(actor: HrTrainingActor, body: unknown
   const id = randomUUID();
   await hrOrgTransaction(async (tx) => {
     await tx.hrTrainingCourse.create({ data: { id, ...input, createdById: actor.id }, select: { id: true } });
+    await writtenBy(tx, "COURSE", [id], [actor.id]);
     await auditTraining(tx, actor, "course_created", HR_TRAINING_COURSE, id);
   });
   return getTrainingCourse(actor, id);
@@ -96,6 +99,7 @@ export async function saveTrainingCourse(actor: HrTrainingActor, id: string, bod
     const changed = (Object.keys(course) as (keyof HrTrainingCourseInput)[]).filter((k) => !isDeepStrictEqual(before[k], course[k]));
     if (changed.length === 0) return;
     await tx.hrTrainingCourse.update({ where: { id }, data: { ...course, version: row.version + 1, updatedById: actor.id }, select: { id: true } });
+    await writtenBy(tx, "COURSE", [id], [actor.id]);
     await auditTraining(tx, actor, "course_updated", HR_TRAINING_COURSE, id, { changed });
   });
   return getTrainingCourse(actor, id);
@@ -108,6 +112,7 @@ export async function archiveTrainingCourse(actor: HrTrainingActor, id: string, 
     const row = await lockCourse(tx, id, version);
     if ((row.archivedAt !== null) === archived) return;
     await tx.hrTrainingCourse.update({ where: { id }, data: { archivedAt: archived ? new Date() : null, version: row.version + 1, updatedById: actor.id }, select: { id: true } });
+    await writtenBy(tx, "COURSE", [id], [actor.id]);
     await auditTraining(tx, actor, archived ? "course_archived" : "course_restored", HR_TRAINING_COURSE, id);
   });
   return getTrainingCourse(actor, id);
@@ -226,7 +231,9 @@ export async function finishTraining(actor: HrTrainingActor, id: string, body: u
     if (row.status !== "ASSIGNED") throw trainingState("This training is not open any more.");
     if (row.userId === actor.id) throw trainingState("Mark your own training on the My training page, or ask somebody else in HR.");
     const course = await tx.hrTrainingCourse.findUniqueOrThrow({ where: { id: row.courseId } });
-    await closeRecordTx(tx, actor, row, completedOn, trainingEnd(completedOn, course.validMonths));
+    const expiresOn = trainingEnd(completedOn, course.validMonths);
+    await closeRecordTx(tx, actor, row, completedOn, expiresOn);
+    await certifyConfirmedTx(tx, row, course.title, completedOn, expiresOn);
   });
 }
 export async function chooseTrainingSession(actor: HrTrainingActor, id: string, body: unknown): Promise<void> {

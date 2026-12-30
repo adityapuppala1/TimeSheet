@@ -87,6 +87,8 @@
  *                   (hr-exit-work.controller.ts): clearance, settlement, handover and exit numbers. Mounted before the older /exits.
  *   /pay          - programme phase 8 (hr-pay.controller.ts): pay records and pay reviews; the services decide from hr:pay, the pay
  *                   settings and the reporting line. Reading the settings needs hr:config. Before /people.
+ *   /learning     - learning courses (hr-learning.controller.ts): /mine for everybody, /team for managers, the rest for HR. Before /people.
+ *                   The files of lessons are at /api/learning-media, packages on an address of their own (services/hr-learning/scorm-host.ts).
  *   /services     - part F item 7 (hr-services.controller.ts): postings, background checks and signatures, by the right to the job,
  *                   application or offer. The keys of a connected service are the super admin's. Before /people.
  *   /insights     - programme phase 9 (hr-insights.controller.ts): the HR dashboard (hr:view), reports for whoever may open the page behind
@@ -102,12 +104,16 @@ import { requireAuth } from "../middleware/auth.js";
 import { requireHrAccess, requireHrSettings } from "../middleware/hr-access.js";
 import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.service.js";
 import { isHrAssetKeeper } from "../services/hr-assets/keepers.js";
+import { isLearner } from "../services/hr-learning/core.js";
 import { getHrmsSettings, getHrmsStatusCached, saveHrmsSettings } from "../services/hrms-settings.service.js";
 import { hrAccessReportRouter } from "./hr-access-report.controller.js";
 import { hrApprovalsRouter } from "./hr-approvals.controller.js";
 import { hrAnnouncementsRouter } from "./hr-announcements.controller.js";
 import { hrSurveysRouter } from "./hr-surveys.controller.js";
+import { hrSalaryRouter } from "./hr-salary.controller.js";
 import { hrTrainingRouter } from "./hr-training.controller.js";
+import { hrBenefitsRouter } from "./hr-benefits.controller.js";
+import { hrLearningRouter } from "./hr-learning.controller.js";
 import { hrServicesRouter } from "./hr-services.controller.js";
 import { hrAssetsRouter } from "./hr-assets.controller.js";
 import { hrJoiningRouter } from "./hr-joining.controller.js";
@@ -163,7 +169,8 @@ hrmsRouter.get("/status", async (req, res) => {
     documentStorageMb: hrViewer ? status.documentStorageMb : 0,
     hasChangeRequests,
     // For the menu of somebody without an HR role (phase 5 D23). A reader of HR sees the register anyway.
-    assetKeeper: !hrViewer && status.enabled.assets && !user.isAgent && (await isHrAssetKeeper({ id: user.id }))
+    assetKeeper: !hrViewer && status.enabled.assets && !user.isAgent && (await isHrAssetKeeper({ id: user.id })),
+    learner: status.enabled.learning && !user.isAgent && (await isLearner(user.id))
   };
   res.json(view);
 });
@@ -222,6 +229,9 @@ hrmsRouter.use("/insights", hrInsightsRouter);
 hrmsRouter.use("/announcements", hrAnnouncementsRouter);
 hrmsRouter.use("/surveys", hrSurveysRouter);
 hrmsRouter.use("/training", hrTrainingRouter);
+hrmsRouter.use("/benefits", hrBenefitsRouter);
+hrmsRouter.use("/learning", hrLearningRouter);
+hrmsRouter.use("/salary", hrSalaryRouter);
 hrmsRouter.use("/services", hrServicesRouter);
 // Programme phase 8.
 hrmsRouter.use("/pay", hrPayRouter);

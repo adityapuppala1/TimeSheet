@@ -53,6 +53,7 @@ export const HR_PRIVACY_NOTICE_STARTER = [
   "- your profile: your name, contact details, address, emergency contacts and job details;",
   "- identity and tax details, such as your PAN and a masked Aadhaar copy that shows only the last 4 digits;",
   "- bank details, so we can pay you;",
+  "- [if we work out monthly salary here: your salary results, tax choice, provident fund, insurance and registration facts, loans and recoveries;]",
   "- documents you or HR upload, such as ID copies, certificates and letters;",
   "- your acceptance of company policies and of this notice.",
   "[Add or remove items so this list matches what your organisation collects.]",

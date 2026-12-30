@@ -172,7 +172,8 @@ async function rulesForRequest(role: string): Promise<ModuleRules | null> {
 export async function checkModuleAccess(req: AccessRequest, role: string, held: string[]): Promise<Access> {
   const rules = await rulesForRequest(role);
   const denied = rules ? everythingDenied(rules, role) : NOTHING;
-  if (!rules || denied.size === 0) return { permissions: held, deniedModules: [] };
+  // A copy, here and in keptPermissions: `held` is the list kept for everybody with this role (middleware/auth.ts, rolesKept).
+  if (!rules || denied.size === 0) return { permissions: [...held], deniedModules: [] };
 
   const match = matchAccessRoute(req.method, matchedPath(req));
   if (!match) {
@@ -204,7 +205,7 @@ export function hasModule(actor: { deniedModules?: readonly string[] } | null | 
 }
 
 /** For a service that decides after the guard: the rules were read for this request, so the copy says whether it is the plan. */
-function planLeavesOut(key: string): boolean {
+export function planLeavesOut(key: string): boolean {
   try {
     return cache.get(requireTenantContext().orgId)?.rules.plan.has(key) ?? false;
   } catch {

@@ -25,8 +25,9 @@ const { tenantRoleGrants } = await import("../../prisma/seed.js");
 const NAME = "20261214100000_hrms_roles";
 const LATER = "20261227100000_hrms_hiring";
 /** The keys the first migration knew. */
-const FIRST_KEYS = HR_PERMISSIONS.filter((k) => k !== permissions.HR_HIRING && k !== permissions.HR_PAY);
+const FIRST_KEYS = HR_PERMISSIONS.filter((k) => k !== permissions.HR_HIRING && k !== permissions.HR_PAY && k !== permissions.HR_BENEFITS);
 const PAY = "20270101100000_hrms_exits_pay";
+const BENEFITS = "20270215100000_hr_benefits";
 const MIGRATIONS_DIR = path.resolve(fileURLToPath(new URL("../../prisma/migrations", import.meta.url)));
 const BASELINE = ["timesheets:write", "tickets:view", "tickets:write", "changes:write"];
 
@@ -66,8 +67,8 @@ describe("tenantRoleGrants (prisma/seed.ts)", () => {
     expect(new Set(g.HR)).toEqual(new Set([...BASELINE, "hr:view", "hr:manage", "hr:payroll", "hr:documents:sensitive"]));
   });
 
-  it("gives HR_ADMIN the EMPLOYEE baseline plus all nine hr:* keys", () => {
-    expect(HR_PERMISSIONS).toHaveLength(9);
+  it("gives HR_ADMIN the EMPLOYEE baseline plus all ten hr:* keys", () => {
+    expect(HR_PERMISSIONS).toHaveLength(10);
     expect(new Set(tenantRoleGrants().HR_ADMIN)).toEqual(new Set([...BASELINE, ...HR_PERMISSIONS]));
   });
 
@@ -175,6 +176,14 @@ describe(`migration ${PAY}: hr:pay`, () => {
     const seed = tenantRoleGrants();
     expect([...migrationGrants(PAY)]).toEqual([[permissions.HR_PAY, new Set(roles.filter((role) => (seed[role] as string[]).includes(permissions.HR_PAY)))]]);
     expect(new Set(roles.filter((role) => (seed[role] as string[]).includes(permissions.HR_PAY)))).toEqual(new Set(["SUPER_ADMIN", "HR_ADMIN"]));
+  });
+});
+
+describe(`migration ${BENEFITS}: hr:benefits`, () => {
+  it("adds the key and grants it exactly as the seed does", () => {
+    const seed = tenantRoleGrants();
+    expect([...migrationGrants(BENEFITS)]).toEqual([[permissions.HR_BENEFITS, new Set(roles.filter((role) => (seed[role] as string[]).includes(permissions.HR_BENEFITS)))]]);
+    expect(new Set(roles.filter((role) => (seed[role] as string[]).includes(permissions.HR_BENEFITS)))).toEqual(new Set(["SUPER_ADMIN", "HR_ADMIN"]));
   });
 });
 

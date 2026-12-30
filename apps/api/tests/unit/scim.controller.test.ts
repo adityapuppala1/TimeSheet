@@ -16,6 +16,7 @@ const { mockResolveActiveOrgBySlug, mockGetTenantClient, mockGetEffectiveSeatLim
   mockRememberWorkspaceMembership: vi.fn()
 }));
 
+vi.mock("../../src/services/sign-in-people.js", async (real) => ({ ...(await real<object>()), ...(await import("../helpers/sign-in-people.js")).noSignInRecord }));
 vi.mock("../../src/middleware/tenant.js", () => ({ resolveActiveOrgBySlug: mockResolveActiveOrgBySlug }));
 vi.mock("../../src/services/plan-limits.service.js", () => ({ getEffectiveSeatLimit: mockGetEffectiveSeatLimit }));
 vi.mock("../../src/services/billing-sync.service.js", () => ({ syncSubscriptionSeats: mockSyncSubscriptionSeats }));
