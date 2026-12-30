@@ -38,7 +38,8 @@ const counter = await import("../../src/services/hr-rate-limit-counter.js");
 const PAN = "ABCDE1234F";
 const ACCOUNT = "123456789012";
 const DETAILS = { legalName: "Priya Marie Nair", dateOfBirth: "1998-04-02", pan: PAN, nationality: "Indian", bank: { accountNumber: ACCOUNT, ifsc: "HDFC0001234", accountHolderName: "Priya Nair", bankName: "A bank" } };
-const SECRET = new RegExp(`${PAN}|${ACCOUNT}|Priya Marie|1998`);
+// The four digits inside a random id are no year of birth.
+const SECRET = new RegExp(`${PAN}|${ACCOUNT}|Priya Marie|(?<![\\w-])1998`);
 const DEAD = [404, "HR_JOINING_LINK"];
 const admin = () => ({ ...as("omar"), role: "ADMIN", permissions: ["users:manage", "audit:view", "settings:manage"] });
 const joiner = () => ctx.world.hrPreJoiner[0];

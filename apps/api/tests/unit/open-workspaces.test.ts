@@ -2,7 +2,11 @@
 import type { Request, Response } from "express";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const { findOrg } = vi.hoisted(() => ({ findOrg: vi.fn() }));
+const { findOrg } = vi.hoisted(() => {
+  // Not what this computer's .env says: with it, a name under localhost is looked up as a customer's own domain first.
+  process.env.ROOT_DOMAIN = "";
+  return { findOrg: vi.fn() };
+});
 vi.mock("../../src/config/control-prisma.js", () => ({ controlPrisma: { organization: { findUnique: findOrg } } }));
 vi.mock("../../src/config/prisma.js", () => ({ getTenantClient: async (_id: string, dsn: string) => ({ dsn }) }));
 
