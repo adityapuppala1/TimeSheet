@@ -55,7 +55,8 @@
   "overrides": {
     "form-data": "^4.0.6",
     "eslint-plugin-sonarjs": {
-      "minimatch": "^11.0.9"
+      "minimatch": "^11.0.25",
+      "semver": "^7.8.6"
     },
     "archiver-utils": {
       "glob": "^14.0.9"
