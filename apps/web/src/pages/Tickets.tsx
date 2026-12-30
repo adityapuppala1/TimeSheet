@@ -162,6 +162,7 @@ export function iconForType(type: string) {
  *  and they live in their own component, so the maps moved to lib/ticket-visuals.ts to avoid a
  *  circular import. TicketKanban.tsx still imports both from this module. */
 import { PRIORITY_VARIANT, STATUS_VARIANT, TONE_ACCENT_CLASS, TONE_BORDER_CLASS } from "../lib/ticket-visuals";
+import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { IfModule } from "../components/access/IfModule";
 export { PRIORITY_VARIANT, STATUS_VARIANT };
@@ -1087,7 +1088,7 @@ export function Tickets() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs text-muted-foreground">{row.key}</span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="phone-wrap flex items-center gap-1.5">
                           {row.source === "EMAIL" && <Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                           <Badge variant={PRIORITY_VARIANT[row.priority]}>{row.priority}</Badge>
                           <StatusPill ticketId={row.id} status={row.status} onOpenTicket={openTicket} />
@@ -1752,11 +1753,15 @@ function TicketDetailSheet({
     runInBackground(queryClient.invalidateQueries({ queryKey: ["tickets"] }));
   }
 
+  const phone = usePhoneFrame();
   const statusMutation = useMutation({
-    mutationFn: ({ status, faceVerificationId }: { status: TicketStatus; faceVerificationId?: string }) =>
-      ticketApi.updateStatus(ticketId as string, status, faceVerificationId),
-    onSuccess: () => {
-      toast.success("Status updated");
+    mutationFn: ({ id = ticketId as string, status, faceVerificationId }: { id?: string; status: TicketStatus; faceVerificationId?: string; was?: TicketStatus; back?: boolean }) =>
+      ticketApi.updateStatus(id, status, faceVerificationId),
+    onSuccess: (_ticket, { id, was, back }) => {
+      // Back is an ordinary change of status: the same checks, and the same line in the history.
+      // It names its ticket: another one may be open, or none, by the time "Undo" is pressed. One message per ticket, so only the last change can be undone.
+      toast.success("Status updated", id ? { id: back ? undefined : `ticket-status-${id}`, action: was ? { label: "Undo", onClick: () => statusMutation.mutate({ id, status: was, back: true }) } : undefined } : undefined);
+      if (id && id !== ticketId) runInBackground(queryClient.invalidateQueries({ queryKey: ["ticket", id] }));
       invalidate();
     },
     onError: (err: any) => toast.error("Could not update status", { description: serverMessage(err, "Try again.") })
@@ -1773,7 +1778,9 @@ function TicketDetailSheet({
       setPendingStatus(status);
       return;
     }
-    statusMutation.mutate({ status });
+    // "Undo" only where the workflow leads straight back.
+    const was = detail.data?.status;
+    statusMutation.mutate({ id: phone ? (ticketId as string) : undefined, status, was: phone && was && status !== "CLOSED" && ticketStatusTransitions[status].includes(was) ? was : undefined });
   };
 
   const assignMutation = useMutation({

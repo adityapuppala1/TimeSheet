@@ -355,7 +355,7 @@ export function TablePager({
       <p className="text-xs text-muted-foreground">
         {from}–{to} of {total}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="phone-wrap flex items-center gap-2">
         <Select value={String(pageSize)} onValueChange={(v) => onPageSize(Number(v))}>
           <SelectTrigger className="h-8 w-26"><SelectValue /></SelectTrigger>
           <SelectContent>

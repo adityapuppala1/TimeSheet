@@ -130,7 +130,7 @@ export function ApprovalsInbox() {
       )}
 
       {bulk && (
-        <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-20 -mx-1 grid gap-2 rounded-lg border border-border bg-card p-3 shadow-lg lg:bottom-4" role="region" aria-label="Bulk actions">
+        <div className="sticky bottom-[var(--phone-nav,calc(env(safe-area-inset-bottom)+4.5rem))] z-20 -mx-1 grid gap-2 rounded-lg border border-border bg-card p-3 shadow-lg lg:bottom-4" role="region" aria-label="Bulk actions">
           {rejectNote === null ? (
             <div className="flex flex-wrap items-center gap-2">
               <p className="mr-auto text-sm tabular-nums" aria-live="polite">

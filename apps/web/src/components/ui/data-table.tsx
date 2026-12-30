@@ -306,8 +306,8 @@ export function DataTable<TData>({
                           : flexRender(header, { column: cell.column, header: cell.column, table } as any);
                     return (
                       <div key={cell.id} className="flex items-start justify-between gap-3">
-                        {label ? <span className="shrink-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</span> : null}
-                        <span className="min-w-0 flex-1 wrap-break-word text-right wrap-anywhere">
+                        {label ? <span className="phone-label shrink-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</span> : null}
+                        <span className="phone-value min-w-0 flex-1 wrap-break-word text-right wrap-anywhere">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </span>
                       </div>
@@ -410,7 +410,7 @@ export function DataTable<TData>({
           <p className="text-xs text-muted-foreground">
             Showing {firstRowShown}-{lastRowShown} of {totalRows}
           </p>
-          <div className="flex items-center gap-2">
+          <div className="phone-wrap flex items-center gap-2">
             <Select value={String(currentPageSize)} onValueChange={(v) => table.setPageSize(Number(v))}>
               <SelectTrigger className="h-8 w-[90px] text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>

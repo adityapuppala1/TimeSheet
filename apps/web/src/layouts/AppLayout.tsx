@@ -30,11 +30,17 @@ import { NotForRole } from "../components/access/NotForRole";
 import { moduleOpen, pageAllowed } from "../lib/module-access";
 import { MODULE_REFUSED_EVENT } from "../services/api";
 import { loginUrlFor } from "../utils/return-to";
-import { usePhoneLook } from "../lib/phone-look";
+import { PhonePage } from "../components/phone/PhonePage";
+import { usePhoneFrame, usePhoneLook } from "../lib/phone-look";
 import { BuddyHost } from "../components/buddy/BuddyShell";
 
 /** The chat list and conversations; the Buddies page is an ordinary page. */
 const isChatScreen = (path: string) => /^\/app\/chat(\/\d+)?\/?$/.test(path);
+
+function spaceOf(path: string, phone: boolean): string {
+  if (isChatScreen(path)) return "w-full";
+  return phone ? "phone-body mx-auto w-full max-w-7xl" : "mx-auto w-full max-w-7xl p-4 pb-32 lg:p-6 lg:pb-6";
+}
 
 export function AppLayout() {
   const location = useLocation();
@@ -42,6 +48,7 @@ export function AppLayout() {
   const hydrated = useAuthStore((s) => s.hydrated);
   const setUser = useAuthStore((s) => s.setUser);
   usePhoneLook(user);
+  const phone = usePhoneFrame();
   // Punch-in holds the face-model prompt (and, in Topbar, the tour) while it is asking — see
   // lib/punch-in-gate.ts for the whole first-load order.
   const punchInHolds = usePunchInGate((s) => s.holdsOthers);
@@ -112,7 +119,7 @@ export function AppLayout() {
     <div className="min-h-screen bg-background">
       <div className="flex min-h-screen">
         <Sidebar />
-        <main className="min-w-0 flex-1">
+        <main className={phone ? "phone-stage min-w-0 flex-1" : "min-w-0 flex-1"}>
           <Topbar />
           <MaintenanceBanner />
           <PasswordChangeBanner />
@@ -123,9 +130,9 @@ export function AppLayout() {
               without it the last ~56px of every page's content renders underneath the fixed
               bar on phone/tablet (e.g. a page-bottom submit button becomes unreachable). */}
           {/* The chat page takes the whole space, with its own scrolling. */}
-          <div className={isChatScreen(location.pathname) ? "w-full" : "mx-auto w-full max-w-7xl p-4 pb-32 lg:p-6 lg:pb-6"}>
+          <PhonePage phone={phone} pull={!isChatScreen(location.pathname)} className={spaceOf(location.pathname, phone)}>
             {pageAllowed(user, `${location.pathname}${location.search}`) ? <Outlet /> : <NotForRole />}
-          </div>
+          </PhonePage>
           {/* On a phone an open chat has the whole height; its own back button leads out. */}
           <div className={/^\/app\/chat\/\d+/.test(location.pathname) ? "max-sm:hidden" : "contents"}>
             <MobileNav />
@@ -133,8 +140,7 @@ export function AppLayout() {
         </main>
       </div>
       <BuddyHost />
-      {/* Not over a conversation: the button would cover the send button. */}
-      {!isChatScreen(location.pathname) && user.permissions.includes("tickets:view") && moduleOpen(user, "ai.ask") && <ContextualAiPanel key={`${user.id}:${user.role}`} />}
+      {user.permissions.includes("tickets:view") && moduleOpen(user, "ai.ask") && <ContextualAiPanel key={`${user.id}:${user.role}`} />}
       {/* Overlays the shell rather than replacing it, for the same reason BackendHealthGate does:
           unmounting the app would destroy in-progress state, and the gate lifts on its own the
           moment the server says the requirements are met. */}

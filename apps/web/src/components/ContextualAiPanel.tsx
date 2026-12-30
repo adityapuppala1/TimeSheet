@@ -14,6 +14,10 @@ import { useOpenUiEnabled } from "../lib/use-openui-enabled";
 import { OpenUiAnswer } from "./ai/openui/OpenUiAnswer";
 import { FollowUpChips, PageContextChip } from "./ai/answer-extras";
 import { contextParam, pageContextFrom } from "../lib/ask-ai-page-context";
+import { create } from "zustand";
+import { moduleOpen } from "../lib/module-access";
+import { usePhoneFrame } from "../lib/phone-look";
+import { useAuthStore } from "../store/auth";
 import { useAskPageContextStore } from "../store/ask-page-context";
 import { useOpenUiActionRunner } from "./ai/openui/use-openui-action-runner";
 
@@ -36,10 +40,29 @@ function pageContext(path: string): PageContext {
   };
 }
 
+/** Open or not: the phone design opens the panel from its top bar. */
+export const useAskPanel = create<{ open: boolean }>(() => ({ open: false }));
+
+/** Ask AI is itself the assistant: its composer sits at the bottom, and the floating button would cover the Send button there (and a
+ *  second entry point to the same thing is noise). Nor over a conversation, for the same reason. Nor on private report pages: Ask AI
+ *  is given no page context there and is not offered at all. */
+const NOT_OFFERED = /^\/app\/(ask-ai|hr-help\/private|chat(\/\d+)?\/?$)/;
+
+/** What the panel is about on this page, or null where it is not offered. */
+export function useAskPanelOffered(): string | null {
+  const { pathname } = useLocation();
+  const user = useAuthStore((s) => s.user);
+  if (!user?.permissions.includes("tickets:view") || !moduleOpen(user, "ai.ask") || NOT_OFFERED.test(pathname)) return null;
+  return pageContext(pathname).label;
+}
+
 export function ContextualAiPanel() {
   const queryClient = useQueryClient();
   const location = useLocation();
-  const [open, setOpen] = useState(false);
+  const open = useAskPanel((s) => s.open);
+  const setOpen = (next: boolean) => useAskPanel.setState({ open: next });
+  const phone = usePhoneFrame();
+  const offered = useAskPanelOffered() !== null;
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<AiAskExchangeRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
@@ -75,13 +98,14 @@ export function ContextualAiPanel() {
     ask.mutate(value);
   }
 
-  // Ask AI is itself the assistant: its composer sits at the bottom, and the floating button
-  // would cover the Send button there (and a second entry point to the same thing is noise).
-  // Nor on private report pages: Ask AI is given no page context there and is not offered at all.
-  if (location.pathname.startsWith("/app/ask-ai") || location.pathname.startsWith("/app/hr-help/private")) return null;
+  // Kept outside of this component, so it has to be closed when the panel goes: leaving for a chat, or signing out.
+  useEffect(() => (offered ? () => useAskPanel.setState({ open: false }) : undefined), [offered]);
+
+  if (!offered) return null;
 
   return (
     <>
+      {!phone && (
       <div className="fixed bottom-19 right-4 z-40 lg:bottom-6 lg:right-6">
       <Button
         type="button"
@@ -95,6 +119,7 @@ export function ContextualAiPanel() {
         <Sparkles className="h-5 w-5" />
       </Button>
       </div>
+      )}
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-[440px]">

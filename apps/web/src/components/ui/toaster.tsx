@@ -1,6 +1,25 @@
+import { usePhoneFrame } from "../../lib/phone-look";
 import { Toaster as SonnerToaster, toast } from "sonner";
 
+/** In the phone design a message stands above the bottom menu, dark on light and light on dark, and is swiped away. */
+const PHONE = {
+  position: "bottom-center",
+  richColors: false,
+  closeButton: false,
+  expand: false,
+  duration: 6000,
+  offset: { bottom: "calc(var(--phone-nav, 0px) + var(--phone-over, 0px) + 16px)" },
+  mobileOffset: { bottom: "calc(var(--phone-nav, 0px) + var(--phone-over, 0px) + 12px)", left: 12, right: 12 }
+} as const;
+const PHONE_CLASSES = {
+  toast: "bg-foreground! text-background! border-transparent! rounded-[14px]! shadow-lg text-[15px]!",
+  description: "text-background/80!",
+  actionButton: "bg-transparent! text-background! underline underline-offset-4 text-[15px]! font-bold! min-h-[44px] px-3!"
+};
+
 export function Toaster() {
+  const phone = usePhoneFrame();
+  if (phone) return <SonnerToaster {...PHONE} toastOptions={{ classNames: PHONE_CLASSES }} />;
   return (
     <SonnerToaster
       position="top-right"

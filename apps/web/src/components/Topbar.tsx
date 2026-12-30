@@ -11,6 +11,8 @@ import { Command, Menu, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import { AccountMenuContent, initialsFor } from "./AccountMenu";
+import { PhoneTopbar } from "./phone/PhoneFrame";
+import { usePhoneFrame } from "../lib/phone-look";
 import { MobileDrawerNav } from "./Sidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Button } from "./ui/button";
@@ -28,6 +30,7 @@ import { rememberTheme } from "../lib/remember-theme";
 
 export function Topbar() {
   const user = useAuthStore((s) => s.user);
+  const phone = usePhoneFrame();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -65,6 +68,7 @@ export function Topbar() {
 
   return (
     <>
+      {phone ? <PhoneTopbar onSearch={() => setPaletteOpen(true)} /> : (
       <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-border bg-background/85 px-4 backdrop-blur-xl lg:px-6">
         <Button
           variant="ghost"
@@ -118,10 +122,11 @@ export function Topbar() {
           </DropdownMenu>
         </div>
       </header>
+      )}
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onOpenShortcuts={() => setShortcutsOpen(true)} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-      <MobileDrawerNav open={drawerOpen} onOpenChange={setDrawerOpen} />
+      {!phone && <MobileDrawerNav open={drawerOpen} onOpenChange={setDrawerOpen} />}
       <ProductTour running={tourRunning} onClose={stopTour} />
     </>
   );

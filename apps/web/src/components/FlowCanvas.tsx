@@ -199,6 +199,7 @@ export function FlowCanvas({
 
       <div
         ref={surfaceRef}
+        data-no-pull=""
         className="relative h-[520px] w-full cursor-grab overflow-hidden active:cursor-grabbing"
         onPointerDown={(e) => {
           // Panning starts only on the background — a pointer-down on a node is a drag of that node.

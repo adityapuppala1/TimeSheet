@@ -301,7 +301,7 @@ function Editor({ view, reload }: Readonly<{ view: RoleAccessView; reload: () =>
       )}
 
       {dirty && (
-        <div role="region" aria-label="Unsaved changes" className="sticky bottom-16 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-card p-3 pr-16 shadow-lg motion-safe:animate-fade-in lg:bottom-2 lg:pr-20">
+        <div role="region" aria-label="Unsaved changes" className="sticky bottom-[var(--phone-nav,calc(var(--spacing)*16))] z-20 flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-card p-3 pr-16 shadow-lg motion-safe:animate-fade-in lg:bottom-2 lg:pr-20">
           <p className="min-w-0 flex-1 basis-40 text-sm font-medium" role="status">
             {`Unsaved changes for ${pendingRoles.map((r) => ACCESS_ROLE_LABELS[r]).join(", ")}`}
           </p>

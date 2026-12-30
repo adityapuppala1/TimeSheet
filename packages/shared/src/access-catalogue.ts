@@ -208,7 +208,7 @@ const ALWAYS = mod("always", "own", "Your own account", "Sign-in, notifications 
     "account",
     "Sign-in and profile",
     "Sign in, change your password, set up two-factor and switch between your roles.",
-    { api: ["/auth"], pages: ["/app/profile", "/app/help", "/app/whats-new"], emails: ["account.password_changed", "account.role_access_changed"], alwaysOn: "Without it nobody could sign in or switch role." }
+    { api: ["/auth"], pages: ["/app/profile", "/app/me", "/app/pages", "/app/help", "/app/whats-new"], emails: ["account.password_changed", "account.role_access_changed"], alwaysOn: "Without it nobody could sign in or switch role." }
   ],
   ["notifications", "Notifications", "The bell and the list of what happened.", { api: ["/notifications"], alwaysOn: "People must hear about what concerns them." }],
   [

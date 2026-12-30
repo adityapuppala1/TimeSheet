@@ -55,6 +55,8 @@ const Timesheet = lazy(() => import("./pages/Timesheet").then((m) => ({ default:
 const Tickets = lazy(() => import("./pages/Tickets").then((m) => ({ default: m.Tickets })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
 const MyHrProfileRedirect = lazy(() => import("./pages/MyHrProfile").then((m) => ({ default: m.MyHrProfileRedirect })));
+const PhoneMePage = lazy(() => import("./pages/PhonePages").then((m) => ({ default: m.PhoneMePage })));
+const PhoneAllPages = lazy(() => import("./pages/PhonePages").then((m) => ({ default: m.PhoneAllPages })));
 const WhatsNewPage = lazy(() => import("./pages/WhatsNew").then((m) => ({ default: m.WhatsNewPage })));
 const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 const TimelinePage = lazy(() => import("./pages/Timeline").then((m) => ({ default: m.TimelinePage })));
@@ -389,6 +391,9 @@ const router = createBrowserRouter([
       { path: "chat/private/:chatId", element: <PageShell><BuddyRoute page="private" /></PageShell> },
       { path: "chat/:chatId", element: <PageShell><BuddyRoute page="chat" /></PageShell> },
       { path: "profile", element: <PageShell><Profile /></PageShell> },
+      // The phone design's own two; on a computer both lead home.
+      { path: "me", element: <PageShell><PhoneMePage /></PageShell> },
+      { path: "pages", element: <PageShell><PhoneAllPages /></PageShell> },
       // No permission gate (S8): every signed-in person has an HR record. Reads stay open when People (HR) is off.
       { path: "profile/hr", element: <PageShell><MyHrProfileRedirect /></PageShell> },
       // Version details + release notes. No permission gate: notes describe features people use,

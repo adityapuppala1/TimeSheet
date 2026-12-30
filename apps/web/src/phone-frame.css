@@ -1,0 +1,142 @@
+/*
+ * The frame of the phone design: top bar, bottom menu or rail, sheets, movement. Colours, fonts and corners are the look's (looks.css).
+ * Everything here needs data-look on <html> (lib/phone-look.ts) and a screen below 1024px, so the desktop never sees any of it.
+ * --phone-nav: how much the bottom menu covers. Bars that stick to the bottom of a page stand on it.
+ */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] {
+    --phone-bar: 60px;
+    --phone-nav: calc(var(--phone-bar) + env(safe-area-inset-bottom));
+    --phone-out: cubic-bezier(0.16, 1, 0.3, 1);
+    /* 14px a rem, so these are 13, 15 and 16px: text on a phone is held further away than a table on a desk. */
+    --text-xs: 0.9286rem;
+    --text-sm: 1.0714rem;
+    --text-base: 1.1429rem;
+    /* The app has its own pull to refresh. */
+    overscroll-behavior-y: contain;
+  }
+  html[data-look][data-os="apple"] { --phone-bar: 74px; }
+  /* iPhones zoom into a field with smaller letters, and do not zoom out again. */
+  html[data-look] :is(input, textarea, select) { font-size: max(16px, 1em); }
+
+  .phone-top {
+    height: calc(56px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    background: hsl(var(--background));
+    border-bottom: 1px solid transparent;
+  }
+  .phone-top[data-scrolled] { background: hsl(var(--card)); border-color: hsl(var(--border)); }
+  .phone-title { font-family: var(--look-heading), sans-serif; font-weight: 700; font-size: 17px; }
+
+  .phone-nav { position: fixed; inset: auto 0 0; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: hsl(var(--card)); border-top: 1px solid hsl(var(--border)); }
+  .phone-nav-row { position: relative; height: 60px; display: grid; grid-template-columns: repeat(var(--of), minmax(0, 1fr)); }
+  .phone-nav-row > a { position: relative; z-index: 1; display: grid; align-content: start; justify-items: center; gap: 7px; padding-top: 9px; border-radius: 14px; font-size: 12px; font-weight: 600; line-height: 1.2; color: hsl(var(--muted-foreground)); touch-action: manipulation; }
+  .phone-nav-row > a > span:nth-of-type(1) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phone-nav-row > a[aria-current] { color: hsl(var(--primary)); }
+  .phone-nav-row > a > svg { width: 22px; height: 22px; }
+  /* The mark behind the place you are at glides there. */
+  .phone-nav-mark { position: absolute; top: 5px; left: calc((var(--at) + 0.5) * 100% / var(--of)); width: 56px; height: 30px; margin-left: -28px; border-radius: 15px; background: hsl(var(--primary) / 0.13); }
+  .phone-nav[data-off] { transform: translateY(110%); visibility: hidden; }
+
+  html[data-os="apple"] .phone-nav[data-mobile-nav] { background: none; border: 0; padding: 0 14px max(10px, env(safe-area-inset-bottom)); pointer-events: none; }
+  html[data-os="apple"] .phone-nav[data-mobile-nav] .phone-nav-row { height: 64px; pointer-events: auto; border-radius: 32px; border: 1px solid hsl(var(--border)); background: hsl(var(--card) / 0.92); backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 8px 28px rgb(13 35 40 / 0.14); }
+  html[data-os="apple"] .phone-nav[data-mobile-nav] a { align-content: center; padding-top: 0; gap: 3px; border-radius: 28px; }
+  html[data-os="apple"] .phone-nav[data-mobile-nav] .phone-nav-mark { top: 4px; bottom: 4px; height: auto; width: calc(100% / var(--of) - 6px); left: calc(var(--at) * 100% / var(--of) + 3px); margin: 0; border-radius: 27px; }
+
+  .phone-create { width: 56px !important; height: 56px !important; border-radius: 17px; box-shadow: 0 6px 18px rgb(13 35 40 / 0.24); }
+  .phone-create.fixed { right: calc(16px + env(safe-area-inset-right)); bottom: calc(var(--phone-nav) + 16px); }
+  /* An open dialog takes the finger away from everything else; a message with "Undo" stays pressable. */
+  html[data-look] [data-sonner-toast] { pointer-events: auto; }
+  /* A message stands above the button, so both can be pressed. */
+  html:has(.phone-create.fixed) { --phone-over: 72px; }
+  /* Unsaved changes ask for the same corner. */
+  body:has([data-phone-page] [aria-label="Unsaved changes"]) .phone-create.fixed { display: none; }
+
+  .phone-body { padding: 8px 16px calc(var(--phone-nav) + 88px); }
+
+  .phone-row { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 56px; padding: 8px 2px; text-align: left; border-radius: 10px; }
+  .phone-row:active { background: hsl(var(--muted)); }
+  .phone-row-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; color: hsl(var(--primary)); background: hsl(var(--primary) / 0.12); }
+  .phone-row-icon svg { width: 20px; height: 20px; }
+  /* The sidebar's own rows, with its badges, dressed as the rows above. */
+  .phone-links > a:not(.phone-row) { min-height: 56px; gap: 12px; padding-inline: 2px; border-radius: 10px; font-weight: 600; color: hsl(var(--foreground)); background: none; }
+  .phone-links > a:not(.phone-row) > span:first-child { width: 36px; height: 36px; border-radius: 11px; color: hsl(var(--primary)); background: hsl(var(--primary) / 0.12); }
+  .phone-links > a:not(.phone-row) > span:first-child svg { width: 20px; height: 20px; }
+
+  .phone-pull { position: fixed; z-index: 29; top: calc(env(safe-area-inset-top) + 12px); left: 50%; width: 40px; height: 40px; margin-left: -20px; display: grid; place-items: center; border-radius: 50%; color: hsl(var(--primary)); background: hsl(var(--card)); border: 1px solid hsl(var(--border)); box-shadow: 0 4px 14px rgb(13 35 40 / 0.16); pointer-events: none; }
+
+  /* Buttons, tabs: nothing to press is smaller than a finger. */
+  html[data-look] button[data-size="sm"], html[data-look] a[data-size="sm"] { min-height: 44px; padding-inline: 14px; font-size: 14px; }
+  html[data-look] [role="tablist"][data-orientation="horizontal"] { height: auto; min-height: 50px; border-radius: 14px; }
+  html[data-look] [role="tablist"][data-orientation="horizontal"] > [role="tab"] { min-height: 44px; border-radius: 11px; }
+
+  /* A panel that rises from the bottom, with a bar to pull it down. */
+  html[data-look] [data-phone-sheet="always"] { border-radius: 28px 28px 0 0; max-height: 92dvh; padding-top: 34px; border-bottom: env(safe-area-inset-bottom) solid hsl(var(--popover)); }
+  .phone-grabber { position: absolute; z-index: 21; top: 0; left: 52px; right: 52px; height: 30px; touch-action: none; cursor: grab; }
+  .phone-grabber::before { content: ""; position: absolute; top: 10px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: hsl(var(--muted-foreground) / 0.4); }
+  /* Let go: it does not rise a second time. */
+  html[data-look] [data-phone-sheet][data-dragging="off"][data-state="open"] { animation: none; }
+  [data-phone-sheet][data-dragging=""] { transform: translateY(var(--drag, 0)) !important; animation: none !important; }
+}
+
+@media screen and (max-width: 639.98px) {
+  /* Rows of tables and cards that are too wide for a narrow phone with large text. */
+  html[data-look] .phone-wrap { flex-wrap: wrap; flex-shrink: 1; min-width: 0; justify-content: flex-end; }
+  html[data-look] .phone-label { max-width: 45%; }
+  html[data-look] .phone-value { overflow-wrap: anywhere; }
+  html[data-look] .phone-cell { max-width: 45vw; }
+  html[data-look] [data-phone-sheet="small"] { inset: auto 0 0; translate: none; transform: none; width: 100%; max-width: none; max-height: 92dvh; border-width: 0; border-radius: 28px 28px 0 0; border-bottom: env(safe-area-inset-bottom) solid hsl(var(--popover)); }
+  html[data-look] [data-phone-sheet="small"]:has(> .phone-grabber) > :nth-child(1 of :not(.phone-grabber)) { margin-top: 10px; }
+  html[data-look] [data-phone-sheet="search"] > .phone-grabber { display: none; }
+  /* Search takes the whole screen, with the field at the top. */
+  html[data-look] [data-phone-sheet="search"] { inset: 0; translate: none; transform: none; width: 100%; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
+  html[data-look] [data-phone-sheet="search"] [cmdk-list] { max-height: none; flex: 1; }
+  html[data-look] [data-phone-sheet="search"] [cmdk-input-wrapper] { padding-right: 52px; min-height: 56px; }
+  /* A panel from the side is a page of its own here. */
+  html[data-look] [data-phone-sheet="side"] { width: 100%; max-width: none; border: 0; }
+}
+
+/* A tablet, an open fold, a phone on its side: the places stand at the left. */
+@media screen and (min-width: 640px) and (max-width: 1023.98px) {
+  html[data-look], html[data-look][data-os="apple"] { --phone-bar: 0px; }
+  .phone-stage { padding-left: calc(84px + env(safe-area-inset-left)); }
+  .phone-body { padding: 12px 20px 32px; }
+  .phone-nav { inset: 0 auto 0 0; width: calc(84px + env(safe-area-inset-left)); padding: env(safe-area-inset-top) 0 calc(14px + env(safe-area-inset-bottom)) env(safe-area-inset-left); display: flex; flex-direction: column; align-items: center; border: 0; border-right: 1px solid hsl(var(--border)); }
+  .phone-nav-row { flex: 1; min-height: 0; width: 84px; height: auto; grid-template-columns: 1fr; grid-template-rows: repeat(var(--of), min(72px, 100% / var(--of))); align-content: center; }
+  .phone-nav-row > a { align-content: center; padding-top: 0; gap: 4px; }
+  .phone-nav-mark { top: calc(50% + (var(--at) - var(--of) / 2) * min(72px, 100% / var(--of)) + 4px); left: 10px; width: 64px; height: calc(min(72px, 100% / var(--of)) - 8px); margin: 0; border-radius: 16px; }
+}
+@media screen and (min-width: 640px) and (max-width: 1023.98px) and (max-height: 430px) {
+  .phone-nav-row > a > span:nth-of-type(1) { display: none; }
+  .phone-create { width: 44px !important; height: 44px !important; }
+}
+
+@media screen and (max-width: 1023.98px) and (prefers-reduced-motion: no-preference) {
+  .phone-nav { transition: transform 0.28s var(--phone-out), visibility 0.28s; }
+  .phone-nav-mark { transition: left 0.32s var(--phone-out), top 0.32s var(--phone-out); }
+  .phone-top { transition: background-color 0.16s, border-color 0.16s; }
+  html[data-look] [data-phone-sheet][data-dragging="off"][data-state="open"] { transition: transform 0.2s var(--phone-out); }
+  .phone-title { animation: phone-title 0.2s var(--phone-out); }
+  html[data-look] [data-phone-sheet="always"][data-state="open"] { animation: phone-up 0.34s var(--phone-out); }
+  html[data-look] [data-phone-sheet="always"][data-state="closed"] { animation: phone-down 0.2s ease-in forwards; }
+}
+@media screen and (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  html[data-look] [data-phone-sheet="small"][data-state="open"] { animation: phone-up 0.34s var(--phone-out); }
+  html[data-look] [data-phone-sheet="small"][data-state="closed"] { animation: phone-down 0.2s ease-in forwards; }
+  html[data-look] [data-phone-sheet="search"][data-state="open"] { animation: phone-title 0.2s var(--phone-out); }
+  html[data-look] [data-phone-sheet="search"][data-state="closed"] { animation: none; }
+}
+@keyframes phone-up { from { transform: translateY(100%); } }
+@keyframes phone-down { from { transform: translateY(var(--drag, 0)); } to { transform: translateY(100%); } }
+@keyframes phone-title { from { opacity: 0; transform: translateY(6px); } }
+
+/* A cell of a grid is as wide as its longest word unless it is told otherwise, and one such cell makes the page wider than the phone.
+   In the base layer, so that a width a page asks for still wins. */
+@media screen and (max-width: 1023.98px) {
+  @layer base {
+    html[data-look] :where([data-phone-page] .grid) > * { min-width: 0; }
+    /* A long address or name breaks rather than push the page wide. */
+    html[data-look] [data-phone-page] { overflow-wrap: break-word; }
+    html[data-look] :where([data-phone-page]) .rounded-full.border { max-width: 100%; overflow-wrap: anywhere; }
+  }
+}

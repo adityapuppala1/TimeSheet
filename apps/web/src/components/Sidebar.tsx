@@ -8,6 +8,8 @@
  * WHO renders this: `layouts/AppLayout.tsx` (`Sidebar` + `MobileNav`), `components/Topbar.tsx`
  * (`MobileDrawerNav`, opened by the hamburger button).
  */
+import { PhoneNav } from "./phone/PhoneFrame";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useOvertimeInboxCount } from "./attendance/Overtime";
 import { useChangesOn } from "../lib/use-changes-on";
 import { useCorrectionsToDecide } from "./attendance/Regularization";
@@ -146,7 +148,7 @@ function teamWithoutPunch(user: HrmsViewer): boolean {
  *  is what makes the planning layer invisible to a workspace that never enabled it: every item in
  *  "Plan" carries a `feature`, so with planning off the section has no visible items and the
  *  heading disappears with them. */
-const SECTION_ORDER: NavSection[] = ["Work", "Plan", "My space", "Team", "People", "Hiring", "HR admin", "Analytics", "Administration", "Configuration"];
+export const SECTION_ORDER: NavSection[] = ["Work", "Plan", "My space", "Team", "People", "Hiring", "HR admin", "Analytics", "Administration", "Configuration"];
 
 export interface NavItem {
   to: string;
@@ -597,7 +599,24 @@ function usePendingApprovals(enabled: boolean): number {
   return (leaveOn ? (q.data?.total ?? 0) + (q.data?.compOffPending ?? 0) : 0) + corrections + overtime;
 }
 
-function NavLinkRow({ item, onNavigate, slim = false }: { item: NavItem; onNavigate?: () => void; slim?: boolean }) {
+/** Every entry the signed-in person may open, in the menu's order. The sidebar, the drawer and the phone's menus all ask here. */
+export function useVisibleNav(): NavItem[] {
+  const user = useAuthStore((s) => s.user);
+  const { features } = usePlanningFeatures();
+  const attendanceOn = useAttendanceOn();
+  const leaveOn = useLeaveOn();
+  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
+  const hrms = useHrmsNav();
+  return nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms));
+}
+
+/** One route, two audiences: /app/team is "My team" to an approver and "Org chart" to everybody else, because that is what each of
+ *  them actually gets when they open it. */
+export function navLabel(item: NavItem, user: { permissions: string[] } | null | undefined): string {
+  return item.labelWithout && !user?.permissions.includes(item.labelWithout.permission) ? item.labelWithout.label : item.label;
+}
+
+export function NavLinkRow({ item, onNavigate, slim = false }: { item: NavItem; onNavigate?: () => void; slim?: boolean }) {
   const user = useAuthStore((s) => s.user);
   const leave = usePendingApprovals(Boolean(item.attendance));
   // Feedback forms this person still owes, on "My interviews".
@@ -606,12 +625,7 @@ function NavLinkRow({ item, onNavigate, slim = false }: { item: NavItem; onNavig
   const pending = feedback || leave;
   const waitingNoun = feedback ? "feedback form" : "leave request";
   const badgeText = pending > 99 ? "99+" : String(pending);
-  // One route, two audiences: /app/team is "My team" to an approver and "Org chart" to everybody
-  // else, because that is what each of them actually gets when they open it.
-  const label =
-    item.labelWithout && !user?.permissions.includes(item.labelWithout.permission)
-      ? item.labelWithout.label
-      : item.label;
+  const label = navLabel(item, user);
 
   const link = (
     <NavLink
@@ -929,7 +943,7 @@ function NavList({ items, onNavigate, slim = false }: { items: NavItem[]; onNavi
  * mutation invalidates this exact key — polling for it on every nav would be a request per page
  * view forever to catch something that happens once a year.
  */
-function BrandMark({ slim = false, className = "mb-8" }: { slim?: boolean; className?: string }) {
+export function BrandMark({ slim = false, className = "mb-8" }: { slim?: boolean; className?: string }) {
   const branding = useQuery({ queryKey: ["branding"], queryFn: brandingApi.get, staleTime: Infinity });
   const logoSrc = brandingLogoUrl(branding.data);
   const name = branding.data?.displayName?.trim() || "TimeSphere";
@@ -970,12 +984,7 @@ export function Sidebar() {
   // that width will never show. The <aside> itself stays — the product tour anchors to it, and
   // an empty hidden box costs one element — but its contents are built only where they show.
   const wide = useMediaQuery("(min-width: 1024px)");
-  const { features } = usePlanningFeatures();
-  const attendanceOn = useAttendanceOn();
-  const leaveOn = useLeaveOn();
-  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
-  const hrms = useHrmsNav();
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms));
+  const visible = useVisibleNav();
   const avatarSrc = fileUrl(user?.avatarUrl);
   // Defaults to expanded — the responsive e2e suite (and first-time users) must find every link
   // visible with no interaction; slim is an opt-in the browser remembers.
@@ -1088,13 +1097,7 @@ export function Sidebar() {
  * on a phone or tablet. Triggered by the hamburger button in Topbar.tsx.
  */
 export function MobileDrawerNav({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const user = useAuthStore((s) => s.user);
-  const { features } = usePlanningFeatures();
-  const attendanceOn = useAttendanceOn();
-  const leaveOn = useLeaveOn();
-  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
-  const hrms = useHrmsNav();
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms));
+  const visible = useVisibleNav();
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -1111,14 +1114,15 @@ export function MobileDrawerNav({ open, onOpenChange }: { open: boolean; onOpenC
   );
 }
 
+/** The bottom menu: the phone design's when that is on, the first five entries otherwise. */
 export function MobileNav() {
-  const user = useAuthStore((s) => s.user);
-  const { features } = usePlanningFeatures();
-  const attendanceOn = useAttendanceOn();
-  const leaveOn = useLeaveOn();
-  const celebrationsOn = useCelebrationsOn(attendanceOn, leaveOn);
-  const hrms = useHrmsNav();
-  const visible = nav.filter((item) => isVisible(item, user, features, attendanceOn, leaveOn, celebrationsOn, hrms)).slice(0, 5);
+  const phone = usePhoneFrame();
+  const rail = useMediaQuery("(min-width: 640px)");
+  return phone ? <PhoneNav rail={rail} /> : <FirstFiveNav />;
+}
+
+function FirstFiveNav() {
+  const visible = useVisibleNav().slice(0, 5);
   return (
     <nav data-mobile-nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-background/95 px-1 py-1.5 shadow-soft backdrop-blur-xl lg:hidden">
       {visible.map((item) => (

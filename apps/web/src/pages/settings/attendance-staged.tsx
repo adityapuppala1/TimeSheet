@@ -174,7 +174,7 @@ export function useStagedAttendance({ readOnly, withLeave = false, onRefused }: 
 }
 
 /** Where a save bar (or two) sits: above the mobile tab bar, clear of the Ask AI button. */
-export const SAVE_BARS_CLASS = "sticky bottom-[68px] z-30 grid min-w-0 gap-2 lg:bottom-4";
+export const SAVE_BARS_CLASS = "sticky bottom-[var(--phone-nav,68px)] z-30 grid min-w-0 gap-2 lg:bottom-4";
 
 function DirtyBar({ changes, saving, onDiscard, onSave }: Readonly<{ changes: Array<{ label: string; from: string; to: string }>; saving: boolean; onDiscard: () => void; onSave: () => void }>) {
   const n = changes.length;

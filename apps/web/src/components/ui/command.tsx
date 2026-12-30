@@ -23,7 +23,7 @@ export const CommandDialog = ({ children, ...props }: CommandDialogProps) => (
     {/* Radix requires a DialogTitle for screen readers; the palette's visual design has no
         heading, so it's rendered sr-only rather than omitted. aria-describedby is explicitly
         cleared because there is no description element — silences the matching Radix warning. */}
-    <DialogContent aria-describedby={undefined} className="overflow-hidden p-0 shadow-2xl">
+    <DialogContent aria-describedby={undefined} data-phone-sheet="search" className="overflow-hidden p-0 shadow-2xl">
       <DialogTitle className="sr-only">Command palette</DialogTitle>
       <Command className="**:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-input-wrapper]_svg]:h-5 [&_[cmdk-input-wrapper]_svg]:w-5 **:[[cmdk-input]]:h-12 **:[[cmdk-item]]:px-2 **:[[cmdk-item]]:py-3 [&_[cmdk-item]_svg]:h-5 [&_[cmdk-item]_svg]:w-5">
         {children}

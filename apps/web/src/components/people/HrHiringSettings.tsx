@@ -135,7 +135,7 @@ function Editor({ view, readOnly, reload }: Readonly<{ view: HrHiringSettingsVie
         </div>
       )}
       {!readOnly && (
-        <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/95 py-2 pl-3 pr-16 shadow-md backdrop-blur lg:bottom-0 lg:pr-3">
+        <div className="sticky bottom-[var(--phone-nav,calc(env(safe-area-inset-bottom)+4.5rem))] z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/95 py-2 pl-3 pr-16 shadow-md backdrop-blur lg:bottom-0 lg:pr-3">
           {saveButton}
           <span role="status" className="text-xs text-muted-foreground">{dirty ? "You have unsaved changes." : ""}</span>
         </div>

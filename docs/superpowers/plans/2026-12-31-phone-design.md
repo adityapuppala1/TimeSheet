@@ -2,7 +2,7 @@
 
 > **Audience:** the owner, who approves it, and whoever builds it · **Type:** plan
 
-**State.** Approved on 2026-12-31. Step 1 (foundation) is built and is off in every workspace; step 2 is next. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
+**State.** Approved on 2026-12-31. Steps 1 (foundation) and 2 (frame) are built and are off in every workspace; step 3 is next. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
 switch that gives it the look of version 1. The mock-ups are kept outside git, in `.superpowers/tracker/mobile-app-v3-kept/` and `mobile-app-v1-kept/`.
 
 ## Goal
@@ -66,8 +66,15 @@ Each step ends with pictures of the real screens in both looks, and with a check
 
 Step 3 is the point to judge the design on a real phone before the other steps are built.
 
-Found in step 1, for step 2 and 3: with text at 130%, the home page, tickets, profile and settings are up to 63 px too wide on a 320 px
-screen (home and profile also at 360 px). Today's phone pages have the same fault. At normal text size nothing is too wide from 320 to 1024 px.
+Found in step 1 and solved in step 2: pages that were too wide with text at 130%. In the frame no page is too wide from 320 to 851 px, at
+100% or 130% text.
+
+Left by step 2 for the steps after it:
+
+- Tablets have the rail at the left and side panels, but list and detail stand side by side only once a page has had its own step.
+- Some small controls that belong to one page (the tools of the text editor, the "This week" chips, the buttons of the team heat map) are
+  still smaller than 44 px. Each is solved with its page, in steps 3 to 6.
+- Firefox is checked in step 7, and a real iPhone when there is one: the Safari engine was only tried on Windows.
 
 ## What the mock-ups show and this plan does not build
 

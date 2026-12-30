@@ -18,6 +18,8 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Maximize2, Minimize2, X } from "lucide-react";
+import { SheetGrabber } from "../phone/SheetGrabber";
+import { stayOpenForMessages } from "../../lib/stay-open";
 import { useReturnFocus } from "../../lib/use-return-focus";
 import { cn } from "../../lib/utils";
 
@@ -261,8 +263,8 @@ export function SheetMaximizeButton({ state }: Readonly<{ state: SheetResizeStat
 const ReturnFocusContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ onCloseAutoFocus, ...props }, ref) => (
-  <DialogPrimitive.Content ref={ref} onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)} {...props} />
+>(({ onCloseAutoFocus, onInteractOutside, ...props }, ref) => (
+  <DialogPrimitive.Content ref={ref} onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)} onInteractOutside={stayOpenForMessages(onInteractOutside)} {...props} />
 ));
 ReturnFocusContent.displayName = "ReturnFocusContent";
 
@@ -276,9 +278,10 @@ export const SheetContent = React.forwardRef<
 >(({ side = "right", className, children, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
-    <ReturnFocusContent ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
+    <ReturnFocusContent ref={ref} data-phone-sheet={side === "bottom" ? "always" : "side"} className={cn(sheetVariants({ side }), className)} {...props}>
+      {side === "bottom" && <SheetGrabber always />}
       {children}
-      <DialogPrimitive.Close className="focus-ring absolute right-4 top-4 z-20 rounded-sm opacity-70 transition after:absolute after:-inset-[15px] hover:opacity-100">
+      <DialogPrimitive.Close data-sheet-close className="focus-ring absolute right-4 top-4 z-20 rounded-sm opacity-70 transition after:absolute after:-inset-[15px] hover:opacity-100">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

@@ -2,6 +2,8 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { SheetGrabber } from "../phone/SheetGrabber";
+import { stayOpenForMessages } from "../../lib/stay-open";
 import { useReturnFocus } from "../../lib/use-return-focus";
 
 export const Dialog = DialogPrimitive.Root;
@@ -28,8 +30,8 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const ReturnFocusContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ onCloseAutoFocus, ...props }, ref) => (
-  <DialogPrimitive.Content ref={ref} onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)} {...props} />
+>(({ onCloseAutoFocus, onInteractOutside, ...props }, ref) => (
+  <DialogPrimitive.Content ref={ref} onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)} onInteractOutside={stayOpenForMessages(onInteractOutside)} {...props} />
 ));
 ReturnFocusContent.displayName = "ReturnFocusContent";
 
@@ -41,6 +43,7 @@ export const DialogContent = React.forwardRef<
     <DialogOverlay />
     <ReturnFocusContent
       ref={ref}
+      data-phone-sheet="small"
       className={cn(
         // w-[calc(100%-2rem)] (not w-full) so a consumer that doesn't override width still
         // gets a mobile side gutter by default, instead of touching both screen edges —
@@ -68,12 +71,13 @@ export const DialogContent = React.forwardRef<
       )}
       {...props}
     >
+      <SheetGrabber />
       {children}
       {/* The glyph is 14px, which is a target a thumb misses. `after:` grows the HIT area to ~44px
           without moving or resizing anything visible — the pseudo-element belongs to the button, so it
           catches the tap. Applied here rather than at each call site because a close control this small
           is a problem in every dialog in the product, not only the AI ones. */}
-      <DialogPrimitive.Close className="focus-ring absolute right-4 top-4 rounded-sm opacity-70 transition after:absolute after:inset-[-16px] after:content-[''] hover:opacity-100 disabled:pointer-events-none sm:after:hidden">
+      <DialogPrimitive.Close data-sheet-close className="focus-ring absolute right-4 top-4 rounded-sm opacity-70 transition after:absolute after:inset-[-16px] after:content-[''] hover:opacity-100 disabled:pointer-events-none sm:after:hidden">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

@@ -44,7 +44,8 @@ export function initialsFor(name?: string) {
     .join("");
 }
 
-export function AccountMenuContent() {
+/** What the account menu does. The phone design's "Me" page offers the same (pages/PhonePages.tsx). */
+export function useAccountActions() {
   const workspacesQuery = useQuery({ queryKey: ["auth", "workspaces"], queryFn: authApi.workspaces, staleTime: 5 * 60_000 });
   const otherWorkspaces = workspacesQuery.data?.workspaces ?? [];
   const navigate = useNavigate();
@@ -93,6 +94,12 @@ export function AccountMenuContent() {
   }
 
   const installState = useInstallState();
+  return { otherWorkspaces, switchRole, startTour, unseenRelease, installState, signOut: () => runInBackground(handleLogout()) };
+}
+
+export function AccountMenuContent() {
+  const user = useAuthStore((s) => s.user);
+  const { otherWorkspaces, switchRole, startTour, unseenRelease, installState, signOut: handleLogout } = useAccountActions();
   const avatarSrc = fileUrl(user?.avatarUrl);
 
   return (

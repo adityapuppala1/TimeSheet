@@ -508,7 +508,7 @@ export function ApplyLeave() {
       </aside>
 
       {/* Phone: a sticky bar above the bottom navigation that expands on tap. */}
-      <div className="sticky bottom-[68px] z-20 -mx-4 border-t border-border bg-background/95 py-2 pl-4 pr-16 shadow-lg backdrop-blur-xl lg:hidden" role="region" aria-label="Request summary">
+      <div className="sticky bottom-[var(--phone-nav,68px)] z-20 -mx-4 border-t border-border bg-background/95 py-2 pl-4 pr-16 shadow-lg backdrop-blur-xl lg:hidden" role="region" aria-label="Request summary">
         {expanded && (
           <div className="mb-3 max-h-[50dvh] overflow-y-auto">
             <SummaryBody preview={p} typeName={type?.name ?? "leave"} loading={preview.isFetching} />
